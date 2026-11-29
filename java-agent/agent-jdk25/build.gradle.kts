@@ -51,7 +51,7 @@ tasks.named<Test>("test") {
 // the last of the lines that still deserialize; MariaDB has no autoDeserialize and is the oracle for its host forms.
 val jdbcOracleDrivers = mapOf(
     "connectorj8" to "com.mysql:mysql-connector-j:8.0.33",
-    "connectorj51" to "mysql:mysql-connector-java:5.1.49",
+    "connectorj51" to "mysql:mysql-connector-java:8.0.33",
     "mariadb" to "org.mariadb.jdbc:mariadb-java-client:3.5.11",
 )
 val jdbcOracleClasspaths = jdbcOracleDrivers.map { (name, coordinates) ->
