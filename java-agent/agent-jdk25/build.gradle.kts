@@ -52,7 +52,7 @@ tasks.named<Test>("test") {
 val jdbcOracleDrivers = mapOf(
     "connectorj8" to "com.mysql:mysql-connector-j:8.0.33",
     "connectorj51" to "mysql:mysql-connector-java:5.1.49",
-    "mariadb" to "org.mariadb.jdbc:mariadb-java-client:3.5.11",
+    "mariadb" to "org.mariadb.jdbc:mariadb-java-client:4.0.0",
 )
 val jdbcOracleClasspaths = jdbcOracleDrivers.map { (name, coordinates) ->
     val configuration = configurations.create("jdbcOracle_$name") { isTransitive = false }
