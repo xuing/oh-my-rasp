@@ -50,7 +50,7 @@ tasks.named<Test>("test") {
 // parsers as the oracle for the shared MySQL rule (shared/.../sql/MysqlDeserializationUrl). 8.0.33 and 5.1.49 are
 // the last of the lines that still deserialize; MariaDB has no autoDeserialize and is the oracle for its host forms.
 val jdbcOracleDrivers = mapOf(
-    "connectorj8" to "com.mysql:mysql-connector-j:8.0.33",
+    "connectorj8" to "com.mysql:mysql-connector-j:26.10.0",
     "connectorj51" to "mysql:mysql-connector-java:5.1.49",
     "mariadb" to "org.mariadb.jdbc:mariadb-java-client:3.5.11",
 )
