@@ -575,6 +575,71 @@ def check_release_runbook(problems: list[str]) -> None:
             f" but sets EXPECTED_ASSETS={expected}")
 
 
+DOC_WORD_BUDGETS = {
+    "AGENTS.md": 1500,
+    "java-agent/AGENTS.md": 3000,
+    "docs/architecture.md": 2600,
+}
+BILINGUAL_PAIRS = (("README.md", "README.zh-CN.md"),)
+
+
+def _doc_structure(text: str) -> tuple[list[int], list[str], int]:
+    """Structural signature outside generated regions: ATX heading depths, fence languages, table count."""
+    stripped = REGION.sub("", text)
+    headings: list[int] = []
+    fences: list[str] = []
+    tables = 0
+    in_fence = False
+    in_table = False
+    for line in stripped.splitlines():
+        if FENCE.match(line):
+            if not in_fence:
+                fences.append(line.strip()[3:].strip().lower())
+            in_fence = not in_fence
+            in_table = False
+            continue
+        if in_fence:
+            continue
+        if line.lstrip().startswith("|"):
+            if not in_table:
+                tables += 1
+                in_table = True
+            continue
+        in_table = False
+        match = HEADING.match(line)
+        if match:
+            hashes = line.lstrip().split()[0]
+            headings.append(len(hashes))
+    return headings, fences, tables
+
+
+def check_readme_pairing(problems: list[str]) -> None:
+    for primary, paired in BILINGUAL_PAIRS:
+        if not (ROOT / primary).is_file() or not (ROOT / paired).is_file():
+            continue
+        p_head, p_fence, p_tab = _doc_structure(read(primary))
+        q_head, q_fence, q_tab = _doc_structure(read(paired))
+        if p_head != q_head:
+            problems.append(
+                f"pairing: {primary} and {paired} heading depths differ ({p_head} vs {q_head}); keep translations paired")
+        if p_fence != q_fence:
+            problems.append(
+                f"pairing: {primary} and {paired} fenced code blocks differ ({p_fence} vs {q_fence}); keep translations paired")
+        if p_tab != q_tab:
+            problems.append(
+                f"pairing: {primary} and {paired} table counts differ ({p_tab} vs {q_tab}); keep translations paired")
+
+
+def check_doc_word_budgets(problems: list[str]) -> None:
+    for rel, budget in DOC_WORD_BUDGETS.items():
+        if not (ROOT / rel).is_file():
+            continue
+        words = len(read(rel).split())
+        if words > budget:
+            problems.append(
+                f"budget: {rel} has {words} words (budget {budget}); move subsystem detail into docs/subsystems/ and link")
+
+
 def main() -> int:
     problems: list[str] = []
     files = doc_files()
@@ -583,6 +648,8 @@ def main() -> int:
     check_links([*files, *LEDGERS], problems)
     check_ledgers(problems)
     check_release_runbook(problems)
+    check_readme_pairing(problems)
+    check_doc_word_budgets(problems)
     if not release_tags():
         print("check-docs: warning: no v* tags found (shallow clone?); release check skipped", file=sys.stderr)
     for p in problems:

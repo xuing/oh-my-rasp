@@ -14,9 +14,12 @@ fails when a gate's command is no longer in the workflow it names.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
+import json
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,8 +42,10 @@ class Gate:
 
 
 GATES = (
-    Gate("docs", "docs match their sources of truth; Java files stay under the size limit", (),
+    Gate("docs", "docs match their sources of truth; Java files and architecture ratchets stay within limits", (),
          ("python3 scripts/check-java-size.py",
+          "python3 -m unittest discover -s scripts -p 'test_ratchet_baseline.py'",
+          "python3 scripts/ratchet_baseline.py --check",
           "python3 -m unittest discover -s scripts -p 'test_check_docs.py'",
           "python3 scripts/check-docs.py"), ci="docs.yml"),
     Gate("gates", "this table still matches the CI workflows",
@@ -139,17 +144,75 @@ def select(paths: list[str], slow: bool) -> list[tuple[Gate, str]]:
     return chosen
 
 
-def run(gates: list[Gate]) -> int:
-    failed = []
-    for gate in gates:
+def _run_one(gate: Gate, capture: bool) -> dict:
+    start = time.monotonic()
+    ok = True
+    output_chunks: list[str] = []
+    if not capture:
         print(f"== {gate.id}: {gate.what}", flush=True)
-        start = time.monotonic()
-        for command in gate.commands:
+    else:
+        output_chunks.append(f"== {gate.id}: {gate.what}\n")
+    for command in gate.commands:
+        if not capture:
             print(f"$ {command}", flush=True)
-            if subprocess.run(["bash", "-c", command], cwd=ROOT).returncode:
-                failed.append(gate.id)
-                break
-        print(f"== {gate.id} {'FAILED' if gate.id in failed else 'ok'} in {time.monotonic() - start:.0f}s\n", flush=True)
+            rc = subprocess.run(["bash", "-c", command], cwd=ROOT).returncode
+        else:
+            output_chunks.append(f"$ {command}\n")
+            proc = subprocess.run(["bash", "-c", command], cwd=ROOT, capture_output=True, text=True)
+            if proc.stdout:
+                output_chunks.append(proc.stdout)
+            if proc.stderr:
+                output_chunks.append(proc.stderr)
+            rc = proc.returncode
+        if rc:
+            ok = False
+            break
+    elapsed = time.monotonic() - start
+    tail = f"== {gate.id} {'ok' if ok else 'FAILED'} in {elapsed:.0f}s\n\n"
+    if not capture:
+        print(tail, end="", flush=True)
+    else:
+        output_chunks.append(tail)
+    return {
+        "id": gate.id,
+        "ok": ok,
+        "seconds": round(elapsed, 2),
+        "needs": gate.needs,
+        "output": "".join(output_chunks),
+    }
+
+
+def run(gates: list[Gate], jobs: int = 1, json_out: Path | None = None) -> int:
+    results: list[dict] = []
+    if jobs <= 1 or len(gates) <= 1:
+        for gate in gates:
+            results.append(_run_one(gate, capture=False))
+    else:
+        # Serialize docker-heavy gates to avoid Gradle/Docker contention while running fast gates concurrently.
+        fast = [g for g in gates if g.needs != "docker"]
+        docker_gates = [g for g in gates if g.needs == "docker"]
+        print_lock = threading.Lock()
+        with ThreadPoolExecutor(max_workers=min(jobs, max(1, len(fast)))) as pool:
+            futures = {pool.submit(_run_one, g, True): g for g in fast}
+            for fut in as_completed(futures):
+                res = fut.result()
+                results.append(res)
+                with print_lock:
+                    print(res["output"], end="", flush=True)
+        for gate in docker_gates:
+            results.append(_run_one(gate, capture=False))
+
+    order = {g.id: i for i, g in enumerate(gates)}
+    results.sort(key=lambda r: order[r["id"]])
+    failed = [r["id"] for r in results if not r["ok"]]
+    if json_out:
+        payload = {
+            "ok": not failed,
+            "failed": failed,
+            "gates": [{k: v for k, v in r.items() if k != "output"} for r in results],
+        }
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     if failed:
         print(f"{len(failed)} gate(s) failed: {', '.join(failed)}")
     return 1 if failed else 0
@@ -165,6 +228,8 @@ def main():
         p.add_argument("--slow", action="store_true", help="include the slow gates")
         if name == "run":
             p.add_argument("--changed", action="store_true", help="run the gates the current change triggers")
+            p.add_argument("-j", "--jobs", type=int, default=1, help="max parallel non-docker gates (default: 1)")
+            p.add_argument("--json", type=Path, help="write structured JSON summary to PATH")
             p.add_argument("gates", nargs="*", choices=[*BY_ID, []], metavar="GATE")
     args = parser.parse_args()
     if args.action == "list":
@@ -187,10 +252,10 @@ def main():
             print(f"  not selected (slow, add --slow): {', '.join(skipped)}")
         if args.action == "changed":
             return
-        sys.exit(run([gate for gate, _ in chosen]))
+        sys.exit(run([gate for gate, _ in chosen], jobs=args.jobs, json_out=args.json))
     if not args.gates:
         parser.error("name at least one gate, or pass --changed")
-    sys.exit(run([BY_ID[name] for name in args.gates]))
+    sys.exit(run([BY_ID[name] for name in args.gates], jobs=args.jobs, json_out=args.json))
 
 
 if __name__ == "__main__":

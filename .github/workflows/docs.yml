@@ -25,6 +25,10 @@ jobs:
           fetch-depth: 0
       - name: Check Java source file sizes
         run: python3 scripts/check-java-size.py
+      - name: Test the shrink-only architecture ratchet
+        run: python3 -m unittest discover -s scripts -p 'test_ratchet_baseline.py'
+      - name: Check shrink-only architecture ratchets
+        run: python3 scripts/ratchet_baseline.py --check
       - name: Test the gate table against the workflows
         run: python3 -m unittest discover -s scripts -p 'test_gates.py'
       - name: Test the docs checker

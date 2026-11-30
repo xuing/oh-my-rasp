@@ -508,5 +508,27 @@ class RegionTest(unittest.TestCase):
         self.assertEqual(blanked.count("\n"), text.count("\n"))
 
 
+class PairingAndBudgetTest(unittest.TestCase):
+    def test_bilingual_pairing_flags_heading_or_fence_drift(self) -> None:
+        files = {
+            "README.md": "# Title\n## Setup\n```bash\necho hi\n```\n",
+            "README.zh-CN.md": "# 标题\n## 安装\n### 多出来的子节\n```sh\necho hi\n```\n",
+        }
+        problems: list[str] = []
+        with FixtureRepo(files):
+            check_docs.check_readme_pairing(problems)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("heading depths differ", problems[0])
+        self.assertIn("fenced code blocks differ", problems[1])
+
+    def test_word_budget_flags_overlong_standing_doc(self) -> None:
+        files = {"AGENTS.md": "word " * 1600}
+        problems: list[str] = []
+        with FixtureRepo(files):
+            check_docs.check_doc_word_budgets(problems)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("budget: AGENTS.md", problems[0])
+
+
 if __name__ == "__main__":
     unittest.main()

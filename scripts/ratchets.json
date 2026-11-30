@@ -1,0 +1,17 @@
+{
+  "code_bytes": {
+    "api/internal/control/store.go": 99309,
+    "api/internal/httpapi/strict.go": 2344,
+    "api/internal/storage/postgres/store.go": 131559,
+    "daemon/src/control.rs": 43253,
+    "daemon/src/uploader.rs": 108130,
+    "java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": 29706,
+    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 21330
+  },
+  "invariants": {
+    "fp_report_false_positives": 0,
+    "hook_registry_instanceof": 0,
+    "registry_unmapped_primary": 0,
+    "rule_cases_divergences": 62
+  }
+}
