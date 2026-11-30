@@ -17,8 +17,9 @@ import java.util.Map;
  * {@code detectCustomCollations} on (5.1 reads the collation table). A pool that sets {@code autoDeserialize} with an
  * interceptor of its own, or none, does not match.
  *
- * <p>The URL is read with the drivers' own grammar, checked against Connector/J 8.0.33 and 5.1.49 and MariaDB
- * Connector/J 3.5 and 4.0 ({@code MysqlDeserializationUrlDriverTest} uses their parsers as the oracle):
+ * <p>The URL is read with the drivers' own grammar, checked against Connector/J 8.0.33 and 5.1.49 and the MariaDB
+ * Connector/J release the primary's build file names ({@code MysqlDeserializationUrlDriverTest} uses their parsers
+ * as the oracle):
  * {@code scheme//authority[/database][?properties][#fragment]}. The authority ends at the first {@code /}, {@code ?}
  * or {@code #} and is a comma list of hosts outside parentheses and brackets; a host is
  * {@code [user[:password]@]host[:port]}, {@code address=(key=value)...}, {@code (key=value,...)} or a bracketed

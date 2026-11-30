@@ -186,7 +186,7 @@ dependencies {
     yarnProbeRuntime("org.apache.hadoop:hadoop-yarn-server-resourcemanager:$hadoop")
     yarnProbeRuntime("org.apache.hadoop:hadoop-yarn-common:$hadoop")
     yarnProbeRuntime("org.apache.hadoop:hadoop-common:$hadoop")
-    yarnProbeRuntime("javax.servlet:javax.servlet-api:3.1.0")
+    yarnProbeRuntime("javax.servlet:javax.servlet-api:4.0.1")
 }
 tasks.register<Sync>("stageYarnProbe") {
     from(yarnProbeRuntime)
@@ -233,7 +233,8 @@ tasks.register<Sync>("stageOpenWireProbe") {
     into(layout.buildDirectory.dir("openwire-probe"))
 }
 
-// Local DTO round trips only; these codecs are not agent runtime dependencies.
+// Local DTO round trips only; these codecs are not agent runtime dependencies. They stay at these releases:
+// the hessian-allocation probe asserts how they decode its DTOs (a later hessian-lite decodes one differently).
 tasks.register<Sync>("stageHessianProbe") {
     val dubbo = "2.7.3"
     val libraries = listOf("com.caucho:hessian:4.0.66@jar", "com.alibaba:hessian-lite:3.2.5@jar",
@@ -255,7 +256,7 @@ tasks.register<Sync>("stageXmlRpcProbe") {
 // Fixed library versions exercise ordinary functor values on both API lines.
 tasks.register<Sync>("stageCollectionsProbe") {
     val modules = listOf("commons-collections:commons-collections:3.2.2@jar",
-        "org.apache.commons:commons-collections4:4.4@jar").map { rootProject.dependencies.create(it) }
+        "org.apache.commons:commons-collections4:4.6.0@jar").map { rootProject.dependencies.create(it) }
     from(rootProject.configurations.detachedConfiguration(*modules.toTypedArray()).apply { isTransitive = false })
     into(layout.buildDirectory.dir("collections-probe"))
 }

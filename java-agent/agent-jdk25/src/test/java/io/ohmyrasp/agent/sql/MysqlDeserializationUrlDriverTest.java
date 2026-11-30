@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The shared MySQL rule ({@link MysqlDeserializationUrl}) against the drivers' own URL parsers: Connector/J 8.0.33 and
- * 5.1.49 (the last of the lines that deserialize) and MariaDB Connector/J 3.5, each loaded in a class loader of its own
+ * 5.1.49 (the last of the lines that deserialize) and MariaDB Connector/J, each loaded in a class loader of its own
  * from the paths build.gradle.kts passes.
  *
  * <ul>

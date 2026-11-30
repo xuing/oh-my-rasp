@@ -53,7 +53,8 @@ class GatesTest(unittest.TestCase):
         tracked = subprocess.run(["git", "-C", str(gates.ROOT), "ls-files"], capture_output=True, text=True, check=True)
         top = {line.split("/")[0] for line in tracked.stdout.splitlines() if "/" in line}
         self.assertGreaterEqual(len(top), 6)  # the scan found the repo
-        for directory in sorted(top - {"docs", ".claude"}):
+        # .claude and .agents hold set-up for coding sessions, not a component of the product.
+        for directory in sorted(top - {"docs", ".claude", ".agents"}):
             sample = next(p for p in tracked.stdout.splitlines() if p.startswith(directory + "/"))
             covered = [g.id for g in gates.GATES if g.paths and any(
                 p.startswith(directory + "/") or directory + "/" == p[:len(directory) + 1] for p in g.paths)]

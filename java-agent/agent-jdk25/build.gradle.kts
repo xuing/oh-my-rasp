@@ -26,12 +26,12 @@ dependencies {
 
     testImplementation(localGroovy())
     testImplementation("com.alibaba:fastjson:1.2.83")
-    testImplementation("org.eclipse.jetty.ee10:jetty-ee10-servlet:12.0.41") { isTransitive = false }
-    testImplementation("org.eclipse.jetty.ee9:jetty-ee9-nested:12.0.41") { isTransitive = false }
+    testImplementation("org.eclipse.jetty.ee10:jetty-ee10-servlet:12.1.15") { isTransitive = false }
+    testImplementation("org.eclipse.jetty.ee9:jetty-ee9-nested:12.1.15") { isTransitive = false }
     testImplementation("org.codehaus.janino:commons-compiler:3.1.12") { isTransitive = false }
     testImplementation("org.codehaus.janino:janino:3.1.12") { isTransitive = false }
     testImplementation("com.github.pagehelper:pagehelper:4.2.1") { isTransitive = false }
-    testImplementation("org.apache.struts:struts2-core:7.0.3") { isTransitive = false }
+    testImplementation("org.apache.struts:struts2-core:7.5.1") { isTransitive = false }
     testImplementation("com.mchange:c3p0:0.15.1")
     testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     // HooksActiveListener (a LauncherSessionListener) compiles against the launcher API.
@@ -52,7 +52,7 @@ tasks.named<Test>("test") {
 val jdbcOracleDrivers = mapOf(
     "connectorj8" to "com.mysql:mysql-connector-j:8.0.33",
     "connectorj51" to "mysql:mysql-connector-java:5.1.49",
-    "mariadb" to "org.mariadb.jdbc:mariadb-java-client:3.5.11",
+    "mariadb" to "org.mariadb.jdbc:mariadb-java-client:4.0.0",
 )
 val jdbcOracleClasspaths = jdbcOracleDrivers.map { (name, coordinates) ->
     val configuration = configurations.create("jdbcOracle_$name") { isTransitive = false }
