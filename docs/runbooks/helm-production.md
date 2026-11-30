@@ -1,6 +1,6 @@
 # Helm Production Install Runbook
 
-This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api`, `ohmyrasp-web`, the `ohmyrasp-web-nginx` ConfigMap, the `ohmyrasp-migrate` pre-install/pre-upgrade hook Job, Services, optional Secret, optional PVC, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
+This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api`, `ohmyrasp-web`, the `ohmyrasp-web-nginx` ConfigMap, the `ohmyrasp-migrate` pre-install/pre-upgrade hook Job, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
 
 ## Backing Service Secret
 
@@ -42,38 +42,6 @@ OHMYRASP_METRICS_TOKEN
 When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only); `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` still references `ohmyrasp-control-env` unless `api.env.bootstrapAdminPassword` is explicitly set.
 
 Background worker tuning (`api.env.alertDelivery*`, `api.env.eventOutboxDrain*`) and `api.env.metricsCacheTtl` are exposed in `values.yaml`. `api.replicas` defaults to `1` so alert delivery and outbox drain workers do not duplicate work across replicas.
-
-## Agent Artifact Storage
-
-The API serves uploaded (`ohmyrasp-agent-<language>-<system_type>-<language_version>.zip`) or pre-staged filesystem Java Agent ZIP packages from `OHMYRASP_AGENT_ARTIFACT_DIR` (`/var/lib/ohmyrasp/artifacts` by default; generated bootstrap ZIPs are not created by the API):
-
-```yaml
-api:
-  artifacts:
-    enabled: true
-    mountPath: /var/lib/ohmyrasp/artifacts
-```
-
-Enable a PVC (`ohmyrasp-agent-artifacts`) so uploaded ZIPs survive pod replacement:
-
-```yaml
-api:
-  artifacts:
-    persistence:
-      enabled: true
-      storageClassName: fast-retain
-      size: 20Gi
-```
-
-Or bind a pre-created claim:
-
-```yaml
-api:
-  artifacts:
-    persistence:
-      enabled: true
-      existingClaim: ohmyrasp-agent-artifacts
-```
 
 ## Ingress and TLS
 

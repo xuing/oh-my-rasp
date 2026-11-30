@@ -35,15 +35,6 @@ type Store interface {
 	DeleteApplication(ctx context.Context, actorID string, appID string) error
 	RotateApplicationSecret(ctx context.Context, actorID string, appID string) (Application, error)
 	CreateEnvironment(ctx context.Context, actorID string, appID string, input Environment) (Environment, error)
-	DaemonAccessToken(ctx context.Context) (DaemonAccessToken, error)
-	ResetDaemonAccessToken(ctx context.Context, actorID string) (DaemonAccessToken, error)
-	GetDaemonApplication(ctx context.Context, accessToken string, appID string) (DaemonApplication, error)
-	ReportDaemonWorkloads(ctx context.Context, accessToken string, report DaemonWorkloadReport) ([]DaemonWorkload, error)
-	ListDaemonWorkloads(ctx context.Context) ([]DaemonWorkload, error)
-	ListDaemonCommands(ctx context.Context, accessToken string) ([]DaemonCommandGroup, error)
-	ReportDaemonInjection(ctx context.Context, accessToken string, report DaemonInjectionReport) (DaemonWorkload, error)
-	BindDaemonWorkload(ctx context.Context, actorID string, workloadID string, applicationID string) (DaemonWorkload, error)
-	UnbindDaemonWorkload(ctx context.Context, actorID string, workloadID string) (DaemonWorkload, error)
 	ListAgents(ctx context.Context, queries ...AgentQuery) ([]Agent, error)
 	UpdateAgentAlias(ctx context.Context, actorID string, agentID string, alias string) (Agent, error)
 	SetAgentIgnored(ctx context.Context, actorID string, agentID string, ignored bool) (Agent, error)
@@ -97,8 +88,6 @@ type MemoryStore struct {
 	sessions            map[string]Session
 	applications        map[string]Application
 	environments        map[string]Environment
-	daemonToken         DaemonAccessToken
-	workloads           map[string]DaemonWorkload
 	agents              map[string]Agent
 	policies            map[string]PolicySet
 	events              map[string]SecurityEvent
@@ -140,7 +129,6 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore 
 		sessions:            make(map[string]Session),
 		applications:        make(map[string]Application),
 		environments:        make(map[string]Environment),
-		workloads:           make(map[string]DaemonWorkload),
 		agents:              make(map[string]Agent),
 		policies:            make(map[string]PolicySet),
 		events:              make(map[string]SecurityEvent),
@@ -178,7 +166,6 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore 
 	app.EnvironmentIDs = []string{env.ID}
 	store.applications[app.ID] = app
 	store.environments[env.ID] = env
-	store.daemonToken = DaemonAccessToken{AccessToken: newSecret(), UpdatedAt: now()}
 	for _, setting := range DefaultSystemSettings(now()) {
 		store.settings[setting.Key] = setting
 	}
@@ -420,13 +407,6 @@ func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID
 			delete(s.alertDeliveries, id)
 		}
 	}
-	for id, workload := range s.workloads {
-		if workload.ApplicationID == appID {
-			workload.ApplicationID = ""
-			workload.UpdatedAt = s.now()
-			s.workloads[id] = workload
-		}
-	}
 	s.audit(actorID, "application.delete", appID, map[string]any{"name": app.Name})
 	return nil
 }
@@ -452,203 +432,6 @@ func (s *MemoryStore) CreateEnvironment(_ context.Context, actorID string, appID
 	s.applications[appID] = app
 	s.audit(actorID, "environment.create", input.ID, map[string]any{"application_id": appID, "name": input.Name})
 	return input, nil
-}
-
-func (s *MemoryStore) DaemonAccessToken(_ context.Context) (DaemonAccessToken, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.daemonToken.AccessToken == "" {
-		s.daemonToken = DaemonAccessToken{AccessToken: newSecret(), UpdatedAt: s.now()}
-	}
-	return s.daemonToken, nil
-}
-
-func (s *MemoryStore) ResetDaemonAccessToken(_ context.Context, actorID string) (DaemonAccessToken, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.daemonToken = DaemonAccessToken{AccessToken: newSecret(), UpdatedAt: s.now()}
-	s.audit(actorID, "daemon.token.reset", "daemon", nil)
-	return s.daemonToken, nil
-}
-
-func (s *MemoryStore) GetDaemonApplication(_ context.Context, accessToken string, appID string) (DaemonApplication, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if accessToken == "" || accessToken != s.daemonToken.AccessToken {
-		return DaemonApplication{}, ErrUnauthorized
-	}
-	app, ok := s.applications[strings.TrimSpace(appID)]
-	if !ok || app.Secret == "" {
-		return DaemonApplication{}, ErrNotFound
-	}
-	return DaemonApplication{
-		ApplicationID:     app.ID,
-		ApplicationSecret: app.Secret,
-		Language:          "java",
-	}, nil
-}
-
-func (s *MemoryStore) ReportDaemonWorkloads(_ context.Context, accessToken string, report DaemonWorkloadReport) ([]DaemonWorkload, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.daemonToken.AccessToken == "" {
-		s.daemonToken = DaemonAccessToken{AccessToken: newSecret(), UpdatedAt: s.now()}
-	}
-	if accessToken == "" || accessToken != s.daemonToken.AccessToken {
-		return nil, ErrUnauthorized
-	}
-	if strings.TrimSpace(report.NodeName) == "" {
-		return nil, fmt.Errorf("%w: daemon node name is required", ErrInvalid)
-	}
-	if len(report.Workloads) == 0 {
-		return []DaemonWorkload{}, nil
-	}
-	now := s.now()
-	reported := make([]DaemonWorkload, 0, len(report.Workloads))
-	for _, input := range report.Workloads {
-		workload, err := prepareDaemonWorkload(report.NodeName, input, now)
-		if err != nil {
-			return nil, err
-		}
-		if existing, ok := s.workloads[workload.ID]; ok {
-			copyDaemonWorkloadRuntimeState(&workload, existing)
-		}
-		s.workloads[workload.ID] = workload
-		reported = append(reported, workload)
-	}
-	return reported, nil
-}
-
-func (s *MemoryStore) ListDaemonWorkloads(_ context.Context) ([]DaemonWorkload, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	workloads := make([]DaemonWorkload, 0, len(s.workloads))
-	for _, workload := range s.workloads {
-		workloads = append(workloads, workload)
-	}
-	sort.Slice(workloads, func(i, j int) bool {
-		if workloads[i].UpdatedAt.Equal(workloads[j].UpdatedAt) {
-			return workloads[i].ID < workloads[j].ID
-		}
-		return workloads[i].UpdatedAt.After(workloads[j].UpdatedAt)
-	})
-	return workloads, nil
-}
-
-func (s *MemoryStore) ListDaemonCommands(_ context.Context, accessToken string) ([]DaemonCommandGroup, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if accessToken == "" || accessToken != s.daemonToken.AccessToken {
-		return nil, ErrUnauthorized
-	}
-	groups := map[string]*DaemonCommandGroup{}
-	for _, workload := range s.workloads {
-		if workload.ApplicationID == "" {
-			continue
-		}
-		app, ok := s.applications[workload.ApplicationID]
-		if !ok || app.Secret == "" {
-			continue
-		}
-		group, ok := groups[app.ID]
-		if !ok {
-			group = &DaemonCommandGroup{
-				ApplicationID:     app.ID,
-				ApplicationSecret: app.Secret,
-				Language:          "java",
-				Workloads:         []DaemonWorkload{},
-			}
-			groups[app.ID] = group
-		}
-		group.Workloads = append(group.Workloads, workload)
-	}
-	commands := make([]DaemonCommandGroup, 0, len(groups))
-	for _, group := range groups {
-		sort.Slice(group.Workloads, func(i, j int) bool { return group.Workloads[i].ID < group.Workloads[j].ID })
-		commands = append(commands, *group)
-	}
-	sort.Slice(commands, func(i, j int) bool { return commands[i].ApplicationID < commands[j].ApplicationID })
-	return commands, nil
-}
-
-func (s *MemoryStore) ReportDaemonInjection(_ context.Context, accessToken string, input DaemonInjectionReport) (DaemonWorkload, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if accessToken == "" || accessToken != s.daemonToken.AccessToken {
-		return DaemonWorkload{}, ErrUnauthorized
-	}
-	report, err := PrepareDaemonInjectionReport(input, s.now())
-	if err != nil {
-		return DaemonWorkload{}, err
-	}
-	workload, ok := s.workloads[report.WorkloadID]
-	if !ok {
-		return DaemonWorkload{}, ErrNotFound
-	}
-	workload.InjectionStatus = report.Status
-	workload.InjectionError = report.Error
-	workload.InjectionHelperID = report.HelperID
-	workload.InjectionHelperVersion = report.HelperVersion
-	workload.InjectionReportedAt = report.ReportedAt
-	workload.InjectionStatusUpdatedAt = s.now().UTC()
-	workload.UpdatedAt = workload.InjectionStatusUpdatedAt
-	s.workloads[workload.ID] = workload
-	return workload, nil
-}
-
-func (s *MemoryStore) BindDaemonWorkload(_ context.Context, actorID string, workloadID string, applicationID string) (DaemonWorkload, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if strings.TrimSpace(applicationID) == "" {
-		return DaemonWorkload{}, fmt.Errorf("%w: application id is required", ErrInvalid)
-	}
-	if _, ok := s.applications[applicationID]; !ok {
-		return DaemonWorkload{}, ErrNotFound
-	}
-	workload, ok := s.workloads[workloadID]
-	if !ok {
-		return DaemonWorkload{}, ErrNotFound
-	}
-	workload.ApplicationID = applicationID
-	clearDaemonWorkloadInjection(&workload)
-	workload.UpdatedAt = s.now()
-	s.workloads[workloadID] = workload
-	s.audit(actorID, "daemon.workload.bind", workloadID, map[string]any{"application_id": applicationID, "node_name": workload.NodeName, "type": workload.Type})
-	return workload, nil
-}
-
-func copyDaemonWorkloadRuntimeState(next *DaemonWorkload, existing DaemonWorkload) {
-	next.ApplicationID = existing.ApplicationID
-	next.InjectionStatus = existing.InjectionStatus
-	next.InjectionError = existing.InjectionError
-	next.InjectionHelperID = existing.InjectionHelperID
-	next.InjectionHelperVersion = existing.InjectionHelperVersion
-	next.InjectionReportedAt = existing.InjectionReportedAt
-	next.InjectionStatusUpdatedAt = existing.InjectionStatusUpdatedAt
-}
-
-func clearDaemonWorkloadInjection(workload *DaemonWorkload) {
-	workload.InjectionStatus = ""
-	workload.InjectionError = ""
-	workload.InjectionHelperID = ""
-	workload.InjectionHelperVersion = ""
-	workload.InjectionReportedAt = time.Time{}
-	workload.InjectionStatusUpdatedAt = time.Time{}
-}
-
-func (s *MemoryStore) UnbindDaemonWorkload(_ context.Context, actorID string, workloadID string) (DaemonWorkload, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	workload, ok := s.workloads[workloadID]
-	if !ok {
-		return DaemonWorkload{}, ErrNotFound
-	}
-	workload.ApplicationID = ""
-	clearDaemonWorkloadInjection(&workload)
-	workload.UpdatedAt = s.now()
-	s.workloads[workloadID] = workload
-	s.audit(actorID, "daemon.workload.unbind", workloadID, map[string]any{"node_name": workload.NodeName, "type": workload.Type})
-	return workload, nil
 }
 
 func (s *MemoryStore) ListAgents(_ context.Context, queries ...AgentQuery) ([]Agent, error) {
@@ -3090,24 +2873,6 @@ func NewAlertDelivery(rule AlertRule, event SecurityEvent, now time.Time) AlertD
 		Attempts:      0,
 		CreatedAt:     now,
 	}
-}
-
-func prepareDaemonWorkload(nodeName string, input DaemonWorkloadInput, now time.Time) (DaemonWorkload, error) {
-	if strings.TrimSpace(nodeName) == "" {
-		return DaemonWorkload{}, fmt.Errorf("%w: daemon node name is required", ErrInvalid)
-	}
-	workloadType := strings.ToLower(strings.TrimSpace(input.Type))
-	input.Type = workloadType
-	if workloadType != "process" && workloadType != "container" {
-		return DaemonWorkload{}, fmt.Errorf("%w: daemon workload type must be process or container", ErrInvalid)
-	}
-	if workloadType == "process" && input.PID == 0 && len(input.Cmdline) == 0 {
-		return DaemonWorkload{}, fmt.Errorf("%w: process workload requires pid or cmdline", ErrInvalid)
-	}
-	if workloadType == "container" && strings.TrimSpace(input.ContainerID) == "" && strings.TrimSpace(input.ContainerName) == "" {
-		return DaemonWorkload{}, fmt.Errorf("%w: container workload requires container id or name", ErrInvalid)
-	}
-	return PrepareDaemonWorkload(nodeName, input, now), nil
 }
 
 func NormalizeAgentIDs(ids []string) []string {

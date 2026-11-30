@@ -35,7 +35,7 @@ Routes defined in `console/src/router.tsx` and linked from `console/src/componen
 | Overview | `/` | `src/routes/overview.tsx` | Live security posture for the selected application: threat trends, fleet health summary, and attack-type distribution. |
 | Threats | `/threats` | `src/routes/threats.tsx` | Attack, hook-error, and crash event timelines with scope/severity/hook/time filters and the Event Recycle Bin (soft-delete, restore, purge). |
 | Applications | `/applications` | `src/routes/applications.tsx` | Application and environment inventory, registration details, and application secret rotation. |
-| Instances | `/instances` | `src/routes/instances.tsx` | Live agent fleet, daemon workload inventory and bindings, daemon token rotation, and agent artifact catalog/upload/download. |
+| Instances | `/instances` | `src/routes/instances.tsx` | Live agent fleet, agent onboarding/registration, version drift visibility, and alias/ignore/delete lifecycle controls. |
 | Policies | `/policies` | `src/routes/policies.tsx` | Policy-set creation, rule validation, rule simulation against recorded events, draft editing, version publishing, canary rollout, and rollback. |
 | Protection Config | `/protection` | `src/routes/protection.tsx` | Per-application allowlists, hardening mode, dependency vulnerability thresholds, retention controls, and maintenance cleanup. |
 | Software & Posture | `/software` | `src/routes/software.tsx` | Agent-reported dependency inventory (package paths, licenses, CVEs) and configuration baseline findings. |

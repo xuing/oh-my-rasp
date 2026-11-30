@@ -7,23 +7,22 @@ The OhMyRASP control-plane API (`ohmyrasp-api`, module `github.com/ohmyrasp/cont
 | Caller | Mechanism | Headers / Env | Scope |
 |---|---|---|---|
 | Operator / Console | Bearer session token from `POST /api/v1/auth/login` | `Authorization: Bearer <token>` | All `/api/v1/*` operator routes (RBAC-enforced) |
-| Java Agent | Application credentials | `X-OhMyRasp-App-ID`, `X-OhMyRasp-App-Secret` | Agent lifecycle, policy pull, event/dependency/baseline ingest |
-| Host Daemon | Daemon access token | `X-OhMyRasp-Daemon-Token` (fallback `X-Auth-Token`) | Daemon commands, app lookup, workload/injection reports, artifact download, legacy `/v1/service/*` and `/v2/service/*` |
+| Java Agent / Host Daemon | Application credentials | `X-OhMyRasp-App-ID`, `X-OhMyRasp-App-Secret` | Agent lifecycle, policy pull, event/dependency/baseline ingest |
 | Prometheus Scraper | Optional static bearer token | `Authorization: Bearer <OHMYRASP_METRICS_TOKEN>` | `GET /metrics` (unauthenticated if `OHMYRASP_METRICS_TOKEN` is unset) |
 
 Operator RBAC roles defined in [rbac.go](../api/internal/httpapi/rbac.go):
 - `admin`: full read/write access including user administration (`users:read`, `users:manage`).
-- `security_engineer`: read access across inventory/events/audit plus mutations for applications, agents, daemon, policies, events, settings, and alert rules.
-- `viewer`: read-only access to profile, applications, agents, daemon workloads/artifacts, policies, events, analytics, settings, alert rules/deliveries, and audit logs.
+- `security_engineer`: read access across inventory/events/audit plus mutations for applications, agents, policies, events, settings, and alert rules.
+- `viewer`: read-only access to profile, applications, agents, policies, events, analytics, settings, alert rules/deliveries, and audit logs.
 
 ## Rate Limiting and Login Protection
 
-- **API rate limit**: Valkey-backed sliding limit configured by `OHMYRASP_RATE_LIMIT` (default `600` requests) and `OHMYRASP_RATE_LIMIT_WINDOW` (default `1m`). Keys resolve in priority order: `user:<sha256-prefix>`, `agent:<agentID>`, `app:<appID>`, or `ip:<clientIP>`. Applies to all routes except `/healthz` and `/readyz`. Fails open on Valkey errors, except `POST /api/v1/auth/login` which fails closed (`503 rate_limiter_unavailable`).
-- **Login throttle**: In-process per-IP+email backoff (`loginThrottle`) locks out `POST /api/v1/auth/login` for `15m` after `5` failed (`401`) attempts (`429 login_locked`).
+- **API rate limit**: Valkey-backed atomic fixed-window limit configured by `OHMYRASP_RATE_LIMIT` (default `600` requests) and `OHMYRASP_RATE_LIMIT_WINDOW` (default `1m`). Keys resolve in priority order: `user:<sha256-prefix>`, `agent:<agentID>`, `app:<appID>`, or `ip:<clientIP>`. Forwarded client IP headers (`X-Forwarded-For`, `X-Real-IP`) are honored only when the direct peer matches `OHMYRASP_TRUSTED_PROXIES` (comma-separated IPs/CIDRs; empty by default). Applies to all routes except `/healthz` and `/readyz`. Fails open on Valkey errors, except `POST /api/v1/auth/login` which fails closed (`503 rate_limiter_unavailable`).
+- **Login throttle**: Per-IP+email backoff (`loginThrottle`) backed by Valkey when configured (with a bounded in-memory fallback) locks out `POST /api/v1/auth/login` for `15m` after `5` failed (`401`) attempts (`429 login_locked`).
 
 ## REST API Endpoints
 
-All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domain, alongside legacy daemon compatibility routes implemented in [server.go](../api/internal/httpapi/server.go).
+All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domain.
 
 ### Health, Version, and Metrics
 
@@ -71,26 +70,6 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/agents/register` | App headers | Register Java Agent (`201`) |
 | `POST` | `/api/v1/agents/{agentID}/heartbeat` | App headers | Report agent heartbeat |
 | `GET` | `/api/v1/agents/{agentID}/policy` | App headers | Fetch active or canary policy for agent (Valkey-cached) |
-
-### Daemon and Agent Artifacts
-
-| Method | Path | Auth | Notes |
-|---|---|---|---|
-| `GET` | `/api/v1/daemon/token` | Bearer (`admin`, `security_engineer`) | Read current daemon access token |
-| `POST` | `/api/v1/daemon/token/reset` | Bearer (`admin`, `security_engineer`) | Rotate daemon access token |
-| `GET` | `/api/v1/daemon/workloads` | Bearer | List daemon-reported process and container workloads |
-| `POST` | `/api/v1/daemon/workloads/{workloadID}/bind` | Bearer (`admin`, `security_engineer`) | Bind workload to an application |
-| `POST` | `/api/v1/daemon/workloads/{workloadID}/unbind` | Bearer (`admin`, `security_engineer`) | Unbind workload from its application |
-| `GET` | `/api/v1/daemon/commands` | Daemon token | Fetch bound-workload install commands grouped by application |
-| `GET` | `/api/v1/daemon/app` | Daemon token | Look up daemon-visible application credentials (`app_id` query param) |
-| `GET` | `/api/v1/daemon/artifacts/agent/info` | Daemon token | Agent ZIP metadata (`app_id`, `language`, `system_type`, `language_version`) |
-| `GET` | `/api/v1/daemon/artifacts/agent` | Daemon token | Download Java Agent ZIP artifact (`X-OhMyRasp-Agent-MD5` header) |
-| `POST` | `/api/v1/daemon/workloads/report` | Daemon token | Submit host/container workload inventory |
-| `POST` | `/api/v1/daemon/injection-reports` | Daemon token | Submit workload injection outcome |
-| `GET` | `/api/v1/agent-artifacts` | Bearer | List operator-visible Java Agent ZIP catalog (`OHMYRASP_AGENT_ARTIFACT_DIR`) |
-| `POST` | `/api/v1/agent-artifacts` | Bearer (`admin`, `security_engineer`) | Upload Java Agent ZIP as base64 JSON (`201`, max 100 MiB) |
-
-The API serves uploaded (`ohmyrasp-agent-<language>-<system_type>-<language_version>.zip`) or pre-staged filesystem ZIP packages (`agent-java-linux.zip`, `agent-java.zip`, etc.) from `OHMYRASP_AGENT_ARTIFACT_DIR`. Generated bootstrap ZIPs are disabled (`GeneratedBootstrapEnabled: false`).
 
 ### Policies
 
@@ -161,19 +140,6 @@ All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept opt
 | `GET` | `/api/v1/alert-deliveries` | Bearer | List alert delivery history (`application_id` filter) |
 | `GET` | `/api/v1/audit-logs` | Bearer | List operation audit logs |
 
-### Legacy Daemon Compatibility Routes
-
-Implemented directly in [server.go](../api/internal/httpapi/server.go) and [legacy_daemon_ws.go](../api/internal/httpapi/legacy_daemon_ws.go) using the daemon token (`X-OhMyRasp-Daemon-Token` or `X-Auth-Token`):
-
-| Method | Path | Notes |
-|---|---|---|
-| `GET` | `/v1/service/app/get` | Legacy application credential lookup (`app_id`) |
-| `GET` | `/v1/service/command` | LZ4-framed JSON WebSocket (`UpdateProcess`, `UpdateK8S`, `NotifyInjectError` in; `InjectProcessGroup` out) |
-| `POST` | `/v1/service/command/daemon_set/inject` | Legacy DaemonSet injection status report |
-| `GET` | `/v1/service/dl/agent/info` | Legacy agent MD5 metadata lookup |
-| `GET` | `/v1/service/dl/agent` | Legacy agent ZIP download alias |
-| `GET` | `/v2/service/dl/agent` | Legacy v2 agent ZIP download alias |
-
 ## Storage Modes
 
 PostgreSQL mode (default; `OHMYRASP_STORE=postgres` or unset with `OHMYRASP_POSTGRES_DSN` set):
@@ -228,7 +194,7 @@ GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)
 docker run --rm -v "$PWD":/src -w /src "$GO_IMAGE" go generate ./...
 ```
 
-`go test ./...` verifies `internal/generated/openapi.gen.go` stays aligned with `api/openapi.yaml`. `/metrics` and `/v1/service/*` stay hand-written outside strict JSON codegen.
+`go test ./...` verifies `internal/generated/openapi.gen.go` stays aligned with `api/openapi.yaml`. `/metrics` stays hand-written outside strict JSON codegen.
 
 ## Local and Integration Tests
 

@@ -431,32 +431,6 @@ export interface UserUpdateInput {
   disabled: boolean;
 }
 
-export interface AgentArtifactCatalogItem {
-  filename: string;
-  content_type: string;
-  md5: string;
-  size: number;
-  language: string;
-  system_type: string;
-  language_version: string;
-  source?: string;
-  updated_at?: string;
-}
-
-export interface AgentArtifactCatalog {
-  artifact_dir_configured: boolean;
-  generated_bootstrap_enabled: boolean;
-  items: AgentArtifactCatalogItem[];
-}
-
-export interface AgentArtifactUploadInput {
-  filename?: string;
-  language: "java";
-  system_type: string;
-  language_version: string;
-  content_base64: string;
-}
-
 export interface AgentRegistrationInput {
   application_id: string;
   application_secret: string;
@@ -575,9 +549,6 @@ export const api = {
   createUser: (input: UserCreateInput) => request<User>("POST", "/users", input),
   updateUser: (userID: string, input: UserUpdateInput) => request<User>("PUT", `/users/${enc(userID)}`, input),
 
-  agentArtifacts: () => request<AgentArtifactCatalog>("GET", "/agent-artifacts"),
-  uploadAgentArtifact: (input: AgentArtifactUploadInput) =>
-    request<AgentArtifactCatalogItem>("POST", "/agent-artifacts", input),
   registerAgent: (input: AgentRegistrationInput) =>
     request<Agent>(
       "POST",

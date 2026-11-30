@@ -155,15 +155,6 @@ spec:
               value: {{ .Values.api.env.eventOutboxDrainInterval | quote }}
             - name: OHMYRASP_EVENT_OUTBOX_DRAIN_BATCH_SIZE
               value: {{ .Values.api.env.eventOutboxDrainBatchSize | quote }}
-            {{- if .Values.api.artifacts.enabled }}
-            - name: OHMYRASP_AGENT_ARTIFACT_DIR
-              value: {{ .Values.api.artifacts.mountPath | quote }}
-            {{- end }}
-          {{- if .Values.api.artifacts.enabled }}
-          volumeMounts:
-            - name: agent-artifacts
-              mountPath: {{ .Values.api.artifacts.mountPath | quote }}
-          {{- end }}
           readinessProbe:
             httpGet:
               path: /readyz
@@ -176,13 +167,3 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-      {{- if .Values.api.artifacts.enabled }}
-      volumes:
-        - name: agent-artifacts
-          {{- if .Values.api.artifacts.persistence.enabled }}
-          persistentVolumeClaim:
-            claimName: {{ default "ohmyrasp-agent-artifacts" .Values.api.artifacts.persistence.existingClaim | quote }}
-          {{- else }}
-          emptyDir: {}
-          {{- end }}
-      {{- end }}

@@ -207,27 +207,6 @@ async function setupConsole(page: Page, roles: string[] = ["admin"]) {
     if (request.method() === "POST" && path.includes("/ignore")) return json(route, { ...state.agents[0], ignored_at: new Date().toISOString() });
     if (request.method() === "DELETE" && path.startsWith("/agents/")) return json(route, { ids: ["agent_1"], count: 1 });
 
-    if (request.method() === "GET" && path === "/agent-artifacts") {
-      return json(route, {
-        artifact_dir_configured: true,
-        generated_bootstrap_enabled: true,
-        items: [
-          {
-            filename: "ohmyrasp-agent-java-linux-x64-25.zip",
-            content_type: "application/zip",
-            md5: "abcd",
-            size: 4096,
-            language: "java",
-            system_type: "linux-x64",
-            language_version: "25",
-            source: "managed",
-            updated_at: "2026-06-02T00:00:00Z"
-          }
-        ]
-      });
-    }
-    if (request.method() === "POST" && path === "/agent-artifacts") return json(route, { filename: "agent.zip", md5: "efgh", size: 10 });
-
     if (request.method() === "GET" && path === "/events/recycle-bin") return json(route, { items: state.recycle });
     if (request.method() === "POST" && path === "/events/recycle-bin/delete") return json(route, { ids: ["event_1"], count: 1 });
     if (request.method() === "POST" && path === "/events/recycle-bin/restore") return json(route, { ids: ["event_old"], count: 1 });
@@ -351,7 +330,7 @@ test("saving another hardening setting leaves an inherited outside_request inher
   await expect(hardening.getByLabel("Mode")).toHaveValue("enforce");
 });
 
-test("instances expose onboarding, artifacts, mobile nav, and RBAC correctly", async ({ page }) => {
+test("instances expose onboarding, mobile nav, and RBAC correctly", async ({ page }) => {
   const { requests } = await setupConsole(page);
   await page.goto("/instances");
 
@@ -361,16 +340,7 @@ test("instances expose onboarding, artifacts, mobile nav, and RBAC correctly", a
   await register.getByRole("button", { name: "Register" }).click();
   await expect(page.getByText(/Agent registered/)).toBeVisible();
 
-  await page.setInputFiles('input[type="file"]', {
-    name: "agent.zip",
-    mimeType: "application/zip",
-    buffer: Buffer.from("zip")
-  });
-  await page.getByRole("button", { name: "Upload" }).click();
-  await expect(page.getByText("Artifact uploaded.")).toBeVisible();
-
   expect(requests.some((request) => request.path === "/agents/register" && request.headers["x-ohmyrasp-app-secret"] === "app-secret")).toBeTruthy();
-  expect(requests.some((request) => request.path === "/agent-artifacts" && request.method === "POST")).toBeTruthy();
 
   const viewerPage = await page.context().newPage();
   await setupConsole(viewerPage, ["viewer"]);

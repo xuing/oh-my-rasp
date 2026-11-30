@@ -156,128 +156,6 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	daemonToken, err := store.DaemonAccessToken(ctx)
-	if err != nil {
-		t.Fatalf("daemon token: %v", err)
-	}
-	if daemonToken.AccessToken == "" {
-		t.Fatalf("expected daemon access token: %#v", daemonToken)
-	}
-	if _, err := store.GetDaemonApplication(ctx, "wrong-token", app.ID); !errors.Is(err, control.ErrUnauthorized) {
-		t.Fatalf("expected wrong daemon app token to be unauthorized, got %v", err)
-	}
-	daemonApp, err := store.GetDaemonApplication(ctx, daemonToken.AccessToken, app.ID)
-	if err != nil {
-		t.Fatalf("get daemon application: %v", err)
-	}
-	if daemonApp.ApplicationID != app.ID || daemonApp.ApplicationSecret != app.Secret || daemonApp.Language != "java" {
-		t.Fatalf("unexpected daemon application: %#v", daemonApp)
-	}
-	if _, err := store.ReportDaemonWorkloads(ctx, "wrong-token", control.DaemonWorkloadReport{
-		NodeName:  fmt.Sprintf("node-%d", suffix),
-		Workloads: []control.DaemonWorkloadInput{{Type: "process", PID: 4242}},
-	}); !errors.Is(err, control.ErrUnauthorized) {
-		t.Fatalf("expected wrong daemon token to be unauthorized, got %v", err)
-	}
-	workloads, err := store.ReportDaemonWorkloads(ctx, daemonToken.AccessToken, control.DaemonWorkloadReport{
-		NodeName: fmt.Sprintf("node-%d", suffix),
-		Workloads: []control.DaemonWorkloadInput{
-			{Type: "process", PID: 4242, Cmdline: []string{"/usr/bin/java", "-jar", "app.jar"}},
-			{Type: "container", ContainerID: fmt.Sprintf("ctr-%d", suffix), ContainerName: "payments", ImageTag: "payments:1.0.0"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("report daemon workloads: %v", err)
-	}
-	if len(workloads) != 2 {
-		t.Fatalf("expected two daemon workloads, got %#v", workloads)
-	}
-	bound, err := store.BindDaemonWorkload(ctx, admin.ID, workloads[0].ID, app.ID)
-	if err != nil {
-		t.Fatalf("bind daemon workload: %v", err)
-	}
-	if bound.ApplicationID != app.ID {
-		t.Fatalf("expected daemon workload binding to persist, got %#v", bound)
-	}
-	if _, err := store.ListDaemonCommands(ctx, "wrong-token"); !errors.Is(err, control.ErrUnauthorized) {
-		t.Fatalf("expected wrong daemon command token to be unauthorized, got %v", err)
-	}
-	commands, err := store.ListDaemonCommands(ctx, daemonToken.AccessToken)
-	if err != nil {
-		t.Fatalf("list daemon commands: %v", err)
-	}
-	if !containsDaemonCommandWorkload(commands, app.ID, app.Secret, workloads[0].ID) {
-		t.Fatalf("expected daemon commands for bound workload, got %#v", commands)
-	}
-	if _, err := store.ReportDaemonInjection(ctx, "wrong-token", control.DaemonInjectionReport{WorkloadID: workloads[0].ID, Status: "injected"}); !errors.Is(err, control.ErrUnauthorized) {
-		t.Fatalf("expected wrong daemon injection token to be unauthorized, got %v", err)
-	}
-	if _, err := store.ReportDaemonInjection(ctx, daemonToken.AccessToken, control.DaemonInjectionReport{WorkloadID: workloads[0].ID, Status: "failed"}); !errors.Is(err, control.ErrInvalid) {
-		t.Fatalf("expected failed injection without error to be invalid, got %v", err)
-	}
-	injected, err := store.ReportDaemonInjection(ctx, daemonToken.AccessToken, control.DaemonInjectionReport{
-		WorkloadID:    workloads[0].ID,
-		Status:        "failed",
-		Error:         "jattach permission denied",
-		HelperID:      "helper-node-a",
-		HelperVersion: "1.2.3",
-		ReportedAt:    now(),
-	})
-	if err != nil {
-		t.Fatalf("report daemon injection: %v", err)
-	}
-	if injected.InjectionStatus != "failed" || injected.InjectionError != "jattach permission denied" || injected.InjectionHelperID != "helper-node-a" || injected.InjectionReportedAt.IsZero() {
-		t.Fatalf("unexpected daemon injection state: %#v", injected)
-	}
-	if _, err := store.ReportDaemonWorkloads(ctx, daemonToken.AccessToken, control.DaemonWorkloadReport{
-		NodeName:  fmt.Sprintf("node-%d", suffix),
-		Workloads: []control.DaemonWorkloadInput{{Type: "process", PID: 4242, Cmdline: []string{"/usr/bin/java", "-jar", "app.jar"}}},
-	}); err != nil {
-		t.Fatalf("re-report daemon workload: %v", err)
-	}
-	listedWorkloads, err := store.ListDaemonWorkloads(ctx)
-	if err != nil {
-		t.Fatalf("list daemon workloads: %v", err)
-	}
-	if !containsDaemonWorkloadBinding(listedWorkloads, workloads[0].ID, app.ID) {
-		t.Fatalf("expected daemon report to preserve binding in %#v", listedWorkloads)
-	}
-	if !containsDaemonWorkloadInjection(listedWorkloads, workloads[0].ID, "failed") {
-		t.Fatalf("expected daemon report to preserve injection state in %#v", listedWorkloads)
-	}
-	unbound, err := store.UnbindDaemonWorkload(ctx, admin.ID, workloads[0].ID)
-	if err != nil {
-		t.Fatalf("unbind daemon workload: %v", err)
-	}
-	if unbound.ApplicationID != "" {
-		t.Fatalf("expected daemon workload to be unbound, got %#v", unbound)
-	}
-	if unbound.InjectionStatus != "" {
-		t.Fatalf("expected unbind to clear daemon injection state, got %#v", unbound)
-	}
-	commands, err = store.ListDaemonCommands(ctx, daemonToken.AccessToken)
-	if err != nil {
-		t.Fatalf("list daemon commands after unbind: %v", err)
-	}
-	if containsDaemonCommandWorkload(commands, app.ID, app.Secret, workloads[0].ID) {
-		t.Fatalf("expected unbound workload to be removed from daemon commands, got %#v", commands)
-	}
-	rotatedDaemonToken, err := store.ResetDaemonAccessToken(ctx, admin.ID)
-	if err != nil {
-		t.Fatalf("reset daemon token: %v", err)
-	}
-	if rotatedDaemonToken.AccessToken == daemonToken.AccessToken {
-		t.Fatalf("expected daemon token rotation, got %#v", rotatedDaemonToken)
-	}
-	if _, err := store.ListDaemonCommands(ctx, daemonToken.AccessToken); !errors.Is(err, control.ErrUnauthorized) {
-		t.Fatalf("expected old daemon command token to be unauthorized, got %v", err)
-	}
-	if _, err := store.ReportDaemonWorkloads(ctx, daemonToken.AccessToken, control.DaemonWorkloadReport{
-		NodeName:  fmt.Sprintf("node-%d", suffix),
-		Workloads: []control.DaemonWorkloadInput{{Type: "process", PID: 5000}},
-	}); !errors.Is(err, control.ErrUnauthorized) {
-		t.Fatalf("expected old daemon token to be unauthorized, got %v", err)
-	}
 	policy, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: fmt.Sprintf("Default Web Protection %d", suffix)})
 	if err != nil {
 		t.Fatalf("create policy: %v", err)
@@ -702,13 +580,6 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if !containsApplication(apps, app.ID) {
 		t.Fatalf("expected persisted app %s in %#v", app.ID, apps)
 	}
-	reloadedWorkloads, err := reloaded.ListDaemonWorkloads(ctx)
-	if err != nil {
-		t.Fatalf("reload daemon workloads: %v", err)
-	}
-	if !containsDaemonWorkload(reloadedWorkloads, workloads[0].ID) {
-		t.Fatalf("expected persisted daemon workload %s in %#v", workloads[0].ID, reloadedWorkloads)
-	}
 }
 
 func containsEventForAgent(events []control.SecurityEvent, agentID string) bool {
@@ -760,47 +631,6 @@ func containsDependency(dependencies []control.Dependency, name string) bool {
 	for _, dep := range dependencies {
 		if dep.Name == name {
 			return true
-		}
-	}
-	return false
-}
-
-func containsDaemonWorkload(workloads []control.DaemonWorkload, workloadID string) bool {
-	for _, workload := range workloads {
-		if workload.ID == workloadID {
-			return true
-		}
-	}
-	return false
-}
-
-func containsDaemonWorkloadBinding(workloads []control.DaemonWorkload, workloadID string, appID string) bool {
-	for _, workload := range workloads {
-		if workload.ID == workloadID && workload.ApplicationID == appID {
-			return true
-		}
-	}
-	return false
-}
-
-func containsDaemonWorkloadInjection(workloads []control.DaemonWorkload, workloadID string, status string) bool {
-	for _, workload := range workloads {
-		if workload.ID == workloadID && workload.InjectionStatus == status {
-			return true
-		}
-	}
-	return false
-}
-
-func containsDaemonCommandWorkload(commands []control.DaemonCommandGroup, appID string, appSecret string, workloadID string) bool {
-	for _, command := range commands {
-		if command.ApplicationID != appID || command.ApplicationSecret != appSecret || command.Language != "java" {
-			continue
-		}
-		for _, workload := range command.Workloads {
-			if workload.ID == workloadID {
-				return true
-			}
 		}
 	}
 	return false

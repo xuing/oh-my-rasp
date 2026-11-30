@@ -42,7 +42,7 @@ The Go backend (`cmd/ohmyrasp-api`) uses `net/http`, `chi`, structured `slog` JS
 - Authentication, RBAC enforcement, application/environment inventory, secret rotation, and audit logging.
 - Policy set lifecycle (draft rules, validation, simulation, immutable version promotion, canary rollout, rollback) and agent registration, heartbeats, and policy pulls.
 - Ingestion and filtered queries for security events (plus soft-delete/restore/purge recycle bin), dependency inventory, baseline findings, and runtime overhead reports.
-- Daemon management (`/api/v1/daemon/*` plus legacy aliases `/v1/service/dl/agent` and `/v1/service/command` LZ4 websocket), operator agent-artifact catalog/upload (`OHMYRASP_AGENT_ARTIFACT_DIR`), maintenance cleanup, and alert rule evaluation.
+- System and application-scoped settings, maintenance cleanup, and alert rule evaluation.
 - Background workers (`AlertDeliveryWorker` and `EventOutboxWorker`) and Prometheus exposition at `/metrics` (optionally protected by `OHMYRASP_METRICS_TOKEN`).
 
 See [API Reference](api-reference.md) for endpoints and runtime configuration.
@@ -85,25 +85,22 @@ The control plane splits durable state, analytics, and volatile cache across thr
 
 | Store | Image | Owns | Durability & Failure Behavior |
 |---|---|---|---|
-| **PostgreSQL** | `postgres` | Organizations, users, hashed sessions, applications and secrets, environments, agents, daemon workloads/injection state, policy sets and immutable promoted versions, dependency inventory, baseline findings, settings, alert rules/deliveries, audit logs, and `event_ingest_outbox`. | Authoritative system of record (`api/internal/storage/migrations/postgres/`). Isolated local experiments can run with `OHMYRASP_STORE=memory`. |
+| **PostgreSQL** | `postgres` | Organizations, users, hashed sessions, applications and hashed secrets, environments, agents, policy sets and immutable promoted versions, dependency inventory, baseline findings, settings, alert rules/deliveries, audit logs, and `event_ingest_outbox`. | Authoritative system of record (`api/internal/storage/migrations/postgres/`). Isolated local experiments can run with `OHMYRASP_STORE=memory`. |
 | **ClickHouse** | `clickhouse/clickhouse-server` | Append-optimized security events, hook/performance/crash detail tables, dependency observations, and rule-overhead rollups (`api/internal/storage/migrations/clickhouse/`). | If ClickHouse is temporarily unreachable, the API writes incoming events to PostgreSQL `event_ingest_outbox` and `EventOutboxWorker` drains them when ClickHouse recovers. |
-| **Valkey** | `valkey/valkey` | Cached user sessions (`ohmyrasp:session:*`), epoch-versioned agent policy cache (`ohmyrasp:agent-policy:*`), and fixed-window rate-limit counters (`ohmyrasp:ratelimit:*`, default `600` req/`1m`). | Volatile cache only (`api/internal/storage/valkey/cache.go`). Rebuildable from PostgreSQL and live traffic; policy mutations bump the cache epoch to invalidate stale entries. |
-
-Uploaded Java agent ZIP artifacts are stored on disk under `OHMYRASP_AGENT_ARTIFACT_DIR` (`/var/lib/ohmyrasp/artifacts` in Compose and the `artifact-pvc` volume in Helm).
+| **Valkey** | `valkey/valkey` | Cached user sessions (`ohmyrasp:session:*`), epoch-versioned agent policy cache (`ohmyrasp:agent-policy:*`), atomic fixed-window rate-limit counters (`ohmyrasp:ratelimit:*`, default `600` req/`1m`), and distributed login throttle state (`ohmyrasp:login-throttle:*`). | Volatile cache only (`api/internal/storage/valkey/cache.go`). Rebuildable from PostgreSQL and live traffic; policy mutations bump the cache epoch to invalidate stale entries. |
 
 ## RBAC and Audit Boundaries
 
 Access control (`api/internal/control/types.go`, `api/internal/httpapi/rbac.go`) separates human operators from workload/agent callers:
 
 - **Human roles**:
-  - `viewer`: read access across applications, agents, daemon inventory, policies, events, analytics, settings, alert rules/deliveries, and audit logs.
-  - `security_engineer`: all `viewer` permissions plus managing applications (including secret rotation), agents, daemon bindings/artifacts, policies/evaluation, event lifecycle (including recycle bin), settings, and alert rules.
+  - `viewer`: read access across applications, agents, policies, events, analytics, settings, alert rules/deliveries, and audit logs.
+  - `security_engineer`: all `viewer` permissions plus managing applications (including secret rotation), agents, policies/evaluation, event lifecycle (including recycle bin), settings, and alert rules.
   - `admin`: all `security_engineer` permissions plus user account reads and administration (`users:read`, `users:manage`). Disabling a user revokes sessions in both PostgreSQL and Valkey.
 - **Machine credentials**:
   - Agent and application endpoints require `X-OhMyRasp-App-ID` and `X-OhMyRasp-App-Secret`.
-  - Daemon inventory, artifact download, and command endpoints authenticate with rotated daemon tokens.
   - `/metrics` is unauthenticated unless `OHMYRASP_METRICS_TOKEN` is set (`Authorization: Bearer <token>`).
-- **Audit trail**: mutating operations on users, applications, secrets, environments, daemon tokens/workloads, agents, policies, agent artifact uploads, settings, maintenance cleanup (`CLEAR_OPERATIONAL_DATA` confirmation required), alert rules, and event recycle-bin/ingest paths emit `RecordAuditLog` entries persisted in PostgreSQL.
+- **Audit trail**: mutating operations on users, applications, secrets, environments, agents, policies, settings, maintenance cleanup (`CLEAR_OPERATIONAL_DATA` confirmation required), alert rules, and event recycle-bin/ingest paths emit `RecordAuditLog` entries persisted in PostgreSQL.
 
 ## Related Documentation
 

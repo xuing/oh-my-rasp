@@ -33,7 +33,6 @@ func main() {
 	}
 	defer cleanup()
 	server := httpapi.NewServer(store, logger)
-	server.WithAgentArtifactDir(env("OHMYRASP_AGENT_ARTIFACT_DIR", ""))
 	server.WithMetricsCacheTTL(envDuration("OHMYRASP_METRICS_CACHE_TTL", 10*time.Second))
 	if trustedRaw := env("OHMYRASP_TRUSTED_PROXIES", ""); trustedRaw != "" {
 		trustedProxies, err := httpapi.ParseTrustedProxies(trustedRaw)

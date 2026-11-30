@@ -146,10 +146,10 @@ func (s *Store) EnsureSeedData(ctx context.Context) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview, agent_secret_value)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id) DO NOTHING
-	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), secretPreview(defaultAppSecret), defaultAppSecret)
+	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), secretPreview(defaultAppSecret))
 	if err != nil {
 		return err
 	}
@@ -481,9 +481,9 @@ func (s *Store) CreateApplication(ctx context.Context, actorID string, input con
 	}
 	defer rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview, agent_secret_value, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-	`, app.ID, s.organizationID, app.Name, app.Description, hashSecret(app.Secret), secretPreview(app.Secret), app.Secret, app.CreatedAt); err != nil {
+		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+	`, app.ID, s.organizationID, app.Name, app.Description, hashSecret(app.Secret), secretPreview(app.Secret), app.CreatedAt); err != nil {
 		return control.Application{}, mapConstraintError(err)
 	}
 	for _, setting := range control.DefaultApplicationSettings(app.ID, "", app.CreatedAt) {
@@ -519,8 +519,8 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, app
 	row := tx.QueryRowContext(ctx, `
 		WITH updated AS (
 			UPDATE applications
-			SET secret_hash = $1, secret_preview = $2, agent_secret_value = $3, updated_at = $4
-			WHERE id = $5 AND organization_id = $6 AND deleted_at IS NULL
+			SET secret_hash = $1, secret_preview = $2, updated_at = $3
+			WHERE id = $4 AND organization_id = $5 AND deleted_at IS NULL
 			RETURNING id, name, description, created_at,
 				COALESCE(policy_id, '') AS policy_id,
 				COALESCE(policy_version, 0) AS policy_version
@@ -530,7 +530,7 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, app
 		FROM updated u
 		LEFT JOIN environments e ON e.application_id = u.id
 		GROUP BY u.id, u.name, u.description, u.created_at, u.policy_id, u.policy_version
-	`, hashSecret(secret), secretPreview(secret), secret, now, appID, s.organizationID)
+	`, hashSecret(secret), secretPreview(secret), now, appID, s.organizationID)
 	var app control.Application
 	var envIDs string
 	if err := row.Scan(&app.ID, &app.Name, &app.Description, &app.CreatedAt, &app.PolicyID, &app.PolicyVersion, &envIDs); err != nil {
@@ -569,13 +569,6 @@ func (s *Store) DeleteApplication(ctx context.Context, actorID string, appID str
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.ErrNotFound
 		}
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE daemon_workloads
-		SET application_id = NULL, updated_at = $1
-		WHERE application_id = $2
-	`, now, appID); err != nil {
 		return err
 	}
 	if err := s.audit(ctx, tx, actorID, "application.delete", appID, map[string]any{"name": name}); err != nil {
@@ -623,355 +616,6 @@ func (s *Store) CreateEnvironment(ctx context.Context, actorID string, appID str
 		return control.Environment{}, err
 	}
 	return env, nil
-}
-
-func (s *Store) DaemonAccessToken(ctx context.Context) (control.DaemonAccessToken, error) {
-	return s.daemonAccessToken(ctx, s.db)
-}
-
-func (s *Store) ResetDaemonAccessToken(ctx context.Context, actorID string) (control.DaemonAccessToken, error) {
-	token := control.NewSecret()
-	updatedAt := s.now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.DaemonAccessToken{}, err
-	}
-	defer rollback(tx)
-	row := tx.QueryRowContext(ctx, `
-		INSERT INTO daemon_settings (id, access_token, updated_by, updated_at)
-		VALUES (TRUE, $1, NULLIF($2, ''), $3)
-		ON CONFLICT (id)
-		DO UPDATE SET access_token = EXCLUDED.access_token, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-		RETURNING access_token, updated_at
-	`, token, actorID, updatedAt)
-	var result control.DaemonAccessToken
-	if err := row.Scan(&result.AccessToken, &result.UpdatedAt); err != nil {
-		return control.DaemonAccessToken{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "daemon.token.reset", "daemon", nil); err != nil {
-		return control.DaemonAccessToken{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.DaemonAccessToken{}, err
-	}
-	return result, nil
-}
-
-func (s *Store) GetDaemonApplication(ctx context.Context, accessToken string, appID string) (control.DaemonApplication, error) {
-	token, err := s.daemonAccessToken(ctx, s.db)
-	if err != nil {
-		return control.DaemonApplication{}, err
-	}
-	if accessToken == "" || accessToken != token.AccessToken {
-		return control.DaemonApplication{}, control.ErrUnauthorized
-	}
-	var app control.DaemonApplication
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, COALESCE(agent_secret_value, '')
-		FROM applications
-		WHERE id = $1
-			AND organization_id = $2
-			AND deleted_at IS NULL
-			AND agent_secret_value IS NOT NULL
-			AND agent_secret_value <> ''
-	`, strings.TrimSpace(appID), s.organizationID)
-	if err := row.Scan(&app.ApplicationID, &app.ApplicationSecret); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return control.DaemonApplication{}, control.ErrNotFound
-		}
-		return control.DaemonApplication{}, err
-	}
-	app.Language = "java"
-	return app, nil
-}
-
-func (s *Store) ReportDaemonWorkloads(ctx context.Context, accessToken string, report control.DaemonWorkloadReport) ([]control.DaemonWorkload, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer rollback(tx)
-	token, err := s.daemonAccessToken(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	if accessToken == "" || accessToken != token.AccessToken {
-		return nil, control.ErrUnauthorized
-	}
-	now := s.now().UTC()
-	workloads := make([]control.DaemonWorkload, 0, len(report.Workloads))
-	for _, input := range report.Workloads {
-		workload, err := control.PrepareAndValidateDaemonWorkload(report.NodeName, input, now)
-		if err != nil {
-			return nil, err
-		}
-		cmdline, err := json.Marshal(workload.Cmdline)
-		if err != nil {
-			return nil, err
-		}
-		row := tx.QueryRowContext(ctx, `
-			INSERT INTO daemon_workloads (
-				id, node_name, type, pid, cmdline, container_id, container_name,
-				image_id, image_tag, observed_at, updated_at
-			)
-			VALUES ($1, $2, $3, NULLIF($4, 0), $5::jsonb, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), $10, $11)
-			ON CONFLICT (id)
-			DO UPDATE SET
-				node_name = EXCLUDED.node_name,
-				type = EXCLUDED.type,
-				pid = EXCLUDED.pid,
-				cmdline = EXCLUDED.cmdline,
-				container_id = EXCLUDED.container_id,
-				container_name = EXCLUDED.container_name,
-				image_id = EXCLUDED.image_id,
-				image_tag = EXCLUDED.image_tag,
-				observed_at = EXCLUDED.observed_at,
-				updated_at = EXCLUDED.updated_at
-			RETURNING id, COALESCE(application_id, ''), node_name, type, COALESCE(pid, 0), cmdline::text,
-				COALESCE(container_id, ''), COALESCE(container_name, ''), COALESCE(image_id, ''), COALESCE(image_tag, ''),
-				COALESCE(injection_status, ''), COALESCE(injection_error, ''), COALESCE(injection_helper_id, ''), COALESCE(injection_helper_version, ''),
-				injection_reported_at, injection_status_updated_at,
-				observed_at, updated_at
-		`, workload.ID, workload.NodeName, workload.Type, workload.PID, string(cmdline), workload.ContainerID, workload.ContainerName, workload.ImageID, workload.ImageTag, workload.ObservedAt.UTC(), workload.UpdatedAt.UTC())
-		reported, err := scanDaemonWorkload(row)
-		if err != nil {
-			return nil, err
-		}
-		workloads = append(workloads, reported)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return workloads, nil
-}
-
-func (s *Store) ListDaemonWorkloads(ctx context.Context) ([]control.DaemonWorkload, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, COALESCE(application_id, ''), node_name, type, COALESCE(pid, 0), cmdline::text,
-			COALESCE(container_id, ''), COALESCE(container_name, ''), COALESCE(image_id, ''), COALESCE(image_tag, ''),
-			COALESCE(injection_status, ''), COALESCE(injection_error, ''), COALESCE(injection_helper_id, ''), COALESCE(injection_helper_version, ''),
-			injection_reported_at, injection_status_updated_at,
-			observed_at, updated_at
-		FROM daemon_workloads
-		ORDER BY updated_at DESC, id
-		LIMIT 1000
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	workloads := []control.DaemonWorkload{}
-	for rows.Next() {
-		workload, err := scanDaemonWorkload(rows)
-		if err != nil {
-			return nil, err
-		}
-		workloads = append(workloads, workload)
-	}
-	return workloads, rows.Err()
-}
-
-func (s *Store) ListDaemonCommands(ctx context.Context, accessToken string) ([]control.DaemonCommandGroup, error) {
-	token, err := s.daemonAccessToken(ctx, s.db)
-	if err != nil {
-		return nil, err
-	}
-	if accessToken == "" || accessToken != token.AccessToken {
-		return nil, control.ErrUnauthorized
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.id, COALESCE(a.agent_secret_value, ''), w.id, COALESCE(w.application_id, ''), w.node_name, w.type, COALESCE(w.pid, 0), w.cmdline::text,
-			COALESCE(w.container_id, ''), COALESCE(w.container_name, ''), COALESCE(w.image_id, ''), COALESCE(w.image_tag, ''),
-			COALESCE(w.injection_status, ''), COALESCE(w.injection_error, ''), COALESCE(w.injection_helper_id, ''), COALESCE(w.injection_helper_version, ''),
-			w.injection_reported_at, w.injection_status_updated_at,
-			w.observed_at, w.updated_at
-		FROM daemon_workloads w
-		JOIN applications a ON a.id = w.application_id
-		WHERE a.organization_id = $1
-			AND a.deleted_at IS NULL
-			AND a.agent_secret_value IS NOT NULL
-			AND a.agent_secret_value <> ''
-		ORDER BY a.id, w.id
-	`, s.organizationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	groupByApp := map[string]*control.DaemonCommandGroup{}
-	var appOrder []string
-	for rows.Next() {
-		var appID string
-		var appSecret string
-		workload, err := scanDaemonWorkloadWithPrefix(rows, &appID, &appSecret)
-		if err != nil {
-			return nil, err
-		}
-		group, ok := groupByApp[appID]
-		if !ok {
-			group = &control.DaemonCommandGroup{
-				ApplicationID:     appID,
-				ApplicationSecret: appSecret,
-				Language:          "java",
-				Workloads:         []control.DaemonWorkload{},
-			}
-			groupByApp[appID] = group
-			appOrder = append(appOrder, appID)
-		}
-		group.Workloads = append(group.Workloads, workload)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	commands := make([]control.DaemonCommandGroup, 0, len(appOrder))
-	for _, appID := range appOrder {
-		commands = append(commands, *groupByApp[appID])
-	}
-	return commands, nil
-}
-
-func (s *Store) ReportDaemonInjection(ctx context.Context, accessToken string, input control.DaemonInjectionReport) (control.DaemonWorkload, error) {
-	token, err := s.daemonAccessToken(ctx, s.db)
-	if err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	if accessToken == "" || accessToken != token.AccessToken {
-		return control.DaemonWorkload{}, control.ErrUnauthorized
-	}
-	now := s.now().UTC()
-	report, err := control.PrepareDaemonInjectionReport(input, now)
-	if err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	row := s.db.QueryRowContext(ctx, `
-		UPDATE daemon_workloads
-		SET injection_status = $2,
-			injection_error = NULLIF($3, ''),
-			injection_helper_id = NULLIF($4, ''),
-			injection_helper_version = NULLIF($5, ''),
-			injection_reported_at = $6,
-			injection_status_updated_at = $7,
-			updated_at = $7
-		WHERE id = $1
-		RETURNING id, COALESCE(application_id, ''), node_name, type, COALESCE(pid, 0), cmdline::text,
-			COALESCE(container_id, ''), COALESCE(container_name, ''), COALESCE(image_id, ''), COALESCE(image_tag, ''),
-			COALESCE(injection_status, ''), COALESCE(injection_error, ''), COALESCE(injection_helper_id, ''), COALESCE(injection_helper_version, ''),
-			injection_reported_at, injection_status_updated_at,
-			observed_at, updated_at
-	`, report.WorkloadID, report.Status, report.Error, report.HelperID, report.HelperVersion, report.ReportedAt, now)
-	workload, err := scanDaemonWorkload(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.DaemonWorkload{}, control.ErrNotFound
-	}
-	if err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	return workload, nil
-}
-
-func (s *Store) BindDaemonWorkload(ctx context.Context, actorID string, workloadID string, applicationID string) (control.DaemonWorkload, error) {
-	if strings.TrimSpace(applicationID) == "" {
-		return control.DaemonWorkload{}, fmt.Errorf("%w: application id is required", control.ErrInvalid)
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	defer rollback(tx)
-	exists, err := rowExists(ctx, tx, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, applicationID, s.organizationID)
-	if err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	if !exists {
-		return control.DaemonWorkload{}, control.ErrNotFound
-	}
-	row := tx.QueryRowContext(ctx, `
-		UPDATE daemon_workloads
-		SET application_id = $2,
-			injection_status = NULL,
-			injection_error = NULL,
-			injection_helper_id = NULL,
-			injection_helper_version = NULL,
-			injection_reported_at = NULL,
-			injection_status_updated_at = NULL,
-			updated_at = $3
-		WHERE id = $1
-		RETURNING id, COALESCE(application_id, ''), node_name, type, COALESCE(pid, 0), cmdline::text,
-			COALESCE(container_id, ''), COALESCE(container_name, ''), COALESCE(image_id, ''), COALESCE(image_tag, ''),
-			COALESCE(injection_status, ''), COALESCE(injection_error, ''), COALESCE(injection_helper_id, ''), COALESCE(injection_helper_version, ''),
-			injection_reported_at, injection_status_updated_at,
-			observed_at, updated_at
-	`, workloadID, applicationID, s.now().UTC())
-	workload, err := scanDaemonWorkload(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.DaemonWorkload{}, control.ErrNotFound
-	}
-	if err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "daemon.workload.bind", workloadID, map[string]any{"application_id": applicationID, "node_name": workload.NodeName, "type": workload.Type}); err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	return workload, nil
-}
-
-func (s *Store) UnbindDaemonWorkload(ctx context.Context, actorID string, workloadID string) (control.DaemonWorkload, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	defer rollback(tx)
-	row := tx.QueryRowContext(ctx, `
-		UPDATE daemon_workloads
-		SET application_id = NULL,
-			injection_status = NULL,
-			injection_error = NULL,
-			injection_helper_id = NULL,
-			injection_helper_version = NULL,
-			injection_reported_at = NULL,
-			injection_status_updated_at = NULL,
-			updated_at = $2
-		WHERE id = $1
-		RETURNING id, COALESCE(application_id, ''), node_name, type, COALESCE(pid, 0), cmdline::text,
-			COALESCE(container_id, ''), COALESCE(container_name, ''), COALESCE(image_id, ''), COALESCE(image_tag, ''),
-			COALESCE(injection_status, ''), COALESCE(injection_error, ''), COALESCE(injection_helper_id, ''), COALESCE(injection_helper_version, ''),
-			injection_reported_at, injection_status_updated_at,
-			observed_at, updated_at
-	`, workloadID, s.now().UTC())
-	workload, err := scanDaemonWorkload(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.DaemonWorkload{}, control.ErrNotFound
-	}
-	if err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "daemon.workload.unbind", workloadID, map[string]any{"node_name": workload.NodeName, "type": workload.Type}); err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	return workload, nil
-}
-
-func (s *Store) daemonAccessToken(ctx context.Context, q queryer) (control.DaemonAccessToken, error) {
-	token := control.NewSecret()
-	updatedAt := s.now().UTC()
-	if _, err := q.ExecContext(ctx, `
-		INSERT INTO daemon_settings (id, access_token, updated_by, updated_at)
-		VALUES (TRUE, $1, 'system', $2)
-		ON CONFLICT (id) DO NOTHING
-	`, token, updatedAt); err != nil {
-		return control.DaemonAccessToken{}, err
-	}
-	row := q.QueryRowContext(ctx, `SELECT access_token, updated_at FROM daemon_settings WHERE id = TRUE`)
-	var result control.DaemonAccessToken
-	if err := row.Scan(&result.AccessToken, &result.UpdatedAt); err != nil {
-		return control.DaemonAccessToken{}, err
-	}
-	return result, nil
 }
 
 func (s *Store) ListAgents(ctx context.Context, queries ...control.AgentQuery) ([]control.Agent, error) {
@@ -3350,58 +2994,6 @@ func hasRole(roles []control.Role, role control.Role) bool {
 		}
 	}
 	return false
-}
-
-func scanDaemonWorkloadWithPrefix(row interface {
-	Scan(...any) error
-}, prefixes ...*string) (control.DaemonWorkload, error) {
-	var workload control.DaemonWorkload
-	var cmdlineJSON string
-	var injectionReportedAt sql.NullTime
-	var injectionStatusUpdatedAt sql.NullTime
-	targets := make([]any, 0, len(prefixes)+18)
-	for _, prefix := range prefixes {
-		targets = append(targets, prefix)
-	}
-	targets = append(targets,
-		&workload.ID,
-		&workload.ApplicationID,
-		&workload.NodeName,
-		&workload.Type,
-		&workload.PID,
-		&cmdlineJSON,
-		&workload.ContainerID,
-		&workload.ContainerName,
-		&workload.ImageID,
-		&workload.ImageTag,
-		&workload.InjectionStatus,
-		&workload.InjectionError,
-		&workload.InjectionHelperID,
-		&workload.InjectionHelperVersion,
-		&injectionReportedAt,
-		&injectionStatusUpdatedAt,
-		&workload.ObservedAt,
-		&workload.UpdatedAt,
-	)
-	if err := row.Scan(targets...); err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	if err := json.Unmarshal([]byte(cmdlineJSON), &workload.Cmdline); err != nil {
-		return control.DaemonWorkload{}, err
-	}
-	if injectionReportedAt.Valid {
-		workload.InjectionReportedAt = injectionReportedAt.Time
-	}
-	if injectionStatusUpdatedAt.Valid {
-		workload.InjectionStatusUpdatedAt = injectionStatusUpdatedAt.Time
-	}
-	return workload, nil
-}
-
-func scanDaemonWorkload(row interface {
-	Scan(...any) error
-}) (control.DaemonWorkload, error) {
-	return scanDaemonWorkloadWithPrefix(row)
 }
 
 func scanAgent(row interface {

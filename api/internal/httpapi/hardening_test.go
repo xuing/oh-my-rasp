@@ -65,14 +65,14 @@ func TestWriteErrorDoesNotLeakInternalErrors(t *testing.T) {
 	}
 }
 
-// Finding 2: rate limiting must cover /metrics and daemon service routes while
+// Finding 2: rate limiting must cover /metrics and non-health routes while
 // leaving liveness/readiness probes untouched.
-func TestRateLimiterGuardsMetricsAndDaemonRoutes(t *testing.T) {
+func TestRateLimiterGuardsMetricsAndVersionRoutes(t *testing.T) {
 	handler := NewServer(testMemoryStore(time.Now), discardLogger()).
 		WithRateLimiter(staticLimiter{allowed: false}, 1, time.Minute).
 		Routes()
 
-	for _, path := range []string{"/metrics", "/v1/service/dl/agent"} {
+	for _, path := range []string{"/metrics", "/v1/version"} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusTooManyRequests {

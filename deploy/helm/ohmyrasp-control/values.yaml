@@ -53,17 +53,6 @@ api:
     eventOutboxDrainEnabled: "true"
     eventOutboxDrainInterval: 15s
     eventOutboxDrainBatchSize: "200"
-  artifacts:
-    enabled: true
-    mountPath: /var/lib/ohmyrasp/artifacts
-    persistence:
-      enabled: false
-      existingClaim: ""
-      annotations: {}
-      storageClassName: ""
-      accessModes:
-        - ReadWriteOnce
-      size: 10Gi
 
 migrations:
   enabled: true

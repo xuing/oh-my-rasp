@@ -131,9 +131,6 @@ export function useVersion() {
 export function useEdition() {
   return useQuery({ queryKey: ["edition"], queryFn: api.edition, staleTime: 5 * 60_000 });
 }
-export function useAgentArtifacts() {
-  return useQuery({ queryKey: ["agent-artifacts"], queryFn: api.agentArtifacts, staleTime: 30_000 });
-}
 
 /** Invalidate a set of query keys after a mutation. */
 export function useInvalidator() {
