@@ -211,7 +211,10 @@ final class NetworkHooks {
       RequestContext request = OhMyRaspHooks.currentRequest();
       if (LookupRoute.LOGIN_LOOKUP.equals(operation)) {
         var policy = HookEmission.policy();
-        boolean policySelectsGeneral = policy.loaded() && policy.selectsAlgorithm("jndi_disable_all");
+        boolean policySelectsGeneral =
+            policy.loaded()
+                && policy.selectsAlgorithm("jndi_disable_all")
+                && AgentRuntime.get().isAlgorithmEnabled("jndi_disable_all");
         boolean deferToGeneralPolicy = policySelectsGeneral && !policy.selectsAlgorithm("jndi_jaas_config");
         if (!deferToGeneralPolicy && request.active() && AgentRuntime.get().isAlgorithmEnabled("jndi_jaas_config")) {
           HookEmission.emitTimed(RemoteResourceDetector.detectJndi(url, request, operation),

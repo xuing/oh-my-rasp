@@ -157,16 +157,36 @@ def run_scorecard(
         else:
             steps.append({"name": "vulhub-replay-12", "ok": False, "skipped": True, "reason": "OHMYRASP_VULHUB_ROOT not set or missing"})
 
-    # 5. Optional A/B startup benchmark evidence
+    # 5. Optional A/B startup benchmark evidence (fail-closed validation of samples & artifact hashes)
     if bench_json and bench_json.is_file():
         bdata = json.loads(bench_json.read_text(encoding="utf-8"))
         bverdict = str(bdata.get("verdict", "inconclusive"))
-        bench_ok = not bverdict.startswith("slower") and bverdict != "inconclusive"
+        runs_per_side = bdata.get("runs_per_side")
+        side_summaries = [
+            v for v in bdata.values()
+            if isinstance(v, dict) and "jar_sha256" in v and "samples" in v
+        ]
+        samples_valid = (
+            isinstance(runs_per_side, int)
+            and runs_per_side > 0
+            and bool(bdata.get("expected_state"))
+            and len(side_summaries) == 2
+            and all(
+                s.get("ok") == runs_per_side
+                and isinstance(s.get("samples"), list)
+                and len(s["samples"]) == runs_per_side
+                and isinstance(s.get("jar_sha256"), str)
+                and len(s["jar_sha256"]) == 64
+                for s in side_summaries
+            )
+        )
+        bench_ok = samples_valid and not bverdict.startswith("slower") and bverdict != "inconclusive"
         performance = {
-            "status": "measured",
+            "status": "measured" if samples_valid else "invalid",
             "ok": bench_ok,
             "source": str(bench_json),
             "verdict": bverdict,
+            "runs_per_side": runs_per_side,
             "total_delta_pct": bdata.get("total_delta_pct"),
             "startup_delta_pct": bdata.get("startup_delta_pct"),
             "load_delta_pct": bdata.get("load_delta_pct"),

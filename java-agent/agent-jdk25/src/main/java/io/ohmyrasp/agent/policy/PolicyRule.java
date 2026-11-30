@@ -201,10 +201,31 @@ public final class PolicyRule {
         case "!=" -> isAlgorithmField
             ? !any(values, item -> PolicyRule.sameAlgorithm(item, value))
             : !any(values, item -> item.equalsIgnoreCase(value));
-        case "matches" -> any(values, item -> regex.matcher(item).find());
+        case "matches" -> isAlgorithmField
+            ? any(values, item -> regex.matcher(item).find()
+                || (RuleIds.isKnown(item) && regex.matcher(RuleIds.canonical(item)).find()))
+            : any(values, item -> regex.matcher(item).find());
         default -> {
           String needle = value.toLowerCase(Locale.ROOT);
-          yield any(values, item -> item.toLowerCase(Locale.ROOT).contains(needle));
+          String canonicalNeedle =
+              isAlgorithmField && RuleIds.isKnown(value)
+                  ? RuleIds.canonical(value).toLowerCase(Locale.ROOT)
+                  : "";
+          yield any(values, item -> {
+            String lower = item.toLowerCase(Locale.ROOT);
+            if (lower.contains(needle)) {
+              return true;
+            }
+            if (!canonicalNeedle.isEmpty() && lower.contains(canonicalNeedle)) {
+              return true;
+            }
+            if (isAlgorithmField && RuleIds.isKnown(item)) {
+              String canonicalItem = RuleIds.canonical(item).toLowerCase(Locale.ROOT);
+              return canonicalItem.contains(needle)
+                  || (!canonicalNeedle.isEmpty() && canonicalItem.contains(canonicalNeedle));
+            }
+            return false;
+          });
         }
       };
     }

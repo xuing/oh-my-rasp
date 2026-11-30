@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.sql.SqlStatement;
 import io.ohmyrasp.agent.sql.MyBatisSqlTrace;
+import io.ohmyrasp.agent.sql.MysqlDeserializationUrl;
 import java.net.URL;
 import java.util.List;
 import java.util.Locale;
@@ -205,9 +206,7 @@ final class BackportSqlHooks {
     if (lower.startsWith("jdbc:derby:")) {
       return ORD_JDBC_DERBY_CODE_LOADING;
     }
-    if (lower.startsWith("jdbc:mysql:")
-        || lower.startsWith("jdbc:mariadb:")
-        || lower.startsWith("jdbc:aws-wrapper:mysql:")) {
+    if (MysqlDeserializationUrl.driver(url) != null) {
       return ORD_JDBC_MYSQL_DESERIALIZATION;
     }
     return -1;

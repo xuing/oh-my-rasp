@@ -49,6 +49,9 @@ pub fn now_minute_rfc3339() -> String {
 /// (e.g. `2026-06-06T12:34:56.789Z` -> `2026-06-06T12:34:00Z`).
 pub fn rfc3339_to_minute(ts: &str) -> Option<String> {
     let trimmed = ts.trim();
+    if !trimmed.is_ascii() {
+        return None;
+    }
     let b = trimmed.as_bytes();
     if b.len() < 20
         || b[4] != b'-'
@@ -604,5 +607,20 @@ mod tests {
             let err = ensure_private_dir(Path::new("/tmp"), 0o700).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
         }
+    }
+
+    #[test]
+    fn rfc3339_to_minute_handles_valid_offsets_and_rejects_multibyte_utf8_without_panic() {
+        assert_eq!(
+            rfc3339_to_minute("2026-06-06T12:34:56.789Z").as_deref(),
+            Some("2026-06-06T12:34:00Z")
+        );
+        assert_eq!(
+            rfc3339_to_minute("2026-06-06T14:34:56+02:00").as_deref(),
+            Some("2026-06-06T12:34:00Z")
+        );
+        // Multi-byte UTF-8 crossing byte offsets must return None cleanly, never panic.
+        assert_eq!(rfc3339_to_minute("2026-06-06T12:34:éZ"), None);
+        assert_eq!(rfc3339_to_minute("2026-06-06T12:34:5😀Z"), None);
     }
 }

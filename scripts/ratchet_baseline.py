@@ -259,15 +259,24 @@ def check_monotonic_against(base_baseline: dict, candidate_baseline: dict) -> li
     return violations
 
 
-def load_baseline_from_git_ref(ref: str, rel_path: str = "scripts/ratchets.json") -> dict | None:
+def load_baseline_from_git_ref(ref: str, rel_path: str = "scripts/ratchets.json") -> tuple[dict | None, str | None]:
+    """Load baseline JSON from git REF. Fails closed when REF itself does not resolve."""
+    verify = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    if verify.returncode != 0:
+        return None, f"ratchet-monotonic: git ref {ref!r} does not resolve to a valid commit"
     proc = subprocess.run(
         ["git", "-C", str(ROOT), "show", f"{ref}:{rel_path}"],
         capture_output=True,
         text=True,
     )
     if proc.returncode != 0:
-        return None
-    return json.loads(proc.stdout)
+        # Valid historical commit that predates scripts/ratchets.json.
+        return None, None
+    return json.loads(proc.stdout), None
 
 
 def prune_baseline(baseline: dict, measured: dict[str, int]) -> tuple[dict, int]:
@@ -306,8 +315,10 @@ def main() -> int:
 
     if args.against_git_ref:
         rel = str(args.baseline.resolve().relative_to(ROOT.resolve()))
-        base_doc = load_baseline_from_git_ref(args.against_git_ref, rel)
-        if base_doc is not None:
+        base_doc, ref_err = load_baseline_from_git_ref(args.against_git_ref, rel)
+        if ref_err:
+            failures.append(ref_err)
+        elif base_doc is not None:
             failures.extend(check_monotonic_against(base_doc, baseline))
 
     if args.prune:

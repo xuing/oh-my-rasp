@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.sql.MyBatisSqlTrace;
+import io.ohmyrasp.agent.sql.MysqlDeserializationUrl;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,12 +41,7 @@ final class SqlHooks {
     try {
       RequestContext request = OhMyRaspHooks.currentRequest();
       String reason = MyBatisSqlTrace.controlAtJdbc(query, jdbcReceiver);
-      var policy = HookEmission.policy();
-      boolean policySelectsGeneralSql =
-          policy.loaded() && (policy.selectsAlgorithm("sql_userinput") || policy.selectsAlgorithm("sql_policy"));
-      boolean deferToGeneralSqlPolicy =
-          policySelectsGeneralSql && !policy.selectsAlgorithm("sql_identifier_injection");
-      if (!deferToGeneralSqlPolicy && reason != null && AgentRuntime.get().isAlgorithmEnabled("sql_identifier_injection")) {
+      if (reason != null && AgentRuntime.get().isAlgorithmEnabled("sql_identifier_injection")) {
         var redacted = new RequestContext(request.method(), request.uri(), "", Map.of(), Map.of());
         var finding = Detection.log("sql", "sql_identifier_injection", 95,
             "A raw mapper substitution introduced SQL control at JDBC", redacted,
@@ -53,7 +49,7 @@ final class SqlHooks {
         HookEmission.emitTimed(Optional.of(finding), algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm),
             ORD_SQL_IDENTIFIER, started);
         // A managed policy may independently select the existing JDBC classifier.
-        if (!policySelectsGeneralSql) return;
+        if (!HookEmission.policy().loaded()) return;
       }
       HookEmission.emitTimed(JdbcDetector.detectSql(query, request, jdbcReceiver),
           algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm), ORD_SQL_USERINPUT, started);
@@ -130,9 +126,7 @@ final class SqlHooks {
     if (lower.startsWith("jdbc:h2:")) {
       return ORD_JDBC_H2_INIT;
     }
-    if (lower.startsWith("jdbc:mysql:")
-        || lower.startsWith("jdbc:mariadb:")
-        || lower.startsWith("jdbc:aws-wrapper:mysql:")) {
+    if (MysqlDeserializationUrl.driver(url) != null) {
       return ORD_JDBC_MYSQL_DESERIALIZATION;
     }
     return -1;
