@@ -1,26 +1,54 @@
-//! Cloud forwarder with offline buffering.
+//! Cloud forwarder: decoupled HTTP Shipper (Task 2) and Control/Heartbeat
+//! manager (Task 3) backed by the crash-safe segmented WAL [`Outbox`].
 //!
-//! Owns the cloud identity lifecycle (register + periodic heartbeat) and ships
-//! enriched detection events to the control plane. When the cloud is disabled or
-//! unreachable, events accumulate in a bounded, disk-backed outbox and are
-//! replayed once connectivity returns — this is the "offline + realtime" duality
-//! the project asked for.
+//! Task topology (see `main.rs` for Task 1, the Tailer + WAL Writer):
+//! - **Task 1 (Tailer + WAL Writer)**: zero network I/O; appends detections to
+//!   [`Outbox`], commits `spool.cursor.json`, and signals `wal_notify`.
+//! - **Task 2 (HTTP Shipper)**: wakes on `wal_notify` or backoff timer, peeks
+//!   pending records from [`Outbox`], uploads with typed error handling (dead-
+//!   lettering `400`/`413`/`422`, retaining on `401`/`403`/`404`, honoring `429`
+//!   `Retry-After`, jittered exponential backoff on `408`/`5xx`/network), and
+//!   advances `outbox.ack.json`.
+//! - **Task 3 (Control / Heartbeat)**: persists `agent_id` in
+//!   `<buffer_dir>/agent-identity.json` (`0600`, reuses on restart, re-registers
+//!   on `404`), runs heartbeats + policy pulls, writes `control.json`, and
+//!   publishes [`CloudIdentity`] via `tokio::sync::watch`.
 
-use std::collections::VecDeque;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use serde::Serialize;
-use tokio::sync::mpsc;
-use tokio::time::{MissedTickBehavior, interval};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Notify, watch};
+use tokio::time::{MissedTickBehavior, interval, sleep};
 
-use crate::cloud::CloudClient;
-use crate::config::{BufferConfig, CloudConfig};
+use crate::cloud::{CloudClient, UploadError};
+use crate::config::CloudConfig;
+use crate::control::Controller;
 use crate::model::{AgentEvent, CloudIdentity};
-use crate::util::now_rfc3339;
+use crate::outbox::Outbox;
+use crate::util::{self, now_rfc3339};
 
-/// Observable cloud status for the console.
+/// Maximum overall time spent draining pending WAL events during graceful shutdown.
+const DEFAULT_FINAL_FLUSH_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Persisted agent identity + installed policy metadata written atomically
+/// (`0600`) to `<buffer_dir>/agent-identity.json` so restarts reuse the existing
+/// `agent_id` and know which policy version is installed in `control.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistedIdentity {
+    pub agent_id: String,
+    pub backend_url: String,
+    pub app_id: String,
+    pub environment_id: String,
+    #[serde(default)]
+    pub installed_policy_id: Option<String>,
+    #[serde(default)]
+    pub installed_policy_version: i64,
+}
+
+/// Observable cloud status for the console and Prometheus `/metrics`.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct CloudStatus {
     pub enabled: bool,
@@ -33,94 +61,167 @@ pub struct CloudStatus {
     pub uploaded_total: u64,
     pub failed_total: u64,
     pub dropped_total: u64,
+    pub dead_lettered_total: u64,
     pub last_error: Option<String>,
     pub last_upload_at: Option<String>,
     pub last_heartbeat_at: Option<String>,
 }
 
 /// Shared, cheaply-cloneable handle to the live cloud status.
+///
+/// When attached to an [`Outbox`] via [`CloudStatusHandle::with_outbox`],
+/// [`snapshot`](Self::snapshot) reads `pending`, `dropped_total`, and
+/// `dead_lettered_total` directly from the WAL outbox so concurrent tailer and
+/// shipper tasks can never overwrite each other's counters with stale values.
 #[derive(Clone)]
-pub struct CloudStatusHandle(std::sync::Arc<Mutex<CloudStatus>>);
+pub struct CloudStatusHandle {
+    inner: Arc<Mutex<CloudStatus>>,
+    outbox: Option<Arc<Outbox>>,
+}
 
 impl CloudStatusHandle {
+    #[cfg(test)]
     pub fn new(enabled: bool) -> Self {
         let status = CloudStatus {
             enabled,
             ..Default::default()
         };
-        Self(std::sync::Arc::new(Mutex::new(status)))
+        Self {
+            inner: Arc::new(Mutex::new(status)),
+            outbox: None,
+        }
+    }
+
+    pub fn with_outbox(enabled: bool, outbox: Arc<Outbox>) -> Self {
+        let status = CloudStatus {
+            enabled,
+            ..Default::default()
+        };
+        Self {
+            inner: Arc::new(Mutex::new(status)),
+            outbox: Some(outbox),
+        }
     }
 
     pub fn snapshot(&self) -> CloudStatus {
-        self.0.lock().expect("status mutex").clone()
+        let mut snap = self.inner.lock().expect("status mutex").clone();
+        if let Some(outbox) = &self.outbox {
+            let stats = outbox.stats();
+            snap.pending = stats.pending;
+            snap.dropped_total = stats.dropped_total;
+            snap.dead_lettered_total = stats.dead_lettered_total;
+        }
+        snap
     }
 
     fn update(&self, f: impl FnOnce(&mut CloudStatus)) {
-        f(&mut self.0.lock().expect("status mutex"));
+        f(&mut self.inner.lock().expect("status mutex"));
     }
 }
 
-/// Handle the rest of the program uses to feed the uploader.
-pub struct UploaderHandle {
-    tx: mpsc::Sender<AgentEvent>,
-    status: CloudStatusHandle,
+/// Full-jitter exponential backoff (`base ..= max`, default `1s..60s`).
+#[derive(Debug, Clone)]
+pub struct BackoffPolicy {
+    pub base: Duration,
+    pub max: Duration,
+    attempts: u32,
 }
 
-impl UploaderHandle {
-    pub fn status(&self) -> &CloudStatusHandle {
-        &self.status
-    }
-
-    /// Offer a detection to the uploader. Never blocks the caller: if the
-    /// channel is full the event is dropped (and counted) rather than stall
-    /// ingestion.
-    pub fn offer(&self, event: AgentEvent) {
-        if let Err(err) = self.tx.try_send(event)
-            && matches!(err, mpsc::error::TrySendError::Full(_))
-        {
-            self.status.update(|s| s.dropped_total += 1);
+impl Default for BackoffPolicy {
+    fn default() -> Self {
+        Self {
+            base: Duration::from_secs(1),
+            max: Duration::from_secs(60),
+            attempts: 0,
         }
     }
 }
 
-/// Spawn the uploader task. When `client` is `None` the daemon runs offline:
-/// events still flow into the disk outbox (capped) so nothing is silently lost
-/// while standalone. Returns the feed handle plus the task's `JoinHandle` so the
-/// caller can await a clean drain on shutdown.
-pub fn spawn(
-    cloud_cfg: CloudConfig,
-    buffer_cfg: BufferConfig,
-    client: Option<CloudClient>,
-    controller: Option<std::sync::Arc<crate::control::Controller>>,
-) -> (UploaderHandle, tokio::task::JoinHandle<()>) {
-    let status = CloudStatusHandle::new(cloud_cfg.enabled);
-    let (tx, rx) = mpsc::channel::<AgentEvent>(4096);
-    let task = Uploader {
-        cfg: cloud_cfg,
-        outbox_path: buffer_cfg.dir.join("outbox.ndjson"),
-        max_pending: buffer_cfg.max_pending.max(1),
-        client,
-        controller,
-        identity: CloudIdentity::default(),
-        pending: VecDeque::new(),
-        status: status.clone(),
-        installed_policy: None,
-    };
-    let join = tokio::spawn(task.run(rx));
-    (UploaderHandle { tx, status }, join)
+impl BackoffPolicy {
+    #[cfg(test)]
+    pub fn new(base: Duration, max: Duration) -> Self {
+        Self {
+            base,
+            max,
+            attempts: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.attempts = 0;
+    }
+
+    /// Compute the next full-jitter delay in `[1ms, min(max, base * 2^attempt)]`.
+    pub fn next_delay(&mut self) -> Duration {
+        let shift = self.attempts.min(10);
+        let mult = 1u32 << shift;
+        let cap = self.base.saturating_mul(mult).min(self.max);
+        self.attempts = self.attempts.saturating_add(1);
+        jittered_duration(cap)
+    }
 }
 
-struct Uploader {
-    cfg: CloudConfig,
-    outbox_path: PathBuf,
-    max_pending: usize,
-    client: Option<CloudClient>,
-    controller: Option<std::sync::Arc<crate::control::Controller>>,
-    identity: CloudIdentity,
-    pending: VecDeque<AgentEvent>,
+fn jittered_duration(cap: Duration) -> Duration {
+    let cap_ms = cap.as_millis().min(u128::from(u64::MAX)) as u64;
+    if cap_ms <= 1 {
+        return cap;
+    }
+    let mut raw = [0u8; 8];
+    let rand_u64 = if util::random_bytes(&mut raw).is_ok() {
+        u64::from_le_bytes(raw)
+    } else {
+        cap_ms / 2
+    };
+    let chosen_ms = (rand_u64 % cap_ms).saturating_add(1);
+    Duration::from_millis(chosen_ms)
+}
+
+/// Spawn Task 2 (HTTP Shipper) and Task 3 (Control / Heartbeat) when a cloud
+/// client is active. Returns join handles for both tasks (empty when standalone).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_cloud_tasks(
+    cloud_cfg: CloudConfig,
+    buffer_dir: PathBuf,
+    client: Option<Arc<CloudClient>>,
+    controller: Option<Arc<Controller>>,
+    outbox: Arc<Outbox>,
+    wal_notify: Arc<Notify>,
     status: CloudStatusHandle,
-    /// The assignment of the policy the control file holds, as far as this run knows it.
-    installed_policy: Option<PolicyRef>,
+    shutdown: watch::Receiver<bool>,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    let Some(client) = client else {
+        return Vec::new();
+    };
+
+    let (identity_tx, identity_rx) = watch::channel::<Option<CloudIdentity>>(None);
+    let reregister_notify = Arc::new(Notify::new());
+
+    let control_task = ControlHeartbeatTask::new(
+        cloud_cfg.clone(),
+        buffer_dir.join("agent-identity.json"),
+        client.clone(),
+        controller,
+        identity_tx,
+        reregister_notify.clone(),
+        status.clone(),
+        shutdown.clone(),
+    );
+
+    let shipper_task = HttpShipperTask::new(
+        cloud_cfg,
+        client,
+        outbox,
+        wal_notify,
+        identity_rx,
+        reregister_notify,
+        status,
+        shutdown,
+    );
+
+    vec![
+        tokio::spawn(control_task.run()),
+        tokio::spawn(shipper_task.run()),
+    ]
 }
 
 /// A policy assignment as the cloud reports it.
@@ -147,72 +248,200 @@ fn reported_policy(
     }
 }
 
-impl Uploader {
-    async fn run(mut self, mut rx: mpsc::Receiver<AgentEvent>) {
-        self.identity.app_id = self.cfg.app_id.clone();
-        self.identity.environment_id = self.cfg.environment_id.clone();
-        self.load_outbox();
+// ---------------------------------------------------------------------------
+// Task 3: Control / Heartbeat + Persisted agent_id
+// ---------------------------------------------------------------------------
 
-        let mut upload_tick = interval(Duration::from_millis(self.cfg.upload_interval_ms.max(100)));
-        upload_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+struct ControlHeartbeatTask {
+    cfg: CloudConfig,
+    identity_path: PathBuf,
+    client: Arc<CloudClient>,
+    controller: Option<Arc<Controller>>,
+    identity_tx: watch::Sender<Option<CloudIdentity>>,
+    reregister_notify: Arc<Notify>,
+    status: CloudStatusHandle,
+    identity: CloudIdentity,
+    installed_policy: Option<PolicyRef>,
+    backoff: BackoffPolicy,
+    shutdown: watch::Receiver<bool>,
+}
+
+impl ControlHeartbeatTask {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        cfg: CloudConfig,
+        identity_path: PathBuf,
+        client: Arc<CloudClient>,
+        controller: Option<Arc<Controller>>,
+        identity_tx: watch::Sender<Option<CloudIdentity>>,
+        reregister_notify: Arc<Notify>,
+        status: CloudStatusHandle,
+        shutdown: watch::Receiver<bool>,
+    ) -> Self {
+        let identity = CloudIdentity {
+            app_id: cfg.app_id.clone(),
+            environment_id: cfg.environment_id.clone(),
+            ..Default::default()
+        };
+        Self {
+            cfg,
+            identity_path,
+            client,
+            controller,
+            identity_tx,
+            reregister_notify,
+            status,
+            identity,
+            installed_policy: None,
+            backoff: BackoffPolicy::default(),
+            shutdown,
+        }
+    }
+
+    async fn run(mut self) {
+        // Attempt to reuse persisted agent_id + installed policy metadata across
+        // restarts. Reconcile policy via startup heartbeat BEFORE publishing the
+        // identity to the shipper so uploads carry the true installed policy.
+        if let Some(saved) = load_persisted_identity(
+            &self.identity_path,
+            self.client.base_url(),
+            &self.cfg.app_id,
+            &self.cfg.environment_id,
+        ) {
+            tracing::info!(
+                agent_id = %saved.agent_id,
+                path = %self.identity_path.display(),
+                "reusing persisted agent identity"
+            );
+            self.identity.agent_id = saved.agent_id.clone();
+            let control_has_policy = self
+                .controller
+                .as_ref()
+                .is_none_or(|c| c.snapshot().policy.is_some());
+            if control_has_policy
+                && (saved.installed_policy_id.is_some() || saved.installed_policy_version > 0)
+            {
+                self.installed_policy = Some(PolicyRef {
+                    id: saved.installed_policy_id.clone(),
+                    version: saved.installed_policy_version,
+                });
+                self.identity.policy_id = saved.installed_policy_id.clone();
+                self.identity.policy_version = saved.installed_policy_version;
+            }
+            self.status.update(|s| {
+                s.registered = true;
+                s.agent_id = self.identity.agent_id.clone();
+                s.policy_id = self.identity.policy_id.clone();
+                s.policy_version = self.identity.policy_version;
+            });
+            // Reconcile policy with the control plane first; if startup heartbeat
+            // fails transiently (offline), publish the restored identity anyway.
+            self.heartbeat().await;
+            if !self.identity.agent_id.is_empty() && self.identity_tx.borrow().is_none() {
+                self.publish_identity();
+            }
+        }
+
+        if self.identity.agent_id.is_empty() && !*self.shutdown.borrow() {
+            self.ensure_registered().await;
+        }
+
         let mut hb_tick = interval(Duration::from_secs(self.cfg.heartbeat_interval_s.max(5)));
         hb_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        hb_tick.tick().await; // consume immediate first tick (handled above)
 
         loop {
-            tokio::select! {
-                maybe = rx.recv() => {
-                    match maybe {
-                        Some(event) => self.enqueue(event),
-                        None => break, // all senders dropped → shutting down
+            if *self.shutdown.borrow() {
+                break;
+            }
+            if self.identity.agent_id.is_empty() {
+                let delay = self.backoff.next_delay();
+                tokio::select! {
+                    _ = sleep(delay) => {
+                        self.ensure_registered().await;
+                    }
+                    _ = self.reregister_notify.notified() => {
+                        self.ensure_registered().await;
+                    }
+                    _ = self.shutdown.changed() => {
+                        if *self.shutdown.borrow() { break; }
                     }
                 }
-                _ = upload_tick.tick() => {
-                    self.ensure_registered().await;
-                    self.flush().await;
-                }
+                continue;
+            }
+
+            tokio::select! {
                 _ = hb_tick.tick() => {
                     self.heartbeat().await;
                 }
+                _ = self.reregister_notify.notified() => {
+                    tracing::warn!(
+                        agent_id = %self.identity.agent_id,
+                        "re-registering agent identity after 404 from control plane"
+                    );
+                    self.invalidate_identity();
+                    self.ensure_registered().await;
+                }
+                _ = self.shutdown.changed() => {
+                    if *self.shutdown.borrow() { break; }
+                }
             }
-            self.publish_counts();
         }
-
-        // Drain whatever is queued, then persist the remainder durably.
-        while let Ok(event) = rx.try_recv() {
-            self.enqueue(event);
-        }
-        self.ensure_registered().await;
-        self.flush().await;
-        self.persist_outbox();
-        self.publish_counts();
+        tracing::info!("cloud control/heartbeat task stopped");
     }
 
-    // TODO(durability): pending events live only in memory and are flushed to
-    // the on-disk outbox by `persist_outbox` on a *graceful* shutdown. A hard
-    // crash (SIGKILL, panic, power loss) therefore loses everything currently
-    // buffered. A crash-durable design would append each event to the outbox as
-    // it is enqueued (a write-ahead log) and compact it on successful upload,
-    // rather than writing the whole queue once at exit. Deferred because it must
-    // be covered by crash-consistency tests; see the "crash-durable-outbox"
-    // finding.
-    fn enqueue(&mut self, event: AgentEvent) {
-        self.pending.push_back(event);
-        while self.pending.len() > self.max_pending {
-            self.pending.pop_front();
-            self.status.update(|s| s.dropped_total += 1);
+    fn publish_identity(&self) {
+        let value = if self.identity.agent_id.is_empty() {
+            None
+        } else {
+            Some(self.identity.clone())
+        };
+        let _ = self.identity_tx.send(value);
+    }
+
+    fn invalidate_identity(&mut self) {
+        self.identity.agent_id.clear();
+        clear_persisted_identity(&self.identity_path);
+        self.status.update(|s| {
+            s.registered = false;
+            s.connected = false;
+            s.agent_id.clear();
+        });
+        self.publish_identity();
+    }
+
+    fn persist_identity(&self) {
+        if self.identity.agent_id.is_empty() {
+            return;
+        }
+        let persisted = PersistedIdentity {
+            agent_id: self.identity.agent_id.clone(),
+            backend_url: self.client.base_url().to_string(),
+            app_id: self.cfg.app_id.clone(),
+            environment_id: self.cfg.environment_id.clone(),
+            installed_policy_id: self.identity.policy_id.clone(),
+            installed_policy_version: self.identity.policy_version,
+        };
+        if let Err(err) = save_persisted_identity(&self.identity_path, &persisted) {
+            tracing::warn!(
+                %err,
+                path = %self.identity_path.display(),
+                "failed to persist agent identity"
+            );
         }
     }
 
     async fn ensure_registered(&mut self) {
-        let Some(client) = &self.client else { return };
         if !self.identity.agent_id.is_empty() {
             return;
         }
-        match client.register().await {
+        match self.client.register().await {
             Ok(assignment) => {
                 if let Some(id) = assignment.agent_id {
                     self.identity.agent_id = id;
                 }
+                self.backoff.reset();
+
                 let assigned = PolicyRef {
                     id: assignment.policy_id,
                     version: assignment.policy_version,
@@ -220,6 +449,7 @@ impl Uploader {
                 let reported = self.settle_policy(assigned).await;
                 self.identity.policy_id = reported.id.clone();
                 self.identity.policy_version = reported.version;
+                self.persist_identity();
                 self.status.update(|s| {
                     s.registered = true;
                     s.connected = true;
@@ -228,7 +458,11 @@ impl Uploader {
                     s.policy_version = reported.version;
                     s.last_error = None;
                 });
-                tracing::info!(agent_id = %self.identity.agent_id, "registered with control plane");
+                self.publish_identity();
+                tracing::info!(
+                    agent_id = %self.identity.agent_id,
+                    "registered with control plane"
+                );
             }
             Err(err) => {
                 self.status.update(|s| {
@@ -241,26 +475,36 @@ impl Uploader {
     }
 
     async fn heartbeat(&mut self) {
-        let Some(client) = &self.client else { return };
         if self.identity.agent_id.is_empty() {
             return;
         }
-        match client.heartbeat(&self.identity.agent_id).await {
+        match self.client.heartbeat(&self.identity.agent_id).await {
             Ok(assignment) => {
+                self.backoff.reset();
                 let assigned = PolicyRef {
                     id: assignment.policy_id,
                     version: assignment.policy_version,
                 };
                 let reported = self.settle_policy(assigned).await;
-                // With a control file, what is reported is what it holds, which is also true when
-                // that is nothing (a withdrawn policy); without one, the assignment is only
-                // reported when it names a policy.
+                let prev_policy = (
+                    self.identity.policy_id.clone(),
+                    self.identity.policy_version,
+                );
                 if self.controller.is_some() || reported.id.is_some() {
                     self.identity.policy_id = reported.id.clone();
                     self.identity.policy_version = reported.version;
                 }
+                if prev_policy
+                    != (
+                        self.identity.policy_id.clone(),
+                        self.identity.policy_version,
+                    )
+                {
+                    self.persist_identity();
+                }
                 self.status.update(|s| {
                     s.connected = true;
+                    s.registered = true;
                     s.policy_id = reported.id;
                     if self.controller.is_some() || reported.version > 0 {
                         s.policy_version = reported.version;
@@ -268,6 +512,15 @@ impl Uploader {
                     s.last_heartbeat_at = Some(now_rfc3339());
                     s.last_error = None;
                 });
+                self.publish_identity();
+            }
+            Err(err) if err.is_not_found() => {
+                tracing::warn!(
+                    agent_id = %self.identity.agent_id,
+                    "heartbeat returned 404; clearing persisted identity and re-registering"
+                );
+                self.invalidate_identity();
+                self.ensure_registered().await;
             }
             Err(err) => {
                 self.status.update(|s| {
@@ -278,11 +531,6 @@ impl Uploader {
         }
     }
 
-    /// Hand the policy the cloud assigns to the control file, and return the policy to report
-    /// upstream: the one last written to the control file successfully, see [`reported_policy`].
-    /// A policy the daemon refuses to install (the control file would be larger than the agents
-    /// read), or cannot pull, is assigned but not applied. The upload schema has no way to say
-    /// "assigned, but refused": that is reported locally, as `control_status.write_refused`.
     async fn settle_policy(&mut self, assigned: PolicyRef) -> PolicyRef {
         self.refresh_policy(&assigned).await;
         reported_policy(
@@ -292,18 +540,14 @@ impl Uploader {
         )
     }
 
-    /// Pull the cloud-assigned policy and hand it to the control file for the
-    /// agent to install. Idempotent on the controller side, so it can run on
-    /// every heartbeat without churning the file. `installed_policy` changes only when the file
-    /// holds the pulled policy afterwards: a pull that fails, or a write that is refused, leaves it.
     async fn refresh_policy(&mut self, assigned: &PolicyRef) {
-        let (Some(client), Some(controller)) = (&self.client, &self.controller) else {
+        let Some(controller) = &self.controller else {
             return;
         };
         if self.identity.agent_id.is_empty() {
             return;
         }
-        match client.pull_policy(&self.identity.agent_id).await {
+        match self.client.pull_policy(&self.identity.agent_id).await {
             Ok(policy) => {
                 let has_policy = policy.is_some();
                 let assignment = assigned
@@ -317,8 +561,6 @@ impl Uploader {
                         }
                         self.installed_policy = has_policy.then(|| assigned.clone());
                     }
-                    // The controller has already logged the refusal and kept it for the status
-                    // views.
                     Err(err)
                         if err
                             .downcast_ref::<crate::control::ControlTooLarge>()
@@ -329,134 +571,375 @@ impl Uploader {
             Err(err) => tracing::debug!(%err, "policy pull failed; keeping last policy"),
         }
     }
+}
 
-    async fn flush(&mut self) {
-        let Some(client) = &self.client else { return };
-        if self.identity.agent_id.is_empty() || self.pending.is_empty() {
-            return;
+// ---------------------------------------------------------------------------
+// Task 2: HTTP Shipper
+// ---------------------------------------------------------------------------
+
+enum FlushOutcome {
+    Empty,
+    More,
+    Backoff(Duration),
+}
+
+struct HttpShipperTask {
+    cfg: CloudConfig,
+    client: Arc<CloudClient>,
+    outbox: Arc<Outbox>,
+    wal_notify: Arc<Notify>,
+    identity_rx: watch::Receiver<Option<CloudIdentity>>,
+    reregister_notify: Arc<Notify>,
+    status: CloudStatusHandle,
+    backoff: BackoffPolicy,
+    /// Deadline until which uploads are paused (from 429 Retry-After, 5xx, or
+    /// auth errors). Maintained independently of routine heartbeat identity
+    /// updates and respected during graceful shutdown.
+    retry_until: Option<Instant>,
+    final_flush_deadline: Duration,
+    shutdown: watch::Receiver<bool>,
+}
+
+impl HttpShipperTask {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        cfg: CloudConfig,
+        client: Arc<CloudClient>,
+        outbox: Arc<Outbox>,
+        wal_notify: Arc<Notify>,
+        identity_rx: watch::Receiver<Option<CloudIdentity>>,
+        reregister_notify: Arc<Notify>,
+        status: CloudStatusHandle,
+        shutdown: watch::Receiver<bool>,
+    ) -> Self {
+        Self {
+            cfg,
+            client,
+            outbox,
+            wal_notify,
+            identity_rx,
+            reregister_notify,
+            status,
+            backoff: BackoffPolicy::default(),
+            retry_until: None,
+            final_flush_deadline: DEFAULT_FINAL_FLUSH_DEADLINE,
+            shutdown,
         }
-        let batch_max = self.cfg.upload_batch_max.max(1);
-        let mut sent = 0u64;
-        while sent < batch_max as u64 {
-            let Some(front) = self.pending.front() else {
+    }
+
+    async fn run(mut self) {
+        let poll_interval = Duration::from_millis(self.cfg.upload_interval_ms.max(100));
+        let mut tick = interval(poll_interval);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        loop {
+            if *self.shutdown.borrow() {
                 break;
-            };
-            let body = front.to_cloud_attack(&self.identity);
-            match client.upload_attack(&body).await {
-                Ok(()) => {
-                    self.pending.pop_front();
-                    sent += 1;
+            }
+
+            // Honor any active retry deadline independently of routine heartbeat
+            // identity refreshes; wake early only on shutdown or when a genuine
+            // 404 re-registration assigns a different non-empty agent_id.
+            if let Some(until) = self.retry_until {
+                if Instant::now() < until {
+                    let prev_agent_id = self
+                        .identity_rx
+                        .borrow()
+                        .as_ref()
+                        .map(|i| i.agent_id.clone());
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(until)) => {
+                            self.retry_until = None;
+                        }
+                        changed = self.identity_rx.changed() => {
+                            if changed.is_ok() {
+                                let new_agent_id = self
+                                    .identity_rx
+                                    .borrow()
+                                    .as_ref()
+                                    .filter(|i| !i.agent_id.is_empty())
+                                    .map(|i| i.agent_id.clone());
+                                if new_agent_id.is_some() && new_agent_id != prev_agent_id {
+                                    self.retry_until = None;
+                                    self.backoff.reset();
+                                }
+                            }
+                        }
+                        _ = self.shutdown.changed() => {
+                            if *self.shutdown.borrow() { break; }
+                        }
+                    }
+                    continue;
                 }
+                self.retry_until = None;
+            }
+
+            let ident = self.identity_rx.borrow().clone();
+            if let Some(ident) = ident
+                && !ident.agent_id.is_empty()
+                && self.outbox.stats().pending > 0
+            {
+                match self.flush_once(&ident).await {
+                    FlushOutcome::More => {
+                        self.retry_until = None;
+                        tokio::task::yield_now().await;
+                        continue;
+                    }
+                    FlushOutcome::Backoff(delay) => {
+                        self.retry_until = Some(Instant::now() + delay);
+                        continue;
+                    }
+                    FlushOutcome::Empty => {
+                        self.retry_until = None;
+                    }
+                }
+            }
+
+            tokio::select! {
+                _ = self.wal_notify.notified() => {}
+                _ = self.identity_rx.changed() => {}
+                _ = tick.tick() => {}
+                _ = self.shutdown.changed() => {
+                    if *self.shutdown.borrow() { break; }
+                }
+            }
+        }
+
+        // Bounded final flush on graceful shutdown (only after Task 1 has
+        // finished committing its final WAL batch in main.rs). Respects any
+        // active retry_until deadline and caps total drain time to one overall
+        // deadline (default 5s). Remaining events stay durably in the WAL.
+        let backed_off = self.retry_until.is_some_and(|until| Instant::now() < until);
+        let final_ident = self.identity_rx.borrow().clone();
+        if !backed_off
+            && let Some(ident) = final_ident
+            && !ident.agent_id.is_empty()
+            && self.outbox.stats().pending > 0
+        {
+            let deadline = self.final_flush_deadline;
+            let _ = tokio::time::timeout(deadline, async {
+                while self.outbox.stats().pending > 0 {
+                    match self.flush_once(&ident).await {
+                        FlushOutcome::More => continue,
+                        FlushOutcome::Empty | FlushOutcome::Backoff(_) => break,
+                    }
+                }
+            })
+            .await;
+        }
+        tracing::info!("cloud HTTP shipper task stopped");
+    }
+
+    async fn flush_once(&mut self, ident: &CloudIdentity) -> FlushOutcome {
+        let batch_max = self.cfg.upload_batch_max.max(1);
+        let items = match self.outbox.peek_batch(batch_max) {
+            Ok(items) => items,
+            Err(err) => {
+                tracing::warn!(%err, "failed to read batch from WAL outbox");
+                return FlushOutcome::Backoff(self.backoff.next_delay());
+            }
+        };
+        if items.is_empty() {
+            return FlushOutcome::Empty;
+        }
+
+        for item in items {
+            let line = match serde_json::to_string(&item.record.raw) {
+                Ok(s) => s,
                 Err(err) => {
+                    let _ = self
+                        .outbox
+                        .dead_letter_and_ack(&item, &format!("serialize error: {err}"));
+                    continue;
+                }
+            };
+            let Some(event) = AgentEvent::parse_line(0, item.record.received_at.clone(), &line)
+            else {
+                let _ = self
+                    .outbox
+                    .dead_letter_and_ack(&item, "unparseable event JSON in WAL");
+                continue;
+            };
+            if !event.is_detection() {
+                let _ = self.outbox.advance_ack(item.next_ack, 1, item.record_bytes);
+                continue;
+            }
+
+            let body = event.to_cloud_attack_with_id(ident, &item.record.client_event_id);
+            match self
+                .client
+                .upload_attack(&body, Some(&item.record.client_event_id))
+                .await
+            {
+                Ok(()) => {
+                    self.backoff.reset();
+                    match self.outbox.advance_ack(item.next_ack, 1, item.record_bytes) {
+                        Ok(_) => {
+                            self.status.update(|s| {
+                                s.connected = true;
+                                s.uploaded_total += 1;
+                                s.last_upload_at = Some(now_rfc3339());
+                                s.last_error = None;
+                            });
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, "failed to advance outbox.ack.json");
+                            return FlushOutcome::Backoff(self.backoff.next_delay());
+                        }
+                    }
+                }
+                Err(UploadError::PermanentReject { status, body }) => {
+                    let reason = format!("HTTP {status}: {body}");
+                    tracing::warn!(
+                        status,
+                        client_event_id = %item.record.client_event_id,
+                        "control plane permanently rejected event; moving to deadletter"
+                    );
+                    match self.outbox.dead_letter_and_ack(&item, &reason) {
+                        Ok(_) => {
+                            self.status.update(|s| {
+                                s.connected = true;
+                                s.last_error = Some(format!("dead-lettered {reason}"));
+                            });
+                        }
+                        Err(err) => {
+                            tracing::error!(%err, "failed to write deadletter entry");
+                            return FlushOutcome::Backoff(self.backoff.next_delay());
+                        }
+                    }
+                    // Never head-of-line stall: keep draining subsequent items!
+                }
+                Err(UploadError::AuthOrIdentity { status: 404, body }) => {
+                    tracing::warn!(
+                        agent_id = %ident.agent_id,
+                        "upload returned 404; triggering identity re-registration"
+                    );
                     self.status.update(|s| {
                         s.connected = false;
                         s.failed_total += 1;
-                        s.last_error = Some(format!("upload: {err}"));
+                        s.last_error = Some(format!("upload HTTP 404: {body}"));
                     });
-                    tracing::debug!(%err, "upload failed; will retry");
-                    break;
+                    self.reregister_notify.notify_one();
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+                Err(UploadError::AuthOrIdentity { status, body }) => {
+                    tracing::warn!(
+                        status,
+                        "upload authentication rejected; retaining event in outbox and backing off"
+                    );
+                    self.status.update(|s| {
+                        s.connected = false;
+                        s.failed_total += 1;
+                        s.last_error = Some(format!("upload auth HTTP {status}: {body}"));
+                    });
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+                Err(UploadError::RateLimited { retry_after, body }) => {
+                    let delay = retry_after.unwrap_or_else(|| self.backoff.next_delay());
+                    tracing::warn!(
+                        retry_after_s = delay.as_secs(),
+                        "control plane rate limited upload (HTTP 429); backing off"
+                    );
+                    self.status.update(|s| {
+                        s.connected = false;
+                        s.failed_total += 1;
+                        s.last_error = Some(format!("upload HTTP 429: {body}"));
+                    });
+                    return FlushOutcome::Backoff(delay);
+                }
+                Err(UploadError::Transient { status, message }) => {
+                    let delay = self.backoff.next_delay();
+                    tracing::debug!(
+                        ?status,
+                        %message,
+                        backoff_ms = delay.as_millis(),
+                        "transient upload error; will retry"
+                    );
+                    self.status.update(|s| {
+                        s.connected = false;
+                        s.failed_total += 1;
+                        s.last_error = Some(format!("upload transient: {message}"));
+                    });
+                    return FlushOutcome::Backoff(delay);
                 }
             }
         }
-        if sent > 0 {
-            self.status.update(|s| {
-                s.connected = true;
-                s.uploaded_total += sent;
-                s.last_upload_at = Some(now_rfc3339());
-                s.last_error = None;
-            });
-        }
-    }
 
-    fn publish_counts(&self) {
-        let pending = self.pending.len();
-        self.status.update(|s| s.pending = pending);
-    }
-
-    fn load_outbox(&mut self) {
-        let Ok(text) = std::fs::read_to_string(&self.outbox_path) else {
-            return;
-        };
-        let mut restored = 0usize;
-        for line in text.lines() {
-            // An outbox an earlier daemon wrote can hold lines it should not have queued, such as
-            // an agent start line: only detections are uploaded.
-            if let Some(event) = AgentEvent::parse_line(0, now_rfc3339(), line)
-                && event.is_detection()
-            {
-                self.enqueue(event);
-                restored += 1;
-            }
-        }
-        if restored > 0 {
-            tracing::info!(restored, "restored events from offline outbox");
-        }
-        // The replayed file is now owned in memory; clear it to avoid duplicates.
-        let _ = std::fs::remove_file(&self.outbox_path);
-    }
-
-    fn persist_outbox(&self) {
-        if self.pending.is_empty() {
-            return;
-        }
-        if let Some(parent) = self.outbox_path.parent() {
-            std::fs::create_dir_all(parent).ok();
-        }
-        let mut buf = String::with_capacity(self.pending.len() * 256);
-        for event in &self.pending {
-            // Persist the original raw line so it can be re-enriched on restart.
-            if let Ok(line) = serde_json::to_string(&event.raw) {
-                buf.push_str(&line);
-                buf.push('\n');
-            }
-        }
-        if let Err(err) = std::fs::write(&self.outbox_path, buf.as_bytes()) {
-            tracing::warn!(%err, path = %self.outbox_path.display(), "failed to persist outbox");
+        if self.outbox.stats().pending > 0 {
+            FlushOutcome::More
         } else {
-            // The outbox holds raw attack request context; keep it owner-only
-            // rather than the umask default of world-readable.
-            if let Err(err) = crate::util::restrict_to_owner(&self.outbox_path) {
-                tracing::warn!(%err, path = %self.outbox_path.display(), "failed to restrict outbox permissions");
-            }
-            tracing::info!(
-                count = self.pending.len(),
-                "persisted pending events to outbox"
-            );
+            FlushOutcome::Empty
         }
     }
+}
+
+pub fn load_persisted_identity(
+    path: &Path,
+    expected_backend_url: &str,
+    expected_app_id: &str,
+    expected_env_id: &str,
+) -> Option<PersistedIdentity> {
+    let text = util::read_to_string_nofollow(path).ok()?;
+    let saved: PersistedIdentity = serde_json::from_str(&text).ok()?;
+    if saved.agent_id.trim().is_empty() {
+        return None;
+    }
+    if saved.backend_url != expected_backend_url
+        || saved.app_id != expected_app_id
+        || saved.environment_id != expected_env_id
+    {
+        tracing::info!(
+            path = %path.display(),
+            "persisted agent identity belongs to a different target/app/environment; will re-register"
+        );
+        return None;
+    }
+    Some(saved)
+}
+
+pub fn save_persisted_identity(path: &Path, ident: &PersistedIdentity) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        util::ensure_private_dir(parent, 0o700)?;
+    }
+    let bytes = serde_json::to_vec_pretty(ident)?;
+    util::atomic_write_file(path, &bytes, 0o600)?;
+    Ok(())
+}
+
+pub fn clear_persisted_identity(path: &Path) {
+    let _ = std::fs::remove_file(path);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cloud::CloudClient;
-
-    /// Build a bare uploader with no cloud client for exercising the pure,
-    /// server-free buffering logic (enqueue eviction, outbox persist/load).
-    fn uploader(outbox_path: PathBuf, max_pending: usize) -> Uploader {
-        Uploader {
-            cfg: CloudConfig::default(),
-            outbox_path,
-            max_pending,
-            client: None,
-            controller: None,
-            identity: CloudIdentity::default(),
-            pending: VecDeque::new(),
-            status: CloudStatusHandle::new(false),
-            installed_policy: None,
-        }
-    }
-
-    fn event(seq: u64) -> AgentEvent {
-        let line =
-            format!("{{\"hook\":\"sql\",\"algorithm\":\"sqli\",\"action\":\"log\",\"seq\":{seq}}}");
-        AgentEvent::parse_line(seq, now_rfc3339(), &line).expect("event parses")
-    }
+    use crate::config::BufferConfig;
+    use crate::outbox::{WalRecord, client_event_id};
+    use axum::http::{HeaderMap, StatusCode};
+    use serde_json::{Value, json};
+    use std::collections::VecDeque;
 
     fn assignment(id: &str, version: i64) -> PolicyRef {
         PolicyRef {
             id: Some(id.into()),
             version,
+        }
+    }
+
+    fn wal_event(seq: u64, tag: &str) -> WalRecord {
+        WalRecord {
+            client_event_id: client_event_id("host-test", 1, 2, seq * 100),
+            received_at: "2026-06-06T00:00:00Z".into(),
+            raw: json!({
+                "hook": "sql",
+                "algorithm": "sqli",
+                "action": "block",
+                "message": tag,
+                "seq": seq,
+            }),
         }
     }
 
@@ -467,170 +950,876 @@ mod tests {
             reported_policy(assignment("p2", 2), Some(&installed), true),
             installed
         );
-        // Nothing installed yet: no version is claimed.
         assert_eq!(
             reported_policy(assignment("p2", 2), None, true),
             PolicyRef::default()
         );
-        // No control file: the daemon applies nothing and reports the assignment.
         assert_eq!(
             reported_policy(assignment("p2", 2), None, false),
             assignment("p2", 2)
         );
     }
 
-    /// What the cloud control plane answers, set by the test between heartbeats.
-    #[derive(Default)]
-    struct Mock {
-        version: i64,
-        policy: String,
-        /// The policy request fails with a 500.
-        fail_policy: bool,
-        uploads: Vec<serde_json::Value>,
+    #[derive(Clone)]
+    enum ScriptedUpload {
+        Ok,
+        Status(u16, Option<String>),
+        DelayMs(u64),
     }
 
-    /// A control plane on a loopback port: registers as `a1`, answers heartbeats with the
-    /// assigned policy `p<version>`, serves `policy` and records the uploads.
-    async fn mock_control_plane(mock: std::sync::Arc<Mutex<Mock>>) -> std::net::SocketAddr {
-        use axum::extract::State;
+    struct Mock {
+        next_agent_seq: u64,
+        version: i64,
+        policy: String,
+        fail_policy: bool,
+        heartbeat_404_once: bool,
+        heartbeat_500: bool,
+        register_calls: usize,
+        heartbeat_calls: Vec<String>,
+        upload_attempts: usize,
+        uploads: Vec<(Option<String>, Value)>,
+        upload_script: VecDeque<ScriptedUpload>,
+    }
+
+    impl Default for Mock {
+        fn default() -> Self {
+            Self {
+                next_agent_seq: 1,
+                version: 1,
+                policy: "{\"version\":1}".into(),
+                fail_policy: false,
+                heartbeat_404_once: false,
+                heartbeat_500: false,
+                register_calls: 0,
+                heartbeat_calls: Vec::new(),
+                upload_attempts: 0,
+                uploads: Vec::new(),
+                upload_script: VecDeque::new(),
+            }
+        }
+    }
+
+    async fn mock_control_plane(mock: Arc<Mutex<Mock>>) -> std::net::SocketAddr {
+        use axum::extract::{Path as AxumPath, State};
         use axum::routing::{get, post};
         use axum::{Json, Router};
-        type Shared = State<std::sync::Arc<Mutex<Mock>>>;
-        let assignment = |state: &Mutex<Mock>| {
-            let mock = state.lock().unwrap();
-            serde_json::json!({
-                "id": "a1",
-                "policy_id": format!("p{}", mock.version),
-                "policy_version": mock.version,
-            })
-        };
+        type Shared = State<Arc<Mutex<Mock>>>;
+
         let app = Router::new()
             .route(
                 "/api/v1/agents/register",
-                post(move |State(state): Shared| async move { Json(assignment(&state)) }),
+                post(move |State(state): Shared| async move {
+                    let mut m = state.lock().unwrap();
+                    m.register_calls += 1;
+                    let id = format!("a{}", m.next_agent_seq);
+                    m.next_agent_seq += 1;
+                    Json(json!({
+                        "id": id,
+                        "policy_id": format!("p{}", m.version),
+                        "policy_version": m.version,
+                    }))
+                }),
             )
             .route(
                 "/api/v1/agents/{id}/heartbeat",
-                post(move |State(state): Shared| async move { Json(assignment(&state)) }),
+                post(
+                    move |State(state): Shared, AxumPath(id): AxumPath<String>| async move {
+                        let mut m = state.lock().unwrap();
+                        m.heartbeat_calls.push(id.clone());
+                        if m.heartbeat_404_once {
+                            m.heartbeat_404_once = false;
+                            return (
+                                StatusCode::NOT_FOUND,
+                                Json(json!({ "error": "agent not found" })),
+                            );
+                        }
+                        if m.heartbeat_500 {
+                            return (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(json!({ "error": "offline" })),
+                            );
+                        }
+                        (
+                            StatusCode::OK,
+                            Json(json!({
+                                "id": id,
+                                "policy_id": format!("p{}", m.version),
+                                "policy_version": m.version,
+                            })),
+                        )
+                    },
+                ),
             )
             .route(
                 "/api/v1/agents/{id}/policy",
                 get(|State(state): Shared| async move {
-                    let mock = state.lock().unwrap();
-                    if mock.fail_policy {
-                        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, String::new())
+                    let m = state.lock().unwrap();
+                    if m.fail_policy {
+                        (StatusCode::INTERNAL_SERVER_ERROR, String::new())
                     } else {
-                        (axum::http::StatusCode::OK, mock.policy.clone())
+                        (StatusCode::OK, m.policy.clone())
                     }
                 }),
             )
             .route(
                 "/api/v1/events/attack",
                 post(
-                    |State(state): Shared, Json(body): Json<serde_json::Value>| async move {
-                        state.lock().unwrap().uploads.push(body);
+                    |State(state): Shared, headers: HeaderMap, Json(body): Json<Value>| async move {
+                        let idem = headers
+                            .get("x-idempotency-key")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string);
+                        let action = {
+                            let mut m = state.lock().unwrap();
+                            m.upload_attempts += 1;
+                            m.upload_script.pop_front().unwrap_or(ScriptedUpload::Ok)
+                        };
+                        match action {
+                            ScriptedUpload::Ok => {
+                                state.lock().unwrap().uploads.push((idem, body));
+                                (StatusCode::ACCEPTED, HeaderMap::new(), "ok".to_string())
+                            }
+                            ScriptedUpload::DelayMs(ms) => {
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
+                                state.lock().unwrap().uploads.push((idem, body));
+                                (StatusCode::ACCEPTED, HeaderMap::new(), "ok".to_string())
+                            }
+                            ScriptedUpload::Status(code, retry_after) => {
+                                let mut resp_headers = HeaderMap::new();
+                                if let Some(ra) = retry_after {
+                                    resp_headers.insert(
+                                        axum::http::header::RETRY_AFTER,
+                                        ra.parse().unwrap(),
+                                    );
+                                }
+                                (
+                                    StatusCode::from_u16(code).unwrap(),
+                                    resp_headers,
+                                    format!("scripted {code}"),
+                                )
+                            }
+                        }
                     },
                 ),
             )
             .with_state(mock);
+
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         addr
     }
 
-    /// The cloud assigns a policy the daemon cannot install: the control file keeps the previous
-    /// one, and what is reported upstream (the status, the upload body) is the installed version.
-    /// Once the cloud goes back to the installed policy, the refusal is over.
-    #[tokio::test]
-    async fn a_refused_policy_is_not_reported_as_the_active_version() {
-        use std::sync::Arc;
-        let mock = Arc::new(Mutex::new(Mock {
-            version: 1,
-            policy: "{\"version\":1}".into(),
-            fail_policy: false,
-            uploads: Vec::new(),
-        }));
-        let addr = mock_control_plane(mock.clone()).await;
-        let dir = tempfile::tempdir().unwrap();
-        let control_path = dir.path().join("control.json");
-        let controller = Arc::new(
-            crate::control::Controller::load_or_init(&control_path, crate::control::Mode::Monitor)
-                .unwrap(),
-        );
+    fn make_harness(
+        dir: &Path,
+        addr: std::net::SocketAddr,
+        controller: Option<Arc<Controller>>,
+    ) -> (
+        ControlHeartbeatTask,
+        HttpShipperTask,
+        Arc<Outbox>,
+        CloudStatusHandle,
+    ) {
         let cfg = CloudConfig {
             enabled: true,
             backend_url: format!("http://{addr}"),
             app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
             ..CloudConfig::default()
         };
-        let mut up = uploader(dir.path().join("outbox.ndjson"), 10);
-        up.client = Some(CloudClient::new(cfg).unwrap());
-        up.controller = Some(controller.clone());
+        let buf_cfg = BufferConfig {
+            dir: dir.to_path_buf(),
+            max_pending: 1000,
+            max_pending_bytes: 16 * 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let (id_tx, id_rx) = watch::channel(None);
+        let (_sd_tx, sd_rx) = watch::channel(false);
+        let wal_notify = Arc::new(Notify::new());
+        let rereg_notify = Arc::new(Notify::new());
 
-        up.ensure_registered().await;
-        assert_eq!(up.status.snapshot().policy_version, 1);
-        assert_eq!(
-            controller.snapshot().policy.as_deref(),
-            Some("{\"version\":1}")
+        let mut control = ControlHeartbeatTask::new(
+            cfg.clone(),
+            dir.join("agent-identity.json"),
+            client.clone(),
+            controller,
+            id_tx,
+            rereg_notify.clone(),
+            status.clone(),
+            sd_rx.clone(),
         );
+        control.backoff = BackoffPolicy::new(Duration::from_millis(10), Duration::from_millis(50));
 
-        // Version 2 is assigned, and is too large to install.
-        {
-            let mut mock = mock.lock().unwrap();
-            mock.version = 2;
-            mock.policy = "a".repeat(crate::control::MAX_CONTROL_BYTES);
-        }
-        up.heartbeat().await;
-        let status = up.status.snapshot();
-        assert_eq!(
-            status.policy_version, 1,
-            "the installed version, not the refused one"
+        let mut shipper = HttpShipperTask::new(
+            cfg,
+            client,
+            outbox.clone(),
+            wal_notify,
+            id_rx,
+            rereg_notify,
+            status.clone(),
+            sd_rx,
         );
-        assert_eq!(status.policy_id.as_deref(), Some("p1"));
-        assert_eq!(up.identity.policy_version, 1);
-        assert!(controller.policy_refused());
-        assert_eq!(
-            controller.snapshot().policy.as_deref(),
-            Some("{\"version\":1}")
-        );
+        shipper.backoff = BackoffPolicy::new(Duration::from_millis(10), Duration::from_millis(50));
 
-        up.enqueue(event(1));
-        up.flush().await;
-        let body = mock.lock().unwrap().uploads.pop().expect("an upload");
-        assert_eq!(body["policy_version"], serde_json::json!(1), "{body}");
-        assert_eq!(body["policy_id"], serde_json::json!("p1"), "{body}");
-
-        // The cloud reverts to the installed policy: the refusal indicator clears.
-        {
-            let mut mock = mock.lock().unwrap();
-            mock.version = 1;
-            mock.policy = "{\"version\":1}".into();
-        }
-        up.heartbeat().await;
-        assert!(!controller.policy_refused());
-        assert!(controller.status().write_refused.is_none());
-        assert_eq!(up.status.snapshot().policy_version, 1);
+        (control, shipper, outbox, status)
     }
 
-    /// An uploader registered with a mock control plane that serves `{"version":1}` as `p1`.
-    async fn registered_uploader(
-        dir: &std::path::Path,
-    ) -> (
-        Uploader,
-        std::sync::Arc<Mutex<Mock>>,
-        std::sync::Arc<crate::control::Controller>,
-    ) {
-        use std::sync::Arc;
+    #[tokio::test]
+    async fn a_refused_policy_is_not_reported_as_the_active_version() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let controller = Arc::new(
+            Controller::load_or_init(
+                &dir.path().join("control.json"),
+                crate::control::Mode::Monitor,
+            )
+            .unwrap(),
+        );
+        let (mut control, mut shipper, outbox, status) =
+            make_harness(dir.path(), addr, Some(controller.clone()));
+
+        control.ensure_registered().await;
+        assert_eq!(status.snapshot().policy_version, 1);
+        assert_eq!(
+            controller.snapshot().policy.as_deref(),
+            Some("{\"version\":1}")
+        );
+
+        {
+            let mut m = mock.lock().unwrap();
+            m.version = 2;
+            m.policy = "a".repeat(crate::control::MAX_CONTROL_BYTES);
+        }
+        control.heartbeat().await;
+        assert_eq!(status.snapshot().policy_version, 1);
+        assert_eq!(status.snapshot().policy_id.as_deref(), Some("p1"));
+        assert!(controller.policy_refused());
+
+        outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+        let ident = control.identity.clone();
+        let _ = shipper.flush_once(&ident).await;
+        let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
+        assert_eq!(body["policy_version"], json!(1));
+        assert_eq!(body["policy_id"], json!("p1"));
+
+        {
+            let mut m = mock.lock().unwrap();
+            m.version = 1;
+            m.policy = "{\"version\":1}".into();
+        }
+        control.heartbeat().await;
+        assert!(!controller.policy_refused());
+        assert!(controller.status().write_refused.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_policy_pull_after_a_new_assignment_still_reports_the_installed_version() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let controller = Arc::new(
+            Controller::load_or_init(
+                &dir.path().join("control.json"),
+                crate::control::Mode::Monitor,
+            )
+            .unwrap(),
+        );
+        let (mut control, mut shipper, outbox, status) =
+            make_harness(dir.path(), addr, Some(controller.clone()));
+
+        control.ensure_registered().await;
+        {
+            let mut m = mock.lock().unwrap();
+            m.version = 2;
+            m.fail_policy = true;
+        }
+        control.heartbeat().await;
+        assert_eq!(status.snapshot().policy_version, 1);
+        assert_eq!(status.snapshot().policy_id.as_deref(), Some("p1"));
+
+        outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+        let ident = control.identity.clone();
+        let _ = shipper.flush_once(&ident).await;
+        let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
+        assert_eq!(body["policy_id"], json!("p1"));
+        assert_eq!(body["policy_version"], json!(1));
+    }
+
+    #[tokio::test]
+    async fn a_console_write_clearing_a_refusal_does_not_make_the_refused_version_active() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let controller = Arc::new(
+            Controller::load_or_init(
+                &dir.path().join("control.json"),
+                crate::control::Mode::Monitor,
+            )
+            .unwrap(),
+        );
+        let (mut control, mut shipper, outbox, status) =
+            make_harness(dir.path(), addr, Some(controller.clone()));
+
+        control.ensure_registered().await;
+        {
+            let mut m = mock.lock().unwrap();
+            m.version = 2;
+            m.policy = "a".repeat(crate::control::MAX_CONTROL_BYTES);
+        }
+        control.heartbeat().await;
+        assert!(controller.policy_refused());
+
+        controller
+            .update(Some(crate::control::Mode::Block), None)
+            .unwrap();
+        assert!(!controller.policy_refused());
+
+        mock.lock().unwrap().fail_policy = true;
+        control.heartbeat().await;
+        assert_eq!(status.snapshot().policy_version, 1);
+        outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+        let ident = control.identity.clone();
+        let _ = shipper.flush_once(&ident).await;
+        let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
+        assert_eq!(body["policy_id"], json!("p1"));
+        assert_eq!(body["policy_version"], json!(1));
+    }
+
+    #[tokio::test]
+    async fn wal_crash_recovery_replays_unacked_events_across_restart() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        mock.lock().unwrap().upload_script = VecDeque::from([
+            ScriptedUpload::Ok,
+            ScriptedUpload::Status(503, None), // fails on #2 before simulated crash
+        ]);
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+
+        // Run 1: append 3 events, upload #1, fail on #2, then drop abruptly (hard crash).
+        let rec1 = wal_event(1, "first");
+        let rec2 = wal_event(2, "second");
+        let rec3 = wal_event(3, "third");
+        {
+            let (mut control, mut shipper, outbox, _) = make_harness(dir.path(), addr, None);
+            control.ensure_registered().await;
+            outbox
+                .append_batch(&[rec1.clone(), rec2.clone(), rec3.clone()])
+                .unwrap();
+            let ident = control.identity.clone();
+            assert!(matches!(
+                shipper.flush_once(&ident).await,
+                FlushOutcome::Backoff(_)
+            ));
+            assert_eq!(outbox.stats().pending, 2);
+        }
+
+        // Run 2 (restart): remaining 2 events recover from WAL without duplicating #1.
+        let (mut control2, mut shipper2, outbox2, status2) = make_harness(dir.path(), addr, None);
+        assert_eq!(outbox2.stats().pending, 2);
+        control2.ensure_registered().await;
+        let ident = control2.identity.clone();
+        let _ = shipper2.flush_once(&ident).await;
+        assert_eq!(outbox2.stats().pending, 0);
+        assert_eq!(status2.snapshot().uploaded_total, 2);
+
+        let uploads = mock.lock().unwrap().uploads.clone();
+        let msgs: Vec<&str> = uploads
+            .iter()
+            .map(|(_, b)| b["message"].as_str().unwrap())
+            .collect();
+        assert_eq!(msgs, vec!["first", "second", "third"]);
+        assert_eq!(uploads[0].0.as_deref(), Some(rec1.client_event_id.as_str()));
+        assert_eq!(uploads[1].0.as_deref(), Some(rec2.client_event_id.as_str()));
+        assert_eq!(uploads[2].0.as_deref(), Some(rec3.client_event_id.as_str()));
+    }
+
+    #[tokio::test]
+    async fn http_400_poison_pill_is_dead_lettered_while_later_events_succeed() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        mock.lock().unwrap().upload_script = VecDeque::from([
+            ScriptedUpload::Status(400, None),
+            ScriptedUpload::Ok,
+            ScriptedUpload::Status(422, None),
+            ScriptedUpload::Ok,
+        ]);
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+        control.ensure_registered().await;
+
+        outbox
+            .append_batch(&[
+                wal_event(1, "poison-400"),
+                wal_event(2, "good-1"),
+                wal_event(3, "poison-422"),
+                wal_event(4, "good-2"),
+            ])
+            .unwrap();
+
+        let ident = control.identity.clone();
+        let outcome = shipper.flush_once(&ident).await;
+        assert!(matches!(outcome, FlushOutcome::Empty));
+        assert_eq!(outbox.stats().pending, 0);
+        assert_eq!(status.snapshot().uploaded_total, 2);
+        assert_eq!(status.snapshot().dead_lettered_total, 2);
+
+        let msgs: Vec<String> = mock
+            .lock()
+            .unwrap()
+            .uploads
+            .iter()
+            .map(|(_, b)| b["message"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(msgs, vec!["good-1", "good-2"]);
+
+        let dl_text = std::fs::read_to_string(dir.path().join("deadletter.ndjson")).unwrap();
+        assert!(dl_text.contains("poison-400"));
+        assert!(dl_text.contains("poison-422"));
+    }
+
+    #[tokio::test]
+    async fn http_401_and_403_backoff_without_dead_lettering() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        mock.lock().unwrap().upload_script = VecDeque::from([
+            ScriptedUpload::Status(401, None),
+            ScriptedUpload::Status(403, None),
+            ScriptedUpload::Ok,
+        ]);
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+        control.ensure_registered().await;
+        outbox.append_batch(&[wal_event(1, "auth-retry")]).unwrap();
+
+        let ident = control.identity.clone();
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::Backoff(_)
+        ));
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::Backoff(_)
+        ));
+        assert_eq!(status.snapshot().dead_lettered_total, 0);
+        assert!(!dir.path().join("deadletter.ndjson").exists());
+        assert_eq!(outbox.stats().pending, 1, "event retained in outbox");
+
+        // Credentials fixed -> next upload succeeds.
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::Empty
+        ));
+        assert_eq!(outbox.stats().pending, 0);
+        assert_eq!(status.snapshot().uploaded_total, 1);
+        assert_eq!(status.snapshot().dead_lettered_total, 0);
+    }
+
+    #[tokio::test]
+    async fn http_429_retry_after_and_5xx_backoff_then_succeed() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        mock.lock().unwrap().upload_script = VecDeque::from([
+            ScriptedUpload::Status(429, Some("7".into())),
+            ScriptedUpload::Status(503, None),
+            ScriptedUpload::Ok,
+        ]);
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+        control.ensure_registered().await;
+        outbox.append_batch(&[wal_event(1, "rate-5xx")]).unwrap();
+
+        let ident = control.identity.clone();
+        match shipper.flush_once(&ident).await {
+            FlushOutcome::Backoff(delay) => assert_eq!(delay, Duration::from_secs(7)),
+            _ => panic!("expected Backoff(7s) for HTTP 429 Retry-After: 7"),
+        }
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::Backoff(_)
+        ));
+        assert_eq!(outbox.stats().pending, 1);
+        assert_eq!(status.snapshot().failed_total, 2);
+
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::Empty
+        ));
+        assert_eq!(outbox.stats().pending, 0);
+        assert_eq!(status.snapshot().uploaded_total, 1);
+        assert_eq!(status.snapshot().dead_lettered_total, 0);
+    }
+
+    #[tokio::test]
+    async fn slow_http_does_not_block_or_drop_wal_appends() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        // Make the first 5 uploads slow (120ms each).
+        for _ in 0..5 {
+            mock.lock()
+                .unwrap()
+                .upload_script
+                .push_back(ScriptedUpload::DelayMs(120));
+        }
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let buf_cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 500,
+            max_pending_bytes: 16 * 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            upload_interval_ms: 50,
+            ..CloudConfig::default()
+        };
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let wal_notify = Arc::new(Notify::new());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let (sd_tx, sd_rx) = watch::channel(false);
+
+        let joins = spawn_cloud_tasks(
+            cfg,
+            dir.path().to_path_buf(),
+            Some(client),
+            None,
+            outbox.clone(),
+            wal_notify.clone(),
+            status.clone(),
+            sd_rx,
+        );
+
+        // Seed 1 event to start slow HTTP, then burst 49 more from the "tailer"
+        // while HTTP is stalled — appending must complete quickly with 0 drops.
+        outbox.append_batch(&[wal_event(1, "slow-1")]).unwrap();
+        wal_notify.notify_one();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        let start = std::time::Instant::now();
+        for seq in 2..=50u64 {
+            outbox
+                .append_batch(&[wal_event(seq, &format!("ev-{seq}"))])
+                .unwrap();
+            wal_notify.notify_one();
+        }
+        let append_elapsed = start.elapsed();
+        assert!(
+            append_elapsed < Duration::from_millis(500),
+            "WAL appends must not block on slow HTTP (took {append_elapsed:?})"
+        );
+        assert_eq!(outbox.stats().dropped_total, 0);
+
+        // Wait for shipper to drain all 50 events.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while status.snapshot().uploaded_total < 50 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let _ = sd_tx.send(true);
+        for j in joins {
+            let _ = j.await;
+        }
+        assert_eq!(status.snapshot().uploaded_total, 50);
+        assert_eq!(status.snapshot().dropped_total, 0);
+        assert_eq!(outbox.stats().pending, 0);
+    }
+
+    #[tokio::test]
+    async fn agent_id_persists_across_restarts_and_reregisters_on_404() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let id_path = dir.path().join("agent-identity.json");
+
+        // Startup 1: registers as "a1" and persists 0600 agent-identity.json.
+        {
+            let cfg = CloudConfig {
+                enabled: true,
+                backend_url: format!("http://{addr}"),
+                app_id: "app".into(),
+                app_secret: "secret".into(),
+                environment_id: "env".into(),
+                ..CloudConfig::default()
+            };
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, _id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg,
+                id_path.clone(),
+                client,
+                None,
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !id_path.exists() && std::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
+        }
+
+        assert!(id_path.exists());
+        assert_eq!(mock.lock().unwrap().register_calls, 1);
+        let saved: PersistedIdentity =
+            serde_json::from_str(&std::fs::read_to_string(&id_path).unwrap()).unwrap();
+        assert_eq!(saved.agent_id, "a1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&id_path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        // Startup 2: reuses "a1" without calling /register again!
+        {
+            let cfg = CloudConfig {
+                enabled: true,
+                backend_url: format!("http://{addr}"),
+                app_id: "app".into(),
+                app_secret: "secret".into(),
+                environment_id: "env".into(),
+                ..CloudConfig::default()
+            };
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, mut id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg,
+                id_path.clone(),
+                client,
+                None,
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let _ = tokio::time::timeout(Duration::from_secs(2), id_rx.changed()).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
+        }
+        assert_eq!(
+            mock.lock().unwrap().register_calls,
+            1,
+            "reused persisted agent_id without re-registering"
+        );
+        assert_eq!(mock.lock().unwrap().heartbeat_calls, vec!["a1"]);
+
+        // Startup 3: server returns 404 for stale "a1" -> clears and re-registers as "a2".
+        mock.lock().unwrap().heartbeat_404_once = true;
+        {
+            let cfg = CloudConfig {
+                enabled: true,
+                backend_url: format!("http://{addr}"),
+                app_id: "app".into(),
+                app_secret: "secret".into(),
+                environment_id: "env".into(),
+                ..CloudConfig::default()
+            };
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg,
+                id_path.clone(),
+                client,
+                None,
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                if id_rx.borrow().as_ref().is_some_and(|i| i.agent_id == "a2") {
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
+        }
+        assert_eq!(mock.lock().unwrap().register_calls, 2);
+        let saved2: PersistedIdentity =
+            serde_json::from_str(&std::fs::read_to_string(&id_path).unwrap()).unwrap();
+        assert_eq!(saved2.agent_id, "a2");
+    }
+
+    #[tokio::test]
+    async fn retry_deadline_survives_same_agent_heartbeat_and_is_respected_on_shutdown() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        // First upload returns HTTP 429 with Retry-After: 30s.
+        mock.lock()
+            .unwrap()
+            .upload_script
+            .push_back(ScriptedUpload::Status(429, Some("30".into())));
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            upload_interval_ms: 100,
+            ..CloudConfig::default()
+        };
+        let buf_cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        outbox
+            .append_batch(&[wal_event(1, "rate-limited")])
+            .unwrap();
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let ident = CloudIdentity {
+            app_id: "app".into(),
+            environment_id: "env".into(),
+            agent_id: "a1".into(),
+            policy_id: Some("p1".into()),
+            policy_version: 1,
+        };
+        let (id_tx, id_rx) = watch::channel(Some(ident.clone()));
+        let (sd_tx, sd_rx) = watch::channel(false);
+        let wal_notify = Arc::new(Notify::new());
+        let shipper = HttpShipperTask::new(
+            cfg,
+            client,
+            outbox.clone(),
+            wal_notify.clone(),
+            id_rx,
+            Arc::new(Notify::new()),
+            status,
+            sd_rx,
+        );
+        let join = tokio::spawn(shipper.run());
+
+        // Wait for first upload attempt to hit HTTP 429 and set retry_until.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mock.lock().unwrap().upload_attempts < 1 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(mock.lock().unwrap().upload_attempts, 1);
+
+        // Simulate routine heartbeat publishing the SAME agent_id: must NOT
+        // cancel the 30s retry_until deadline!
+        let _ = id_tx.send(Some(CloudIdentity {
+            policy_version: 2,
+            ..ident
+        }));
+        wal_notify.notify_one();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(
+            mock.lock().unwrap().upload_attempts,
+            1,
+            "routine heartbeat with same agent_id must not cancel active retry_until"
+        );
+
+        // Shutdown while still within retry_until must NOT send an extra attempt.
+        let _ = sd_tx.send(true);
+        join.await.unwrap();
+        assert_eq!(
+            mock.lock().unwrap().upload_attempts,
+            1,
+            "graceful shutdown must respect active retry_until backoff"
+        );
+        assert_eq!(outbox.stats().pending, 1);
+    }
+
+    #[tokio::test]
+    async fn shutdown_final_flush_respects_overall_deadline() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        for _ in 0..5 {
+            mock.lock()
+                .unwrap()
+                .upload_script
+                .push_back(ScriptedUpload::DelayMs(400));
+        }
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            ..CloudConfig::default()
+        };
+        let buf_cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        outbox
+            .append_batch(&[wal_event(1, "s1"), wal_event(2, "s2"), wal_event(3, "s3")])
+            .unwrap();
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let (_id_tx, id_rx) = watch::channel(Some(CloudIdentity {
+            app_id: "app".into(),
+            environment_id: "env".into(),
+            agent_id: "a1".into(),
+            ..Default::default()
+        }));
+        let (_sd_tx, sd_rx) = watch::channel(true); // immediately enter shutdown final flush
+        let mut shipper = HttpShipperTask::new(
+            cfg,
+            client,
+            outbox,
+            Arc::new(Notify::new()),
+            id_rx,
+            Arc::new(Notify::new()),
+            status,
+            sd_rx,
+        );
+        shipper.final_flush_deadline = Duration::from_millis(80);
+
+        let start = Instant::now();
+        shipper.run().await;
+        assert!(
+            start.elapsed() < Duration::from_millis(350),
+            "final shutdown flush must respect overall deadline (took {:?})",
+            start.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn reused_identity_reconciles_installed_policy_before_publishing() {
         let mock = Arc::new(Mutex::new(Mock {
-            version: 1,
-            policy: "{\"version\":1}".into(),
+            version: 3,
+            policy: "{\"version\":3}".into(),
             ..Mock::default()
         }));
         let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let id_path = dir.path().join("agent-identity.json");
         let controller = Arc::new(
-            crate::control::Controller::load_or_init(
-                &dir.join("control.json"),
+            Controller::load_or_init(
+                &dir.path().join("control.json"),
                 crate::control::Mode::Monitor,
             )
             .unwrap(),
@@ -639,163 +1828,122 @@ mod tests {
             enabled: true,
             backend_url: format!("http://{addr}"),
             app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
             ..CloudConfig::default()
         };
-        let mut up = uploader(dir.join("outbox.ndjson"), 10);
-        up.client = Some(CloudClient::new(cfg).unwrap());
-        up.controller = Some(controller.clone());
-        up.ensure_registered().await;
-        assert_eq!(up.status.snapshot().policy_version, 1);
-        (up, mock, controller)
-    }
 
-    /// What the next upload says about the policy: (policy_id, policy_version).
-    async fn uploaded_policy(
-        up: &mut Uploader,
-        mock: &std::sync::Arc<Mutex<Mock>>,
-    ) -> (serde_json::Value, serde_json::Value) {
-        up.enqueue(event(1));
-        up.flush().await;
-        let body = mock.lock().unwrap().uploads.pop().expect("an upload");
-        (body["policy_id"].clone(), body["policy_version"].clone())
-    }
-
-    /// v1 is installed, the heartbeat assigns v2, and the policy request fails: nothing was
-    /// written, so v1 is still what is reported (status and uploads).
-    #[tokio::test]
-    async fn a_failed_policy_pull_after_a_new_assignment_still_reports_the_installed_version() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut up, mock, controller) = registered_uploader(dir.path()).await;
+        // Startup 1: registers as "a1" and installs policy p3@3 (persisted in agent-identity.json).
         {
-            let mut mock = mock.lock().unwrap();
-            mock.version = 2;
-            mock.fail_policy = true;
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, mut id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg.clone(),
+                id_path.clone(),
+                client,
+                Some(controller.clone()),
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let _ = tokio::time::timeout(Duration::from_secs(2), id_rx.changed()).await;
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
         }
-        up.heartbeat().await;
-        assert_eq!(up.status.snapshot().policy_version, 1);
-        assert_eq!(up.status.snapshot().policy_id.as_deref(), Some("p1"));
-        assert_eq!(
-            controller.snapshot().policy.as_deref(),
-            Some("{\"version\":1}")
-        );
-        let (id, version) = uploaded_policy(&mut up, &mock).await;
-        assert_eq!(
-            (id, version),
-            (serde_json::json!("p1"), serde_json::json!(1))
-        );
+        let saved: PersistedIdentity =
+            serde_json::from_str(&std::fs::read_to_string(&id_path).unwrap()).unwrap();
+        assert_eq!(saved.installed_policy_id.as_deref(), Some("p3"));
+        assert_eq!(saved.installed_policy_version, 3);
+
+        // Startup 2 while offline (heartbeat returns 500): reused identity still
+        // publishes restored installed policy p3@3 rather than version 0.
+        mock.lock().unwrap().heartbeat_500 = true;
+        {
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, mut id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg.clone(),
+                id_path.clone(),
+                client,
+                Some(controller.clone()),
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let _ = tokio::time::timeout(Duration::from_secs(2), id_rx.changed()).await;
+            let published = id_rx.borrow().clone().expect("identity published");
+            assert_eq!(published.agent_id, "a1");
+            assert_eq!(published.policy_id.as_deref(), Some("p3"));
+            assert_eq!(published.policy_version, 3);
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
+        }
+
+        // Startup 3 while online with upgraded policy p4@4: reconciles to p4@4
+        // BEFORE publishing identity to the shipper!
+        {
+            let mut m = mock.lock().unwrap();
+            m.heartbeat_500 = false;
+            m.version = 4;
+            m.policy = "{\"version\":4}".into();
+        }
+        {
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, mut id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg,
+                id_path,
+                client,
+                Some(controller),
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let _ = tokio::time::timeout(Duration::from_secs(2), id_rx.changed()).await;
+            let first_published = id_rx
+                .borrow()
+                .clone()
+                .expect("reconciled identity published");
+            assert_eq!(first_published.agent_id, "a1");
+            assert_eq!(first_published.policy_id.as_deref(), Some("p4"));
+            assert_eq!(first_published.policy_version, 4);
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
+        }
     }
 
-    /// v2 is refused for size; a console write succeeds and clears the refusal; the next policy
-    /// request fails. The control file still holds v1, and v1 is what is reported.
-    #[tokio::test]
-    async fn a_console_write_clearing_a_refusal_does_not_make_the_refused_version_active() {
+    #[test]
+    fn status_handle_reads_pending_directly_from_outbox() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut up, mock, controller) = registered_uploader(dir.path()).await;
-        {
-            let mut mock = mock.lock().unwrap();
-            mock.version = 2;
-            mock.policy = "a".repeat(crate::control::MAX_CONTROL_BYTES);
-        }
-        up.heartbeat().await;
-        assert!(controller.policy_refused());
+        let buf_cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        assert_eq!(status.snapshot().pending, 0);
 
-        controller
-            .update(Some(crate::control::Mode::Block), None)
+        outbox
+            .append_batch(&[wal_event(1, "a"), wal_event(2, "b")])
             .unwrap();
-        assert!(
-            !controller.policy_refused(),
-            "the write cleared the refusal"
-        );
+        assert_eq!(status.snapshot().pending, 2);
 
-        mock.lock().unwrap().fail_policy = true;
-        up.heartbeat().await;
-        assert_eq!(up.status.snapshot().policy_version, 1);
-        assert_eq!(up.identity.policy_version, 1);
-        let (id, version) = uploaded_policy(&mut up, &mock).await;
-        assert_eq!(
-            (id, version),
-            (serde_json::json!("p1"), serde_json::json!(1))
-        );
-        assert_eq!(
-            controller.snapshot().policy.as_deref(),
-            Some("{\"version\":1}")
-        );
-    }
-
-    #[test]
-    fn enqueue_evicts_oldest_and_counts_drops() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut up = uploader(dir.path().join("outbox.ndjson"), 2);
-        for seq in 1..=4 {
-            up.enqueue(event(seq));
+        let items = outbox.peek_batch(2).unwrap();
+        for item in &items {
+            outbox
+                .advance_ack(item.next_ack, 1, item.record_bytes)
+                .unwrap();
         }
-        // Bounded at max_pending; the two oldest were dropped and counted.
-        assert_eq!(up.pending.len(), 2);
-        assert_eq!(up.status.snapshot().dropped_total, 2);
-        // The survivors are the two most recent (3 and 4).
-        assert_eq!(up.pending.front().unwrap().seq, 3);
-        assert_eq!(up.pending.back().unwrap().seq, 4);
-    }
-
-    /// An outbox written by a daemon that queued start lines as detections: only detections
-    /// come back.
-    #[test]
-    fn load_outbox_skips_lines_that_are_not_detections() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("outbox.ndjson");
-        std::fs::write(
-            &path,
-            concat!(
-                "{\"event\":\"ohmyrasp-java8-agent-start\",\"java_version\":\"1.8.0_402\"}\n",
-                "{\"event\":\"ohmyrasp-detection\",\"timestamp\":1767225600000,\"hook\":\"h\",\"algorithm\":\"a\",\"action\":\"log\"}\n",
-                "{\"kind\":\"diagnostic\",\"hook\":\"h\"}\n",
-            ),
-        )
-        .unwrap();
-        let mut up = uploader(path, 10);
-        up.load_outbox();
-        assert_eq!(up.pending.len(), 1);
-        assert_eq!(up.pending[0].timestamp, "2026-01-01T00:00:00Z");
-    }
-
-    #[test]
-    fn outbox_round_trips_pending_events() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("outbox.ndjson");
-
-        let mut writer = uploader(path.clone(), 10);
-        writer.enqueue(event(1));
-        writer.enqueue(event(2));
-        writer.persist_outbox();
-        assert!(path.exists());
-
-        // A fresh uploader restores the persisted events and clears the file so
-        // a later run doesn't double-count them.
-        let mut reader = uploader(path.clone(), 10);
-        reader.load_outbox();
-        assert_eq!(reader.pending.len(), 2);
-        assert!(!path.exists(), "outbox consumed on load");
-    }
-
-    #[test]
-    fn persist_outbox_skips_when_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("outbox.ndjson");
-        let up = uploader(path.clone(), 10);
-        up.persist_outbox();
-        assert!(!path.exists(), "no file written for an empty outbox");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn persisted_outbox_is_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("outbox.ndjson");
-        let mut up = uploader(path.clone(), 10);
-        up.enqueue(event(1));
-        up.persist_outbox();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(status.snapshot().pending, 0);
     }
 }

@@ -56,6 +56,9 @@ impl Default for LogConfig {
     }
 }
 
+/// Default spool rotation threshold (100 MiB) when `[spool] rotate = true`.
+pub const DEFAULT_SPOOL_MAX_BYTES: u64 = 104_857_600;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SpoolConfig {
@@ -63,9 +66,15 @@ pub struct SpoolConfig {
     pub path: PathBuf,
     /// How often to poll the spool for new bytes.
     pub poll_interval_ms: u64,
-    /// When true, replay the whole existing file on startup; otherwise start
-    /// at the current end-of-file so only fresh events are processed.
+    /// When true, replay the whole existing file on startup; otherwise resume
+    /// from the persisted `(dev, ino, offset)` cursor (or current EOF if none).
     pub from_start: bool,
+    /// Opt-in spool reclamation: when caught up past `max_bytes`, rename the
+    /// spool to `<path>.draining`, finish draining in-flight writes, commit
+    /// cursor, and unlink it. Off by default.
+    pub rotate: bool,
+    /// Byte threshold for opt-in spool reclamation (default 100 MiB).
+    pub max_bytes: u64,
 }
 
 impl Default for SpoolConfig {
@@ -74,6 +83,8 @@ impl Default for SpoolConfig {
             path: PathBuf::from(DEFAULT_SPOOL),
             poll_interval_ms: 250,
             from_start: false,
+            rotate: false,
+            max_bytes: DEFAULT_SPOOL_MAX_BYTES,
         }
     }
 }
@@ -86,6 +97,11 @@ pub struct ControlConfig {
     /// Initial mode written on startup if no control file exists yet.
     /// One of `off`, `monitor`, `block`.
     pub default_mode: String,
+    /// Optional explicit Unix octal file mode (e.g. `"0640"` or `"0600"`).
+    /// When omitted, defaults to `0600` under `/tmp` and `0640` elsewhere so
+    /// a separate-UID JVM in the shared group can read the file without making
+    /// it world-readable.
+    pub file_mode: Option<String>,
 }
 
 impl Default for ControlConfig {
@@ -93,6 +109,7 @@ impl Default for ControlConfig {
         Self {
             path: PathBuf::from(DEFAULT_CONTROL),
             default_mode: "monitor".into(),
+            file_mode: None,
         }
     }
 }
@@ -109,18 +126,86 @@ impl ControlConfig {
             )
         })
     }
+
+    /// Effective Unix file mode for `control.json` and its `.bak` backup.
+    pub fn effective_file_mode(&self) -> Result<u32> {
+        match self.file_mode.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => crate::control::parse_file_mode(raw),
+            _ => Ok(crate::control::default_file_mode(&self.path)),
+        }
+    }
+}
+
+/// Parse a console bind string: `"none"`, `"off"`, `"disabled"`, or empty disables TCP;
+/// otherwise expects a `SocketAddr`.
+pub fn parse_console_bind(raw: &str) -> Result<Option<SocketAddr>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("none")
+        || trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("disabled")
+    {
+        return Ok(None);
+    }
+    let addr: SocketAddr = trimmed.parse().with_context(|| {
+        format!("invalid console bind address {raw:?}; expected host:port or \"none\"")
+    })?;
+    Ok(Some(addr))
+}
+
+fn deserialize_console_bind<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<SocketAddr>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    match opt {
+        None => Ok(None),
+        Some(raw) => parse_console_bind(&raw).map_err(serde::de::Error::custom),
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ConsoleConfig {
-    pub bind: SocketAddr,
+    /// TCP bind address, or `None` when disabled (e.g. `"none"` when using `unix_socket`).
+    #[serde(deserialize_with = "deserialize_console_bind")]
+    pub bind: Option<SocketAddr>,
+    /// Optional Unix Domain Socket path for the local console.
+    pub unix_socket: Option<PathBuf>,
+    /// Optional octal Unix permissions for `unix_socket` (default `"0600"`).
+    pub unix_socket_mode: Option<String>,
+    /// Explicit Bearer auth token (normally supplied via `OHMYRASP_DAEMON_CONSOLE_TOKEN`).
+    pub auth_token: Option<String>,
+    /// Path to a file containing the Bearer auth token (whitespace trimmed).
+    pub auth_token_file: Option<PathBuf>,
+    /// Additional allowed `Host` header hostnames/IPs beyond loopback (`localhost`, `127.0.0.1`, `[::1]`).
+    pub allowed_hosts: Vec<String>,
+    /// Explicitly disable Bearer authentication on the TCP console (for local demos only).
+    pub insecure_no_auth: bool,
 }
 
 impl Default for ConsoleConfig {
     fn default() -> Self {
         Self {
-            bind: "127.0.0.1:7070".parse().expect("valid default addr"),
+            bind: Some("127.0.0.1:7070".parse().expect("valid default addr")),
+            unix_socket: None,
+            unix_socket_mode: None,
+            auth_token: None,
+            auth_token_file: None,
+            allowed_hosts: Vec::new(),
+            insecure_no_auth: false,
+        }
+    }
+}
+
+impl ConsoleConfig {
+    /// Effective Unix permissions for the console UDS socket (default `0600`).
+    pub fn effective_unix_socket_mode(&self) -> Result<u32> {
+        match self.unix_socket_mode.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => crate::control::parse_file_mode(raw),
+            _ => Ok(0o600),
         }
     }
 }
@@ -176,13 +261,18 @@ impl CloudConfig {
     }
 }
 
+/// Default cap on pending WAL outbox bytes (64 MiB).
+pub const DEFAULT_MAX_PENDING_BYTES: u64 = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BufferConfig {
-    /// Working directory for the durable offline outbox + cursor state.
+    /// Working directory for the durable segmented WAL outbox, cursor, and identity state.
     pub dir: PathBuf,
-    /// Max events held in the retry buffer before the oldest are dropped.
+    /// Max events retained in the WAL outbox before the oldest closed segment is evicted.
     pub max_pending: usize,
+    /// Max bytes retained in the WAL outbox before the oldest closed segment is evicted.
+    pub max_pending_bytes: u64,
 }
 
 impl Default for BufferConfig {
@@ -190,6 +280,7 @@ impl Default for BufferConfig {
         Self {
             dir: PathBuf::from("/tmp/ohmyrasp-daemon"),
             max_pending: 10_000,
+            max_pending_bytes: DEFAULT_MAX_PENDING_BYTES,
         }
     }
 }
@@ -221,9 +312,11 @@ impl Config {
                 .with_context(|| format!("loading config file {}", path.display()))?,
             None => Self::default(),
         };
-        config.apply_env(env);
-        config.apply_cli(cli);
+        config.apply_env(env)?;
+        config.apply_cli(cli)?;
         config.control.mode()?;
+        config.control.effective_file_mode()?;
+        config.console.effective_unix_socket_mode()?;
         Ok(config)
     }
 
@@ -241,15 +334,29 @@ impl Config {
         Ok(config)
     }
 
-    fn apply_env(&mut self, env: &EnvLookup) {
+    fn apply_env(&mut self, env: &EnvLookup) -> Result<()> {
         if let Ok(v) = env("OHMYRASP_DAEMON_LOG") {
             self.log.level = v;
         }
         if let Ok(v) = env("OHMYRASP_DAEMON_SPOOL_PATH") {
             self.spool.path = v.into();
         }
+        if let Ok(v) = env("OHMYRASP_DAEMON_SPOOL_ROTATE") {
+            self.spool.rotate = matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_SPOOL_MAX_BYTES")
+            && let Ok(bytes) = v.trim().parse::<u64>()
+        {
+            self.spool.max_bytes = bytes;
+        }
         if let Ok(v) = env("OHMYRASP_DAEMON_CONTROL_PATH") {
             self.control.path = v.into();
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_CONTROL_FILE_MODE") {
+            self.control.file_mode = Some(v);
         }
         // Unlike the other keys, a non-UTF-8 value is kept (lossily) rather
         // than skipped, so validation rejects it instead of silently keeping
@@ -261,10 +368,53 @@ impl Config {
             }
             Err(VarError::NotPresent) => {}
         }
-        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_BIND")
-            && let Ok(addr) = v.parse()
+        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_BIND") {
+            self.console.bind = parse_console_bind(&v)?;
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET") {
+            let trimmed = v.trim();
+            self.console.unix_socket = (!trimmed.is_empty()).then(|| PathBuf::from(trimmed));
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET_MODE") {
+            self.console.unix_socket_mode = Some(v);
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE") {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                self.console.auth_token_file = None;
+            } else {
+                self.console.auth_token_file = Some(PathBuf::from(trimmed));
+                // Env token-file overrides any lower-precedence inline token from TOML.
+                self.console.auth_token = None;
+            }
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_TOKEN") {
+            let trimmed = v.trim().to_string();
+            if trimmed.is_empty() {
+                self.console.auth_token = None;
+            } else {
+                self.console.auth_token = Some(trimmed);
+                self.console.auth_token_file = None;
+            }
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_ALLOWED_HOSTS") {
+            self.console.allowed_hosts = v
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_BUFFER_DIR") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.buffer.dir = PathBuf::from(trimmed);
+            }
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_BUFFER_MAX_PENDING_BYTES")
+            && let Ok(bytes) = v.trim().parse::<u64>()
         {
-            self.console.bind = addr;
+            self.buffer.max_pending_bytes = bytes;
         }
         if let Ok(v) = env("OHMYRASP_DAEMON_CLOUD_ENABLED") {
             self.cloud.enabled = matches!(
@@ -290,9 +440,10 @@ impl Config {
         if let Ok(v) = env("OHMYRASP_VERSION") {
             self.cloud.version = v;
         }
+        Ok(())
     }
 
-    fn apply_cli(&mut self, cli: &Cli) {
+    fn apply_cli(&mut self, cli: &Cli) -> Result<()> {
         if let Some(v) = &cli.spool {
             self.spool.path = v.clone();
         }
@@ -302,8 +453,20 @@ impl Config {
         if let Some(v) = &cli.default_mode {
             self.control.default_mode = v.clone();
         }
-        if let Some(v) = cli.console_bind {
-            self.console.bind = v;
+        if let Some(v) = &cli.console_bind {
+            self.console.bind = parse_console_bind(v)?;
+        }
+        if let Some(v) = &cli.console_unix_socket {
+            self.console.unix_socket = Some(v.clone());
+        }
+        if let Some(v) = &cli.console_token_file {
+            self.console.auth_token_file = Some(v.clone());
+            // CLI --console-token-file has highest precedence and overrides any
+            // inline token configured via TOML or OHMYRASP_DAEMON_CONSOLE_TOKEN.
+            self.console.auth_token = None;
+        }
+        if cli.insecure_no_auth {
+            self.console.insecure_no_auth = true;
         }
         if let Some(v) = &cli.backend_url {
             self.cloud.backend_url = v.clone();
@@ -315,6 +478,7 @@ impl Config {
         if cli.from_start {
             self.spool.from_start = true;
         }
+        Ok(())
     }
 }
 
@@ -342,7 +506,7 @@ mod tests {
             Cli::try_parse_from(std::iter::once("ohmyrasp-daemon").chain(args.iter().copied()))
                 .expect("valid args");
         let mut config = Config::default();
-        config.apply_cli(&cli);
+        config.apply_cli(&cli).expect("valid cli");
         config
     }
 
@@ -426,5 +590,117 @@ mod tests {
     fn toml_default_mode_is_read() {
         let config: Config = toml::from_str("[control]\ndefault_mode = \"off\"\n").unwrap();
         assert_eq!(config.control.mode().unwrap(), Mode::Off);
+    }
+
+    #[test]
+    fn console_bind_none_and_unix_socket_config_work() {
+        let config: Config = toml::from_str(
+            r#"
+[control]
+path = "/run/ohmyrasp/control.json"
+file_mode = "0640"
+[console]
+bind = "none"
+unix_socket = "/run/ohmyrasp/daemon.sock"
+allowed_hosts = ["rasp.internal"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.console.bind, None);
+        assert_eq!(
+            config.console.unix_socket.as_deref(),
+            Some(Path::new("/run/ohmyrasp/daemon.sock"))
+        );
+        assert_eq!(config.console.allowed_hosts, vec!["rasp.internal"]);
+        assert_eq!(config.control.effective_file_mode().unwrap(), 0o640);
+    }
+
+    #[test]
+    fn cli_and_env_console_security_options_layer() {
+        let cfg = load(
+            &[
+                "--console-bind",
+                "none",
+                "--console-unix-socket",
+                "/tmp/d.sock",
+                "--insecure-no-auth",
+            ],
+            &[
+                ("OHMYRASP_DAEMON_CONSOLE_TOKEN", "my-secret"),
+                (
+                    "OHMYRASP_DAEMON_CONSOLE_ALLOWED_HOSTS",
+                    "host1.local, host2.local",
+                ),
+            ],
+        )
+        .unwrap();
+        assert_eq!(cfg.console.bind, None);
+        assert_eq!(
+            cfg.console.unix_socket.as_deref(),
+            Some(Path::new("/tmp/d.sock"))
+        );
+        assert_eq!(cfg.console.auth_token.as_deref(), Some("my-secret"));
+        assert_eq!(
+            cfg.console.allowed_hosts,
+            vec!["host1.local", "host2.local"]
+        );
+        assert!(cfg.console.insecure_no_auth);
+    }
+
+    #[test]
+    fn cli_console_token_file_overrides_env_and_toml_inline_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml_path = dir.path().join("daemon.toml");
+        let cli_token_path = dir.path().join("cli.token");
+        let env_token_path = dir.path().join("env.token");
+        std::fs::write(&cli_token_path, "cli-file-secret\n").unwrap();
+        std::fs::write(&env_token_path, "env-file-secret\n").unwrap();
+        std::fs::write(&toml_path, "[console]\nauth_token = \"toml-inline\"\n").unwrap();
+
+        // 1. CLI --console-token-file overrides both TOML auth_token and env OHMYRASP_DAEMON_CONSOLE_TOKEN.
+        let cfg = load(
+            &[
+                "--config",
+                toml_path.to_str().unwrap(),
+                "--console-token-file",
+                cli_token_path.to_str().unwrap(),
+            ],
+            &[("OHMYRASP_DAEMON_CONSOLE_TOKEN", "env-inline")],
+        )
+        .unwrap();
+        assert_eq!(cfg.console.auth_token, None);
+        assert_eq!(cfg.console.auth_token_file, Some(cli_token_path.clone()));
+        let resolved = crate::console::resolve_tcp_security(
+            &cfg.console,
+            dir.path(),
+            "127.0.0.1:7070".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.security.bearer_token.as_deref(),
+            Some("cli-file-secret")
+        );
+
+        // 2. Env OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE overrides TOML inline auth_token when env inline is unset.
+        let cfg_env_file = load(
+            &["--config", toml_path.to_str().unwrap()],
+            &[(
+                "OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE",
+                env_token_path.to_str().unwrap(),
+            )],
+        )
+        .unwrap();
+        assert_eq!(cfg_env_file.console.auth_token, None);
+        assert_eq!(cfg_env_file.console.auth_token_file, Some(env_token_path));
+        let resolved_env = crate::console::resolve_tcp_security(
+            &cfg_env_file.console,
+            dir.path(),
+            "127.0.0.1:7070".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved_env.security.bearer_token.as_deref(),
+            Some("env-file-secret")
+        );
     }
 }

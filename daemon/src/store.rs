@@ -22,6 +22,12 @@ pub const OTHER_IGNORED: &str = "(other)";
 /// is only counted in `hook_misses_dropped`, a count of lines, so many JVMs, each reporting its own
 /// set, cannot grow the list.
 const MAX_HOOK_MISSES: usize = 64;
+/// Maximum distinct keys retained in each of `by_hook`, `by_algorithm`, and `by_action`.
+/// Further distinct keys are aggregated under [`OTHER_IGNORED`] (`"(other)"`) so a noisy or
+/// malicious spool cannot grow the maps unboundedly.
+const MAX_COUNTER_KEYS: usize = 512;
+/// Maximum JVM lifecycle (`agent-start`) entries retained in `agents`.
+const MAX_AGENTS: usize = 32;
 
 /// What the store did with one diagnostic line, for the caller that logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +60,7 @@ struct Inner {
     hook_misses: Vec<HookMissEntry>,
     hook_misses_dropped: u64,
     hook_misses_suppressed: bool,
-    agent: Option<AgentInfo>,
+    agents: VecDeque<AgentInfo>,
     latencies: VecDeque<i64>,
     started_at: String,
     last_event_at: Option<String>,
@@ -118,6 +124,8 @@ pub struct StatsSnapshot {
     pub hook_misses_suppressed: bool,
     /// The agent as its last start line described it; absent until one was read.
     pub agent: Option<AgentInfo>,
+    /// Recent JVM lifecycle (`agent-start`) entries, capped at 32.
+    pub agents: Vec<AgentInfo>,
 }
 
 impl EventStore {
@@ -138,7 +146,7 @@ impl EventStore {
                 hook_misses: Vec::new(),
                 hook_misses_dropped: 0,
                 hook_misses_suppressed: false,
-                agent: None,
+                agents: VecDeque::new(),
                 latencies: VecDeque::new(),
                 started_at: now_rfc3339(),
                 last_event_at: None,
@@ -155,18 +163,9 @@ impl EventStore {
         if event.is_block() {
             inner.blocks += 1;
         }
-        if !event.hook.is_empty() {
-            *inner.by_hook.entry(event.hook.clone()).or_default() += 1;
-        }
-        if !event.algorithm.is_empty() {
-            *inner
-                .by_algorithm
-                .entry(event.algorithm.clone())
-                .or_default() += 1;
-        }
-        if !event.action.is_empty() {
-            *inner.by_action.entry(event.action.clone()).or_default() += 1;
-        }
+        bump_bounded_counter(&mut inner.by_hook, &event.hook, MAX_COUNTER_KEYS);
+        bump_bounded_counter(&mut inner.by_algorithm, &event.algorithm, MAX_COUNTER_KEYS);
+        bump_bounded_counter(&mut inner.by_action, &event.action, MAX_COUNTER_KEYS);
         if let Some(latency) = event.latency_us
             && latency >= 0
         {
@@ -199,11 +198,15 @@ impl EventStore {
         }
     }
 
-    /// Record an agent lifecycle (start) line: it updates the agent entry of the status view and
-    /// is otherwise invisible. It is not a detection, so it counts nowhere else.
+    /// Record an agent lifecycle (start) line: appends to the bounded 32-entry
+    /// `agents` list (and keeps `stats.agent` pointing to the latest entry).
+    /// It is not a detection, so it counts nowhere else.
     pub fn record_lifecycle(&self, event: &AgentEvent) {
         let mut inner = self.inner.lock().expect("store mutex");
-        inner.agent = Some(event.agent_info());
+        inner.agents.push_back(event.agent_info());
+        while inner.agents.len() > MAX_AGENTS {
+            inner.agents.pop_front();
+        }
     }
 
     /// Count a line of a kind the daemon does not know. It is not retained, not counted as a
@@ -305,8 +308,24 @@ impl EventStore {
             hook_misses: inner.hook_misses.clone(),
             hook_misses_dropped: inner.hook_misses_dropped,
             hook_misses_suppressed: inner.hook_misses_suppressed,
-            agent: inner.agent.clone(),
+            agent: inner.agents.back().cloned(),
+            agents: inner.agents.iter().cloned().collect(),
         }
+    }
+}
+
+fn bump_bounded_counter(map: &mut HashMap<String, u64>, key: &str, cap: usize) {
+    if key.is_empty() {
+        return;
+    }
+    if let Some(count) = map.get_mut(key) {
+        *count += 1;
+        return;
+    }
+    if map.len() < cap {
+        map.insert(key.to_string(), 1);
+    } else {
+        *map.entry(OTHER_IGNORED.to_string()).or_default() += 1;
     }
 }
 
@@ -621,5 +640,50 @@ mod tests {
         store.record(&event(2, "sql", "log", None));
         assert_eq!(store.recent(10, Some("sql"), None).len(), 1);
         assert_eq!(store.recent(10, None, Some("block")).len(), 1);
+    }
+
+    #[test]
+    fn counter_maps_are_bounded_to_512_keys_plus_other() {
+        let store = EventStore::new(10);
+        for i in 0..1_000u64 {
+            let mut ev = event(i, &format!("hook-{i}"), &format!("act-{i}"), None);
+            ev.algorithm = format!("alg-{i}");
+            store.record(&ev);
+        }
+        let inner = store.inner.lock().unwrap();
+        for (name, map) in [
+            ("by_hook", &inner.by_hook),
+            ("by_algorithm", &inner.by_algorithm),
+            ("by_action", &inner.by_action),
+        ] {
+            assert!(
+                map.len() <= MAX_COUNTER_KEYS + 1,
+                "{name} grew to {}",
+                map.len()
+            );
+            assert_eq!(map.values().sum::<u64>(), 1_000, "{name} sum");
+            assert_eq!(
+                map[OTHER_IGNORED],
+                1_000 - MAX_COUNTER_KEYS as u64,
+                "{name} overflow"
+            );
+        }
+    }
+
+    #[test]
+    fn tracks_up_to_32_jvm_lifecycle_entries_while_preserving_latest_agent() {
+        let store = EventStore::new(10);
+        for i in 1..=40u64 {
+            let line = format!(
+                r#"{{"event":"ohmyrasp-java17-agent-start","java_version":"17.0.{i}","java_vendor":"Vendor"}}"#
+            );
+            let ev = AgentEvent::parse_line(i, format!("t{i}"), &line).unwrap();
+            store.record_lifecycle(&ev);
+        }
+        let stats = store.stats();
+        assert_eq!(stats.agents.len(), MAX_AGENTS);
+        assert_eq!(stats.agents.first().unwrap().java_version, "17.0.9");
+        assert_eq!(stats.agents.last().unwrap().java_version, "17.0.40");
+        assert_eq!(stats.agent.as_ref().unwrap().java_version, "17.0.40");
     }
 }

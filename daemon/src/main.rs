@@ -1,11 +1,17 @@
 //! OhMyRASP host daemon.
 //!
-//! Wiring:
-//!   spool file ──tail──▶ pipeline ──▶ in-memory store (console)
-//!                                  └─▶ uploader ──▶ cloud control plane
-//!                                                   (offline outbox + retry)
-//!   console (axum) ◀── reads store / cloud status / control
-//!   console ──writes──▶ control file ──polled──▶ Java agent
+//! Decoupled 3-task runtime wiring:
+//!
+//! 1. Tailer + WAL Writer (zero network I/O): tails spool -> updates
+//!    `EventStore` -> appends detections to the segmented WAL outbox -> commits
+//!    `spool.cursor.json` -> signals the HTTP Shipper.
+//! 2. HTTP Shipper: wakes on `Notify` or backoff timer -> peeks WAL head ->
+//!    uploads to `/api/v1/events/attack` -> advances `outbox.ack.json`
+//!    (dead-letters 400/413/422; retains 401/403/404; honors 429; backoffs 5xx).
+//! 3. Control / Heartbeat: persists `agent_id` in `agent-identity.json` ->
+//!    heartbeats + pulls policy -> writes `control.json` -> publishes `CloudIdentity`.
+//!
+//! Console (`axum`, TCP and/or UDS): reads store, cloud status, and control.
 
 mod cli;
 mod cloud;
@@ -15,27 +21,37 @@ mod console;
 mod contract_tests;
 mod control;
 mod model;
+mod outbox;
 mod store;
 mod tailer;
 mod uploader;
 mod util;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Notify, mpsc, watch};
 
 use crate::cli::Cli;
 use crate::cloud::CloudClient;
 use crate::config::Config;
 use crate::console::AppState;
 use crate::control::Controller;
-use crate::model::{AgentEvent, EventClass};
+use crate::model::{AgentEvent, EventClass, HookMiss};
+use crate::outbox::{Outbox, WalRecord};
 use crate::store::{DiagnosticOutcome, EventStore};
+use crate::uploader::CloudStatusHandle;
 use crate::util::now_rfc3339;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Off-hot-path diagnostic warning forwarded from Task 1 to the rate-limited logger.
+enum DiagnosticNotice {
+    NewHookMiss(Box<HookMiss>),
+    FirstSuppression,
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -45,24 +61,41 @@ async fn main() -> Result<()> {
 
     tracing::info!(version = VERSION, "starting ohmyrasp-daemon");
 
+    // Resolve and fail-closed validate console security before starting any listeners or loops.
+    let tcp_console = match config.console.bind {
+        Some(bind) => Some((
+            bind,
+            console::resolve_tcp_security(&config.console, &config.buffer.dir, bind)?,
+        )),
+        None => None,
+    };
+
     // Shared state.
     let store = Arc::new(EventStore::new(config.store.capacity));
     let default_mode = config.control.mode()?;
-    let controller = Arc::new(Controller::load_or_init(
+    let control_file_mode = config.control.effective_file_mode()?;
+    let controller = Arc::new(Controller::load_or_init_with_mode(
         &config.control.path,
         default_mode,
+        control_file_mode,
     )?);
     // Log the effective mode: an existing control file wins over default_mode.
     tracing::info!(
         mode = controller.snapshot().mode.as_str(),
         default_mode = default_mode.as_str(),
+        file_mode = format!("{control_file_mode:04o}"),
         path = %config.control.path.display(),
         "control file loaded"
     );
 
+    // Durable segmented WAL outbox (never deleted on startup).
+    let outbox = Arc::new(Outbox::open(&config.buffer)?);
+    let wal_notify = Arc::new(Notify::new());
+    let cloud_status = CloudStatusHandle::with_outbox(config.cloud.enabled, outbox.clone());
+
     // Cloud uplink (optional). Standalone when not usable.
     let client = if config.cloud.usable() {
-        Some(CloudClient::new(config.cloud.clone())?)
+        Some(Arc::new(CloudClient::new(config.cloud.clone())?))
     } else {
         if config.cloud.enabled {
             tracing::warn!("cloud enabled but identity incomplete; running standalone");
@@ -71,94 +104,242 @@ async fn main() -> Result<()> {
         }
         None
     };
-    let (uploader, uploader_join) = uploader::spawn(
+
+    // Two-phase shutdown fan-out:
+    //   1. `ingest_shutdown` stops the console servers and Task 1 (Tailer + WAL Writer).
+    //   2. Only after Task 1 finishes its final poll/WAL append/cursor commit does
+    //      `cloud_shutdown` fire so Task 2 (HTTP Shipper) can run its bounded final flush
+    //      over everything Task 1 produced.
+    let (ingest_shutdown_tx, ingest_shutdown_rx) = watch::channel(false);
+    let (cloud_shutdown_tx, cloud_shutdown_rx) = watch::channel(false);
+
+    // Tasks 2 & 3: HTTP Shipper + Control / Heartbeat.
+    let cloud_joins = uploader::spawn_cloud_tasks(
         config.cloud.clone(),
-        config.buffer.clone(),
+        config.buffer.dir.clone(),
         client,
         Some(controller.clone()),
+        outbox.clone(),
+        wal_notify.clone(),
+        cloud_status.clone(),
+        cloud_shutdown_rx,
     );
-    let cloud_status = uploader.status().clone();
 
-    // Shutdown fan-out.
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    // Off-hot-path rate-limited HookMiss warning logger.
+    let (diag_tx, diag_join) = spawn_diagnostic_logger();
 
-    // Ingest pipeline: tail the spool, record to the store, forward detections.
+    // Task 1: Tailer + WAL Writer (zero network I/O).
+    // Tails the spool, updates EventStore, appends detections to the durable WAL,
+    // commits spool.cursor.json ONLY after WAL append succeeds, and notifies Task 2.
     let store_for_tail = store.clone();
+    let outbox_for_tail = outbox.clone();
+    let notify_for_tail = wal_notify.clone();
+    let hostname = config.cloud.hostname.clone();
     let mut next_seq: u64 = 1;
     let spool_cfg = config.spool.clone();
-    let tail_shutdown = shutdown_rx.clone();
+    let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
+    let tail_shutdown = ingest_shutdown_rx.clone();
     let tailer_join = tokio::spawn(async move {
-        tailer::run(spool_cfg, tail_shutdown, move |line| {
-            if let Some(event) = AgentEvent::parse_line(next_seq, now_rfc3339(), line) {
-                next_seq += 1;
-                route(event, &store_for_tail, |event| uploader.offer(event));
+        let diag_tx = diag_tx;
+        tailer::run(spool_cfg, cursor_path, tail_shutdown, move |lines| {
+            let received_at = now_rfc3339();
+            let mut parsed = Vec::with_capacity(lines.len());
+            let mut wal_batch = Vec::new();
+            let mut tentative_seq = next_seq;
+            for line in lines {
+                if let Some(event) =
+                    AgentEvent::parse_line(tentative_seq, received_at.clone(), &line.text)
+                {
+                    tentative_seq += 1;
+                    if event.class() == EventClass::Detection {
+                        wal_batch.push(WalRecord {
+                            client_event_id: outbox::client_event_id(
+                                &hostname,
+                                line.dev,
+                                line.ino,
+                                line.line_offset,
+                            ),
+                            received_at: event.received_at.clone(),
+                            raw: event.raw.clone(),
+                        });
+                    }
+                    parsed.push(event);
+                }
             }
+            if !wal_batch.is_empty()
+                && let Err(err) = outbox_for_tail.append_batch(&wal_batch)
+            {
+                tracing::error!(
+                    %err,
+                    batch_len = wal_batch.len(),
+                    "failed to append detections to WAL outbox; deferring spool cursor commit"
+                );
+                return false;
+            }
+            next_seq = tentative_seq;
+            for event in parsed {
+                route_with_diag(event, &store_for_tail, |_| {}, Some(&diag_tx));
+            }
+            if !wal_batch.is_empty() {
+                notify_for_tail.notify_one();
+            }
+            true
         })
         .await;
     });
 
-    // Console HTTP server.
-    let state = Arc::new(AppState {
-        store: store.clone(),
-        controller: controller.clone(),
-        cloud_status,
-        spool_path: config.spool.path.display().to_string(),
-        control_path: config.control.path.display().to_string(),
-        version: VERSION,
-    });
-    let app = console::router(state);
-    let listener = TcpListener::bind(config.console.bind).await?;
-    tracing::info!(
-        "console ready at http://{}  (spool={}, control={})",
-        config.console.bind,
-        config.spool.path.display(),
-        config.control.path.display(),
-    );
+    // Bind console listener(s): optional TCP and/or Unix Domain Socket.
+    let mut server_tasks = Vec::new();
+    #[cfg(unix)]
+    let mut uds_cleanup: Option<console::UnixSocketCleanup> = None;
 
-    // Trigger shutdown on Ctrl-C / SIGTERM.
+    if let Some((bind, resolved)) = tcp_console {
+        let state = Arc::new(AppState {
+            store: store.clone(),
+            controller: controller.clone(),
+            cloud_status: cloud_status.clone(),
+            spool_path: config.spool.path.display().to_string(),
+            control_path: config.control.path.display().to_string(),
+            version: VERSION,
+            security: resolved.security,
+        });
+        let app = console::router(state);
+        let listener = TcpListener::bind(bind).await?;
+        if let Some(token_path) = resolved.generated_token_path {
+            tracing::info!(
+                token_file = %token_path.display(),
+                "generated loopback console Bearer token"
+            );
+        }
+        tracing::info!(
+            "console ready at http://{}  (spool={}, control={})",
+            bind,
+            config.spool.path.display(),
+            config.control.path.display(),
+        );
+        let rx = ingest_shutdown_rx.clone();
+        server_tasks.push(tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(wait_for_shutdown(rx))
+                .await
+        }));
+    }
+
+    if let Some(sock_path) = &config.console.unix_socket {
+        #[cfg(unix)]
+        {
+            let mode = config.console.effective_unix_socket_mode()?;
+            let bound = console::bind_unix_socket(sock_path, mode)?;
+            uds_cleanup = Some(bound.cleanup);
+            let state = Arc::new(AppState {
+                store: store.clone(),
+                controller: controller.clone(),
+                cloud_status: cloud_status.clone(),
+                spool_path: config.spool.path.display().to_string(),
+                control_path: config.control.path.display().to_string(),
+                version: VERSION,
+                security: console::ConsoleSecurity::for_uds(config.console.allowed_hosts.clone()),
+            });
+            let app = console::router(state);
+            tracing::info!(
+                socket = %sock_path.display(),
+                mode = format!("{mode:04o}"),
+                "console unix socket ready"
+            );
+            let rx = ingest_shutdown_rx.clone();
+            server_tasks.push(tokio::spawn(async move {
+                axum::serve(bound.listener, app)
+                    .with_graceful_shutdown(wait_for_shutdown(rx))
+                    .await
+            }));
+        }
+        #[cfg(not(unix))]
+        {
+            anyhow::bail!(
+                "console unix_socket {} is only supported on Unix platforms",
+                sock_path.display()
+            );
+        }
+    }
+
+    // Trigger Phase 1 shutdown on Ctrl-C / SIGTERM.
+    let signal_ingest_tx = ingest_shutdown_tx.clone();
     tokio::spawn(async move {
         wait_for_signal().await;
         tracing::info!("shutdown signal received");
-        let _ = shutdown_tx.send(true);
+        let _ = signal_ingest_tx.send(true);
     });
 
-    let mut server_shutdown = shutdown_rx.clone();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            while !*server_shutdown.borrow_and_update() {
-                if server_shutdown.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
-        .await?;
+    if server_tasks.is_empty() {
+        tracing::info!("console disabled (neither TCP bind nor unix_socket configured)");
+        wait_for_shutdown(ingest_shutdown_rx.clone()).await;
+    } else {
+        for task in server_tasks {
+            task.await??;
+        }
+    }
 
-    // Server stopped: let the tailer finish (dropping the uploader feed), then
-    // wait for the uploader to drain + persist its outbox.
+    #[cfg(unix)]
+    if let Some(cleanup) = uds_cleanup {
+        cleanup.remove_if_owned();
+    }
+
+    // Ensure Task 1 has been told to stop even if a server exited early, then
+    // wait for Task 1 to complete its final spool poll, WAL append, and cursor
+    // commit BEFORE triggering Phase 2 shutdown on Tasks 2 & 3.
+    let _ = ingest_shutdown_tx.send(true);
     let _ = tailer_join.await;
-    let _ = uploader_join.await;
+    let _ = cloud_shutdown_tx.send(true);
+    for join in cloud_joins {
+        let _ = join.await;
+    }
+    let _ = diag_join.await;
     tracing::info!("ohmyrasp-daemon stopped");
     Ok(())
 }
 
-/// Send one parsed line where its class says: only a detection reaches the attack log, the
-/// detection counters and `offer` (the uploader).
-fn route(event: AgentEvent, store: &EventStore, offer: impl FnOnce(AgentEvent)) {
-    match event.class() {
-        EventClass::Detection => {
-            store.record(&event);
-            offer(event);
+async fn wait_for_shutdown(mut rx: watch::Receiver<bool>) {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            break;
         }
-        // Telemetry: latency panel only, never the attack log or the cloud.
-        EventClass::Telemetry => store.record_latency(&event),
-        // The start line: the agent entry of the status view only.
-        EventClass::Lifecycle => store.record_lifecycle(&event),
-        // A hook that did not apply: the status view and the log only, never the attack log, the
-        // detection counters or the cloud (the cloud has no channel for agent health).
-        EventClass::Diagnostic => {
-            let outcome = store.record_diagnostic(&event);
-            match event.hook_miss() {
-                Some(miss) if outcome == DiagnosticOutcome::NewHookMiss => tracing::warn!(
+    }
+}
+
+/// Spawn a lightweight background task that logs `HookMiss` warnings off the
+/// hot tailing path with rate limiting (burst of 4, then at most 1 per second).
+fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::JoinHandle<()>) {
+    let (tx, mut rx) = mpsc::channel::<DiagnosticNotice>(64);
+    let join = tokio::spawn(async move {
+        const BURST: usize = 4;
+        const MIN_INTERVAL: Duration = Duration::from_secs(1);
+        let mut emitted_in_burst = 0usize;
+        let mut last_logged = Instant::now() - MIN_INTERVAL;
+        let mut suppressed = 0u64;
+
+        while let Some(notice) = rx.recv().await {
+            let now = Instant::now();
+            let allow = if emitted_in_burst < BURST {
+                emitted_in_burst += 1;
+                true
+            } else {
+                now.duration_since(last_logged) >= MIN_INTERVAL
+            };
+
+            if !allow {
+                suppressed += 1;
+                continue;
+            }
+            last_logged = now;
+            if suppressed > 0 {
+                tracing::warn!(
+                    suppressed,
+                    "rate-limited earlier hook-miss warnings (see /api/stats for the full list)"
+                );
+                suppressed = 0;
+            }
+            match notice {
+                DiagnosticNotice::NewHookMiss(miss) => tracing::warn!(
                     unit = ?miss.unit,
                     class = ?miss.class,
                     code_source = ?miss.code_source,
@@ -169,13 +350,52 @@ fn route(event: AgentEvent, store: &EventStore, offer: impl FnOnce(AgentEvent)) 
                     "a hook did not apply to a library class, so its protection is off for it; \
                      report the library and its version"
                 ),
-                // Once, when the flag of the status view turns on: it is daemon-wide, so a second
-                // JVM that reaches its limit adds nothing to say.
-                None if outcome == DiagnosticOutcome::FirstSuppression => tracing::warn!(
+                DiagnosticNotice::FirstSuppression => tracing::warn!(
                     "an agent stopped reporting hooks that did not apply; further ones in its \
                      JVM are not listed (the status view says so from now on)"
                 ),
-                _ => {}
+            }
+        }
+    });
+    (tx, join)
+}
+
+/// Send one parsed line where its class says: only a detection reaches the attack log, the
+/// detection counters and `offer` (the WAL outbox / uploader).
+#[cfg(test)]
+fn route(event: AgentEvent, store: &EventStore, offer: impl FnOnce(AgentEvent)) {
+    route_with_diag(event, store, offer, None);
+}
+
+fn route_with_diag(
+    event: AgentEvent,
+    store: &EventStore,
+    offer: impl FnOnce(AgentEvent),
+    diag_tx: Option<&mpsc::Sender<DiagnosticNotice>>,
+) {
+    match event.class() {
+        EventClass::Detection => {
+            store.record(&event);
+            offer(event);
+        }
+        // Telemetry: latency panel only, never the attack log or the cloud.
+        EventClass::Telemetry => store.record_latency(&event),
+        // The start line: the agent entry of the status view only.
+        EventClass::Lifecycle => store.record_lifecycle(&event),
+        // A hook that did not apply: the status view and the rate-limited background
+        // logger only, never the attack log, detection counters, or the cloud.
+        EventClass::Diagnostic => {
+            let outcome = store.record_diagnostic(&event);
+            if let Some(tx) = diag_tx {
+                match event.hook_miss() {
+                    Some(miss) if outcome == DiagnosticOutcome::NewHookMiss => {
+                        let _ = tx.try_send(DiagnosticNotice::NewHookMiss(Box::new(miss)));
+                    }
+                    None if outcome == DiagnosticOutcome::FirstSuppression => {
+                        let _ = tx.try_send(DiagnosticNotice::FirstSuppression);
+                    }
+                    _ => {}
+                }
             }
         }
         EventClass::Ignored => store.record_ignored(&event),
@@ -292,5 +512,166 @@ mod tests {
         assert_eq!(stats.retained, 3, "in the attack log");
         assert_eq!(stats.diagnostics, 0);
         assert!(stats.hook_misses.is_empty() && !stats.hook_misses_suppressed);
+    }
+
+    #[tokio::test]
+    async fn two_phase_shutdown_drains_tailer_before_shipper_final_flush() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use axum::routing::post;
+        use axum::{Json, Router};
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let spool_path = dir.path().join("events.jsonl");
+        std::fs::write(&spool_path, "").unwrap();
+        let buf_dir = dir.path().join("buf");
+        let outbox = Arc::new(
+            Outbox::open(&crate::config::BufferConfig {
+                dir: buf_dir.clone(),
+                max_pending: 1000,
+                max_pending_bytes: 1024 * 1024,
+            })
+            .unwrap(),
+        );
+        let uploaded = Arc::new(AtomicUsize::new(0));
+        let uploaded_srv = uploaded.clone();
+
+        let app = Router::new()
+            .route(
+                "/api/v1/agents/register",
+                post(|| async { Json(json!({ "id": "ag-shutdown" })) }),
+            )
+            .route(
+                "/api/v1/agents/{id}/heartbeat",
+                post(|| async { Json(json!({ "status": "ok" })) }),
+            )
+            .route(
+                "/api/v1/events/attack",
+                post(move || {
+                    let uploaded_srv = uploaded_srv.clone();
+                    async move {
+                        uploaded_srv.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({ "status": "ok" }))
+                    }
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let cloud_cfg = crate::config::CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            hostname: "host".into(),
+            heartbeat_interval_s: 60,
+            upload_interval_ms: 60_000,
+            upload_batch_max: 10,
+            request_timeout_s: 2,
+            ..Default::default()
+        };
+        let client = Arc::new(CloudClient::new(cloud_cfg.clone()).unwrap());
+        let wal_notify = Arc::new(Notify::new());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let (ingest_shutdown_tx, ingest_shutdown_rx) = watch::channel(false);
+        let (cloud_shutdown_tx, cloud_shutdown_rx) = watch::channel(false);
+
+        let cloud_joins = uploader::spawn_cloud_tasks(
+            cloud_cfg,
+            buf_dir.clone(),
+            Some(client),
+            None,
+            outbox.clone(),
+            wal_notify.clone(),
+            status.clone(),
+            cloud_shutdown_rx,
+        );
+
+        // Wait for registration before starting shutdown sequence.
+        for _ in 0..50 {
+            if status.snapshot().registered {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(status.snapshot().registered);
+
+        let spool_cfg = crate::config::SpoolConfig {
+            path: spool_path.clone(),
+            poll_interval_ms: 60_000, // Long interval so only Task 1's shutdown poll sees the line.
+            from_start: true,
+            rotate: false,
+            max_bytes: crate::config::DEFAULT_SPOOL_MAX_BYTES,
+        };
+        let outbox_tail = outbox.clone();
+        let notify_tail = wal_notify.clone();
+        let cursor_path = Some(buf_dir.join("spool.cursor.json"));
+        let tailer_join = tokio::spawn(async move {
+            tailer::run(spool_cfg, cursor_path, ingest_shutdown_rx, move |lines| {
+                let batch: Vec<WalRecord> = lines
+                    .iter()
+                    .filter_map(|line| {
+                        let ev = AgentEvent::parse_line(1, now_rfc3339(), &line.text)?;
+                        (ev.class() == EventClass::Detection).then(|| WalRecord {
+                            client_event_id: outbox::client_event_id(
+                                "host",
+                                line.dev,
+                                line.ino,
+                                line.line_offset,
+                            ),
+                            received_at: ev.received_at,
+                            raw: ev.raw,
+                        })
+                    })
+                    .collect();
+                if batch.is_empty() {
+                    return true;
+                }
+                if outbox_tail.append_batch(&batch).is_ok() {
+                    notify_tail.notify_one();
+                    true
+                } else {
+                    false
+                }
+            })
+            .await;
+        });
+
+        // Give tailer one moment to open the empty spool and enter its sleep.
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        // Append a detection right before Phase 1 shutdown.
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&spool_path)
+                .unwrap();
+            writeln!(
+                f,
+                r#"{{"hook":"sql","algorithm":"sql_injection","action":"block","confidence":99}}"#
+            )
+            .unwrap();
+            f.sync_all().unwrap();
+        }
+
+        // Phase 1: stop tailer first and wait for its final poll + WAL commit.
+        let _ = ingest_shutdown_tx.send(true);
+        tailer_join.await.unwrap();
+
+        // Phase 2: now signal cloud tasks so Task 2's final flush uploads the last batch.
+        let _ = cloud_shutdown_tx.send(true);
+        for j in cloud_joins {
+            j.await.unwrap();
+        }
+
+        assert_eq!(uploaded.load(Ordering::SeqCst), 1);
+        assert_eq!(outbox.stats().pending, 0);
+        assert_eq!(status.snapshot().pending, 0);
     }
 }

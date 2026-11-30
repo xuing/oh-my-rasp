@@ -12,8 +12,11 @@ level = "info"
 # NDJSON event file the Java agent appends to (its JsonEventLogger target).
 path = "/tmp/ohmyrasp-events.jsonl"
 poll_interval_ms = 250
-# true = replay the whole existing file on startup; false = follow new events only.
+# true = replay the whole existing file on startup; false = resume from persisted cursor (or EOF).
 from_start = false
+# Opt-in spool reclamation: rename-drain-unlink once caught up past max_bytes.
+rotate = false
+max_bytes = 104857600
 
 [control]
 # JSON control file the daemon OWNS and the agent POLLS (mode + algorithm toggles).
@@ -22,10 +25,24 @@ path = "/tmp/ohmyrasp-control.json"
 # An existing control file keeps its mode. Invalid values fail startup.
 # Env: OHMYRASP_DAEMON_DEFAULT_MODE; flag: --default-mode.
 default_mode = "monitor"
+# Unix octal permissions for control.json and its .bak backup.
+# Default when omitted: "0600" under /tmp, "0640" elsewhere (for cross-UID group reads).
+# file_mode = "0640"
 
 [console]
 # Local single-host console (dashboard + JSON API). Bind to loopback by default.
+# Set to "none" to disable TCP completely when using unix_socket below.
 bind = "127.0.0.1:7070"
+# Optional Unix Domain Socket listener (recommended in production so TCP can be disabled).
+# unix_socket = "/run/ohmyrasp/daemon.sock"
+# unix_socket_mode = "0600"
+# Optional file containing the Bearer auth token (or set OHMYRASP_DAEMON_CONSOLE_TOKEN).
+# On loopback TCP with neither set, a 32-byte hex token is auto-generated into <buffer.dir>/console.token (0600).
+# auth_token_file = "/run/ohmyrasp/console.token"
+# Extra allowed Host header names beyond localhost, 127.0.0.1 and [::1].
+allowed_hosts = []
+# Explicitly disable Bearer auth on TCP (UNSAFE; for local demos only).
+insecure_no_auth = false
 
 [cloud]
 # When false the daemon runs fully standalone; events stay local + buffered.
@@ -44,9 +61,11 @@ upload_batch_max = 50
 request_timeout_s = 5
 
 [buffer]
-# Durable offline outbox for the cloud uplink (retry across restarts).
+# Durable segmented WAL outbox, cursor, and persisted agent identity directory.
 dir = "/tmp/ohmyrasp-daemon"
 max_pending = 10000
+# Maximum total bytes retained across pending WAL segments (default 64 MiB).
+max_pending_bytes = 67108864
 
 [store]
 # Recent events kept in memory for the console.

@@ -352,9 +352,105 @@ fn parse_document(text: &str) -> Result<ControlState> {
     Ok(state)
 }
 
+/// Default Unix mode for the control file: `0600` when stored inside world-writable `/tmp`,
+/// `0640` elsewhere so a JVM running under a separate UID in the shared group can read it without
+/// exposing the policy world-readable.
+pub fn default_file_mode(path: &Path) -> u32 {
+    if crate::util::is_in_tmp(path) {
+        0o600
+    } else {
+        0o640
+    }
+}
+
+/// Parse an octal Unix file mode (e.g. `"0640"` or `"0600"`), rejecting world-writable,
+/// executable, or non-owner-rw modes.
+pub fn parse_file_mode(raw: &str) -> Result<u32> {
+    let trimmed = raw.trim();
+    let digits = trimmed
+        .strip_prefix("0o")
+        .or_else(|| trimmed.strip_prefix("0O"))
+        .unwrap_or(trimmed);
+    if digits.is_empty() {
+        anyhow::bail!("invalid control file_mode {raw:?}: empty");
+    }
+    let mode = u32::from_str_radix(digits, 8)
+        .with_context(|| format!("invalid octal control file_mode {raw:?}"))?;
+    if mode > 0o777 {
+        anyhow::bail!("invalid control file_mode {raw:?}: exceeds 0777");
+    }
+    if mode & 0o600 != 0o600 {
+        anyhow::bail!("invalid control file_mode {raw:?}: owner must have read/write (0600)");
+    }
+    if mode & 0o002 != 0 {
+        anyhow::bail!("invalid control file_mode {raw:?}: refusing world-writable mode");
+    }
+    if mode & 0o111 != 0 {
+        anyhow::bail!("invalid control file_mode {raw:?}: refusing executable mode");
+    }
+    Ok(mode)
+}
+
+/// Sibling last-known-good backup path (`<path>.bak`).
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".bak");
+    PathBuf::from(os)
+}
+
+#[cfg(unix)]
+fn is_trusted_backup_metadata(uid: u32, mode: u32, expected_euid: u32) -> bool {
+    uid == expected_euid && (mode & 0o022) == 0
+}
+
+fn load_valid_backup(bak: &Path) -> Option<ControlState> {
+    use std::io::Read;
+    let mut file = crate::util::open_read_nofollow(bak).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() {
+        tracing::warn!(
+            path = %bak.display(),
+            "ignoring control backup that is not a regular file"
+        );
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let uid = meta.uid();
+        let mode = meta.permissions().mode() & 0o777;
+        let euid = crate::util::current_euid();
+        if !is_trusted_backup_metadata(uid, mode, euid) {
+            tracing::warn!(
+                path = %bak.display(),
+                uid,
+                expected_euid = euid,
+                mode = format!("{mode:04o}"),
+                "refusing untrusted control backup (must be owned by daemon euid with no group/world write bits)"
+            );
+            return None;
+        }
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    parse_document(&text).ok()
+}
+
+fn is_unrecognized_mode_object(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .is_some_and(|obj| {
+            obj.get("mode")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|m| Mode::parse(m).is_none())
+        })
+}
+
 /// Thread-safe controller wrapping the control state and its backing file.
 pub struct Controller {
     path: PathBuf,
+    file_mode: u32,
     state: Mutex<ControlState>,
     status: Mutex<ControlStatus>,
 }
@@ -362,22 +458,89 @@ pub struct Controller {
 impl Controller {
     /// Load an existing control file or initialise one with `default_mode`,
     /// writing it to disk so the agent immediately has a known state.
+    #[cfg(test)]
     pub fn load_or_init(path: &Path, default_mode: Mode) -> Result<Self> {
+        Self::load_or_init_with_mode(path, default_mode, default_file_mode(path))
+    }
+
+    /// Like [`Controller::load_or_init`], using an explicit Unix `file_mode` (e.g. `0o640` or `0o600`).
+    pub fn load_or_init_with_mode(path: &Path, default_mode: Mode, file_mode: u32) -> Result<Self> {
         // The size of the file as found: the agents measure that, not the document the daemon
         // would write from it.
+        let bak = backup_path(path);
         let mut found_bytes = None;
-        let state = match std::fs::read_to_string(path) {
-            Ok(text) => parse_document(&text)
-                .with_context(|| format!("parsing control file {}", path.display()))
-                .inspect(|_| found_bytes = Some(text.len()))
-                .unwrap_or_else(|err| {
-                    tracing::warn!(%err, "control file unreadable; reinitialising");
+        let state = match crate::util::read_to_string_nofollow(path) {
+            Ok(text) => match parse_document(&text) {
+                Ok(parsed) => {
+                    found_bytes = Some(text.len());
+                    parsed
+                }
+                Err(err) => {
+                    if let Some(recovered) = load_valid_backup(&bak) {
+                        tracing::warn!(
+                            %err,
+                            path = %path.display(),
+                            backup = %bak.display(),
+                            "control file corrupted; recovered last-known-good state from backup"
+                        );
+                        recovered
+                    } else if is_unrecognized_mode_object(&text) {
+                        tracing::warn!(
+                            %err,
+                            path = %path.display(),
+                            "control file has unrecognized mode and no backup; reinitialising"
+                        );
+                        ControlState::initial(default_mode)
+                    } else {
+                        return Err(err).with_context(|| {
+                            format!(
+                                "control file {} is corrupted and no valid backup exists at {}; refusing to clobber",
+                                path.display(),
+                                bak.display()
+                            )
+                        });
+                    }
+                }
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(recovered) = load_valid_backup(&bak) {
+                    tracing::warn!(
+                        path = %path.display(),
+                        backup = %bak.display(),
+                        "control file missing; recovered last-known-good state from backup"
+                    );
+                    recovered
+                } else {
                     ControlState::initial(default_mode)
-                }),
-            Err(_) => ControlState::initial(default_mode),
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                if let Some(recovered) = load_valid_backup(&bak) {
+                    tracing::warn!(
+                        %err,
+                        path = %path.display(),
+                        backup = %bak.display(),
+                        "control file contains invalid UTF-8; recovered last-known-good state from backup"
+                    );
+                    recovered
+                } else {
+                    return Err(err).with_context(|| {
+                        format!(
+                            "control file {} is corrupted (invalid UTF-8) and no valid backup exists at {}; refusing to clobber",
+                            path.display(),
+                            bak.display()
+                        )
+                    });
+                }
+            }
+            Err(err) => {
+                return Err(err)
+                    .with_context(|| format!("reading control file {}", path.display()));
+            }
         };
         let controller = Self {
             path: path.to_path_buf(),
+            file_mode,
             state: Mutex::new(state.clone()),
             status: Mutex::new(ControlStatus::default()),
         };
@@ -674,24 +837,20 @@ impl Controller {
         refusal
     }
 
-    /// Atomically write the control file (temp file + rename) so the agent
-    /// never observes a half-written document.
+    /// Atomically write the control file (`O_CREAT | O_EXCL | O_NOFOLLOW` temp file + `fchmod` +
+    /// `fsync` + `rename` + parent dir `fsync`) so the agent never observes a half-written document
+    /// or a world-readable TOCTOU window, and preserve a last-known-good `.bak` sibling backup.
     fn persist(&self, json: &str) -> Result<()> {
-        if let Some(parent) = self.path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).ok();
+        crate::util::atomic_write_file(&self.path, json.as_bytes(), self.file_mode)
+            .with_context(|| format!("writing control file {}", self.path.display()))?;
+        let bak = backup_path(&self.path);
+        if let Err(err) = crate::util::atomic_write_file(&bak, json.as_bytes(), self.file_mode) {
+            tracing::warn!(
+                %err,
+                path = %bak.display(),
+                "failed to update last-known-good control backup"
+            );
         }
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, json.as_bytes())
-            .with_context(|| format!("writing control temp {}", tmp.display()))?;
-        // The control file carries the cloud policy; keep it owner-only. Set the
-        // mode on the temp file before the rename so the file is never exposed
-        // world-readable, even briefly, under its final name.
-        crate::util::restrict_to_owner(&tmp)
-            .with_context(|| format!("restricting control temp {}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path)
-            .with_context(|| format!("renaming control file into place {}", self.path.display()))?;
         Ok(())
     }
 }
@@ -1418,5 +1577,168 @@ mod tests {
             reloaded.snapshot().host_outside_request(),
             HostOutsideRequest::Set(OutsideRequest::Log)
         );
+    }
+
+    #[test]
+    fn default_file_mode_uses_0600_in_tmp_and_0640_outside_tmp() {
+        assert_eq!(
+            default_file_mode(Path::new("/tmp/ohmyrasp-control.json")),
+            0o600
+        );
+        assert_eq!(
+            default_file_mode(Path::new("/run/ohmyrasp/control.json")),
+            0o640
+        );
+        assert_eq!(
+            default_file_mode(Path::new("/opt/ohmyrasp/shared/control.json")),
+            0o640
+        );
+    }
+
+    #[test]
+    fn parse_file_mode_accepts_safe_modes_and_rejects_unsafe_ones() {
+        assert_eq!(parse_file_mode("0640").unwrap(), 0o640);
+        assert_eq!(parse_file_mode("640").unwrap(), 0o640);
+        assert_eq!(parse_file_mode("0o600").unwrap(), 0o600);
+        assert_eq!(parse_file_mode("0644").unwrap(), 0o644);
+        for bad in [
+            "", "  ", "0666", "0662", "0750", "0400", "999", "01000", "abc",
+        ] {
+            assert!(parse_file_mode(bad).is_err(), "{bad:?} must be rejected");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_file_supports_0640_cross_uid_mode_on_write_and_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.json");
+        let ctrl = Controller::load_or_init_with_mode(&path, Mode::Block, 0o640).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+        let bak_mode = std::fs::metadata(backup_path(&path))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(bak_mode, 0o640);
+
+        ctrl.update(Some(Mode::Monitor), None).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_file_rejects_symlink_via_o_nofollow() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("outside.txt");
+        std::fs::write(&target, b"do not touch").unwrap();
+        let link = dir.path().join("control.json");
+        symlink(&target, &link).unwrap();
+
+        let err = Controller::load_or_init(&link, Mode::Monitor)
+            .err()
+            .expect("symlink control file must fail");
+        assert!(!err.to_string().is_empty());
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"do not touch",
+            "symlink target must remain untouched"
+        );
+    }
+
+    #[test]
+    fn backup_recovers_corrupted_truncated_or_invalid_utf8_control_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.json");
+        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
+        ctrl.update(Some(Mode::Block), None).unwrap();
+        ctrl.set_policy(Some("{\"version\":9}".into())).unwrap();
+        let expected_rev = ctrl.snapshot().revision;
+        assert!(backup_path(&path).exists());
+
+        // Case 1: Truncated / corrupt JSON -> recovers from .bak.
+        std::fs::write(&path, b"{\"mode\":\"block\",").unwrap();
+        let recovered = Controller::load_or_init(&path, Mode::Off).unwrap();
+        assert_eq!(recovered.snapshot().mode, Mode::Block);
+        assert_eq!(recovered.snapshot().revision, expected_rev);
+        assert_eq!(
+            recovered.snapshot().policy.as_deref(),
+            Some("{\"version\":9}")
+        );
+
+        // Case 2: Invalid UTF-8 -> recovers from .bak.
+        std::fs::write(&path, [0xffu8, 0xfe, 0x00]).unwrap();
+        let recovered = Controller::load_or_init(&path, Mode::Off).unwrap();
+        assert_eq!(recovered.snapshot().mode, Mode::Block);
+        assert_eq!(recovered.snapshot().revision, expected_rev);
+
+        // Case 3: Missing primary file while .bak exists -> recovers from .bak.
+        std::fs::remove_file(&path).unwrap();
+        let recovered = Controller::load_or_init(&path, Mode::Off).unwrap();
+        assert_eq!(recovered.snapshot().mode, Mode::Block);
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn corrupted_control_file_without_backup_refuses_to_clobber() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.json");
+        let corrupt = b"{\"mode\":\"block\", broken";
+        std::fs::write(&path, corrupt).unwrap();
+
+        let err = Controller::load_or_init(&path, Mode::Monitor)
+            .err()
+            .expect("corrupted control file with no backup must fail");
+        assert!(
+            err.to_string().contains("refusing to clobber"),
+            "unexpected error: {err:#}"
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            corrupt,
+            "corrupted file must not be overwritten"
+        );
+
+        // Invalid UTF-8 without backup also refuses to clobber.
+        let bad_utf8 = [0xffu8, 0xfe, 0x7b];
+        std::fs::write(&path, bad_utf8).unwrap();
+        assert!(Controller::load_or_init(&path, Mode::Monitor).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bad_utf8);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backup_rejects_foreign_uid_and_group_or_world_writable_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Pure metadata policy checks.
+        assert!(is_trusted_backup_metadata(1000, 0o600, 1000));
+        assert!(is_trusted_backup_metadata(1000, 0o640, 1000));
+        assert!(!is_trusted_backup_metadata(1001, 0o600, 1000));
+        assert!(!is_trusted_backup_metadata(1000, 0o660, 1000));
+        assert!(!is_trusted_backup_metadata(1000, 0o642, 1000));
+        assert!(!is_trusted_backup_metadata(1000, 0o666, 1000));
+
+        // Real filesystem test: corrupt primary + group-writable .bak -> refused!
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.json");
+        let bak = backup_path(&path);
+        std::fs::write(&path, b"{corrupt").unwrap();
+        std::fs::write(&bak, r#"{"mode":"off","revision":99}"#).unwrap();
+        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o660)).unwrap();
+
+        assert!(
+            Controller::load_or_init(&path, Mode::Block).is_err(),
+            "group-writable .bak must be rejected instead of recovering"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"{corrupt");
+
+        // World-writable .bak is also rejected.
+        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o642)).unwrap();
+        assert!(Controller::load_or_init(&path, Mode::Block).is_err());
     }
 }
