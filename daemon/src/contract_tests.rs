@@ -503,12 +503,15 @@ fn expectations() -> Vec<Expect> {
         // The strings that mark a diagnostic, inside the escaped data of a detection: still a detection.
         e("primary/detection-reserved-strings.json", "detection", "ssrf", "ssrf_obfuscate", "log", 70, Some(1234), at, "medium", Detection),
         e("primary/telemetry.json", "telemetry", "http_request", "hook_latency", "observe", 0, Some(1234), at, "low", Telemetry),
+        e("primary/telemetry-rule-timing.json", "telemetry", "", "", "", 0, None, at, "low", Telemetry),
+        e("primary/lifecycle-start.json", "lifecycle", "", "", "", 0, None, at, "low", Lifecycle),
         // The backports write `"event":"ohmyrasp-detection"` and no `kind`, and the time as epoch
         // milliseconds.
         e("backport/detection-block-request.json", "detection", "ProcessBuilder.start", "javaN_command_execution_shell_meta", "block", 85, None, at, "high", Detection),
         e("backport/detection-monitor-no-request.json", "detection", "ProcessBuilder.start", "javaN_command_execution_exploit_primitive", "log", 95, None, at, "critical", Detection),
         e("backport/detection-reserved-strings.json", "detection", "ProcessBuilder.start", "javaN_command_execution_exploit_primitive", "log", 95, None, at, "critical", Detection),
         e("backport/telemetry.json", "telemetry", "http_request", "hook_latency", "observe", 0, Some(1234), at, "low", Telemetry),
+        e("backport/telemetry-rule-timing.json", "telemetry", "", "", "", 0, None, at, "low", Telemetry),
         // The start line has no `kind` and no `timestamp`: the daemon reads it from its `event`
         // member as a lifecycle line, which is not a detection.
         e("backport/agent-start-java8.json", "lifecycle", "", "", "", 0, None, "", "low", Lifecycle),
@@ -797,12 +800,17 @@ fn only_golden_detections_are_recorded_and_offered_to_the_uploader() {
             let agent = stats
                 .agent
                 .unwrap_or_else(|| panic!("{name}: no agent entry"));
-            assert_eq!(
-                agent.line,
-                name.trim_start_matches("backport/agent-start-")
-                    .trim_end_matches(".json")
-            );
-            assert_eq!(agent.java_version, "1.8.0_402", "{name} java_version");
+            if name == "primary/lifecycle-start.json" {
+                assert_eq!(agent.line, "jdk25", "{name} line");
+                assert_eq!(agent.java_version, "25.0.0", "{name} java_version");
+            } else {
+                assert_eq!(
+                    agent.line,
+                    name.trim_start_matches("backport/agent-start-")
+                        .trim_end_matches(".json")
+                );
+                assert_eq!(agent.java_version, "1.8.0_402", "{name} java_version");
+            }
             assert_eq!(agent.seen_at, RECEIVED_AT, "{name} seen_at");
         } else {
             assert!(
@@ -902,6 +910,68 @@ fn the_redacted_request_is_not_uploaded_with_its_secrets() {
         !uploaded.contains("hunter2"),
         "the password in the query string is not uploaded"
     );
+}
+
+#[test]
+fn golden_rule_timing_and_lifecycle_metadata_parse_for_primary_and_backport() {
+    let events = golden_events();
+    for name in [
+        "primary/telemetry-rule-timing.json",
+        "backport/telemetry-rule-timing.json",
+    ] {
+        let (_, line) = events.iter().find(|(n, _)| n == name).unwrap();
+        let event = AgentEvent::parse_line(1, RECEIVED_AT.into(), line).unwrap();
+        assert_eq!(event.class(), EventClass::Telemetry, "{name}");
+        let batch = event
+            .rule_timing()
+            .unwrap_or_else(|| panic!("{name} must parse as rule_timing"));
+        assert_eq!(batch.window_ms, 30_000, "{name}");
+        assert_eq!(
+            batch.bucket_start.as_deref(),
+            Some("2026-01-01T00:00:00Z"),
+            "{name} source minute bucket"
+        );
+        assert_eq!(batch.rules.len(), 1, "{name}");
+        assert_eq!(batch.rules[0].hook, "sql", "{name}");
+        assert_eq!(batch.rules[0].algorithm, "sql_userinput", "{name}");
+        assert_eq!(batch.rules[0].executions, 2, "{name}");
+        assert_eq!(batch.rules[0].blocked, 1, "{name}");
+        assert_eq!(batch.rules[0].total_ns, 15_000, "{name}");
+        assert_eq!(batch.rules[0].max_ns, 10_000, "{name}");
+    }
+
+    let (_, primary_start) = events
+        .iter()
+        .find(|(n, _)| n == "primary/lifecycle-start.json")
+        .unwrap();
+    let start_event = AgentEvent::parse_line(2, RECEIVED_AT.into(), primary_start).unwrap();
+    let primary_info = start_event.agent_info();
+    assert_eq!(primary_info.line, "jdk25");
+    assert_eq!(primary_info.java_version, "25.0.0");
+    assert_eq!(primary_info.startup_mode.as_deref(), Some("block"));
+    assert_eq!(
+        primary_info.startup_outside_request.as_deref(),
+        Some("block")
+    );
+
+    for name in [
+        "backport/agent-start-java8.json",
+        "backport/agent-start-java11.json",
+        "backport/agent-start-java17.json",
+    ] {
+        let (_, line) = events.iter().find(|(n, _)| n == name).unwrap();
+        let ev = AgentEvent::parse_line(3, RECEIVED_AT.into(), line).unwrap();
+        let info = ev.agent_info();
+        assert!(!info.line.is_empty(), "{name}");
+        assert!(
+            info.startup_mode.is_some(),
+            "{name} must expose startup_mode"
+        );
+        assert!(
+            info.startup_outside_request.is_some(),
+            "{name} must expose startup_outside_request"
+        );
+    }
 }
 
 /// The members and required members of `SecurityEventInput` in `api/api/openapi.yaml`, the

@@ -102,9 +102,16 @@ struct Inner {
     agents: VecDeque<AgentInfo>,
     latencies: VecDeque<i64>,
     rule_timings: HashMap<(String, String), RuleTimingAccum>,
-    pending_rule_rollups: HashMap<(String, String), RuleTimingAccum>,
+    pending_rule_rollups: HashMap<(String, String, String), RuleTimingAccum>,
     started_at: String,
     last_event_at: Option<String>,
+}
+
+/// One pending per-rule timing sample paired with its source UTC minute bucket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRuleRollup {
+    pub bucket_start: String,
+    pub sample: RuleTimingSample,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -292,36 +299,45 @@ impl EventStore {
     /// Both maps share the exact same [`MAX_RULE_TIMING_KEYS`] (512) key budget
     /// so draining `pending_rule_rollups` can never widen the tracked key set.
     pub fn record_rule_timing(&self, batch: &RuleTimingBatch) {
+        let bucket_start = batch
+            .bucket_start
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(util::now_minute_rfc3339);
         let mut inner = self.inner.lock().expect("store mutex");
         inner.telemetry += 1;
         for sample in &batch.rules {
             if merge_rule_timing(&mut inner.rule_timings, sample) {
-                merge_rule_timing(&mut inner.pending_rule_rollups, sample);
+                merge_pending_rule_timing(&mut inner.pending_rule_rollups, &bucket_start, sample);
             }
         }
     }
 
     /// Drain the pending per-rule timing rollup bucket for periodic upload to
     /// `POST /api/v1/telemetry/rule-overhead`. Returns entries sorted
-    /// deterministically by `(hook, algorithm)`.
-    pub fn take_pending_rule_rollups(&self) -> Vec<RuleTimingSample> {
+    /// deterministically by `(bucket_start, hook, algorithm)`.
+    pub fn take_pending_rule_rollups(&self) -> Vec<PendingRuleRollup> {
         let mut inner = self.inner.lock().expect("store mutex");
         let drained = std::mem::take(&mut inner.pending_rule_rollups);
-        let mut out: Vec<RuleTimingSample> = drained
+        let mut out: Vec<PendingRuleRollup> = drained
             .into_iter()
-            .map(|((hook, algorithm), acc)| RuleTimingSample {
-                hook,
-                algorithm,
-                executions: acc.executions,
-                blocked: acc.blocked,
-                total_ns: acc.total_ns,
-                max_ns: acc.max_ns,
+            .map(|((bucket_start, hook, algorithm), acc)| PendingRuleRollup {
+                bucket_start,
+                sample: RuleTimingSample {
+                    hook,
+                    algorithm,
+                    executions: acc.executions,
+                    blocked: acc.blocked,
+                    total_ns: acc.total_ns,
+                    max_ns: acc.max_ns,
+                },
             })
             .collect();
         out.sort_by(|a, b| {
-            a.hook
-                .cmp(&b.hook)
-                .then_with(|| a.algorithm.cmp(&b.algorithm))
+            a.bucket_start
+                .cmp(&b.bucket_start)
+                .then_with(|| a.sample.hook.cmp(&b.sample.hook))
+                .then_with(|| a.sample.algorithm.cmp(&b.sample.algorithm))
         });
         out
     }
@@ -545,6 +561,42 @@ fn merge_rule_timing(
         return true;
     }
     if map.len() < MAX_RULE_TIMING_KEYS {
+        map.insert(
+            key,
+            RuleTimingAccum {
+                executions: sample.executions,
+                blocked: sample.blocked,
+                total_ns: sample.total_ns,
+                max_ns: sample.max_ns,
+            },
+        );
+        true
+    } else {
+        false
+    }
+}
+
+fn merge_pending_rule_timing(
+    map: &mut HashMap<(String, String, String), RuleTimingAccum>,
+    bucket_start: &str,
+    sample: &RuleTimingSample,
+) -> bool {
+    if sample.hook.is_empty() || sample.algorithm.is_empty() {
+        return false;
+    }
+    let key = (
+        bucket_start.to_string(),
+        sample.hook.clone(),
+        sample.algorithm.clone(),
+    );
+    if let Some(acc) = map.get_mut(&key) {
+        acc.executions = acc.executions.saturating_add(sample.executions);
+        acc.blocked = acc.blocked.saturating_add(sample.blocked);
+        acc.total_ns = acc.total_ns.saturating_add(sample.total_ns);
+        acc.max_ns = acc.max_ns.max(sample.max_ns);
+        return true;
+    }
+    if map.len() < MAX_RULE_TIMING_KEYS * 4 {
         map.insert(
             key,
             RuleTimingAccum {
@@ -1017,6 +1069,7 @@ mod tests {
         // Two windows for the same rule add executions/blocked/total_ns and take max(max_ns).
         store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:00:00Z".into()),
             rules: vec![
                 RuleTimingSample {
                     hook: "sql".into(),
@@ -1038,6 +1091,7 @@ mod tests {
         });
         store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:00:00Z".into()),
             rules: vec![RuleTimingSample {
                 hook: "sql".into(),
                 algorithm: "sql_regex".into(),
@@ -1084,6 +1138,7 @@ mod tests {
             .collect();
         overflow_store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:00:00Z".into()),
             rules: many,
         });
         assert_eq!(
@@ -1099,6 +1154,7 @@ mod tests {
         // against the shared 512-key budget (pending_rule_rollups cannot leak past it).
         overflow_store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:00:00Z".into()),
             rules: vec![RuleTimingSample {
                 hook: "hook_overflow".into(),
                 algorithm: "algo_never_admitted".into(),
@@ -1120,6 +1176,7 @@ mod tests {
         // An already-tracked key keeps accumulating even when at the 512-key cap.
         overflow_store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:00:00Z".into()),
             rules: vec![RuleTimingSample {
                 hook: "hook_0".into(),
                 algorithm: "algo_0".into(),

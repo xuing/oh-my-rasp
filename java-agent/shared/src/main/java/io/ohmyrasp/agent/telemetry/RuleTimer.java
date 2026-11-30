@@ -4,16 +4,16 @@ import io.ohmyrasp.agent.rules.RuleIds;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
- * Lock-free nanosecond rule-timing telemetry aggregator (5.1 telemetry emitter).
+ * Low-overhead nanosecond rule-timing telemetry aggregator (5.1 telemetry emitter).
  *
- * <p>Uses a single fixed-size {@link AtomicLongArray} with 4 slots per canonical rule ordinal
- * ({@code executions}, {@code blocked}, {@code total_ns}, {@code max_ns}). Recording is O(1) with
- * zero heap allocations on clean canonical/alias IDs (or zero map lookup when using a precomputed
- * {@link RuleIds} ordinal), and draining formats chunked NDJSON spool lines capped at
- * {@value #DEFAULT_MAX_RULES_PER_LINE} rules per line.
+ * <p>Uses one pre-allocated per-ordinal {@link Bucket} holding {@code executions}, {@code blocked},
+ * {@code total_ns}, and {@code max_ns}. Synchronizing on the individual rule bucket guarantees
+ * zero heap allocations in {@link #recordOrdinal}, zero contention across distinct rules, saturating
+ * signed 64-bit arithmetic, and strictly linearizable 4-field snapshots during concurrent drains.
+ * Draining formats chunked NDJSON spool lines capped at {@value #DEFAULT_MAX_RULES_PER_LINE} rules
+ * per line.
  *
  * <p>Plain Java 8 with zero {@code invokedynamic} call sites and a preload-safe static initializer.
  */
@@ -24,17 +24,24 @@ public final class RuleTimer {
   /** Hard per-line rule cap matching the daemon NDJSON spool contract. */
   public static final int DEFAULT_MAX_RULES_PER_LINE = 32;
 
-  private static final int STRIDE = 4;
-  private static final int SLOT_EXECUTIONS = 0;
-  private static final int SLOT_BLOCKED = 1;
-  private static final int SLOT_TOTAL_NS = 2;
-  private static final int SLOT_MAX_NS = 3;
+  private static final class Bucket {
+    long executions;
+    long blocked;
+    long totalNs;
+    long maxNs;
+  }
 
   private static final RuleTimer SHARED = new RuleTimer();
 
-  private final AtomicLongArray slots = new AtomicLongArray(RuleIds.COUNT * STRIDE);
+  private final Bucket[] buckets;
 
-  public RuleTimer() {}
+  public RuleTimer() {
+    Bucket[] allocated = new Bucket[RuleIds.COUNT];
+    for (int i = 0; i < allocated.length; i++) {
+      allocated[i] = new Bucket();
+    }
+    this.buckets = allocated;
+  }
 
   /** Shared JVM-wide timer instance flushed by the active file spool writer. */
   public static RuleTimer shared() {
@@ -86,21 +93,23 @@ public final class RuleTimer {
 
   /** Records one rule evaluation into this timer by precomputed {@link RuleIds} ordinal. */
   public void recordOrdinal(int ordinal, boolean blocked, long elapsedNs) {
-    if (ordinal < 0 || ordinal >= RuleIds.COUNT) {
+    if (ordinal < 0 || ordinal >= buckets.length) {
       return;
     }
     long ns = elapsedNs < 0L ? 0L : elapsedNs;
-    int base = ordinal * STRIDE;
-    // Write duration and block count before incrementing executions so a concurrent drain that
-    // observes executions > 0 sees the associated nanoseconds and block count.
-    if (ns > 0L) {
-      slots.addAndGet(base + SLOT_TOTAL_NS, ns);
-      updateMax(base + SLOT_MAX_NS, ns);
+    Bucket bucket = buckets[ordinal];
+    synchronized (bucket) {
+      bucket.executions = saturatingAdd(bucket.executions, 1L);
+      if (blocked) {
+        bucket.blocked = saturatingAdd(bucket.blocked, 1L);
+      }
+      if (ns > 0L) {
+        bucket.totalNs = saturatingAdd(bucket.totalNs, ns);
+        if (ns > bucket.maxNs) {
+          bucket.maxNs = ns;
+        }
+      }
     }
-    if (blocked) {
-      slots.incrementAndGet(base + SLOT_BLOCKED);
-    }
-    slots.incrementAndGet(base + SLOT_EXECUTIONS);
   }
 
   /**
@@ -120,18 +129,25 @@ public final class RuleTimer {
     StringBuilder line = null;
     int inLine = 0;
 
-    for (int ordinal = 0; ordinal < RuleIds.COUNT; ordinal++) {
-      int base = ordinal * STRIDE;
-      if (slots.get(base + SLOT_EXECUTIONS) == 0L) {
-        continue;
+    for (int ordinal = 0; ordinal < buckets.length; ordinal++) {
+      Bucket bucket = buckets[ordinal];
+      long executions;
+      long blocked;
+      long totalNs;
+      long maxNs;
+      synchronized (bucket) {
+        executions = bucket.executions;
+        if (executions <= 0L) {
+          continue;
+        }
+        blocked = bucket.blocked;
+        totalNs = bucket.totalNs;
+        maxNs = bucket.maxNs;
+        bucket.executions = 0L;
+        bucket.blocked = 0L;
+        bucket.totalNs = 0L;
+        bucket.maxNs = 0L;
       }
-      long executions = slots.getAndSet(base + SLOT_EXECUTIONS, 0L);
-      if (executions <= 0L) {
-        continue;
-      }
-      long blocked = slots.getAndSet(base + SLOT_BLOCKED, 0L);
-      long totalNs = slots.getAndSet(base + SLOT_TOTAL_NS, 0L);
-      long maxNs = slots.getAndSet(base + SLOT_MAX_NS, 0L);
 
       if (line == null) {
         if (tsLiteral == null) {
@@ -190,9 +206,12 @@ public final class RuleTimer {
 
   /** Returns true if any rule currently has non-zero recorded executions. */
   public boolean hasPending() {
-    for (int ordinal = 0; ordinal < RuleIds.COUNT; ordinal++) {
-      if (slots.get(ordinal * STRIDE + SLOT_EXECUTIONS) > 0L) {
-        return true;
+    for (int ordinal = 0; ordinal < buckets.length; ordinal++) {
+      Bucket bucket = buckets[ordinal];
+      synchronized (bucket) {
+        if (bucket.executions > 0L) {
+          return true;
+        }
       }
     }
     return false;
@@ -200,22 +219,23 @@ public final class RuleTimer {
 
   /** Resets all counters in this timer to zero. */
   public void reset() {
-    int length = slots.length();
-    for (int i = 0; i < length; i++) {
-      slots.set(i, 0L);
+    for (int ordinal = 0; ordinal < buckets.length; ordinal++) {
+      Bucket bucket = buckets[ordinal];
+      synchronized (bucket) {
+        bucket.executions = 0L;
+        bucket.blocked = 0L;
+        bucket.totalNs = 0L;
+        bucket.maxNs = 0L;
+      }
     }
   }
 
-  private void updateMax(int index, long candidate) {
-    while (true) {
-      long current = slots.get(index);
-      if (candidate <= current) {
-        return;
-      }
-      if (slots.compareAndSet(index, current, candidate)) {
-        return;
-      }
+  private static long saturatingAdd(long current, long delta) {
+    if (delta <= 0L) {
+      return current;
     }
+    long limit = Long.MAX_VALUE - delta;
+    return current >= limit ? Long.MAX_VALUE : current + delta;
   }
 
   private static String formatTimestampLiteral(String timestampJson) {

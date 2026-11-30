@@ -1360,6 +1360,7 @@ mod tests {
             .store
             .record_rule_timing(&crate::model::RuleTimingBatch {
                 window_ms: 30_000,
+                bucket_start: None,
                 rules: vec![crate::model::RuleTimingSample {
                     hook: "sql".into(),
                     algorithm: "<script>alert(1)</script>".into(),

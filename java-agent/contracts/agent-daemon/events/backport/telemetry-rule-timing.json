@@ -1,0 +1,1 @@
+{"timestamp":1767225600000,"kind":"telemetry","telemetry":"rule_timing","window_ms":30000,"rules":[{"hook":"sql","algorithm":"sql_userinput","executions":2,"blocked":1,"total_ns":15000,"max_ns":10000}]}

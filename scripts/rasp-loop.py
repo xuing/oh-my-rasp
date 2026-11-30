@@ -4,11 +4,11 @@
 Measures and enforces the four north-star metrics across all components:
   1. False Positive Rate == 0 / N (0.0%) on benign corpora + parity checks
   2. Vulnerability Recall == 100% of targeted rule cases (and 12/12 Vulhub replays in --mode full)
-  3. Runtime Performance & Footprint (0 backport invokedynamic, 0 lazy classloads, valid preloads)
+  3. Runtime Performance & Footprint (0 backport invokedynamic, 0 lazy classloads, optional A/B startup bench)
   4. Architecture, Contract, & Doc Integrity == 0 drift (gates + shrink-only ratchets + OpenAPI/RBAC)
 
 Usage:
-  python3 scripts/rasp-loop.py scorecard [--mode quick|standard|full] [--out report.json] [--compare prev.json]
+  python3 scripts/rasp-loop.py scorecard [--mode quick|standard|full] [--bench-json PATH] [--out report.json] [--compare prev.json]
   python3 scripts/rasp-loop.py ratchet [--prune]
 """
 from __future__ import annotations
@@ -32,7 +32,9 @@ def run_cmd(cmd: list[str], env: dict[str, str] | None = None, cwd: Path = ROOT)
     merged = os.environ.copy()
     if env:
         merged.update(env)
-    proc = subprocess.run(cmd, cwd=cwd, env=merged, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd, cwd=cwd, env=merged, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
     return proc.returncode, out, round(time.monotonic() - t0, 2)
 
@@ -77,11 +79,26 @@ def compare_scorecards(prev: dict, curr: dict) -> list[dict]:
     return deltas
 
 
-def run_scorecard(mode: str, agent_cache: str, vulhub_root: str | None) -> dict:
+def apply_comparison(card: dict, prev: dict) -> list[dict]:
+    """Attach baseline comparison deltas and unify card['ok'] so text, JSON, and exit status agree."""
+    deltas = compare_scorecards(prev, card)
+    regressed = any(d["status"] == "REGRESSED" for d in deltas)
+    card["comparison"] = deltas
+    card["comparison_regressed"] = regressed
+    card["ok"] = bool(card["ok"]) and not regressed
+    return deltas
+
+
+def run_scorecard(
+    mode: str,
+    agent_cache: str,
+    vulhub_root: str | None,
+    bench_json: Path | None = None,
+) -> dict:
     steps: list[dict] = []
     env = {"RASP_AGENT_CACHE": agent_cache}
 
-    # 1. Fast structural, docs, ratchet, parity, and tooling checks (always run)
+    # 1. Structural, docs, ratchet, parity, and tooling checks
     fast_gates = ["docs", "gates", "probe-registry", "agent-evidence", "agent-parity", "agent-tooling"]
     if mode in ("standard", "full"):
         fast_gates.extend(["daemon", "console", "deploy", "api"])
@@ -100,15 +117,26 @@ def run_scorecard(mode: str, agent_cache: str, vulhub_root: str | None) -> dict:
         "prunable": ratchet_prunable,
     })
 
-    # 3. Live FP corpus + backport zero-invokedynamic + rule-cases recall (standard & full)
+    # 3. False-positive corpus + backport zero-invokedynamic + rule-cases recall
     fp_inputs: int | None = None
-    fp_count: int | None = measured.get("invariant:fp_report_false_positives")
-    if mode in ("standard", "full"):
+    if mode == "quick":
+        fp_source = "cached_report"
+        fp_count: int | None = measured.get("invariant:fp_report_false_positives")
+    else:
+        fp_source = "live_corpus"
         rc_p, out_p, secs_p = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", "jdk25"], env=env)
         p_in, p_fp = parse_fp_from_output(out_p)
-        if p_in is not None:
-            fp_inputs, fp_count = p_in, p_fp
-        steps.append({"name": "agent-primary-fp", "ok": rc_p == 0 and fp_count == 0, "seconds": secs_p, "fp_inputs": fp_inputs, "fp_count": fp_count})
+        fp_inputs, fp_count = p_in, p_fp
+        live_fp_ok = rc_p == 0 and p_in is not None and p_in > 0 and p_fp == 0
+        steps.append({
+            "name": "agent-primary-fp",
+            "ok": live_fp_ok,
+            "seconds": secs_p,
+            "fp_source": fp_source,
+            "fp_inputs": fp_inputs,
+            "fp_count": fp_count,
+            "tail": out_p.splitlines()[-10:],
+        })
 
         rc_b, out_b, secs_b = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java11,java17"], env=env)
         steps.append({"name": "agent-backports-invokedynamic", "ok": rc_b == 0, "seconds": secs_b, "tail": out_b.splitlines()[-10:]})
@@ -129,11 +157,34 @@ def run_scorecard(mode: str, agent_cache: str, vulhub_root: str | None) -> dict:
         else:
             steps.append({"name": "vulhub-replay-12", "ok": False, "skipped": True, "reason": "OHMYRASP_VULHUB_ROOT not set or missing"})
 
+    # 5. Optional A/B startup benchmark evidence
+    if bench_json and bench_json.is_file():
+        bdata = json.loads(bench_json.read_text(encoding="utf-8"))
+        bverdict = str(bdata.get("verdict", "inconclusive"))
+        bench_ok = not bverdict.startswith("slower") and bverdict != "inconclusive"
+        performance = {
+            "status": "measured",
+            "ok": bench_ok,
+            "source": str(bench_json),
+            "verdict": bverdict,
+            "total_delta_pct": bdata.get("total_delta_pct"),
+            "startup_delta_pct": bdata.get("startup_delta_pct"),
+            "load_delta_pct": bdata.get("load_delta_pct"),
+        }
+        steps.append({"name": "startup-ab-benchmark", "ok": bench_ok, "verdict": bverdict})
+    else:
+        performance = {
+            "status": "skipped",
+            "reason": "pass --bench-json PATH from scripts/bench-agent-startup.py to attach calibrated A/B results",
+        }
+
     overall_ok = all(s["ok"] for s in steps) and (fp_count == 0)
     return {
         "head": git_head(),
         "mode": mode,
         "ok": overall_ok,
+        "fp_source": fp_source,
+        "performance": performance,
         "metrics": {
             "false_positives": fp_count,
             "fp_corpus_inputs": fp_inputs,
@@ -150,15 +201,18 @@ def run_scorecard(mode: str, agent_cache: str, vulhub_root: str | None) -> dict:
 
 def print_scorecard(card: dict, deltas: list[dict] | None) -> None:
     m = card["metrics"]
+    fp_denom = m["fp_corpus_inputs"] if m["fp_corpus_inputs"] is not None else card["fp_source"]
     print(f"\n=== OhMyRASP Quality Scorecard (HEAD {card['head']}, mode={card['mode']}) ===")
     print(f"Overall: {'PASS' if card['ok'] else 'FAIL'}")
-    print(f"  False Positives (target 0):     {m['false_positives']} / {m['fp_corpus_inputs'] or 'report'}")
+    print(f"  False Positives (target 0):     {m['false_positives']} / {fp_denom} [{card['fp_source']}]")
     print(f"  Engine Divergences (ratchet):   {m['rule_cases_divergences']}")
     print(f"  HookRegistry instanceof (0):    {m['hook_registry_instanceof']}")
     print(f"  Unmapped Wired Rules (0):       {m['registry_unmapped_primary']}")
     print(f"  BackportHooks code_bytes:       {m['backport_hooks_code_bytes']}")
     print(f"  OhMyRaspHooks code_bytes:       {m['primary_hooks_code_bytes']}")
     print(f"  strict.go code_bytes:           {m['strict_go_code_bytes']}")
+    perf = card.get("performance", {})
+    print(f"  Startup A/B Benchmark:          {perf.get('status')} ({perf.get('verdict', perf.get('reason', ''))})")
     print("\nSteps:")
     for step in card["steps"]:
         status = "PASS" if step["ok"] else "FAIL"
@@ -178,6 +232,7 @@ def main() -> int:
     sc.add_argument("--mode", choices=("quick", "standard", "full"), default="quick")
     sc.add_argument("--out", type=Path, help="save scorecard JSON to PATH")
     sc.add_argument("--compare", type=Path, help="compare against previous scorecard JSON")
+    sc.add_argument("--bench-json", type=Path, help="attach calibrated A/B startup benchmark JSON")
     sc.add_argument("--agent-cache", default=os.environ.get("RASP_AGENT_CACHE", str(Path.home() / ".cache/ohmyrasp-agent-cache")))
     sc.add_argument("--vulhub-root", default=os.environ.get("OHMYRASP_VULHUB_ROOT"))
 
@@ -189,19 +244,16 @@ def main() -> int:
         flag = "--prune" if args.prune else "--check"
         return subprocess.run(["python3", "scripts/ratchet_baseline.py", flag], cwd=ROOT).returncode
 
-    card = run_scorecard(args.mode, args.agent_cache, args.vulhub_root)
+    card = run_scorecard(args.mode, args.agent_cache, args.vulhub_root, args.bench_json)
     deltas = None
-    regressed = False
     if args.compare:
         prev = json.loads(args.compare.read_text(encoding="utf-8"))
-        deltas = compare_scorecards(prev, card)
-        regressed = any(d["status"] == "REGRESSED" for d in deltas)
-        card["comparison"] = deltas
+        deltas = apply_comparison(card, prev)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
     print_scorecard(card, deltas)
-    return 0 if card["ok"] and not regressed else 1
+    return 0 if card["ok"] else 1
 
 
 if __name__ == "__main__":

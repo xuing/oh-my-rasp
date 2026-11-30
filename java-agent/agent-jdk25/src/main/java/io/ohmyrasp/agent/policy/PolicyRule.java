@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.policy;
 
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.rules.RuleIds;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -88,17 +89,17 @@ public final class PolicyRule {
   }
 
   boolean selectsAlgorithm(String name) {
-    if (algorithm.equals(normalize(name))) return true;
+    if (sameAlgorithm(algorithm, name)) return true;
     return conditions.stream().anyMatch(condition ->
         (condition.field().equals("algorithm") || condition.field().equals("event.algorithm"))
-            && condition.operator().equals("==") && condition.value().equalsIgnoreCase(name));
+            && condition.operator().equals("==") && sameAlgorithm(condition.value(), name));
   }
 
   boolean matches(Detection detection) {
     if (!hook.isBlank() && !hook.equals(normalize(detection.hook()))) {
       return false;
     }
-    if (!algorithm.isBlank() && !algorithm.equals(normalize(detection.algorithm()))) {
+    if (!algorithm.isBlank() && !sameAlgorithm(algorithm, detection.algorithm())) {
       return false;
     }
     if (conditions.isEmpty()) {
@@ -110,6 +111,20 @@ public final class PolicyRule {
       }
     }
     return true;
+  }
+
+  static boolean sameAlgorithm(String left, String right) {
+    String l = normalize(left);
+    String r = normalize(right);
+    if (l.equals(r)) {
+      return true;
+    }
+    if (l.isEmpty() || r.isEmpty()) {
+      return false;
+    }
+    int lo = RuleIds.ordinalOf(l);
+    int ro = RuleIds.ordinalOf(r);
+    return lo >= 0 && lo == ro;
   }
 
   private static String normalizeAction(String action) {
@@ -178,9 +193,14 @@ public final class PolicyRule {
 
     boolean matches(Detection detection) {
       List<String> values = valuesFor(detection, field);
+      boolean isAlgorithmField = field.equals("algorithm") || field.equals("event.algorithm");
       return switch (operator) {
-        case "==" -> any(values, item -> item.equalsIgnoreCase(value));
-        case "!=" -> !any(values, item -> item.equalsIgnoreCase(value));
+        case "==" -> isAlgorithmField
+            ? any(values, item -> PolicyRule.sameAlgorithm(item, value))
+            : any(values, item -> item.equalsIgnoreCase(value));
+        case "!=" -> isAlgorithmField
+            ? !any(values, item -> PolicyRule.sameAlgorithm(item, value))
+            : !any(values, item -> item.equalsIgnoreCase(value));
         case "matches" -> any(values, item -> regex.matcher(item).find());
         default -> {
           String needle = value.toLowerCase(Locale.ROOT);

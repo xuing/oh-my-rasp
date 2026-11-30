@@ -29,6 +29,9 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_ratchet_baseline.py'
       - name: Check shrink-only architecture ratchets
         run: python3 scripts/ratchet_baseline.py --check
+      - name: Verify ratchet ceilings did not increase on pull requests
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ratchet_baseline.py --check --against-git-ref "origin/${{ github.base_ref }}"
       - name: Test the gate table against the workflows
         run: python3 -m unittest discover -s scripts -p 'test_gates.py'
       - name: Test the docs checker

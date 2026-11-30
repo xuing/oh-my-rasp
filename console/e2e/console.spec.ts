@@ -240,7 +240,7 @@ async function setupConsole(page: Page, roles: string[] = ["admin"]) {
       return reply({ id: "policy_new", versions: [], active: null, created_at: "2026-06-02T00:00:00Z", ...(body as object) });
     }
     if (request.method() === "POST" && path === "/policies/validate") return reply({ valid: true, errors: [] });
-    if (request.method() === "POST" && path === "/policies/test") return reply({ matched: true, action: "block", algorithm: "sql_regex", confidence: 90 });
+    if (request.method() === "POST" && path === "/policies/test") return reply({ matched: true, action: "block", algorithm: "sql_userinput", confidence: 90 });
     if (request.method() === "POST" && path.endsWith("/versions")) return reply(state.policies[0]);
     if (request.method() === "POST" && path.endsWith("/rollout")) return reply(state.policies[0]);
     if (request.method() === "POST" && path.endsWith("/rollback")) return reply(state.policies[0]);
@@ -425,7 +425,7 @@ test("policy lifecycle validates, tests, versions, restores, and rolls out scope
     requests.some(
       (request) =>
         request.path === "/policies/validate" &&
-        (request.body as { rules?: { algorithm?: string }[] }).rules?.[0]?.algorithm === "sql_regex"
+        (request.body as { rules?: { algorithm?: string }[] }).rules?.[0]?.algorithm === "sql_userinput"
     )
   ).toBeTruthy();
   expect(requests.some((request) => request.path === "/policies/test")).toBeTruthy();

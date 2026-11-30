@@ -316,3 +316,44 @@ func TestCanonicalAlgorithmHandlesAsciiWhitespaceAndUnknownIDs(t *testing.T) {
 		t.Fatalf("expected non-ASCII Kelvin sign preserved, got %q", got)
 	}
 }
+
+func TestRetiredUnwiredAndPhpSelectorsIntentionallyExcluded(t *testing.T) {
+	// Pin the exact 18 unwired/PHP selectors intentionally removed from the pre-C2 hardcoded
+	// supportedPolicyAlgorithms table so no wired Java rule can accidentally disappear.
+	retired := []struct {
+		hook      string
+		algorithm string
+	}{
+		{"eval", "eval_regex"},
+		{"include", "include_protocol"},
+		{"include", "include_userinput"},
+		{"link", "link_webshell"},
+		{"loadlibrary", "loadlibrary_unc"},
+		{"process", "process_match"},
+		{"rename", "rename_webshell"},
+		{"request", "request_unusual"},
+		{"response", "response_dataleak"},
+		{"response", "xss_echo"},
+		{"sql", "sql_regex"},
+		{"sql_exception", "sql_exception"},
+		{"webdav", "fileupload_webdav"},
+		{"webshell", "webshell_callable"},
+		{"webshell", "webshell_command"},
+		{"webshell", "webshell_eval"},
+		{"webshell", "webshell_file_put_contents"},
+		{"webshell", "webshell_ld_preload"},
+	}
+	for _, tc := range retired {
+		if isSupportedPolicyAlgorithm(tc.hook, tc.algorithm) {
+			t.Fatalf("retired unwired/PHP selector (%s, %s) should not be authorable", tc.hook, tc.algorithm)
+		}
+	}
+	// Confirm every non-retired selector from the pre-C2 55-entry table (37 rules) remains in DefaultPolicyAlgorithms.
+	defaultCount := 0
+	for _, algs := range DefaultPolicyAlgorithms {
+		defaultCount += len(algs)
+	}
+	if defaultCount != 37 {
+		t.Fatalf("expected 37 wired DefaultPolicyAlgorithms (55 pre-C2 minus 18 retired), got %d", defaultCount)
+	}
+}

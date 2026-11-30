@@ -26,16 +26,21 @@ class RaspLoopTest(unittest.TestCase):
             }
         }
         curr = {
+            "ok": True,
             "metrics": {
                 "false_positives": 1,
                 "rule_cases_divergences": 58,
                 "backport_hooks_code_bytes": 21330,
-            }
+            },
         }
-        deltas = {d["metric"]: d["status"] for d in rasp_loop.compare_scorecards(prev, curr)}
-        self.assertEqual(deltas["false_positives"], "REGRESSED")
-        self.assertEqual(deltas["rule_cases_divergences"], "IMPROVED")
-        self.assertEqual(deltas["backport_hooks_code_bytes"], "HELD")
+        deltas = rasp_loop.apply_comparison(curr, prev)
+        by_metric = {d["metric"]: d["status"] for d in deltas}
+        self.assertEqual(by_metric["false_positives"], "REGRESSED")
+        self.assertEqual(by_metric["rule_cases_divergences"], "IMPROVED")
+        self.assertEqual(by_metric["backport_hooks_code_bytes"], "HELD")
+        # Overall verdict must flip to False so text, JSON, and exit code agree.
+        self.assertFalse(curr["ok"])
+        self.assertTrue(curr["comparison_regressed"])
 
 
 if __name__ == "__main__":

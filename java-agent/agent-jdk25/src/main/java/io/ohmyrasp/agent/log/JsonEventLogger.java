@@ -96,6 +96,10 @@ public final class JsonEventLogger {
   // standalone keeps zero background threads and sync tests stay deterministic.
   private final RuleTimer ruleTimer;
   private final long ruleTimerFlushIntervalMs;
+  // Bounded pending serialized timing lines retained on the writer thread if a spool append fails,
+  // retried before draining fresh samples on the next window.
+  private List<String> pendingRuleTimingLines;
+  private static final int MAX_PENDING_RULE_TIMING_LINES = 8;
   // Guards the start against the shutdown hook and cancel: writer, shutdownHook and shutdownBegan.
   private final Object lifecycle = new Object();
   // The writer thread and the JVM shutdown hook that flushes the queue, once start ran; null before, and
@@ -634,16 +638,25 @@ public final class JsonEventLogger {
     if (ruleTimer == null || cancelled || target != LogTarget.FILE || logPath == null) {
       return;
     }
+    if (pendingRuleTimingLines != null && !pendingRuleTimingLines.isEmpty()) {
+      if (!writeFileOnlyLines(pendingRuleTimingLines)) {
+        return;
+      }
+      pendingRuleTimingLines = null;
+    }
     List<String> lines = ruleTimer.drainLines(windowMs, java.time.Instant.now().toString());
-    if (!lines.isEmpty()) {
-      writeFileOnlyLines(lines);
+    if (!lines.isEmpty() && !writeFileOnlyLines(lines)) {
+      pendingRuleTimingLines =
+          lines.size() > MAX_PENDING_RULE_TIMING_LINES
+              ? new ArrayList<>(lines.subList(0, MAX_PENDING_RULE_TIMING_LINES))
+              : lines;
     }
   }
 
   /** Appends pre-formatted JSON lines directly to the file spool under own-I/O and writeLock (never console). */
-  private void writeFileOnlyLines(List<String> lines) {
+  private boolean writeFileOnlyLines(List<String> lines) {
     if (target != LogTarget.FILE || logPath == null || lines == null || lines.isEmpty()) {
-      return;
+      return true;
     }
     String separator = System.lineSeparator();
     var fileBuffer = new StringBuilder(lines.size() * 256);
@@ -656,21 +669,24 @@ public final class JsonEventLogger {
       if (lockWrites()) {
         try {
           if (cancelled) {
-            return;
+            return false;
           }
           Path parent = logPath.getParent();
           if (parent != null) {
             Files.createDirectories(parent);
           }
           appendBytes(logPath, bytes);
+          return true;
         } catch (IOException e) {
           if (!cancelled) {
             errStream().println("[OHMYRASP] failed to write event log: " + e);
           }
+          return false;
         } finally {
           writeLock.unlock();
         }
       }
+      return false;
     } finally {
       AgentOwnIo.exit(ownIo);
     }

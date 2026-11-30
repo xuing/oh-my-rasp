@@ -33,7 +33,7 @@ use crate::control::Controller;
 use crate::model::{AgentEvent, BatchEventItem, CloudIdentity};
 use crate::outbox::{AckItemMeta, Outbox, OutboxAck, PendingItem};
 use crate::store::EventStore;
-use crate::util::{self, now_minute_rfc3339, now_rfc3339};
+use crate::util::{self, now_rfc3339};
 
 /// Maximum overall time spent draining pending WAL events during graceful shutdown.
 const DEFAULT_FINAL_FLUSH_DEADLINE: Duration = Duration::from_secs(5);
@@ -1596,23 +1596,21 @@ impl TelemetryFlusherTask {
         }
 
         if !drained.is_empty() {
-            let bucket_start = Some(now_minute_rfc3339());
-            let policy_id = ident.policy_id.as_ref().filter(|p| !p.is_empty()).cloned();
-            let policy_version =
-                (policy_id.is_some() && ident.policy_version > 0).then_some(ident.policy_version);
-
+            // Preserve the JVM's source minute bucket and omit policy_id/policy_version because
+            // RuleTimer samples do not carry per-sample policy attribution (never stamp a newer
+            // active policy onto older timing windows).
             let payloads: Vec<RuleOverheadSamplePayload> = drained
                 .iter()
-                .map(|s| RuleOverheadSamplePayload {
-                    bucket_start: bucket_start.clone(),
-                    policy_id: policy_id.clone(),
-                    policy_version,
-                    rule_id: s.algorithm.clone(),
-                    hook: s.hook.clone(),
-                    executions: clamp_nonneg_i64(s.executions),
-                    blocked: clamp_nonneg_i64(s.blocked),
-                    total_ns: clamp_nonneg_i64(s.total_ns),
-                    max_ns: clamp_nonneg_i64(s.max_ns),
+                .map(|item| RuleOverheadSamplePayload {
+                    bucket_start: Some(item.bucket_start.clone()),
+                    policy_id: None,
+                    policy_version: None,
+                    rule_id: item.sample.algorithm.clone(),
+                    hook: item.sample.hook.clone(),
+                    executions: clamp_nonneg_i64(item.sample.executions),
+                    blocked: clamp_nonneg_i64(item.sample.blocked),
+                    total_ns: clamp_nonneg_i64(item.sample.total_ns),
+                    max_ns: clamp_nonneg_i64(item.sample.max_ns),
                 })
                 .collect();
 
@@ -3581,6 +3579,7 @@ mod tests {
         // Record two windows for sql_regex + one for cmd_exec -> additive rollup.
         store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:00:00Z".into()),
             rules: vec![
                 RuleTimingSample {
                     hook: "sql".into(),
@@ -3602,6 +3601,7 @@ mod tests {
         });
         store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:00:00Z".into()),
             rules: vec![RuleTimingSample {
                 hook: "sql".into(),
                 algorithm: "sql_regex".into(),
@@ -3681,9 +3681,15 @@ mod tests {
                 "{keys:?} vs {sample_props:?}"
             );
             assert!(sample_req.is_subset(&keys), "{sample_req:?} vs {keys:?}");
-            assert_eq!(s["policy_id"], json!("pol_1"));
-            assert_eq!(s["policy_version"], json!(2));
-            assert!(s["bucket_start"].as_str().unwrap().ends_with('Z'));
+            assert!(
+                s.get("policy_id").is_none(),
+                "policy_id must be omitted when JVM does not attribute timing samples"
+            );
+            assert!(
+                s.get("policy_version").is_none(),
+                "policy_version must be omitted when JVM does not attribute timing samples"
+            );
+            assert_eq!(s["bucket_start"], json!("2026-06-06T12:00:00Z"));
         }
         // Sorted by (hook, algorithm): ("command","cmd_exec") then ("sql","sql_regex").
         assert_eq!(samples[0]["hook"], json!("command"));
@@ -3711,6 +3717,7 @@ mod tests {
             .collect();
         store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:01:00Z".into()),
             rules: all_512,
         });
         assert!(matches!(
@@ -3733,6 +3740,7 @@ mod tests {
         // 3. 404 agent_not_found notifies reregister with rejected agent_id and retains bucket.
         store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: Some("2026-06-06T12:02:00Z".into()),
             rules: vec![RuleTimingSample {
                 hook: "sql".into(),
                 algorithm: "sql_regex".into(),
@@ -3795,6 +3803,7 @@ mod tests {
         let store = Arc::new(EventStore::new(50));
         store.record_rule_timing(&RuleTimingBatch {
             window_ms: 30_000,
+            bucket_start: None,
             rules: vec![RuleTimingSample {
                 hook: "sql".into(),
                 algorithm: "sql_regex".into(),
@@ -4129,6 +4138,7 @@ mod tests {
 
             store.record_rule_timing(&RuleTimingBatch {
                 window_ms: 30_000,
+                bucket_start: Some("2026-06-06T12:05:00Z".into()),
                 rules: vec![RuleTimingSample {
                     hook: "sql".into(),
                     algorithm: "rule_old".into(),
@@ -4139,7 +4149,7 @@ mod tests {
                 }],
             });
 
-            // First attempt hits 503 -> sealed bucket stays in flusher.pending_buckets under pol_1@1.
+            // First attempt hits 503 -> sealed bucket stays in flusher.pending_buckets with its source minute.
             mock.lock()
                 .unwrap()
                 .telemetry_script
@@ -4151,15 +4161,11 @@ mod tests {
                 flusher.flush_once(&ident_v1).await,
                 FlushOutcome::Backoff(_)
             ));
-            let first_bucket_start =
-                mock.lock().unwrap().telemetry_requests[0]["samples"][0]["bucket_start"]
-                    .as_str()
-                    .unwrap()
-                    .to_string();
 
-            // Policy updates to pol_2@2 and a new window arrives for rule_new.
+            // Policy updates to pol_2@2 and a new window arrives for rule_new in a later minute.
             store.record_rule_timing(&RuleTimingBatch {
                 window_ms: 30_000,
+                bucket_start: Some("2026-06-06T12:06:00Z".into()),
                 rules: vec![RuleTimingSample {
                     hook: "cmd".into(),
                     algorithm: "rule_new".into(),
@@ -4179,9 +4185,9 @@ mod tests {
             assert_eq!(reqs.len(), 2, "old and new buckets must remain separate");
             let s_old = &reqs[0]["samples"][0];
             assert_eq!(s_old["rule_id"], json!("rule_old"));
-            assert_eq!(s_old["policy_id"], json!("pol_1"));
-            assert_eq!(s_old["policy_version"], json!(1));
-            assert_eq!(s_old["bucket_start"], json!(first_bucket_start));
+            assert!(s_old.get("policy_id").is_none());
+            assert!(s_old.get("policy_version").is_none());
+            assert_eq!(s_old["bucket_start"], json!("2026-06-06T12:05:00Z"));
             assert_eq!(s_old["executions"], json!(i64::MAX));
             assert_eq!(s_old["blocked"], json!(i64::MAX));
             assert_eq!(s_old["total_ns"], json!(i64::MAX));
@@ -4189,8 +4195,9 @@ mod tests {
 
             let s_new = &reqs[1]["samples"][0];
             assert_eq!(s_new["rule_id"], json!("rule_new"));
-            assert_eq!(s_new["policy_id"], json!("pol_2"));
-            assert_eq!(s_new["policy_version"], json!(2));
+            assert!(s_new.get("policy_id").is_none());
+            assert!(s_new.get("policy_version").is_none());
+            assert_eq!(s_new["bucket_start"], json!("2026-06-06T12:06:00Z"));
         }
 
         // B. Single chunk PermanentReject (400) drops ONLY that chunk and continues sending chunk 2.
@@ -4209,6 +4216,7 @@ mod tests {
                 .collect();
             store.record_rule_timing(&RuleTimingBatch {
                 window_ms: 30_000,
+                bucket_start: Some("2026-06-06T12:07:00Z".into()),
                 rules: all_512,
             });
             mock.lock()
@@ -4247,6 +4255,7 @@ mod tests {
             let store = Arc::new(EventStore::new(50));
             store.record_rule_timing(&RuleTimingBatch {
                 window_ms: 30_000,
+                bucket_start: None,
                 rules: vec![RuleTimingSample {
                     hook: "sql".into(),
                     algorithm: "shutdown_sample".into(),
@@ -4291,6 +4300,7 @@ mod tests {
             let store = Arc::new(EventStore::new(50));
             store.record_rule_timing(&RuleTimingBatch {
                 window_ms: 30_000,
+                bucket_start: None,
                 rules: vec![RuleTimingSample {
                     hook: "sql".into(),
                     algorithm: "stalled_sample".into(),

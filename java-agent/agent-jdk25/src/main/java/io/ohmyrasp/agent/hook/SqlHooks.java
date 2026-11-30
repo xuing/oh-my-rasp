@@ -19,6 +19,8 @@ final class SqlHooks {
   private static final int ORD_SQL_USERINPUT = RuleIds.ordinalOf("sql_userinput");
   private static final int ORD_BASE64 = RuleIds.ordinalOf("base64_avx512_tail_underflow");
   private static final int ORD_JDBC_H2_INIT = RuleIds.ordinalOf("jdbc_h2_init");
+  private static final int ORD_JDBC_MYSQL_DESERIALIZATION =
+      RuleIds.ordinalOf("jdbc_mysql_deserialization");
 
   private SqlHooks() {}
 
@@ -84,7 +86,7 @@ final class SqlHooks {
     long started = System.nanoTime();
     try {
       HookEmission.emitTimed(JdbcDetector.detectJdbcUrl(url, OhMyRaspHooks.currentRequest()),
-          ORD_JDBC_H2_INIT, started);
+          jdbcFallbackOrdinal(url), started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -106,12 +108,29 @@ final class SqlHooks {
     long started = System.nanoTime();
     try {
       RequestContext context = new RequestContext(method, uri, query, parameters, headers, body);
-      HookEmission.emitTimed(JdbcDetector.detectJdbcUrl(url, context), ORD_JDBC_H2_INIT, started);
+      HookEmission.emitTimed(
+          JdbcDetector.detectJdbcUrl(url, context), jdbcFallbackOrdinal(url), started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
       HookEmission.quiet("beforeSyntheticJdbcConnect", throwable);
     }
+  }
+
+  private static int jdbcFallbackOrdinal(String url) {
+    if (url == null) {
+      return -1;
+    }
+    String lower = RuleIds.asciiLowerTrim(url);
+    if (lower.startsWith("jdbc:h2:")) {
+      return ORD_JDBC_H2_INIT;
+    }
+    if (lower.startsWith("jdbc:mysql:")
+        || lower.startsWith("jdbc:mariadb:")
+        || lower.startsWith("jdbc:aws-wrapper:mysql:")) {
+      return ORD_JDBC_MYSQL_DESERIALIZATION;
+    }
+    return -1;
   }
 
   static void beforeSqlException(

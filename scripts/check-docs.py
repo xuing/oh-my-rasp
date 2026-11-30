@@ -583,22 +583,35 @@ DOC_WORD_BUDGETS = {
 BILINGUAL_PAIRS = (("README.md", "README.zh-CN.md"),)
 
 
-def _doc_structure(text: str) -> tuple[list[int], list[str], int]:
-    """Structural signature outside generated regions: ATX heading depths, fence languages, table count."""
+def _doc_structure(text: str) -> tuple[list[int], list[str], int, list[list[str]]]:
+    """Structural signature outside generated regions: ATX heading depths, fence languages, table count, shell commands."""
     stripped = REGION.sub("", text)
     headings: list[int] = []
     fences: list[str] = []
+    shell_blocks: list[list[str]] = []
     tables = 0
     in_fence = False
     in_table = False
+    fence_lang = ""
+    cur_shell: list[str] = []
     for line in stripped.splitlines():
         if FENCE.match(line):
             if not in_fence:
-                fences.append(line.strip()[3:].strip().lower())
+                fence_lang = line.strip()[3:].strip().lower()
+                fences.append(fence_lang)
+                cur_shell = []
+            else:
+                if fence_lang in ("bash", "sh", "shell"):
+                    shell_blocks.append(cur_shell)
+                fence_lang = ""
             in_fence = not in_fence
             in_table = False
             continue
         if in_fence:
+            if fence_lang in ("bash", "sh", "shell"):
+                cmd = re.sub(r"\s+#.*$", "", line).strip()
+                if cmd and not cmd.startswith("#"):
+                    cur_shell.append(cmd)
             continue
         if line.lstrip().startswith("|"):
             if not in_table:
@@ -610,15 +623,15 @@ def _doc_structure(text: str) -> tuple[list[int], list[str], int]:
         if match:
             hashes = line.lstrip().split()[0]
             headings.append(len(hashes))
-    return headings, fences, tables
+    return headings, fences, tables, shell_blocks
 
 
 def check_readme_pairing(problems: list[str]) -> None:
     for primary, paired in BILINGUAL_PAIRS:
         if not (ROOT / primary).is_file() or not (ROOT / paired).is_file():
             continue
-        p_head, p_fence, p_tab = _doc_structure(read(primary))
-        q_head, q_fence, q_tab = _doc_structure(read(paired))
+        p_head, p_fence, p_tab, p_cmds = _doc_structure(read(primary))
+        q_head, q_fence, q_tab, q_cmds = _doc_structure(read(paired))
         if p_head != q_head:
             problems.append(
                 f"pairing: {primary} and {paired} heading depths differ ({p_head} vs {q_head}); keep translations paired")
@@ -628,6 +641,9 @@ def check_readme_pairing(problems: list[str]) -> None:
         if p_tab != q_tab:
             problems.append(
                 f"pairing: {primary} and {paired} table counts differ ({p_tab} vs {q_tab}); keep translations paired")
+        if p_cmds != q_cmds:
+            problems.append(
+                f"pairing: {primary} and {paired} shell command blocks differ; keep commands synchronized")
 
 
 def check_doc_word_budgets(problems: list[str]) -> None:

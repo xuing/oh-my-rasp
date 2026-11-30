@@ -330,10 +330,14 @@ public final class RaspRuntime {
   // A diagnostic line never takes it (see writeDiagnostic).
   static final ReentrantLock WRITE_LOCK = new ReentrantLock();
   /** Appends to the log file named by the target, under {@link #WRITE_LOCK}. */
-  static final Sink FILE_SINK =
-      new Sink() {
+  static final CheckedSink FILE_SINK =
+      new CheckedSink() {
         public void append(String target, List<String> lines) {
           appendBatch(target, lines);
+        }
+
+        public boolean appendChecked(String target, List<String> lines) {
+          return appendBatchChecked(target, lines);
         }
       };
   private static final AtomicLong SAMPLE_COUNTER = new AtomicLong();
@@ -928,6 +932,11 @@ public final class RaspRuntime {
     void append(String target, List<String> lines);
   }
 
+  /** Optional extension for sinks that report whether an append reached durable storage. */
+  interface CheckedSink extends Sink {
+    boolean appendChecked(String target, List<String> lines);
+  }
+
   /** One queued event line and the file target it was accepted for. */
   private static final class Event {
     final String target;
@@ -955,6 +964,8 @@ public final class RaspRuntime {
     private final RuleTimer ruleTimer;
     private final String ruleTimerTarget;
     private final long ruleTimerFlushIntervalMs;
+    private List<String> pendingRuleTimingLines;
+    private static final int MAX_PENDING_RULE_TIMING_LINES = 8;
     // Admission: set when the JVM's exit begins or the start is stopped; from then on no event is queued.
     private volatile boolean closed;
     // Set when the start is stopped: what is queued is dropped and the writer writes nothing more.
@@ -1080,10 +1091,27 @@ public final class RaspRuntime {
       if (ruleTimer == null || cancelled || ruleTimerTarget == null) {
         return;
       }
-      List<String> lines = ruleTimer.drainLines(windowMs, Long.toString(System.currentTimeMillis()));
-      if (!lines.isEmpty()) {
-        sink.append(ruleTimerTarget, lines);
+      if (pendingRuleTimingLines != null && !pendingRuleTimingLines.isEmpty()) {
+        if (!appendRuleTimingLines(pendingRuleTimingLines)) {
+          return;
+        }
+        pendingRuleTimingLines = null;
       }
+      List<String> lines = ruleTimer.drainLines(windowMs, Long.toString(System.currentTimeMillis()));
+      if (!lines.isEmpty() && !appendRuleTimingLines(lines)) {
+        pendingRuleTimingLines =
+            lines.size() > MAX_PENDING_RULE_TIMING_LINES
+                ? new ArrayList<String>(lines.subList(0, MAX_PENDING_RULE_TIMING_LINES))
+                : lines;
+      }
+    }
+
+    private boolean appendRuleTimingLines(List<String> lines) {
+      if (sink instanceof CheckedSink) {
+        return ((CheckedSink) sink).appendChecked(ruleTimerTarget, lines);
+      }
+      sink.append(ruleTimerTarget, lines);
+      return true;
     }
 
     Thread start(String name) {
@@ -1138,21 +1166,25 @@ public final class RaspRuntime {
 
   /** Appends lines to a log file as the agent's own I/O, invisible to the file hooks. */
   private static void appendBatch(String logPath, List<String> lines) {
+    appendBatchChecked(logPath, lines);
+  }
+
+  private static boolean appendBatchChecked(String logPath, List<String> lines) {
     boolean ownIo = enterOwnIo();
     try {
-      appendLines(logPath, lines);
+      return appendLines(logPath, lines);
     } finally {
       exitOwnIo(ownIo);
     }
   }
 
   /** Appends the lines, UTF-8 encoded whatever the JVM's default charset, as one write under {@link #WRITE_LOCK}. */
-  private static void appendLines(String logPath, List<String> lines) {
+  private static boolean appendLines(String logPath, List<String> lines) {
     File target = new File(logPath);
     File parent = target.getParentFile();
     if (parent != null && !parent.exists() && !parent.mkdirs()) {
       System.err.println(started().line.logPrefix + " could not create log directory: " + parent);
-      return;
+      return false;
     }
     StringBuilder text = new StringBuilder();
     String separator = System.lineSeparator();
@@ -1163,8 +1195,10 @@ public final class RaspRuntime {
     WRITE_LOCK.lock();
     try {
       appendBytes(target, bytes);
+      return true;
     } catch (IOException e) {
       System.err.println(started().line.logPrefix + " could not write detection event: " + e);
+      return false;
     } finally {
       WRITE_LOCK.unlock();
     }

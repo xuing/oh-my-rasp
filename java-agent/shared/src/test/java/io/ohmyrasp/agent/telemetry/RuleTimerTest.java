@@ -196,4 +196,114 @@ final class RuleTimerTest {
       pool.shutdownNow();
     }
   }
+
+  @Test
+  void concurrentDrainWhileRecordingMaintainsPerWindowAndGrandTotalInvariants() throws Exception {
+    final RuleTimer timer = new RuleTimer();
+    final int producerCount = 6;
+    final int perThread = 2000;
+    final int ordinal = RuleIds.ordinalOf("sql_userinput");
+    final CountDownLatch ready = new CountDownLatch(producerCount);
+    final CountDownLatch start = new CountDownLatch(1);
+    final java.util.concurrent.atomic.AtomicBoolean producersDone =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+    ExecutorService pool = Executors.newFixedThreadPool(producerCount + 1);
+    try {
+      List<Future<Void>> producers = new ArrayList<Future<Void>>(producerCount);
+      long expectedTotalNs = 0L;
+      long expectedBlocked = 0L;
+      long expectedMaxNs = 0L;
+      for (int t = 0; t < producerCount; t++) {
+        final int tid = t;
+        for (int i = 1; i <= perThread; i++) {
+          long ns = (long) (tid + 1) * 500L + i;
+          boolean blocked = (i % 3) == 0;
+          expectedTotalNs += ns;
+          if (blocked) expectedBlocked++;
+          if (ns > expectedMaxNs) expectedMaxNs = ns;
+        }
+        producers.add(
+            pool.submit(
+                new Callable<Void>() {
+                  @Override
+                  public Void call() throws Exception {
+                    ready.countDown();
+                    start.await();
+                    for (int i = 1; i <= perThread; i++) {
+                      long ns = (long) (tid + 1) * 500L + i;
+                      timer.recordOrdinal(ordinal, (i % 3) == 0, ns);
+                    }
+                    return null;
+                  }
+                }));
+      }
+
+      Future<long[]> drainer =
+          pool.submit(
+              new Callable<long[]>() {
+                @Override
+                public long[] call() throws Exception {
+                  start.await();
+                  long sumExec = 0L;
+                  long sumBlocked = 0L;
+                  long sumTotalNs = 0L;
+                  long maxSeenNs = 0L;
+                  while (!producersDone.get() || timer.hasPending()) {
+                    List<String> lines = timer.drainLines(1000L, "\"2026-01-01T00:00:00Z\"");
+                    for (int idx = 0; idx < lines.size(); idx++) {
+                      Matcher m = RULE_ENTRY.matcher(lines.get(idx));
+                      while (m.find()) {
+                        long exec = Long.parseLong(m.group(3));
+                        long blk = Long.parseLong(m.group(4));
+                        long tot = Long.parseLong(m.group(5));
+                        long mx = Long.parseLong(m.group(6));
+                        assertTrue(exec > 0L, "drained execution must be positive");
+                        assertTrue(blk <= exec, "blocked (" + blk + ") exceeded executions (" + exec + ")");
+                        assertTrue(tot >= mx, "total_ns (" + tot + ") < max_ns (" + mx + ")");
+                        assertTrue(tot > 0L, "every producer sample had positive ns");
+                        sumExec += exec;
+                        sumBlocked += blk;
+                        sumTotalNs += tot;
+                        if (mx > maxSeenNs) maxSeenNs = mx;
+                      }
+                    }
+                    Thread.yield();
+                  }
+                  return new long[] {sumExec, sumBlocked, sumTotalNs, maxSeenNs};
+                }
+              });
+
+      assertTrue(ready.await(10, TimeUnit.SECONDS));
+      start.countDown();
+      for (Future<Void> p : producers) {
+        p.get(15, TimeUnit.SECONDS);
+      }
+      producersDone.set(true);
+      long[] totals = drainer.get(15, TimeUnit.SECONDS);
+
+      assertEquals((long) producerCount * perThread, totals[0]);
+      assertEquals(expectedBlocked, totals[1]);
+      assertEquals(expectedTotalNs, totals[2]);
+      assertEquals(expectedMaxNs, totals[3]);
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void saturatesTotalNsAtLongMaxValueWithoutWrappingNegative() {
+    RuleTimer timer = new RuleTimer();
+    int ordinal = RuleIds.ordinalOf("sql_userinput");
+    timer.recordOrdinal(ordinal, true, Long.MAX_VALUE);
+    timer.recordOrdinal(ordinal, false, 1L);
+
+    List<String> lines = timer.drainLines(30000L, "\"2026-01-01T00:00:00Z\"");
+    assertEquals(1, lines.size());
+    Matcher m = RULE_ENTRY.matcher(lines.get(0));
+    assertTrue(m.find(), lines.get(0));
+    assertEquals(2L, Long.parseLong(m.group(3)));
+    assertEquals(1L, Long.parseLong(m.group(4)));
+    assertEquals(Long.MAX_VALUE, Long.parseLong(m.group(5)));
+    assertEquals(Long.MAX_VALUE, Long.parseLong(m.group(6)));
+  }
 }

@@ -442,15 +442,15 @@ final class RequestHooks {
       // so that a parameter's match does not hide a body field's inside one rule.
       RequestContext view = context.withBodyParameters();
       RequestContext bodyOnly = context.withOnlyBodyParameters();
-      for (Detection found : DETECTORS.requestChainFindings(view)) seen.emitOnce(found, context, policy);
-      for (Detection found : DETECTORS.requestChainFindings(bodyOnly)) seen.emitOnce(found, context, policy);
+      for (Detection found : DETECTORS.requestChainFindings(view)) seen.emitOnce(found, context, policy, started);
+      for (Detection found : DETECTORS.requestChainFindings(bodyOnly)) seen.emitOnce(found, context, policy, started);
       if (policy.selectsAlgorithm("xss_userinput")) {
-        seen.emitOnce(ResponseContentDetector.detectMarkupParameter(view), context, policy);
-        seen.emitOnce(ResponseContentDetector.detectMarkupParameter(bodyOnly), context, policy);
+        seen.emitOnce(ResponseContentDetector.detectMarkupParameter(view), context, policy, started);
+        seen.emitOnce(ResponseContentDetector.detectMarkupParameter(bodyOnly), context, policy, started);
       }
       if (policy.loaded()) {
         for (Detection candidate : SqlRequestIndicators.sqlRequestMetadata(view, new SelectedBy(policy))) {
-          seen.emitOnce(candidate, context, policy);
+          seen.emitOnce(candidate, context, policy, started);
         }
       }
     } catch (OhMyRaspBlockException blocked) {
@@ -500,17 +500,17 @@ final class RequestHooks {
       return seen;
     }
 
-    void emitOnce(Optional<Detection> found, RequestContext context, AgentPolicy policy) {
-      if (found.isPresent()) emitOnce(found.orElseThrow(), context, policy);
+    void emitOnce(Optional<Detection> found, RequestContext context, AgentPolicy policy, long started) {
+      if (found.isPresent()) emitOnce(found.orElseThrow(), context, policy, started);
     }
 
-    void emitOnce(Detection found, RequestContext context, AgentPolicy policy) {
+    void emitOnce(Detection found, RequestContext context, AgentPolicy policy, long started) {
       List<Object> finding = key(found);
       if (finding.equals(admitted.get(context))) return;
       List<Object> once = List.of(finding, new Identity(context), new Identity(policy));
       if (reported.contains(once)) return;
       try {
-        HookEmission.emit(Optional.of(found));
+        HookEmission.emitTimed(Optional.of(found), -1, started);
       } finally {
         reported.add(once);
       }

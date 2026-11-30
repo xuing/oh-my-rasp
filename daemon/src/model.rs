@@ -87,6 +87,8 @@ pub struct RuleTimingSample {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RuleTimingBatch {
     pub window_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bucket_start: Option<String>,
     pub rules: Vec<RuleTimingSample>,
 }
 
@@ -303,7 +305,12 @@ impl AgentEvent {
                 });
             }
         }
-        Some(RuleTimingBatch { window_ms, rules })
+        let bucket_start = crate::util::rfc3339_to_minute(&self.timestamp);
+        Some(RuleTimingBatch {
+            window_ms,
+            bucket_start,
+            rules,
+        })
     }
 
     /// True when this event is a security detection: not telemetry, not a lifecycle line and
@@ -320,20 +327,27 @@ impl AgentEvent {
         }
     }
 
-    /// What a lifecycle line says about the agent: its line (`java8`, `java11`, `java17`; absent
-    /// when the line's `event` has another shape) and the JVM it runs in.
+    /// What a lifecycle line says about the agent: its line (`primary`, `java8`, `java11`, `java17`),
+    /// JVM info, and startup mode metadata.
     pub fn agent_info(&self) -> AgentInfo {
-        let line = str_field(&self.raw, "event")
-            .and_then(|e| {
-                e.strip_prefix("ohmyrasp-")
-                    .and_then(|rest| rest.strip_suffix("-agent-start"))
-                    .map(str::to_string)
+        let line = str_field(&self.raw, "agent_line")
+            .filter(|s| !s.is_empty())
+            .or_else(|| str_field(&self.raw, "line").filter(|s| !s.is_empty()))
+            .or_else(|| {
+                str_field(&self.raw, "event").and_then(|e| {
+                    e.strip_prefix("ohmyrasp-")
+                        .and_then(|rest| rest.strip_suffix("-agent-start"))
+                        .map(str::to_string)
+                })
             })
             .unwrap_or_default();
         AgentInfo {
             line,
             java_version: str_field(&self.raw, "java_version").unwrap_or_default(),
             java_vendor: str_field(&self.raw, "java_vendor").unwrap_or_default(),
+            startup_mode: str_field(&self.raw, "startup_mode").filter(|s| !s.is_empty()),
+            startup_outside_request: str_field(&self.raw, "startup_outside_request")
+                .filter(|s| !s.is_empty()),
             seen_at: self.received_at.clone(),
         }
     }
@@ -643,10 +657,14 @@ impl BatchEventItem {
 /// The agent as its last lifecycle (start) line described it, for the local status view.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct AgentInfo {
-    /// `java8`, `java11` or `java17`; empty when the line does not say.
+    /// `primary`, `java8`, `java11` or `java17`; empty when the line does not say.
     pub line: String,
     pub java_version: String,
     pub java_vendor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_outside_request: Option<String>,
     /// When the daemon read the line.
     pub seen_at: String,
 }

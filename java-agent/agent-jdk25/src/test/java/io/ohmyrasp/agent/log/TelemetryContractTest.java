@@ -2,16 +2,17 @@ package io.ohmyrasp.agent.log;
 
 
 import io.ohmyrasp.agent.contract.ContractFiles;
+import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The latency telemetry line of the primary agent, written by the real {@link JsonEventLogger},
- * against {@code contracts/agent-daemon/events/primary/telemetry.json}. The daemon feeds only its
- * latency panel from it.
+ * The telemetry and lifecycle lines of the primary agent, written by the real {@link JsonEventLogger}
+ * and {@link RuleTimer}, against {@code contracts/agent-daemon/events/primary/}.
  */
 final class TelemetryContractTest {
   @Test
@@ -25,5 +26,23 @@ final class TelemetryContractTest {
     logger.shutdown(5000);
 
     ContractFiles.assertGolden("events/primary/telemetry.json", ContractFiles.normalizeEvent(ContractFiles.onlyLine(log)));
+  }
+
+  @Test
+  void ruleTimingTelemetryMatchesGoldenContract() {
+    RuleTimer timer = new RuleTimer();
+    timer.recordSample("sql_userinput", true, 10000L);
+    timer.recordSample("sql_userinput", false, 5000L);
+    List<String> lines = timer.drainLines(30000L, ContractFiles.FIXED_TIMESTAMP);
+    ContractFiles.assertGolden("events/primary/telemetry-rule-timing.json", lines.get(0));
+  }
+
+  @Test
+  void primaryLifecycleStartMatchesGoldenContract() {
+    String raw =
+        JsonEventLogger.lifecycleStartJson(
+            "jdk25", "25.0.0", "Example Vendor", "block", "block");
+    ContractFiles.assertGolden(
+        "events/primary/lifecycle-start.json", ContractFiles.normalizeEvent(raw));
   }
 }

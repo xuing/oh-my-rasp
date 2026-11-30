@@ -249,10 +249,10 @@ function PolicyEditorPanel({
   const [rule, setRule] = useState<RuleInput>({
     name: "Custom SQLi rule",
     hook: "sql",
-    algorithm: "sql_regex",
+    algorithm: "sql_userinput",
     action: "block",
     severity: "high",
-    expression: "(?i)(union|select|sleep)",
+    expression: 'algorithm == "sql_userinput"',
     tags: ["custom"]
   });
   const latestVersion = useMemo(() => Math.max(0, ...((selectedPolicy?.versions ?? []).map((v) => v.version))), [selectedPolicy]);

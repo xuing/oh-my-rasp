@@ -44,6 +44,60 @@ pub fn now_minute_rfc3339() -> String {
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
 }
 
+/// Parse an RFC3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`) without requiring
+/// `time`'s optional `parsing` feature, and truncate it to the start of its UTC minute
+/// (e.g. `2026-06-06T12:34:56.789Z` -> `2026-06-06T12:34:00Z`).
+pub fn rfc3339_to_minute(ts: &str) -> Option<String> {
+    let trimmed = ts.trim();
+    let b = trimmed.as_bytes();
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || (b[10] != b'T' && b[10] != b't')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let year: i32 = trimmed[0..4].parse().ok()?;
+    let month: u8 = trimmed[5..7].parse().ok()?;
+    let day: u8 = trimmed[8..10].parse().ok()?;
+    let hour: u8 = trimmed[11..13].parse().ok()?;
+    let minute: u8 = trimmed[14..16].parse().ok()?;
+    let second: u8 = trimmed[17..19].parse().ok()?;
+    let mut rest = &trimmed[19..];
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits = after_dot.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &after_dot[digits..];
+    }
+    let offset = if rest == "Z" || rest == "z" {
+        time::UtcOffset::UTC
+    } else if rest.len() == 6
+        && (rest.starts_with('+') || rest.starts_with('-'))
+        && rest.as_bytes()[3] == b':'
+    {
+        let sign: i8 = if rest.starts_with('-') { -1 } else { 1 };
+        let oh: i8 = rest[1..3].parse().ok()?;
+        let om: i8 = rest[4..6].parse().ok()?;
+        time::UtcOffset::from_hms(sign * oh, sign * om, 0).ok()?
+    } else {
+        return None;
+    };
+    let month = time::Month::try_from(month).ok()?;
+    let date = time::Date::from_calendar_date(year, month, day).ok()?;
+    let tm = time::Time::from_hms(hour, minute, second).ok()?;
+    let dt = OffsetDateTime::new_in_offset(date, tm, offset)
+        .to_offset(time::UtcOffset::UTC)
+        .replace_second(0)
+        .ok()?
+        .replace_nanosecond(0)
+        .ok()?;
+    dt.format(&Rfc3339).ok()
+}
+
 /// Epoch milliseconds as an RFC3339 UTC string (`2026-01-01T00:00:00Z`, with a fraction only when
 /// the milliseconds are not zero). `None` for a negative value or one beyond year 9999.
 pub fn epoch_millis_rfc3339(millis: i64) -> Option<String> {

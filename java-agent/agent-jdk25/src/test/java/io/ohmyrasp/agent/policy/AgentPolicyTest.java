@@ -390,6 +390,64 @@ final class AgentPolicyTest {
     assertEquals("block", evaluation.detection().action());
   }
 
+  @Test
+  void matchesCanonicalPrimaryDetectionAgainstAliasedRuleSelectorAndExpression() {
+    AgentPolicy aliasPolicy =
+        AgentPolicy.parse(
+            """
+            {
+              "version": 4,
+              "status": "active",
+              "canary_percent": 100,
+              "rules": [
+                {
+                  "name": "Legacy Java8 script write",
+                  "hook": "writefile",
+                  "algorithm": "java8_file_script_write",
+                  "action": "block",
+                  "expression": "algorithm == \\"java8_file_script_write\\""
+                }
+              ]
+            }
+            """);
+
+    Detection primaryWrite =
+        Detection.log(
+            "writefile",
+            "writeFile_script",
+            95,
+            "Script file write detected",
+            RequestContext.empty(),
+            Map.of("path", "/srv/app/shell.jsp"));
+
+    assertTrue(aliasPolicy.selectsAlgorithm("writeFile_script"));
+    PolicyEvaluation matched = aliasPolicy.evaluate(primaryWrite, "agent-one");
+    assertTrue(matched.controlled());
+    assertFalse(matched.ignored());
+    assertEquals("block", matched.detection().action());
+
+    AgentPolicy negatedAliasPolicy =
+        AgentPolicy.parse(
+            """
+            {
+              "version": 5,
+              "status": "active",
+              "canary_percent": 100,
+              "rules": [
+                {
+                  "name": "Exclude script write",
+                  "hook": "writefile",
+                  "action": "ignore",
+                  "expression": "algorithm != \\"java8_file_script_write\\""
+                }
+              ]
+            }
+            """);
+    PolicyEvaluation notIgnored = negatedAliasPolicy.evaluate(primaryWrite, "agent-one");
+    assertFalse(notIgnored.controlled());
+    assertFalse(notIgnored.ignored());
+  }
+
   private static Detection sqlDetection() {
     return sqlDetection("/login");
   }

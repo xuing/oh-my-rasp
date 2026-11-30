@@ -13,6 +13,7 @@ import io.ohmyrasp.agent.java8.Java8RaspBlockException;
 import io.ohmyrasp.agent.java8.Java8RaspHooks;
 import io.ohmyrasp.agent.java8.Java8RaspLine;
 import io.ohmyrasp.agent.java8.OhMyRaspJava8Agent;
+import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -191,6 +192,15 @@ final class Java8EventContractTest {
     assertEquals(0, child.exitValue(), output);
 
     Java8ContractFiles.assertGolden("events/backport/telemetry.json", only(log, true));
+  }
+
+  @Test
+  void ruleTimingTelemetryMatchesGoldenContract() {
+    RuleTimer timer = new RuleTimer();
+    timer.recordSample("sql_userinput", true, 10000L);
+    timer.recordSample("sql_userinput", false, 5000L);
+    List<String> lines = timer.drainLines(30000L, Java8ContractFiles.FIXED_TIMESTAMP_MILLIS);
+    Java8ContractFiles.assertGolden("events/backport/telemetry-rule-timing.json", lines.get(0));
   }
 
   /**

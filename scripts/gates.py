@@ -158,7 +158,14 @@ def _run_one(gate: Gate, capture: bool) -> dict:
             rc = subprocess.run(["bash", "-c", command], cwd=ROOT).returncode
         else:
             output_chunks.append(f"$ {command}\n")
-            proc = subprocess.run(["bash", "-c", command], cwd=ROOT, capture_output=True, text=True)
+            proc = subprocess.run(
+                ["bash", "-c", command],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             if proc.stdout:
                 output_chunks.append(proc.stdout)
             if proc.stderr:
@@ -195,7 +202,12 @@ def run(gates: list[Gate], jobs: int = 1, json_out: Path | None = None) -> int:
         with ThreadPoolExecutor(max_workers=min(jobs, max(1, len(fast)))) as pool:
             futures = {pool.submit(_run_one, g, True): g for g in fast}
             for fut in as_completed(futures):
-                res = fut.result()
+                gate = futures[fut]
+                try:
+                    res = fut.result()
+                except Exception as exc:
+                    msg = f"== {gate.id}: worker exception: {exc}\n== {gate.id} FAILED\n\n"
+                    res = {"id": gate.id, "ok": False, "seconds": 0.0, "needs": gate.needs, "output": msg}
                 results.append(res)
                 with print_lock:
                     print(res["output"], end="", flush=True)

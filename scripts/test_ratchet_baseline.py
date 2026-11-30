@@ -25,6 +25,24 @@ class RatchetBaselineTest(unittest.TestCase):
             rb.strip_comments_to_code_bytes(without_comments, ".java"),
         )
 
+    def test_strip_comments_preserves_double_slash_inside_string_literals(self):
+        short_url = 'String u = "https://a";\n'
+        long_url = 'String u = "https://much-longer-example.invalid/path";\n'
+        self.assertGreater(
+            rb.strip_comments_to_code_bytes(long_url, ".java"),
+            rb.strip_comments_to_code_bytes(short_url, ".java"),
+        )
+        block_marker = 'String s = "/* not a comment */";\n'
+        self.assertEqual(
+            rb.strip_comments_to_code_bytes(block_marker, ".java"),
+            len(block_marker.strip().encode("utf-8")),
+        )
+
+    def test_blank_strings_ignores_instanceof_inside_string_literals(self):
+        code = 'String msg = "x instanceof String"; /* a instanceof B */ // c instanceof D\n'
+        stripped = rb._strip_c_style_comments(code, blank_strings=True)
+        self.assertNotIn("instanceof", stripped)
+
     def test_evaluate_flags_growth_and_reports_prunable(self):
         baseline = {
             "code_bytes": {"a.java": 100, "b.go": 200},
@@ -40,6 +58,26 @@ class RatchetBaselineTest(unittest.TestCase):
         self.assertIn("a.java", failures[0])
         self.assertEqual(len(prunable), 1)
         self.assertIn("b.go", prunable[0])
+
+    def test_check_monotonic_rejects_raised_ceiling_and_deleted_key(self):
+        base = {
+            "code_bytes": {"a.java": 100, "b.go": 200},
+            "invariants": {"fp_report_false_positives": 0},
+        }
+        raised = {
+            "code_bytes": {"a.java": 150},
+            "invariants": {"fp_report_false_positives": 0},
+        }
+        violations = rb.check_monotonic_against(base, raised)
+        self.assertEqual(len(violations), 2)
+        self.assertTrue(any("raised" in v and "a.java" in v for v in violations))
+        self.assertTrue(any("deleted" in v and "b.go" in v for v in violations))
+
+        tightened = {
+            "code_bytes": {"a.java": 90, "b.go": 200, "c.rs": 300},
+            "invariants": {"fp_report_false_positives": 0},
+        }
+        self.assertEqual(rb.check_monotonic_against(base, tightened), [])
 
     def test_prune_only_tightens_never_raises(self):
         baseline = {

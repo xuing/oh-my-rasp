@@ -24,6 +24,10 @@ final class BackportSqlHooks {
   private static final int ORD_SQL_STATEMENT = RuleIds.ordinalOf("sql_statement_injection");
   private static final int ORD_SQL_IDENTIFIER = RuleIds.ordinalOf("sql_identifier_injection");
   private static final int ORD_JDBC_H2_INIT = RuleIds.ordinalOf("jdbc_h2_init");
+  private static final int ORD_JDBC_DERBY_CODE_LOADING =
+      RuleIds.ordinalOf("jdbc_derby_code_loading");
+  private static final int ORD_JDBC_MYSQL_DESERIALIZATION =
+      RuleIds.ordinalOf("jdbc_mysql_deserialization");
 
   private BackportSqlHooks() {}
 
@@ -170,7 +174,10 @@ final class BackportSqlHooks {
     long started = System.nanoTime();
     Finding finding = classifyJdbcUrl(url);
     if (finding == null) {
-      recordRuleTiming(ORD_JDBC_H2_INIT, false, started);
+      int fallback = jdbcFallbackOrdinal(url);
+      if (fallback >= 0) {
+        recordRuleTiming(fallback, false, started);
+      }
       return;
     }
     boolean block = shouldBlock(finding);
@@ -185,6 +192,25 @@ final class BackportSqlHooks {
     if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious JDBC URL");
     }
+  }
+
+  private static int jdbcFallbackOrdinal(String url) {
+    if (url == null) {
+      return -1;
+    }
+    String lower = RuleIds.asciiLowerTrim(url);
+    if (lower.startsWith("jdbc:h2:")) {
+      return ORD_JDBC_H2_INIT;
+    }
+    if (lower.startsWith("jdbc:derby:")) {
+      return ORD_JDBC_DERBY_CODE_LOADING;
+    }
+    if (lower.startsWith("jdbc:mysql:")
+        || lower.startsWith("jdbc:mariadb:")
+        || lower.startsWith("jdbc:aws-wrapper:mysql:")) {
+      return ORD_JDBC_MYSQL_DESERIALIZATION;
+    }
+    return -1;
   }
 
   static Finding classifyJdbcUrl(String url) {
