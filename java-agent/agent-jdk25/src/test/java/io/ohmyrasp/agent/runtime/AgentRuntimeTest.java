@@ -521,4 +521,24 @@ final class AgentRuntimeTest {
     assertEquals(5, runtime.policy().version());
     assertEquals(AgentRuntime.PolicySource.CONTROL_FILE, runtime.state().policySource());
   }
+
+  @Test
+  void controlFilePolicyUsesAgentIdOrStableHostKeyWithoutInetAddress() throws Exception {
+    AgentRuntime runtime = AgentRuntime.newForTesting();
+
+    runtime.apply("{\"mode\":\"block\",\"policy\":\"{\\\"version\\\":2,\\\"status\\\":\\\"canary\\\",\\\"canary_percent\\\":10}\"}");
+    String derivedKey = runtime.state().policyAgentKey();
+    assertFalse(derivedKey.isBlank(), "daemon-managed policy should derive a non-blank host key");
+
+    runtime.apply(
+        "{\"mode\":\"block\",\"agent_id\":\"agt_host_42\",\"policy\":\"{\\\"version\\\":2,\\\"status\\\":\\\"canary\\\",\\\"canary_percent\\\":10}\"}");
+    assertEquals("agt_host_42", runtime.state().policyAgentKey());
+
+    byte[] bytes =
+        AgentRuntime.class
+            .getResourceAsStream("/" + AgentRuntime.class.getName().replace('.', '/') + ".class")
+            .readAllBytes();
+    String text = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+    assertFalse(text.contains("java/net/InetAddress"), "AgentRuntime must not reference InetAddress");
+  }
 }

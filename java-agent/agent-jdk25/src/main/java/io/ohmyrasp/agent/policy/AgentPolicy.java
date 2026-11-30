@@ -106,18 +106,26 @@ public final class AgentPolicy {
   }
 
   public PolicyEvaluation evaluate(Detection detection, String stableAgentKey) {
+    if (detection == null) {
+      return PolicyEvaluation.ignore();
+    }
     if (!loaded) {
-      return detection != null && detection.requiresExplicitRule()
+      return detection.requiresExplicitRule()
           ? PolicyEvaluation.ignore() : PolicyEvaluation.notControlled(detection);
     }
-    if (detection == null || !activeStatus() || !inCanary(stableAgentKey)) {
+    if (!activeStatus()) {
       return PolicyEvaluation.ignore();
+    }
+    boolean emptyStatus = "empty".equalsIgnoreCase(status);
+    if (!emptyStatus && !inCanary(stableAgentKey)) {
+      return detection.requiresExplicitRule()
+          ? PolicyEvaluation.ignore() : PolicyEvaluation.notControlled(detection);
     }
     if (config.allowlisted(detection)) {
       return PolicyEvaluation.ignore();
     }
 
-    if (!"empty".equalsIgnoreCase(status)) {
+    if (!emptyStatus) {
       Detection logMatch = null;
       for (PolicyRule rule : rules) {
         if (!rule.matches(detection)) {
@@ -165,8 +173,61 @@ public final class AgentPolicy {
     if (canaryPercent <= 0) {
       return false;
     }
-    String key = stableAgentKey == null || stableAgentKey.isBlank() ? "unknown" : stableAgentKey;
-    return Math.floorMod(key.hashCode(), 100) < canaryPercent;
+    return canaryBucket(stableAgentKey) < canaryPercent;
+  }
+
+  public static int canaryBucket(String stableAgentKey) {
+    String key =
+        stableAgentKey == null || stableAgentKey.isBlank()
+            ? defaultStableHostKey()
+            : stableAgentKey.trim();
+    return Math.floorMod(key.hashCode(), 100);
+  }
+
+  /**
+   * Derives a stable per-host key for canary bucketing without invoking {@code InetAddress}, keeping
+   * {@code Preload} free of DNS/network-cache initialisation.
+   */
+  public static String defaultStableHostKey() {
+    return resolveStableHostKey(
+        null,
+        System.getProperty("ohmyrasp.agent.id"),
+        System.getenv("OHMYRASP_AGENT_ID"),
+        System.getenv("HOSTNAME"),
+        System.getenv("COMPUTERNAME"),
+        System.getProperty("user.name"),
+        System.getProperty("user.dir"));
+  }
+
+  public static String resolveStableHostKey(
+      String controlAgentId,
+      String sysAgentId,
+      String envAgentId,
+      String hostname,
+      String computerName,
+      String userName,
+      String userDir) {
+    if (controlAgentId != null && !controlAgentId.isBlank()) {
+      return controlAgentId.trim();
+    }
+    if (sysAgentId != null && !sysAgentId.isBlank()) {
+      return sysAgentId.trim();
+    }
+    if (envAgentId != null && !envAgentId.isBlank()) {
+      return envAgentId.trim();
+    }
+    if (hostname != null && !hostname.isBlank()) {
+      return hostname.trim();
+    }
+    if (computerName != null && !computerName.isBlank()) {
+      return computerName.trim();
+    }
+    String user = userName == null ? "" : userName.trim();
+    String dir = userDir == null ? "" : userDir.trim();
+    if (!user.isEmpty() || !dir.isEmpty()) {
+      return user + "@" + dir;
+    }
+    return "unknown";
   }
 
   private static int intField(Map<?, ?> object, String name, int fallback) {

@@ -94,6 +94,7 @@ final class OhMyRaspHooksPolicyTest {
             {
               "version": 0,
               "status": "empty",
+              "canary_percent": 0,
               "rules": [],
               "config": {
                 "allowlist": {

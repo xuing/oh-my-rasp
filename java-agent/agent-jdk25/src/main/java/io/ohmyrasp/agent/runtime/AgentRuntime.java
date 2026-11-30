@@ -25,8 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>The agent never talks to the daemon directly: it reads this file and writes
  * its events to the spool file. When running standalone (or with baked-in
- * {@link ShirudoDefaults}), control-file polling and direct cloud reporting can
- * be disabled altogether.
+ * {@link ShirudoDefaults}), control-file polling can be disabled altogether.
  */
 public final class AgentRuntime {
   static {
@@ -628,6 +627,8 @@ public final class AgentRuntime {
       String nextKey = current.policyAgentKey;
       PolicySource nextSource = current.policySource;
       String nextPolicyJson = current.controlPolicyJson;
+      String controlAgentId =
+          object.get("agent_id") instanceof String id && !id.isBlank() ? id.trim() : null;
       // A cloud policy distributed through the control file, installed once per change. The daemon
       // withdraws it by writing the file without one: a document with no policy (absent, null or
       // blank) drops the policy the control file installed. A programmatically installed policy stays.
@@ -647,9 +648,11 @@ public final class AgentRuntime {
         if (installed != null) {
           nextPolicyJson = policyJson;
           nextPolicy = installed;
-          nextKey = "";
+          nextKey = controlAgentId != null ? controlAgentId : AgentPolicy.defaultStableHostKey();
           nextSource = PolicySource.CONTROL_FILE;
         }
+      } else if (current.policySource == PolicySource.CONTROL_FILE && controlAgentId != null) {
+        nextKey = controlAgentId;
       }
       state =
           new ControlState(

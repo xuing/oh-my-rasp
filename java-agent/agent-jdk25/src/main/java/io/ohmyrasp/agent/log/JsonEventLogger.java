@@ -30,8 +30,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * stdout.
  *
  * <p>For a file target, all output of a detection happens on a dedicated background daemon thread fed by a bounded
- * queue, so the protected request never blocks on a file write, a {@code System.out.println}, or a control-plane
- * upload (sync mode, for acceptance runs, writes on the caller's thread; so does a console target). The
+ * queue, so the protected request never blocks on a file write or a {@code System.out.println} (sync mode, for
+ * acceptance runs, writes on the caller's thread; so does a console target). The
  * blocking/allow decision is still made synchronously in the hook (see {@code OhMyRaspHooks}); only the reporting
  * is asynchronous. If the queue is full (a sustained event storm) the event is dropped and counted rather than
  * stalling business logic. At JVM exit the shutdown hook writes nothing itself: it lets that thread drain the queue
@@ -342,7 +342,7 @@ public final class JsonEventLogger {
    * diagnostic stalled in the stream the detections are written to would hold them up. The line is also dropped when
    * the logger has not started, was cancelled (a start that failed), or is closing at JVM exit, checked again just
    * before the output call, and when the write fails. Each dropped line is counted in
-   * {@link #diagnosticsDroppedCount}. It never goes to the direct-cloud client.
+   * {@link #diagnosticsDroppedCount}.
    */
   public void recordDiagnostic(String diagnostic, String fields) {
     try {

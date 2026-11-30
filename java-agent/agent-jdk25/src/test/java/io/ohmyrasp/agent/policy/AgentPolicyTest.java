@@ -157,12 +157,14 @@ final class AgentPolicyTest {
 
   @Test
   void emptyPolicyLeavesBuiltinDetectionsUncontrolledWhileHonoringConfigAndExplicitOnlyRules() {
+    // Matches the exact Go API payload (postgres/store.go) where status="empty" carries canary_percent=0.
     AgentPolicy policy =
         AgentPolicy.parse(
             """
             {
               "version": 0,
               "status": "empty",
+              "canary_percent": 0,
               "rules": [],
               "config": {
                 "allowlist": {
@@ -197,7 +199,7 @@ final class AgentPolicyTest {
   }
 
   @Test
-  void honorsIgnoreActionAndCanaryPercent() {
+  void honorsIgnoreActionAndCanaryMissKeepsBuiltinProtection() {
     AgentPolicy ignorePolicy =
         AgentPolicy.parse(
             """
@@ -234,9 +236,88 @@ final class AgentPolicyTest {
               ]
             }
             """);
+    AgentPolicy tenPercentCanary =
+        AgentPolicy.parse(
+            """
+            {
+              "version": 3,
+              "status": "canary",
+              "canary_percent": 10,
+              "rules": [
+                {
+                  "name": "SQL block",
+                  "hook": "sql",
+                  "algorithm": "sql_userinput",
+                  "action": "block",
+                  "expression": "algorithm == \\"sql_userinput\\""
+                }
+              ]
+            }
+            """);
 
     assertTrue(ignorePolicy.evaluate(sqlDetection(), "agent-one").ignored());
-    assertTrue(zeroCanary.evaluate(sqlDetection(), "agent-one").ignored());
+
+    // Non-canary hosts stay uncontrolled (preserving built-in protection) rather than ignoring detections.
+    PolicyEvaluation zeroEval = zeroCanary.evaluate(sqlDetection(), "agent-one");
+    assertFalse(zeroEval.controlled());
+    assertFalse(zeroEval.ignored());
+    Detection explicitOnly =
+        Detection.log(
+            "fileUpload",
+            "fileUpload_java_archive",
+            90,
+            "archive",
+            RequestContext.empty(),
+            Map.of("decision_basis", "deployment_context"));
+    assertTrue(zeroCanary.evaluate(explicitOnly, "agent-one").ignored());
+
+    String inBucket = null;
+    String outOfBucket = null;
+    for (int i = 0; i < 200 && (inBucket == null || outOfBucket == null); i++) {
+      String candidate = "host-" + i;
+      int bucket = AgentPolicy.canaryBucket(candidate);
+      if (bucket < 10 && inBucket == null) {
+        inBucket = candidate;
+      } else if (bucket >= 10 && outOfBucket == null) {
+        outOfBucket = candidate;
+      }
+    }
+    assertTrue(inBucket != null && outOfBucket != null, "expected host keys on both sides of 10% canary");
+
+    PolicyEvaluation hit = tenPercentCanary.evaluate(sqlDetection(), inBucket);
+    assertTrue(hit.controlled());
+    assertFalse(hit.ignored());
+    assertEquals("block", hit.detection().action());
+
+    PolicyEvaluation miss = tenPercentCanary.evaluate(sqlDetection(), outOfBucket);
+    assertFalse(miss.controlled());
+    assertFalse(miss.ignored());
+    assertTrue(tenPercentCanary.evaluate(explicitOnly, outOfBucket).ignored());
+  }
+
+  @Test
+  void distinctHostKeysDistributeAcrossCanaryBucketsWithoutInetAddress() throws Exception {
+    java.util.Set<Integer> buckets = new java.util.HashSet<>();
+    for (int i = 0; i < 50; i++) {
+      buckets.add(AgentPolicy.canaryBucket("app-node-" + i + ".prod.internal"));
+    }
+    assertTrue(buckets.size() > 10, "distinct host keys should spread across buckets: " + buckets);
+
+    assertEquals("ctrl-id", AgentPolicy.resolveStableHostKey("ctrl-id", "sys-id", "env-id", "host-a", "win-a", "u", "/d"));
+    assertEquals("sys-id", AgentPolicy.resolveStableHostKey(null, "sys-id", "env-id", "host-a", "win-a", "u", "/d"));
+    assertEquals("env-id", AgentPolicy.resolveStableHostKey("", " ", "env-id", "host-a", "win-a", "u", "/d"));
+    assertEquals("host-a", AgentPolicy.resolveStableHostKey(null, null, null, "host-a", "win-a", "u", "/d"));
+    assertEquals("win-a", AgentPolicy.resolveStableHostKey(null, null, null, "", "win-a", "u", "/d"));
+    assertEquals("u@/d", AgentPolicy.resolveStableHostKey(null, null, null, null, null, "u", "/d"));
+    assertEquals("unknown", AgentPolicy.resolveStableHostKey(null, null, null, null, null, "", ""));
+
+    // Preload invariant: AgentPolicy must never reference java.net.InetAddress.
+    byte[] bytes =
+        AgentPolicy.class
+            .getResourceAsStream("/" + AgentPolicy.class.getName().replace('.', '/') + ".class")
+            .readAllBytes();
+    String text = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+    assertFalse(text.contains("java/net/InetAddress"), "AgentPolicy must not reference InetAddress");
   }
 
   @Test

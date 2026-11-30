@@ -131,9 +131,8 @@ Current Java agent build and acceptance coverage are Java 25 based:
   9; Java 17 gets Tomcat 11, 10.1, and 9. Apache Tomcat's 2026 version table
   lists currently supported Tomcat lines as 11.0/Java 17+, 10.1/Java 11+, and
   9.0/Java 8+, with 10.0/Java 8+ and 8.5/Java 7+ already EOL.
-- [x] `ControlPlaneClient` reports non-Java-25 runtimes as outside the primary
-  supported range and tells operators to use the agent build matching the
-  runtime LTS line.
+- [x] `AgentLauncher` skips non-matching JVM runtimes without aborting the JVM
+  and tells operators which agent line fits the running Java version.
 
 Vulhub Java/JVM base-image runtime spread is not Java 25. The current snapshot
 has 110 Java-ish final `FROM` lines under `base/`: 84 Java 8/Tomcat 8 style
