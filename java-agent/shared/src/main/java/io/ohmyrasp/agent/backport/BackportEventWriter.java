@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.hook.HookActivation;
+import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.http.ServletContracts;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.http.BodyEvidence;
@@ -358,12 +359,33 @@ final class BackportEventWriter {
     RaspRuntime.writeEvent(logPath, event);
   }
 
-  /** The finding with the credentials of every URL in its detail removed (Redaction.redactedUrls). */
+  /** Scrubs URL/JNDI/JDBC credentials, SQL literal passwords, and OS command secrets from a finding. */
   static Finding withoutUrlCredentials(Finding finding) {
-    String detail = io.ohmyrasp.agent.util.Redaction.redactedUrls(finding.detailValue);
-    if (detail == null || detail.equals(finding.detailValue)) return finding;
-    return new Finding(finding.algorithm, finding.confidence, finding.message, finding.detailKey, detail,
-        finding.decisionBasis, finding.policyDigest, finding.extra);
+    String cleanMessage = EventRedactor.redactMessage(finding.message);
+    String cleanDetail = EventRedactor.redactDetail(finding.detailKey, finding.detailValue);
+    String[] cleanExtra = finding.extra;
+    if (finding.extra != null && finding.extra.length > 0) {
+      for (int i = 0; i + 1 < finding.extra.length; i += 2) {
+        String key = finding.extra[i];
+        String val = finding.extra[i + 1];
+        String scrubbed = EventRedactor.redactDetail(key, val);
+        if (scrubbed != val && (val == null || !val.equals(scrubbed))) {
+          if (cleanExtra == finding.extra) {
+            cleanExtra = finding.extra.clone();
+          }
+          cleanExtra[i + 1] = scrubbed;
+        }
+      }
+    }
+    boolean messageSame = cleanMessage == finding.message
+        || (cleanMessage != null && cleanMessage.equals(finding.message));
+    boolean detailSame = cleanDetail == finding.detailValue
+        || (cleanDetail != null && cleanDetail.equals(finding.detailValue));
+    if (messageSame && detailSame && cleanExtra == finding.extra) {
+      return finding;
+    }
+    return new Finding(finding.algorithm, finding.confidence, cleanMessage, finding.detailKey, cleanDetail,
+        finding.decisionBasis, finding.policyDigest, cleanExtra);
   }
 
   /**

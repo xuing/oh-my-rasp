@@ -2813,18 +2813,20 @@ public final class OhMyRaspHooks {
    * JDBC URL a pool configured never reaches the spool or the cloud with its password. The backports do the same.
    */
   private static Detection withoutUrlCredentials(Detection event) {
+    String cleanMessage = io.ohmyrasp.agent.redact.EventRedactor.redactMessage(event.message());
+    boolean messageChanged = cleanMessage != event.message() && !java.util.Objects.equals(cleanMessage, event.message());
     java.util.LinkedHashMap<String, String> details = null;
     for (Map.Entry<String, String> entry : event.details().entrySet()) {
       String value = entry.getValue();
-      String redacted = io.ohmyrasp.agent.util.Redaction.redactedUrls(value);
+      String redacted = io.ohmyrasp.agent.redact.EventRedactor.redactDetail(entry.getKey(), value);
       if (redacted != value && !java.util.Objects.equals(redacted, value)) {
         if (details == null) details = new java.util.LinkedHashMap<>(event.details());
         details.put(entry.getKey(), redacted);
       }
     }
-    if (details == null) return event;
+    if (!messageChanged && details == null) return event;
     return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
-        event.confidence(), event.message(), event.request(), details);
+        event.confidence(), cleanMessage, event.request(), details == null ? event.details() : details);
   }
 
   private static Detection redactHttpObservation(Detection event) {
