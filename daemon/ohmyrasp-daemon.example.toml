@@ -12,8 +12,11 @@ level = "info"
 # NDJSON event file the Java agent appends to (its JsonEventLogger target).
 path = "/tmp/ohmyrasp-events.jsonl"
 poll_interval_ms = 250
-# true = replay the whole existing file on startup; false = follow new events only.
+# true = replay the whole existing file on startup; false = resume from persisted cursor (or EOF).
 from_start = false
+# Opt-in spool reclamation: rename-drain-unlink once caught up past max_bytes.
+rotate = false
+max_bytes = 104857600
 
 [control]
 # JSON control file the daemon OWNS and the agent POLLS (mode + algorithm toggles).

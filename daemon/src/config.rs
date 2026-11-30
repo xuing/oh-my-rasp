@@ -56,6 +56,9 @@ impl Default for LogConfig {
     }
 }
 
+/// Default spool rotation threshold (100 MiB) when `[spool] rotate = true`.
+pub const DEFAULT_SPOOL_MAX_BYTES: u64 = 104_857_600;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SpoolConfig {
@@ -63,9 +66,15 @@ pub struct SpoolConfig {
     pub path: PathBuf,
     /// How often to poll the spool for new bytes.
     pub poll_interval_ms: u64,
-    /// When true, replay the whole existing file on startup; otherwise start
-    /// at the current end-of-file so only fresh events are processed.
+    /// When true, replay the whole existing file on startup; otherwise resume
+    /// from the persisted `(dev, ino, offset)` cursor (or current EOF if none).
     pub from_start: bool,
+    /// Opt-in spool reclamation: when caught up past `max_bytes`, rename the
+    /// spool to `<path>.draining`, finish draining in-flight writes, commit
+    /// cursor, and unlink it. Off by default.
+    pub rotate: bool,
+    /// Byte threshold for opt-in spool reclamation (default 100 MiB).
+    pub max_bytes: u64,
 }
 
 impl Default for SpoolConfig {
@@ -74,6 +83,8 @@ impl Default for SpoolConfig {
             path: PathBuf::from(DEFAULT_SPOOL),
             poll_interval_ms: 250,
             from_start: false,
+            rotate: false,
+            max_bytes: DEFAULT_SPOOL_MAX_BYTES,
         }
     }
 }
@@ -323,6 +334,17 @@ impl Config {
         }
         if let Ok(v) = env("OHMYRASP_DAEMON_SPOOL_PATH") {
             self.spool.path = v.into();
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_SPOOL_ROTATE") {
+            self.spool.rotate = matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_SPOOL_MAX_BYTES")
+            && let Ok(bytes) = v.trim().parse::<u64>()
+        {
+            self.spool.max_bytes = bytes;
         }
         if let Ok(v) = env("OHMYRASP_DAEMON_CONTROL_PATH") {
             self.control.path = v.into();

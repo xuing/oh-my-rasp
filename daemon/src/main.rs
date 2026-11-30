@@ -94,17 +94,22 @@ async fn main() -> Result<()> {
     // Shutdown fan-out.
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
-    // Ingest pipeline: tail the spool, record to the store, forward detections.
+    // Ingest pipeline: tail the spool, record to the store, forward detections,
+    // and commit the `(dev, ino, offset)` cursor only after the batch is handled.
     let store_for_tail = store.clone();
     let mut next_seq: u64 = 1;
     let spool_cfg = config.spool.clone();
+    let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
     let tail_shutdown = shutdown_rx.clone();
     let tailer_join = tokio::spawn(async move {
-        tailer::run(spool_cfg, tail_shutdown, move |line| {
-            if let Some(event) = AgentEvent::parse_line(next_seq, now_rfc3339(), line) {
-                next_seq += 1;
-                route(event, &store_for_tail, |event| uploader.offer(event));
+        tailer::run(spool_cfg, cursor_path, tail_shutdown, move |lines| {
+            for line in lines {
+                if let Some(event) = AgentEvent::parse_line(next_seq, now_rfc3339(), &line.text) {
+                    next_seq += 1;
+                    route(event, &store_for_tail, |event| uploader.offer(event));
+                }
             }
+            true
         })
         .await;
     });

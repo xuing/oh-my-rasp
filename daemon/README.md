@@ -72,7 +72,7 @@ Flags defined in `src/cli.rs`:
 
 Configuration precedence (`src/config.rs`): built-in defaults -> TOML file -> environment variables -> CLI flags.
 
-Environment variables read by `Config::apply_env`: `OHMYRASP_DAEMON_LOG`, `OHMYRASP_DAEMON_SPOOL_PATH`, `OHMYRASP_DAEMON_CONTROL_PATH`, `OHMYRASP_DAEMON_CONTROL_FILE_MODE`, `OHMYRASP_DAEMON_DEFAULT_MODE`, `OHMYRASP_DAEMON_CONSOLE_BIND`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET_MODE`, `OHMYRASP_DAEMON_CONSOLE_TOKEN`, `OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE`, `OHMYRASP_DAEMON_CONSOLE_ALLOWED_HOSTS`, `OHMYRASP_DAEMON_BUFFER_DIR`, `OHMYRASP_DAEMON_CLOUD_ENABLED` (`1`/`true`/`yes`/`on`), `OHMYRASP_BACKEND_URL`, `OHMYRASP_APP_ID`, `OHMYRASP_APP_SECRET`, `OHMYRASP_ENVIRONMENT_ID`, `OHMYRASP_HOSTNAME`, `OHMYRASP_VERSION`.
+Environment variables read by `Config::apply_env`: `OHMYRASP_DAEMON_LOG`, `OHMYRASP_DAEMON_SPOOL_PATH`, `OHMYRASP_DAEMON_SPOOL_ROTATE`, `OHMYRASP_DAEMON_SPOOL_MAX_BYTES`, `OHMYRASP_DAEMON_CONTROL_PATH`, `OHMYRASP_DAEMON_CONTROL_FILE_MODE`, `OHMYRASP_DAEMON_DEFAULT_MODE`, `OHMYRASP_DAEMON_CONSOLE_BIND`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET_MODE`, `OHMYRASP_DAEMON_CONSOLE_TOKEN`, `OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE`, `OHMYRASP_DAEMON_CONSOLE_ALLOWED_HOSTS`, `OHMYRASP_DAEMON_BUFFER_DIR`, `OHMYRASP_DAEMON_CLOUD_ENABLED` (`1`/`true`/`yes`/`on`), `OHMYRASP_BACKEND_URL`, `OHMYRASP_APP_ID`, `OHMYRASP_APP_SECRET`, `OHMYRASP_ENVIRONMENT_ID`, `OHMYRASP_HOSTNAME`, `OHMYRASP_VERSION`.
 
 `ControlConfig::mode` validates `default_mode` at startup (`off`, `monitor`, `block`, or recognized aliases in `Mode::parse`) and exits with an error on invalid values rather than silently falling back to `monitor`. See [`ohmyrasp-daemon.example.toml`](./ohmyrasp-daemon.example.toml) for all TOML sections (`[log]`, `[spool]`, `[control]`, `[console]`, `[cloud]`, `[buffer]`, `[store]`) and their defaults (`buffer.dir = "/tmp/ohmyrasp-daemon"`, `buffer.max_pending = 10000`, `store.capacity = 2000`, `spool.poll_interval_ms = 250`, `control.default_mode = "monitor"`).
 
@@ -144,7 +144,7 @@ When `cloud.usable()` is true (`enabled = true` with non-empty `backend_url`, `a
 Current durability boundaries documented in `src/tailer.rs` and `src/uploader.rs`:
 
 - **Graceful-shutdown outbox**: pending detections are held in a bounded in-memory queue (`buffer.max_pending`, evicting oldest entries and incrementing `dropped_total` when full) and flushed to `<buffer.dir>/outbox.ndjson` on `SIGINT`/`SIGTERM`. A hard crash (`SIGKILL` or power loss) loses events still in memory.
-- **Non-persistent spool offset**: `tailer.rs` does not checkpoint its byte offset across restarts; restarting without `--from-start` resumes at current EOF, while `--from-start` replays the spool from byte 0.
+- **Persistent `(dev, ino, offset)` spool cursor**: `tailer.rs` holds an open file descriptor, reads bounded `64 KiB` chunks (capped at `4 MiB` per poll) in `O(N)`, detects rotation via `(dev, ino)` while draining the old descriptor before switching to the new inode, and atomically persists `<buffer.dir>/spool.cursor.json` (`0600`) after downstream ingestion succeeds. Opt-in rename-drain-unlink spool reclamation can be enabled via `[spool] rotate = true` and `max_bytes` (default `104857600`).
 
 ## Known Limits
 
@@ -159,7 +159,7 @@ Current durability boundaries documented in `src/tailer.rs` and `src/uploader.rs
 | `src/main.rs` | Runtime wiring, signal handling (`SIGINT`/`SIGTERM`), graceful drain |
 | `src/cli.rs` | `clap` CLI flag definitions |
 | `src/config.rs` | Layered config (`Default` -> TOML -> env -> CLI) |
-| `src/tailer.rs` | Polling NDJSON spool reader (partial-line UTF-8 reassembly, truncation/rotation reset) |
+| `src/tailer.rs` | Chunked `O(N)` NDJSON spool tailer with `(dev, ino, offset)` cursor, rotation draining, and opt-in reclamation |
 | `src/model.rs` | Agent NDJSON parsing, severity mapping, `/api/v1/events/attack` enrichment |
 | `src/store.rs` | Bounded in-memory event ring, counters, and latency percentile reservoir |
 | `src/control.rs` | `ControlState` controller, atomic `0640`/`0600` writes, and `.bak` last-good recovery |
