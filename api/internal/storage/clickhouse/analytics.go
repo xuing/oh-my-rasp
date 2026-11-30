@@ -439,10 +439,12 @@ func (a *Analytics) Observability(ctx context.Context, query control.Observabili
 
 func (a *Analytics) RuleOverhead(ctx context.Context, applicationID string, policyID string) ([]RuleOverhead, error) {
 	query := `
-		SELECT policy_id, policy_version, rule_id, hook, sum(executions), sum(blocked),
-			avg(avg_latency_us) AS avg_latency_us,
-			max(p95_latency_us) AS p95_latency_us,
-			max(max_latency_us) AS max_latency_us
+		SELECT policy_id, policy_version, rule_id, hook,
+			sum(executions) AS executions,
+			sum(blocked) AS blocked,
+			if(sum(executions) > 0, toFloat64(sum(total_ns)) / toFloat64(sum(executions)) / 1000.0, 0.0) AS avg_latency_us,
+			toUInt64(0) AS p95_latency_us,
+			toUInt64(max(max_ns) / 1000.0) AS max_latency_us
 		FROM rule_overhead_rollups
 		WHERE application_id = ?
 	`
@@ -451,7 +453,7 @@ func (a *Analytics) RuleOverhead(ctx context.Context, applicationID string, poli
 		query += ` AND policy_id = ?`
 		args = append(args, policyID)
 	}
-	query += ` GROUP BY policy_id, policy_version, rule_id, hook ORDER BY p95_latency_us DESC LIMIT 100`
+	query += ` GROUP BY policy_id, policy_version, rule_id, hook ORDER BY avg_latency_us DESC, max_latency_us DESC LIMIT 100`
 	rows, err := a.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -470,15 +472,17 @@ func (a *Analytics) RuleOverhead(ctx context.Context, applicationID string, poli
 
 func (a *Analytics) ruleOverhead(ctx context.Context, query control.ObservabilityQuery) ([]control.RuleOverhead, error) {
 	sqlText := `
-		SELECT policy_id, policy_version, rule_id, hook, sum(executions), sum(blocked),
-			avg(avg_latency_us) AS avg_latency_us,
-			max(p95_latency_us) AS p95_latency_us,
-			max(max_latency_us) AS max_latency_us
+		SELECT policy_id, policy_version, rule_id, hook,
+			sum(executions) AS executions,
+			sum(blocked) AS blocked,
+			if(sum(executions) > 0, toFloat64(sum(total_ns)) / toFloat64(sum(executions)) / 1000.0, 0.0) AS avg_latency_us,
+			toUInt64(0) AS p95_latency_us,
+			toUInt64(max(max_ns) / 1000.0) AS max_latency_us
 		FROM rule_overhead_rollups
 	`
 	where, args := observabilityWhere(query)
 	sqlText += where
-	sqlText += ` GROUP BY policy_id, policy_version, rule_id, hook ORDER BY p95_latency_us DESC LIMIT 100`
+	sqlText += ` GROUP BY policy_id, policy_version, rule_id, hook ORDER BY avg_latency_us DESC, max_latency_us DESC LIMIT 100`
 	rows, err := a.db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
@@ -602,16 +606,52 @@ func (a *Analytics) policyPerformance(ctx context.Context, query control.Observa
 }
 
 func (a *Analytics) RecordRuleOverhead(ctx context.Context, sample RuleOverheadSample) error {
-	if sample.BucketStart.IsZero() {
-		sample.BucketStart = a.now().UTC().Truncate(time.Minute)
+	totalNS := sample.TotalNS
+	if totalNS == 0 && sample.AverageLatencyUS > 0 && sample.Executions > 0 {
+		totalNS = uint64(sample.AverageLatencyUS * 1000.0 * float64(sample.Executions))
 	}
-	_, err := a.db.ExecContext(a.insertContext(ctx), `
+	maxNS := sample.MaxNS
+	if maxNS == 0 && sample.MaxLatencyUS > 0 {
+		maxNS = sample.MaxLatencyUS * 1000
+	}
+	return a.RecordRuleOverheads(ctx, []control.RuleOverheadSample{{
+		BucketStart:   sample.BucketStart,
+		ApplicationID: sample.ApplicationID,
+		EnvironmentID: sample.EnvironmentID,
+		PolicyID:      sample.PolicyID,
+		PolicyVersion: sample.PolicyVersion,
+		RuleID:        sample.RuleID,
+		Hook:          sample.Hook,
+		Executions:    sample.Executions,
+		Blocked:       sample.Blocked,
+		TotalNS:       totalNS,
+		MaxNS:         maxNS,
+	}})
+}
+
+func (a *Analytics) RecordRuleOverheads(ctx context.Context, samples []control.RuleOverheadSample) error {
+	if len(samples) == 0 {
+		return nil
+	}
+	defaultBucket := a.now().UTC().Truncate(time.Minute)
+	insertCtx := a.insertContext(ctx)
+	return a.execBatch(insertCtx, `
 		INSERT INTO rule_overhead_rollups (
 			bucket_start, application_id, environment_id, policy_id, policy_version, rule_id, hook,
-			executions, blocked, avg_latency_us, p95_latency_us, max_latency_us
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, sample.BucketStart.UTC(), sample.ApplicationID, sample.EnvironmentID, sample.PolicyID, sample.PolicyVersion, sample.RuleID, sample.Hook, sample.Executions, sample.Blocked, sample.AverageLatencyUS, sample.P95LatencyUS, sample.MaxLatencyUS)
-	return err
+			executions, blocked, total_ns, max_ns
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, len(samples), func(stmt *sql.Stmt, idx int) error {
+		s := samples[idx]
+		bucket := s.BucketStart
+		if bucket.IsZero() {
+			bucket = defaultBucket
+		}
+		_, err := stmt.ExecContext(insertCtx,
+			bucket.UTC(), s.ApplicationID, s.EnvironmentID, s.PolicyID, s.PolicyVersion,
+			s.RuleID, s.Hook, s.Executions, s.Blocked, s.TotalNS, s.MaxNS,
+		)
+		return err
+	})
 }
 
 func marshalAttributes(attributes map[string]any) (string, error) {
@@ -823,6 +863,8 @@ type RuleOverheadSample struct {
 	Hook             string
 	Executions       uint64
 	Blocked          uint64
+	TotalNS          uint64
+	MaxNS            uint64
 	AverageLatencyUS float64
 	P95LatencyUS     uint64
 	MaxLatencyUS     uint64

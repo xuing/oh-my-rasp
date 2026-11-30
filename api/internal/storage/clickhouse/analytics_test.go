@@ -209,3 +209,63 @@ func TestListEventsIncludesExcludeIDsAndKeysetCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordRuleOverheadsAndWeightedAverageQuery(t *testing.T) {
+	db := openCHCaptureDB(t)
+	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
+	analytics := NewAnalytics(db, func() time.Time { return now })
+
+	err := analytics.RecordRuleOverheads(context.Background(), []control.RuleOverheadSample{
+		{
+			BucketStart:   now,
+			ApplicationID: "app_1",
+			EnvironmentID: "env_1",
+			PolicyID:      "pol_1",
+			PolicyVersion: 2,
+			RuleID:        "sql_regex",
+			Hook:          "sql",
+			Executions:    1000,
+			Blocked:       5,
+			TotalNS:       50_000_000,
+			MaxNS:         900_000,
+		},
+		{
+			BucketStart:   now,
+			ApplicationID: "app_1",
+			EnvironmentID: "env_1",
+			PolicyID:      "pol_1",
+			PolicyVersion: 2,
+			RuleID:        "cmd_userinput",
+			Hook:          "command",
+			Executions:    100,
+			Blocked:       1,
+			TotalNS:       2_000_000,
+			MaxNS:         100_000,
+		},
+	})
+	if err != nil {
+		t.Fatalf("RecordRuleOverheads: %v", err)
+	}
+	if len(chDriver.prepared) != 1 || !strings.Contains(chDriver.prepared[0], "insert into rule_overhead_rollups") || !strings.Contains(chDriver.prepared[0], "total_ns, max_ns") {
+		t.Fatalf("expected batched insert into AggregatingMergeTree rule_overhead_rollups, got %v", chDriver.prepared)
+	}
+	if chDriver.stmtExecs[chDriver.prepared[0]] != 2 {
+		t.Fatalf("expected 2 rows in batch, got %d", chDriver.stmtExecs[chDriver.prepared[0]])
+	}
+
+	if _, err := analytics.RuleOverhead(context.Background(), "app_1", "pol_1"); err != nil {
+		t.Fatalf("RuleOverhead query: %v", err)
+	}
+	if len(chDriver.queries) != 1 {
+		t.Fatalf("expected 1 read query, got %d", len(chDriver.queries))
+	}
+	q := chDriver.queries[0]
+	for _, want := range []string{
+		"tofloat64(sum(total_ns)) / tofloat64(sum(executions)) / 1000.0",
+		"max(max_ns) / 1000.0",
+	} {
+		if !strings.Contains(q, want) {
+			t.Fatalf("expected weighted avg / true max query containing %q, got: %s", want, q)
+		}
+	}
+}

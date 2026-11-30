@@ -542,6 +542,56 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicySet"
+  /api/v1/events/batch:
+    post:
+      security: []
+      parameters:
+        - name: X-OhMyRasp-App-ID
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-OhMyRasp-App-Secret
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecurityEventBatchRequest"
+      responses:
+        "202":
+          description: Event batch processed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecurityEventBatchResponse"
+  /api/v1/telemetry/rule-overhead:
+    post:
+      security: []
+      parameters:
+        - name: X-OhMyRasp-App-ID
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-OhMyRasp-App-Secret
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RuleOverheadTelemetryRequest"
+      responses:
+        "202":
+          description: Rule overhead telemetry accepted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuleOverheadTelemetryResponse"
   /api/v1/events/attack:
     get:
       parameters:
@@ -1451,6 +1501,21 @@ components:
         policy_id: { type: string }
         policy_version: { type: integer }
         ignored_at: { type: string, format: date-time }
+        runtime_state:
+          $ref: "#/components/schemas/AgentRuntimeState"
+    AgentRuntimeState:
+      type: object
+      properties:
+        mode: { type: string }
+        outside_request: { type: string }
+        installed_policy_id: { type: string }
+        installed_policy_version: { type: integer }
+        control_write_refused: { type: boolean }
+        hook_misses_count: { type: integer }
+        hook_misses_suppressed: { type: integer }
+        agent_line: { type: string }
+        java_version: { type: string }
+        daemon_version: { type: string }
     AgentAliasUpdate:
       type: object
       required: [alias]
@@ -1489,6 +1554,8 @@ components:
       required: [status]
       properties:
         status: { type: string }
+        runtime_state:
+          $ref: "#/components/schemas/AgentRuntimeState"
     PolicySetInput:
       type: object
       required: [name]
@@ -1693,6 +1760,79 @@ components:
         attributes:
           type: object
           additionalProperties: true
+    SecurityEventBatchItem:
+      type: object
+      properties:
+        client_event_id: { type: string }
+        type: { type: string }
+        policy_id: { type: string }
+        policy_version: { type: integer }
+        hook: { type: string }
+        algorithm: { type: string }
+        severity: { type: string }
+        message: { type: string }
+        occurred_at: { type: string, format: date-time }
+        attributes:
+          type: object
+          additionalProperties: true
+    SecurityEventBatchRequest:
+      type: object
+      required: [application_id, environment_id, agent_id, events]
+      properties:
+        application_id: { type: string }
+        environment_id: { type: string }
+        agent_id: { type: string }
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecurityEventBatchItem"
+    SecurityEventBatchRejection:
+      type: object
+      required: [index, code, message]
+      properties:
+        index: { type: integer }
+        client_event_id: { type: string }
+        code: { type: string }
+        message: { type: string }
+    SecurityEventBatchResponse:
+      type: object
+      required: [accepted, deduplicated, rejected]
+      properties:
+        accepted: { type: integer }
+        deduplicated: { type: integer }
+        rejected:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecurityEventBatchRejection"
+    RuleOverheadTelemetrySample:
+      type: object
+      required: [rule_id, hook, executions]
+      properties:
+        bucket_start: { type: string, format: date-time }
+        policy_id: { type: string }
+        policy_version: { type: integer }
+        rule_id: { type: string }
+        hook: { type: string }
+        executions: { type: integer, minimum: 0 }
+        blocked: { type: integer, minimum: 0 }
+        total_ns: { type: integer, format: int64, minimum: 0 }
+        max_ns: { type: integer, format: int64, minimum: 0 }
+    RuleOverheadTelemetryRequest:
+      type: object
+      required: [application_id, environment_id, agent_id, samples]
+      properties:
+        application_id: { type: string }
+        environment_id: { type: string }
+        agent_id: { type: string }
+        samples:
+          type: array
+          items:
+            $ref: "#/components/schemas/RuleOverheadTelemetrySample"
+    RuleOverheadTelemetryResponse:
+      type: object
+      required: [accepted]
+      properties:
+        accepted: { type: integer }
     Dependency:
       type: object
       required: [id, application_id, agent_id, name, version, ecosystem, observed_at]

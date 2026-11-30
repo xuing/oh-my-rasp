@@ -62,19 +62,53 @@ type Environment struct {
 	PolicyVersion int       `json:"policy_version,omitempty"`
 }
 
+type AgentRuntimeState struct {
+	Mode                   string `json:"mode,omitempty"`
+	OutsideRequest         string `json:"outside_request,omitempty"`
+	InstalledPolicyID      string `json:"installed_policy_id,omitempty"`
+	InstalledPolicyVersion int    `json:"installed_policy_version,omitempty"`
+	ControlWriteRefused    *bool  `json:"control_write_refused,omitempty"`
+	HookMissesCount        *int   `json:"hook_misses_count,omitempty"`
+	HookMissesSuppressed   *int   `json:"hook_misses_suppressed,omitempty"`
+	AgentLine              string `json:"agent_line,omitempty"`
+	JavaVersion            string `json:"java_version,omitempty"`
+	DaemonVersion          string `json:"daemon_version,omitempty"`
+}
+
+func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	if s.ControlWriteRefused != nil {
+		v := *s.ControlWriteRefused
+		cp.ControlWriteRefused = &v
+	}
+	if s.HookMissesCount != nil {
+		v := *s.HookMissesCount
+		cp.HookMissesCount = &v
+	}
+	if s.HookMissesSuppressed != nil {
+		v := *s.HookMissesSuppressed
+		cp.HookMissesSuppressed = &v
+	}
+	return &cp
+}
+
 type Agent struct {
-	ID            string    `json:"id"`
-	ApplicationID string    `json:"application_id"`
-	EnvironmentID string    `json:"environment_id"`
-	Hostname      string    `json:"hostname"`
-	Alias         string    `json:"alias,omitempty"`
-	Runtime       string    `json:"runtime"`
-	Version       string    `json:"version"`
-	Status        string    `json:"status"`
-	LastSeenAt    time.Time `json:"last_seen_at"`
-	PolicyID      string    `json:"policy_id,omitempty"`
-	PolicyVersion int       `json:"policy_version,omitempty"`
-	IgnoredAt     time.Time `json:"ignored_at,omitempty"`
+	ID            string             `json:"id"`
+	ApplicationID string             `json:"application_id"`
+	EnvironmentID string             `json:"environment_id"`
+	Hostname      string             `json:"hostname"`
+	Alias         string             `json:"alias,omitempty"`
+	Runtime       string             `json:"runtime"`
+	Version       string             `json:"version"`
+	Status        string             `json:"status"`
+	LastSeenAt    time.Time          `json:"last_seen_at"`
+	PolicyID      string             `json:"policy_id,omitempty"`
+	PolicyVersion int                `json:"policy_version,omitempty"`
+	IgnoredAt     time.Time          `json:"ignored_at,omitempty"`
+	RuntimeState  *AgentRuntimeState `json:"runtime_state,omitempty"`
 }
 
 type AgentQuery struct {
@@ -391,6 +425,25 @@ type ObservabilityReport struct {
 	HookLatency       []HookLatency       `json:"hook_latency"`
 	AgentOverhead     []AgentOverhead     `json:"agent_overhead"`
 	PolicyPerformance []PolicyPerformance `json:"policy_performance"`
+}
+
+type EventBatchIngestResult struct {
+	Accepted     int `json:"accepted"`
+	Deduplicated int `json:"deduplicated"`
+}
+
+type RuleOverheadSample struct {
+	BucketStart   time.Time `json:"bucket_start,omitempty"`
+	ApplicationID string    `json:"application_id"`
+	EnvironmentID string    `json:"environment_id"`
+	PolicyID      string    `json:"policy_id,omitempty"`
+	PolicyVersion uint32    `json:"policy_version,omitempty"`
+	RuleID        string    `json:"rule_id"`
+	Hook          string    `json:"hook"`
+	Executions    uint64    `json:"executions"`
+	Blocked       uint64    `json:"blocked"`
+	TotalNS       uint64    `json:"total_ns"`
+	MaxNS         uint64    `json:"max_ns"`
 }
 
 type RuleOverhead struct {

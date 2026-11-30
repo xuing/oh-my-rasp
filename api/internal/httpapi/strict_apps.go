@@ -197,7 +197,7 @@ func (s *strictServer) PostApiV1AgentsAgentIDHeartbeat(ctx context.Context, requ
 	if err := s.authorizeAgent(ctx, request.Params.XOhMyRaspAppID, request.Params.XOhMyRaspAppSecret, "", request.AgentID); err != nil {
 		return nil, err
 	}
-	agent, err := s.server.store.HeartbeatAgent(ctx, request.AgentID, request.Body.Status)
+	agent, err := s.server.store.HeartbeatAgent(ctx, request.AgentID, request.Body.Status, controlAgentRuntimeStateFromOpenAPI(request.Body.RuntimeState))
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +311,78 @@ func openAPIAgent(agent control.Agent) generated.Agent {
 		PolicyId:      policyID,
 		PolicyVersion: policyVersion,
 		IgnoredAt:     ignoredAt,
+		RuntimeState:  openAPIAgentRuntimeState(agent.RuntimeState),
 	}
+}
+
+func controlAgentRuntimeStateFromOpenAPI(input *generated.AgentRuntimeState) *control.AgentRuntimeState {
+	if input == nil {
+		return nil
+	}
+	state := &control.AgentRuntimeState{
+		Mode:              stringFromPointer(input.Mode),
+		OutsideRequest:    stringFromPointer(input.OutsideRequest),
+		InstalledPolicyID: stringFromPointer(input.InstalledPolicyId),
+		AgentLine:         stringFromPointer(input.AgentLine),
+		JavaVersion:       stringFromPointer(input.JavaVersion),
+		DaemonVersion:     stringFromPointer(input.DaemonVersion),
+	}
+	if input.InstalledPolicyVersion != nil {
+		state.InstalledPolicyVersion = *input.InstalledPolicyVersion
+	}
+	if input.ControlWriteRefused != nil {
+		v := *input.ControlWriteRefused
+		state.ControlWriteRefused = &v
+	}
+	if input.HookMissesCount != nil {
+		v := *input.HookMissesCount
+		state.HookMissesCount = &v
+	}
+	if input.HookMissesSuppressed != nil {
+		v := *input.HookMissesSuppressed
+		state.HookMissesSuppressed = &v
+	}
+	return state
+}
+
+func openAPIAgentRuntimeState(state *control.AgentRuntimeState) *generated.AgentRuntimeState {
+	if state == nil {
+		return nil
+	}
+	out := &generated.AgentRuntimeState{
+		ControlWriteRefused:  state.ControlWriteRefused,
+		HookMissesCount:      state.HookMissesCount,
+		HookMissesSuppressed: state.HookMissesSuppressed,
+	}
+	if state.Mode != "" {
+		v := state.Mode
+		out.Mode = &v
+	}
+	if state.OutsideRequest != "" {
+		v := state.OutsideRequest
+		out.OutsideRequest = &v
+	}
+	if state.InstalledPolicyID != "" {
+		v := state.InstalledPolicyID
+		out.InstalledPolicyId = &v
+	}
+	if state.InstalledPolicyVersion != 0 {
+		v := state.InstalledPolicyVersion
+		out.InstalledPolicyVersion = &v
+	}
+	if state.AgentLine != "" {
+		v := state.AgentLine
+		out.AgentLine = &v
+	}
+	if state.JavaVersion != "" {
+		v := state.JavaVersion
+		out.JavaVersion = &v
+	}
+	if state.DaemonVersion != "" {
+		v := state.DaemonVersion
+		out.DaemonVersion = &v
+	}
+	return out
 }
 
 func openAPIAgentBatchOperationReport(report control.AgentBatchOperationReport) generated.AgentBatchOperationReport {

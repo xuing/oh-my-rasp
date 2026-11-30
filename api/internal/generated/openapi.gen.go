@@ -741,18 +741,19 @@ func (e GetApiV1UsersParamsStatus) Valid() bool {
 
 // Agent defines model for Agent.
 type Agent struct {
-	Alias         *string    `json:"alias,omitempty"`
-	ApplicationId string     `json:"application_id"`
-	EnvironmentId string     `json:"environment_id"`
-	Hostname      string     `json:"hostname"`
-	Id            string     `json:"id"`
-	IgnoredAt     *time.Time `json:"ignored_at,omitempty"`
-	LastSeenAt    time.Time  `json:"last_seen_at"`
-	PolicyId      *string    `json:"policy_id,omitempty"`
-	PolicyVersion *int       `json:"policy_version,omitempty"`
-	Runtime       string     `json:"runtime"`
-	Status        string     `json:"status"`
-	Version       string     `json:"version"`
+	Alias         *string            `json:"alias,omitempty"`
+	ApplicationId string             `json:"application_id"`
+	EnvironmentId string             `json:"environment_id"`
+	Hostname      string             `json:"hostname"`
+	Id            string             `json:"id"`
+	IgnoredAt     *time.Time         `json:"ignored_at,omitempty"`
+	LastSeenAt    time.Time          `json:"last_seen_at"`
+	PolicyId      *string            `json:"policy_id,omitempty"`
+	PolicyVersion *int               `json:"policy_version,omitempty"`
+	Runtime       string             `json:"runtime"`
+	RuntimeState  *AgentRuntimeState `json:"runtime_state,omitempty"`
+	Status        string             `json:"status"`
+	Version       string             `json:"version"`
 }
 
 // AgentAliasUpdate defines model for AgentAliasUpdate.
@@ -773,7 +774,8 @@ type AgentBatchOperationRequest struct {
 
 // AgentHeartbeat defines model for AgentHeartbeat.
 type AgentHeartbeat struct {
-	Status string `json:"status"`
+	RuntimeState *AgentRuntimeState `json:"runtime_state,omitempty"`
+	Status       string             `json:"status"`
 }
 
 // AgentIgnoreUpdate defines model for AgentIgnoreUpdate.
@@ -802,6 +804,20 @@ type AgentRegistration struct {
 	Hostname      string  `json:"hostname"`
 	Runtime       *string `json:"runtime,omitempty"`
 	Version       string  `json:"version"`
+}
+
+// AgentRuntimeState defines model for AgentRuntimeState.
+type AgentRuntimeState struct {
+	AgentLine              *string `json:"agent_line,omitempty"`
+	ControlWriteRefused    *bool   `json:"control_write_refused,omitempty"`
+	DaemonVersion          *string `json:"daemon_version,omitempty"`
+	HookMissesCount        *int    `json:"hook_misses_count,omitempty"`
+	HookMissesSuppressed   *int    `json:"hook_misses_suppressed,omitempty"`
+	InstalledPolicyId      *string `json:"installed_policy_id,omitempty"`
+	InstalledPolicyVersion *int    `json:"installed_policy_version,omitempty"`
+	JavaVersion            *string `json:"java_version,omitempty"`
+	Mode                   *string `json:"mode,omitempty"`
+	OutsideRequest         *string `json:"outside_request,omitempty"`
 }
 
 // AlertDelivery defines model for AlertDelivery.
@@ -1299,6 +1315,32 @@ type RuleOverhead struct {
 	RuleId           string  `json:"rule_id"`
 }
 
+// RuleOverheadTelemetryRequest defines model for RuleOverheadTelemetryRequest.
+type RuleOverheadTelemetryRequest struct {
+	AgentId       string                        `json:"agent_id"`
+	ApplicationId string                        `json:"application_id"`
+	EnvironmentId string                        `json:"environment_id"`
+	Samples       []RuleOverheadTelemetrySample `json:"samples"`
+}
+
+// RuleOverheadTelemetryResponse defines model for RuleOverheadTelemetryResponse.
+type RuleOverheadTelemetryResponse struct {
+	Accepted int `json:"accepted"`
+}
+
+// RuleOverheadTelemetrySample defines model for RuleOverheadTelemetrySample.
+type RuleOverheadTelemetrySample struct {
+	Blocked       *int       `json:"blocked,omitempty"`
+	BucketStart   *time.Time `json:"bucket_start,omitempty"`
+	Executions    int        `json:"executions"`
+	Hook          string     `json:"hook"`
+	MaxNs         *int64     `json:"max_ns,omitempty"`
+	PolicyId      *string    `json:"policy_id,omitempty"`
+	PolicyVersion *int       `json:"policy_version,omitempty"`
+	RuleId        string     `json:"rule_id"`
+	TotalNs       *int64     `json:"total_ns,omitempty"`
+}
+
 // RuleTestInput defines model for RuleTestInput.
 type RuleTestInput struct {
 	Event SecurityEventInput `json:"event"`
@@ -1340,6 +1382,43 @@ type SecurityEvent struct {
 
 // SecurityEventType defines model for SecurityEvent.Type.
 type SecurityEventType string
+
+// SecurityEventBatchItem defines model for SecurityEventBatchItem.
+type SecurityEventBatchItem struct {
+	Algorithm     *string         `json:"algorithm,omitempty"`
+	Attributes    *map[string]any `json:"attributes,omitempty"`
+	ClientEventId *string         `json:"client_event_id,omitempty"`
+	Hook          *string         `json:"hook,omitempty"`
+	Message       *string         `json:"message,omitempty"`
+	OccurredAt    *time.Time      `json:"occurred_at,omitempty"`
+	PolicyId      *string         `json:"policy_id,omitempty"`
+	PolicyVersion *int            `json:"policy_version,omitempty"`
+	Severity      *string         `json:"severity,omitempty"`
+	Type          *string         `json:"type,omitempty"`
+}
+
+// SecurityEventBatchRejection defines model for SecurityEventBatchRejection.
+type SecurityEventBatchRejection struct {
+	ClientEventId *string `json:"client_event_id,omitempty"`
+	Code          string  `json:"code"`
+	Index         int     `json:"index"`
+	Message       string  `json:"message"`
+}
+
+// SecurityEventBatchRequest defines model for SecurityEventBatchRequest.
+type SecurityEventBatchRequest struct {
+	AgentId       string                   `json:"agent_id"`
+	ApplicationId string                   `json:"application_id"`
+	EnvironmentId string                   `json:"environment_id"`
+	Events        []SecurityEventBatchItem `json:"events"`
+}
+
+// SecurityEventBatchResponse defines model for SecurityEventBatchResponse.
+type SecurityEventBatchResponse struct {
+	Accepted     int                           `json:"accepted"`
+	Deduplicated int                           `json:"deduplicated"`
+	Rejected     []SecurityEventBatchRejection `json:"rejected"`
+}
 
 // SecurityEventInput defines model for SecurityEventInput.
 type SecurityEventInput struct {
@@ -1654,6 +1733,12 @@ type PostApiV1EventsAttackParams struct {
 	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
 }
 
+// PostApiV1EventsBatchParams defines parameters for PostApiV1EventsBatch.
+type PostApiV1EventsBatchParams struct {
+	XOhMyRaspAppID     string `json:"X-OhMyRasp-App-ID"`
+	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
+}
+
 // GetApiV1EventsCrashParams defines parameters for GetApiV1EventsCrash.
 type GetApiV1EventsCrashParams struct {
 	ApplicationId  *EventApplicationID  `form:"application_id,omitempty" json:"application_id,omitempty"`
@@ -1747,6 +1832,12 @@ type GetApiV1EventsRecycleBinParams struct {
 // GetApiV1EventsRecycleBinParamsType defines parameters for GetApiV1EventsRecycleBin.
 type GetApiV1EventsRecycleBinParamsType string
 
+// PostApiV1TelemetryRuleOverheadParams defines parameters for PostApiV1TelemetryRuleOverhead.
+type PostApiV1TelemetryRuleOverheadParams struct {
+	XOhMyRaspAppID     string `json:"X-OhMyRasp-App-ID"`
+	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
+}
+
 // GetApiV1UsersParams defines parameters for GetApiV1Users.
 type GetApiV1UsersParams struct {
 	Search *string                    `form:"search,omitempty" json:"search,omitempty"`
@@ -1805,6 +1896,9 @@ type PostApiV1DependenciesJSONRequestBody = DependencyInput
 // PostApiV1EventsAttackJSONRequestBody defines body for PostApiV1EventsAttack for application/json ContentType.
 type PostApiV1EventsAttackJSONRequestBody = SecurityEventInput
 
+// PostApiV1EventsBatchJSONRequestBody defines body for PostApiV1EventsBatch for application/json ContentType.
+type PostApiV1EventsBatchJSONRequestBody = SecurityEventBatchRequest
+
 // PostApiV1EventsCrashJSONRequestBody defines body for PostApiV1EventsCrash for application/json ContentType.
 type PostApiV1EventsCrashJSONRequestBody = SecurityEventInput
 
@@ -1849,6 +1943,9 @@ type PutApiV1PoliciesPolicyIDVersionsVersionRulesJSONRequestBody = PolicyVersion
 
 // PutApiV1SystemSettingsKeyJSONRequestBody defines body for PutApiV1SystemSettingsKey for application/json ContentType.
 type PutApiV1SystemSettingsKeyJSONRequestBody = SystemSettingUpdate
+
+// PostApiV1TelemetryRuleOverheadJSONRequestBody defines body for PostApiV1TelemetryRuleOverhead for application/json ContentType.
+type PostApiV1TelemetryRuleOverheadJSONRequestBody = RuleOverheadTelemetryRequest
 
 // PostApiV1UsersJSONRequestBody defines body for PostApiV1Users for application/json ContentType.
 type PostApiV1UsersJSONRequestBody = UserCreate
@@ -1964,6 +2061,9 @@ type ServerInterface interface {
 	// (POST /api/v1/events/attack)
 	PostApiV1EventsAttack(w http.ResponseWriter, r *http.Request, params PostApiV1EventsAttackParams)
 
+	// (POST /api/v1/events/batch)
+	PostApiV1EventsBatch(w http.ResponseWriter, r *http.Request, params PostApiV1EventsBatchParams)
+
 	// (GET /api/v1/events/crash)
 	GetApiV1EventsCrash(w http.ResponseWriter, r *http.Request, params GetApiV1EventsCrashParams)
 
@@ -2047,6 +2147,9 @@ type ServerInterface interface {
 
 	// (GET /api/v1/system/version)
 	GetApiV1SystemVersion(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/telemetry/rule-overhead)
+	PostApiV1TelemetryRuleOverhead(w http.ResponseWriter, r *http.Request, params PostApiV1TelemetryRuleOverheadParams)
 
 	// (GET /api/v1/users)
 	GetApiV1Users(w http.ResponseWriter, r *http.Request, params GetApiV1UsersParams)
@@ -2248,6 +2351,11 @@ func (_ Unimplemented) PostApiV1EventsAttack(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (POST /api/v1/events/batch)
+func (_ Unimplemented) PostApiV1EventsBatch(w http.ResponseWriter, r *http.Request, params PostApiV1EventsBatchParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (GET /api/v1/events/crash)
 func (_ Unimplemented) GetApiV1EventsCrash(w http.ResponseWriter, r *http.Request, params GetApiV1EventsCrashParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2385,6 +2493,11 @@ func (_ Unimplemented) GetApiV1SystemEdition(w http.ResponseWriter, r *http.Requ
 
 // (GET /api/v1/system/version)
 func (_ Unimplemented) GetApiV1SystemVersion(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /api/v1/telemetry/rule-overhead)
+func (_ Unimplemented) PostApiV1TelemetryRuleOverhead(w http.ResponseWriter, r *http.Request, params PostApiV1TelemetryRuleOverheadParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3936,6 +4049,74 @@ func (siw *ServerInterfaceWrapper) PostApiV1EventsAttack(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// PostApiV1EventsBatch operation middleware
+func (siw *ServerInterfaceWrapper) PostApiV1EventsBatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PostApiV1EventsBatchParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-OhMyRasp-App-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OhMyRasp-App-ID")]; found {
+		var XOhMyRaspAppID string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-OhMyRasp-App-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OhMyRasp-App-ID", valueList[0], &XOhMyRaspAppID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-OhMyRasp-App-ID", Err: err})
+			return
+		}
+
+		params.XOhMyRaspAppID = XOhMyRaspAppID
+
+	} else {
+		err := fmt.Errorf("Header parameter X-OhMyRasp-App-ID is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-OhMyRasp-App-ID", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-OhMyRasp-App-Secret" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OhMyRasp-App-Secret")]; found {
+		var XOhMyRaspAppSecret string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-OhMyRasp-App-Secret", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OhMyRasp-App-Secret", valueList[0], &XOhMyRaspAppSecret, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-OhMyRasp-App-Secret", Err: err})
+			return
+		}
+
+		params.XOhMyRaspAppSecret = XOhMyRaspAppSecret
+
+	} else {
+		err := fmt.Errorf("Header parameter X-OhMyRasp-App-Secret is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-OhMyRasp-App-Secret", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostApiV1EventsBatch(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetApiV1EventsCrash operation middleware
 func (siw *ServerInterfaceWrapper) GetApiV1EventsCrash(w http.ResponseWriter, r *http.Request) {
 
@@ -5253,6 +5434,74 @@ func (siw *ServerInterfaceWrapper) GetApiV1SystemVersion(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// PostApiV1TelemetryRuleOverhead operation middleware
+func (siw *ServerInterfaceWrapper) PostApiV1TelemetryRuleOverhead(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PostApiV1TelemetryRuleOverheadParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-OhMyRasp-App-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OhMyRasp-App-ID")]; found {
+		var XOhMyRaspAppID string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-OhMyRasp-App-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OhMyRasp-App-ID", valueList[0], &XOhMyRaspAppID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-OhMyRasp-App-ID", Err: err})
+			return
+		}
+
+		params.XOhMyRaspAppID = XOhMyRaspAppID
+
+	} else {
+		err := fmt.Errorf("Header parameter X-OhMyRasp-App-ID is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-OhMyRasp-App-ID", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-OhMyRasp-App-Secret" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OhMyRasp-App-Secret")]; found {
+		var XOhMyRaspAppSecret string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-OhMyRasp-App-Secret", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OhMyRasp-App-Secret", valueList[0], &XOhMyRaspAppSecret, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-OhMyRasp-App-Secret", Err: err})
+			return
+		}
+
+		params.XOhMyRaspAppSecret = XOhMyRaspAppSecret
+
+	} else {
+		err := fmt.Errorf("Header parameter X-OhMyRasp-App-Secret is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-OhMyRasp-App-Secret", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostApiV1TelemetryRuleOverhead(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetApiV1Users operation middleware
 func (siw *ServerInterfaceWrapper) GetApiV1Users(w http.ResponseWriter, r *http.Request) {
 
@@ -5635,6 +5884,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/policies/{policyID}/rollback", wrapper.PostApiV1PoliciesPolicyIDRollback)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/events/batch", wrapper.PostApiV1EventsBatch)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/telemetry/rule-overhead", wrapper.PostApiV1TelemetryRuleOverhead)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/events/attack", wrapper.GetApiV1EventsAttack)
@@ -6504,6 +6759,29 @@ func (response PostApiV1EventsAttack202JSONResponse) VisitPostApiV1EventsAttackR
 	return err
 }
 
+type PostApiV1EventsBatchRequestObject struct {
+	Params PostApiV1EventsBatchParams
+	Body   *PostApiV1EventsBatchJSONRequestBody
+}
+
+type PostApiV1EventsBatchResponseObject interface {
+	VisitPostApiV1EventsBatchResponse(w http.ResponseWriter) error
+}
+
+type PostApiV1EventsBatch202JSONResponse SecurityEventBatchResponse
+
+func (response PostApiV1EventsBatch202JSONResponse) VisitPostApiV1EventsBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetApiV1EventsCrashRequestObject struct {
 	Params GetApiV1EventsCrashParams
 }
@@ -7123,6 +7401,29 @@ func (response GetApiV1SystemVersion200JSONResponse) VisitGetApiV1SystemVersionR
 	return err
 }
 
+type PostApiV1TelemetryRuleOverheadRequestObject struct {
+	Params PostApiV1TelemetryRuleOverheadParams
+	Body   *PostApiV1TelemetryRuleOverheadJSONRequestBody
+}
+
+type PostApiV1TelemetryRuleOverheadResponseObject interface {
+	VisitPostApiV1TelemetryRuleOverheadResponse(w http.ResponseWriter) error
+}
+
+type PostApiV1TelemetryRuleOverhead202JSONResponse RuleOverheadTelemetryResponse
+
+func (response PostApiV1TelemetryRuleOverhead202JSONResponse) VisitPostApiV1TelemetryRuleOverheadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetApiV1UsersRequestObject struct {
 	Params GetApiV1UsersParams
 }
@@ -7376,6 +7677,9 @@ type StrictServerInterface interface {
 	// (POST /api/v1/events/attack)
 	PostApiV1EventsAttack(ctx context.Context, request PostApiV1EventsAttackRequestObject) (PostApiV1EventsAttackResponseObject, error)
 
+	// (POST /api/v1/events/batch)
+	PostApiV1EventsBatch(ctx context.Context, request PostApiV1EventsBatchRequestObject) (PostApiV1EventsBatchResponseObject, error)
+
 	// (GET /api/v1/events/crash)
 	GetApiV1EventsCrash(ctx context.Context, request GetApiV1EventsCrashRequestObject) (GetApiV1EventsCrashResponseObject, error)
 
@@ -7459,6 +7763,9 @@ type StrictServerInterface interface {
 
 	// (GET /api/v1/system/version)
 	GetApiV1SystemVersion(ctx context.Context, request GetApiV1SystemVersionRequestObject) (GetApiV1SystemVersionResponseObject, error)
+
+	// (POST /api/v1/telemetry/rule-overhead)
+	PostApiV1TelemetryRuleOverhead(ctx context.Context, request PostApiV1TelemetryRuleOverheadRequestObject) (PostApiV1TelemetryRuleOverheadResponseObject, error)
 
 	// (GET /api/v1/users)
 	GetApiV1Users(ctx context.Context, request GetApiV1UsersRequestObject) (GetApiV1UsersResponseObject, error)
@@ -8525,6 +8832,39 @@ func (sh *strictHandler) PostApiV1EventsAttack(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// PostApiV1EventsBatch operation middleware
+func (sh *strictHandler) PostApiV1EventsBatch(w http.ResponseWriter, r *http.Request, params PostApiV1EventsBatchParams) {
+	var request PostApiV1EventsBatchRequestObject
+
+	request.Params = params
+
+	var body PostApiV1EventsBatchJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostApiV1EventsBatch(ctx, request.(PostApiV1EventsBatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostApiV1EventsBatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostApiV1EventsBatchResponseObject); ok {
+		if err := validResponse.VisitPostApiV1EventsBatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetApiV1EventsCrash operation middleware
 func (sh *strictHandler) GetApiV1EventsCrash(w http.ResponseWriter, r *http.Request, params GetApiV1EventsCrashParams) {
 	var request GetApiV1EventsCrashRequestObject
@@ -9326,6 +9666,39 @@ func (sh *strictHandler) GetApiV1SystemVersion(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetApiV1SystemVersionResponseObject); ok {
 		if err := validResponse.VisitGetApiV1SystemVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PostApiV1TelemetryRuleOverhead operation middleware
+func (sh *strictHandler) PostApiV1TelemetryRuleOverhead(w http.ResponseWriter, r *http.Request, params PostApiV1TelemetryRuleOverheadParams) {
+	var request PostApiV1TelemetryRuleOverheadRequestObject
+
+	request.Params = params
+
+	var body PostApiV1TelemetryRuleOverheadJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostApiV1TelemetryRuleOverhead(ctx, request.(PostApiV1TelemetryRuleOverheadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostApiV1TelemetryRuleOverhead")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostApiV1TelemetryRuleOverheadResponseObject); ok {
+		if err := validResponse.VisitPostApiV1TelemetryRuleOverheadResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

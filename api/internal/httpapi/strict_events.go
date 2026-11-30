@@ -2,10 +2,115 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
+
+const (
+	maxEventBatchSize      = 200
+	maxClientEventIDLength = 128
+)
+
+var validBatchEventTypes = map[string]bool{
+	"attack":      true,
+	"hook":        true,
+	"performance": true,
+	"crash":       true,
+	"error":       true,
+}
+
+func (s *strictServer) PostApiV1EventsBatch(ctx context.Context, request generated.PostApiV1EventsBatchRequestObject) (generated.PostApiV1EventsBatchResponseObject, error) {
+	if request.Body == nil {
+		return nil, control.ErrInvalid
+	}
+	env := request.Body
+	appID := strings.TrimSpace(env.ApplicationId)
+	envID := strings.TrimSpace(env.EnvironmentId)
+	agentID := strings.TrimSpace(env.AgentId)
+	if appID == "" || envID == "" || agentID == "" {
+		return nil, fmt.Errorf("%w: application_id, environment_id, and agent_id are required", control.ErrInvalid)
+	}
+	if len(env.Events) == 0 {
+		return nil, fmt.Errorf("%w: events batch must contain at least 1 event", control.ErrInvalid)
+	}
+	if len(env.Events) > maxEventBatchSize {
+		return nil, fmt.Errorf("%w: events batch exceeds maximum of %d items", control.ErrInvalid, maxEventBatchSize)
+	}
+	if err := s.authorizeAgentReport(ctx, request.Params.XOhMyRaspAppID, request.Params.XOhMyRaspAppSecret, appID, envID, agentID); err != nil {
+		return nil, err
+	}
+
+	valid := make([]control.SecurityEvent, 0, len(env.Events))
+	rejected := make([]generated.SecurityEventBatchRejection, 0)
+	rejectItem := func(idx int, clientID string, code string, msg string) {
+		r := generated.SecurityEventBatchRejection{
+			Index:   idx,
+			Code:    code,
+			Message: msg,
+		}
+		if clientID != "" {
+			idCopy := clientID
+			r.ClientEventId = &idCopy
+		}
+		rejected = append(rejected, r)
+	}
+
+	for idx, item := range env.Events {
+		clientID := strings.TrimSpace(stringFromPointer(item.ClientEventId))
+		if len(clientID) > maxClientEventIDLength {
+			rejectItem(idx, clientID[:maxClientEventIDLength], "invalid_client_event_id", "client_event_id exceeds maximum length")
+			continue
+		}
+		eventType := strings.ToLower(strings.TrimSpace(stringFromPointer(item.Type)))
+		if !validBatchEventTypes[eventType] {
+			rejectItem(idx, clientID, "invalid_type", "event type must be one of attack, hook, performance, crash, error")
+			continue
+		}
+		severity := strings.ToLower(strings.TrimSpace(stringFromPointer(item.Severity)))
+		if severity == "" {
+			rejectItem(idx, clientID, "missing_severity", "severity is required")
+			continue
+		}
+		message := strings.TrimSpace(stringFromPointer(item.Message))
+		if message == "" {
+			rejectItem(idx, clientID, "missing_message", "message is required")
+			continue
+		}
+		ev := control.SecurityEvent{
+			ID:            clientID,
+			Type:          eventType,
+			ApplicationID: appID,
+			EnvironmentID: envID,
+			AgentID:       agentID,
+			PolicyID:      strings.TrimSpace(stringFromPointer(item.PolicyId)),
+			Hook:          strings.TrimSpace(stringFromPointer(item.Hook)),
+			Algorithm:     strings.TrimSpace(stringFromPointer(item.Algorithm)),
+			Severity:      severity,
+			Message:       message,
+			OccurredAt:    timeFromPointer(item.OccurredAt),
+		}
+		if item.PolicyVersion != nil {
+			ev.PolicyVersion = *item.PolicyVersion
+		}
+		if item.Attributes != nil {
+			ev.Attributes = copyStringAnyMap(*item.Attributes)
+		}
+		valid = append(valid, ev)
+	}
+
+	result, err := s.server.store.IngestEventsBatch(ctx, valid)
+	if err != nil {
+		return nil, err
+	}
+	return generated.PostApiV1EventsBatch202JSONResponse{
+		Accepted:     result.Accepted,
+		Deduplicated: result.Deduplicated,
+		Rejected:     rejected,
+	}, nil
+}
 
 func (s *strictServer) GetApiV1EventsAttack(ctx context.Context, request generated.GetApiV1EventsAttackRequestObject) (generated.GetApiV1EventsAttackResponseObject, error) {
 	// TODO(tenant-isolation): constrain events to the caller's authorized

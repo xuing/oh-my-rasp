@@ -18,11 +18,12 @@ import (
 )
 
 var (
-	ErrNotFound     = errors.New("not found")
-	ErrUnauthorized = errors.New("unauthorized")
-	ErrForbidden    = errors.New("forbidden")
-	ErrInvalid      = errors.New("invalid")
-	ErrLeaseLost    = errors.New("lease lost")
+	ErrNotFound      = errors.New("not found")
+	ErrAgentNotFound = fmt.Errorf("%w: agent not found", ErrNotFound)
+	ErrUnauthorized  = errors.New("unauthorized")
+	ErrForbidden     = errors.New("forbidden")
+	ErrInvalid       = errors.New("invalid")
+	ErrLeaseLost     = errors.New("lease lost")
 )
 
 type Store interface {
@@ -43,7 +44,7 @@ type Store interface {
 	DeleteAgents(ctx context.Context, actorID string, agentIDs []string) (AgentBatchOperationReport, error)
 	RegisterAgent(ctx context.Context, appID string, appSecret string, input Agent) (Agent, error)
 	AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) error
-	HeartbeatAgent(ctx context.Context, agentID string, status string) (Agent, error)
+	HeartbeatAgent(ctx context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error)
 	GetAgentPolicy(ctx context.Context, agentID string) (PolicyVersion, error)
 	ListPolicies(ctx context.Context) ([]PolicySet, error)
 	CreatePolicy(ctx context.Context, actorID string, input PolicySet) (PolicySet, error)
@@ -55,6 +56,8 @@ type Store interface {
 	RolloutPolicy(ctx context.Context, actorID string, policyID string, rollout PolicyRollout) (PolicySet, error)
 	RollbackPolicy(ctx context.Context, actorID string, policyID string) (PolicySet, error)
 	IngestEvent(ctx context.Context, event SecurityEvent) (SecurityEvent, error)
+	IngestEventsBatch(ctx context.Context, events []SecurityEvent) (EventBatchIngestResult, error)
+	RecordRuleOverhead(ctx context.Context, samples []RuleOverheadSample) error
 	IngestDependency(ctx context.Context, dep Dependency) (Dependency, error)
 	IngestBaselineFinding(ctx context.Context, finding BaselineFinding) (BaselineFinding, error)
 	ListEvents(ctx context.Context, query SecurityEventQuery) ([]SecurityEvent, error)
@@ -498,6 +501,7 @@ func (s *MemoryStore) ListAgents(_ context.Context, queries ...AgentQuery) ([]Ag
 			continue
 		}
 		agent.Status = EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL)
+		agent.RuntimeState = agent.RuntimeState.Clone()
 		agents = append(agents, agent)
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].LastSeenAt.After(agents[j].LastSeenAt) })
@@ -605,7 +609,7 @@ func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret 
 	if agentID != "" {
 		agent, ok := s.agents[agentID]
 		if !ok {
-			return ErrUnauthorized
+			return ErrAgentNotFound
 		}
 		if agent.ApplicationID != appID {
 			return ErrUnauthorized
@@ -617,19 +621,23 @@ func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret 
 	return nil
 }
 
-func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status string) (Agent, error) {
+func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	agent, ok := s.agents[agentID]
 	if !ok {
-		return Agent{}, ErrNotFound
+		return Agent{}, ErrAgentNotFound
 	}
 	if status == "" {
 		status = "online"
 	}
 	agent.Status = status
 	agent.LastSeenAt = s.now()
+	if len(runtimeState) > 0 && runtimeState[0] != nil {
+		agent.RuntimeState = runtimeState[0].Clone()
+	}
 	s.agents[agentID] = agent
+	agent.RuntimeState = agent.RuntimeState.Clone()
 	return agent, nil
 }
 
@@ -1268,6 +1276,42 @@ func (s *MemoryStore) IngestEvent(_ context.Context, event SecurityEvent) (Secur
 		}
 	}
 	return event, nil
+}
+
+func (s *MemoryStore) IngestEventsBatch(_ context.Context, events []SecurityEvent) (EventBatchIngestResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result EventBatchIngestResult
+	now := s.now().UTC()
+	for _, event := range events {
+		id := strings.TrimSpace(event.ID)
+		if id == "" {
+			id = newID("evt")
+		}
+		if _, exists := s.events[id]; exists {
+			result.Deduplicated++
+			continue
+		}
+		event.ID = id
+		if event.OccurredAt.IsZero() {
+			event.OccurredAt = now
+		}
+		s.events[event.ID] = event
+		result.Accepted++
+		for _, rule := range s.alertRules {
+			if MatchAlertRule(rule, event) {
+				delivery := NewAlertDelivery(rule, event, now)
+				delivery.ID = newID("adl")
+				s.alertDeliveries[delivery.ID] = delivery
+			}
+		}
+	}
+	return result, nil
+}
+
+func (s *MemoryStore) RecordRuleOverhead(_ context.Context, _ []RuleOverheadSample) error {
+	// MemoryStore has no ClickHouse analytics backend; rule-overhead telemetry is a clean no-op.
+	return nil
 }
 
 func (s *MemoryStore) IngestDependency(_ context.Context, dep Dependency) (Dependency, error) {

@@ -631,6 +631,18 @@ func (s *Server) Routes() http.Handler {
 			ingest.Use(s.limitByClientIP)
 			ingest.Use(s.requireAuthenticatedApp)
 			ingest.Use(s.limitAuthenticatedApp)
+			ingest.With(maxBodyBytes(2 << 20)).Post("/events/batch", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsBatch(w, r, generated.PostApiV1EventsBatchParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
+			})
+			ingest.With(maxBodyBytes(2 << 20)).Post("/telemetry/rule-overhead", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1TelemetryRuleOverhead(w, r, generated.PostApiV1TelemetryRuleOverheadParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
+			})
 			ingest.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
 				strict.PostApiV1EventsAttack(w, r, generated.PostApiV1EventsAttackParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
@@ -1007,12 +1019,23 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
+func maxBodyBytes(limit int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 func (s *Server) writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, control.ErrUnauthorized):
 		writeErrorResponse(w, http.StatusUnauthorized, "unauthorized", err.Error())
 	case errors.Is(err, control.ErrForbidden):
 		writeErrorResponse(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, control.ErrAgentNotFound):
+		writeErrorResponse(w, http.StatusNotFound, "agent_not_found", "agent not found")
 	case errors.Is(err, control.ErrNotFound):
 		writeErrorResponse(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, control.ErrInvalid):

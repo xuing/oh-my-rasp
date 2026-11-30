@@ -55,6 +55,10 @@ type BatchEventAnalytics interface {
 	IngestEvents(ctx context.Context, events []control.SecurityEvent) error
 }
 
+type RuleOverheadAnalytics interface {
+	RecordRuleOverheads(ctx context.Context, samples []control.RuleOverheadSample) error
+}
+
 type MaintenanceAnalytics interface {
 	CleanupOperationalData(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error)
 }
@@ -693,7 +697,7 @@ func (s *Store) ListAgents(ctx context.Context, queries ...control.AgentQuery) (
 	query := control.NormalizeAgentQuery(firstAgentQuery(queries))
 	sqlQuery := `
 		SELECT id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at
+			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 		FROM agents
 	`
 	args := []any{}
@@ -741,7 +745,7 @@ func (s *Store) UpdateAgentAlias(ctx context.Context, actorID string, agentID st
 		SET alias = $2, updated_at = $3
 		WHERE id = $1
 		RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at
+			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 	`, agentID, alias, s.now().UTC())
 	agent, err := scanAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -774,7 +778,7 @@ func (s *Store) SetAgentIgnored(ctx context.Context, actorID string, agentID str
 		SET ignored_at = $2, updated_at = $3
 		WHERE id = $1
 		RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at
+			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 	`, agentID, ignoredAt, s.now().UTC())
 	agent, err := scanAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -945,41 +949,60 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 		}
 	}
 	if agentID != "" {
-		query := `
-			SELECT 1
+		var agentAppID string
+		var agentEnvID string
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT application_id, environment_id
 			FROM agents
-			WHERE id = $1 AND application_id = $2
-		`
-		args := []any{agentID, appID}
-		if environmentID != "" {
-			query += ` AND environment_id = $3`
-			args = append(args, environmentID)
-		}
-		exists, err := rowExists(ctx, s.db, query, args...)
-		if err != nil {
+			WHERE id = $1
+		`, agentID).Scan(&agentAppID, &agentEnvID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return control.ErrAgentNotFound
+			}
 			return err
 		}
-		if !exists {
+		if agentAppID != appID {
+			return control.ErrUnauthorized
+		}
+		if environmentID != "" && agentEnvID != environmentID {
 			return control.ErrUnauthorized
 		}
 	}
 	return nil
 }
 
-func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status string) (control.Agent, error) {
+func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status string, runtimeState ...*control.AgentRuntimeState) (control.Agent, error) {
 	if status == "" {
 		status = "online"
 	}
-	row := s.db.QueryRowContext(ctx, `
-		UPDATE agents
-		SET status = $2, last_seen_at = $3, updated_at = $3
-		WHERE id = $1
-		RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at
-	`, agentID, status, s.now().UTC())
+	var row *sql.Row
+	if len(runtimeState) > 0 && runtimeState[0] != nil {
+		stateJSON, err := json.Marshal(runtimeState[0])
+		if err != nil {
+			return control.Agent{}, err
+		}
+		row = s.db.QueryRowContext(ctx, `
+			UPDATE agents
+			SET status = $2,
+				last_seen_at = $3,
+				updated_at = $3,
+				labels = COALESCE(labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb)
+			WHERE id = $1
+			RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
+				COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
+		`, agentID, status, s.now().UTC(), string(stateJSON))
+	} else {
+		row = s.db.QueryRowContext(ctx, `
+			UPDATE agents
+			SET status = $2, last_seen_at = $3, updated_at = $3
+			WHERE id = $1
+			RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
+				COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
+		`, agentID, status, s.now().UTC())
+	}
 	agent, err := scanAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {
-		return control.Agent{}, control.ErrNotFound
+		return control.Agent{}, control.ErrAgentNotFound
 	}
 	if err != nil {
 		return control.Agent{}, err
@@ -1577,6 +1600,156 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 		}
 	}
 	return event, nil
+}
+
+// IngestEventsBatch inserts a batch of events into event_ingest_outbox in one
+// transaction using ON CONFLICT (id) DO NOTHING RETURNING id, evaluating
+// alert_rules strictly for newly inserted IDs so retries never fire duplicate
+// alerts.
+func (s *Store) IngestEventsBatch(ctx context.Context, events []control.SecurityEvent) (control.EventBatchIngestResult, error) {
+	if len(events) == 0 {
+		return control.EventBatchIngestResult{}, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return control.EventBatchIngestResult{}, err
+	}
+	defer rollback(tx)
+
+	now := s.now().UTC()
+	var result control.EventBatchIngestResult
+	inserted := make([]control.SecurityEvent, 0, len(events))
+	for _, event := range events {
+		event.ID = strings.TrimSpace(event.ID)
+		if event.ID == "" {
+			event.ID = control.NewID("evt")
+		}
+		if event.OccurredAt.IsZero() {
+			event.OccurredAt = now
+		}
+		attrs, err := json.Marshal(emptyMap(event.Attributes))
+		if err != nil {
+			return control.EventBatchIngestResult{}, err
+		}
+		var insertedID string
+		err = tx.QueryRowContext(ctx, `
+			INSERT INTO event_ingest_outbox (
+				id, type, application_id, environment_id, agent_id, policy_id, policy_version,
+				hook, algorithm, severity, message, attributes, occurred_at, ingested_at
+			)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12::jsonb, $13, $14)
+			ON CONFLICT (id) DO NOTHING
+			RETURNING id
+		`, event.ID, event.Type, event.ApplicationID, event.EnvironmentID, event.AgentID, event.PolicyID, event.PolicyVersion, event.Hook, event.Algorithm, event.Severity, event.Message, string(attrs), event.OccurredAt.UTC(), now).Scan(&insertedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			result.Deduplicated++
+			continue
+		}
+		if err != nil {
+			return control.EventBatchIngestResult{}, mapConstraintError(err)
+		}
+		result.Accepted++
+		inserted = append(inserted, event)
+	}
+
+	// Evaluate alert_rules strictly for newly inserted events, caching rules per (type, application_id).
+	type ruleKey struct {
+		eventType     string
+		applicationID string
+	}
+	rulesCache := make(map[ruleKey][]control.AlertRule)
+	for _, event := range inserted {
+		key := ruleKey{eventType: event.Type, applicationID: event.ApplicationID}
+		rules, ok := rulesCache[key]
+		if !ok {
+			rules, err = s.listEnabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID)
+			if err != nil {
+				return control.EventBatchIngestResult{}, err
+			}
+			rulesCache[key] = rules
+		}
+		for _, rule := range rules {
+			if !control.MatchAlertRule(rule, event) {
+				continue
+			}
+			delivery := control.NewAlertDelivery(rule, event, now)
+			delivery.ID = control.NewID("adl")
+			var deliveredAt any
+			if delivery.DeliveredAt != nil {
+				deliveredAt = delivery.DeliveredAt.UTC()
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO alert_deliveries (
+					id, organization_id, application_id, alert_rule_id, alert_rule_name, event_id, event_type,
+					severity, target, status, attempts, last_error, created_at, delivered_at
+				)
+				VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+				ON CONFLICT (alert_rule_id, event_id) DO NOTHING
+			`, delivery.ID, s.organizationID, delivery.ApplicationID, delivery.AlertRuleID, delivery.AlertRuleName, delivery.EventID, delivery.EventType, delivery.Severity, delivery.Target, delivery.Status, delivery.Attempts, delivery.LastError, delivery.CreatedAt.UTC(), deliveredAt); err != nil {
+				return control.EventBatchIngestResult{}, err
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return control.EventBatchIngestResult{}, err
+	}
+
+	if s.analytics != nil && len(inserted) > 0 {
+		insertedIDs := make([]string, len(inserted))
+		for i, ev := range inserted {
+			insertedIDs[i] = ev.ID
+		}
+		if batcher, ok := s.analytics.(BatchEventAnalytics); ok {
+			if err := batcher.IngestEvents(ctx, inserted); err == nil {
+				_ = s.markOutboxDelivered(ctx, insertedIDs)
+			}
+		} else {
+			deliveredIDs := make([]string, 0, len(inserted))
+			for _, ev := range inserted {
+				if err := s.analytics.IngestEvent(ctx, ev); err != nil {
+					break
+				}
+				deliveredIDs = append(deliveredIDs, ev.ID)
+			}
+			if len(deliveredIDs) > 0 {
+				_ = s.markOutboxDelivered(ctx, deliveredIDs)
+			}
+		}
+	}
+	return result, nil
+}
+
+func (s *Store) markOutboxDelivered(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, s.now().UTC())
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	query := fmt.Sprintf(`
+		UPDATE event_ingest_outbox
+		SET delivered_to_clickhouse_at = $1
+		WHERE id IN (%s) AND delivered_to_clickhouse_at IS NULL
+	`, sqlPlaceholders(2, len(ids)))
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+// RecordRuleOverhead writes per-rule timing rollups directly to ClickHouse
+// analytics, bypassing Postgres event_ingest_outbox and audit_logs. When
+// ClickHouse analytics is disabled, it is a clean no-op.
+func (s *Store) RecordRuleOverhead(ctx context.Context, samples []control.RuleOverheadSample) error {
+	if len(samples) == 0 || s.analytics == nil {
+		return nil
+	}
+	recorder, ok := s.analytics.(RuleOverheadAnalytics)
+	if !ok {
+		return nil
+	}
+	return recorder.RecordRuleOverheads(ctx, samples)
 }
 
 // DrainEventOutbox replays events that were persisted to the outbox but never
@@ -3499,6 +3672,7 @@ func scanAgent(row interface {
 }) (control.Agent, error) {
 	var agent control.Agent
 	var ignoredAt sql.NullTime
+	var runtimeStateJSON sql.NullString
 	err := row.Scan(
 		&agent.ID,
 		&agent.ApplicationID,
@@ -3512,9 +3686,19 @@ func scanAgent(row interface {
 		&agent.PolicyID,
 		&agent.PolicyVersion,
 		&ignoredAt,
+		&runtimeStateJSON,
 	)
 	if ignoredAt.Valid {
 		agent.IgnoredAt = ignoredAt.Time
+	}
+	if err == nil && runtimeStateJSON.Valid {
+		trimmed := strings.TrimSpace(runtimeStateJSON.String)
+		if trimmed != "" && trimmed != "null" && trimmed != "{}" {
+			var state control.AgentRuntimeState
+			if unmarshalErr := json.Unmarshal([]byte(trimmed), &state); unmarshalErr == nil {
+				agent.RuntimeState = &state
+			}
+		}
 	}
 	return agent, err
 }

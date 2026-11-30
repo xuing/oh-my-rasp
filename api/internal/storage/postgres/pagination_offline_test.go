@@ -195,10 +195,10 @@ func TestPostgresDerivedOfflineAndFreshnessSQL(t *testing.T) {
 		lower := strings.ToLower(query)
 		if strings.Contains(lower, "from agents") && strings.Contains(lower, "order by last_seen_at desc") {
 			return &sliceRows{
-				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "policy_id", "policy_version", "ignored_at"},
+				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "policy_id", "policy_version", "ignored_at", "runtime_state"},
 				rows: [][]driver.Value{
-					{"agt_fresh", "app_default", "env_default", "h1", "", "java", "1.0", "online", now.Add(-30 * time.Second), "", int64(0), nil},
-					{"agt_stale", "app_default", "env_default", "h2", "", "java", "1.0", "online", now.Add(-120 * time.Second), "", int64(0), nil},
+					{"agt_fresh", "app_default", "env_default", "h1", "", "java", "1.0", "online", now.Add(-30 * time.Second), "", int64(0), nil, "null"},
+					{"agt_stale", "app_default", "env_default", "h2", "", "java", "1.0", "online", now.Add(-120 * time.Second), "", int64(0), nil, "null"},
 				},
 			}, nil
 		}

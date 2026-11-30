@@ -2,10 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
+
+const maxRuleOverheadTelemetryBatch = 500
 
 func (s *strictServer) GetHealthz(context.Context, generated.GetHealthzRequestObject) (generated.GetHealthzResponseObject, error) {
 	return generated.GetHealthz200JSONResponse{Status: "ok"}, nil
@@ -47,6 +51,61 @@ func (s *strictServer) GetApiV1AnalyticsObservability(ctx context.Context, reque
 		return nil, err
 	}
 	return generated.GetApiV1AnalyticsObservability200JSONResponse(openAPIObservabilityReport(report)), nil
+}
+
+func (s *strictServer) PostApiV1TelemetryRuleOverhead(ctx context.Context, request generated.PostApiV1TelemetryRuleOverheadRequestObject) (generated.PostApiV1TelemetryRuleOverheadResponseObject, error) {
+	if request.Body == nil {
+		return nil, control.ErrInvalid
+	}
+	body := request.Body
+	appID := strings.TrimSpace(body.ApplicationId)
+	envID := strings.TrimSpace(body.EnvironmentId)
+	agentID := strings.TrimSpace(body.AgentId)
+	if appID == "" || envID == "" || agentID == "" {
+		return nil, fmt.Errorf("%w: application_id, environment_id, and agent_id are required", control.ErrInvalid)
+	}
+	if len(body.Samples) == 0 || len(body.Samples) > maxRuleOverheadTelemetryBatch {
+		return nil, fmt.Errorf("%w: samples must contain between 1 and %d items", control.ErrInvalid, maxRuleOverheadTelemetryBatch)
+	}
+	if err := s.authorizeAgentReport(ctx, request.Params.XOhMyRaspAppID, request.Params.XOhMyRaspAppSecret, appID, envID, agentID); err != nil {
+		return nil, err
+	}
+
+	samples := make([]control.RuleOverheadSample, 0, len(body.Samples))
+	for _, sample := range body.Samples {
+		ruleID := strings.TrimSpace(sample.RuleId)
+		hook := strings.TrimSpace(sample.Hook)
+		if ruleID == "" || hook == "" || sample.Executions < 0 {
+			return nil, fmt.Errorf("%w: rule_id, hook, and non-negative executions are required", control.ErrInvalid)
+		}
+		out := control.RuleOverheadSample{
+			BucketStart:   timeFromPointer(sample.BucketStart),
+			ApplicationID: appID,
+			EnvironmentID: envID,
+			PolicyID:      strings.TrimSpace(stringFromPointer(sample.PolicyId)),
+			RuleID:        ruleID,
+			Hook:          hook,
+			Executions:    uint64(sample.Executions),
+		}
+		if sample.PolicyVersion != nil && *sample.PolicyVersion > 0 {
+			out.PolicyVersion = uint32(*sample.PolicyVersion)
+		}
+		if sample.Blocked != nil && *sample.Blocked > 0 {
+			out.Blocked = uint64(*sample.Blocked)
+		}
+		if sample.TotalNs != nil && *sample.TotalNs > 0 {
+			out.TotalNS = uint64(*sample.TotalNs)
+		}
+		if sample.MaxNs != nil && *sample.MaxNs > 0 {
+			out.MaxNS = uint64(*sample.MaxNs)
+		}
+		samples = append(samples, out)
+	}
+
+	if err := s.server.store.RecordRuleOverhead(ctx, samples); err != nil {
+		return nil, err
+	}
+	return generated.PostApiV1TelemetryRuleOverhead202JSONResponse{Accepted: len(samples)}, nil
 }
 
 func (s *strictServer) GetApiV1AuditLogs(ctx context.Context, _ generated.GetApiV1AuditLogsRequestObject) (generated.GetApiV1AuditLogsResponseObject, error) {
