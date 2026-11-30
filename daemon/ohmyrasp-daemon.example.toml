@@ -22,10 +22,24 @@ path = "/tmp/ohmyrasp-control.json"
 # An existing control file keeps its mode. Invalid values fail startup.
 # Env: OHMYRASP_DAEMON_DEFAULT_MODE; flag: --default-mode.
 default_mode = "monitor"
+# Unix octal permissions for control.json and its .bak backup.
+# Default when omitted: "0600" under /tmp, "0640" elsewhere (for cross-UID group reads).
+# file_mode = "0640"
 
 [console]
 # Local single-host console (dashboard + JSON API). Bind to loopback by default.
+# Set to "none" to disable TCP completely when using unix_socket below.
 bind = "127.0.0.1:7070"
+# Optional Unix Domain Socket listener (recommended in production so TCP can be disabled).
+# unix_socket = "/run/ohmyrasp/daemon.sock"
+# unix_socket_mode = "0600"
+# Optional file containing the Bearer auth token (or set OHMYRASP_DAEMON_CONSOLE_TOKEN).
+# On loopback TCP with neither set, a 32-byte hex token is auto-generated into <buffer.dir>/console.token (0600).
+# auth_token_file = "/run/ohmyrasp/console.token"
+# Extra allowed Host header names beyond localhost, 127.0.0.1 and [::1].
+allowed_hosts = []
+# Explicitly disable Bearer auth on TCP (UNSAFE; for local demos only).
+insecure_no_auth = false
 
 [cloud]
 # When false the daemon runs fully standalone; events stay local + buffered.

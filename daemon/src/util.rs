@@ -1,9 +1,30 @@
-//! Small shared helpers.
+//! Small shared helpers: timestamps, pure-Rust SHA-256, constant-time compare,
+//! CSPRNG bytes, and zero-TOCTOU atomic file writes.
 
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+
+/// `O_NOFOLLOW` open flag per Unix target, avoiding a direct `libc` dependency.
+#[cfg(all(
+    unix,
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "arm", target_arch = "m68k")
+))]
+pub const O_NOFOLLOW: i32 = 0o100000;
+
+#[cfg(all(
+    unix,
+    target_os = "linux",
+    not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "m68k"))
+))]
+pub const O_NOFOLLOW: i32 = 0o400000;
+
+#[cfg(all(unix, not(target_os = "linux")))]
+pub const O_NOFOLLOW: i32 = 0x0100;
 
 /// Current UTC time as an RFC3339 string (e.g. `2026-06-06T12:00:00.123456Z`).
 pub fn now_rfc3339() -> String {
@@ -25,19 +46,432 @@ pub fn epoch_millis_rfc3339(millis: i64) -> Option<String> {
 }
 
 /// Restrict a file to owner read/write only (mode `0600`).
-///
-/// The daemon writes several files under `/tmp` that carry sensitive data — the
-/// control file holds the cloud policy and the outbox holds raw attack request
-/// context. Under the default umask these land world-readable (`0644`); tightening
-/// them to `0600` keeps other local users from reading them. Unix-only; a no-op on
-/// other platforms.
 #[cfg(unix)]
-pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
+pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
 #[cfg(not(unix))]
-pub fn restrict_to_owner(_path: &Path) -> std::io::Result<()> {
+pub fn restrict_to_owner(_path: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Return true when `path` lies inside `/tmp` (or the platform temp dir).
+pub fn is_in_tmp(path: &Path) -> bool {
+    let temp_dir = std::env::temp_dir();
+    path.starts_with("/tmp")
+        || path.starts_with("/private/tmp")
+        || (!temp_dir.as_os_str().is_empty() && path.starts_with(&temp_dir))
+}
+
+/// Ensure a directory exists with owner-restricted permissions on Unix (`mode`, e.g. `0o700`).
+/// Refuses to proceed if `path` already exists as a symlink.
+pub fn ensure_private_dir(path: &Path, mode: u32) -> io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("refusing to use symlink directory {}", path.display()),
+            ));
+        }
+        if !meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("expected directory at {}", path.display()),
+            ));
+        }
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(mode)
+            .create(path)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        std::fs::create_dir_all(path)?;
+    }
+    Ok(())
+}
+
+/// Open an existing regular file for reading without following a trailing symlink (`O_NOFOLLOW`).
+pub fn open_read_nofollow(path: &Path) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(O_NOFOLLOW);
+    }
+    opts.open(path)
+}
+
+/// Read a file as UTF-8 without following a trailing symlink.
+pub fn read_to_string_nofollow(path: &Path) -> io::Result<String> {
+    let mut file = open_read_nofollow(path)?;
+    let mut out = String::new();
+    file.read_to_string(&mut out)?;
+    Ok(out)
+}
+
+/// Open a new file exclusively without following symlinks, born with exact `mode` (`fchmod` on the
+/// open descriptor counteracts umask masking group bits such as `0640`).
+pub fn open_new_nofollow(path: &Path, mode: u32) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opts.custom_flags(O_NOFOLLOW).mode(mode);
+        let file = opts.open(path)?;
+        // Apply `fchmod` directly on the open fd so process umask cannot mask requested
+        // permission bits (e.g., `0640` group-read under umask `0027` or `0077`).
+        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        opts.open(path)
+    }
+}
+
+/// Atomically write `bytes` to `path` with exact Unix `mode` and zero TOCTOU window:
+///
+/// 1. Refuses if `path` is already a symlink.
+/// 2. Creates a random/PID sibling temp file with `O_CREAT | O_EXCL | O_NOFOLLOW` and `mode`,
+///    then calls `fchmod` on the open fd so umask cannot mask group bits.
+/// 3. Writes `bytes` and calls `sync_all()` on the temp file.
+/// 4. Atomically `rename`s the temp file into `path` (unlinking the temp file on any failure).
+/// 5. `fsync`s the parent directory so the rename is durable across power loss.
+pub fn atomic_write_file(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("refusing to overwrite symlink {}", path.display()),
+        ));
+    }
+
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            std::fs::create_dir_all(p)?;
+            p
+        }
+        _ => Path::new("."),
+    };
+
+    let base_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let pid = std::process::id();
+
+    let (tmp_path, mut file) = create_sibling_temp(parent, base_name, pid, mode)?;
+    let write_res = (|| -> io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    sync_parent_dir(parent)?;
+    Ok(())
+}
+
+fn create_sibling_temp(
+    parent: &Path,
+    base_name: &str,
+    pid: u32,
+    mode: u32,
+) -> io::Result<(PathBuf, File)> {
+    for _ in 0..8 {
+        let suffix = random_hex(8)?;
+        let tmp_path = parent.join(format!(".{base_name}.{pid}.{suffix}.tmp"));
+        match open_new_nofollow(&tmp_path, mode) {
+            Ok(file) => return Ok((tmp_path, file)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!(
+            "could not allocate unique temp file in {}",
+            parent.display()
+        ),
+    ))
+}
+
+/// Fsync `dir` so renames/unlinks inside it are durable.
+pub fn sync_parent_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let dir_fd = File::open(dir)?;
+        match dir_fd.sync_all() {
+            Ok(()) => Ok(()),
+            // Some virtual/network filesystems reject fsync on directory fds with EINVAL.
+            Err(err) if err.kind() == io::ErrorKind::InvalidInput => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
+/// Fill `buf` with cryptographically secure random bytes from the OS (`/dev/urandom` on Unix).
+pub fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut urandom = File::open("/dev/urandom")?;
+        urandom.read_exact(buf)
+    }
+    #[cfg(not(unix))]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(1);
+        let mut filled = 0;
+        while filled < buf.len() {
+            let mut seed = Vec::with_capacity(32);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            seed.extend_from_slice(&nanos.to_le_bytes());
+            seed.extend_from_slice(&std::process::id().to_le_bytes());
+            seed.extend_from_slice(&COUNTER.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+            let digest = sha256(&seed);
+            let take = (buf.len() - filled).min(digest.len());
+            buf[filled..filled + take].copy_from_slice(&digest[..take]);
+            filled += take;
+        }
+        Ok(())
+    }
+}
+
+/// Return `num_bytes` of OS CSPRNG randomness encoded as lowercase hex (`2 * num_bytes` chars).
+pub fn random_hex(num_bytes: usize) -> io::Result<String> {
+    let mut raw = vec![0u8; num_bytes];
+    random_bytes(&mut raw)?;
+    Ok(hex_encode(&raw))
+}
+
+/// Lowercase hexadecimal encoding of `bytes`.
+pub fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Constant-time equality comparison for secrets (bearer tokens).
+/// Compares fixed-size SHA-256 digests so neither byte mismatches nor token lengths leak timing.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let da = sha256(a);
+    let db = sha256(b);
+    let mut diff = 0u8;
+    for (&x, &y) in da.iter().zip(db.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
+
+/// Pure-Rust FIPS 180-4 SHA-256 digest (zero external crates).
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    #[rustfmt::skip]
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+
+    let compress = |h: &mut [u32; 8], block: &[u8; 64]| {
+        let mut w = [0u32; 64];
+        for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*chunk);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    };
+
+    let (blocks, rem) = data.as_chunks::<64>();
+    for block in blocks {
+        compress(&mut h, block);
+    }
+
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut tail = [0u8; 64];
+    tail[..rem.len()].copy_from_slice(rem);
+    tail[rem.len()] = 0x80;
+    if rem.len() >= 56 {
+        compress(&mut h, &tail);
+        tail = [0u8; 64];
+    }
+    tail[56..64].copy_from_slice(&bit_len.to_be_bytes());
+    compress(&mut h, &tail);
+
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+/// Lowercase hex SHA-256 digest of `data`.
+#[allow(dead_code)]
+pub fn sha256_hex(data: &[u8]) -> String {
+    hex_encode(&sha256(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_matches_nist_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        assert_eq!(
+            sha256_hex(&vec![b'a'; 1_000_000]),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn constant_time_eq_compares_accurately() {
+        assert!(constant_time_eq(b"secret-token", b"secret-token"));
+        assert!(!constant_time_eq(b"secret-token", b"secret-tokeN"));
+        assert!(!constant_time_eq(b"secret-token", b"secret"));
+        assert!(!constant_time_eq(b"", b"a"));
+        assert!(constant_time_eq(b"", b""));
+    }
+
+    #[test]
+    fn random_hex_produces_expected_length_and_entropy() {
+        let a = random_hex(32).unwrap();
+        let b = random_hex(32).unwrap();
+        assert_eq!(a.len(), 64);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_file_sets_exact_mode_and_rejects_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("control.json");
+
+        // 0640 group-read bit survives even when process umask would normally mask group bits.
+        atomic_write_file(&target, b"{\"mode\":\"block\"}", 0o640).unwrap();
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+        assert_eq!(std::fs::read(&target).unwrap(), b"{\"mode\":\"block\"}");
+
+        // No temp file left behind.
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(entries, vec!["control.json"]);
+
+        // Symlink rejection: both read (O_NOFOLLOW) and atomic_write_file refuse a symlink.
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+        let link = dir.path().join("link.json");
+        symlink(&victim, &link).unwrap();
+
+        assert!(
+            open_read_nofollow(&link).is_err(),
+            "O_NOFOLLOW rejects symlink read"
+        );
+        assert!(
+            open_new_nofollow(&link, 0o600).is_err(),
+            "O_CREAT|O_EXCL|O_NOFOLLOW rejects pre-planted symlink"
+        );
+        assert!(
+            atomic_write_file(&link, b"pwned", 0o600).is_err(),
+            "atomic_write_file refuses symlink target"
+        );
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"untouched",
+            "symlink target must never be modified"
+        );
+    }
 }

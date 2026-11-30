@@ -4,21 +4,39 @@
 //!
 //! It is intentionally dependency-light: one embedded HTML page that polls a
 //! handful of JSON endpoints. No build step, no external assets.
+//!
+//! Security model:
+//! - Optional Unix Domain Socket (`[console] unix_socket` / `--console-unix-socket`)
+//!   allows disabling TCP completely and relying on OS filesystem permissions.
+//! - On TCP binds, all `/api/*` endpoints (and `/metrics` on non-loopback binds)
+//!   require constant-time `Authorization: Bearer <token>`, auto-generating a
+//!   32-byte CSPRNG hex token into `<buffer.dir>/console.token` (`0600`) on
+//!   loopback binds when no explicit token is configured.
+//! - Non-loopback TCP binds fail closed at startup unless explicit auth is
+//!   configured or `--insecure-no-auth` is passed.
+//! - Every non-`/healthz` TCP request must carry an allowlisted `Host` header
+//!   (defending against DNS rebinding), and mutating requests must pass CSRF
+//!   validation (`Content-Type: application/json`, same-origin `Sec-Fetch-Site`
+//!   and matching `Origin` when present).
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use std::fmt::Write as _;
-
+use anyhow::{Context, Result, bail};
 use axum::Router;
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
-use axum::response::{Html, IntoResponse, Json};
+use axum::extract::{Query, Request, State};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN, WWW_AUTHENTICATE};
+use axum::http::{HeaderName, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Json, Response};
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::config::ConsoleConfig;
 use crate::control::{
     ControlState, ControlStatus, ControlTooLarge, Controller, Mode, OutsideRequest,
 };
@@ -27,6 +45,177 @@ use crate::uploader::{CloudStatus, CloudStatusHandle};
 
 /// Prometheus text exposition content type (version 0.0.4).
 const PROMETHEUS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
+
+/// Effective HTTP security policy enforced by the console middleware.
+#[derive(Debug, Clone)]
+pub struct ConsoleSecurity {
+    /// Expected Bearer token, or `None` when auth is disabled (UDS or `--insecure-no-auth`).
+    pub bearer_token: Option<String>,
+    /// Whether `/metrics` also requires Bearer auth (enabled on non-loopback TCP binds).
+    pub auth_metrics: bool,
+    /// Whether an allowlisted `Host` header is required (enabled on TCP binds).
+    pub require_host: bool,
+    /// Extra allowed hostnames/IPs beyond loopback (`localhost`, `127.0.0.1`, `[::1]`).
+    pub allowed_hosts: Vec<String>,
+}
+
+impl ConsoleSecurity {
+    /// Security policy for a Unix Domain Socket listener: OS socket permissions
+    /// authenticate local peers; CSRF checks still run if browser headers appear.
+    pub fn for_uds(allowed_hosts: Vec<String>) -> Self {
+        Self {
+            bearer_token: None,
+            auth_metrics: false,
+            require_host: false,
+            allowed_hosts: normalize_allowed_hosts(allowed_hosts),
+        }
+    }
+}
+
+/// Output of resolving TCP console auth/security settings at startup.
+#[derive(Debug, Clone)]
+pub struct ResolvedTcpSecurity {
+    pub security: ConsoleSecurity,
+    /// Set when a fresh 32-byte CSPRNG token was written to `<buffer_dir>/console.token`.
+    pub generated_token_path: Option<PathBuf>,
+}
+
+/// Resolve and validate security settings for a TCP console bind address.
+///
+/// Fails closed if `bind` is non-loopback without an explicit auth token or
+/// `--insecure-no-auth`. On loopback binds with no explicit token configured,
+/// generates a fresh 32-byte CSPRNG hex token into `<buffer_dir>/console.token`
+/// (`0600`).
+pub fn resolve_tcp_security(
+    cfg: &ConsoleConfig,
+    buffer_dir: &Path,
+    bind: SocketAddr,
+) -> Result<ResolvedTcpSecurity> {
+    let is_loopback = bind.ip().is_loopback();
+    let allowed_hosts = normalize_allowed_hosts(cfg.allowed_hosts.clone());
+
+    if cfg.insecure_no_auth {
+        tracing::warn!(
+            %bind,
+            "console authentication is DISABLED via --insecure-no-auth; do not expose this socket to untrusted users or networks"
+        );
+        return Ok(ResolvedTcpSecurity {
+            security: ConsoleSecurity {
+                bearer_token: None,
+                auth_metrics: false,
+                require_host: true,
+                allowed_hosts,
+            },
+            generated_token_path: None,
+        });
+    }
+
+    if let Some(token) = cfg
+        .auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(ResolvedTcpSecurity {
+            security: ConsoleSecurity {
+                bearer_token: Some(token.to_string()),
+                auth_metrics: !is_loopback,
+                require_host: true,
+                allowed_hosts,
+            },
+            generated_token_path: None,
+        });
+    }
+
+    if let Some(token_file) = &cfg.auth_token_file {
+        let raw = crate::util::read_to_string_nofollow(token_file)
+            .with_context(|| format!("reading console auth_token_file {}", token_file.display()))?;
+        let token = raw.trim();
+        if token.is_empty() {
+            bail!(
+                "console auth_token_file {} is empty; refusing to start without a token",
+                token_file.display()
+            );
+        }
+        return Ok(ResolvedTcpSecurity {
+            security: ConsoleSecurity {
+                bearer_token: Some(token.to_string()),
+                auth_metrics: !is_loopback,
+                require_host: true,
+                allowed_hosts,
+            },
+            generated_token_path: None,
+        });
+    }
+
+    if !is_loopback {
+        bail!(
+            "refusing to bind console on non-loopback address {bind} without authentication; \
+             configure OHMYRASP_DAEMON_CONSOLE_TOKEN or [console] auth_token_file, \
+             use --console-unix-socket, bind loopback, or pass --insecure-no-auth explicitly"
+        );
+    }
+
+    crate::util::ensure_private_dir(buffer_dir, 0o700)
+        .with_context(|| format!("preparing buffer directory {}", buffer_dir.display()))?;
+    let token = crate::util::random_hex(32).context("generating console auth token")?;
+    let token_path = buffer_dir.join("console.token");
+    crate::util::atomic_write_file(&token_path, format!("{token}\n").as_bytes(), 0o600)
+        .with_context(|| format!("writing generated console token {}", token_path.display()))?;
+
+    Ok(ResolvedTcpSecurity {
+        security: ConsoleSecurity {
+            bearer_token: Some(token),
+            auth_metrics: false,
+            require_host: true,
+            allowed_hosts,
+        },
+        generated_token_path: Some(token_path),
+    })
+}
+
+/// Bind a Unix Domain Socket listener, safely replacing only a stale socket
+/// inode (never unlinking a regular file or symlink) and applying `mode`.
+#[cfg(unix)]
+pub fn bind_unix_socket(path: &Path, mode: u32) -> Result<tokio::net::UnixListener> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating unix socket directory {}", parent.display()))?;
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if !meta.file_type().is_socket() {
+                bail!(
+                    "refusing to remove non-socket path {} for console unix_socket",
+                    path.display()
+                );
+            }
+            std::fs::remove_file(path)
+                .with_context(|| format!("removing stale unix socket {}", path.display()))?;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(err)
+                .with_context(|| format!("inspecting unix socket path {}", path.display()));
+        }
+    }
+
+    let listener = tokio::net::UnixListener::bind(path)
+        .with_context(|| format!("binding console unix socket {}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).with_context(|| {
+        format!(
+            "setting mode {:04o} on unix socket {}",
+            mode,
+            path.display()
+        )
+    })?;
+    Ok(listener)
+}
 
 /// Shared application state handed to every console handler.
 pub struct AppState {
@@ -36,6 +225,7 @@ pub struct AppState {
     pub spool_path: String,
     pub control_path: String,
     pub version: &'static str,
+    pub security: ConsoleSecurity,
 }
 
 const DASHBOARD_HTML: &str = include_str!("dashboard.html");
@@ -48,7 +238,221 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/events", get(events))
         .route("/api/stats", get(stats))
         .route("/api/control", get(control_get).post(control_post))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_middleware,
+        ))
         .with_state(state)
+}
+
+async fn security_middleware(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path();
+    // Keep liveness probes open without requiring Host allowlisting or auth.
+    if path == "/healthz" && req.method() == Method::GET {
+        return next.run(req).await;
+    }
+
+    let headers = req.headers();
+
+    // 1. Host header allowlist (DNS-rebinding defense).
+    let raw_host = match extract_single_host(headers) {
+        Ok(host) => host,
+        Err(msg) => return forbidden(msg),
+    };
+    if state.security.require_host {
+        let Some(host) = raw_host else {
+            return forbidden("missing Host header");
+        };
+        if !host_allowed(host, &state.security.allowed_hosts) {
+            return forbidden("forbidden Host header");
+        }
+    }
+
+    // 2. CSRF defenses on mutating methods (POST /api/control).
+    if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        if !has_json_content_type(headers) {
+            return forbidden("forbidden Content-Type; expected application/json");
+        }
+        if let Some(fetch_site) = headers.get(&SEC_FETCH_SITE) {
+            let Ok(site) = fetch_site.to_str() else {
+                return forbidden("invalid Sec-Fetch-Site header");
+            };
+            let normalized = site.trim().to_ascii_lowercase();
+            if normalized != "same-origin" && normalized != "none" {
+                return forbidden("forbidden cross-site Sec-Fetch-Site");
+            }
+        }
+        if let Some(origin_val) = headers.get(ORIGIN) {
+            let Ok(origin) = origin_val.to_str() else {
+                return forbidden("invalid Origin header");
+            };
+            if !origin_allowed(origin, raw_host, &state.security.allowed_hosts) {
+                return forbidden("forbidden Origin header");
+            }
+        }
+    }
+
+    // 3. Bearer token authentication on /api/* (and /metrics on non-loopback binds).
+    if let Some(expected) = &state.security.bearer_token {
+        let protected = path == "/api"
+            || path.starts_with("/api/")
+            || (state.security.auth_metrics && path == "/metrics");
+        if protected && !bearer_authorized(headers, expected) {
+            return unauthorized();
+        }
+    }
+
+    next.run(req).await
+}
+
+fn forbidden(msg: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(ApiError {
+            error: msg.to_string(),
+        }),
+    )
+        .into_response()
+}
+
+fn unauthorized() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        [(WWW_AUTHENTICATE, "Bearer realm=\"ohmyrasp-daemon\"")],
+        Json(ApiError {
+            error: "unauthorized: missing or invalid Bearer token".into(),
+        }),
+    )
+        .into_response()
+}
+
+fn extract_single_host(
+    headers: &axum::http::HeaderMap,
+) -> std::result::Result<Option<&str>, &'static str> {
+    let mut iter = headers.get_all(HOST).iter();
+    let Some(first) = iter.next() else {
+        return Ok(None);
+    };
+    if iter.next().is_some() {
+        return Err("duplicate Host header");
+    }
+    first.to_str().map(Some).map_err(|_| "invalid Host header")
+}
+
+fn normalize_allowed_hosts(hosts: Vec<String>) -> Vec<String> {
+    hosts
+        .into_iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+/// Parse an HTTP `Host` header value into `(lowercased_host, optional_port)`.
+/// Rejects whitespace, credentials (`@`), path separators, or malformed ports.
+fn parse_host_port(raw: &str) -> Option<(String, Option<u16>)> {
+    if raw.is_empty()
+        || raw
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b == b'@' || b == b'/' || b == b'?' || b == b'#')
+    {
+        return None;
+    }
+    if let Some(rest) = raw.strip_prefix('[') {
+        let (addr, tail) = rest.split_once(']')?;
+        if addr.is_empty() {
+            return None;
+        }
+        let host = format!("[{}]", addr.to_ascii_lowercase());
+        if tail.is_empty() {
+            return Some((host, None));
+        }
+        let port_str = tail.strip_prefix(':')?;
+        if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let port = port_str.parse::<u16>().ok()?;
+        return Some((host, Some(port)));
+    }
+    match raw.split_once(':') {
+        Some((h, p)) => {
+            if h.is_empty() || p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let port = p.parse::<u16>().ok()?;
+            Some((h.to_ascii_lowercase(), Some(port)))
+        }
+        None => Some((raw.to_ascii_lowercase(), None)),
+    }
+}
+
+fn host_allowed(raw_host: &str, allowed_hosts: &[String]) -> bool {
+    let Some((host, port)) = parse_host_port(raw_host) else {
+        return false;
+    };
+    if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+        return true;
+    }
+    allowed_hosts.iter().any(|allowed| {
+        if let Some((ah, ap)) = parse_host_port(allowed) {
+            ah == host && (ap.is_none() || ap == port)
+        } else {
+            false
+        }
+    })
+}
+
+fn has_json_content_type(headers: &axum::http::HeaderMap) -> bool {
+    let Some(raw) = headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let media_type = raw.split(';').next().unwrap_or("").trim();
+    media_type.eq_ignore_ascii_case("application/json")
+}
+
+fn origin_allowed(origin: &str, raw_host: Option<&str>, allowed_hosts: &[String]) -> bool {
+    let (default_port, authority) = if let Some(rest) = origin.strip_prefix("http://") {
+        (80u16, rest)
+    } else if let Some(rest) = origin.strip_prefix("https://") {
+        (443u16, rest)
+    } else {
+        return false;
+    };
+    let Some((origin_host, origin_port)) = parse_host_port(authority) else {
+        return false;
+    };
+    if !host_allowed(authority, allowed_hosts) {
+        return false;
+    }
+    let Some(req_host_raw) = raw_host else {
+        return true;
+    };
+    let Some((req_host, req_port)) = parse_host_port(req_host_raw) else {
+        return false;
+    };
+    let eff_origin_port = origin_port.unwrap_or(default_port);
+    let eff_req_port = req_port.unwrap_or(default_port);
+    origin_host == req_host && eff_origin_port == eff_req_port
+}
+
+fn bearer_authorized(headers: &axum::http::HeaderMap, expected: &str) -> bool {
+    let Some(raw) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Some((scheme, token)) = raw.split_once(' ') else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return false;
+    }
+    let token = token.trim();
+    if token.is_empty() {
+        return false;
+    }
+    crate::util::constant_time_eq(token.as_bytes(), expected.as_bytes())
 }
 
 async fn index() -> Html<&'static str> {
@@ -102,7 +506,7 @@ fn render_metrics(status: &CloudStatus, control: &ControlStatus) -> String {
     );
     gauge(
         "ohmyrasp_events_pending",
-        "Detection events buffered in memory awaiting upload.",
+        "Detection events buffered awaiting upload.",
         status.pending as i64,
     );
 
@@ -248,6 +652,8 @@ mod tests {
     use axum::http::Request;
     use tower::ServiceExt; // for `oneshot`
 
+    const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
     #[test]
     fn render_metrics_emits_prometheus_lines() {
         let status = CloudStatus {
@@ -288,27 +694,40 @@ mod tests {
         assert!(text.contains("ohmyrasp_cloud_policy_version 4"));
     }
 
-    fn test_state() -> Arc<AppState> {
+    fn test_state_with_security(security: ConsoleSecurity) -> (tempfile::TempDir, Arc<AppState>) {
         let dir = tempfile::tempdir().unwrap();
         let controller =
             Controller::load_or_init(&dir.path().join("control.json"), Mode::Monitor).unwrap();
-        Arc::new(AppState {
+        let state = Arc::new(AppState {
             store: Arc::new(EventStore::new(10)),
             controller: Arc::new(controller),
             cloud_status: CloudStatusHandle::new(true),
             spool_path: "/tmp/spool".into(),
             control_path: "/tmp/control".into(),
             version: "test",
+            security,
+        });
+        (dir, state)
+    }
+
+    fn test_state() -> (tempfile::TempDir, Arc<AppState>) {
+        test_state_with_security(ConsoleSecurity {
+            bearer_token: Some(TEST_TOKEN.into()),
+            auth_metrics: false,
+            require_host: true,
+            allowed_hosts: vec!["console.internal".into()],
         })
     }
 
     #[tokio::test]
     async fn metrics_endpoint_returns_200_and_expected_metric() {
-        let app = router(test_state());
+        let (_dir, state) = test_state();
+        let app = router(state);
         let resp = app
             .oneshot(
                 Request::builder()
                     .uri("/metrics")
+                    .header(HOST, "127.0.0.1:7070")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -330,9 +749,17 @@ mod tests {
 
     async fn get_json(app: Router, uri: &str) -> Value {
         let resp = app
-            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header(HOST, "localhost:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -343,7 +770,7 @@ mod tests {
     /// console change that cannot be written is a conflict, not a server fault.
     #[tokio::test]
     async fn a_refused_control_write_is_reported_in_the_status_and_answered_with_a_conflict() {
-        let state = test_state();
+        let (_dir, state) = test_state();
         let app = router(state.clone());
         let stats = get_json(app.clone(), "/api/stats").await;
         assert_eq!(stats["control_status"]["write_refused"], Value::Null);
@@ -359,6 +786,8 @@ mod tests {
                 Request::builder()
                     .method("POST")
                     .uri("/api/control")
+                    .header(HOST, "localhost:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
                     .header(CONTENT_TYPE, "application/json")
                     .body(Body::from(body))
                     .unwrap(),
@@ -383,6 +812,8 @@ mod tests {
                 Request::builder()
                     .method("POST")
                     .uri("/api/control")
+                    .header(HOST, "localhost:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
                     .header(CONTENT_TYPE, "application/json")
                     .body(Body::from(body.to_string()))
                     .unwrap(),
@@ -401,7 +832,7 @@ mod tests {
     /// 400 instead of writing it. `/api/stats` says what the agents apply and who decides it.
     #[tokio::test]
     async fn the_console_sets_clears_and_refuses_outside_request() {
-        let state = test_state();
+        let (_dir, state) = test_state();
         let app = router(state.clone());
         assert!(
             get_json(app.clone(), "/api/control")
@@ -451,5 +882,293 @@ mod tests {
         let (status, body) = post_control(app.clone(), json!({ "outside_request": null })).await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.get("outside_request").is_none(), "cleared: {body}");
+    }
+
+    #[tokio::test]
+    async fn api_requires_bearer_auth_while_healthz_and_shell_stay_open() {
+        let (_dir, state) = test_state();
+        let app = router(state);
+
+        // /healthz stays open without Host allowlist or Bearer token.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/healthz")
+                    .header(HOST, "10.0.0.5:7070")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // GET / HTML shell stays open on an allowlisted Host without Bearer token.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(HOST, "localhost:7070")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // /api/* rejects missing or wrong Bearer token with 401.
+        for auth in [None, Some("Bearer wrong-token"), Some("Basic dXNlcjpwYXNz")] {
+            let mut req = Request::builder()
+                .uri("/api/control")
+                .header(HOST, "localhost:7070");
+            if let Some(hdr) = auth {
+                req = req.header(AUTHORIZATION, hdr);
+            }
+            let resp = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{auth:?}");
+            assert!(resp.headers().contains_key(WWW_AUTHENTICATE));
+        }
+
+        // POST /api/control without token -> 401.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/control")
+                    .header(HOST, "localhost:7070")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"mode":"off"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn rejects_forged_host_origin_sec_fetch_site_and_content_type_with_403() {
+        let (_dir, state) = test_state();
+        let app = router(state);
+
+        // Forged Host header (DNS rebinding) -> 403 even with valid token.
+        for bad_host in [
+            "evil.com",
+            "evil.com:7070",
+            "localhost@evil.com",
+            "127.0.0.1:abc",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/stats")
+                        .header(HOST, bad_host)
+                        .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "host={bad_host}");
+        }
+
+        // Explicitly allowlisted host succeeds.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/stats")
+                    .header(HOST, "console.internal:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Forged Origin on POST /api/control -> 403.
+        for bad_origin in [
+            "http://evil.com",
+            "https://evil.com:7070",
+            "http://localhost:9999",
+            "http://localhost:7070/evil",
+            "null",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/control")
+                        .header(HOST, "localhost:7070")
+                        .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                        .header(CONTENT_TYPE, "application/json")
+                        .header(ORIGIN, bad_origin)
+                        .body(Body::from(r#"{"mode":"off"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "origin={bad_origin}");
+        }
+
+        // Cross-site Sec-Fetch-Site -> 403.
+        for bad_site in ["cross-site", "same-site"] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/control")
+                        .header(HOST, "localhost:7070")
+                        .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                        .header(CONTENT_TYPE, "application/json")
+                        .header(&SEC_FETCH_SITE, bad_site)
+                        .body(Body::from(r#"{"mode":"off"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "site={bad_site}");
+        }
+
+        // Non-JSON Content-Type on POST /api/control -> 403.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/control")
+                    .header(HOST, "localhost:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                    .header(CONTENT_TYPE, "text/plain")
+                    .body(Body::from(r#"{"mode":"off"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Matching Origin + same-origin Sec-Fetch-Site + JSON Content-Type + Bearer -> 200.
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/control")
+                    .header(HOST, "localhost:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                    .header(CONTENT_TYPE, "application/json; charset=utf-8")
+                    .header(ORIGIN, "http://localhost:7070")
+                    .header(&SEC_FETCH_SITE, "same-origin")
+                    .body(Body::from(r#"{"mode":"block"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn resolve_tcp_security_fails_closed_on_non_loopback_and_generates_0600_token_on_loopback() {
+        let dir = tempfile::tempdir().unwrap();
+        let buf_dir = dir.path().join("state");
+
+        // Non-loopback without auth -> fail closed.
+        let cfg = ConsoleConfig::default();
+        let err = resolve_tcp_security(&cfg, &buf_dir, "0.0.0.0:7070".parse().unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("non-loopback"), "{err}");
+
+        // Non-loopback with explicit --insecure-no-auth -> allowed (no token).
+        let insecure_cfg = ConsoleConfig {
+            insecure_no_auth: true,
+            ..ConsoleConfig::default()
+        };
+        let resolved =
+            resolve_tcp_security(&insecure_cfg, &buf_dir, "0.0.0.0:7070".parse().unwrap()).unwrap();
+        assert!(resolved.security.bearer_token.is_none());
+
+        // Non-loopback with explicit token -> allowed and protects /metrics too.
+        let token_cfg = ConsoleConfig {
+            auth_token: Some("explicit-secret".into()),
+            ..ConsoleConfig::default()
+        };
+        let resolved =
+            resolve_tcp_security(&token_cfg, &buf_dir, "0.0.0.0:7070".parse().unwrap()).unwrap();
+        assert_eq!(
+            resolved.security.bearer_token.as_deref(),
+            Some("explicit-secret")
+        );
+        assert!(resolved.security.auth_metrics);
+
+        // Loopback without explicit token -> auto-generates 32-byte (64 hex chars) 0600 token file.
+        let resolved =
+            resolve_tcp_security(&cfg, &buf_dir, "127.0.0.1:7070".parse().unwrap()).unwrap();
+        let token = resolved.security.bearer_token.expect("generated token");
+        assert_eq!(token.len(), 64);
+        let token_path = resolved.generated_token_path.expect("token path");
+        assert_eq!(std::fs::read_to_string(&token_path).unwrap().trim(), token);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&token_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_domain_socket_serves_control_updates_without_tcp() {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (dir, state) = test_state_with_security(ConsoleSecurity::for_uds(Vec::new()));
+        let sock_path = dir.path().join("daemon.sock");
+        let listener = bind_unix_socket(&sock_path, 0o600).unwrap();
+        let mode = std::fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let app = router(state.clone());
+        let (tx, mut rx) = tokio::sync::watch::channel(false);
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    while !*rx.borrow_and_update() {
+                        if rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+        });
+
+        let mut stream = tokio::net::UnixStream::connect(&sock_path).await.unwrap();
+        let body = r#"{"mode":"block"}"#;
+        let req = format!(
+            "POST /api/control HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).await.unwrap();
+        assert!(
+            resp.starts_with("HTTP/1.1 200"),
+            "unexpected UDS response: {resp}"
+        );
+        assert!(resp.contains("\"mode\":\"block\""), "{resp}");
+        assert_eq!(state.controller.snapshot().mode, Mode::Block);
+
+        let _ = tx.send(true);
+        let _ = server.await;
     }
 }

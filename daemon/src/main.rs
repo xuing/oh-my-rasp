@@ -45,17 +45,29 @@ async fn main() -> Result<()> {
 
     tracing::info!(version = VERSION, "starting ohmyrasp-daemon");
 
+    // Resolve and fail-closed validate console security before starting any listeners or loops.
+    let tcp_console = match config.console.bind {
+        Some(bind) => Some((
+            bind,
+            console::resolve_tcp_security(&config.console, &config.buffer.dir, bind)?,
+        )),
+        None => None,
+    };
+
     // Shared state.
     let store = Arc::new(EventStore::new(config.store.capacity));
     let default_mode = config.control.mode()?;
-    let controller = Arc::new(Controller::load_or_init(
+    let control_file_mode = config.control.effective_file_mode()?;
+    let controller = Arc::new(Controller::load_or_init_with_mode(
         &config.control.path,
         default_mode,
+        control_file_mode,
     )?);
     // Log the effective mode: an existing control file wins over default_mode.
     tracing::info!(
         mode = controller.snapshot().mode.as_str(),
         default_mode = default_mode.as_str(),
+        file_mode = format!("{control_file_mode:04o}"),
         path = %config.control.path.display(),
         "control file loaded"
     );
@@ -97,23 +109,78 @@ async fn main() -> Result<()> {
         .await;
     });
 
-    // Console HTTP server.
-    let state = Arc::new(AppState {
-        store: store.clone(),
-        controller: controller.clone(),
-        cloud_status,
-        spool_path: config.spool.path.display().to_string(),
-        control_path: config.control.path.display().to_string(),
-        version: VERSION,
-    });
-    let app = console::router(state);
-    let listener = TcpListener::bind(config.console.bind).await?;
-    tracing::info!(
-        "console ready at http://{}  (spool={}, control={})",
-        config.console.bind,
-        config.spool.path.display(),
-        config.control.path.display(),
-    );
+    // Bind console listener(s): optional TCP and/or Unix Domain Socket.
+    let mut server_tasks = Vec::new();
+    let mut uds_cleanup_path = None;
+
+    if let Some((bind, resolved)) = tcp_console {
+        let state = Arc::new(AppState {
+            store: store.clone(),
+            controller: controller.clone(),
+            cloud_status: cloud_status.clone(),
+            spool_path: config.spool.path.display().to_string(),
+            control_path: config.control.path.display().to_string(),
+            version: VERSION,
+            security: resolved.security,
+        });
+        let app = console::router(state);
+        let listener = TcpListener::bind(bind).await?;
+        if let Some(token_path) = resolved.generated_token_path {
+            tracing::info!(
+                token_file = %token_path.display(),
+                "generated loopback console Bearer token"
+            );
+        }
+        tracing::info!(
+            "console ready at http://{}  (spool={}, control={})",
+            bind,
+            config.spool.path.display(),
+            config.control.path.display(),
+        );
+        let rx = shutdown_rx.clone();
+        server_tasks.push(tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(wait_for_shutdown(rx))
+                .await
+        }));
+    }
+
+    if let Some(sock_path) = &config.console.unix_socket {
+        #[cfg(unix)]
+        {
+            let mode = config.console.effective_unix_socket_mode()?;
+            let listener = console::bind_unix_socket(sock_path, mode)?;
+            uds_cleanup_path = Some(sock_path.clone());
+            let state = Arc::new(AppState {
+                store: store.clone(),
+                controller: controller.clone(),
+                cloud_status: cloud_status.clone(),
+                spool_path: config.spool.path.display().to_string(),
+                control_path: config.control.path.display().to_string(),
+                version: VERSION,
+                security: console::ConsoleSecurity::for_uds(config.console.allowed_hosts.clone()),
+            });
+            let app = console::router(state);
+            tracing::info!(
+                socket = %sock_path.display(),
+                mode = format!("{mode:04o}"),
+                "console unix socket ready"
+            );
+            let rx = shutdown_rx.clone();
+            server_tasks.push(tokio::spawn(async move {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(wait_for_shutdown(rx))
+                    .await
+            }));
+        }
+        #[cfg(not(unix))]
+        {
+            anyhow::bail!(
+                "console unix_socket {} is only supported on Unix platforms",
+                sock_path.display()
+            );
+        }
+    }
 
     // Trigger shutdown on Ctrl-C / SIGTERM.
     tokio::spawn(async move {
@@ -122,16 +189,18 @@ async fn main() -> Result<()> {
         let _ = shutdown_tx.send(true);
     });
 
-    let mut server_shutdown = shutdown_rx.clone();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            while !*server_shutdown.borrow_and_update() {
-                if server_shutdown.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
-        .await?;
+    if server_tasks.is_empty() {
+        tracing::info!("console disabled (neither TCP bind nor unix_socket configured)");
+        wait_for_shutdown(shutdown_rx.clone()).await;
+    } else {
+        for task in server_tasks {
+            task.await??;
+        }
+    }
+
+    if let Some(sock_path) = uds_cleanup_path {
+        let _ = std::fs::remove_file(sock_path);
+    }
 
     // Server stopped: let the tailer finish (dropping the uploader feed), then
     // wait for the uploader to drain + persist its outbox.
@@ -139,6 +208,14 @@ async fn main() -> Result<()> {
     let _ = uploader_join.await;
     tracing::info!("ohmyrasp-daemon stopped");
     Ok(())
+}
+
+async fn wait_for_shutdown(mut rx: watch::Receiver<bool>) {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            break;
+        }
+    }
 }
 
 /// Send one parsed line where its class says: only a detection reaches the attack log, the

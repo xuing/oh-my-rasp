@@ -62,20 +62,23 @@ Flags defined in `src/cli.rs`:
 | `--spool <FILE>` | `/tmp/ohmyrasp-events.jsonl` | Agent NDJSON event spool file to tail |
 | `--control <FILE>` | `/tmp/ohmyrasp-control.json` | Control JSON file written for the agent to poll |
 | `--default-mode <MODE>` | `monitor` | Initial mode (`off`, `monitor`, or `block`) written when no control file exists yet; an existing control file keeps its mode |
-| `--console-bind <ADDR>` | `127.0.0.1:7070` | Local HTTP console socket address |
+| `--console-bind <ADDR>` | `127.0.0.1:7070` | Local HTTP console TCP address (pass `none` to disable TCP when using `--console-unix-socket`) |
+| `--console-unix-socket <FILE>` | unset | Optional Unix Domain Socket path for the local console |
+| `--console-token-file <FILE>` | unset | File containing the Bearer auth token for the TCP console |
+| `--insecure-no-auth` | `false` | Disable Bearer authentication on the TCP console (for local demos only) |
 | `--backend-url <URL>` | `""` | Control-plane base URL; implies `--cloud` |
 | `--cloud` | `false` | Enable cloud uplink (requires `app_id`, `app_secret`, `environment_id`) |
 | `--from-start` | `false` | Replay existing spool from byte 0 instead of tailing from current EOF |
 
 Configuration precedence (`src/config.rs`): built-in defaults -> TOML file -> environment variables -> CLI flags.
 
-Environment variables read by `Config::apply_env`: `OHMYRASP_DAEMON_LOG`, `OHMYRASP_DAEMON_SPOOL_PATH`, `OHMYRASP_DAEMON_CONTROL_PATH`, `OHMYRASP_DAEMON_DEFAULT_MODE`, `OHMYRASP_DAEMON_CONSOLE_BIND`, `OHMYRASP_DAEMON_CLOUD_ENABLED` (`1`/`true`/`yes`/`on`), `OHMYRASP_BACKEND_URL`, `OHMYRASP_APP_ID`, `OHMYRASP_APP_SECRET`, `OHMYRASP_ENVIRONMENT_ID`, `OHMYRASP_HOSTNAME`, `OHMYRASP_VERSION`.
+Environment variables read by `Config::apply_env`: `OHMYRASP_DAEMON_LOG`, `OHMYRASP_DAEMON_SPOOL_PATH`, `OHMYRASP_DAEMON_CONTROL_PATH`, `OHMYRASP_DAEMON_CONTROL_FILE_MODE`, `OHMYRASP_DAEMON_DEFAULT_MODE`, `OHMYRASP_DAEMON_CONSOLE_BIND`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET_MODE`, `OHMYRASP_DAEMON_CONSOLE_TOKEN`, `OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE`, `OHMYRASP_DAEMON_CONSOLE_ALLOWED_HOSTS`, `OHMYRASP_DAEMON_BUFFER_DIR`, `OHMYRASP_DAEMON_CLOUD_ENABLED` (`1`/`true`/`yes`/`on`), `OHMYRASP_BACKEND_URL`, `OHMYRASP_APP_ID`, `OHMYRASP_APP_SECRET`, `OHMYRASP_ENVIRONMENT_ID`, `OHMYRASP_HOSTNAME`, `OHMYRASP_VERSION`.
 
 `ControlConfig::mode` validates `default_mode` at startup (`off`, `monitor`, `block`, or recognized aliases in `Mode::parse`) and exits with an error on invalid values rather than silently falling back to `monitor`. See [`ohmyrasp-daemon.example.toml`](./ohmyrasp-daemon.example.toml) for all TOML sections (`[log]`, `[spool]`, `[control]`, `[console]`, `[cloud]`, `[buffer]`, `[store]`) and their defaults (`buffer.dir = "/tmp/ohmyrasp-daemon"`, `buffer.max_pending = 10000`, `store.capacity = 2000`, `spool.poll_interval_ms = 250`, `control.default_mode = "monitor"`).
 
 ## Container and Demo Stack
 
-`Dockerfile` uses a multi-stage Rust slim builder -> Debian slim runtime build (tags in [`Dockerfile`](./Dockerfile)) (`reqwest` with `rustls`, no OpenSSL runtime dependency; `ca-certificates` included for HTTPS uplinks) and exposes port `7070`:
+`Dockerfile` uses a multi-stage Rust slim builder -> Debian slim runtime build (tags in [`Dockerfile`](./Dockerfile)) (`reqwest` with `rustls`, no OpenSSL runtime dependency; `ca-certificates` included for HTTPS uplinks), runs as non-root `USER ohmyrasp` (`10001:10001`), and exposes port `7070`:
 
 ```bash
 docker build -t ohmyrasp/daemon:dev .
@@ -107,7 +110,11 @@ The stack runs the daemon with `--default-mode=block`, so a fresh volume starts 
 
 `/api/stats` also carries `outside_request`: `host` and `cloud` (each `block`, `log` or null; `host` is `invalid` for a hand-edited value nobody accepts), `effective` (what the agents apply: `block`, `log`, `start-up` for each agent's start-up value, or `unchanged` while the host's value is invalid) and `source` (`cloud`, `host`, `agent` or `invalid`). The local console shows it next to the switch on every refresh.
 
-**Who can change control.** The console has no authentication: whoever reaches its socket can change the mode, `outside_request` and the switches, as anyone who can write the control file can. It binds to loopback by default (`--console-bind 127.0.0.1:7070`), where that is every local user and process of the host. Bind it elsewhere only behind a proxy that authenticates operators, or on a network only operators reach.
+**Console authentication, CSRF, and UDS transport.**
+- In production, prefer `[console] unix_socket` / `--console-unix-socket` with `--console-bind=none` so TCP is disabled and local access is governed by OS socket permissions (`[console] unix_socket_mode`, default `0600`).
+- Whenever TCP is enabled, all `/api/*` endpoints (and `/metrics` on non-loopback binds) require a constant-time `Authorization: Bearer <token>` header; `GET /healthz` and the `GET /` HTML shell stay open. Set `OHMYRASP_DAEMON_CONSOLE_TOKEN` or `[console] auth_token_file`; on loopback binds with neither set, the daemon auto-generates a 32-byte CSPRNG hex token into `<buffer.dir>/console.token` (`0600`). `dashboard.html` prompts for the token and stores it in `sessionStorage`.
+- Non-loopback TCP binds fail closed at startup unless explicit auth is configured or `--insecure-no-auth` is passed (logged as a warning; used only in the local Compose demo).
+- All non-`/healthz` TCP requests must carry an allowlisted `Host` header (`localhost`, `127.0.0.1`, `[::1]`, plus `[console] allowed_hosts`) to block DNS rebinding, and mutating requests (`POST /api/control`) require `Content-Type: application/json` and reject cross-site `Sec-Fetch-Site` or mismatched `Origin` headers with `403`.
 
 ## Contract with the Agent and File Permissions
 
@@ -128,7 +135,7 @@ Example files for both formats, tested by the agents and by this daemon, are in 
 - `policy`: optional raw policy JSON pulled from `/api/v1/agents/{id}/policy`.
 - `revision`: monotonic counter incremented on state changes.
 
-**Owner-only file permissions (`0600`)**: on Unix, `util::restrict_to_owner` sets mode `0600` on `<control>.json.tmp` before atomic `rename` to the control file path (`src/control.rs`) and on `<buffer.dir>/outbox.ndjson` when persisting pending detections (`src/uploader.rs`). Because both files may live under `/tmp` by default and carry policy documents or raw attack context, setting `0600` prevents other local users from reading them.
+**Atomic zero-TOCTOU file permissions (`0640`/`0600`) and last-good backup**: `util::atomic_write_file` creates a random/PID sibling temp file with `O_CREAT | O_EXCL | O_NOFOLLOW` and the target mode, applies `fchmod` on the open descriptor so umask cannot mask group-read bits, `fsync`s the file, atomically `rename`s it into place, and `fsync`s the parent directory. `Controller` (`src/control.rs`) defaults to `0600` when the control file lives in `/tmp` and `0640` elsewhere (configurable via `[control] file_mode`) so a separate-UID JVM in the shared group can read `control.json` without making it world-readable. Each valid write also preserves a sibling `<control>.bak` last-known-good backup: if `control.json` is corrupted on restart, the daemon recovers from `.bak`, or refuses to clobber a corrupted file when no valid backup exists.
 
 ## Cloud Forwarding and Durability Trade-offs
 
@@ -155,8 +162,8 @@ Current durability boundaries documented in `src/tailer.rs` and `src/uploader.rs
 | `src/tailer.rs` | Polling NDJSON spool reader (partial-line UTF-8 reassembly, truncation/rotation reset) |
 | `src/model.rs` | Agent NDJSON parsing, severity mapping, `/api/v1/events/attack` enrichment |
 | `src/store.rs` | Bounded in-memory event ring, counters, and latency percentile reservoir |
-| `src/control.rs` | `ControlState` controller and atomic `0600` temp-file + rename persistence |
+| `src/control.rs` | `ControlState` controller, atomic `0640`/`0600` writes, and `.bak` last-good recovery |
 | `src/cloud.rs` | `reqwest` HTTP client for `/api/v1` registration, heartbeat, policy pull, and attack upload |
 | `src/uploader.rs` | Background uploader task, retry loop, policy refresh, and `0600` `outbox.ndjson` persistence |
-| `src/console.rs` + `src/dashboard.html` | `axum` router (`/`, `/healthz`, `/metrics`, `/api/*`) and embedded console HTML |
-| `src/util.rs` | RFC3339 timestamp helper and Unix `0600` `restrict_to_owner` helper |
+| `src/console.rs` + `src/dashboard.html` | Hardened `axum` router (TCP + UDS, Bearer auth, Host/CSRF guard) and embedded console HTML |
+| `src/util.rs` | Timestamps, pure-Rust SHA-256, constant-time compare, CSPRNG, and zero-TOCTOU `atomic_write_file` |

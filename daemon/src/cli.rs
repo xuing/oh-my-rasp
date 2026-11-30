@@ -1,6 +1,5 @@
 //! Command-line interface.
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -27,9 +26,21 @@ pub struct Cli {
     #[arg(long, value_name = "MODE")]
     pub default_mode: Option<String>,
 
-    /// Override the console bind address (e.g. 127.0.0.1:7070).
+    /// Override the console TCP bind address (e.g. 127.0.0.1:7070, or "none" to disable TCP).
     #[arg(long, value_name = "ADDR")]
-    pub console_bind: Option<SocketAddr>,
+    pub console_bind: Option<String>,
+
+    /// Optional Unix Domain Socket path for the local console (allows disabling TCP).
+    #[arg(long, value_name = "FILE")]
+    pub console_unix_socket: Option<PathBuf>,
+
+    /// Path to a file containing the console Bearer auth token.
+    #[arg(long, value_name = "FILE")]
+    pub console_token_file: Option<PathBuf>,
+
+    /// Disable Bearer authentication on the TCP console (UNSAFE; for local demos only).
+    #[arg(long)]
+    pub insecure_no_auth: bool,
 
     /// Cloud control-plane base URL; implies --cloud.
     #[arg(long, value_name = "URL")]

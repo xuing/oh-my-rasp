@@ -70,7 +70,7 @@
   .sev.crit { background: var(--crit);} .sev.high { background: var(--bad);} .sev.med { background: var(--warn);} .sev.low { background: var(--muted);}
   .raw { background: #06090f; border:1px solid var(--line); border-radius: 8px; padding: 12px; margin: 4px 0 2px; font-family: var(--mono); font-size: 12px; color: #b9c6dd; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow:auto; }
   .toolbar { display:flex; gap:10px; align-items:center; margin-bottom: 10px; flex-wrap: wrap; }
-  input[type=text]{ background: var(--panel-2); border:1px solid var(--line); color: var(--txt); border-radius:8px; padding:7px 10px; font-family: var(--mono); font-size:12px; }
+  input[type=text], input[type=password]{ background: var(--panel-2); border:1px solid var(--line); color: var(--txt); border-radius:8px; padding:7px 10px; font-family: var(--mono); font-size:12px; }
   .btn { background: var(--panel-2); border:1px solid var(--line); color: var(--txt); border-radius:8px; padding:7px 12px; cursor:pointer; font-weight:600; }
   .btn:hover { border-color: var(--accent); }
   .dot { width:8px;height:8px;border-radius:50%; display:inline-block; }
@@ -99,10 +99,21 @@
       <button data-outside="" title="Remove this host's setting: the cloud's value, else each agent's start-up value">Default</button>
     </div>
     <span class="mono" id="outsideApplied" style="color:var(--muted); font-size:12px;"></span>
+    <button class="btn" id="tokenToggleBtn" title="Set or clear the console Bearer token">Token</button>
   </div>
 </header>
 
 <main>
+  <div class="card" id="authCard" style="display:none; margin-bottom:14px; border-color:var(--warn);">
+    <h3>Console authentication required</h3>
+    <form id="authForm" class="toolbar" style="margin-bottom:4px;">
+      <input type="password" id="authTokenInput" placeholder="Paste Bearer token (from console.token or OHMYRASP_DAEMON_CONSOLE_TOKEN)" size="56" autocomplete="off" />
+      <button class="btn" type="submit">Authenticate</button>
+      <button class="btn" type="button" id="authClearBtn">Clear</button>
+      <span class="mono" id="authMsg" style="color:var(--warn); font-size:12px;"></span>
+    </form>
+    <div class="hint">Stored in browser <code>sessionStorage</code> for this tab only and sent as <code>Authorization: Bearer &lt;token&gt;</code>.</div>
+  </div>
   <div class="row">
     <div class="card span3">
       <h3>Throughput</h3>
@@ -164,6 +175,7 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+const TOKEN_KEY = 'ohmyrasp_console_token';
 let paused = false;
 let currentMode = null;
 let controlAlgos = {};
@@ -173,9 +185,57 @@ function fmt(n){ return (n ?? 0).toLocaleString(); }
 function sevClass(c){ if(c>=90) return 'crit'; if(c>=75) return 'high'; if(c>=50) return 'med'; return 'low'; }
 function esc(s){ return String(s ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])); }
 
+function getToken(){
+  try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch(e){ return ''; }
+}
+function setToken(tok){
+  try {
+    if(tok) sessionStorage.setItem(TOKEN_KEY, tok);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch(e){}
+}
+function showAuthPrompt(msg){
+  $('authCard').style.display = '';
+  $('authMsg').textContent = msg || '';
+}
+function hideAuthPrompt(){
+  $('authCard').style.display = 'none';
+  $('authMsg').textContent = '';
+}
+async function apiFetch(url, opts){
+  const headers = Object.assign({}, (opts && opts.headers) || {});
+  const tok = getToken();
+  if(tok) headers['Authorization'] = 'Bearer ' + tok;
+  const r = await fetch(url, Object.assign({}, opts || {}, {headers}));
+  if(r.status === 401){
+    showAuthPrompt(tok ? 'Token rejected (401); check token value.' : 'Enter Bearer token to access /api/*.');
+  } else if(r.ok){
+    hideAuthPrompt();
+  }
+  return r;
+}
+
+$('tokenToggleBtn').onclick = () => {
+  const card = $('authCard');
+  const open = card.style.display === 'none';
+  card.style.display = open ? '' : 'none';
+  if(open){ $('authTokenInput').value = getToken(); $('authTokenInput').focus(); }
+};
+$('authForm').onsubmit = (e) => {
+  e.preventDefault();
+  setToken($('authTokenInput').value.trim());
+  $('authTokenInput').value = '';
+  tick(true);
+};
+$('authClearBtn').onclick = () => {
+  setToken('');
+  $('authTokenInput').value = '';
+  tick(true);
+};
+
 async function postControl(body){
   try {
-    const r = await fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    const r = await apiFetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
     if(r.ok){ await r.json(); tick(true); }
   } catch(e){ /* offline console; ignore */ }
 }
@@ -275,7 +335,9 @@ function renderRows(events){
 async function tick(force){
   if(paused && !force) return;
   try {
-    const s = await (await fetch('/api/stats')).json();
+    const sr = await apiFetch('/api/stats');
+    if(!sr.ok) return;
+    const s = await sr.json();
     // Every refresh: the cloud can change what the agents apply at any heartbeat.
     applyControl(s.control, s.outside_request);
     $('version').textContent = 'host console · v' + (s.version || '?');
@@ -306,7 +368,9 @@ async function tick(force){
     const qs = new URLSearchParams({limit: '300'});
     if(hook) qs.set('hook', hook);
     if(action) qs.set('action', action);
-    const ev = await (await fetch('/api/events?'+qs.toString())).json();
+    const evr = await apiFetch('/api/events?'+qs.toString());
+    if(!evr.ok) return;
+    const ev = await evr.json();
     renderRows(ev.events);
   } catch(e){ /* transient */ }
 }

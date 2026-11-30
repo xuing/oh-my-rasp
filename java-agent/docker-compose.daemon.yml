@@ -42,6 +42,13 @@ services:
         -Dohmyrasp.block=true
     volumes:
       - daemon-shared:/opt/ohmyrasp/shared
+    # Prepare shared volume permissions for the non-root daemon (UID/GID 10001:10001)
+    # before starting Tomcat.
+    command:
+      - bash
+      - -c
+      - >-
+        mkdir -p /opt/ohmyrasp/shared && chown 10001:10001 /opt/ohmyrasp/shared && chmod 0775 /opt/ohmyrasp/shared && exec catalina.sh run
     # Lets `up --wait` return only once Tomcat serves requests. The image has
     # no curl, so probe with bash's /dev/tcp and require a 200 status line.
     healthcheck:
@@ -67,6 +74,9 @@ services:
       - --control=/opt/ohmyrasp/shared/control.json
       - --default-mode=block
       - --console-bind=0.0.0.0:7070
+      # Local demo stack only — production deployments should use
+      # --console-unix-socket or OHMYRASP_DAEMON_CONSOLE_TOKEN.
+      - --insecure-no-auth
       - --from-start
     ports:
       - "${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}:7070"
