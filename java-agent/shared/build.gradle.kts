@@ -12,7 +12,7 @@ dependencies {
 
     // JUnit 5: JUnit 6 needs Java 17, and these tests compile at release 8 like the code they test.
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.4")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
 }
 
 tasks.withType<JavaCompile>().configureEach {
