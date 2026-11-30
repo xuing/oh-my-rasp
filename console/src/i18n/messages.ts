@@ -161,6 +161,9 @@ const zh: Table = {
   Delete: "删除",
   "Instance alias": "实例别名",
   "Delete this instance? Audit history is retained.": "删除此实例？审计历史将予以保留。",
+  "outside: {mode}": "请求外：{mode}",
+  "control write refused": "控制写入被拒绝",
+  "{count} hook misses": "{count} 次 Hook 未命中",
   // policies
   Enforcement: "执行",
   "The detection ruleset assigned to this application, its version lifecycle, and the shared policy pool.":
@@ -565,6 +568,9 @@ const ja: Table = {
   Delete: "削除",
   "Instance alias": "インスタンスの別名",
   "Delete this instance? Audit history is retained.": "このインスタンスを削除しますか？監査履歴は保持されます。",
+  "outside: {mode}": "リクエスト外：{mode}",
+  "control write refused": "制御書き込み拒否",
+  "{count} hook misses": "フック未検出 {count} 件",
   Enforcement: "適用",
   "The detection ruleset assigned to this application, its version lifecycle, and the shared policy pool.":
     "このアプリに割り当てられた検出ルールセット、そのバージョンのライフサイクル、共有ポリシープール。",

@@ -141,7 +141,7 @@ function Baseline() {
                   <SeverityTag value={f.severity} />
                 </Td>
                 <Td>
-                  <Badge tone={f.status === "pass" ? "signal" : f.status === "fail" ? "danger" : "warn"}>{f.status ?? "—"}</Badge>
+                  <Badge tone={f.status === "passed" ? "signal" : f.status === "failed" ? "danger" : f.status === "suppressed" ? "neutral" : "warn"}>{f.status ?? "—"}</Badge>
                 </Td>
                 <Td className="max-w-[280px]">
                   <span className="line-clamp-2 text-[12px] text-muted">{f.remediation ?? "—"}</span>

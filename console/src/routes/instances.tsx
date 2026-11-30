@@ -154,6 +154,24 @@ function AgentRow({
       <Td>
         <div className="text-[13px] text-muted">{agent.runtime ?? "java"}</div>
         <Mono className="text-[11px] text-faint">{agent.version ?? "—"}</Mono>
+        {agent.runtime_state && (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {agent.runtime_state.mode && (
+              <Badge tone={agent.runtime_state.mode === "enforce" ? "signal" : agent.runtime_state.mode === "disabled" ? "danger" : "warn"}>
+                {agent.runtime_state.mode}
+              </Badge>
+            )}
+            {agent.runtime_state.outside_request && (
+              <Badge tone={agent.runtime_state.outside_request === "block" ? "info" : "neutral"}>
+                {t("outside: {mode}", { mode: agent.runtime_state.outside_request })}
+              </Badge>
+            )}
+            {agent.runtime_state.control_write_refused && <Badge tone="danger">{t("control write refused")}</Badge>}
+            {(agent.runtime_state.hook_misses_count ?? 0) > 0 && (
+              <Badge tone="warn">{t("{count} hook misses", { count: agent.runtime_state.hook_misses_count ?? 0 })}</Badge>
+            )}
+          </div>
+        )}
       </Td>
       <Td>
         {agent.policy_id ? (

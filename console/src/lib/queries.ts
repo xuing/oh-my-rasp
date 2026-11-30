@@ -9,7 +9,7 @@ export function useApplications() {
 }
 
 /** Scope filter derived from the global application context. */
-function useScopeFilter(): SecurityEventQuery {
+function useScopeFilter(): { application_id?: string; environment_id?: string } {
   const scope = useAppScope();
   return {
     application_id: scope.applicationId ?? undefined,

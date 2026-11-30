@@ -61,6 +61,8 @@ export function hasRole(...roles: Role[]): boolean {
   return roles.some((r) => owned.has(r));
 }
 
+export const isAdmin = () => hasRole("admin");
+
 export const isPrivileged = () => hasRole("admin", "security_engineer");
 
 // Keep tabs in sync on sign-in, sign-out, or storage clear.

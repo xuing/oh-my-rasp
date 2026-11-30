@@ -8,7 +8,7 @@ import {
   Outlet,
   type ErrorComponentProps
 } from "@tanstack/react-router";
-import { authToken, isPrivileged } from "./lib/session";
+import { authToken } from "./lib/session";
 import { AppShell } from "./components/shell";
 import { AlertTriangle, Radar, RotateCcw } from "lucide-react";
 import { storeFocusTarget } from "./lib/focus";
@@ -87,15 +87,10 @@ const appLayout = createRoute({
   component: AppShell
 });
 
-const route = (path: string, component: ReturnType<typeof lazy>, adminOnly = false) =>
+const route = (path: string, component: ReturnType<typeof lazy>) =>
   createRoute({
     getParentRoute: () => appLayout,
     path,
-    beforeLoad: adminOnly
-      ? () => {
-          if (!isPrivileged()) throw redirect({ to: "/" });
-        }
-      : undefined,
     component
   });
 
@@ -122,7 +117,7 @@ const routeTree = rootRoute.addChildren([
     route("/protection", lazy(() => import("./routes/protection"), "ProtectionPage")),
     route("/software", lazy(() => import("./routes/software"), "SoftwarePage")),
     route("/observability", lazy(() => import("./routes/observability"), "ObservabilityPage")),
-    route("/access", lazy(() => import("./routes/access"), "AccessPage"), true),
+    route("/access", lazy(() => import("./routes/access"), "AccessPage")),
     aliasRedirect("/dashboard", "/"),
     aliasRedirect("/events", "/threats"),
     aliasRedirect("/agents", "/instances"),

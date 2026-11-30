@@ -249,7 +249,7 @@ function PolicyEditorPanel({
   const [rule, setRule] = useState<RuleInput>({
     name: "Custom SQLi rule",
     hook: "sql",
-    algorithm: "regex",
+    algorithm: "sql_regex",
     action: "block",
     severity: "high",
     expression: "(?i)(union|select|sleep)",
@@ -322,7 +322,7 @@ function PolicyEditorPanel({
             <TextInput value={rule.algorithm ?? ""} onChange={(e) => setRule({ ...rule, algorithm: e.target.value })} />
           </Field>
           <Field label={t("Action")}>
-            <SelectInput value={rule.action ?? "block"} onChange={(e) => setRule({ ...rule, action: e.target.value })}>
+            <SelectInput value={rule.action ?? "block"} onChange={(e) => setRule({ ...rule, action: e.target.value as RuleInput["action"] })}>
               <option value="block">{t("Block")}</option>
               <option value="log">{t("Log")}</option>
               <option value="ignore">{t("Ignore")}</option>
