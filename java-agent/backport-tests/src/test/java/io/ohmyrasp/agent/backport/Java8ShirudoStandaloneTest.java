@@ -1214,6 +1214,38 @@ final class Java8ShirudoStandaloneTest {
     return root;
   }
 
+  @Test
+  void startupSettingsDelegationKeepsBackportLogDefaultsAndLockSilencingGuard() {
+    Properties baked = new Properties();
+    baked.setProperty("lock_config", "true");
+    baked.setProperty("standalone", "true");
+    baked.setProperty("mode", "block");
+    baked.setProperty("outside_request", "log");
+    baked.setProperty("log", "stderr");
+
+    Properties sysProps = new Properties();
+    sysProps.setProperty("ohmyrasp.java8.log", "off");
+    sysProps.setProperty("ohmyrasp.log", "none");
+    sysProps.setProperty("ohmyrasp.outside_request", "block");
+
+    Map<String, String> env = new HashMap<String, String>();
+    env.put("OHMYRASP_LOG", "disabled");
+
+    RaspRuntime.Config config = RaspRuntime.Config.resolve(baked, sysProps, env);
+    assertTrue(config.lockConfig);
+    assertTrue(config.standalone);
+    assertEquals(RaspRuntime.Mode.BLOCK, config.mode);
+    assertFalse(config.outsideRequestBlocks);
+    assertEquals("stderr", config.logPath);
+    assertEquals(0, config.latencySample);
+
+    // Non-silencing per-line override still wins over generic ohmyrasp.log even under lock_config=true.
+    sysProps.setProperty("ohmyrasp.java8.log", "/tmp/line-redirect.jsonl");
+    sysProps.setProperty("ohmyrasp.log", "/tmp/generic-redirect.jsonl");
+    RaspRuntime.Config redirected = RaspRuntime.Config.resolve(baked, sysProps, env);
+    assertEquals("/tmp/line-redirect.jsonl", redirected.logPath);
+  }
+
   /** A class-path root holding only META-INF/ohmyrasp-shirudo.properties. */
   private static Path foreignResource(String content) throws Exception {
     Path root = Files.createTempDirectory("ohmyrasp-java8-baked-test");

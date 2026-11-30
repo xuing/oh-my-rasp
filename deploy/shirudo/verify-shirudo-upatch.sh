@@ -62,14 +62,14 @@ LINE_ENTRIES = {
     "java8": "io/ohmyrasp/agent/java8/OhMyRaspJava8Agent.class",
 }
 
-# (package, JAR may carry Boot-Class-Path, the Premain-Class its launcher entry names, the lines it must hold)
+# (package, JAR may carry Boot-Class-Path, the Premain-Class its launcher entry names, the lines it must hold, preload modules)
 PACKAGES = [
-    ("ohmyrasp", False, LAUNCH + "UniversalEntry", tuple(LINE_ENTRIES)),
-    ("ohmyrasp-java8", False, LAUNCH + "Java8Entry", ()),
-    ("ohmyrasp-java11", True, LAUNCH + "Java11Entry", ()),
-    ("ohmyrasp-java17", True, LAUNCH + "Java17Entry", ()),
-    ("ohmyrasp-jdk21", True, LAUNCH + "PrimaryEntry", ()),
-    ("ohmyrasp-jdk25", True, LAUNCH + "PrimaryEntry", ()),
+    ("ohmyrasp", False, LAUNCH + "UniversalEntry", tuple(LINE_ENTRIES), ("agent-jdk25", "agent-java17", "agent-java11", "agent-java8")),
+    ("ohmyrasp-java8", False, LAUNCH + "Java8Entry", (), ("agent-java8",)),
+    ("ohmyrasp-java11", True, LAUNCH + "Java11Entry", (), ("agent-java11",)),
+    ("ohmyrasp-java17", True, LAUNCH + "Java17Entry", (), ("agent-java17",)),
+    ("ohmyrasp-jdk21", True, LAUNCH + "PrimaryEntry", (), ("agent-jdk25",)),
+    ("ohmyrasp-jdk25", True, LAUNCH + "PrimaryEntry", (), ("agent-jdk25",)),
 ]
 
 PKG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$")
@@ -491,7 +491,7 @@ def manifest_has_premain(manifest_bytes):
     return False
 
 
-def validate_jar(pkg_name, allow_boot_classpath, premain_class, required_lines):
+def validate_jar(pkg_name, allow_boot_classpath, premain_class, required_lines, preload_modules):
     jar_path = os.path.join(ROOT, pkg_name, f"{pkg_name}.jar")
     if not os.path.isfile(jar_path):
         fail(f"missing staged JAR: {jar_path}")
@@ -566,6 +566,23 @@ def validate_jar(pkg_name, allow_boot_classpath, premain_class, required_lines):
         if got != want:
             fail(f"{jar_path}: META-INF/ohmyrasp-shirudo.properties {k}={got!r}, expected {want!r}")
 
+    name_set = set(names)
+    for module in preload_modules:
+        preload_path = f"META-INF/ohmyrasp/preload/{module}.txt"
+        preload_entry = zip_find_entry(data, preload_path)
+        if preload_entry is None:
+            fail(f"{jar_path}: missing preload list {preload_path}")
+        try:
+            preload_bytes = zip_read_entry(data, preload_entry)
+        except ValueError as exc:
+            fail(f"{jar_path}: cannot read {preload_path}: {exc}")
+        listed = [ln.strip() for ln in preload_bytes.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+        if not listed:
+            fail(f"{jar_path}: preload list {preload_path} is empty")
+        missing_classes = [cls for cls in listed if cls.replace(".", "/") + ".class" not in name_set]
+        if missing_classes:
+            fail(f"{jar_path}: {preload_path} names classes missing from JAR: {missing_classes[:10]}")
+
     held = f", lines: {' '.join(required_lines)}" if required_lines else ""
     print(f"OK jar: {pkg_name}.jar ({size} bytes, Premain-Class {premain}{held})")
 
@@ -613,10 +630,10 @@ def validate_fixes_mode_pairing(pkg_name, tracked):
         fail(f"{pkg_name}: the JAR bakes mode={mode!r}, expected block or monitor")
 
 
-for pkg_name, allow_boot_cp, premain_class, lines in PACKAGES:
+for pkg_name, allow_boot_cp, premain_class, lines, preload_modules in PACKAGES:
     fixes = validate_beefile(pkg_name)
     if not BEEFILE_ONLY:
-        validate_jar(pkg_name, allow_boot_cp, premain_class, lines)
+        validate_jar(pkg_name, allow_boot_cp, premain_class, lines, preload_modules)
         if pkg_name == "ohmyrasp":
             validate_fixes_mode_pairing(pkg_name, fixes)
 

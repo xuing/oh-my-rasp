@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.util.ControlDocument;
 import java.io.File;
@@ -8,10 +9,8 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -50,10 +49,6 @@ public final class RaspRuntime {
 
   static final String SHIRUDO_PROPERTIES_RESOURCE = "/META-INF/ohmyrasp-shirudo.properties";
 
-  private interface PropertyLookup {
-    String get(String key);
-  }
-
   /** Immutable resolved runtime configuration. */
   static final class Config {
     final boolean standalone;
@@ -90,126 +85,48 @@ public final class RaspRuntime {
     }
 
     private static Config resolveCurrent(Properties baked) {
-      return resolve(
-          baked,
-          new PropertyLookup() {
-            public String get(String key) {
-              return System.getProperty(key);
-            }
-          },
-          new PropertyLookup() {
-            public String get(String key) {
-              return System.getenv(key);
-            }
-          });
+      return resolve(baked, StartupSettings.systemProperties(), StartupSettings.systemEnv());
     }
 
     static Config resolve(Properties baked, final Properties sysProps, final Map<String, String> env) {
-      return resolve(
-          baked,
-          new PropertyLookup() {
-            public String get(String key) {
-              return sysProps == null ? null : sysProps.getProperty(key);
-            }
-          },
-          new PropertyLookup() {
-            public String get(String key) {
-              return env == null ? null : env.get(key);
-            }
-          });
+      return resolve(baked, StartupSettings.lookupOf(sysProps), StartupSettings.lookupOf(env));
     }
 
-    private static Config resolve(Properties baked, PropertyLookup sysProps, PropertyLookup env) {
-      boolean lockConfig = parseBoolean(bakedProperty(baked, "lock_config"));
-
-      // Each source is parsed on its own: an invalid value is ignored and the next source applies.
-      // Under lock_config only the baked value counts, and a missing one takes the default.
-      Boolean bakedStandalone = parseBooleanObject(bakedProperty(baked, "standalone"));
-      Boolean chosenStandalone =
-          lockConfig
-              ? bakedStandalone
-              : firstNonNull(
-                  parseBooleanObject(sysProps.get("ohmyrasp.standalone")),
-                  parseBooleanObject(env.get("OHMYRASP_STANDALONE")),
-                  bakedStandalone);
-      boolean standalone = Boolean.TRUE.equals(chosenStandalone);
-
-      Mode bakedMode = parseMode(bakedProperty(baked, "mode"));
-      Mode resolvedMode =
-          lockConfig
-              ? bakedMode
-              : firstNonNull(
-                  parseMode(sysProps.get("ohmyrasp.mode")),
-                  parseMode(env.get("OHMYRASP_MODE")),
-                  bakedMode);
-      if (resolvedMode == null && standalone) {
-        resolvedMode = Mode.BLOCK;
-      }
-
-      // Resolved like mode: each source on its own, only the baked value under lock_config.
-      Boolean bakedOutside = OutsideRequest.parse(bakedProperty(baked, OutsideRequest.CONTROL_KEY));
-      Boolean chosenOutside =
-          lockConfig
-              ? bakedOutside
-              : firstNonNull(
-                  OutsideRequest.parse(sysProps.get(OutsideRequest.PROPERTY)),
-                  OutsideRequest.parse(env.get(OutsideRequest.ENVIRONMENT)),
-                  bakedOutside);
-      boolean outsideRequestBlocks =
-          chosenOutside == null ? OutsideRequest.DEFAULT_BLOCKS : chosenOutside.booleanValue();
-
-      String bakedControl = validControl(bakedProperty(baked, "control"));
-      String controlRaw;
-      if (lockConfig) {
-        // Only a baked control path counts. Without one nothing is polled: the default lives in
-        // world-writable /tmp and must not steer a locked profile.
-        controlRaw = bakedControl != null ? bakedControl : "none";
-      } else {
-        controlRaw =
-            firstNonNull(
-                validControl(sysProps.get("ohmyrasp.control")),
-                validControl(env.get("OHMYRASP_CONTROL")),
-                bakedControl);
-        if (controlRaw == null) {
-          controlRaw = "/tmp/ohmyrasp-control.json";
-        }
-      }
-      // Standalone mode is self-contained and never polls, whatever control path is set.
-      boolean controlDisabled = standalone || isControlDisabledValue(controlRaw);
-      Path controlPath = controlDisabled ? null : toPathOrNull(controlRaw);
-
-      String bakedLog = bakedProperty(baked, "log");
-      String logPath =
-          firstNonBlank(
-              allowedLogOverride(sysProps.get(BackportLine.current().logProperty), lockConfig),
-              allowedLogOverride(sysProps.get("ohmyrasp.log"), lockConfig),
-              allowedLogOverride(env.get("OHMYRASP_LOG"), lockConfig),
-              bakedLog);
-      if (logPath == null) {
-        if (standalone) {
-          logPath = "stderr";
-        }
-      } else {
-        logPath = logPath.trim();
-      }
-
-      Integer chosenSample =
-          firstNonNull(
-              parseSampleRate(sysProps.get("ohmyrasp.latency_sample")),
-              parseSampleRate(env.get("OHMYRASP_LATENCY_SAMPLE")),
-              parseSampleRate(bakedProperty(baked, "latency_sample")));
-      int latencySample = chosenSample != null ? chosenSample.intValue() : (standalone ? 0 : 10);
-
+    private static Config resolve(
+        Properties baked, StartupSettings.Lookup sysProps, StartupSettings.Lookup env) {
+      StartupSettings.Spec spec =
+          StartupSettings.resolve(
+              StartupSettings.Request.builder()
+                  .baked(baked)
+                  .sysProps(sysProps)
+                  .env(env)
+                  .lineLogProperty(BackportLine.current().logProperty)
+                  .defaultNonStandaloneLog(null)
+                  .defaultStandaloneLog(StartupSettings.STANDALONE_DEFAULT_LOG)
+                  .build());
       return new Config(
-          standalone,
-          lockConfig,
-          resolvedMode,
-          outsideRequestBlocks,
-          controlPath,
-          controlDisabled,
-          logPath,
-          latencySample);
+          spec.standalone,
+          spec.lockConfig,
+          fromStartupMode(spec.mode),
+          spec.outsideRequestBlocks,
+          spec.controlPath,
+          spec.controlDisabled,
+          spec.logTarget,
+          spec.latencySample);
     }
+  }
+
+  private static Mode fromStartupMode(StartupSettings.Mode mode) {
+    if (mode == null) {
+      return null;
+    }
+    if (mode == StartupSettings.Mode.OFF) {
+      return Mode.OFF;
+    }
+    if (mode == StartupSettings.Mode.MONITOR) {
+      return Mode.MONITOR;
+    }
+    return Mode.BLOCK;
   }
 
   private RaspRuntime() {}
@@ -754,76 +671,30 @@ public final class RaspRuntime {
   }
 
   static Mode parseMode(String token) {
-    if (token == null) {
-      return null;
-    }
-    String value = token.trim().toLowerCase(Locale.ROOT);
-    if (value.equals("off") || value.equals("disabled") || value.equals("none")) {
-      return Mode.OFF;
-    }
-    if (value.equals("monitor")
-        || value.equals("record")
-        || value.equals("observe")
-        || value.equals("log")) {
-      return Mode.MONITOR;
-    }
-    if (value.equals("block") || value.equals("blocking") || value.equals("protect")) {
-      return Mode.BLOCK;
-    }
-    return null;
-  }
-
-  private static boolean isControlDisabledValue(String value) {
-    if (value == null) {
-      return true;
-    }
-    String normalized = value.trim().toLowerCase(Locale.ROOT);
-    return normalized.equals("none")
-        || normalized.equals("off")
-        || normalized.equals("disabled");
-  }
-
-  private static String allowedLogOverride(String value, boolean lockConfig) {
-    if (!hasText(value)) {
-      return null;
-    }
-    String trimmed = value.trim();
-    if (lockConfig && isSilencingLogTarget(trimmed)) {
-      return null;
-    }
-    return trimmed;
-  }
-
-  private static boolean isSilencingLogTarget(String value) {
-    String normalized = value.toLowerCase(Locale.ROOT);
-    return normalized.equals("none")
-        || normalized.equals("off")
-        || normalized.equals("disabled");
+    return fromStartupMode(StartupSettings.Mode.parse(token));
   }
 
   private static long pollMillis() {
-    return pollMillis(
-        System.getProperty("ohmyrasp.control.poll_ms"), System.getenv("OHMYRASP_CONTROL_POLL_MS"));
+    return StartupSettings.resolvePollIntervalMillis(
+        null, StartupSettings.systemProperties(), StartupSettings.systemEnv());
   }
 
   /** The poll interval: the first source that holds a number, floored at 200 ms; else 2000 ms. */
-  static long pollMillis(String sysValue, String envValue) {
-    Long configured = parseMillis(sysValue);
-    if (configured == null) {
-      configured = parseMillis(envValue);
-    }
-    return configured == null ? 2000L : Math.max(200L, configured.longValue());
-  }
-
-  private static Long parseMillis(String value) {
-    if (!hasText(value)) {
-      return null;
-    }
-    try {
-      return Long.valueOf(Long.parseLong(value.trim()));
-    } catch (NumberFormatException ignored) {
-      return null;
-    }
+  static long pollMillis(final String sysValue, final String envValue) {
+    return StartupSettings.resolvePollIntervalMillis(
+        null,
+        new StartupSettings.Lookup() {
+          @Override
+          public String get(String key) {
+            return "ohmyrasp.control.poll_ms".equals(key) ? sysValue : null;
+          }
+        },
+        new StartupSettings.Lookup() {
+          @Override
+          public String get(String key) {
+            return "OHMYRASP_CONTROL_POLL_MS".equals(key) ? envValue : null;
+          }
+        });
   }
 
   /** The legacy per-line block flag, read on every blocking decision. */
@@ -1210,73 +1081,8 @@ public final class RaspRuntime {
     return baked == null ? new Properties() : baked;
   }
 
-  private static String bakedProperty(Properties baked, String key) {
-    if (baked == null) {
-      return null;
-    }
-    String value = baked.getProperty(key);
-    return hasText(value) ? value.trim() : null;
-  }
-
-  private static boolean parseBoolean(String value) {
-    return Boolean.TRUE.equals(parseBooleanObject(value));
-  }
-
-  /** TRUE or FALSE for a recognised token, null for a blank or unrecognised one. */
   private static Boolean parseBooleanObject(String value) {
-    if (!hasText(value)) {
-      return null;
-    }
-    String normalized = value.trim().toLowerCase(Locale.ROOT);
-    if (normalized.equals("true")
-        || normalized.equals("1")
-        || normalized.equals("yes")
-        || normalized.equals("on")) {
-      return Boolean.TRUE;
-    }
-    if (normalized.equals("false")
-        || normalized.equals("0")
-        || normalized.equals("no")
-        || normalized.equals("off")) {
-      return Boolean.FALSE;
-    }
-    return null;
-  }
-
-  /** A non-negative rate, or null for a blank or non-numeric value. */
-  private static Integer parseSampleRate(String value) {
-    if (!hasText(value)) {
-      return null;
-    }
-    try {
-      return Integer.valueOf(Math.max(0, Integer.parseInt(value.trim())));
-    } catch (NumberFormatException ignored) {
-      return null;
-    }
-  }
-
-  /**
-   * The trimmed control setting when it disables polling or names a valid path on this platform,
-   * else null, so that an unusable value leaves the next source in charge.
-   */
-  private static String validControl(String value) {
-    if (!hasText(value)) {
-      return null;
-    }
-    String trimmed = value.trim();
-    if (isControlDisabledValue(trimmed) || toPathOrNull(trimmed) != null) {
-      return trimmed;
-    }
-    return null;
-  }
-
-  /** The control path, or null when the value is not a valid path on this platform. */
-  private static Path toPathOrNull(String value) {
-    try {
-      return Paths.get(value);
-    } catch (InvalidPathException ignored) {
-      return null;
-    }
+    return StartupSettings.parseBooleanObject(value);
   }
 
   private static boolean syncFlag() {
@@ -1286,36 +1092,5 @@ public final class RaspRuntime {
   /** The first source that holds a recognised boolean decides; none means false. */
   static boolean syncFlag(String sysValue, String envValue) {
     return firstValidFlag(sysValue, envValue);
-  }
-
-  private static boolean hasText(String value) {
-    return value != null && value.trim().length() > 0;
-  }
-
-  private static <T> T firstNonNull(T first, T second, T third) {
-    if (first != null) {
-      return first;
-    }
-    if (second != null) {
-      return second;
-    }
-    return third;
-  }
-
-  private static String firstNonBlank(
-      String first, String second, String third, String fourth) {
-    if (hasText(first)) {
-      return first;
-    }
-    if (hasText(second)) {
-      return second;
-    }
-    if (hasText(third)) {
-      return third;
-    }
-    if (hasText(fourth)) {
-      return fourth;
-    }
-    return null;
   }
 }

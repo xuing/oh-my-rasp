@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.runtime;
 
+import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.policy.SimpleJson;
 import io.ohmyrasp.agent.rules.OutsideRequest;
@@ -7,7 +8,6 @@ import io.ohmyrasp.agent.util.ControlDocument;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -35,9 +35,6 @@ public final class AgentRuntime {
   }
 
   private static final AgentRuntime INSTANCE = new AgentRuntime(ShirudoDefaults.load());
-
-  /** Default control file, matching the daemon's default. */
-  private static final String DEFAULT_CONTROL = "/tmp/ohmyrasp-control.json";
 
   /** A control file larger than this many bytes is unparseable; only this many + 1 are read. */
   static final int MAX_CONTROL_BYTES = 1 << 20;
@@ -183,7 +180,7 @@ public final class AgentRuntime {
     this.defaults = active;
     this.standalone = active.standalone();
     this.controlPollingDisabled =
-        active.standalone() || isControlDisabledToken(active.control());
+        active.standalone() || StartupSettings.isControlDisabledToken(active.control());
   }
 
   public static AgentRuntime get() {
@@ -242,68 +239,28 @@ public final class AgentRuntime {
     }
     ShirudoDefaults activeDefaults = defaults == null ? ShirudoDefaults.absent() : defaults;
     this.defaults = activeDefaults;
-    boolean lockConfig = activeDefaults.lockConfig();
 
-    boolean resolvedStandalone;
-    if (lockConfig) {
-      resolvedStandalone = activeDefaults.standalone();
-    } else {
-      Boolean explicitStandalone =
-          resolveValid(agentArgs, "standalone", "ohmyrasp.standalone", "OHMYRASP_STANDALONE", AgentRuntime::parseBooleanOrNull);
-      resolvedStandalone = explicitStandalone != null ? explicitStandalone : activeDefaults.standalone();
+    StartupSettings.Spec spec =
+        StartupSettings.resolve(
+            StartupSettings.Request.builder()
+                .agentArgs(agentArgs)
+                .baked(activeDefaults.toBaked())
+                .sysProps(StartupSettings.systemProperties())
+                .env(StartupSettings.systemEnv())
+                .defaultNonStandaloneLog(StartupSettings.PRIMARY_DEFAULT_LOG)
+                .defaultStandaloneLog(StartupSettings.STANDALONE_DEFAULT_LOG)
+                .build());
+    this.standalone = spec.standalone;
+    if (spec.agentArgLogTarget != null) {
+      this.argLogTarget = spec.agentArgLogTarget;
     }
-    this.standalone = resolvedStandalone;
+    if (spec.agentArgLatencySample != null) {
+      this.argLatencySample = spec.agentArgLatencySample;
+    }
+    this.controlPollingDisabled = spec.controlDisabled;
 
-    String rawLog = argValue(agentArgs, "log");
-    if (notBlank(rawLog)) {
-      this.argLogTarget = rawLog.trim();
-    }
-    String rawLatency = argValue(agentArgs, "latency_sample");
-    if (notBlank(rawLatency)) {
-      try {
-        this.argLatencySample = Integer.valueOf(rawLatency.trim());
-      } catch (NumberFormatException ignored) {
-        // Ignore invalid override and let sysprop/env/defaults apply.
-      }
-    }
-
-    String controlSetting;
-    if (lockConfig) {
-      // Only a baked control path counts. Without one nothing is polled: the default lives in
-      // world-writable /tmp and must not steer a locked profile.
-      String baked = validControl(activeDefaults.control());
-      controlSetting = baked != null ? baked : "none";
-    } else {
-      String explicit =
-          resolveValid(agentArgs, "control", "ohmyrasp.control", "OHMYRASP_CONTROL", AgentRuntime::validControl);
-      controlSetting = explicit != null ? explicit : validControl(activeDefaults.control());
-    }
-    boolean disableControl = resolvedStandalone || isControlDisabledToken(controlSetting);
-    this.controlPollingDisabled = disableControl;
-
-    // Seed the initial mode from baked-in/explicit settings; when control polling is
-    // enabled, the control file (when present) takes over as the live source of truth.
-    DetectionMode resolvedMode;
-    if (lockConfig) {
-      resolvedMode = activeDefaults.mode();
-    } else {
-      DetectionMode explicit =
-          resolveValid(agentArgs, "mode", "ohmyrasp.mode", "OHMYRASP_MODE", DetectionMode::parse);
-      resolvedMode = explicit != null ? explicit : activeDefaults.mode();
-    }
-    if (resolvedMode == null && resolvedStandalone) {
-      resolvedMode = DetectionMode.BLOCK;
-    }
-    // Resolved like mode: each source on its own, only the baked value under lock_config.
-    Boolean resolvedOutside;
-    if (lockConfig) {
-      resolvedOutside = OutsideRequest.parse(activeDefaults.outsideRequest());
-    } else {
-      Boolean explicit = resolveValid(
-          agentArgs, OutsideRequest.CONTROL_KEY, OutsideRequest.PROPERTY, OutsideRequest.ENVIRONMENT, OutsideRequest::parse);
-      resolvedOutside = explicit != null ? explicit : OutsideRequest.parse(activeDefaults.outsideRequest());
-    }
-    boolean outsideBlocks = resolvedOutside != null ? resolvedOutside : OutsideRequest.DEFAULT_BLOCKS;
+    DetectionMode resolvedMode = toDetectionMode(spec.mode);
+    boolean outsideBlocks = spec.outsideRequestBlocks;
     synchronized (stateLock) {
       startUpMode = resolvedMode;
       startUpOutsideRequestBlocks = outsideBlocks;
@@ -321,15 +278,26 @@ public final class AgentRuntime {
               current.controlPolicyJson);
     }
 
-    if (disableControl) {
+    if (spec.controlDisabled) {
       controlPath = null;
       return true;
     }
 
-    controlPath = Path.of(controlSetting != null ? controlSetting : DEFAULT_CONTROL);
+    controlPath = spec.controlPath;
     reloadIfChanged();
-    startPoller(pollIntervalMillis(agentArgs));
+    startPoller(spec.controlPollMillis);
     return true;
+  }
+
+  private static DetectionMode toDetectionMode(StartupSettings.Mode mode) {
+    if (mode == null) {
+      return null;
+    }
+    return switch (mode) {
+      case OFF -> DetectionMode.OFF;
+      case MONITOR -> DetectionMode.MONITOR;
+      case BLOCK -> DetectionMode.BLOCK;
+    };
   }
 
   public boolean isStandalone() {
@@ -358,36 +326,6 @@ public final class AgentRuntime {
 
   public Integer agentArgLatencySample() {
     return argLatencySample;
-  }
-
-  private static boolean isControlDisabledToken(String value) {
-    if (!notBlank(value)) {
-      return false;
-    }
-    return switch (value.trim().toLowerCase(Locale.ROOT)) {
-      case "none", "off", "disabled" -> true;
-      default -> false;
-    };
-  }
-
-  /**
-   * The trimmed control setting when it disables polling or names a valid path, else null, so
-   * that an unusable value leaves the next source in charge.
-   */
-  private static String validControl(String value) {
-    if (!notBlank(value)) {
-      return null;
-    }
-    String trimmed = value.trim();
-    if (isControlDisabledToken(trimmed)) {
-      return trimmed;
-    }
-    try {
-      Path.of(trimmed);
-      return trimmed;
-    } catch (java.nio.file.InvalidPathException e) {
-      return null;
-    }
   }
 
   /**
@@ -681,65 +619,7 @@ public final class AgentRuntime {
 
   /** The first source that holds a number, floored at 200 ms; else 2000 ms. */
   static long pollIntervalMillis(String agentArgs) {
-    Long configured =
-        resolveValid(
-            agentArgs, "control_poll_ms", "ohmyrasp.control.poll_ms", "OHMYRASP_CONTROL_POLL_MS", AgentRuntime::parseLongOrNull);
-    return configured == null ? 2000 : Math.max(200, configured);
-  }
-
-  private static Long parseLongOrNull(String value) {
-    try {
-      return Long.valueOf(value.trim());
-    } catch (NumberFormatException e) {
-      return null;
-    }
-  }
-
-  /**
-   * The first of agent argument, system property and environment whose value the parser accepts. A value
-   * the parser rejects (a typo such as mode=blokc) is skipped, so it cannot hide a valid lower-priority
-   * setting and switch protection off.
-   */
-  private static <T> T resolveValid(
-      String agentArgs, String key, String property, String env, java.util.function.Function<String, T> parser) {
-    for (String raw : new String[] {argValue(agentArgs, key), System.getProperty(property), System.getenv(env)}) {
-      if (notBlank(raw)) {
-        T parsed = parser.apply(raw.trim());
-        if (parsed != null) {
-          return parsed;
-        }
-      }
-    }
-    return null;
-  }
-
-  private static Boolean parseBooleanOrNull(String value) {
-    return switch (value.trim().toLowerCase(Locale.ROOT)) {
-      case "true", "1", "yes", "on" -> Boolean.TRUE;
-      case "false", "0", "no", "off" -> Boolean.FALSE;
-      default -> null;
-    };
-  }
-
-  private static String argValue(String agentArgs, String key) {
-    if (agentArgs == null || agentArgs.isBlank()) {
-      return null;
-    }
-    String normalizedKey = key.replace('.', '_').replace('-', '_');
-    for (String item : agentArgs.split("[,;]")) {
-      int separator = item.indexOf('=');
-      if (separator <= 0) {
-        continue;
-      }
-      String itemKey = item.substring(0, separator).trim().replace('.', '_').replace('-', '_');
-      if (itemKey.equalsIgnoreCase(normalizedKey)) {
-        return item.substring(separator + 1);
-      }
-    }
-    return null;
-  }
-
-  private static boolean notBlank(String value) {
-    return value != null && !value.isBlank();
+    return StartupSettings.resolvePollIntervalMillis(
+        agentArgs, StartupSettings.systemProperties(), StartupSettings.systemEnv());
   }
 }

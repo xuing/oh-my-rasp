@@ -102,6 +102,7 @@ fi
 
 src_jar="$java_agent_dir/agent-${track}/build/libs/$jar_name"
 [ -f "$src_jar" ] || { echo "missing built jar: $src_jar" >&2; exit 1; }
+"$repo_root/deploy/shirudo/lib/verify-preload.sh" "$src_jar" "agent-${track}"
 cp "$src_jar" "$pkg/$jar_name"
 
 [ "$jar_only" -eq 0 ] || exit 0

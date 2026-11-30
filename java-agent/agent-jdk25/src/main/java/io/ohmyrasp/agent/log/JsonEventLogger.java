@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.log;
 
+import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.util.Redaction;
@@ -590,40 +591,17 @@ public final class JsonEventLogger {
       String envLog,
       boolean standalone) {
     boolean lockConfig = defaults != null && defaults.lockConfig();
-    String configured = allowedLogOverride(argLog, lockConfig);
-    if (configured != null) {
-      return configured;
-    }
-    configured = allowedLogOverride(sysLog, lockConfig);
-    if (configured != null) {
-      return configured;
-    }
-    configured = allowedLogOverride(envLog, lockConfig);
-    if (configured != null) {
-      return configured;
-    }
-    if (defaults != null && defaults.log() != null && !defaults.log().isBlank()) {
-      return defaults.log().trim();
-    }
-    return standalone ? "stderr" : "/tmp/ohmyrasp-events.jsonl";
-  }
-
-  private static String allowedLogOverride(String value, boolean lockConfig) {
-    if (value == null || value.isBlank()) {
-      return null;
-    }
-    String trimmed = value.trim();
-    if (lockConfig && isSilencingLogTarget(trimmed)) {
-      return null;
-    }
-    return trimmed;
-  }
-
-  private static boolean isSilencingLogTarget(String value) {
-    String normalized = value.toLowerCase(Locale.ROOT);
-    return normalized.equals("none")
-        || normalized.equals("off")
-        || normalized.equals("disabled");
+    String bakedLog = defaults == null ? null : defaults.log();
+    return StartupSettings.resolveLogTarget(
+        lockConfig,
+        bakedLog,
+        argLog,
+        null,
+        sysLog,
+        envLog,
+        standalone,
+        StartupSettings.PRIMARY_DEFAULT_LOG,
+        StartupSettings.STANDALONE_DEFAULT_LOG);
   }
 
   /**
