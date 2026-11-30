@@ -4,14 +4,25 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 mkdir -p "$HOME/.local/opt" "$HOME/.local/bin" "$HOME/.gradle/init.d"
 
-# Ensure non-interactive shells that source ~/.bashrc via BASH_ENV receive exports.
-touch "$HOME/.bashrc"
-sed -i '/case \$- in/,/esac/d' "$HOME/.bashrc" 2>/dev/null || true
-
-ensure_bashrc_line() {
-  local line="$1"
-  grep -qxF "$line" "$HOME/.bashrc" || printf '%s\n' "$line" >> "$HOME/.bashrc"
-}
+# Non-interactive shells read ~/.bashrc through BASH_ENV, and a stock ~/.bashrc returns early for them (its
+# "case $- in ... return" guard). So the exports go above everything else in the file, once, under a marker
+# line. Nothing in the file is removed: the guard has several spellings, and a pattern that deletes one of them
+# deletes other lines of another.
+bashrc="$HOME/.bashrc"
+bashrc_marker='# oh-my-rasp cloud environment (.agents/install.sh)'
+touch "$bashrc"
+if ! grep -qxF "$bashrc_marker" "$bashrc"; then
+  # The trailing x keeps the file's last newlines, which a command substitution drops.
+  bashrc_rest="$(cat "$bashrc"; printf x)"
+  {
+    printf '%s\n' "$bashrc_marker"
+    printf '%s\n' 'export GOTOOLCHAIN=auto'
+    printf '%s\n' 'export GOPATH="$HOME/go"'
+    printf '%s\n' 'export JAVA_HOME="$HOME/.local/jdks/temurin-25"'
+    printf '%s\n' 'export PATH="$HOME/.local/bin:$JAVA_HOME/bin:$GOPATH/bin:$PATH"'
+    printf '%s' "${bashrc_rest%x}"
+  } > "$bashrc"
+fi
 
 arch="$(uname -m)"
 case "$arch" in
@@ -98,12 +109,7 @@ allprojects {
 EOF
 fi
 
-# 5. Persist environment variables in ~/.bashrc
-ensure_bashrc_line 'export GOTOOLCHAIN=auto'
-ensure_bashrc_line 'export GOPATH="$HOME/go"'
-ensure_bashrc_line 'export JAVA_HOME="$HOME/.local/jdks/temurin-25"'
-ensure_bashrc_line 'export PATH="$HOME/.local/bin:$JAVA_HOME/bin:$GOPATH/bin:$PATH"'
-
+# 5. The same variables for the rest of this script (~/.bashrc has them from the top of this file)
 export GOTOOLCHAIN=auto
 export GOPATH="$HOME/go"
 export JAVA_HOME="$jdk25_root"
