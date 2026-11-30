@@ -60,6 +60,11 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LoginResponse"
+  /api/v1/auth/logout:
+    post:
+      responses:
+        "204":
+          description: Current session revoked.
   /api/v1/me:
     get:
       responses:

@@ -16,9 +16,10 @@ import {
   UsersRound,
   X
 } from "lucide-react";
+import { api } from "../lib/api";
 import { useApplications } from "../lib/queries";
 import { ensureScope, selectApplication, selectEnvironment, useAppScope } from "../lib/app-context";
-import { clearSession, isPrivileged, useSession } from "../lib/session";
+import { isPrivileged, useSession } from "../lib/session";
 import { shortId } from "../lib/format";
 import { cn } from "../lib/cn";
 import { useT } from "../i18n";
@@ -63,12 +64,20 @@ const NAV: NavSection[] = [
 export function AppShell() {
   const apps = useApplications();
   const scope = useAppScope();
+  const session = useSession();
+  const navigate = useNavigate();
   const t = useT();
   const [mobileNav, setMobileNav] = useState(false);
 
   useEffect(() => {
     if (apps.data) ensureScope(apps.data);
   }, [apps.data]);
+
+  useEffect(() => {
+    if (!session.token) {
+      void navigate({ to: "/login" });
+    }
+  }, [session.token, navigate]);
 
   const selectedApp = apps.data?.find((a) => a.id === scope.applicationId) ?? null;
 
@@ -294,10 +303,10 @@ function UserMenu() {
             </div>
           </div>
           <button
-            onClick={() => {
-              clearSession();
+            onClick={async () => {
               setOpen(false);
-              navigate({ to: "/login" });
+              await api.logout();
+              void navigate({ to: "/login" });
             }}
             className={cn(
               "flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[13px] text-muted transition-colors hover:bg-raised hover:text-critical"

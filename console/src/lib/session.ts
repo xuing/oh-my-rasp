@@ -63,10 +63,10 @@ export function hasRole(...roles: Role[]): boolean {
 
 export const isPrivileged = () => hasRole("admin", "security_engineer");
 
-// Keep tabs in sync.
+// Keep tabs in sync on sign-in, sign-out, or storage clear.
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
-    if (e.key === STORAGE_KEY) {
+    if (e.key === STORAGE_KEY || e.key === null) {
       current = read();
       for (const l of listeners) l();
     }

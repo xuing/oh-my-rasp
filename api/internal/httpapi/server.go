@@ -429,6 +429,7 @@ func (s *Server) Routes() http.Handler {
 			private.Use(s.limitByClientIP)
 			private.Use(s.requireAuthenticatedUser)
 			private.Use(s.limitAuthenticatedUser)
+			private.With(s.requirePermission(permissionReadProfile)).Post("/auth/logout", strict.PostApiV1AuthLogout)
 			private.With(s.requirePermission(permissionReadProfile)).Get("/me", strict.GetApiV1Me)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications", strict.GetApiV1Applications)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications/export", strict.GetApiV1ApplicationsExport)
@@ -857,7 +858,8 @@ func (s *Server) requireAuthenticatedUser(next http.Handler) http.Handler {
 			s.writeError(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), user)))
+		ctx := withSessionToken(withUser(r.Context(), user), token)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

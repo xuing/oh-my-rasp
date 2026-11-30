@@ -465,6 +465,15 @@ export const api = {
     saveSession({ token: res.session.token, user: res.user });
     return res;
   },
+  async logout() {
+    try {
+      await request<void>("POST", "/auth/logout");
+    } catch {
+      // Best-effort server-side revocation; always clear local session even on 401/network errors.
+    } finally {
+      clearSession();
+    }
+  },
   me: () => request<{ user: SessionUser }>("GET", "/me"),
 
   applications: () => items<Application>(request("GET", "/applications")),

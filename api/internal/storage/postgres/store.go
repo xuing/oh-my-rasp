@@ -262,6 +262,40 @@ func (s *Store) Login(ctx context.Context, email string, password string) (contr
 	return session, user, nil
 }
 
+func (s *Store) Logout(ctx context.Context, token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return control.ErrUnauthorized
+	}
+	tokenHash := hashSecret(token)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	var userID string
+	err = tx.QueryRowContext(ctx, `
+		DELETE FROM sessions
+		WHERE token_hash = $1
+		RETURNING user_id
+	`, tokenHash).Scan(&userID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if userID != "" {
+		if err := s.audit(ctx, tx, userID, "auth.logout", "session", nil); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if s.sessionCache != nil {
+		_ = s.sessionCache.DeleteSession(ctx, tokenHash)
+	}
+	return nil
+}
+
 func (s *Store) UserForToken(ctx context.Context, token string) (control.User, error) {
 	tokenHash := hashSecret(token)
 	if s.sessionCache != nil {
@@ -394,6 +428,22 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 		return control.User{}, err
 	}
 	defer rollback(tx)
+	var previousRolesJSON string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT to_json(roles)::text
+		FROM users
+		WHERE id = $1 AND organization_id = $2
+		FOR UPDATE
+	`, userID, s.organizationID).Scan(&previousRolesJSON); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return control.User{}, control.ErrNotFound
+		}
+		return control.User{}, err
+	}
+	var previousRoles []control.Role
+	if err := json.Unmarshal([]byte(previousRolesJSON), &previousRoles); err != nil {
+		return control.User{}, err
+	}
 	row := tx.QueryRowContext(ctx, `
 		UPDATE users
 		SET name = $3, roles = $4::text[], disabled_at = $5, updated_at = $6
@@ -407,8 +457,9 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 	if err != nil {
 		return control.User{}, err
 	}
+	rolesChanged := !control.RolesEqual(previousRoles, updated.Roles)
 	var revokedSessionHashes []string
-	if updated.DisabledAt != nil {
+	if updated.DisabledAt != nil || rolesChanged {
 		rows, err := tx.QueryContext(ctx, `
 			SELECT token_hash
 			FROM sessions

@@ -1937,6 +1937,9 @@ type ServerInterface interface {
 	// (POST /api/v1/auth/login)
 	PostApiV1AuthLogin(w http.ResponseWriter, r *http.Request)
 
+	// (POST /api/v1/auth/logout)
+	PostApiV1AuthLogout(w http.ResponseWriter, r *http.Request)
+
 	// (GET /api/v1/baseline-findings)
 	GetApiV1BaselineFindings(w http.ResponseWriter, r *http.Request, params GetApiV1BaselineFindingsParams)
 
@@ -2197,6 +2200,11 @@ func (_ Unimplemented) GetApiV1AuditLogs(w http.ResponseWriter, r *http.Request)
 
 // (POST /api/v1/auth/login)
 func (_ Unimplemented) PostApiV1AuthLogin(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /api/v1/auth/logout)
+func (_ Unimplemented) PostApiV1AuthLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3243,6 +3251,20 @@ func (siw *ServerInterfaceWrapper) PostApiV1AuthLogin(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostApiV1AuthLogin(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostApiV1AuthLogout operation middleware
+func (siw *ServerInterfaceWrapper) PostApiV1AuthLogout(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostApiV1AuthLogout(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5516,6 +5538,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/auth/login", wrapper.PostApiV1AuthLogin)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/auth/logout", wrapper.PostApiV1AuthLogout)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/me", wrapper.GetApiV1Me)
 	})
 	r.Group(func(r chi.Router) {
@@ -6284,6 +6309,21 @@ func (response PostApiV1AuthLogin200JSONResponse) VisitPostApiV1AuthLoginRespons
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
+}
+
+type PostApiV1AuthLogoutRequestObject struct {
+}
+
+type PostApiV1AuthLogoutResponseObject interface {
+	VisitPostApiV1AuthLogoutResponse(w http.ResponseWriter) error
+}
+
+type PostApiV1AuthLogout204Response struct {
+}
+
+func (response PostApiV1AuthLogout204Response) VisitPostApiV1AuthLogoutResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
 }
 
 type GetApiV1BaselineFindingsRequestObject struct {
@@ -7309,6 +7349,9 @@ type StrictServerInterface interface {
 	// (POST /api/v1/auth/login)
 	PostApiV1AuthLogin(ctx context.Context, request PostApiV1AuthLoginRequestObject) (PostApiV1AuthLoginResponseObject, error)
 
+	// (POST /api/v1/auth/logout)
+	PostApiV1AuthLogout(ctx context.Context, request PostApiV1AuthLogoutRequestObject) (PostApiV1AuthLogoutResponseObject, error)
+
 	// (GET /api/v1/baseline-findings)
 	GetApiV1BaselineFindings(ctx context.Context, request GetApiV1BaselineFindingsRequestObject) (GetApiV1BaselineFindingsResponseObject, error)
 
@@ -8224,6 +8267,30 @@ func (sh *strictHandler) PostApiV1AuthLogin(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PostApiV1AuthLoginResponseObject); ok {
 		if err := validResponse.VisitPostApiV1AuthLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PostApiV1AuthLogout operation middleware
+func (sh *strictHandler) PostApiV1AuthLogout(w http.ResponseWriter, r *http.Request) {
+	var request PostApiV1AuthLogoutRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostApiV1AuthLogout(ctx, request.(PostApiV1AuthLogoutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostApiV1AuthLogout")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostApiV1AuthLogoutResponseObject); ok {
+		if err := validResponse.VisitPostApiV1AuthLogoutResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

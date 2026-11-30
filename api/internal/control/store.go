@@ -27,6 +27,7 @@ var (
 
 type Store interface {
 	Login(ctx context.Context, email string, password string) (Session, User, error)
+	Logout(ctx context.Context, token string) error
 	UserForToken(ctx context.Context, token string) (User, error)
 	ListUsers(ctx context.Context, queries ...UserQuery) ([]User, error)
 	CreateUser(ctx context.Context, actorID string, input User, password string) (User, error)
@@ -240,6 +241,21 @@ func (s *MemoryStore) Login(_ context.Context, email string, password string) (S
 	return Session{}, User{}, ErrUnauthorized
 }
 
+func (s *MemoryStore) Logout(_ context.Context, token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ErrUnauthorized
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.sessions[token]
+	if ok {
+		delete(s.sessions, token)
+		s.audit(session.UserID, "auth.logout", "session", nil)
+	}
+	return nil
+}
+
 func (s *MemoryStore) UserForToken(_ context.Context, token string) (User, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -314,12 +330,13 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actorID string, userID strin
 			return User{}, fmt.Errorf("%w: cannot remove your own admin role", ErrInvalid)
 		}
 	}
+	rolesChanged := !RolesEqual(current.Roles, user.Roles)
 	user.ID = userID
 	user.Email = current.Email
 	user.PasswordHash = current.PasswordHash
 	user.CreatedAt = current.CreatedAt
 	s.users[userID] = user
-	if user.DisabledAt != nil {
+	if user.DisabledAt != nil || rolesChanged {
 		for token, session := range s.sessions {
 			if session.UserID == userID {
 				delete(s.sessions, token)
@@ -2886,6 +2903,23 @@ func userMatchesQuery(user User, query UserQuery) bool {
 
 func validHumanRole(role Role) bool {
 	return role == RoleAdmin || role == RoleSecurityEngineer || role == RoleViewer
+}
+
+func RolesEqual(a []Role, b []Role) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	counts := make(map[Role]int, len(a))
+	for _, r := range a {
+		counts[r]++
+	}
+	for _, r := range b {
+		if counts[r] == 0 {
+			return false
+		}
+		counts[r]--
+	}
+	return true
 }
 
 func hasRole(roles []Role, role Role) bool {
