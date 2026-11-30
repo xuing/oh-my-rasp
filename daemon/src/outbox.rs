@@ -117,6 +117,7 @@ struct Inner {
     segments: BTreeMap<u64, SegmentMeta>,
     write_seg: u64,
     write_file: Option<File>,
+    wal_dir_needs_sync: bool,
     ack: OutboxAck,
     pending_records: usize,
     pending_bytes: u64,
@@ -246,6 +247,7 @@ impl Outbox {
             segments,
             write_seg,
             write_file: None,
+            wal_dir_needs_sync: false,
             ack: normalized_ack,
             pending_records,
             pending_bytes,
@@ -293,11 +295,12 @@ impl Outbox {
             let line_bytes = line.as_bytes();
             let line_len = line_bytes.len() as u64;
 
+            let write_seg = inner.write_seg;
+            let pre_len = inner.segments.get(&write_seg).map_or(0, |m| m.bytes);
             let file = inner.ensure_write_file()?;
-            file.write_all(line_bytes)
+            write_record_or_truncate(file, pre_len, line_bytes)
                 .context("appending record to WAL segment")?;
 
-            let write_seg = inner.write_seg;
             let meta = inner.segments.entry(write_seg).or_default();
             meta.bytes += line_len;
             meta.records += 1;
@@ -310,6 +313,10 @@ impl Outbox {
 
         if let Some(file) = inner.write_file.as_mut() {
             file.sync_all().context("syncing WAL segment")?;
+        }
+        if inner.wal_dir_needs_sync {
+            util::sync_parent_dir(&inner.wal_dir).context("syncing WAL directory")?;
+            inner.wal_dir_needs_sync = false;
         }
 
         Ok(inner.stats())
@@ -332,7 +339,7 @@ impl Outbox {
             .filter(|&id| id >= inner.ack.segment)
             .collect();
 
-        for seg_id in seg_ids {
+        'segments: for seg_id in seg_ids {
             if items.len() >= max_items {
                 break;
             }
@@ -363,7 +370,7 @@ impl Outbox {
                 }
                 if !buf.ends_with(b"\n") {
                     // Incomplete trailing line (should not happen after recovery).
-                    break;
+                    break 'segments;
                 }
                 let next_offset = cursor_offset + n as u64;
                 let line = String::from_utf8_lossy(&buf);
@@ -381,6 +388,12 @@ impl Outbox {
                         });
                     }
                     Err(err) => {
+                        // If we already collected valid records before this corrupt
+                        // line, stop immediately (never advance into the next segment
+                        // or dead-letter prematurely before those valid items ack).
+                        if !items.is_empty() {
+                            break 'segments;
+                        }
                         tracing::warn!(
                             %err,
                             segment = seg_id,
@@ -393,12 +406,7 @@ impl Outbox {
                             raw: json!({ "corrupt_wal_line": trimmed }),
                         };
                         let _ = inner.write_deadletter(&raw_rec, &format!("corrupt WAL: {err}"));
-                        // If nothing valid has been returned yet, advance ack directly past it.
-                        if items.is_empty() {
-                            inner.advance_ack_locked(next_ack, 1, n as u64)?;
-                        } else {
-                            break;
-                        }
+                        inner.advance_ack_locked(next_ack, 1, n as u64)?;
                     }
                 }
                 cursor_offset = next_offset;
@@ -484,8 +492,11 @@ impl Inner {
     fn ensure_write_file(&mut self) -> Result<&mut File> {
         if self.write_file.is_none() {
             let path = segment_path(&self.wal_dir, self.write_seg);
-            let file = open_append_0600(&path)
+            let (file, created) = open_append_0600_track_create(&path)
                 .with_context(|| format!("opening WAL write segment {}", path.display()))?;
+            if created {
+                self.wal_dir_needs_sync = true;
+            }
             self.write_file = Some(file);
         }
         Ok(self.write_file.as_mut().expect("write file open"))
@@ -494,6 +505,10 @@ impl Inner {
     fn roll_write_segment(&mut self) -> Result<()> {
         if let Some(file) = self.write_file.take() {
             file.sync_all().context("syncing closed WAL segment")?;
+        }
+        if self.wal_dir_needs_sync {
+            util::sync_parent_dir(&self.wal_dir).context("syncing WAL directory")?;
+            self.wal_dir_needs_sync = false;
         }
         self.write_seg += 1;
         Ok(())
@@ -650,12 +665,17 @@ impl Inner {
             }
         }
 
-        let mut file = open_append_0600(&self.deadletter_path).with_context(|| {
-            format!("opening deadletter file {}", self.deadletter_path.display())
-        })?;
-        file.write_all(line.as_bytes())
+        let (mut file, created) = open_append_0600_track_create(&self.deadletter_path)
+            .with_context(|| {
+                format!("opening deadletter file {}", self.deadletter_path.display())
+            })?;
+        let pre_len = file.metadata().map_or(0, |m| m.len());
+        write_record_or_truncate(&mut file, pre_len, line.as_bytes())
             .context("writing deadletter record")?;
         file.sync_all().context("syncing deadletter file")?;
+        if created && let Some(parent) = self.deadletter_path.parent() {
+            let _ = util::sync_parent_dir(parent);
+        }
         self.dead_lettered_total += 1;
         Ok(())
     }
@@ -782,22 +802,63 @@ fn count_unacked_from(path: &Path, start_offset: u64) -> Result<(usize, u64)> {
     Ok((records, bytes))
 }
 
+/// Write `bytes` to `file`; if `write_all` fails after writing a partial prefix,
+/// truncate `file` back to `pre_len` so subsequent appends never concatenate onto
+/// a torn record.
+fn write_record_or_truncate(file: &mut File, pre_len: u64, bytes: &[u8]) -> io::Result<()> {
+    write_with_rollback(file, pre_len, |f| f.write_all(bytes))
+}
+
+fn write_with_rollback(
+    file: &mut File,
+    pre_len: u64,
+    write_fn: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Err(err) = write_fn(file) {
+        let _ = file.set_len(pre_len);
+        let _ = file.sync_all();
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// Open (or create) an append-only file with `O_NOFOLLOW` and `0600` (`fchmod`
-/// on the open descriptor to prevent any world-readable TOCTOU window).
-fn open_append_0600(path: &Path) -> io::Result<File> {
-    let mut opts = OpenOptions::new();
-    opts.create(true).append(true);
+/// on the open descriptor to prevent any world-readable TOCTOU window). Returns
+/// `(file, created_new)` so callers know when to `fsync` the parent directory.
+fn open_append_0600_track_create(path: &Path) -> io::Result<(File, bool)> {
+    let mut create_opts = OpenOptions::new();
+    create_opts.write(true).append(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        opts.custom_flags(util::O_NOFOLLOW).mode(0o600);
-        let file = opts.open(path)?;
+        create_opts.custom_flags(util::O_NOFOLLOW).mode(0o600);
+        match create_opts.open(path) {
+            Ok(file) => {
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+                return Ok((file, true));
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+        let mut open_opts = OpenOptions::new();
+        open_opts
+            .write(true)
+            .append(true)
+            .custom_flags(util::O_NOFOLLOW);
+        let file = open_opts.open(path)?;
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        Ok(file)
+        Ok((file, false))
     }
     #[cfg(not(unix))]
     {
-        opts.open(path)
+        match create_opts.open(path) {
+            Ok(file) => Ok((file, true)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                let file = OpenOptions::new().write(true).append(true).open(path)?;
+                Ok((file, false))
+            }
+            Err(err) => Err(err),
+        }
     }
 }
 
@@ -998,5 +1059,81 @@ mod tests {
         let items = ob.peek_batch(10).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].record.raw["hook"], "h");
+    }
+
+    #[test]
+    fn peek_batch_stops_before_corrupt_line_without_jumping_into_next_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = OutboxOptions {
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+            segment_max_bytes: 1024 * 1024,
+            segment_max_records: 3,
+            deadletter_max_bytes: 1024 * 1024,
+        };
+        let ob = Outbox::open_with_options(dir.path(), opts).unwrap();
+        // Segment 1 has seq 1, 2, 3; segment 2 has seq 4.
+        ob.append_batch(&[wal_record(1), wal_record(2), wal_record(3), wal_record(4)])
+            .unwrap();
+        drop(ob);
+
+        // Corrupt line 2 inside seg-000001.ndjson so segment 1 has [valid(1), corrupt, valid(3)].
+        let seg1 = dir.path().join("outbox/seg-000001.ndjson");
+        let lines: Vec<String> = std::fs::read_to_string(&seg1)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(lines.len(), 3);
+        let rewritten = format!("{}\n{{not-valid-json\n{}\n", lines[0], lines[2]);
+        std::fs::write(&seg1, rewritten).unwrap();
+
+        let ob = Outbox::open_with_options(dir.path(), opts).unwrap();
+
+        // First peek MUST stop before the corrupt line and return ONLY seq 1
+        // (never jumping into segment 2 and never dead-lettering twice).
+        let b1 = ob.peek_batch(10).unwrap();
+        let seqs1: Vec<i64> = b1
+            .iter()
+            .map(|i| i.record.raw["seq"].as_i64().unwrap())
+            .collect();
+        assert_eq!(seqs1, vec![1]);
+        assert_eq!(ob.stats().dead_lettered_total, 0);
+
+        ob.advance_ack(b1[0].next_ack, 1, b1[0].record_bytes)
+            .unwrap();
+
+        // Second peek dead-letters the corrupt line once and delivers seq 3 (seg 1) then seq 4 (seg 2).
+        let b2 = ob.peek_batch(10).unwrap();
+        let seqs2: Vec<i64> = b2
+            .iter()
+            .map(|i| i.record.raw["seq"].as_i64().unwrap())
+            .collect();
+        assert_eq!(seqs2, vec![3, 4]);
+        assert_eq!(ob.stats().dead_lettered_total, 1);
+    }
+
+    #[test]
+    fn partial_write_failure_truncates_segment_back_to_pre_write_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seg-000001.ndjson");
+        let (mut file, created) = open_append_0600_track_create(&path).unwrap();
+        assert!(created);
+        write_record_or_truncate(&mut file, 0, b"{\"seq\":1}\n").unwrap();
+        let pre_len = file.metadata().unwrap().len();
+        assert_eq!(pre_len, 10);
+
+        // Simulate a partial write followed by an I/O error (e.g. ENOSPC).
+        let err = write_with_rollback(&mut file, pre_len, |f| {
+            f.write_all(b"{\"seq\":2,\"torn")?;
+            Err(io::Error::other("simulated disk full"))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("simulated disk full"));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"{\"seq\":1}\n",
+            "partial bytes must be truncated back to pre_len"
+        );
     }
 }

@@ -398,8 +398,41 @@ pub fn backup_path(path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+#[cfg(unix)]
+fn is_trusted_backup_metadata(uid: u32, mode: u32, expected_euid: u32) -> bool {
+    uid == expected_euid && (mode & 0o022) == 0
+}
+
 fn load_valid_backup(bak: &Path) -> Option<ControlState> {
-    let text = crate::util::read_to_string_nofollow(bak).ok()?;
+    use std::io::Read;
+    let mut file = crate::util::open_read_nofollow(bak).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() {
+        tracing::warn!(
+            path = %bak.display(),
+            "ignoring control backup that is not a regular file"
+        );
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let uid = meta.uid();
+        let mode = meta.permissions().mode() & 0o777;
+        let euid = crate::util::current_euid();
+        if !is_trusted_backup_metadata(uid, mode, euid) {
+            tracing::warn!(
+                path = %bak.display(),
+                uid,
+                expected_euid = euid,
+                mode = format!("{mode:04o}"),
+                "refusing untrusted control backup (must be owned by daemon euid with no group/world write bits)"
+            );
+            return None;
+        }
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
     parse_document(&text).ok()
 }
 
@@ -1675,5 +1708,37 @@ mod tests {
         std::fs::write(&path, bad_utf8).unwrap();
         assert!(Controller::load_or_init(&path, Mode::Monitor).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bad_utf8);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backup_rejects_foreign_uid_and_group_or_world_writable_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Pure metadata policy checks.
+        assert!(is_trusted_backup_metadata(1000, 0o600, 1000));
+        assert!(is_trusted_backup_metadata(1000, 0o640, 1000));
+        assert!(!is_trusted_backup_metadata(1001, 0o600, 1000));
+        assert!(!is_trusted_backup_metadata(1000, 0o660, 1000));
+        assert!(!is_trusted_backup_metadata(1000, 0o642, 1000));
+        assert!(!is_trusted_backup_metadata(1000, 0o666, 1000));
+
+        // Real filesystem test: corrupt primary + group-writable .bak -> refused!
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.json");
+        let bak = backup_path(&path);
+        std::fs::write(&path, b"{corrupt").unwrap();
+        std::fs::write(&bak, r#"{"mode":"off","revision":99}"#).unwrap();
+        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o660)).unwrap();
+
+        assert!(
+            Controller::load_or_init(&path, Mode::Block).is_err(),
+            "group-writable .bak must be rejected instead of recovering"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"{corrupt");
+
+        // World-writable .bak is also rejected.
+        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o642)).unwrap();
+        assert!(Controller::load_or_init(&path, Mode::Block).is_err());
     }
 }

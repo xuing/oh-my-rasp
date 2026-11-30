@@ -45,6 +45,16 @@ pub fn epoch_millis_rfc3339(millis: i64) -> Option<String> {
         .ok()
 }
 
+/// Current effective Unix UID (`geteuid(2)`), without adding a `libc` crate dependency.
+#[cfg(unix)]
+pub fn current_euid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: POSIX `geteuid()` is always safe and cannot fail.
+    unsafe { geteuid() }
+}
+
 /// Return true when `path` lies inside `/tmp` (or the platform temp dir).
 pub fn is_in_tmp(path: &Path) -> bool {
     let temp_dir = std::env::temp_dir();
@@ -54,35 +64,78 @@ pub fn is_in_tmp(path: &Path) -> bool {
 }
 
 /// Ensure a directory exists with owner-restricted permissions on Unix (`mode`, e.g. `0o700`).
-/// Refuses to proceed if `path` already exists as a symlink.
+///
+/// Refuses symlinks, non-directories, and directories owned by another UID, and
+/// enforces `mode` on the open `O_NOFOLLOW` directory descriptor (`fchmod`).
 pub fn ensure_private_dir(path: &Path, mode: u32) -> io::Result<()> {
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("refusing to use symlink directory {}", path.display()),
-            ));
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("refusing to use symlink directory {}", path.display()),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("expected directory at {}", path.display()),
+                ));
+            }
         }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(parent)?;
+                }
+                match std::fs::DirBuilder::new().mode(mode).create(path) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = mode;
+                std::fs::create_dir_all(path)?;
+            }
+        }
+        Err(err) => return Err(err),
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        let dir_fd = OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NOFOLLOW)
+            .open(path)?;
+        let meta = dir_fd.metadata()?;
         if !meta.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!("expected directory at {}", path.display()),
             ));
         }
-        return Ok(());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(mode)
-            .create(path)?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = mode;
-        std::fs::create_dir_all(path)?;
+        let euid = current_euid();
+        if meta.uid() != euid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing to use directory {} owned by uid {} (expected euid {})",
+                    path.display(),
+                    meta.uid(),
+                    euid
+                ),
+            ));
+        }
+        if meta.permissions().mode() & 0o777 != mode {
+            dir_fd.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
     }
     Ok(())
 }
@@ -460,5 +513,31 @@ mod tests {
             b"untouched",
             "symlink target must never be modified"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_private_dir_enforces_0700_rejects_symlinks_and_foreign_owners() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+
+        // Loose existing dir owned by current user gets tightened to 0700.
+        let loose = dir.path().join("state");
+        std::fs::create_dir(&loose).unwrap();
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_dir(&loose, 0o700).unwrap();
+        let mode = std::fs::metadata(&loose).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+
+        // Symlink directory is rejected.
+        let link = dir.path().join("link-state");
+        symlink(&loose, &link).unwrap();
+        assert!(ensure_private_dir(&link, 0o700).is_err());
+
+        // When running as non-root, a directory owned by UID 0 (e.g. /tmp) is rejected.
+        if current_euid() != 0 {
+            let err = ensure_private_dir(Path::new("/tmp"), 0o700).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+        }
     }
 }

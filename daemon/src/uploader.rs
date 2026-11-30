@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -27,17 +27,25 @@ use crate::cloud::{CloudClient, UploadError};
 use crate::config::CloudConfig;
 use crate::control::Controller;
 use crate::model::{AgentEvent, CloudIdentity};
-use crate::outbox::{Outbox, OutboxStats};
+use crate::outbox::Outbox;
 use crate::util::{self, now_rfc3339};
 
-/// Persisted agent identity written atomically (`0600`) to
-/// `<buffer_dir>/agent-identity.json` so restarts reuse the existing `agent_id`.
+/// Maximum overall time spent draining pending WAL events during graceful shutdown.
+const DEFAULT_FINAL_FLUSH_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Persisted agent identity + installed policy metadata written atomically
+/// (`0600`) to `<buffer_dir>/agent-identity.json` so restarts reuse the existing
+/// `agent_id` and know which policy version is installed in `control.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PersistedIdentity {
     pub agent_id: String,
     pub backend_url: String,
     pub app_id: String,
     pub environment_id: String,
+    #[serde(default)]
+    pub installed_policy_id: Option<String>,
+    #[serde(default)]
+    pub installed_policy_version: i64,
 }
 
 /// Observable cloud status for the console and Prometheus `/metrics`.
@@ -60,32 +68,54 @@ pub struct CloudStatus {
 }
 
 /// Shared, cheaply-cloneable handle to the live cloud status.
+///
+/// When attached to an [`Outbox`] via [`CloudStatusHandle::with_outbox`],
+/// [`snapshot`](Self::snapshot) reads `pending`, `dropped_total`, and
+/// `dead_lettered_total` directly from the WAL outbox so concurrent tailer and
+/// shipper tasks can never overwrite each other's counters with stale values.
 #[derive(Clone)]
-pub struct CloudStatusHandle(Arc<Mutex<CloudStatus>>);
+pub struct CloudStatusHandle {
+    inner: Arc<Mutex<CloudStatus>>,
+    outbox: Option<Arc<Outbox>>,
+}
 
 impl CloudStatusHandle {
+    #[cfg(test)]
     pub fn new(enabled: bool) -> Self {
         let status = CloudStatus {
             enabled,
             ..Default::default()
         };
-        Self(Arc::new(Mutex::new(status)))
+        Self {
+            inner: Arc::new(Mutex::new(status)),
+            outbox: None,
+        }
+    }
+
+    pub fn with_outbox(enabled: bool, outbox: Arc<Outbox>) -> Self {
+        let status = CloudStatus {
+            enabled,
+            ..Default::default()
+        };
+        Self {
+            inner: Arc::new(Mutex::new(status)),
+            outbox: Some(outbox),
+        }
     }
 
     pub fn snapshot(&self) -> CloudStatus {
-        self.0.lock().expect("status mutex").clone()
-    }
-
-    pub fn sync_outbox(&self, stats: OutboxStats) {
-        self.update(|s| {
-            s.pending = stats.pending;
-            s.dropped_total = stats.dropped_total;
-            s.dead_lettered_total = stats.dead_lettered_total;
-        });
+        let mut snap = self.inner.lock().expect("status mutex").clone();
+        if let Some(outbox) = &self.outbox {
+            let stats = outbox.stats();
+            snap.pending = stats.pending;
+            snap.dropped_total = stats.dropped_total;
+            snap.dead_lettered_total = stats.dead_lettered_total;
+        }
+        snap
     }
 
     fn update(&self, f: impl FnOnce(&mut CloudStatus)) {
-        f(&mut self.0.lock().expect("status mutex"));
+        f(&mut self.inner.lock().expect("status mutex"));
     }
 }
 
@@ -159,7 +189,6 @@ pub fn spawn_cloud_tasks(
     status: CloudStatusHandle,
     shutdown: watch::Receiver<bool>,
 ) -> Vec<tokio::task::JoinHandle<()>> {
-    status.sync_outbox(outbox.stats());
     let Some(client) = client else {
         return Vec::new();
     };
@@ -270,25 +299,47 @@ impl ControlHeartbeatTask {
     }
 
     async fn run(mut self) {
-        // Attempt to reuse persisted agent_id across restarts.
-        if let Some(saved_id) = load_persisted_identity(
+        // Attempt to reuse persisted agent_id + installed policy metadata across
+        // restarts. Reconcile policy via startup heartbeat BEFORE publishing the
+        // identity to the shipper so uploads carry the true installed policy.
+        if let Some(saved) = load_persisted_identity(
             &self.identity_path,
             self.client.base_url(),
             &self.cfg.app_id,
             &self.cfg.environment_id,
         ) {
             tracing::info!(
-                agent_id = %saved_id,
+                agent_id = %saved.agent_id,
                 path = %self.identity_path.display(),
                 "reusing persisted agent identity"
             );
-            self.identity.agent_id = saved_id.clone();
+            self.identity.agent_id = saved.agent_id.clone();
+            let control_has_policy = self
+                .controller
+                .as_ref()
+                .is_none_or(|c| c.snapshot().policy.is_some());
+            if control_has_policy
+                && (saved.installed_policy_id.is_some() || saved.installed_policy_version > 0)
+            {
+                self.installed_policy = Some(PolicyRef {
+                    id: saved.installed_policy_id.clone(),
+                    version: saved.installed_policy_version,
+                });
+                self.identity.policy_id = saved.installed_policy_id.clone();
+                self.identity.policy_version = saved.installed_policy_version;
+            }
             self.status.update(|s| {
                 s.registered = true;
-                s.agent_id = saved_id;
+                s.agent_id = self.identity.agent_id.clone();
+                s.policy_id = self.identity.policy_id.clone();
+                s.policy_version = self.identity.policy_version;
             });
-            self.publish_identity();
+            // Reconcile policy with the control plane first; if startup heartbeat
+            // fails transiently (offline), publish the restored identity anyway.
             self.heartbeat().await;
+            if !self.identity.agent_id.is_empty() && self.identity_tx.borrow().is_none() {
+                self.publish_identity();
+            }
         }
 
         if self.identity.agent_id.is_empty() && !*self.shutdown.borrow() {
@@ -359,6 +410,27 @@ impl ControlHeartbeatTask {
         self.publish_identity();
     }
 
+    fn persist_identity(&self) {
+        if self.identity.agent_id.is_empty() {
+            return;
+        }
+        let persisted = PersistedIdentity {
+            agent_id: self.identity.agent_id.clone(),
+            backend_url: self.client.base_url().to_string(),
+            app_id: self.cfg.app_id.clone(),
+            environment_id: self.cfg.environment_id.clone(),
+            installed_policy_id: self.identity.policy_id.clone(),
+            installed_policy_version: self.identity.policy_version,
+        };
+        if let Err(err) = save_persisted_identity(&self.identity_path, &persisted) {
+            tracing::warn!(
+                %err,
+                path = %self.identity_path.display(),
+                "failed to persist agent identity"
+            );
+        }
+    }
+
     async fn ensure_registered(&mut self) {
         if !self.identity.agent_id.is_empty() {
             return;
@@ -369,19 +441,6 @@ impl ControlHeartbeatTask {
                     self.identity.agent_id = id;
                 }
                 self.backoff.reset();
-                let persisted = PersistedIdentity {
-                    agent_id: self.identity.agent_id.clone(),
-                    backend_url: self.client.base_url().to_string(),
-                    app_id: self.cfg.app_id.clone(),
-                    environment_id: self.cfg.environment_id.clone(),
-                };
-                if let Err(err) = save_persisted_identity(&self.identity_path, &persisted) {
-                    tracing::warn!(
-                        %err,
-                        path = %self.identity_path.display(),
-                        "failed to persist agent identity"
-                    );
-                }
 
                 let assigned = PolicyRef {
                     id: assignment.policy_id,
@@ -390,6 +449,7 @@ impl ControlHeartbeatTask {
                 let reported = self.settle_policy(assigned).await;
                 self.identity.policy_id = reported.id.clone();
                 self.identity.policy_version = reported.version;
+                self.persist_identity();
                 self.status.update(|s| {
                     s.registered = true;
                     s.connected = true;
@@ -426,9 +486,21 @@ impl ControlHeartbeatTask {
                     version: assignment.policy_version,
                 };
                 let reported = self.settle_policy(assigned).await;
+                let prev_policy = (
+                    self.identity.policy_id.clone(),
+                    self.identity.policy_version,
+                );
                 if self.controller.is_some() || reported.id.is_some() {
                     self.identity.policy_id = reported.id.clone();
                     self.identity.policy_version = reported.version;
+                }
+                if prev_policy
+                    != (
+                        self.identity.policy_id.clone(),
+                        self.identity.policy_version,
+                    )
+                {
+                    self.persist_identity();
                 }
                 self.status.update(|s| {
                     s.connected = true;
@@ -520,6 +592,11 @@ struct HttpShipperTask {
     reregister_notify: Arc<Notify>,
     status: CloudStatusHandle,
     backoff: BackoffPolicy,
+    /// Deadline until which uploads are paused (from 429 Retry-After, 5xx, or
+    /// auth errors). Maintained independently of routine heartbeat identity
+    /// updates and respected during graceful shutdown.
+    retry_until: Option<Instant>,
+    final_flush_deadline: Duration,
     shutdown: watch::Receiver<bool>,
 }
 
@@ -544,6 +621,8 @@ impl HttpShipperTask {
             reregister_notify,
             status,
             backoff: BackoffPolicy::default(),
+            retry_until: None,
+            final_flush_deadline: DEFAULT_FINAL_FLUSH_DEADLINE,
             shutdown,
         }
     }
@@ -557,6 +636,44 @@ impl HttpShipperTask {
             if *self.shutdown.borrow() {
                 break;
             }
+
+            // Honor any active retry deadline independently of routine heartbeat
+            // identity refreshes; wake early only on shutdown or when a genuine
+            // 404 re-registration assigns a different non-empty agent_id.
+            if let Some(until) = self.retry_until {
+                if Instant::now() < until {
+                    let prev_agent_id = self
+                        .identity_rx
+                        .borrow()
+                        .as_ref()
+                        .map(|i| i.agent_id.clone());
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(until)) => {
+                            self.retry_until = None;
+                        }
+                        changed = self.identity_rx.changed() => {
+                            if changed.is_ok() {
+                                let new_agent_id = self
+                                    .identity_rx
+                                    .borrow()
+                                    .as_ref()
+                                    .filter(|i| !i.agent_id.is_empty())
+                                    .map(|i| i.agent_id.clone());
+                                if new_agent_id.is_some() && new_agent_id != prev_agent_id {
+                                    self.retry_until = None;
+                                    self.backoff.reset();
+                                }
+                            }
+                        }
+                        _ = self.shutdown.changed() => {
+                            if *self.shutdown.borrow() { break; }
+                        }
+                    }
+                    continue;
+                }
+                self.retry_until = None;
+            }
+
             let ident = self.identity_rx.borrow().clone();
             if let Some(ident) = ident
                 && !ident.agent_id.is_empty()
@@ -564,20 +681,17 @@ impl HttpShipperTask {
             {
                 match self.flush_once(&ident).await {
                     FlushOutcome::More => {
+                        self.retry_until = None;
                         tokio::task::yield_now().await;
                         continue;
                     }
                     FlushOutcome::Backoff(delay) => {
-                        tokio::select! {
-                            _ = sleep(delay) => {}
-                            _ = self.identity_rx.changed() => {}
-                            _ = self.shutdown.changed() => {
-                                if *self.shutdown.borrow() { break; }
-                            }
-                        }
+                        self.retry_until = Some(Instant::now() + delay);
                         continue;
                     }
-                    FlushOutcome::Empty => {}
+                    FlushOutcome::Empty => {
+                        self.retry_until = None;
+                    }
                 }
             }
 
@@ -591,17 +705,28 @@ impl HttpShipperTask {
             }
         }
 
-        // Best-effort single final flush pass on graceful shutdown if registered
-        // and not currently in failure backoff. Remaining events stay safely in
-        // the durable WAL on disk for the next startup.
+        // Bounded final flush on graceful shutdown (only after Task 1 has
+        // finished committing its final WAL batch in main.rs). Respects any
+        // active retry_until deadline and caps total drain time to one overall
+        // deadline (default 5s). Remaining events stay durably in the WAL.
+        let backed_off = self.retry_until.is_some_and(|until| Instant::now() < until);
         let final_ident = self.identity_rx.borrow().clone();
-        if let Some(ident) = final_ident
+        if !backed_off
+            && let Some(ident) = final_ident
             && !ident.agent_id.is_empty()
             && self.outbox.stats().pending > 0
         {
-            let _ = self.flush_once(&ident).await;
+            let deadline = self.final_flush_deadline;
+            let _ = tokio::time::timeout(deadline, async {
+                while self.outbox.stats().pending > 0 {
+                    match self.flush_once(&ident).await {
+                        FlushOutcome::More => continue,
+                        FlushOutcome::Empty | FlushOutcome::Backoff(_) => break,
+                    }
+                }
+            })
+            .await;
         }
-        self.status.sync_outbox(self.outbox.stats());
         tracing::info!("cloud HTTP shipper task stopped");
     }
 
@@ -615,7 +740,6 @@ impl HttpShipperTask {
             }
         };
         if items.is_empty() {
-            self.status.sync_outbox(self.outbox.stats());
             return FlushOutcome::Empty;
         }
 
@@ -626,7 +750,6 @@ impl HttpShipperTask {
                     let _ = self
                         .outbox
                         .dead_letter_and_ack(&item, &format!("serialize error: {err}"));
-                    self.status.sync_outbox(self.outbox.stats());
                     continue;
                 }
             };
@@ -635,13 +758,10 @@ impl HttpShipperTask {
                 let _ = self
                     .outbox
                     .dead_letter_and_ack(&item, "unparseable event JSON in WAL");
-                self.status.sync_outbox(self.outbox.stats());
                 continue;
             };
             if !event.is_detection() {
-                if let Ok(stats) = self.outbox.advance_ack(item.next_ack, 1, item.record_bytes) {
-                    self.status.sync_outbox(stats);
-                }
+                let _ = self.outbox.advance_ack(item.next_ack, 1, item.record_bytes);
                 continue;
             }
 
@@ -654,15 +774,12 @@ impl HttpShipperTask {
                 Ok(()) => {
                     self.backoff.reset();
                     match self.outbox.advance_ack(item.next_ack, 1, item.record_bytes) {
-                        Ok(stats) => {
+                        Ok(_) => {
                             self.status.update(|s| {
                                 s.connected = true;
                                 s.uploaded_total += 1;
                                 s.last_upload_at = Some(now_rfc3339());
                                 s.last_error = None;
-                                s.pending = stats.pending;
-                                s.dropped_total = stats.dropped_total;
-                                s.dead_lettered_total = stats.dead_lettered_total;
                             });
                         }
                         Err(err) => {
@@ -679,13 +796,10 @@ impl HttpShipperTask {
                         "control plane permanently rejected event; moving to deadletter"
                     );
                     match self.outbox.dead_letter_and_ack(&item, &reason) {
-                        Ok(stats) => {
+                        Ok(_) => {
                             self.status.update(|s| {
                                 s.connected = true;
                                 s.last_error = Some(format!("dead-lettered {reason}"));
-                                s.pending = stats.pending;
-                                s.dropped_total = stats.dropped_total;
-                                s.dead_lettered_total = stats.dead_lettered_total;
                             });
                         }
                         Err(err) => {
@@ -764,7 +878,7 @@ pub fn load_persisted_identity(
     expected_backend_url: &str,
     expected_app_id: &str,
     expected_env_id: &str,
-) -> Option<String> {
+) -> Option<PersistedIdentity> {
     let text = util::read_to_string_nofollow(path).ok()?;
     let saved: PersistedIdentity = serde_json::from_str(&text).ok()?;
     if saved.agent_id.trim().is_empty() {
@@ -780,7 +894,7 @@ pub fn load_persisted_identity(
         );
         return None;
     }
-    Some(saved.agent_id)
+    Some(saved)
 }
 
 pub fn save_persisted_identity(path: &Path, ident: &PersistedIdentity) -> Result<()> {
@@ -859,8 +973,10 @@ mod tests {
         policy: String,
         fail_policy: bool,
         heartbeat_404_once: bool,
+        heartbeat_500: bool,
         register_calls: usize,
         heartbeat_calls: Vec<String>,
+        upload_attempts: usize,
         uploads: Vec<(Option<String>, Value)>,
         upload_script: VecDeque<ScriptedUpload>,
     }
@@ -873,8 +989,10 @@ mod tests {
                 policy: "{\"version\":1}".into(),
                 fail_policy: false,
                 heartbeat_404_once: false,
+                heartbeat_500: false,
                 register_calls: 0,
                 heartbeat_calls: Vec::new(),
+                upload_attempts: 0,
                 uploads: Vec::new(),
                 upload_script: VecDeque::new(),
             }
@@ -915,6 +1033,12 @@ mod tests {
                                 Json(json!({ "error": "agent not found" })),
                             );
                         }
+                        if m.heartbeat_500 {
+                            return (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(json!({ "error": "offline" })),
+                            );
+                        }
                         (
                             StatusCode::OK,
                             Json(json!({
@@ -945,12 +1069,11 @@ mod tests {
                             .get("x-idempotency-key")
                             .and_then(|v| v.to_str().ok())
                             .map(str::to_string);
-                        let action = state
-                            .lock()
-                            .unwrap()
-                            .upload_script
-                            .pop_front()
-                            .unwrap_or(ScriptedUpload::Ok);
+                        let action = {
+                            let mut m = state.lock().unwrap();
+                            m.upload_attempts += 1;
+                            m.upload_script.pop_front().unwrap_or(ScriptedUpload::Ok)
+                        };
                         match action {
                             ScriptedUpload::Ok => {
                                 state.lock().unwrap().uploads.push((idem, body));
@@ -1012,7 +1135,7 @@ mod tests {
         };
         let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
         let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
-        let status = CloudStatusHandle::new(true);
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
         let (id_tx, id_rx) = watch::channel(None);
         let (_sd_tx, sd_rx) = watch::channel(false);
         let wal_notify = Arc::new(Notify::new());
@@ -1360,7 +1483,7 @@ mod tests {
         };
         let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
         let wal_notify = Arc::new(Notify::new());
-        let status = CloudStatusHandle::new(true);
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
         let (sd_tx, sd_rx) = watch::channel(false);
 
         let joins = spawn_cloud_tasks(
@@ -1539,5 +1662,288 @@ mod tests {
         let saved2: PersistedIdentity =
             serde_json::from_str(&std::fs::read_to_string(&id_path).unwrap()).unwrap();
         assert_eq!(saved2.agent_id, "a2");
+    }
+
+    #[tokio::test]
+    async fn retry_deadline_survives_same_agent_heartbeat_and_is_respected_on_shutdown() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        // First upload returns HTTP 429 with Retry-After: 30s.
+        mock.lock()
+            .unwrap()
+            .upload_script
+            .push_back(ScriptedUpload::Status(429, Some("30".into())));
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            upload_interval_ms: 100,
+            ..CloudConfig::default()
+        };
+        let buf_cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        outbox
+            .append_batch(&[wal_event(1, "rate-limited")])
+            .unwrap();
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let ident = CloudIdentity {
+            app_id: "app".into(),
+            environment_id: "env".into(),
+            agent_id: "a1".into(),
+            policy_id: Some("p1".into()),
+            policy_version: 1,
+        };
+        let (id_tx, id_rx) = watch::channel(Some(ident.clone()));
+        let (sd_tx, sd_rx) = watch::channel(false);
+        let wal_notify = Arc::new(Notify::new());
+        let shipper = HttpShipperTask::new(
+            cfg,
+            client,
+            outbox.clone(),
+            wal_notify.clone(),
+            id_rx,
+            Arc::new(Notify::new()),
+            status,
+            sd_rx,
+        );
+        let join = tokio::spawn(shipper.run());
+
+        // Wait for first upload attempt to hit HTTP 429 and set retry_until.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mock.lock().unwrap().upload_attempts < 1 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(mock.lock().unwrap().upload_attempts, 1);
+
+        // Simulate routine heartbeat publishing the SAME agent_id: must NOT
+        // cancel the 30s retry_until deadline!
+        let _ = id_tx.send(Some(CloudIdentity {
+            policy_version: 2,
+            ..ident
+        }));
+        wal_notify.notify_one();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(
+            mock.lock().unwrap().upload_attempts,
+            1,
+            "routine heartbeat with same agent_id must not cancel active retry_until"
+        );
+
+        // Shutdown while still within retry_until must NOT send an extra attempt.
+        let _ = sd_tx.send(true);
+        join.await.unwrap();
+        assert_eq!(
+            mock.lock().unwrap().upload_attempts,
+            1,
+            "graceful shutdown must respect active retry_until backoff"
+        );
+        assert_eq!(outbox.stats().pending, 1);
+    }
+
+    #[tokio::test]
+    async fn shutdown_final_flush_respects_overall_deadline() {
+        let mock = Arc::new(Mutex::new(Mock::default()));
+        for _ in 0..5 {
+            mock.lock()
+                .unwrap()
+                .upload_script
+                .push_back(ScriptedUpload::DelayMs(400));
+        }
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            ..CloudConfig::default()
+        };
+        let buf_cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        outbox
+            .append_batch(&[wal_event(1, "s1"), wal_event(2, "s2"), wal_event(3, "s3")])
+            .unwrap();
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let (_id_tx, id_rx) = watch::channel(Some(CloudIdentity {
+            app_id: "app".into(),
+            environment_id: "env".into(),
+            agent_id: "a1".into(),
+            ..Default::default()
+        }));
+        let (_sd_tx, sd_rx) = watch::channel(true); // immediately enter shutdown final flush
+        let mut shipper = HttpShipperTask::new(
+            cfg,
+            client,
+            outbox,
+            Arc::new(Notify::new()),
+            id_rx,
+            Arc::new(Notify::new()),
+            status,
+            sd_rx,
+        );
+        shipper.final_flush_deadline = Duration::from_millis(80);
+
+        let start = Instant::now();
+        shipper.run().await;
+        assert!(
+            start.elapsed() < Duration::from_millis(350),
+            "final shutdown flush must respect overall deadline (took {:?})",
+            start.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn reused_identity_reconciles_installed_policy_before_publishing() {
+        let mock = Arc::new(Mutex::new(Mock {
+            version: 3,
+            policy: "{\"version\":3}".into(),
+            ..Mock::default()
+        }));
+        let addr = mock_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let id_path = dir.path().join("agent-identity.json");
+        let controller = Arc::new(
+            Controller::load_or_init(
+                &dir.path().join("control.json"),
+                crate::control::Mode::Monitor,
+            )
+            .unwrap(),
+        );
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            ..CloudConfig::default()
+        };
+
+        // Startup 1: registers as "a1" and installs policy p3@3 (persisted in agent-identity.json).
+        {
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, mut id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg.clone(),
+                id_path.clone(),
+                client,
+                Some(controller.clone()),
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let _ = tokio::time::timeout(Duration::from_secs(2), id_rx.changed()).await;
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
+        }
+        let saved: PersistedIdentity =
+            serde_json::from_str(&std::fs::read_to_string(&id_path).unwrap()).unwrap();
+        assert_eq!(saved.installed_policy_id.as_deref(), Some("p3"));
+        assert_eq!(saved.installed_policy_version, 3);
+
+        // Startup 2 while offline (heartbeat returns 500): reused identity still
+        // publishes restored installed policy p3@3 rather than version 0.
+        mock.lock().unwrap().heartbeat_500 = true;
+        {
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, mut id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg.clone(),
+                id_path.clone(),
+                client,
+                Some(controller.clone()),
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let _ = tokio::time::timeout(Duration::from_secs(2), id_rx.changed()).await;
+            let published = id_rx.borrow().clone().expect("identity published");
+            assert_eq!(published.agent_id, "a1");
+            assert_eq!(published.policy_id.as_deref(), Some("p3"));
+            assert_eq!(published.policy_version, 3);
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
+        }
+
+        // Startup 3 while online with upgraded policy p4@4: reconciles to p4@4
+        // BEFORE publishing identity to the shipper!
+        {
+            let mut m = mock.lock().unwrap();
+            m.heartbeat_500 = false;
+            m.version = 4;
+            m.policy = "{\"version\":4}".into();
+        }
+        {
+            let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+            let (id_tx, mut id_rx) = watch::channel(None);
+            let (sd_tx, sd_rx) = watch::channel(false);
+            let task = ControlHeartbeatTask::new(
+                cfg,
+                id_path,
+                client,
+                Some(controller),
+                id_tx,
+                Arc::new(Notify::new()),
+                CloudStatusHandle::new(true),
+                sd_rx,
+            );
+            let join = tokio::spawn(task.run());
+            let _ = tokio::time::timeout(Duration::from_secs(2), id_rx.changed()).await;
+            let first_published = id_rx
+                .borrow()
+                .clone()
+                .expect("reconciled identity published");
+            assert_eq!(first_published.agent_id, "a1");
+            assert_eq!(first_published.policy_id.as_deref(), Some("p4"));
+            assert_eq!(first_published.policy_version, 4);
+            let _ = sd_tx.send(true);
+            join.await.unwrap();
+        }
+    }
+
+    #[test]
+    fn status_handle_reads_pending_directly_from_outbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let buf_cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        assert_eq!(status.snapshot().pending, 0);
+
+        outbox
+            .append_batch(&[wal_event(1, "a"), wal_event(2, "b")])
+            .unwrap();
+        assert_eq!(status.snapshot().pending, 2);
+
+        let items = outbox.peek_batch(2).unwrap();
+        for item in &items {
+            outbox
+                .advance_ack(item.next_ack, 1, item.record_bytes)
+                .unwrap();
+        }
+        assert_eq!(status.snapshot().pending, 0);
     }
 }

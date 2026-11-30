@@ -91,8 +91,7 @@ async fn main() -> Result<()> {
     // Durable segmented WAL outbox (never deleted on startup).
     let outbox = Arc::new(Outbox::open(&config.buffer)?);
     let wal_notify = Arc::new(Notify::new());
-    let cloud_status = CloudStatusHandle::new(config.cloud.enabled);
-    cloud_status.sync_outbox(outbox.stats());
+    let cloud_status = CloudStatusHandle::with_outbox(config.cloud.enabled, outbox.clone());
 
     // Cloud uplink (optional). Standalone when not usable.
     let client = if config.cloud.usable() {
@@ -106,8 +105,13 @@ async fn main() -> Result<()> {
         None
     };
 
-    // Shutdown fan-out.
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    // Two-phase shutdown fan-out:
+    //   1. `ingest_shutdown` stops the console servers and Task 1 (Tailer + WAL Writer).
+    //   2. Only after Task 1 finishes its final poll/WAL append/cursor commit does
+    //      `cloud_shutdown` fire so Task 2 (HTTP Shipper) can run its bounded final flush
+    //      over everything Task 1 produced.
+    let (ingest_shutdown_tx, ingest_shutdown_rx) = watch::channel(false);
+    let (cloud_shutdown_tx, cloud_shutdown_rx) = watch::channel(false);
 
     // Tasks 2 & 3: HTTP Shipper + Control / Heartbeat.
     let cloud_joins = uploader::spawn_cloud_tasks(
@@ -118,7 +122,7 @@ async fn main() -> Result<()> {
         outbox.clone(),
         wal_notify.clone(),
         cloud_status.clone(),
-        shutdown_rx.clone(),
+        cloud_shutdown_rx,
     );
 
     // Off-hot-path rate-limited HookMiss warning logger.
@@ -129,67 +133,65 @@ async fn main() -> Result<()> {
     // commits spool.cursor.json ONLY after WAL append succeeds, and notifies Task 2.
     let store_for_tail = store.clone();
     let outbox_for_tail = outbox.clone();
-    let status_for_tail = cloud_status.clone();
     let notify_for_tail = wal_notify.clone();
     let hostname = config.cloud.hostname.clone();
     let mut next_seq: u64 = 1;
     let spool_cfg = config.spool.clone();
     let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
-    let tail_shutdown = shutdown_rx.clone();
+    let tail_shutdown = ingest_shutdown_rx.clone();
     let tailer_join = tokio::spawn(async move {
         let diag_tx = diag_tx;
         tailer::run(spool_cfg, cursor_path, tail_shutdown, move |lines| {
+            let received_at = now_rfc3339();
+            let mut parsed = Vec::with_capacity(lines.len());
             let mut wal_batch = Vec::new();
+            let mut tentative_seq = next_seq;
             for line in lines {
-                if let Some(event) = AgentEvent::parse_line(next_seq, now_rfc3339(), &line.text) {
-                    next_seq += 1;
-                    let dev = line.dev;
-                    let ino = line.ino;
-                    let line_offset = line.line_offset;
-                    route_with_diag(
-                        event,
-                        &store_for_tail,
-                        |ev| {
-                            wal_batch.push(WalRecord {
-                                client_event_id: outbox::client_event_id(
-                                    &hostname,
-                                    dev,
-                                    ino,
-                                    line_offset,
-                                ),
-                                received_at: ev.received_at,
-                                raw: ev.raw,
-                            });
-                        },
-                        Some(&diag_tx),
-                    );
+                if let Some(event) =
+                    AgentEvent::parse_line(tentative_seq, received_at.clone(), &line.text)
+                {
+                    tentative_seq += 1;
+                    if event.class() == EventClass::Detection {
+                        wal_batch.push(WalRecord {
+                            client_event_id: outbox::client_event_id(
+                                &hostname,
+                                line.dev,
+                                line.ino,
+                                line.line_offset,
+                            ),
+                            received_at: event.received_at.clone(),
+                            raw: event.raw.clone(),
+                        });
+                    }
+                    parsed.push(event);
                 }
             }
-            if wal_batch.is_empty() {
-                return true;
+            if !wal_batch.is_empty()
+                && let Err(err) = outbox_for_tail.append_batch(&wal_batch)
+            {
+                tracing::error!(
+                    %err,
+                    batch_len = wal_batch.len(),
+                    "failed to append detections to WAL outbox; deferring spool cursor commit"
+                );
+                return false;
             }
-            match outbox_for_tail.append_batch(&wal_batch) {
-                Ok(stats) => {
-                    status_for_tail.sync_outbox(stats);
-                    notify_for_tail.notify_one();
-                    true
-                }
-                Err(err) => {
-                    tracing::error!(
-                        %err,
-                        batch_len = wal_batch.len(),
-                        "failed to append detections to WAL outbox; deferring spool cursor commit"
-                    );
-                    false
-                }
+            next_seq = tentative_seq;
+            for event in parsed {
+                route_with_diag(event, &store_for_tail, |_| {}, Some(&diag_tx));
             }
+            if !wal_batch.is_empty() {
+                notify_for_tail.notify_one();
+            }
+            true
         })
         .await;
     });
 
     // Bind console listener(s): optional TCP and/or Unix Domain Socket.
     let mut server_tasks = Vec::new();
-    let mut uds_cleanup_path = None;
+    #[cfg(unix)]
+    let mut uds_cleanup: Option<console::UnixSocketCleanup> = None;
 
     if let Some((bind, resolved)) = tcp_console {
         let state = Arc::new(AppState {
@@ -215,7 +217,7 @@ async fn main() -> Result<()> {
             config.spool.path.display(),
             config.control.path.display(),
         );
-        let rx = shutdown_rx.clone();
+        let rx = ingest_shutdown_rx.clone();
         server_tasks.push(tokio::spawn(async move {
             axum::serve(listener, app)
                 .with_graceful_shutdown(wait_for_shutdown(rx))
@@ -227,8 +229,8 @@ async fn main() -> Result<()> {
         #[cfg(unix)]
         {
             let mode = config.console.effective_unix_socket_mode()?;
-            let listener = console::bind_unix_socket(sock_path, mode)?;
-            uds_cleanup_path = Some(sock_path.clone());
+            let bound = console::bind_unix_socket(sock_path, mode)?;
+            uds_cleanup = Some(bound.cleanup);
             let state = Arc::new(AppState {
                 store: store.clone(),
                 controller: controller.clone(),
@@ -244,9 +246,9 @@ async fn main() -> Result<()> {
                 mode = format!("{mode:04o}"),
                 "console unix socket ready"
             );
-            let rx = shutdown_rx.clone();
+            let rx = ingest_shutdown_rx.clone();
             server_tasks.push(tokio::spawn(async move {
-                axum::serve(listener, app)
+                axum::serve(bound.listener, app)
                     .with_graceful_shutdown(wait_for_shutdown(rx))
                     .await
             }));
@@ -260,29 +262,34 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Trigger shutdown on Ctrl-C / SIGTERM.
+    // Trigger Phase 1 shutdown on Ctrl-C / SIGTERM.
+    let signal_ingest_tx = ingest_shutdown_tx.clone();
     tokio::spawn(async move {
         wait_for_signal().await;
         tracing::info!("shutdown signal received");
-        let _ = shutdown_tx.send(true);
+        let _ = signal_ingest_tx.send(true);
     });
 
     if server_tasks.is_empty() {
         tracing::info!("console disabled (neither TCP bind nor unix_socket configured)");
-        wait_for_shutdown(shutdown_rx.clone()).await;
+        wait_for_shutdown(ingest_shutdown_rx.clone()).await;
     } else {
         for task in server_tasks {
             task.await??;
         }
     }
 
-    if let Some(sock_path) = uds_cleanup_path {
-        let _ = std::fs::remove_file(sock_path);
+    #[cfg(unix)]
+    if let Some(cleanup) = uds_cleanup {
+        cleanup.remove_if_owned();
     }
 
-    // Server stopped: let Task 1 commit any final WAL batch + cursor, then
-    // let Tasks 2 & 3 and the diagnostic logger finish cleanly.
+    // Ensure Task 1 has been told to stop even if a server exited early, then
+    // wait for Task 1 to complete its final spool poll, WAL append, and cursor
+    // commit BEFORE triggering Phase 2 shutdown on Tasks 2 & 3.
+    let _ = ingest_shutdown_tx.send(true);
     let _ = tailer_join.await;
+    let _ = cloud_shutdown_tx.send(true);
     for join in cloud_joins {
         let _ = join.await;
     }
@@ -505,5 +512,166 @@ mod tests {
         assert_eq!(stats.retained, 3, "in the attack log");
         assert_eq!(stats.diagnostics, 0);
         assert!(stats.hook_misses.is_empty() && !stats.hook_misses_suppressed);
+    }
+
+    #[tokio::test]
+    async fn two_phase_shutdown_drains_tailer_before_shipper_final_flush() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use axum::routing::post;
+        use axum::{Json, Router};
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let spool_path = dir.path().join("events.jsonl");
+        std::fs::write(&spool_path, "").unwrap();
+        let buf_dir = dir.path().join("buf");
+        let outbox = Arc::new(
+            Outbox::open(&crate::config::BufferConfig {
+                dir: buf_dir.clone(),
+                max_pending: 1000,
+                max_pending_bytes: 1024 * 1024,
+            })
+            .unwrap(),
+        );
+        let uploaded = Arc::new(AtomicUsize::new(0));
+        let uploaded_srv = uploaded.clone();
+
+        let app = Router::new()
+            .route(
+                "/api/v1/agents/register",
+                post(|| async { Json(json!({ "id": "ag-shutdown" })) }),
+            )
+            .route(
+                "/api/v1/agents/{id}/heartbeat",
+                post(|| async { Json(json!({ "status": "ok" })) }),
+            )
+            .route(
+                "/api/v1/events/attack",
+                post(move || {
+                    let uploaded_srv = uploaded_srv.clone();
+                    async move {
+                        uploaded_srv.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({ "status": "ok" }))
+                    }
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let cloud_cfg = crate::config::CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            hostname: "host".into(),
+            heartbeat_interval_s: 60,
+            upload_interval_ms: 60_000,
+            upload_batch_max: 10,
+            request_timeout_s: 2,
+            ..Default::default()
+        };
+        let client = Arc::new(CloudClient::new(cloud_cfg.clone()).unwrap());
+        let wal_notify = Arc::new(Notify::new());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let (ingest_shutdown_tx, ingest_shutdown_rx) = watch::channel(false);
+        let (cloud_shutdown_tx, cloud_shutdown_rx) = watch::channel(false);
+
+        let cloud_joins = uploader::spawn_cloud_tasks(
+            cloud_cfg,
+            buf_dir.clone(),
+            Some(client),
+            None,
+            outbox.clone(),
+            wal_notify.clone(),
+            status.clone(),
+            cloud_shutdown_rx,
+        );
+
+        // Wait for registration before starting shutdown sequence.
+        for _ in 0..50 {
+            if status.snapshot().registered {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(status.snapshot().registered);
+
+        let spool_cfg = crate::config::SpoolConfig {
+            path: spool_path.clone(),
+            poll_interval_ms: 60_000, // Long interval so only Task 1's shutdown poll sees the line.
+            from_start: true,
+            rotate: false,
+            max_bytes: crate::config::DEFAULT_SPOOL_MAX_BYTES,
+        };
+        let outbox_tail = outbox.clone();
+        let notify_tail = wal_notify.clone();
+        let cursor_path = Some(buf_dir.join("spool.cursor.json"));
+        let tailer_join = tokio::spawn(async move {
+            tailer::run(spool_cfg, cursor_path, ingest_shutdown_rx, move |lines| {
+                let batch: Vec<WalRecord> = lines
+                    .iter()
+                    .filter_map(|line| {
+                        let ev = AgentEvent::parse_line(1, now_rfc3339(), &line.text)?;
+                        (ev.class() == EventClass::Detection).then(|| WalRecord {
+                            client_event_id: outbox::client_event_id(
+                                "host",
+                                line.dev,
+                                line.ino,
+                                line.line_offset,
+                            ),
+                            received_at: ev.received_at,
+                            raw: ev.raw,
+                        })
+                    })
+                    .collect();
+                if batch.is_empty() {
+                    return true;
+                }
+                if outbox_tail.append_batch(&batch).is_ok() {
+                    notify_tail.notify_one();
+                    true
+                } else {
+                    false
+                }
+            })
+            .await;
+        });
+
+        // Give tailer one moment to open the empty spool and enter its sleep.
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        // Append a detection right before Phase 1 shutdown.
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&spool_path)
+                .unwrap();
+            writeln!(
+                f,
+                r#"{{"hook":"sql","algorithm":"sql_injection","action":"block","confidence":99}}"#
+            )
+            .unwrap();
+            f.sync_all().unwrap();
+        }
+
+        // Phase 1: stop tailer first and wait for its final poll + WAL commit.
+        let _ = ingest_shutdown_tx.send(true);
+        tailer_join.await.unwrap();
+
+        // Phase 2: now signal cloud tasks so Task 2's final flush uploads the last batch.
+        let _ = cloud_shutdown_tx.send(true);
+        for j in cloud_joins {
+            j.await.unwrap();
+        }
+
+        assert_eq!(uploaded.load(Ordering::SeqCst), 1);
+        assert_eq!(outbox.stats().pending, 0);
+        assert_eq!(status.snapshot().pending, 0);
     }
 }

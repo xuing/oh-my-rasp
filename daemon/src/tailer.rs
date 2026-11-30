@@ -7,8 +7,11 @@
 //!
 //! Cursor persistence (`<buffer_dir>/spool.cursor.json`, `0600`) is driven by an
 //! explicit [`Tailer::commit_cursor`] hook so the caller commits cursor state
-//! only *after* downstream WAL persistence succeeds.
+//! only *after* downstream WAL persistence succeeds. If a batch is not committed
+//! (e.g. WAL append failed), [`Tailer::poll_batch`] re-emits the same pending
+//! batch on the next poll instead of advancing or committing past it.
 
+use std::collections::VecDeque;
 use std::io::{self, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -51,8 +54,16 @@ pub struct TailLine {
     pub text: String,
 }
 
+/// Identity of a drained `.draining` file eligible for unlink after cursor commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrainedReclaim {
+    pub path: PathBuf,
+    pub dev: u64,
+    pub ino: u64,
+}
+
 /// Result of one [`Tailer::poll_batch`] cycle.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct PollBatch {
     pub lines: Vec<TailLine>,
     /// True when the `4 MiB` per-poll budget was exhausted and more bytes may
@@ -61,7 +72,7 @@ pub struct PollBatch {
     /// Set when an opt-in spool reclamation finished draining its `.draining`
     /// file; the caller should unlink it via [`Tailer::finalize_reclaim`] only
     /// *after* committing downstream WAL + cursor state.
-    pub drained_reclaim: Option<PathBuf>,
+    pub drained_reclaim: Option<DrainedReclaim>,
 }
 
 struct ActiveFile {
@@ -77,6 +88,8 @@ struct ActiveFile {
 
 struct DrainingReclaim {
     path: PathBuf,
+    dev: u64,
+    ino: u64,
     deadline: Instant,
 }
 
@@ -90,7 +103,14 @@ pub struct Tailer {
     saved_cursor: Option<SpoolCursor>,
     initialized: bool,
     last_committed: Option<SpoolCursor>,
+    /// Uncommitted batch held until [`Tailer::commit_cursor`] succeeds. If WAL
+    /// append fails, the next `poll_batch()` returns this exact batch again
+    /// rather than advancing or committing past lost lines.
+    pending_batch: Option<PollBatch>,
     draining: Option<DrainingReclaim>,
+    /// Extra renamed files preserved when an external rotator raced with
+    /// `begin_reclaim()` and the path could not be restored cleanly.
+    queued_drains: VecDeque<PathBuf>,
     reclaim_grace: Duration,
     read_buf: Vec<u8>,
 }
@@ -106,7 +126,9 @@ impl Tailer {
             saved_cursor: None,
             initialized: false,
             last_committed: None,
+            pending_batch: None,
             draining: None,
+            queued_drains: VecDeque::new(),
             reclaim_grace: DEFAULT_RECLAIM_GRACE,
             read_buf: vec![0u8; CHUNK_SIZE],
         }
@@ -118,7 +140,7 @@ impl Tailer {
         self
     }
 
-    /// Current in-memory committed cursor (end of the last complete line read).
+    /// Current in-memory cursor (end of the last complete line read).
     pub fn current_cursor(&self) -> Option<SpoolCursor> {
         self.active.as_ref().map(|a| SpoolCursor {
             dev: a.dev,
@@ -127,45 +149,87 @@ impl Tailer {
         })
     }
 
-    /// Atomically persist the current `(dev, ino, offset)` cursor (`0600`).
-    /// Call this only *after* all lines from the latest [`PollBatch`] have been
-    /// durably appended to the downstream WAL outbox.
+    /// Atomically persist the current `(dev, ino, offset)` cursor (`0600`) and
+    /// release any pending uncommitted batch. Call this only *after* all lines
+    /// from the latest [`PollBatch`] have been durably appended to the WAL.
     pub fn commit_cursor(&mut self) -> io::Result<()> {
-        let Some(cursor_path) = &self.cursor_path else {
-            return Ok(());
-        };
-        let Some(cursor) = self.current_cursor() else {
-            return Ok(());
-        };
-        if self.last_committed == Some(cursor) {
-            return Ok(());
-        }
-        if let Some(parent) = cursor_path.parent()
-            && !parent.as_os_str().is_empty()
+        if let Some(cursor_path) = &self.cursor_path
+            && let Some(cursor) = self.current_cursor()
+            && self.last_committed != Some(cursor)
         {
-            crate::util::ensure_private_dir(parent, 0o700)?;
+            if let Some(parent) = cursor_path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                crate::util::ensure_private_dir(parent, 0o700)?;
+            }
+            let json = serde_json::to_vec(&cursor).map_err(io::Error::other)?;
+            crate::util::atomic_write_file(cursor_path, &json, 0o600)?;
+            self.last_committed = Some(cursor);
         }
-        let json = serde_json::to_vec(&cursor).map_err(io::Error::other)?;
-        crate::util::atomic_write_file(cursor_path, &json, 0o600)?;
-        self.last_committed = Some(cursor);
+        self.pending_batch = None;
         Ok(())
     }
 
     /// Unlink a finished `.draining` file once its lines and cursor have been
-    /// durably committed.
-    pub fn finalize_reclaim(&self, path: &Path) {
-        match std::fs::remove_file(path) {
-            Ok(()) => tracing::info!(path = %path.display(), "reclaimed drained spool file"),
+    /// durably committed, verifying that `(dev, ino)` still matches the drained
+    /// descriptor so a raced replacement file is never unlinked.
+    pub fn finalize_reclaim(&self, reclaim: &DrainedReclaim) {
+        match std::fs::symlink_metadata(&reclaim.path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    tracing::warn!(
+                        path = %reclaim.path.display(),
+                        "refusing to unlink symlink at draining spool path"
+                    );
+                    return;
+                }
+                let actual = dev_ino(&meta);
+                if actual != (reclaim.dev, reclaim.ino) {
+                    tracing::warn!(
+                        path = %reclaim.path.display(),
+                        expected_dev = reclaim.dev,
+                        expected_ino = reclaim.ino,
+                        actual_dev = actual.0,
+                        actual_ino = actual.1,
+                        "refusing to unlink draining spool whose (dev, ino) changed"
+                    );
+                    return;
+                }
+                match std::fs::remove_file(&reclaim.path) {
+                    Ok(()) => {
+                        tracing::info!(path = %reclaim.path.display(), "reclaimed drained spool file")
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        tracing::warn!(
+                            %err,
+                            path = %reclaim.path.display(),
+                            "failed to unlink drained spool file"
+                        );
+                    }
+                }
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => {
-                tracing::warn!(%err, path = %path.display(), "failed to unlink drained spool file");
+                tracing::warn!(
+                    %err,
+                    path = %reclaim.path.display(),
+                    "failed to inspect draining spool before unlink"
+                );
             }
         }
     }
 
     /// Perform one bounded poll (at most `4 MiB` in `64 KiB` chunks), returning
     /// every complete line discovered. Does not persist the cursor automatically.
+    ///
+    /// If the previous batch was not committed via [`Tailer::commit_cursor`],
+    /// returns that exact pending batch again without reading or advancing.
     pub async fn poll_batch(&mut self) -> io::Result<PollBatch> {
+        if let Some(pending) = &self.pending_batch {
+            return Ok(pending.clone());
+        }
+
         if !self.initialized {
             self.init_active().await?;
         }
@@ -174,8 +238,8 @@ impl Tailer {
         let mut budget = MAX_BYTES_PER_POLL;
         let mut drained_reclaim = None;
 
-        // 1. If an opt-in spool reclamation is draining, keep reading the old
-        //    inode until both EOF and the grace deadline are reached.
+        // 1. If a spool reclamation (or startup-recovered `.draining` file) is
+        //    draining, keep reading the old inode until both EOF and deadline.
         if self.draining.is_some() {
             let hit_eof = self.read_from_active(&mut budget, &mut lines).await?;
             let ready = self
@@ -184,19 +248,23 @@ impl Tailer {
                 .is_some_and(|d| hit_eof && Instant::now() >= d.deadline);
             if ready {
                 let finished = self.draining.take().expect("draining present");
-                drained_reclaim = Some(finished.path);
+                drained_reclaim = Some(DrainedReclaim {
+                    path: finished.path,
+                    dev: finished.dev,
+                    ino: finished.ino,
+                });
                 self.reset_active();
-                // If the agent already opened a fresh spool at cfg.path, attach
-                // to it at offset 0 and consume any remaining poll budget.
-                if self.try_open_at_zero().await? && budget > 0 {
+                if self.open_next_after_drain().await? && budget > 0 {
                     let _ = self.read_from_active(&mut budget, &mut lines).await?;
                 }
             }
-            return Ok(PollBatch {
+            let batch = PollBatch {
                 lines,
                 has_more: budget == 0,
                 drained_reclaim,
-            });
+            };
+            self.stash_pending_if_needed(&batch);
+            return Ok(batch);
         }
 
         // 2. If no file is open yet (spool did not exist at startup), check if
@@ -206,11 +274,13 @@ impl Tailer {
                 return Ok(PollBatch::default());
             }
             let _ = self.read_from_active(&mut budget, &mut lines).await?;
-            return Ok(PollBatch {
+            let batch = PollBatch {
                 lines,
                 has_more: budget == 0,
                 drained_reclaim: None,
-            });
+            };
+            self.stash_pending_if_needed(&batch);
+            return Ok(batch);
         }
 
         // 3. Active file is open: check path metadata for rotation or truncation.
@@ -225,7 +295,7 @@ impl Tailer {
                 if (path_dev, path_ino) != (active_dev, active_ino) {
                     // Rotation detected via (dev, ino) change, even when the new
                     // file already has len >= old offset. Drain the old open fd
-                    // completely before switching to the new inode at offset 0.
+                    // completely before switching to the next inode at offset 0.
                     let hit_eof = self.read_from_active(&mut budget, &mut lines).await?;
                     if hit_eof {
                         tracing::info!(
@@ -237,7 +307,7 @@ impl Tailer {
                             "spool rotated; drained old inode and switching to new inode at offset 0"
                         );
                         self.reset_active();
-                        if self.try_open_at_zero().await? && budget > 0 {
+                        if self.open_next_after_drain().await? && budget > 0 {
                             let _ = self.read_from_active(&mut budget, &mut lines).await?;
                         }
                     }
@@ -293,17 +363,90 @@ impl Tailer {
             Err(err) => return Err(err),
         }
 
-        Ok(PollBatch {
+        let batch = PollBatch {
             lines,
             has_more: budget == 0,
             drained_reclaim,
-        })
+        };
+        self.stash_pending_if_needed(&batch);
+        Ok(batch)
+    }
+
+    fn stash_pending_if_needed(&mut self, batch: &PollBatch) {
+        if !batch.lines.is_empty() || batch.drained_reclaim.is_some() {
+            self.pending_batch = Some(batch.clone());
+        }
     }
 
     async fn init_active(&mut self) -> io::Result<()> {
         self.initialized = true;
         self.saved_cursor = self.load_cursor();
         self.last_committed = self.saved_cursor;
+
+        // Recover any leftover `.draining` file left by a prior crash before
+        // opening the live spool, unless the persisted cursor has already
+        // advanced to the live spool's inode.
+        let leftover_drain = draining_path(&self.cfg.path);
+        if let Ok(drain_meta) = tokio::fs::symlink_metadata(&leftover_drain).await
+            && drain_meta.is_file()
+        {
+            let (drain_dev, drain_ino) = dev_ino(&drain_meta);
+            let live_matches_saved = if let Some(saved) = self.saved_cursor {
+                tokio::fs::metadata(&self.cfg.path)
+                    .await
+                    .ok()
+                    .is_some_and(|m| dev_ino(&m) == (saved.dev, saved.ino))
+            } else {
+                false
+            };
+
+            if live_matches_saved {
+                tracing::info!(
+                    path = %leftover_drain.display(),
+                    "removing already-drained leftover spool file on startup"
+                );
+                self.finalize_reclaim(&DrainedReclaim {
+                    path: leftover_drain,
+                    dev: drain_dev,
+                    ino: drain_ino,
+                });
+            } else if let Ok((mut file, dev, ino, len)) = open_spool_file(&leftover_drain).await {
+                let start_offset = if !self.cfg.from_start
+                    && let Some(saved) = self.saved_cursor
+                    && (saved.dev, saved.ino) == (dev, ino)
+                    && len >= saved.offset
+                {
+                    saved.offset
+                } else {
+                    0
+                };
+                if start_offset > 0 {
+                    file.seek(SeekFrom::Start(start_offset)).await?;
+                }
+                tracing::info!(
+                    path = %leftover_drain.display(),
+                    dev,
+                    ino,
+                    offset = start_offset,
+                    "recovering leftover draining spool file on startup"
+                );
+                self.active = Some(ActiveFile {
+                    file,
+                    dev,
+                    ino,
+                    read_offset: start_offset,
+                    committed_offset: start_offset,
+                });
+                self.draining = Some(DrainingReclaim {
+                    path: leftover_drain,
+                    dev,
+                    ino,
+                    deadline: Instant::now(),
+                });
+                self.saved_cursor = None;
+                return Ok(());
+            }
+        }
 
         match open_spool_file(&self.cfg.path).await {
             Ok((mut file, dev, ino, len)) => {
@@ -389,6 +532,34 @@ impl Tailer {
         }
     }
 
+    /// After finishing a draining/rotated file, open any queued preserved drain
+    /// file first, else open the live `self.cfg.path` at offset 0.
+    async fn open_next_after_drain(&mut self) -> io::Result<bool> {
+        while let Some(queued) = self.queued_drains.pop_front() {
+            match open_spool_file(&queued).await {
+                Ok((file, dev, ino, _len)) => {
+                    self.active = Some(ActiveFile {
+                        file,
+                        dev,
+                        ino,
+                        read_offset: 0,
+                        committed_offset: 0,
+                    });
+                    self.draining = Some(DrainingReclaim {
+                        path: queued,
+                        dev,
+                        ino,
+                        deadline: Instant::now(),
+                    });
+                    return Ok(true);
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        self.try_open_at_zero().await
+    }
+
     async fn try_open_at_zero(&mut self) -> io::Result<bool> {
         match open_spool_file(&self.cfg.path).await {
             Ok((file, dev, ino, _len)) => {
@@ -413,20 +584,78 @@ impl Tailer {
     }
 
     async fn begin_reclaim(&mut self) {
+        let Some((active_dev, active_ino, active_bytes)) =
+            self.active.as_ref().map(|a| (a.dev, a.ino, a.read_offset))
+        else {
+            return;
+        };
+
         let target = draining_path(&self.cfg.path);
+        // Never overwrite an existing `.draining` file.
+        match tokio::fs::symlink_metadata(&target).await {
+            Ok(_) => {
+                tracing::warn!(
+                    draining = %target.display(),
+                    "skipping spool reclamation because draining file already exists"
+                );
+                return;
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => {
+                tracing::warn!(
+                    %err,
+                    draining = %target.display(),
+                    "failed to check existing draining spool file"
+                );
+                return;
+            }
+        }
+
         match tokio::fs::rename(&self.cfg.path, &target).await {
             Ok(()) => {
-                let bytes = self.active.as_ref().map_or(0, |a| a.read_offset);
-                tracing::info!(
-                    path = %self.cfg.path.display(),
-                    draining = %target.display(),
-                    bytes,
-                    "spool exceeded max_bytes; renamed for drain-and-unlink reclamation"
-                );
-                self.draining = Some(DrainingReclaim {
-                    path: target,
-                    deadline: Instant::now() + self.reclaim_grace,
-                });
+                match tokio::fs::symlink_metadata(&target).await {
+                    Ok(moved_meta) => {
+                        let (moved_dev, moved_ino) = dev_ino(&moved_meta);
+                        if (moved_dev, moved_ino) == (active_dev, active_ino) {
+                            tracing::info!(
+                                path = %self.cfg.path.display(),
+                                draining = %target.display(),
+                                bytes = active_bytes,
+                                "spool exceeded max_bytes; renamed for drain-and-unlink reclamation"
+                            );
+                            self.draining = Some(DrainingReclaim {
+                                path: target,
+                                dev: moved_dev,
+                                ino: moved_ino,
+                                deadline: Instant::now() + self.reclaim_grace,
+                            });
+                        } else {
+                            // An external rotator replaced cfg.path right before our rename:
+                            // do NOT unlink the moved file as our old fd. Restore it if
+                            // cfg.path is free (using hard_link + unlink so we never overwrite
+                            // a newer spool), otherwise queue it to be drained before unlinking.
+                            tracing::warn!(
+                                path = %self.cfg.path.display(),
+                                draining = %target.display(),
+                                expected_ino = active_ino,
+                                moved_ino,
+                                "spool rotated concurrently during reclamation rename; preserving moved file"
+                            );
+                            if std::fs::hard_link(&target, &self.cfg.path).is_ok() {
+                                let _ = std::fs::remove_file(&target);
+                            } else {
+                                self.queued_drains.push_back(target);
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            %err,
+                            draining = %target.display(),
+                            "failed to verify moved draining spool inode; preserving without unlink"
+                        );
+                    }
+                }
             }
             Err(err) => {
                 tracing::warn!(
@@ -498,7 +727,9 @@ impl Tailer {
 
 /// Drive a [`Tailer`] until `shutdown` flips to `true`, invoking `on_batch` for
 /// each batch of complete lines and committing the cursor (plus unlinking any
-/// drained reclaim file) only when `on_batch` succeeds.
+/// drained reclaim file) only when `on_batch` succeeds. If `on_batch` returns
+/// `false`, the cursor is NOT advanced and the failed batch is retried on the
+/// next poll.
 pub async fn run<F>(
     cfg: SpoolConfig,
     cursor_path: Option<PathBuf>,
@@ -517,15 +748,16 @@ pub async fn run<F>(
         let mut has_more = false;
         match tailer.poll_batch().await {
             Ok(batch) => {
-                has_more = batch.has_more;
                 let ok = if batch.lines.is_empty() {
                     true
                 } else {
                     on_batch(&batch.lines)
                 };
                 if ok {
+                    has_more = batch.has_more;
                     if let Err(err) = tailer.commit_cursor() {
                         tracing::warn!(%err, "failed to persist spool cursor");
+                        has_more = false;
                     } else if let Some(reclaim) = batch.drained_reclaim {
                         tailer.finalize_reclaim(&reclaim);
                     }
@@ -542,6 +774,21 @@ pub async fn run<F>(
             _ = shutdown.changed() => {
                 if *shutdown.borrow() { break; }
             }
+        }
+    }
+    // Best-effort final poll on shutdown so events already written to the spool
+    // before SIGTERM are persisted to WAL before Task 2's final flush begins.
+    if let Ok(batch) = tailer.poll_batch().await {
+        let ok = if batch.lines.is_empty() {
+            true
+        } else {
+            on_batch(&batch.lines)
+        };
+        if ok
+            && tailer.commit_cursor().is_ok()
+            && let Some(reclaim) = batch.drained_reclaim
+        {
+            tailer.finalize_reclaim(&reclaim);
         }
     }
     tracing::info!("spool tailer stopped");
@@ -633,6 +880,7 @@ fn dev_ino(_meta: &std::fs::Metadata) -> (u64, u64) {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     fn test_cfg(path: PathBuf, from_start: bool) -> SpoolConfig {
@@ -730,7 +978,6 @@ mod tests {
         let cursor_path = dir.path().join("state").join("spool.cursor.json");
         std::fs::write(&path, b"{\"seq\":1}\n{\"seq\":2}\n{\"seq\":3").unwrap();
 
-        // First run: reads 2 complete lines + buffers trailing partial line.
         let mut t1 = Tailer::new(test_cfg(path.clone(), true), Some(cursor_path.clone()));
         let b1 = t1.poll_batch().await.unwrap();
         let texts1: Vec<&str> = b1.lines.iter().map(|l| l.text.as_str()).collect();
@@ -738,7 +985,6 @@ mod tests {
         assert_eq!(b1.lines[0].line_offset, 0);
         assert_eq!(b1.lines[1].line_offset, 10);
 
-        // Cursor file MUST NOT exist before explicit commit_cursor().
         assert!(!cursor_path.exists());
         t1.commit_cursor().unwrap();
         assert!(cursor_path.exists());
@@ -754,14 +1000,11 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
 
-        // Persisted offset must stop at byte 20 (end of line 2), NOT include
-        // the uncommitted partial line 3.
         let saved: SpoolCursor =
             serde_json::from_str(&std::fs::read_to_string(&cursor_path).unwrap()).unwrap();
         assert_eq!(saved.offset, 20);
         drop(t1);
 
-        // Simulate daemon downtime: agent completes line 3 and appends line 4.
         {
             let mut f = std::fs::OpenOptions::new()
                 .append(true)
@@ -770,14 +1013,72 @@ mod tests {
             f.write_all(b"}\n{\"seq\":4}\n").unwrap();
         }
 
-        // Restart with from_start = false: resumes from persisted cursor and
-        // delivers lines 3 and 4 without duplicating lines 1 and 2.
         let mut t2 = Tailer::new(test_cfg(path.clone(), false), Some(cursor_path.clone()));
         let b2 = t2.poll_batch().await.unwrap();
         let texts2: Vec<&str> = b2.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts2, vec!["{\"seq\":3}", "{\"seq\":4}"]);
         assert_eq!(b2.lines[0].line_offset, 20);
         assert_eq!(b2.lines[1].line_offset, 30);
+    }
+
+    #[tokio::test]
+    async fn failed_wal_batch_is_retried_and_cursor_is_not_committed_until_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let cursor_path = dir.path().join("spool.cursor.json");
+        std::fs::write(&path, b"{\"seq\":1}\n{\"seq\":2}\n").unwrap();
+
+        // Direct Tailer contract: uncommitted batch is re-emitted identically on next poll.
+        let mut t = Tailer::new(test_cfg(path.clone(), true), Some(cursor_path.clone()));
+        let b1 = t.poll_batch().await.unwrap();
+        assert_eq!(b1.lines.len(), 2);
+        // Simulate WAL failure -> do NOT call commit_cursor().
+        assert!(!cursor_path.exists());
+        let b1_retry = t.poll_batch().await.unwrap();
+        assert_eq!(
+            b1_retry.lines, b1.lines,
+            "failed batch must be redelivered instead of advancing past it at EOF"
+        );
+        assert!(!cursor_path.exists());
+        t.commit_cursor().unwrap();
+        assert!(cursor_path.exists());
+        let b_empty = t.poll_batch().await.unwrap();
+        assert!(b_empty.lines.is_empty());
+
+        // Loop contract (`tailer::run`): fail first two attempts, succeed on third.
+        let cursor2 = dir.path().join("spool2.cursor.json");
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let delivered = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (tx, rx) = watch::channel(false);
+
+        let a = attempts.clone();
+        let d = delivered.clone();
+        let handle = tokio::spawn(async move {
+            run(test_cfg(path, true), Some(cursor2), rx, move |lines| {
+                let n = a.fetch_add(1, Ordering::SeqCst);
+                if n < 2 {
+                    return false; // simulated WAL failure
+                }
+                let mut g = d.lock().unwrap();
+                for l in lines {
+                    g.push(l.text.clone());
+                }
+                true
+            })
+            .await;
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while delivered.lock().unwrap().len() < 2 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        let _ = tx.send(true);
+        handle.await.unwrap();
+        assert!(attempts.load(Ordering::SeqCst) >= 3);
+        assert_eq!(
+            *delivered.lock().unwrap(),
+            vec!["{\"seq\":1}", "{\"seq\":2}"]
+        );
     }
 
     #[cfg(unix)]
@@ -797,9 +1098,6 @@ mod tests {
         let old_cursor = tailer.current_cursor().unwrap();
         assert_eq!(old_cursor.offset, 8);
 
-        // Rotate: move old file aside, append a late line to the old inode,
-        // and create a new inode at `path` whose length is MUCH LARGER than
-        // old_cursor.offset (so a `len < offset` check would miss it completely!).
         std::fs::rename(&path, &rotated).unwrap();
         {
             let mut old_f = std::fs::OpenOptions::new()
@@ -843,9 +1141,9 @@ mod tests {
             b1.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
             vec!["{\"a\":1}", "{\"b\":2}"]
         );
+        tailer.commit_cursor().unwrap();
         assert_eq!(tailer.current_cursor().unwrap().offset, 16);
 
-        // Truncate the same inode in place (like copytruncate).
         {
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
@@ -876,8 +1174,6 @@ mod tests {
         assert!(b1.lines.is_empty(), "no complete line emitted");
         assert_eq!(tailer.current_cursor().unwrap().offset, data.len() as u64);
 
-        // Finishing the oversized line with a newline + appending a valid line
-        // recovers cleanly.
         {
             let mut f = std::fs::OpenOptions::new()
                 .append(true)
@@ -897,7 +1193,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.jsonl");
 
-        // Write > 10 MiB of lines (100 bytes per line x 110_000 lines = 11 MB).
         let line_payload = format!("{{\"hook\":\"sql\",\"pad\":\"{}\"}}\n", "x".repeat(76));
         assert_eq!(line_payload.len(), 100);
         let expected_lines = 110_000usize;
@@ -924,6 +1219,7 @@ mod tests {
                 expected_offset += line_payload.len() as u64;
             }
             total_lines += batch.lines.len();
+            tailer.commit_cursor().unwrap();
             if !batch.has_more {
                 break;
             }
@@ -963,12 +1259,12 @@ mod tests {
 
         let b1 = tailer.poll_batch().await.unwrap();
         assert_eq!(b1.lines.len(), 1);
+        tailer.commit_cursor().unwrap();
         let drain_file = draining_path(&path);
         assert!(drain_file.exists(), "spool renamed to .draining");
         assert!(!path.exists(), "original spool path freed for next batch");
         assert!(b1.drained_reclaim.is_none());
 
-        // In-flight append to old inode + fresh append creating a new spool file.
         {
             let mut old_f = std::fs::OpenOptions::new()
                 .append(true)
@@ -985,7 +1281,7 @@ mod tests {
         let reclaim = b2
             .drained_reclaim
             .expect("finished draining old spool file");
-        assert_eq!(reclaim, drain_file);
+        assert_eq!(reclaim.path, drain_file);
         assert!(
             drain_file.exists(),
             ".draining stays until caller commits cursor and calls finalize_reclaim"
@@ -994,5 +1290,85 @@ mod tests {
         tailer.commit_cursor().unwrap();
         tailer.finalize_reclaim(&reclaim);
         assert!(!drain_file.exists(), ".draining unlinked after commit");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recovers_leftover_draining_file_on_startup_and_verifies_inode_before_unlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let drain_file = draining_path(&path);
+        let cursor_path = dir.path().join("spool.cursor.json");
+
+        // Crash left both `.draining` (with unread line 2 after cursor offset 10)
+        // and a brand-new live `events.jsonl` (line 3).
+        std::fs::write(&drain_file, b"{\"seq\":1}\n{\"seq\":2}\n").unwrap();
+        std::fs::write(&path, b"{\"seq\":3}\n").unwrap();
+        let drain_meta = std::fs::metadata(&drain_file).unwrap();
+        let (d_dev, d_ino) = dev_ino(&drain_meta);
+        let saved = SpoolCursor {
+            dev: d_dev,
+            ino: d_ino,
+            offset: 10,
+        };
+        std::fs::write(&cursor_path, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+        let mut tailer = Tailer::new(test_cfg(path.clone(), false), Some(cursor_path.clone()));
+        let b = tailer.poll_batch().await.unwrap();
+        let texts: Vec<&str> = b.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec!["{\"seq\":2}", "{\"seq\":3}"],
+            "must drain remaining bytes from leftover .draining before switching to live spool"
+        );
+        let reclaim = b.drained_reclaim.expect("draining file ready for unlink");
+        assert_eq!((reclaim.dev, reclaim.ino), (d_dev, d_ino));
+        tailer.commit_cursor().unwrap();
+
+        // If `.draining` was replaced by another inode, finalize_reclaim must refuse to unlink it!
+        let swapped = DrainedReclaim {
+            path: drain_file.clone(),
+            dev: d_dev,
+            ino: d_ino.wrapping_add(999_999),
+        };
+        tailer.finalize_reclaim(&swapped);
+        assert!(
+            drain_file.exists(),
+            "finalize_reclaim must not unlink when (dev, ino) mismatches"
+        );
+
+        // Matching (dev, ino) unlinks cleanly.
+        tailer.finalize_reclaim(&reclaim);
+        assert!(!drain_file.exists());
+    }
+
+    #[tokio::test]
+    async fn begin_reclaim_does_not_overwrite_existing_draining_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let drain_file = draining_path(&path);
+
+        std::fs::write(&path, b"{\"seq\":1,\"pad\":\"12345678901234567890\"}\n").unwrap();
+        let mut rot_cfg = test_cfg(path.clone(), true);
+        rot_cfg.rotate = true;
+        rot_cfg.max_bytes = 20;
+
+        // First poll starts after initializing; simulate an existing .draining
+        // file appearing right before reclamation triggers.
+        let mut tailer = Tailer::new(rot_cfg, None);
+        // Initialize active on live path first without triggering reclaim yet.
+        tailer.init_active().await.unwrap();
+        std::fs::write(&drain_file, b"{\"keep\":true}\n").unwrap();
+
+        let _ = tailer.poll_batch().await.unwrap();
+        assert_eq!(
+            std::fs::read(&drain_file).unwrap(),
+            b"{\"keep\":true}\n",
+            "existing .draining file must never be overwritten"
+        );
+        assert!(
+            path.exists(),
+            "live spool not renamed over existing .draining"
+        );
     }
 }

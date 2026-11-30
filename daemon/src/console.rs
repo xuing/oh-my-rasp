@@ -175,18 +175,55 @@ pub fn resolve_tcp_security(
     })
 }
 
-/// Bind a Unix Domain Socket listener, safely replacing only a stale socket
-/// inode (never unlinking a regular file or symlink) and applying `mode`.
+/// A bound Unix Domain Socket listener alongside its inode-verified cleanup token.
 #[cfg(unix)]
-pub fn bind_unix_socket(path: &Path, mode: u32) -> Result<tokio::net::UnixListener> {
-    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+pub struct BoundUnixSocket {
+    pub listener: tokio::net::UnixListener,
+    pub cleanup: UnixSocketCleanup,
+}
 
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating unix socket directory {}", parent.display()))?;
+/// Removes a bound console Unix socket on shutdown only when `path` still points
+/// to the exact socket inode `(dev, ino)` bound at startup.
+#[cfg(unix)]
+#[derive(Debug, Clone)]
+pub struct UnixSocketCleanup {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+#[cfg(unix)]
+impl UnixSocketCleanup {
+    pub fn remove_if_owned(&self) {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        if let Ok(meta) = std::fs::symlink_metadata(&self.path)
+            && meta.file_type().is_socket()
+            && (meta.dev(), meta.ino()) == (self.dev, self.ino)
+        {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
+}
+
+/// Bind a Unix Domain Socket listener safely with zero world-accessible window:
+///
+/// 1. Refuses if `path` is a non-socket or if a live listener responds to `connect()`.
+/// 2. Creates a private `0700` sibling staging directory, binds inside it, applies
+///    `mode` while shielded from other users, records `(dev, ino)`, atomically
+///    `rename`s the socket into `path`, and removes the empty staging directory.
+#[cfg(unix)]
+pub fn bind_unix_socket(path: &Path, mode: u32) -> Result<BoundUnixSocket> {
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            std::fs::create_dir_all(p)
+                .with_context(|| format!("creating unix socket directory {}", p.display()))?;
+            p
+        }
+        _ => Path::new("."),
+    };
+
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
             if !meta.file_type().is_socket() {
@@ -195,8 +232,28 @@ pub fn bind_unix_socket(path: &Path, mode: u32) -> Result<tokio::net::UnixListen
                     path.display()
                 );
             }
-            std::fs::remove_file(path)
-                .with_context(|| format!("removing stale unix socket {}", path.display()))?;
+            match std::os::unix::net::UnixStream::connect(path) {
+                Ok(_) => {
+                    bail!(
+                        "console unix_socket {} is already in use by a live listener",
+                        path.display()
+                    );
+                }
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+                    ) =>
+                {
+                    // Stale socket inode with no active listener; will be atomically replaced.
+                }
+                Err(err) => {
+                    bail!(
+                        "cannot verify whether console unix_socket {} is stale ({err}); refusing to replace",
+                        path.display()
+                    );
+                }
+            }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => {
@@ -205,16 +262,72 @@ pub fn bind_unix_socket(path: &Path, mode: u32) -> Result<tokio::net::UnixListen
         }
     }
 
-    let listener = tokio::net::UnixListener::bind(path)
-        .with_context(|| format!("binding console unix socket {}", path.display()))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).with_context(|| {
-        format!(
-            "setting mode {:04o} on unix socket {}",
-            mode,
-            path.display()
-        )
+    // Bind inside a private `0700` sibling staging dir so the socket is never
+    // exposed with default umask permissions before `chmod` runs.
+    let mut stage_dir = None;
+    for _ in 0..8 {
+        let suffix = crate::util::random_hex(4).context("generating unix socket staging dir")?;
+        let candidate = parent.join(format!(".s.{suffix}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&candidate) {
+            Ok(()) => {
+                crate::util::ensure_private_dir(&candidate, 0o700)?;
+                stage_dir = Some(candidate);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!(
+                        "creating private staging directory for unix socket {}",
+                        path.display()
+                    )
+                });
+            }
+        }
+    }
+    let stage_dir = stage_dir.ok_or_else(|| {
+        anyhow::anyhow!("could not allocate private staging directory for unix socket")
     })?;
-    Ok(listener)
+    let staged_sock = stage_dir.join("s");
+
+    let bind_result = (|| -> Result<BoundUnixSocket> {
+        let listener = tokio::net::UnixListener::bind(&staged_sock).with_context(|| {
+            format!(
+                "binding console unix socket in staging path {}",
+                staged_sock.display()
+            )
+        })?;
+        std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(mode))
+            .with_context(|| {
+                format!(
+                    "setting mode {:04o} on staged unix socket {}",
+                    mode,
+                    staged_sock.display()
+                )
+            })?;
+        let meta = std::fs::symlink_metadata(&staged_sock)?;
+        let (dev, ino) = (meta.dev(), meta.ino());
+        std::fs::rename(&staged_sock, path).with_context(|| {
+            format!(
+                "publishing console unix socket {} into place",
+                path.display()
+            )
+        })?;
+        Ok(BoundUnixSocket {
+            listener,
+            cleanup: UnixSocketCleanup {
+                path: path.to_path_buf(),
+                dev,
+                ino,
+            },
+        })
+    })();
+
+    if bind_result.is_err() {
+        let _ = std::fs::remove_file(&staged_sock);
+    }
+    let _ = std::fs::remove_dir(&stage_dir);
+    bind_result
 }
 
 /// Shared application state handed to every console handler.
@@ -1140,10 +1253,12 @@ mod tests {
 
         let (dir, state) = test_state_with_security(ConsoleSecurity::for_uds(Vec::new()));
         let sock_path = dir.path().join("daemon.sock");
-        let listener = bind_unix_socket(&sock_path, 0o600).unwrap();
+        let bound = bind_unix_socket(&sock_path, 0o600).unwrap();
         let mode = std::fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
 
+        let listener = bound.listener;
+        let cleanup = bound.cleanup;
         let app = router(state.clone());
         let (tx, mut rx) = tokio::sync::watch::channel(false);
         let server = tokio::spawn(async move {
@@ -1178,5 +1293,49 @@ mod tests {
 
         let _ = tx.send(true);
         let _ = server.await;
+        cleanup.remove_if_owned();
+        assert!(!sock_path.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_socket_refuses_live_listener_replaces_stale_and_verifies_inode_on_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock_path = dir.path().join("daemon.sock");
+
+        // 1. Live listener prevents a second daemon from unlinking its socket.
+        let first = bind_unix_socket(&sock_path, 0o600).unwrap();
+        let err = bind_unix_socket(&sock_path, 0o600)
+            .err()
+            .expect("second bind must refuse live listener");
+        assert!(err.to_string().contains("live listener"), "{err:#}");
+        assert!(sock_path.exists());
+
+        // 2. Dropping the first listener leaves a stale socket; a new bind replaces it cleanly.
+        let first_cleanup = first.cleanup;
+        drop(first.listener);
+        let second = bind_unix_socket(&sock_path, 0o600).unwrap();
+
+        // 3. Stale cleanup token from the first socket must NOT unlink the second socket's inode!
+        first_cleanup.remove_if_owned();
+        assert!(
+            sock_path.exists(),
+            "old cleanup token must not remove a replaced socket inode"
+        );
+
+        // 4. Owner cleanup token removes its own socket inode.
+        drop(second.listener);
+        second.cleanup.remove_if_owned();
+        assert!(!sock_path.exists());
+    }
+
+    #[test]
+    fn dashboard_avoids_action_html_injection_and_other_toggle() {
+        assert!(
+            !DASHBOARD_HTML.contains(r#"class="act ${act}""#),
+            "action must not be interpolated unescaped into HTML class attributes"
+        );
+        assert!(DASHBOARD_HTML.contains("function actClass("));
+        assert!(DASHBOARD_HTML.contains("a.key === '(other)'"));
     }
 }

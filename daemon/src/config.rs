@@ -378,13 +378,24 @@ impl Config {
         if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET_MODE") {
             self.console.unix_socket_mode = Some(v);
         }
-        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_TOKEN") {
-            let trimmed = v.trim().to_string();
-            self.console.auth_token = (!trimmed.is_empty()).then_some(trimmed);
-        }
         if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE") {
             let trimmed = v.trim();
-            self.console.auth_token_file = (!trimmed.is_empty()).then(|| PathBuf::from(trimmed));
+            if trimmed.is_empty() {
+                self.console.auth_token_file = None;
+            } else {
+                self.console.auth_token_file = Some(PathBuf::from(trimmed));
+                // Env token-file overrides any lower-precedence inline token from TOML.
+                self.console.auth_token = None;
+            }
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_TOKEN") {
+            let trimmed = v.trim().to_string();
+            if trimmed.is_empty() {
+                self.console.auth_token = None;
+            } else {
+                self.console.auth_token = Some(trimmed);
+                self.console.auth_token_file = None;
+            }
         }
         if let Ok(v) = env("OHMYRASP_DAEMON_CONSOLE_ALLOWED_HOSTS") {
             self.console.allowed_hosts = v
@@ -450,6 +461,9 @@ impl Config {
         }
         if let Some(v) = &cli.console_token_file {
             self.console.auth_token_file = Some(v.clone());
+            // CLI --console-token-file has highest precedence and overrides any
+            // inline token configured via TOML or OHMYRASP_DAEMON_CONSOLE_TOKEN.
+            self.console.auth_token = None;
         }
         if cli.insecure_no_auth {
             self.console.insecure_no_auth = true;
@@ -631,5 +645,62 @@ allowed_hosts = ["rasp.internal"]
             vec!["host1.local", "host2.local"]
         );
         assert!(cfg.console.insecure_no_auth);
+    }
+
+    #[test]
+    fn cli_console_token_file_overrides_env_and_toml_inline_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml_path = dir.path().join("daemon.toml");
+        let cli_token_path = dir.path().join("cli.token");
+        let env_token_path = dir.path().join("env.token");
+        std::fs::write(&cli_token_path, "cli-file-secret\n").unwrap();
+        std::fs::write(&env_token_path, "env-file-secret\n").unwrap();
+        std::fs::write(&toml_path, "[console]\nauth_token = \"toml-inline\"\n").unwrap();
+
+        // 1. CLI --console-token-file overrides both TOML auth_token and env OHMYRASP_DAEMON_CONSOLE_TOKEN.
+        let cfg = load(
+            &[
+                "--config",
+                toml_path.to_str().unwrap(),
+                "--console-token-file",
+                cli_token_path.to_str().unwrap(),
+            ],
+            &[("OHMYRASP_DAEMON_CONSOLE_TOKEN", "env-inline")],
+        )
+        .unwrap();
+        assert_eq!(cfg.console.auth_token, None);
+        assert_eq!(cfg.console.auth_token_file, Some(cli_token_path.clone()));
+        let resolved = crate::console::resolve_tcp_security(
+            &cfg.console,
+            dir.path(),
+            "127.0.0.1:7070".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.security.bearer_token.as_deref(),
+            Some("cli-file-secret")
+        );
+
+        // 2. Env OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE overrides TOML inline auth_token when env inline is unset.
+        let cfg_env_file = load(
+            &["--config", toml_path.to_str().unwrap()],
+            &[(
+                "OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE",
+                env_token_path.to_str().unwrap(),
+            )],
+        )
+        .unwrap();
+        assert_eq!(cfg_env_file.console.auth_token, None);
+        assert_eq!(cfg_env_file.console.auth_token_file, Some(env_token_path));
+        let resolved_env = crate::console::resolve_tcp_security(
+            &cfg_env_file.console,
+            dir.path(),
+            "127.0.0.1:7070".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved_env.security.bearer_token.as_deref(),
+            Some("env-file-secret")
+        );
     }
 }

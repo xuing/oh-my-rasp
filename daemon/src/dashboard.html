@@ -183,7 +183,8 @@ let expanded = new Set();
 
 function fmt(n){ return (n ?? 0).toLocaleString(); }
 function sevClass(c){ if(c>=90) return 'crit'; if(c>=75) return 'high'; if(c>=50) return 'med'; return 'low'; }
-function esc(s){ return String(s ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])); }
+function actClass(a){ return (a === 'block' || a === 'log' || a === 'monitor') ? a : 'log'; }
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
 
 function getToken(){
   try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch(e){ return ''; }
@@ -289,48 +290,123 @@ function renderCloud(cloud, spool, control){
 
 function renderAlgos(byAlgo){
   const box = $('algos');
-  if(!byAlgo || byAlgo.length === 0){ box.innerHTML = '<div class="empty">No algorithms observed yet.</div>'; return; }
-  box.innerHTML = byAlgo.map(a => {
-    const enabled = controlAlgos[a.key] !== false;
-    return `<label class="algo">
-      <span class="name">${esc(a.key)}</span>
-      <span class="cnt">${fmt(a.count)}</span>
-      <span class="switch"><input type="checkbox" data-algo="${esc(a.key)}" ${enabled?'checked':''}/><span class="slot"></span><span class="knob"></span></span>
-    </label>`;
-  }).join('');
-  box.querySelectorAll('input[data-algo]').forEach(cb => {
-    cb.onchange = () => postControl({algorithms: {[cb.dataset.algo]: cb.checked}});
-  });
+  box.textContent = '';
+  if(!byAlgo || byAlgo.length === 0){
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'No algorithms observed yet.';
+    box.appendChild(empty);
+    return;
+  }
+  for(const a of byAlgo){
+    const isOverflow = a.key === '(other)';
+    const row = document.createElement(isOverflow ? 'div' : 'label');
+    row.className = 'algo';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = String(a.key ?? '');
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.textContent = fmt(a.count);
+    row.appendChild(name);
+    row.appendChild(cnt);
+    if(isOverflow){
+      const badge = document.createElement('span');
+      badge.className = 'pill muted';
+      badge.textContent = 'overflow';
+      row.appendChild(badge);
+    } else {
+      const sw = document.createElement('span');
+      sw.className = 'switch';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = controlAlgos[a.key] !== false;
+      cb.onchange = () => postControl({algorithms: {[a.key]: cb.checked}});
+      const slot = document.createElement('span');
+      slot.className = 'slot';
+      const knob = document.createElement('span');
+      knob.className = 'knob';
+      sw.appendChild(cb);
+      sw.appendChild(slot);
+      sw.appendChild(knob);
+      row.appendChild(sw);
+    }
+    box.appendChild(row);
+  }
 }
 
 function renderRows(events){
   const tb = $('rows');
-  if(!events || events.length === 0){ tb.innerHTML = '<tr><td colspan="6" class="empty">No matching events.</td></tr>'; return; }
-  let html = '';
-  for(const e of events){
-    const t = (e.timestamp || e.received_at || '').replace('T',' ').replace('Z','');
-    const act = (e.action || 'log').toLowerCase();
-    const key = e.seq;
-    html += `<tr data-seq="${key}">
-      <td class="nowrap mono" style="color:var(--muted)">${esc(t)}</td>
-      <td class="mono">${esc(e.hook)}</td>
-      <td class="mono">${esc(e.algorithm)}</td>
-      <td><span class="act ${act}">${esc(act)}</span></td>
-      <td class="mono"><span class="sev ${sevClass(e.confidence)}"></span>${esc(e.confidence)}</td>
-      <td>${esc(e.message)}</td>
-    </tr>`;
-    if(expanded.has(key)){
-      html += `<tr><td colspan="6"><div class="raw">${esc(JSON.stringify(e.raw, null, 2))}</div></td></tr>`;
-    }
+  tb.textContent = '';
+  if(!events || events.length === 0){
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 6;
+    td.className = 'empty';
+    td.textContent = 'No matching events.';
+    tr.appendChild(td);
+    tb.appendChild(tr);
+    return;
   }
-  tb.innerHTML = html;
-  tb.querySelectorAll('tr[data-seq]').forEach(tr => {
+  for(const e of events){
+    const t = String(e.timestamp || e.received_at || '').replace('T',' ').replace('Z','');
+    const act = String(e.action || 'log').toLowerCase();
+    const key = Number(e.seq);
+    const tr = document.createElement('tr');
     tr.onclick = () => {
-      const k = Number(tr.dataset.seq);
-      if(expanded.has(k)) expanded.delete(k); else expanded.add(k);
+      if(expanded.has(key)) expanded.delete(key); else expanded.add(key);
       tick(true);
     };
-  });
+
+    const tdTime = document.createElement('td');
+    tdTime.className = 'nowrap mono';
+    tdTime.style.color = 'var(--muted)';
+    tdTime.textContent = t;
+
+    const tdHook = document.createElement('td');
+    tdHook.className = 'mono';
+    tdHook.textContent = String(e.hook ?? '');
+
+    const tdAlgo = document.createElement('td');
+    tdAlgo.className = 'mono';
+    tdAlgo.textContent = String(e.algorithm ?? '');
+
+    const tdAct = document.createElement('td');
+    const actSpan = document.createElement('span');
+    actSpan.className = 'act ' + actClass(act);
+    actSpan.textContent = act;
+    tdAct.appendChild(actSpan);
+
+    const tdConf = document.createElement('td');
+    tdConf.className = 'mono';
+    const sevSpan = document.createElement('span');
+    sevSpan.className = 'sev ' + sevClass(e.confidence);
+    tdConf.appendChild(sevSpan);
+    tdConf.appendChild(document.createTextNode(String(e.confidence ?? '')));
+
+    const tdMsg = document.createElement('td');
+    tdMsg.textContent = String(e.message ?? '');
+
+    tr.appendChild(tdTime);
+    tr.appendChild(tdHook);
+    tr.appendChild(tdAlgo);
+    tr.appendChild(tdAct);
+    tr.appendChild(tdConf);
+    tr.appendChild(tdMsg);
+    tb.appendChild(tr);
+
+    if(expanded.has(key)){
+      const rawTr = document.createElement('tr');
+      const rawTd = document.createElement('td');
+      rawTd.colSpan = 6;
+      const rawDiv = document.createElement('div');
+      rawDiv.className = 'raw';
+      rawDiv.textContent = JSON.stringify(e.raw, null, 2);
+      rawTd.appendChild(rawDiv);
+      rawTr.appendChild(rawTd);
+      tb.appendChild(rawTr);
+    }
+  }
 }
 
 async function tick(force){
