@@ -35,6 +35,15 @@ func main() {
 	server := httpapi.NewServer(store, logger)
 	server.WithAgentArtifactDir(env("OHMYRASP_AGENT_ARTIFACT_DIR", ""))
 	server.WithMetricsCacheTTL(envDuration("OHMYRASP_METRICS_CACHE_TTL", 10*time.Second))
+	if trustedRaw := env("OHMYRASP_TRUSTED_PROXIES", ""); trustedRaw != "" {
+		trustedProxies, err := httpapi.ParseTrustedProxies(trustedRaw)
+		if err != nil {
+			logger.Error("invalid OHMYRASP_TRUSTED_PROXIES", "error", err)
+			os.Exit(1)
+		}
+		server.WithTrustedProxies(trustedProxies)
+		logger.Info("trusted proxies configured", "count", len(trustedProxies))
+	}
 	if metricsToken := env("OHMYRASP_METRICS_TOKEN", ""); metricsToken != "" {
 		server.WithMetricsToken(metricsToken)
 		logger.Info("metrics endpoint authentication enabled")
@@ -47,6 +56,10 @@ func main() {
 			envInt64("OHMYRASP_RATE_LIMIT", 600),
 			envDuration("OHMYRASP_RATE_LIMIT_WINDOW", time.Minute),
 		)
+		if throttleStore, ok := limiter.(httpapi.LoginThrottleStore); ok {
+			server.WithLoginThrottleStore(throttleStore)
+			logger.Info("valkey login throttle store enabled")
+		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	if envBool("OHMYRASP_ALERT_DELIVERY_ENABLED", true) {

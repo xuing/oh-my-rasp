@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,11 +15,44 @@ import (
 )
 
 const (
-	keyRoot            = "ohmyrasp:"
-	sessionPrefix      = "session:"
-	agentPolicyPrefix  = "agent-policy:"
-	policyCacheEpoch   = "agent-policy:epoch"
-	rateLimitKeyPrefix = "ratelimit:"
+	keyRoot             = "ohmyrasp:"
+	sessionPrefix       = "session:"
+	agentPolicyPrefix   = "agent-policy:"
+	policyCacheEpoch    = "agent-policy:epoch"
+	rateLimitKeyPrefix  = "ratelimit:"
+	loginThrottlePrefix = "login-throttle:"
+)
+
+var (
+	rateLimitAllowScript = valkeygo.NewLuaScript(`
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+local pttl = redis.call('PTTL', KEYS[1])
+if pttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  pttl = tonumber(ARGV[1])
+end
+return {count, pttl}
+`)
+
+	loginThrottleFailureScript = valkeygo.NewLuaScript(`
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+if count >= tonumber(ARGV[1]) then
+  redis.call('SET', KEYS[2], '1', 'PX', ARGV[2])
+  redis.call('DEL', KEYS[1])
+  return {count, 1}
+end
+local pttl = redis.call('PTTL', KEYS[1])
+if pttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return {count, 0}
+`)
 )
 
 type Cache struct {
@@ -26,6 +60,8 @@ type Cache struct {
 	// keyPrefix is prepended to every key: "ohmyrasp:" by default,
 	// "ohmyrasp:<namespace>:" after WithKeyNamespace.
 	keyPrefix string
+	// evalInts overrides Lua script execution in unit tests without a live Valkey.
+	evalInts func(ctx context.Context, script *valkeygo.Lua, keys []string, args []string) ([]int64, error)
 }
 
 func New(addr string, username string, password string) (*Cache, error) {
@@ -115,23 +151,76 @@ func (c *Cache) Allow(ctx context.Context, key string, limit int64, window time.
 		return control.RateLimitDecision{Allowed: true, Limit: limit, Remaining: math.MaxInt64}, nil
 	}
 	cacheKey := c.key(rateLimitKeyPrefix + key)
-	count, err := c.client.Do(ctx, c.client.B().Incr().Key(cacheKey).Build()).ToInt64()
+	windowMs := maxInt64(1, window.Milliseconds())
+	values, err := c.execLuaInts(ctx, rateLimitAllowScript, []string{cacheKey}, []string{strconv.FormatInt(windowMs, 10)})
 	if err != nil {
 		return control.RateLimitDecision{}, err
 	}
-	if count == 1 {
-		_ = c.client.Do(ctx, c.client.B().Expire().Key(cacheKey).Seconds(maxInt64(1, int64(window/time.Second))).Build()).Error()
+	if len(values) < 2 {
+		return control.RateLimitDecision{}, fmt.Errorf("unexpected rate limit script result length: %d", len(values))
 	}
+	count, pttl := values[0], values[1]
 	remaining := limit - count
 	if remaining < 0 {
 		remaining = 0
+	}
+	retryAfter := window
+	if pttl > 0 {
+		retryAfter = time.Duration(pttl) * time.Millisecond
 	}
 	return control.RateLimitDecision{
 		Allowed:    count <= limit,
 		Limit:      limit,
 		Remaining:  remaining,
-		RetryAfter: window,
+		RetryAfter: retryAfter,
 	}, nil
+}
+
+func (c *Cache) CheckLoginLockout(ctx context.Context, key string) (time.Duration, bool, error) {
+	lockKey := c.key(loginThrottlePrefix + "lock:" + key)
+	pttl, err := c.client.Do(ctx, c.client.B().Pttl().Key(lockKey).Build()).ToInt64()
+	if err != nil {
+		return 0, true, err
+	}
+	if pttl > 0 {
+		return time.Duration(pttl) * time.Millisecond, false, nil
+	}
+	return 0, true, nil
+}
+
+func (c *Cache) RecordLoginFailure(ctx context.Context, key string, maxFailures int, lockout time.Duration) (bool, error) {
+	if maxFailures <= 0 || lockout <= 0 {
+		return false, nil
+	}
+	failKey := c.key(loginThrottlePrefix + "fail:" + key)
+	lockKey := c.key(loginThrottlePrefix + "lock:" + key)
+	lockoutMs := maxInt64(1, lockout.Milliseconds())
+	values, err := c.execLuaInts(
+		ctx,
+		loginThrottleFailureScript,
+		[]string{failKey, lockKey},
+		[]string{strconv.Itoa(maxFailures), strconv.FormatInt(lockoutMs, 10)},
+	)
+	if err != nil {
+		return false, err
+	}
+	if len(values) < 2 {
+		return false, fmt.Errorf("unexpected login throttle script result length: %d", len(values))
+	}
+	return values[1] == 1, nil
+}
+
+func (c *Cache) ResetLoginFailures(ctx context.Context, key string) error {
+	failKey := c.key(loginThrottlePrefix + "fail:" + key)
+	lockKey := c.key(loginThrottlePrefix + "lock:" + key)
+	return c.client.Do(ctx, c.client.B().Del().Key(failKey, lockKey).Build()).Error()
+}
+
+func (c *Cache) execLuaInts(ctx context.Context, script *valkeygo.Lua, keys []string, args []string) ([]int64, error) {
+	if c.evalInts != nil {
+		return c.evalInts(ctx, script, keys, args)
+	}
+	return script.Exec(ctx, c.client, keys, args).AsIntSlice()
 }
 
 func (c *Cache) getJSON(ctx context.Context, key string, out any) (bool, error) {

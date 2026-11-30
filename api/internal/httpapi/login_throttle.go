@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -18,18 +19,29 @@ const (
 
 	defaultLoginMaxFailures = 5
 	defaultLoginLockout     = 15 * time.Minute
+	defaultLoginMaxEntries  = 10000
 
 	maxLoginBodyPeek = 1 << 20 // 1 MiB
 )
 
-// loginThrottle applies a per-key (IP + account) failed-login backoff. It is an
-// in-process defence that supplements the distributed rate limiter so that
-// credential stuffing is throttled even when the shared limiter is unavailable.
+// LoginThrottleStore backs failed-login lockout tracking in a shared store
+// (such as Valkey) so multiple API replicas enforce the same account lockouts.
+type LoginThrottleStore interface {
+	CheckLoginLockout(ctx context.Context, key string) (retryAfter time.Duration, allowed bool, err error)
+	RecordLoginFailure(ctx context.Context, key string, maxFailures int, lockout time.Duration) (locked bool, err error)
+	ResetLoginFailures(ctx context.Context, key string) error
+}
+
+// loginThrottle applies a per-key (IP + account) failed-login backoff. When a
+// LoginThrottleStore (Valkey) is configured it uses that shared store; when
+// absent (or temporarily unreachable) it falls back to a bounded in-memory map.
 type loginThrottle struct {
 	mu          sync.Mutex
 	entries     map[string]*loginThrottleEntry
 	maxFailures int
 	lockout     time.Duration
+	maxEntries  int
+	store       LoginThrottleStore
 }
 
 type loginThrottleEntry struct {
@@ -39,17 +51,51 @@ type loginThrottleEntry struct {
 }
 
 func newLoginThrottle(maxFailures int, lockout time.Duration) *loginThrottle {
+	return newLoginThrottleWithLimit(maxFailures, lockout, defaultLoginMaxEntries)
+}
+
+func newLoginThrottleWithLimit(maxFailures int, lockout time.Duration, maxEntries int) *loginThrottle {
 	if maxFailures <= 0 {
 		maxFailures = defaultLoginMaxFailures
 	}
 	if lockout <= 0 {
 		lockout = defaultLoginLockout
 	}
+	if maxEntries <= 0 {
+		maxEntries = defaultLoginMaxEntries
+	}
 	return &loginThrottle{
 		entries:     make(map[string]*loginThrottleEntry),
 		maxFailures: maxFailures,
 		lockout:     lockout,
+		maxEntries:  maxEntries,
 	}
+}
+
+func (t *loginThrottle) check(ctx context.Context, key string, now time.Time) (time.Duration, bool) {
+	if t.store != nil {
+		retry, allowed, err := t.store.CheckLoginLockout(ctx, key)
+		if err == nil {
+			return retry, allowed
+		}
+	}
+	return t.retryAfter(key, now)
+}
+
+func (t *loginThrottle) fail(ctx context.Context, key string, now time.Time) {
+	if t.store != nil {
+		if _, err := t.store.RecordLoginFailure(ctx, key, t.maxFailures, t.lockout); err == nil {
+			return
+		}
+	}
+	t.recordFailure(key, now)
+}
+
+func (t *loginThrottle) succeed(ctx context.Context, key string) {
+	if t.store != nil {
+		_ = t.store.ResetLoginFailures(ctx, key)
+	}
+	t.recordSuccess(key)
 }
 
 // retryAfter reports whether a login attempt for key is currently permitted. If
@@ -76,7 +122,16 @@ func (t *loginThrottle) recordFailure(key string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	entry := t.entries[key]
-	if entry == nil || now.Sub(entry.updatedAt) > t.lockout {
+	if entry == nil {
+		if len(t.entries) >= t.maxEntries {
+			t.evictLocked(now)
+		}
+		entry = &loginThrottleEntry{}
+		t.entries[key] = entry
+	} else if !entry.lockedUntil.IsZero() && !entry.lockedUntil.After(now) {
+		entry = &loginThrottleEntry{}
+		t.entries[key] = entry
+	} else if entry.lockedUntil.IsZero() && now.Sub(entry.updatedAt) > t.lockout {
 		entry = &loginThrottleEntry{}
 		t.entries[key] = entry
 	}
@@ -85,6 +140,43 @@ func (t *loginThrottle) recordFailure(key string, now time.Time) {
 	if entry.failures >= t.maxFailures {
 		entry.lockedUntil = now.Add(t.lockout)
 		entry.failures = 0
+	}
+}
+
+func (t *loginThrottle) evictLocked(now time.Time) {
+	for key, entry := range t.entries {
+		if (!entry.lockedUntil.IsZero() && !entry.lockedUntil.After(now)) ||
+			(entry.lockedUntil.IsZero() && now.Sub(entry.updatedAt) > t.lockout) {
+			delete(t.entries, key)
+		}
+	}
+	if len(t.entries) < t.maxEntries {
+		return
+	}
+	// Prefer evicting the oldest unlocked entry so a flood of single-failure
+	// attempts cannot displace actively locked-out attackers.
+	var oldestUnlockedKey string
+	var oldestUnlockedAt time.Time
+	var oldestAnyKey string
+	var oldestAnyAt time.Time
+	for key, entry := range t.entries {
+		if oldestAnyKey == "" || entry.updatedAt.Before(oldestAnyAt) {
+			oldestAnyKey = key
+			oldestAnyAt = entry.updatedAt
+		}
+		if !entry.lockedUntil.After(now) {
+			if oldestUnlockedKey == "" || entry.updatedAt.Before(oldestUnlockedAt) {
+				oldestUnlockedKey = key
+				oldestUnlockedAt = entry.updatedAt
+			}
+		}
+	}
+	if oldestUnlockedKey != "" {
+		delete(t.entries, oldestUnlockedKey)
+		return
+	}
+	if oldestAnyKey != "" {
+		delete(t.entries, oldestAnyKey)
 	}
 }
 
@@ -102,8 +194,8 @@ func (s *Server) throttleLogin(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		key := loginThrottleKey(clientIP(r), peekLoginEmail(r))
-		if retry, ok := s.loginThrottle.retryAfter(key, s.clock()); !ok {
+		key := loginThrottleKey(s.clientIP(r), peekLoginEmail(r))
+		if retry, ok := s.loginThrottle.check(r.Context(), key, s.clock()); !ok {
 			s.writeLoginLocked(w, retry)
 			return
 		}
@@ -111,9 +203,9 @@ func (s *Server) throttleLogin(next http.HandlerFunc) http.HandlerFunc {
 		next(wrapped, r)
 		switch status := wrapped.Status(); {
 		case status == http.StatusUnauthorized:
-			s.loginThrottle.recordFailure(key, s.clock())
+			s.loginThrottle.fail(r.Context(), key, s.clock())
 		case status >= 200 && status < 300:
-			s.loginThrottle.recordSuccess(key)
+			s.loginThrottle.succeed(r.Context(), key)
 		}
 	}
 }

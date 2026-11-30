@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type Server struct {
 	rateLimiter      RateLimiter
 	rateLimit        int64
 	rateLimitWindow  time.Duration
+	trustedProxies   []netip.Prefix
 	metrics          *metricsRecorder
 	agentArtifactDir string
 	now              func() time.Time
@@ -58,6 +60,60 @@ func (s *Server) WithRateLimiter(limiter RateLimiter, limit int64, window time.D
 	s.rateLimit = limit
 	s.rateLimitWindow = window
 	return s
+}
+
+// WithLoginThrottleStore configures a distributed backing store (such as Valkey)
+// for login failure throttling. When nil, the bounded in-memory throttle is used.
+func (s *Server) WithLoginThrottleStore(store LoginThrottleStore) *Server {
+	if s.loginThrottle == nil {
+		s.loginThrottle = newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout)
+	}
+	s.loginThrottle.store = store
+	return s
+}
+
+// WithTrustedProxies configures the CIDRs/IPs allowed to supply forwarded client
+// IP headers (X-Forwarded-For, X-Real-IP). When empty, forwarded headers are
+// ignored and direct RemoteAddr is always used.
+func (s *Server) WithTrustedProxies(prefixes []netip.Prefix) *Server {
+	s.trustedProxies = append([]netip.Prefix(nil), prefixes...)
+	return s
+}
+
+// ParseTrustedProxies parses a comma-separated list of IP addresses or CIDRs
+// (such as "10.0.0.0/8,127.0.0.1,::1") into normalized prefixes.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	prefixes := make([]netip.Prefix, 0, len(parts))
+	for _, part := range parts {
+		token := strings.TrimSpace(part)
+		if token == "" {
+			continue
+		}
+		if strings.Contains(token, "/") {
+			prefix, err := netip.ParsePrefix(token)
+			if err != nil {
+				return nil, fmt.Errorf("invalid trusted proxy CIDR %q: %w", token, err)
+			}
+			addr := prefix.Addr().Unmap()
+			bits := prefix.Bits()
+			if prefix.Addr().Is4In6() {
+				bits -= 96
+			}
+			prefixes = append(prefixes, netip.PrefixFrom(addr, bits).Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(token)
+		if err != nil {
+			return nil, fmt.Errorf("invalid trusted proxy IP %q: %w", token, err)
+		}
+		addr = addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
 }
 
 func (s *Server) WithAgentArtifactDir(dir string) *Server {
@@ -360,28 +416,31 @@ func optionalString(value string) *string {
 func (s *Server) Routes() http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
-	router.Use(middleware.RealIP)
 	router.Use(s.logRequests)
-	router.Use(s.limitRequests)
 	router.Use(middleware.Recoverer)
 
 	strict := s.openAPIStrictHandler()
 
 	router.Get("/healthz", strict.GetHealthz)
 	router.Get("/readyz", s.handleReadyz)
-	router.Get("/v1/version", strict.GetV1Version)
-	router.Get("/metrics", s.handleMetrics)
-	router.Get("/v1/service/app/get", s.legacyDaemonApplication)
-	router.Get("/v1/service/command", s.legacyDaemonCommandWebsocket)
-	router.Post("/v1/service/command/daemon_set/inject", s.legacyDaemonSetInject)
-	router.Get("/v1/service/dl/agent/info", s.legacyDaemonArtifactInfo)
-	router.Get("/v1/service/dl/agent", s.daemonArtifactDownload)
-	router.Get("/v2/service/dl/agent", s.daemonArtifactDownload)
+
+	router.Group(func(limited chi.Router) {
+		limited.Use(s.limitRequests)
+		limited.Get("/v1/version", strict.GetV1Version)
+		limited.Get("/metrics", s.handleMetrics)
+		limited.Get("/v1/service/app/get", s.legacyDaemonApplication)
+		limited.Get("/v1/service/command", s.legacyDaemonCommandWebsocket)
+		limited.Post("/v1/service/command/daemon_set/inject", s.legacyDaemonSetInject)
+		limited.Get("/v1/service/dl/agent/info", s.legacyDaemonArtifactInfo)
+		limited.Get("/v1/service/dl/agent", s.daemonArtifactDownload)
+		limited.Get("/v2/service/dl/agent", s.daemonArtifactDownload)
+	})
 
 	router.Route("/api/v1", func(api chi.Router) {
-		api.Post("/auth/login", s.throttleLogin(strict.PostApiV1AuthLogin))
+		api.With(s.limitRequests).Post("/auth/login", s.throttleLogin(strict.PostApiV1AuthLogin))
 
 		api.Group(func(private chi.Router) {
+			private.Use(s.limitRequests)
 			private.Use(s.requireAuthenticatedUser)
 			private.With(s.requirePermission(permissionReadProfile)).Get("/me", strict.GetApiV1Me)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications", strict.GetApiV1Applications)
@@ -573,82 +632,85 @@ func (s *Server) Routes() http.Handler {
 			})
 		})
 
-		api.Post("/agents/register", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitRequests).Post("/agents/register", func(w http.ResponseWriter, r *http.Request) {
 			strict.PostApiV1AgentsRegister(w, r, generated.PostApiV1AgentsRegisterParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
-		api.Post("/agents/{agentID}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitRequests).Post("/agents/{agentID}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
 			strict.PostApiV1AgentsAgentIDHeartbeat(w, r, chi.URLParam(r, "agentID"), generated.PostApiV1AgentsAgentIDHeartbeatParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
-		api.Get("/agents/{agentID}/policy", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitRequests).Get("/agents/{agentID}/policy", func(w http.ResponseWriter, r *http.Request) {
 			strict.GetApiV1AgentsAgentIDPolicy(w, r, chi.URLParam(r, "agentID"), generated.GetApiV1AgentsAgentIDPolicyParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
-		api.Post("/daemon/workloads/report", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1DaemonWorkloadsReport(w, r, generated.PostApiV1DaemonWorkloadsReportParams{
-				XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+		api.Group(func(ingest chi.Router) {
+			ingest.Use(s.limitRequests)
+			ingest.Post("/daemon/workloads/report", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1DaemonWorkloadsReport(w, r, generated.PostApiV1DaemonWorkloadsReportParams{
+					XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+				})
 			})
-		})
-		api.Post("/daemon/injection-reports", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1DaemonInjectionReports(w, r, generated.PostApiV1DaemonInjectionReportsParams{
-				XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+			ingest.Post("/daemon/injection-reports", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1DaemonInjectionReports(w, r, generated.PostApiV1DaemonInjectionReportsParams{
+					XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+				})
 			})
-		})
-		api.Get("/daemon/commands", func(w http.ResponseWriter, r *http.Request) {
-			strict.GetApiV1DaemonCommands(w, r, generated.GetApiV1DaemonCommandsParams{
-				XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+			ingest.Get("/daemon/commands", func(w http.ResponseWriter, r *http.Request) {
+				strict.GetApiV1DaemonCommands(w, r, generated.GetApiV1DaemonCommandsParams{
+					XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+				})
 			})
-		})
-		api.Get("/daemon/app", s.daemonApplication)
-		api.Get("/daemon/artifacts/agent/info", s.daemonArtifactInfo)
-		api.Get("/daemon/artifacts/agent", s.daemonArtifactDownload)
-		api.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsAttack(w, r, generated.PostApiV1EventsAttackParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Get("/daemon/app", s.daemonApplication)
+			ingest.Get("/daemon/artifacts/agent/info", s.daemonArtifactInfo)
+			ingest.Get("/daemon/artifacts/agent", s.daemonArtifactDownload)
+			ingest.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsAttack(w, r, generated.PostApiV1EventsAttackParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/events/hook", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsHook(w, r, generated.PostApiV1EventsHookParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/events/hook", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsHook(w, r, generated.PostApiV1EventsHookParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/events/performance", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsPerformance(w, r, generated.PostApiV1EventsPerformanceParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/events/performance", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsPerformance(w, r, generated.PostApiV1EventsPerformanceParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/events/crash", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsCrash(w, r, generated.PostApiV1EventsCrashParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/events/crash", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsCrash(w, r, generated.PostApiV1EventsCrashParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/events/error", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsError(w, r, generated.PostApiV1EventsErrorParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/events/error", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsError(w, r, generated.PostApiV1EventsErrorParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/dependencies", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1Dependencies(w, r, generated.PostApiV1DependenciesParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/dependencies", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1Dependencies(w, r, generated.PostApiV1DependenciesParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/baseline-findings", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1BaselineFindings(w, r, generated.PostApiV1BaselineFindingsParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/baseline-findings", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1BaselineFindings(w, r, generated.PostApiV1BaselineFindingsParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
 		})
 	})
@@ -662,7 +724,7 @@ func (s *Server) limitRequests(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		decision, err := s.rateLimiter.Allow(r.Context(), rateLimitKey(r), s.rateLimit, s.rateLimitWindow)
+		decision, err := s.rateLimiter.Allow(r.Context(), s.rateLimitKey(r), s.rateLimit, s.rateLimitWindow)
 		if err != nil {
 			// The limiter backend is unavailable. Fail OPEN for ordinary traffic
 			// to preserve availability, but fail CLOSED for the login endpoint so
@@ -1217,7 +1279,7 @@ func hasAnyRole(user control.User, roles []control.Role) bool {
 	return false
 }
 
-func rateLimitKey(r *http.Request) string {
+func (s *Server) rateLimitKey(r *http.Request) string {
 	auth := r.Header.Get("Authorization")
 	token := strings.TrimPrefix(auth, "Bearer ")
 	if token != "" && token != auth {
@@ -1231,20 +1293,79 @@ func rateLimitKey(r *http.Request) string {
 	if appID != "" {
 		return "app:" + appID
 	}
-	return "ip:" + clientIP(r)
+	return "ip:" + s.clientIP(r)
 }
 
-func clientIP(r *http.Request) string {
-	host := r.RemoteAddr
-	if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
-		host = realIP
-	} else if forwardedFor := r.Header.Get("X-Forwarded-For"); forwardedFor != "" {
-		host = strings.TrimSpace(strings.Split(forwardedFor, ",")[0])
+func (s *Server) isTrustedProxy(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, prefix := range s.trustedProxies {
+		if prefix.Contains(addr) {
+			return true
+		}
 	}
-	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
-		host = parsedHost
+	return false
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	peerHost := extractHost(r.RemoteAddr)
+	peerAddr, err := parseIP(peerHost)
+	if err != nil {
+		return peerHost
 	}
-	return host
+	if len(s.trustedProxies) == 0 || !s.isTrustedProxy(peerAddr) {
+		return peerAddr.String()
+	}
+	if forwardedFor := r.Header.Get("X-Forwarded-For"); forwardedFor != "" {
+		if ip, ok := s.extractForwardedForIP(forwardedFor); ok {
+			return ip
+		}
+		return peerAddr.String()
+	}
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		if addr, err := parseIP(extractHost(realIP)); err == nil {
+			return addr.String()
+		}
+	}
+	return peerAddr.String()
+}
+
+func (s *Server) extractForwardedForIP(header string) (string, bool) {
+	parts := strings.Split(header, ",")
+	var leftmostValid netip.Addr
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(parts[i])
+		if candidate == "" {
+			continue
+		}
+		addr, err := parseIP(extractHost(candidate))
+		if err != nil {
+			return "", false
+		}
+		leftmostValid = addr
+		if !s.isTrustedProxy(addr) {
+			return addr.String(), true
+		}
+	}
+	if leftmostValid.IsValid() {
+		return leftmostValid.String(), true
+	}
+	return "", false
+}
+
+func extractHost(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if parsedHost, _, err := net.SplitHostPort(trimmed); err == nil {
+		return parsedHost
+	}
+	return strings.Trim(trimmed, "[]")
+}
+
+func parseIP(host string) (netip.Addr, error) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return addr.Unmap(), nil
 }
 
 func shortHash(value string) string {
