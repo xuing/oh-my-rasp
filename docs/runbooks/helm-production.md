@@ -41,7 +41,7 @@ OHMYRASP_METRICS_TOKEN
 
 When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only); `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` still references `ohmyrasp-control-env` unless `api.env.bootstrapAdminPassword` is explicitly set.
 
-Background worker tuning (`api.env.alertDelivery*`, `api.env.eventOutboxDrain*`), `api.env.metricsCacheTtl`, and `api.env.trustedProxies` (`OHMYRASP_TRUSTED_PROXIES`, comma-separated proxy/ingress IPs or CIDRs; empty by default so forwarded headers are ignored unless explicitly trusted) are exposed in `values.yaml`. `api.replicas` defaults to `1` so alert delivery and outbox drain workers do not duplicate work across replicas.
+Background worker tuning (`api.env.alertDelivery*`, `api.env.eventOutboxDrain*`), `api.env.metricsCacheTtl`, and `api.env.trustedProxies` (`OHMYRASP_TRUSTED_PROXIES`, comma-separated proxy/ingress IPs or CIDRs; empty by default so forwarded headers are ignored unless explicitly trusted) are exposed in `values.yaml`. `api.replicas` supports multi-replica HA (default pinned in `deploy/helm/ohmyrasp-control/values.yaml`) because alert delivery and outbox drain workers coordinate via Postgres `FOR UPDATE SKIP LOCKED` leases.
 
 ## Ingress and TLS
 

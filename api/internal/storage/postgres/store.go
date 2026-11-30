@@ -1530,57 +1530,169 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 // It backs the EventOutboxWorker and closes the analytics data-loss gap left by
 // migration 018's unused idx_event_ingest_outbox_delivery partial index.
 func (s *Store) DrainEventOutbox(ctx context.Context, limit int) (int, error) {
+	return s.DrainEventOutboxWithLease(ctx, control.NewID("outbox"), limit, 60*time.Second)
+}
+
+// DrainEventOutboxWithLease uses two-phase lease claiming so multiple API
+// replicas can drain event_ingest_outbox concurrently without duplicating work
+// or holding a Postgres transaction open during ClickHouse I/O.
+func (s *Store) DrainEventOutboxWithLease(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error) {
 	if s.analytics == nil {
 		return 0, nil
+	}
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		workerID = control.NewID("outbox")
+	}
+	events, err := s.ClaimEventOutbox(ctx, workerID, limit, leaseTTL)
+	if err != nil || len(events) == 0 {
+		return 0, err
+	}
+	deliveredIDs := make([]string, 0, len(events))
+	for i, event := range events {
+		if err := s.analytics.IngestEvent(ctx, event); err != nil {
+			if len(deliveredIDs) > 0 {
+				_ = s.CompleteEventOutboxDelivery(ctx, workerID, deliveredIDs)
+			}
+			remainingIDs := make([]string, 0, len(events)-i)
+			for _, rem := range events[i:] {
+				remainingIDs = append(remainingIDs, rem.ID)
+			}
+			_ = s.ReleaseEventOutboxLease(ctx, workerID, remainingIDs)
+			return len(deliveredIDs), err
+		}
+		deliveredIDs = append(deliveredIDs, event.ID)
+	}
+	if err := s.CompleteEventOutboxDelivery(ctx, workerID, deliveredIDs); err != nil {
+		return 0, err
+	}
+	return len(deliveredIDs), nil
+}
+
+// ClaimEventOutbox runs TX 1 of outbox draining: claims up to limit undelivered
+// rows whose lease is empty or expired using FOR UPDATE SKIP LOCKED and commits
+// the lease before any ClickHouse I/O takes place.
+func (s *Store) ClaimEventOutbox(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]control.SecurityEvent, error) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return nil, fmt.Errorf("%w: worker_id is required", control.ErrInvalid)
 	}
 	if limit <= 0 {
 		limit = 100
 	}
-	events, err := s.undeliveredOutboxEvents(ctx, limit)
-	if err != nil {
-		return 0, err
+	if leaseTTL <= 0 {
+		leaseTTL = 60 * time.Second
 	}
-	drained := 0
-	for _, event := range events {
-		if err := s.analytics.IngestEvent(ctx, event); err != nil {
-			// Stop on the first failure; the batch is retried on the next tick so
-			// events remain durably queued rather than being lost.
-			return drained, err
-		}
-		if _, err := s.db.ExecContext(ctx, `
-			UPDATE event_ingest_outbox
-			SET delivered_to_clickhouse_at = $2
-			WHERE id = $1
-		`, event.ID, s.now().UTC()); err != nil {
-			return drained, err
-		}
-		drained++
-	}
-	return drained, nil
-}
-
-func (s *Store) undeliveredOutboxEvents(ctx context.Context, limit int) ([]control.SecurityEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, type, application_id, environment_id, agent_id, COALESCE(policy_id, ''), policy_version,
-			hook, algorithm, severity, message, attributes::text, occurred_at, deleted_at, COALESCE(deleted_by, '')
-		FROM event_ingest_outbox
-		WHERE delivered_to_clickhouse_at IS NULL
-		ORDER BY ingested_at ASC
-		LIMIT $1
-	`, limit)
+	now := s.now().UTC()
+	leaseUntil := now.Add(leaseTTL)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer rollback(tx)
+	rows, err := tx.QueryContext(ctx, `
+		WITH candidates AS (
+			SELECT id
+			FROM event_ingest_outbox
+			WHERE delivered_to_clickhouse_at IS NULL
+				AND (lease_until IS NULL OR lease_until <= $1)
+			ORDER BY ingested_at ASC, id ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE event_ingest_outbox AS e
+		SET claimed_by = $3,
+			lease_until = $4
+		FROM candidates
+		WHERE e.id = candidates.id
+		RETURNING e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
+			e.hook, e.algorithm, e.severity, e.message, e.attributes::text, e.occurred_at, e.deleted_at, COALESCE(e.deleted_by, '')
+	`, now, limit, workerID, leaseUntil)
+	if err != nil {
+		return nil, err
+	}
 	events := make([]control.SecurityEvent, 0, limit)
 	for rows.Next() {
 		event, err := scanEventRows(rows)
 		if err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		events = append(events, event)
 	}
-	return events, rows.Err()
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
+// CompleteEventOutboxDelivery runs TX 2 of outbox draining: marks claimed events
+// delivered to ClickHouse and clears their worker lease.
+func (s *Store) CompleteEventOutboxDelivery(ctx context.Context, workerID string, eventIDs []string) error {
+	if len(eventIDs) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	args := make([]any, 0, len(eventIDs)+2)
+	args = append(args, s.now().UTC(), strings.TrimSpace(workerID))
+	for _, id := range eventIDs {
+		args = append(args, id)
+	}
+	query := fmt.Sprintf(`
+		UPDATE event_ingest_outbox
+		SET delivered_to_clickhouse_at = $1,
+			claimed_by = NULL,
+			lease_until = NULL
+		WHERE id IN (%s)
+			AND delivered_to_clickhouse_at IS NULL
+			AND (claimed_by = $2 OR claimed_by IS NULL)
+	`, sqlPlaceholders(3, len(eventIDs)))
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ReleaseEventOutboxLease clears leases held by workerID on undelivered events
+// after a transient analytics failure so the next tick can retry promptly.
+func (s *Store) ReleaseEventOutboxLease(ctx context.Context, workerID string, eventIDs []string) error {
+	if len(eventIDs) == 0 {
+		return nil
+	}
+	args := make([]any, 0, len(eventIDs)+1)
+	args = append(args, strings.TrimSpace(workerID))
+	for _, id := range eventIDs {
+		args = append(args, id)
+	}
+	query := fmt.Sprintf(`
+		UPDATE event_ingest_outbox
+		SET claimed_by = NULL,
+			lease_until = NULL
+		WHERE id IN (%s)
+			AND delivered_to_clickhouse_at IS NULL
+			AND claimed_by = $1
+	`, sqlPlaceholders(2, len(eventIDs)))
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func sqlPlaceholders(start int, count int) string {
+	parts := make([]string, count)
+	for i := 0; i < count; i++ {
+		parts[i] = fmt.Sprintf("$%d", start+i)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // UndeliveredEventOutboxCount returns the number of events still awaiting
@@ -2691,12 +2803,14 @@ func (s *Store) ListQueuedAlertDeliveries(ctx context.Context, limit int) ([]con
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, COALESCE(application_id, ''), alert_rule_id, alert_rule_name, event_id, event_type, severity,
-			target, status, attempts, last_error, created_at, delivered_at
+			target, status, GREATEST(attempts, attempt_count), last_error, created_at, delivered_at
 		FROM alert_deliveries
-		WHERE organization_id = $1 AND status = 'queued'
-		ORDER BY created_at ASC
-		LIMIT $2
-	`, s.organizationID, limit)
+		WHERE organization_id = $1
+			AND status = 'queued'
+			AND (next_attempt_at IS NULL OR next_attempt_at <= $2)
+		ORDER BY created_at ASC, id ASC
+		LIMIT $3
+	`, s.organizationID, s.now().UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -2712,6 +2826,137 @@ func (s *Store) ListQueuedAlertDeliveries(ctx context.Context, limit int) ([]con
 	return deliveries, rows.Err()
 }
 
+// ClaimAlertDeliveries runs TX 1 of alert delivery: claims up to limit queued
+// deliveries whose retry timer and previous worker lease have expired using
+// FOR UPDATE SKIP LOCKED and commits the lease before HTTP I/O begins.
+func (s *Store) ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]control.AlertDelivery, error) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return nil, fmt.Errorf("%w: worker_id is required", control.ErrInvalid)
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if leaseTTL <= 0 {
+		leaseTTL = 60 * time.Second
+	}
+	now := s.now().UTC()
+	leaseUntil := now.Add(leaseTTL)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer rollback(tx)
+	rows, err := tx.QueryContext(ctx, `
+		WITH candidates AS (
+			SELECT id
+			FROM alert_deliveries
+			WHERE organization_id = $1
+				AND status = 'queued'
+				AND (next_attempt_at IS NULL OR next_attempt_at <= $2)
+				AND (lease_until IS NULL OR lease_until <= $2)
+			ORDER BY created_at ASC, id ASC
+			LIMIT $3
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE alert_deliveries AS d
+		SET claimed_by = $4,
+			lease_until = $5
+		FROM candidates
+		WHERE d.id = candidates.id
+		RETURNING d.id, COALESCE(d.application_id, ''), d.alert_rule_id, d.alert_rule_name, d.event_id, d.event_type, d.severity,
+			d.target, d.status, GREATEST(d.attempts, d.attempt_count), d.last_error, d.created_at, d.delivered_at,
+			COALESCE(d.claimed_by, ''), d.lease_until, d.next_attempt_at
+	`, s.organizationID, now, limit, workerID, leaseUntil)
+	if err != nil {
+		return nil, err
+	}
+	deliveries := make([]control.AlertDelivery, 0, limit)
+	for rows.Next() {
+		delivery, err := scanAlertDeliveryWithLease(rows)
+		if err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		deliveries = append(deliveries, delivery)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return deliveries, nil
+}
+
+// CompleteAlertDelivery runs TX 2 of alert delivery: updates a claimed row to
+// delivered, failed, or queued (for retry backoff) only if still owned by workerID.
+func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (control.AlertDelivery, error) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return control.AlertDelivery{}, fmt.Errorf("%w: worker_id is required", control.ErrInvalid)
+	}
+	if status != "delivered" && status != "failed" && status != "queued" {
+		return control.AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", control.ErrInvalid)
+	}
+	var deliveredValue any
+	if deliveredAt != nil {
+		deliveredValue = deliveredAt.UTC()
+	}
+	var nextAttemptValue any
+	if status == "queued" && nextAttemptAt != nil {
+		nextAttemptValue = nextAttemptAt.UTC()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return control.AlertDelivery{}, err
+	}
+	defer rollback(tx)
+	row := tx.QueryRowContext(ctx, `
+		UPDATE alert_deliveries
+		SET status = $4,
+			attempts = GREATEST(attempts, attempt_count) + 1,
+			attempt_count = GREATEST(attempts, attempt_count) + 1,
+			last_error = $5,
+			delivered_at = $6,
+			next_attempt_at = $7,
+			claimed_by = NULL,
+			lease_until = NULL
+		WHERE id = $1
+			AND organization_id = $2
+			AND status = 'queued'
+			AND claimed_by = $3
+		RETURNING id, COALESCE(application_id, ''), alert_rule_id, alert_rule_name, event_id, event_type, severity,
+			target, status, GREATEST(attempts, attempt_count), last_error, created_at, delivered_at,
+			COALESCE(claimed_by, ''), lease_until, next_attempt_at
+	`, deliveryID, s.organizationID, workerID, status, strings.TrimSpace(lastError), deliveredValue, nextAttemptValue)
+	delivery, err := scanAlertDeliveryWithLease(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists int
+		existsErr := tx.QueryRowContext(ctx, `
+			SELECT 1 FROM alert_deliveries WHERE id = $1 AND organization_id = $2
+		`, deliveryID, s.organizationID).Scan(&exists)
+		if existsErr == nil {
+			return control.AlertDelivery{}, control.ErrLeaseLost
+		}
+		if errors.Is(existsErr, sql.ErrNoRows) {
+			return control.AlertDelivery{}, control.ErrNotFound
+		}
+		return control.AlertDelivery{}, existsErr
+	}
+	if err != nil {
+		return control.AlertDelivery{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return control.AlertDelivery{}, err
+	}
+	return delivery, nil
+}
+
 func (s *Store) RecordAlertDeliveryAttempt(ctx context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (control.AlertDelivery, error) {
 	if status != "delivered" && status != "failed" {
 		return control.AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", control.ErrInvalid)
@@ -2723,12 +2968,16 @@ func (s *Store) RecordAlertDeliveryAttempt(ctx context.Context, deliveryID strin
 	row := s.db.QueryRowContext(ctx, `
 		UPDATE alert_deliveries
 		SET status = $3,
-			attempts = attempts + 1,
+			attempts = GREATEST(attempts, attempt_count) + 1,
+			attempt_count = GREATEST(attempts, attempt_count) + 1,
 			last_error = $4,
-			delivered_at = $5
+			delivered_at = $5,
+			claimed_by = NULL,
+			lease_until = NULL,
+			next_attempt_at = NULL
 		WHERE id = $1 AND organization_id = $2
 		RETURNING id, COALESCE(application_id, ''), alert_rule_id, alert_rule_name, event_id, event_type, severity,
-			target, status, attempts, last_error, created_at, delivered_at
+			target, status, GREATEST(attempts, attempt_count), last_error, created_at, delivered_at
 	`, deliveryID, s.organizationID, status, strings.TrimSpace(lastError), deliveredValue)
 	delivery, err := scanAlertDelivery(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -3146,6 +3395,46 @@ func scanAlertDelivery(row interface {
 
 func scanAlertDeliveryRows(rows *sql.Rows) (control.AlertDelivery, error) {
 	return scanAlertDelivery(rows)
+}
+
+func scanAlertDeliveryWithLease(row interface {
+	Scan(...any) error
+}) (control.AlertDelivery, error) {
+	var delivery control.AlertDelivery
+	var deliveredAt sql.NullTime
+	var leaseUntil sql.NullTime
+	var nextAttemptAt sql.NullTime
+	err := row.Scan(
+		&delivery.ID,
+		&delivery.ApplicationID,
+		&delivery.AlertRuleID,
+		&delivery.AlertRuleName,
+		&delivery.EventID,
+		&delivery.EventType,
+		&delivery.Severity,
+		&delivery.Target,
+		&delivery.Status,
+		&delivery.Attempts,
+		&delivery.LastError,
+		&delivery.CreatedAt,
+		&deliveredAt,
+		&delivery.ClaimedBy,
+		&leaseUntil,
+		&nextAttemptAt,
+	)
+	if deliveredAt.Valid {
+		t := deliveredAt.Time
+		delivery.DeliveredAt = &t
+	}
+	if leaseUntil.Valid {
+		t := leaseUntil.Time
+		delivery.LeaseUntil = &t
+	}
+	if nextAttemptAt.Valid {
+		t := nextAttemptAt.Time
+		delivery.NextAttemptAt = &t
+	}
+	return delivery, err
 }
 
 func normalizeSettingKey(key string) string {

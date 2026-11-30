@@ -330,6 +330,9 @@ type AlertDelivery struct {
 	LastError     string     `json:"last_error,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
 	DeliveredAt   *time.Time `json:"delivered_at,omitempty"`
+	ClaimedBy     string     `json:"-"`
+	LeaseUntil    *time.Time `json:"-"`
+	NextAttemptAt *time.Time `json:"-"`
 }
 
 type AlertDeliveryQuery struct {

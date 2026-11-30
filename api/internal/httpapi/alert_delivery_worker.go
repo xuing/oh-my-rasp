@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -18,6 +20,8 @@ type AlertDeliveryWorkerOptions struct {
 	Interval       time.Duration
 	RequestTimeout time.Duration
 	BatchSize      int
+	WorkerID       string
+	LeaseTTL       time.Duration
 }
 
 type AlertDeliveryWorker struct {
@@ -26,6 +30,15 @@ type AlertDeliveryWorker struct {
 	client *http.Client
 	now    func() time.Time
 	opts   AlertDeliveryWorkerOptions
+}
+
+func defaultWorkerID(prefix string) string {
+	host, err := os.Hostname()
+	host = strings.TrimSpace(host)
+	if err != nil || host == "" {
+		host = "api"
+	}
+	return fmt.Sprintf("%s-%s-%s", prefix, host, control.NewID("w"))
 }
 
 func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts AlertDeliveryWorkerOptions) *AlertDeliveryWorker {
@@ -40,6 +53,15 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 	}
 	if opts.BatchSize <= 0 {
 		opts.BatchSize = 50
+	}
+	if strings.TrimSpace(opts.WorkerID) == "" {
+		opts.WorkerID = defaultWorkerID("alert")
+	}
+	if opts.LeaseTTL <= 0 {
+		opts.LeaseTTL = 60 * time.Second
+		if minLease := opts.RequestTimeout * 2; minLease > opts.LeaseTTL {
+			opts.LeaseTTL = minLease
+		}
 	}
 	return &AlertDeliveryWorker{
 		store:  store,
@@ -66,14 +88,18 @@ func (w *AlertDeliveryWorker) Run(ctx context.Context) {
 }
 
 func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
-	deliveries, err := w.store.ListQueuedAlertDeliveries(ctx, w.opts.BatchSize)
+	deliveries, err := w.store.ClaimAlertDeliveries(ctx, w.opts.WorkerID, w.opts.BatchSize, w.opts.LeaseTTL)
 	if err != nil {
 		return 0, err
 	}
 	processed := 0
 	for _, delivery := range deliveries {
 		status, lastError, deliveredAt := w.deliver(ctx, delivery)
-		if _, err := w.store.RecordAlertDeliveryAttempt(ctx, delivery.ID, status, lastError, deliveredAt); err != nil {
+		if _, err := w.store.CompleteAlertDelivery(ctx, w.opts.WorkerID, delivery.ID, status, lastError, deliveredAt, nil); err != nil {
+			if errors.Is(err, control.ErrLeaseLost) {
+				w.logger.Warn("alert delivery lease lost before completion", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
+				continue
+			}
 			return processed, err
 		}
 		processed++

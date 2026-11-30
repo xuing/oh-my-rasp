@@ -66,6 +66,7 @@ func main() {
 			Interval:       envDuration("OHMYRASP_ALERT_DELIVERY_INTERVAL", 10*time.Second),
 			RequestTimeout: envDuration("OHMYRASP_ALERT_DELIVERY_TIMEOUT", 5*time.Second),
 			BatchSize:      envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50),
+			LeaseTTL:       envDuration("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", 60*time.Second),
 		})
 		go worker.Run(workerCtx)
 		logger.Info("alert delivery worker enabled")
@@ -74,6 +75,7 @@ func main() {
 		worker := httpapi.NewEventOutboxWorker(drainer, logger, httpapi.EventOutboxWorkerOptions{
 			Interval:  envDuration("OHMYRASP_EVENT_OUTBOX_DRAIN_INTERVAL", 15*time.Second),
 			BatchSize: envInt("OHMYRASP_EVENT_OUTBOX_DRAIN_BATCH_SIZE", 200),
+			LeaseTTL:  envDuration("OHMYRASP_EVENT_OUTBOX_DRAIN_LEASE_TTL", 60*time.Second),
 		})
 		go worker.Run(workerCtx)
 		logger.Info("event outbox drain worker enabled")

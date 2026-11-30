@@ -22,6 +22,7 @@ var (
 	ErrUnauthorized = errors.New("unauthorized")
 	ErrForbidden    = errors.New("forbidden")
 	ErrInvalid      = errors.New("invalid")
+	ErrLeaseLost    = errors.New("lease lost")
 )
 
 type Store interface {
@@ -75,6 +76,8 @@ type Store interface {
 	UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error)
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
 	ListQueuedAlertDeliveries(ctx context.Context, limit int) ([]AlertDelivery, error)
+	ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error)
+	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error)
 	RecordAlertDeliveryAttempt(ctx context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)
@@ -2341,17 +2344,104 @@ func (s *MemoryStore) ListQueuedAlertDeliveries(_ context.Context, limit int) ([
 	if limit <= 0 {
 		limit = 50
 	}
+	now := s.now().UTC()
 	deliveries := make([]AlertDelivery, 0, len(s.alertDeliveries))
 	for _, delivery := range s.alertDeliveries {
-		if delivery.Status == "queued" {
+		if delivery.Status == "queued" && (delivery.NextAttemptAt == nil || !delivery.NextAttemptAt.After(now)) {
 			deliveries = append(deliveries, delivery)
 		}
 	}
-	sort.Slice(deliveries, func(i, j int) bool { return deliveries[i].CreatedAt.Before(deliveries[j].CreatedAt) })
+	sort.Slice(deliveries, func(i, j int) bool {
+		if deliveries[i].CreatedAt.Equal(deliveries[j].CreatedAt) {
+			return deliveries[i].ID < deliveries[j].ID
+		}
+		return deliveries[i].CreatedAt.Before(deliveries[j].CreatedAt)
+	})
 	if len(deliveries) > limit {
 		deliveries = deliveries[:limit]
 	}
 	return deliveries, nil
+}
+
+func (s *MemoryStore) ClaimAlertDeliveries(_ context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return nil, fmt.Errorf("%w: worker_id is required", ErrInvalid)
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if leaseTTL <= 0 {
+		leaseTTL = 60 * time.Second
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	leaseUntil := now.Add(leaseTTL)
+	candidates := make([]AlertDelivery, 0, len(s.alertDeliveries))
+	for _, delivery := range s.alertDeliveries {
+		if delivery.Status != "queued" {
+			continue
+		}
+		if delivery.NextAttemptAt != nil && delivery.NextAttemptAt.After(now) {
+			continue
+		}
+		if delivery.LeaseUntil != nil && delivery.LeaseUntil.After(now) {
+			continue
+		}
+		candidates = append(candidates, delivery)
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
+			return candidates[i].ID < candidates[j].ID
+		}
+		return candidates[i].CreatedAt.Before(candidates[j].CreatedAt)
+	})
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	claimed := make([]AlertDelivery, 0, len(candidates))
+	for _, delivery := range candidates {
+		leaseCopy := leaseUntil
+		delivery.ClaimedBy = workerID
+		delivery.LeaseUntil = &leaseCopy
+		s.alertDeliveries[delivery.ID] = delivery
+		claimed = append(claimed, delivery)
+	}
+	return claimed, nil
+}
+
+func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return AlertDelivery{}, fmt.Errorf("%w: worker_id is required", ErrInvalid)
+	}
+	if !contains([]string{"delivered", "failed", "queued"}, status) {
+		return AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delivery, ok := s.alertDeliveries[deliveryID]
+	if !ok {
+		return AlertDelivery{}, ErrNotFound
+	}
+	if delivery.Status != "queued" || delivery.ClaimedBy != workerID {
+		return AlertDelivery{}, ErrLeaseLost
+	}
+	delivery.Status = status
+	delivery.Attempts++
+	delivery.LastError = strings.TrimSpace(lastError)
+	delivery.DeliveredAt = deliveredAt
+	delivery.ClaimedBy = ""
+	delivery.LeaseUntil = nil
+	if status == "queued" && nextAttemptAt != nil {
+		nextCopy := nextAttemptAt.UTC()
+		delivery.NextAttemptAt = &nextCopy
+	} else {
+		delivery.NextAttemptAt = nil
+	}
+	s.alertDeliveries[deliveryID] = delivery
+	return delivery, nil
 }
 
 func (s *MemoryStore) RecordAlertDeliveryAttempt(_ context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error) {
@@ -2368,6 +2458,9 @@ func (s *MemoryStore) RecordAlertDeliveryAttempt(_ context.Context, deliveryID s
 	delivery.Attempts++
 	delivery.LastError = strings.TrimSpace(lastError)
 	delivery.DeliveredAt = deliveredAt
+	delivery.ClaimedBy = ""
+	delivery.LeaseUntil = nil
+	delivery.NextAttemptAt = nil
 	s.alertDeliveries[deliveryID] = delivery
 	return delivery, nil
 }

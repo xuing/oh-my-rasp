@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -13,9 +14,19 @@ type EventOutboxDrainer interface {
 	DrainEventOutbox(ctx context.Context, limit int) (int, error)
 }
 
+// LeasedEventOutboxDrainer extends EventOutboxDrainer with explicit worker ID
+// and lease TTL so multiple API replicas can drain the outbox concurrently
+// without duplicating batches.
+type LeasedEventOutboxDrainer interface {
+	EventOutboxDrainer
+	DrainEventOutboxWithLease(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error)
+}
+
 type EventOutboxWorkerOptions struct {
 	Interval  time.Duration
 	BatchSize int
+	WorkerID  string
+	LeaseTTL  time.Duration
 }
 
 // EventOutboxWorker periodically drains the event ingest outbox so a single
@@ -36,6 +47,12 @@ func NewEventOutboxWorker(drainer EventOutboxDrainer, logger *slog.Logger, opts 
 	}
 	if opts.BatchSize <= 0 {
 		opts.BatchSize = 200
+	}
+	if strings.TrimSpace(opts.WorkerID) == "" {
+		opts.WorkerID = defaultWorkerID("outbox")
+	}
+	if opts.LeaseTTL <= 0 {
+		opts.LeaseTTL = 60 * time.Second
 	}
 	return &EventOutboxWorker{drainer: drainer, logger: logger, opts: opts}
 }
@@ -59,5 +76,8 @@ func (w *EventOutboxWorker) Run(ctx context.Context) {
 
 // ProcessOnce drains a single batch and returns the number of events delivered.
 func (w *EventOutboxWorker) ProcessOnce(ctx context.Context) (int, error) {
+	if leased, ok := w.drainer.(LeasedEventOutboxDrainer); ok {
+		return leased.DrainEventOutboxWithLease(ctx, w.opts.WorkerID, w.opts.BatchSize, w.opts.LeaseTTL)
+	}
 	return w.drainer.DrainEventOutbox(ctx, w.opts.BatchSize)
 }
