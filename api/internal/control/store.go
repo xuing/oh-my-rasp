@@ -900,6 +900,15 @@ func ruleMatchesEvent(rule Rule, conditions []ruleCondition, event SecurityEvent
 	if rule.Hook != "" && event.Hook != "" && !strings.EqualFold(rule.Hook, event.Hook) {
 		return false
 	}
+	if rule.Algorithm != "" && event.Algorithm != "" {
+		ruleAlg := asciiLowerTrim(rule.Algorithm)
+		ruleHook := asciiLowerTrim(rule.Hook)
+		if ruleHook == "" || ruleAlg != ruleHook+"_match" {
+			if !algorithmsEqual(rule.Algorithm, event.Algorithm) {
+				return false
+			}
+		}
+	}
 	for _, condition := range conditions {
 		if !condition.matches(event) {
 			return false
@@ -909,24 +918,99 @@ func ruleMatchesEvent(rule Rule, conditions []ruleCondition, event SecurityEvent
 }
 
 func (c ruleCondition) matches(event SecurityEvent) bool {
+	if c.field == "algorithm" || c.field == "event.algorithm" {
+		return matchAlgorithmCondition(event.Algorithm, c.operator, c.value, c.regex)
+	}
 	values := ruleEventValues(event, c.field)
 	switch c.operator {
 	case "==":
+		if c.field == "any" && IsKnownAlgorithm(c.value) {
+			canonical := CanonicalAlgorithm(c.value)
+			return anyString(values, func(value string) bool {
+				return strings.EqualFold(value, c.value) || strings.EqualFold(value, canonical)
+			})
+		}
 		return anyString(values, func(value string) bool { return strings.EqualFold(value, c.value) })
 	case "!=":
+		if c.field == "any" && IsKnownAlgorithm(c.value) {
+			canonical := CanonicalAlgorithm(c.value)
+			return !anyString(values, func(value string) bool {
+				return strings.EqualFold(value, c.value) || strings.EqualFold(value, canonical)
+			})
+		}
 		return !anyString(values, func(value string) bool { return strings.EqualFold(value, c.value) })
 	case "matches":
 		return anyString(values, func(value string) bool { return c.regex.MatchString(value) })
 	default:
 		needle := strings.ToLower(c.value)
-		return anyString(values, func(value string) bool { return strings.Contains(strings.ToLower(value), needle) })
+		canonicalNeedle := ""
+		if c.field == "any" && IsKnownAlgorithm(c.value) {
+			canonicalNeedle = strings.ToLower(CanonicalAlgorithm(c.value))
+		}
+		return anyString(values, func(value string) bool {
+			lower := strings.ToLower(value)
+			if strings.Contains(lower, needle) {
+				return true
+			}
+			return canonicalNeedle != "" && strings.Contains(lower, canonicalNeedle)
+		})
 	}
+}
+
+func matchAlgorithmCondition(eventAlgorithm string, operator string, value string, regex *regexp.Regexp) bool {
+	switch operator {
+	case "==":
+		return algorithmsEqual(eventAlgorithm, value)
+	case "!=":
+		return !algorithmsEqual(eventAlgorithm, value)
+	case "matches":
+		if regex == nil {
+			return false
+		}
+		return anyString(algorithmMatchValues(eventAlgorithm), func(candidate string) bool {
+			return regex.MatchString(candidate)
+		})
+	default:
+		candidates := algorithmMatchValues(eventAlgorithm)
+		needle := strings.ToLower(value)
+		canonicalNeedle := ""
+		if IsKnownAlgorithm(value) {
+			canonicalNeedle = strings.ToLower(CanonicalAlgorithm(value))
+		}
+		return anyString(candidates, func(candidate string) bool {
+			lower := strings.ToLower(candidate)
+			if strings.Contains(lower, needle) {
+				return true
+			}
+			return canonicalNeedle != "" && strings.Contains(lower, canonicalNeedle)
+		})
+	}
+}
+
+func algorithmsEqual(a string, b string) bool {
+	ca := CanonicalAlgorithm(a)
+	cb := CanonicalAlgorithm(b)
+	if ca == "" && cb == "" {
+		return true
+	}
+	return ca != "" && ca == cb
+}
+
+func algorithmMatchValues(algorithm string) []string {
+	canonical := CanonicalAlgorithm(algorithm)
+	if canonical == "" || canonical == algorithm {
+		return []string{algorithm}
+	}
+	return []string{algorithm, canonical}
 }
 
 func ruleEventValues(event SecurityEvent, field string) []string {
 	switch field {
 	case "any":
 		values := []string{event.Message, event.Hook, event.Algorithm, event.Severity}
+		if canonical := CanonicalAlgorithm(event.Algorithm); canonical != "" && canonical != event.Algorithm {
+			values = append(values, canonical)
+		}
 		for key, value := range event.Attributes {
 			values = append(values, key, fmt.Sprint(value))
 		}
@@ -936,7 +1020,7 @@ func ruleEventValues(event SecurityEvent, field string) []string {
 	case "hook", "event.hook":
 		return []string{event.Hook}
 	case "algorithm", "event.algorithm":
-		return []string{event.Algorithm}
+		return algorithmMatchValues(event.Algorithm)
 	case "severity", "event.severity":
 		return []string{event.Severity}
 	default:
@@ -953,7 +1037,7 @@ func ruleMatchConfidence(rule Rule, conditions []ruleCondition, event SecurityEv
 	if !matched {
 		return 0
 	}
-	if rule.Algorithm != "" && event.Algorithm != "" && strings.EqualFold(rule.Algorithm, event.Algorithm) {
+	if rule.Algorithm != "" && event.Algorithm != "" && algorithmsEqual(rule.Algorithm, event.Algorithm) {
 		return 95
 	}
 	for _, condition := range conditions {
@@ -985,62 +1069,32 @@ func isSupportedRuleField(field string) bool {
 }
 
 func isSupportedPolicyHook(hook string) bool {
-	_, ok := supportedPolicyAlgorithms[strings.ToLower(strings.TrimSpace(hook))]
+	_, ok := AuthorablePolicyAlgorithms[asciiLowerTrim(hook)]
 	return ok
 }
 
 func isSupportedPolicyAlgorithm(hook string, algorithm string) bool {
-	normalizedHook := strings.ToLower(strings.TrimSpace(hook))
-	normalizedAlgorithm := strings.ToLower(strings.TrimSpace(algorithm))
+	normalizedHook := asciiLowerTrim(hook)
+	normalizedAlgorithm := asciiLowerTrim(algorithm)
 	if normalizedAlgorithm == "" {
 		return true
 	}
 	if normalizedAlgorithm == normalizedHook+"_match" {
-		return true
+		return isSupportedPolicyHook(normalizedHook)
 	}
-	return supportedPolicyAlgorithms[normalizedHook][normalizedAlgorithm]
-}
-
-var supportedPolicyAlgorithms = map[string]map[string]bool{
-	"base64":          {"base64_avx512_tail_underflow": true},
-	"command":         {"command_common": true, "command_dnslog": true, "command_error": true, "command_reflect": true, "command_userinput": true},
-	"deletefile":      {"deletefile_userinput": true},
-	"deserialization": {"deserialization_blacklist": true},
-	"directory":       {"directory_reflect": true, "directory_unwanted": true, "directory_userinput": true},
-	"dns":             {"dns_blacklist": true},
-	"eval":            {"eval_regex": true},
-	"fileupload":      {"fileupload_multipart_exe": true, "fileupload_multipart_html": true, "fileupload_multipart_script": true},
-	"include":         {"include_protocol": true, "include_userinput": true},
-	"jndi":            {"jndi_disable_all": true},
-	"link":            {"link_webshell": true},
-	"loadlibrary":     {"loadlibrary_unc": true},
-	"ognl":            {"ognl_blacklist": true, "ognl_length_limit": true},
-	"process":         {"process_match": true},
-	"readfile":        {"readfile_outsidewebroot": true, "readfile_unwanted": true, "readfile_userinput": true, "readfile_userinput_http": true, "readfile_userinput_unwanted": true},
-	"rename":          {"rename_webshell": true},
-	"request":         {"request_scanner": true, "request_unusual": true, "xss_userinput": true},
-	"response":        {"response_dataleak": true, "xss_echo": true},
-	"sql":             {"sql_policy": true, "sql_regex": true, "sql_userinput": true},
-	"sql_exception":   {"sql_exception": true},
-	"ssrf":            {"ssrf_aws": true, "ssrf_common": true, "ssrf_obfuscate": true, "ssrf_protocol": true, "ssrf_userinput": true},
-	"webdav":          {"fileupload_webdav": true},
-	"webshell":        {"webshell_callable": true, "webshell_command": true, "webshell_eval": true, "webshell_file_put_contents": true, "webshell_ld_preload": true},
-	"writefile":       {"writefile_ntfs": true, "writefile_reflect": true, "writefile_script": true},
-	"xxe":             {"xxe_file": true, "xxe_protocol": true},
+	algHook := AlgorithmHook(CanonicalAlgorithm(algorithm))
+	return algHook != "" && algHook == normalizedHook
 }
 
 func SupportedPolicyAlgorithmCatalog() PolicyAlgorithmCatalog {
-	hooks := make([]string, 0, len(supportedPolicyAlgorithms))
-	for hook := range supportedPolicyAlgorithms {
+	hooks := make([]string, 0, len(AuthorablePolicyAlgorithms))
+	for hook := range AuthorablePolicyAlgorithms {
 		hooks = append(hooks, hook)
 	}
 	sort.Strings(hooks)
 	items := make([]PolicyAlgorithm, 0, len(hooks))
 	for _, hook := range hooks {
-		algorithms := make([]string, 0, len(supportedPolicyAlgorithms[hook]))
-		for algorithm := range supportedPolicyAlgorithms[hook] {
-			algorithms = append(algorithms, algorithm)
-		}
+		algorithms := append([]string(nil), AuthorablePolicyAlgorithms[hook]...)
 		sort.Strings(algorithms)
 		items = append(items, PolicyAlgorithm{Hook: hook, Algorithms: algorithms})
 	}
@@ -1048,18 +1102,24 @@ func SupportedPolicyAlgorithmCatalog() PolicyAlgorithmCatalog {
 }
 
 func DefaultPolicyRules() []Rule {
-	catalog := SupportedPolicyAlgorithmCatalog()
+	hooks := make([]string, 0, len(DefaultPolicyAlgorithms))
+	for hook := range DefaultPolicyAlgorithms {
+		hooks = append(hooks, hook)
+	}
+	sort.Strings(hooks)
 	rules := make([]Rule, 0)
-	for _, item := range catalog.Items {
-		for _, algorithm := range item.Algorithms {
+	for _, hook := range hooks {
+		algorithms := append([]string(nil), DefaultPolicyAlgorithms[hook]...)
+		sort.Strings(algorithms)
+		for _, algorithm := range algorithms {
 			rules = append(rules, Rule{
 				Name:        defaultPolicyRuleName(algorithm),
-				Hook:        item.Hook,
+				Hook:        hook,
 				Algorithm:   algorithm,
 				Action:      "block",
-				Severity:    defaultPolicySeverity(item.Hook),
+				Severity:    defaultPolicySeverity(hook),
 				Expression:  fmt.Sprintf(`algorithm == "%s"`, algorithm),
-				Tags:        []string{"default", item.Hook},
+				Tags:        []string{"default", hook},
 				Description: "Built-in default detector rule restored from the algorithm catalog.",
 			})
 		}
@@ -3110,27 +3170,64 @@ func MatchAlertRule(rule AlertRule, event SecurityEvent) bool {
 	if rule.ApplicationID != "" && rule.ApplicationID != event.ApplicationID {
 		return false
 	}
-	condition := strings.ToLower(strings.TrimSpace(rule.Condition))
-	if condition == "" || condition == "true" {
+	condition := strings.TrimSpace(rule.Condition)
+	if condition == "" || strings.EqualFold(condition, "true") {
 		return true
 	}
-	parts := strings.Split(condition, "==")
-	if len(parts) != 2 {
+	parts := strings.Split(condition, "&&")
+	for _, part := range parts {
+		if !matchAlertClause(part, event) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchAlertClause(clause string, event SecurityEvent) bool {
+	matches := ruleConditionPattern.FindStringSubmatch(strings.TrimSpace(clause))
+	if matches == nil {
 		return false
 	}
-	left := strings.TrimSpace(parts[0])
-	right := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
+	left := strings.ToLower(strings.TrimSpace(matches[1]))
+	operator := strings.ToLower(strings.TrimSpace(matches[2]))
+	right := unquoteRuleValue(matches[3])
+	if right == "" {
+		return false
+	}
+	var target string
 	switch left {
 	case "severity", "event.severity":
-		return strings.EqualFold(event.Severity, right)
+		target = event.Severity
 	case "event_type", "type", "event.type":
-		return strings.EqualFold(event.Type, right)
+		target = event.Type
 	case "hook", "event.hook":
-		return strings.EqualFold(event.Hook, right)
+		target = event.Hook
 	case "algorithm", "event.algorithm":
-		return strings.EqualFold(event.Algorithm, right)
+		var regex *regexp.Regexp
+		if operator == "matches" {
+			compiled, err := regexp.Compile(right)
+			if err != nil {
+				return false
+			}
+			regex = compiled
+		}
+		return matchAlgorithmCondition(event.Algorithm, operator, right, regex)
 	default:
 		return false
+	}
+	switch operator {
+	case "==":
+		return strings.EqualFold(target, right)
+	case "!=":
+		return !strings.EqualFold(target, right)
+	case "matches":
+		compiled, err := regexp.Compile(right)
+		if err != nil {
+			return false
+		}
+		return compiled.MatchString(target)
+	default:
+		return strings.Contains(strings.ToLower(target), strings.ToLower(right))
 	}
 }
 

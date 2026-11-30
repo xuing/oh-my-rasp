@@ -20,6 +20,7 @@ type chCaptureDriver struct {
 	commits      int
 	prepared     []string
 	stmtExecs    map[string]int
+	stmtExecArgs map[string][][]driver.NamedValue
 	queries      []string
 	queryArgs    [][]driver.NamedValue
 	queryHandler func(query string, args []driver.NamedValue) (driver.Rows, error)
@@ -33,6 +34,7 @@ func (d *chCaptureDriver) reset() {
 	d.commits = 0
 	d.prepared = nil
 	d.stmtExecs = map[string]int{}
+	d.stmtExecArgs = map[string][][]driver.NamedValue{}
 	d.queries = nil
 	d.queryArgs = nil
 	d.queryHandler = nil
@@ -115,9 +117,10 @@ func (s *chCaptureStmt) NumInput() int { return -1 }
 func (s *chCaptureStmt) Exec([]driver.Value) (driver.Result, error) {
 	return driver.RowsAffected(1), nil
 }
-func (s *chCaptureStmt) ExecContext(_ context.Context, _ []driver.NamedValue) (driver.Result, error) {
+func (s *chCaptureStmt) ExecContext(_ context.Context, args []driver.NamedValue) (driver.Result, error) {
 	s.drv.mu.Lock()
 	s.drv.stmtExecs[s.query]++
+	s.drv.stmtExecArgs[s.query] = append(s.drv.stmtExecArgs[s.query], append([]driver.NamedValue(nil), args...))
 	s.drv.mu.Unlock()
 	return driver.RowsAffected(1), nil
 }
@@ -406,5 +409,62 @@ func TestObservabilityFleetMaxAgentCPUAndNonNestedRuleOverhead(t *testing.T) {
 	}
 	if !sawRuleV2 || !sawFleetCPU {
 		t.Fatalf("expected both rule_overhead_rollups_v2 and fleet CPU max queries, got %v", chDriver.queries)
+	}
+}
+
+func TestIngestEventsPopulatesAlgorithmCanonicalWhileKeepingObservedAlgorithmVerbatim(t *testing.T) {
+	db := openCHCaptureDB(t)
+	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
+	analytics := NewAnalytics(db, func() time.Time { return now })
+
+	events := []control.SecurityEvent{
+		{
+			ID:            "evt_legacy_write",
+			Type:          "attack",
+			ApplicationID: "app_1",
+			EnvironmentID: "env_1",
+			AgentID:       "agt_1",
+			Hook:          "writefile",
+			Algorithm:     "java8_file_script_write",
+			Severity:      "high",
+			Message:       "legacy script write",
+		},
+		{
+			ID:            "evt_derby_jdbc",
+			Type:          "attack",
+			ApplicationID: "app_1",
+			EnvironmentID: "env_1",
+			AgentID:       "agt_1",
+			Hook:          "jdbc",
+			Algorithm:     "java8_jdbc_derby_code_loading",
+			Severity:      "critical",
+			Message:       "derby jdbc",
+		},
+	}
+
+	if err := analytics.IngestEvents(context.Background(), events); err != nil {
+		t.Fatalf("IngestEvents: %v", err)
+	}
+
+	var secQuery string
+	for _, q := range chDriver.prepared {
+		if strings.Contains(q, "insert into security_events") {
+			secQuery = q
+			break
+		}
+	}
+	if secQuery == "" || !strings.Contains(secQuery, "algorithm, algorithm_canonical") {
+		t.Fatalf("expected security_events INSERT to include algorithm_canonical column, got %v", chDriver.prepared)
+	}
+	rows := chDriver.stmtExecArgs[secQuery]
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 inserted rows, got %d", len(rows))
+	}
+	// Column indices: 0=id, 1=type, 2=app, 3=env, 4=agent, 5=policy_id, 6=policy_ver, 7=hook, 8=algorithm, 9=algorithm_canonical
+	if gotAlg, gotCanon := rows[0][8].Value, rows[0][9].Value; gotAlg != "java8_file_script_write" || gotCanon != "writeFile_script" {
+		t.Fatalf("row 0: expected verbatim=java8_file_script_write canonical=writeFile_script, got %v / %v", gotAlg, gotCanon)
+	}
+	if gotAlg, gotCanon := rows[1][8].Value, rows[1][9].Value; gotAlg != "java8_jdbc_derby_code_loading" || gotCanon != "jdbc_derby_code_loading" {
+		t.Fatalf("row 1: expected verbatim=java8_jdbc_derby_code_loading canonical=jdbc_derby_code_loading, got %v / %v", gotAlg, gotCanon)
 	}
 }
