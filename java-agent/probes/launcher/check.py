@@ -251,8 +251,21 @@ def main():
             failure = run.launcher[0]
             if failure["line"] != agent_track.LINE_NAMES[line] or entry not in failure["message"]:
                 run.fail(f"unexpected failure details {failure}")
-        probe.run("after a failed start, a later JAR starts no line", AGENT_OPTIONS, [failing, universal], []) \
-            .expect([], None, [FAILED, EARLIER_FAILED])
+        # A failed start before committing does not poison AgentLauncher's one-start claim:
+        # a subsequent JAR is attempted (here `failing` still shadows the same line entry on the
+        # system class path, so the second attempt fails on that class rather than skipping with
+        # earlier-start-failed), and when a different line fails first a healthy JAR starts.
+        probe.run("after a failed start, a later JAR is not skipped by launcher state", AGENT_OPTIONS,
+                  [failing, universal], []).expect([], None, [FAILED, FAILED])
+        other_tracks = [t for t in agent_track.LINE_NAMES if t != expected
+                        and agent_track.launcher_choice({t}, major) == t]
+        healthy_line_jar = next((jar for jar in line_jars if agent_track.tracks_in(jar) == {expected}), None)
+        if other_tracks and healthy_line_jar is not None:
+            other_work = work / "other-line"
+            other_work.mkdir()
+            failing_other = failing_entry_jar(universal, other_tracks[0], other_work)
+            probe.run("after an earlier line fails before committing, a later healthy JAR starts",
+                      AGENT_OPTIONS, [failing_other, healthy_line_jar], [expected]).expect([expected], True, [FAILED])
 
         probe.run("agentmain alone starts the fitting line", AGENT_OPTIONS, [], [expected, "attach", str(universal)]) \
             .expect([expected], True, [])

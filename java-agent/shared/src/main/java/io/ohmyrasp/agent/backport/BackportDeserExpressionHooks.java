@@ -59,6 +59,19 @@ final class BackportDeserExpressionHooks {
     }
   }
 
+  static void afterObjectStreamObjectReplace(Object replacement) {
+    if (inactive()) return;
+    if (replacement == null || RaspRuntime.detectionOff()) return;
+    Class<?> type = replacement.getClass();
+    if (java.lang.reflect.Proxy.isProxyClass(type)) {
+      for (Class<?> iface : type.getInterfaces()) {
+        if (inspectResolvedType(iface, "ObjectInputStream.resolveObject", "replaced_proxy_interface")) return;
+      }
+      return;
+    }
+    inspectResolvedType(type, "ObjectInputStream.resolveObject", "replaced_object");
+  }
+
   static boolean inspectResolvedType(Class<?> selected, String hook, String basis) {
     if (selected == null || RaspRuntime.detectionOff()) return false;
     String name = selected.getName();

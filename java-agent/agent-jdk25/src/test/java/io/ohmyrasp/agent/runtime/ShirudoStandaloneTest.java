@@ -582,6 +582,28 @@ final class ShirudoStandaloneTest {
     assertEquals(0, JsonEventLogger.newForTesting(standalone, quiet, quiet).latencySampleRate());
   }
 
+  @Test
+  void startupSettingsResolverMatchesPrimaryAgentArgsAndPollIntervalPrecedence() {
+    System.setProperty("ohmyrasp.mode", "monitor");
+    System.setProperty("ohmyrasp.outside_request", "block");
+    System.setProperty("ohmyrasp.control.poll_ms", "750");
+    try {
+      AgentRuntime runtime = AgentRuntime.newForTesting();
+      runtime.start("mode=block,outside_request=log,control=none,log=stdout,latency_sample=4");
+      assertEquals(DetectionMode.BLOCK, runtime.mode());
+      assertFalse(runtime.state().outsideRequestBlocks());
+      assertTrue(runtime.isControlPollingDisabled());
+      assertEquals("stdout", runtime.agentArgLogTarget());
+      assertEquals(4, runtime.agentArgLatencySample());
+      assertEquals(500L, AgentRuntime.pollIntervalMillis("control_poll_ms=500"));
+      assertEquals(200L, AgentRuntime.pollIntervalMillis("control_poll_ms=10"));
+      assertEquals(750L, AgentRuntime.pollIntervalMillis("control_poll_ms=notanumber"));
+    } finally {
+      System.clearProperty("ohmyrasp.outside_request");
+      System.clearProperty("ohmyrasp.control.poll_ms");
+    }
+  }
+
   private static Detection sampleDetection() {
     return new Detection(
         Instant.now(),

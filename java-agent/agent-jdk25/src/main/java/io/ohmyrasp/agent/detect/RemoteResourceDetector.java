@@ -23,7 +23,7 @@ public final class RemoteResourceDetector {
       Set.of("file", "gopher", "dict", "ftp", "ldap", "jar", "netdoc");
 
   static final Set<String> JNDI_LOOKUP_PROTOCOLS =
-      Set.of("ldap", "ldaps", "rmi", "dns", "iiop", "corba", "corbaname", "corbaloc", "nis");
+      Set.of("ldap", "ldaps", "rmi", "dns", "iiop", "iiopname", "corba", "corbaname", "corbaloc", "nis");
 
   // A lookup whose name resolves through a *remote* naming provider is the
   // JNDI-injection vector (Log4Shell-class). Local container lookups in the
@@ -32,7 +32,8 @@ public final class RemoteResourceDetector {
   // the backports' REMOTE_JNDI_LOOKUP scheme set for cross-agent parity.
   private static final Pattern JNDI_REMOTE_LOOKUP =
       Pattern.compile(
-          "(?is)^(ldap|ldaps|rmi|iiop|corbaname|corbaloc)://[^\\s\\u0000]{1,2048}");
+          "(?is)^(?:(ldap|ldaps|rmi|iiop|iiopname|corbaname|corbaloc|dns|nis)://[^\\s\\u0000]{1,2048}"
+              + "|(dns|iiopname):[^/\\s\\u0000][^\\s\\u0000]{0,2047})");
 
   private static final Set<String> REMOTE_CONFIG_PROTOCOLS =
       Set.of("http", "https", "ftp", "ldap", "rmi");
@@ -98,7 +99,8 @@ public final class RemoteResourceDetector {
     if (!remote.find()) {
       return Optional.empty();
     }
-    String scheme = remote.group(1).toLowerCase(Locale.ROOT);
+    String matchedScheme = remote.group(1) != null ? remote.group(1) : remote.group(2);
+    String scheme = matchedScheme.toLowerCase(Locale.ROOT);
     return Optional.of(
         Detection.log(
             "jndi",

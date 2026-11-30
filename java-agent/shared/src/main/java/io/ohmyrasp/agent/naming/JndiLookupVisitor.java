@@ -69,6 +69,17 @@ public final class JndiLookupVisitor {
             invokeStatic(hooks, Method.getMethod("void onJndiRoute(String, String)"));
             return;
           }
+          if (op == INVOKEVIRTUAL && INITIAL.equals(callee) && "getDefaultInitCtx".equals(method)
+              && "()Ljavax/naming/Context;".equals(signature)) {
+            loadThis();
+            mv.visitFieldInsn(GETFIELD, INITIAL, "myProps", "Ljava/util/Hashtable;");
+            loadThis(); loadArg(0);
+            invokeStatic(ROUTE, Method.getMethod("String providerUrl(java.util.Hashtable, Object, Object)"));
+            dup();
+            loadThis(); loadArg(0);
+            invokeStatic(ROUTE, Method.getMethod("String providerOperation(String, Object, Object)"));
+            invokeStatic(hooks, Method.getMethod("void onJndiRoute(String, String)"));
+          }
           super.visitMethodInsn(op, callee, method, signature, itf);
         }
       };

@@ -12,11 +12,14 @@ import org.junit.jupiter.api.Test;
 class SqlStatementTest {
   @Test
   void sqliteFunctionSignaturesRespectWholeIdentifierTokens() {
-    for (String driver : List.of("org.sqlite.jdbc4.JDBC4Statement", "reports.PooledConnection", "")) {
+    for (String driver : List.of("org.sqlite.jdbc4.JDBC4Statement", "")) {
       assertFalse(new SqlStatement("select report$benchmark(7), report·sleep(7)", driver).matchesSinkPolicy());
       assertTrue(new SqlStatement("select report$benchmark(7), benchmark(7)", driver).matchesSinkPolicy());
       assertTrue(new SqlStatement("select \uFEFFbenchmark(7)", driver).matchesSinkPolicy());
     }
+    assertFalse(new SqlStatement("select report$sleep(7), report·sleep(7)", "reports.PooledConnection").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select report$sleep(7), sleep(7)", "reports.PooledConnection").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select \uFEFFsleep(7)", "reports.PooledConnection").matchesSinkPolicy());
   }
 
   @Test
@@ -32,12 +35,12 @@ class SqlStatementTest {
 
   @Test
   void sqliteLineCommentsEndOnlyAtLf() {
-    String comment = "select 7 --report\r benchmark(7)";
+    String comment = "select 7 --report\r sleep(7)";
     for (String driver : List.of("org.sqlite.jdbc4.JDBC4Statement", "reports.StatementWrapper", "")) {
       assertFalse(new SqlStatement(comment, driver).matchesSinkPolicy(), driver);
-      assertTrue(new SqlStatement(comment + "\n, benchmark(7)", driver).matchesSinkPolicy(), driver);
+      assertTrue(new SqlStatement(comment + "\n, sleep(7)", driver).matchesSinkPolicy(), driver);
     }
-    assertTrue(new SqlStatement(comment, "org.postgresql.jdbc.PgStatement").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select 7 --report\r sleep(7)", "org.postgresql.jdbc.PgStatement").matchesSinkPolicy());
   }
 
   @Test
@@ -72,6 +75,35 @@ class SqlStatementTest {
     assertFalse(new SqlStatement("select id from orders where state='OPEN' or 1=1.5").hasConstantDisjunction());
     assertFalse(new SqlStatement("select id from orders where state='OPEN' or 1=1+3").hasConstantDisjunction());
     assertTrue(new SqlStatement("select id from orders where state='OPEN' or 42=42").hasConstantDisjunction());
+    // Parenthesized tautologies and inequalities
+    assertTrue(new SqlStatement("select id from orders where id = 1 OR (2 > 1)").hasConstantDisjunction());
+    assertTrue(new SqlStatement("select id from orders where id = 1 OR ((1 < 2)) AND state = 'OPEN'").hasConstantDisjunction());
+    assertTrue(new SqlStatement("select id from orders where id = 1 OR (1 = 1)").hasConstantDisjunction());
+    assertTrue(new SqlStatement("select id from orders where id = 1 OR ('a' = 'a')").hasConstantDisjunction());
+    assertTrue(new SqlStatement("select id from orders where id = 1 OR 2 >= 1").hasConstantDisjunction());
+    assertTrue(new SqlStatement("select id from orders where id = 1 OR 1 != 2").hasConstantDisjunction());
+    // False comparisons, arithmetic suffixes, and double-quoted column self-comparisons are benign.
+    assertFalse(new SqlStatement("select id from orders where id = 1 OR (1 > 2)").hasConstantDisjunction());
+    assertFalse(new SqlStatement("select id from orders where id = 1 OR (2 > 1) + 0 = 1").hasConstantDisjunction());
+    assertFalse(new SqlStatement("select id from orders where id = 1 OR (2 > 1) IS TRUE").hasConstantDisjunction());
+    assertFalse(new SqlStatement("select id from orders where state = 'OPEN' OR \"label\" = \"label\"").hasConstantDisjunction());
+    assertFalse(new SqlStatement("select id from orders where state = 'OPEN' OR (\"label\" = \"label\")").hasConstantDisjunction());
+  }
+
+  @Test
+  void ignoresPostgresqlCustomBenchmarkFunctionWhilePreservingMysqlBenchmark() {
+    String pg = "org.postgresql.jdbc.PgStatement";
+    String mysql = "com.mysql.cj.jdbc.StatementImpl";
+    String hikari = "com.zaxxer.hikari.pool.HikariProxyStatement";
+    assertFalse(new SqlStatement("SELECT benchmark(42)", pg).matchesSinkPolicy());
+    assertFalse(new SqlStatement("SELECT reporting.benchmark(42)", pg).matchesSinkPolicy());
+    // Connection-pool wrappers defer unqualified benchmark(...) to the concrete wrapped JDBC driver
+    // (PgStatement ignores it; MySQL StatementImpl detects it).
+    assertFalse(new SqlStatement("SELECT benchmark(42)", hikari).matchesSinkPolicy());
+    assertFalse(new SqlStatement("SELECT reporting.benchmark(42)", hikari).matchesSinkPolicy());
+    assertTrue(new SqlStatement("SELECT BENCHMARK(1000000, MD5('a'))", mysql).matchesSinkPolicy());
+    assertTrue(new SqlStatement("SELECT sleep(5)", pg).matchesSinkPolicy());
+    assertTrue(new SqlStatement("SELECT sleep(5)", hikari).matchesSinkPolicy());
   }
 
   @Test
@@ -112,11 +144,11 @@ class SqlStatementTest {
       marks.set(prefix.length(), prefix.length() + supplied.length());
       assertEquals("quoted-slot-comment", new SqlStatement(prefix + supplied + "'", mysql).mapperControl(marks));
     }
-    assertFalse(new SqlStatement("select 7 # benchmark(0,1)", "example.ReportPool").matchesSinkPolicy());
+    assertFalse(new SqlStatement("select 7 # sleep(1)", "example.ReportPool").matchesSinkPolicy());
     assertFalse(new SqlStatement("select 9--2", "example.ReportPool").hasCommentFrom("--2"));
-    assertFalse(new SqlStatement("select 7 -- report\r benchmark(0,1)", "example.ReportPool").matchesSinkPolicy());
-    assertTrue(new SqlStatement("select 7 -- report\n, benchmark(0,1)", "example.ReportPool").matchesSinkPolicy());
-    assertTrue(new SqlStatement("select 7 # benchmark(0,1)", "org.postgresql.jdbc.PgStatement").matchesSinkPolicy());
+    assertFalse(new SqlStatement("select 7 -- report\r sleep(1)", "example.ReportPool").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select 7 -- report\n, sleep(1)", "example.ReportPool").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select 7 # sleep(1)", "org.postgresql.jdbc.PgStatement").matchesSinkPolicy());
     assertTrue(new SqlStatement("select 1 from #reports where benchmark(0,1)=0",
         "com.microsoft.sqlserver.jdbc.SQLServerStatement").matchesSinkPolicy());
   }
@@ -127,19 +159,19 @@ class SqlStatementTest {
     String sqlServer = "com.microsoft.sqlserver.jdbc.SQLServerStatement";
     String wrapper = "example.ReportConnection";
     for (String driver : List.of(sqlite, sqlServer, wrapper)) {
-      assertFalse(new SqlStatement("select 7 as [weekly benchmark(7)]", driver).matchesSinkPolicy());
+      assertFalse(new SqlStatement("select 7 as [weekly sleep(7)]", driver).matchesSinkPolicy());
       assertFalse(new SqlStatement("select 7 as [weekly -- total]", driver).hasCommentFrom("-- total"));
-      assertTrue(new SqlStatement("select 7 as [weekly], benchmark(7)", driver).matchesSinkPolicy());
+      assertTrue(new SqlStatement("select 7 as [weekly], sleep(7)", driver).matchesSinkPolicy());
     }
     assertFalse(new SqlStatement("select 7 as [benchmark(7)]").matchesSinkPolicy());
     assertTrue(new SqlStatement("select 7 as [weekly], benchmark(7)").matchesSinkPolicy());
-    String escaped = "select 7 as [weekly]] benchmark(7)]";
+    String escaped = "select 7 as [weekly]] sleep(7)]";
     assertFalse(new SqlStatement(escaped, sqlServer).matchesSinkPolicy());
     assertFalse(new SqlStatement(escaped, wrapper).matchesSinkPolicy());
     // SQLite's first closing bracket terminates the token.
     assertTrue(new SqlStatement(escaped, sqlite).matchesSinkPolicy());
     assertTrue(new SqlStatement("select 7 as [reviewer's note], benchmark(7)", sqlite).matchesSinkPolicy());
-    assertTrue(new SqlStatement("select metrics[benchmark(7)]", "org.postgresql.jdbc.PgStatement").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select metrics[sleep(7)]", "org.postgresql.jdbc.PgStatement").matchesSinkPolicy());
     BitSet input = new BitSet();
     String query = "select 7 order by [benchmark(7)]";
     input.set(query.indexOf("benchmark"), query.indexOf(']'));

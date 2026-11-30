@@ -76,6 +76,28 @@ final class Java8RealJvmStartTest {
   }
 
   /**
+   * When the first start fails and rolls back before committing, a subsequent healthy start succeeds
+   * and activates hooks, and any third start after that commit is refused.
+   */
+  @Test
+  void aHealthyStartAfterARolledBackFailureSucceedsAndThenRefusesFurtherStarts() throws Exception {
+    String[] result = run("retry-after-failure");
+    assertTrue(result[0].startsWith("threw IllegalStateException: the application's standard error refuses"),
+        result[0]);
+    assertTrue(
+        result[7].startsWith("started | threw IllegalStateException: [OHMYRASP] the backport line was already started"),
+        result[7]);
+    String counts = result[7].substring(result[7].indexOf("| transformers ") + "| transformers ".length());
+    String[] stages = counts.split(" -> ");
+    assertEquals("0", stages[0], "failed first start must leave zero transformers");
+    assertNotEquals("0", stages[1], "healthy retry must register transformers");
+    assertEquals(stages[1], stages[2], "third start after commit must register nothing");
+    assertEquals("true", result[5], "hooks must be active after healthy retry commits");
+    assertEquals("true/threw " + Java8RaspBlockException.class.getName(), result[3],
+        "hooks must enforce after healthy retry commits");
+  }
+
+  /**
    * Every line the runtime writes to the spool is UTF-8, whatever the JVM's default charset: the daemon splits the
    * spool on newline bytes and decodes each line as UTF-8. The detection goes through the writer thread and is still
    * queued when the JVM exits: the shutdown hook lets the writer drain it.

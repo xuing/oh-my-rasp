@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.naming.LookupRoute;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
@@ -55,9 +56,10 @@ final class BackportProcessNetworkHooks {
     Finding finding = new Finding(rule("command_execution_exploit_primitive"), 95,
         "Spring dispatched an HTTP-defined initializer to ProcessBuilder.start",
         "method", "ProcessBuilder.start", "remote_bean_init_dispatch");
-    boolean block = shouldBlock(finding);
-    appendEvent(finding, "Spring.initMethod", block ? "block" : "log");
-    if (block) throw line().block("OhMyRASP blocked a Spring process initializer");
+    Decision decision = decide(finding, false);
+    if (decision.suppressed()) return;
+    appendEvent(finding, "Spring.initMethod", decision.action);
+    if (decision.blocks()) throw line().block("OhMyRASP blocked a Spring process initializer");
   }
 
   static void beforeProcessLaunch(String[] argv) {
@@ -67,9 +69,10 @@ final class BackportProcessNetworkHooks {
     if (finding == null) return;
     String api = io.ohmyrasp.agent.process.ProcessLaunch.api();
     if (api == null) return;
-    boolean block = shouldBlock(finding);
-    appendEvent(finding, api, block ? "block" : "log", null, argv.length);
-    if (block) throw line().block("OhMyRASP blocked a process launch");
+    Decision decision = decide(finding, false);
+    if (decision.suppressed()) return;
+    appendEvent(finding, api, decision.action, null, argv.length);
+    if (decision.blocks()) throw line().block("OhMyRASP blocked a process launch");
   }
 
   static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
@@ -339,14 +342,18 @@ final class BackportProcessNetworkHooks {
     if (finding == null) {
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    Decision decision = decide(finding, false);
+    if (decision.suppressed()) {
+      return;
+    }
+    String action = decision.action;
     String previous = LAST_LOGGED_COMMAND.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!decision.blocks() && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_COMMAND.set(finding.detailValue);
     appendEvent(finding, hook, action);
-    if ("block".equals(action)) {
+    if (decision.blocks()) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious command execution");
     }
   }
@@ -558,7 +565,8 @@ final class BackportProcessNetworkHooks {
     if (!matcher.find()) {
       return null;
     }
-    String scheme = matcher.group(1).toLowerCase(Locale.ROOT);
+    String matchedScheme = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+    String scheme = matchedScheme.toLowerCase(Locale.ROOT);
     int confidence = "ldap".equals(scheme) || "rmi".equals(scheme) ? 92 : 88;
     if (LookupRoute.LOGIN_LOOKUP.equals(operation)) {
       return new Finding(rule("jaas_jndi_remote_provider"), confidence,

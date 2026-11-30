@@ -1,8 +1,9 @@
 package io.ohmyrasp.agent.log;
 
+import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
-import io.ohmyrasp.agent.util.Redaction;
+import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.ShirudoDefaults;
@@ -18,7 +19,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -38,7 +38,17 @@ import java.util.concurrent.locks.ReentrantLock;
  * for a bounded time. Diagnostics take a path of their own ({@link #recordDiagnostic}).
  */
 public final class JsonEventLogger {
-  private static final JsonEventLogger INSTANCE = new JsonEventLogger();
+  private static final Object INSTANCE_LOCK = new Object();
+  private static volatile JsonEventLogger instance;
+
+  /** Clears the shared singleton after a failed startup cancelled it, so a healthy retry starts clean. */
+  public static void resetAfterUndo(JsonEventLogger undone) {
+    synchronized (INSTANCE_LOCK) {
+      if (instance == undone) {
+        instance = null;
+      }
+    }
+  }
   // At JVM exit, how long the shutdown hook lets the writer drain what was queued before the hook returns. The hook
   // does no output itself: what the writer has not taken by then is dropped and counted.
   private static final long SHUTDOWN_JOIN_MILLIS = 2000;
@@ -48,18 +58,6 @@ public final class JsonEventLogger {
   private static final long DIAGNOSTIC_HANDOFF_MILLIS = 500;
   // Once shutdown has begun, a write waits this long for the write lock and then gives up.
   private static final long SHUTDOWN_LOCK_MILLIS = 1000;
-  private static final String REDACTED = "[redacted]";
-  private static final Set<String> SENSITIVE_HEADER_NAMES =
-      Set.of(
-          "authorization",
-          "cookie",
-          "set-cookie",
-          "x-api-key",
-          "api-key",
-          "x-auth-token",
-          "access-token",
-          "refresh-token",
-          "id-token");
 
   /**
    * One queued record: either a security {@code detection} (with its measured
@@ -243,10 +241,19 @@ public final class JsonEventLogger {
   }
 
   public static JsonEventLogger get() {
-    return INSTANCE;
+    JsonEventLogger current = instance;
+    if (current != null) {
+      return current;
+    }
+    synchronized (INSTANCE_LOCK) {
+      if (instance == null) {
+        instance = new JsonEventLogger();
+      }
+      return instance;
+    }
   }
 
-  /** Creates an isolated, started logger for unit tests without touching {@link #INSTANCE}. */
+  /** Creates an isolated, started logger for unit tests without touching the shared singleton. */
   public static JsonEventLogger newForTesting(
       ShirudoDefaults defaults,
       String targetOverride,
@@ -590,40 +597,17 @@ public final class JsonEventLogger {
       String envLog,
       boolean standalone) {
     boolean lockConfig = defaults != null && defaults.lockConfig();
-    String configured = allowedLogOverride(argLog, lockConfig);
-    if (configured != null) {
-      return configured;
-    }
-    configured = allowedLogOverride(sysLog, lockConfig);
-    if (configured != null) {
-      return configured;
-    }
-    configured = allowedLogOverride(envLog, lockConfig);
-    if (configured != null) {
-      return configured;
-    }
-    if (defaults != null && defaults.log() != null && !defaults.log().isBlank()) {
-      return defaults.log().trim();
-    }
-    return standalone ? "stderr" : "/tmp/ohmyrasp-events.jsonl";
-  }
-
-  private static String allowedLogOverride(String value, boolean lockConfig) {
-    if (value == null || value.isBlank()) {
-      return null;
-    }
-    String trimmed = value.trim();
-    if (lockConfig && isSilencingLogTarget(trimmed)) {
-      return null;
-    }
-    return trimmed;
-  }
-
-  private static boolean isSilencingLogTarget(String value) {
-    String normalized = value.toLowerCase(Locale.ROOT);
-    return normalized.equals("none")
-        || normalized.equals("off")
-        || normalized.equals("disabled");
+    String bakedLog = defaults == null ? null : defaults.log();
+    return StartupSettings.resolveLogTarget(
+        lockConfig,
+        bakedLog,
+        argLog,
+        null,
+        sysLog,
+        envLog,
+        standalone,
+        StartupSettings.PRIMARY_DEFAULT_LOG,
+        StartupSettings.STANDALONE_DEFAULT_LOG);
   }
 
   /**
@@ -829,7 +813,7 @@ public final class JsonEventLogger {
     if (latencyUs >= 0) {
       longField(builder, "latency_us", latencyUs).append(',');
     }
-    field(builder, "message", detection.message()).append(',');
+    field(builder, "message", EventRedactor.redactMessage(detection.message())).append(',');
     builder.append("\"request\":");
     request(builder, detection.request());
     builder.append(',');
@@ -843,7 +827,7 @@ public final class JsonEventLogger {
     RequestContext current = request == null ? RequestContext.empty() : request;
     builder.append('{');
     field(builder, "method", current.method()).append(',');
-    field(builder, "uri", current.uri()).append(',');
+    field(builder, "uri", EventRedactor.redactRequestUri(current.uri())).append(',');
     field(builder, "query", redactedQuery(current.query())).append(',');
     builder.append("\"parameters\":");
     parameterMap(builder, current.parameters());
@@ -873,7 +857,7 @@ public final class JsonEventLogger {
         builder.append(',');
       }
       first = false;
-      field(builder, entry.getKey(), entry.getValue());
+      field(builder, entry.getKey(), EventRedactor.redactDetail(entry.getKey(), entry.getValue()));
     }
     builder.append('}');
   }
@@ -886,27 +870,9 @@ public final class JsonEventLogger {
         builder.append(',');
       }
       first = false;
-      field(builder, entry.getKey(), redactedHeaderValue(entry.getKey(), entry.getValue()));
+      field(builder, entry.getKey(), EventRedactor.redactHeaderValue(entry.getKey(), entry.getValue()));
     }
     builder.append('}');
-  }
-
-  private static String redactedHeaderValue(String name, String value) {
-    String normalized = name == null ? "" : name.toLowerCase(Locale.ROOT);
-    if (!SENSITIVE_HEADER_NAMES.contains(normalized)) {
-      return value;
-    }
-    if (value == null || value.isBlank()) {
-      return "";
-    }
-    String trimmed = value.trim();
-    if (trimmed.regionMatches(true, 0, "Bearer ", 0, "Bearer ".length())) {
-      return "Bearer [redacted]";
-    }
-    if (trimmed.regionMatches(true, 0, "Basic ", 0, "Basic ".length())) {
-      return "Basic [redacted]";
-    }
-    return REDACTED;
   }
 
   private static void parameterMap(StringBuilder builder, Map<String, List<String>> map) {
@@ -926,7 +892,7 @@ public final class JsonEventLogger {
         firstValue = false;
         builder
             .append('"')
-            .append(escape(redactedParameterValue(entry.getKey(), value)))
+            .append(escape(EventRedactor.redactParameterValue(entry.getKey(), value)))
             .append('"');
       }
       builder.append(']');
@@ -934,21 +900,9 @@ public final class JsonEventLogger {
     builder.append('}');
   }
 
-  private static String redactedParameterValue(String name, String value) {
-    if (value == null || value.isBlank()) {
-      return value;
-    }
-    return isRedactedParameterName(name) ? REDACTED : value;
-  }
-
-  /** The one name rule for {@code parameters} and for the parameters inside {@code query}. */
-  private static boolean isRedactedParameterName(String name) {
-    return Redaction.isRedactedParameterName(name);
-  }
-
-  /** The query string with the values of sensitive parameters redacted: see {@link Redaction#redactedQuery}. */
+  /** The query string with sensitive parameters and URL credentials redacted: see {@link EventRedactor#redactQuery}. */
   static String redactedQuery(String query) {
-    return Redaction.redactedQuery(query);
+    return EventRedactor.redactQuery(query);
   }
 
   private static String escape(String value) {

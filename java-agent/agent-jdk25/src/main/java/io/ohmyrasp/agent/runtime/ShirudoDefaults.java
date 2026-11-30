@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.runtime;
 
+import io.ohmyrasp.agent.config.StartupSettings;
 import java.util.Locale;
 import java.util.Properties;
 
@@ -12,7 +13,7 @@ public final class ShirudoDefaults {
   private static final String AGENT_ENTRY_CLASS = "io.ohmyrasp.agent.OhMyRaspAgent";
 
   private static final ShirudoDefaults ABSENT =
-      new ShirudoDefaults(false, false, false, null, null, null, null, null);
+      new ShirudoDefaults(false, false, false, null, null, null, null, null, StartupSettings.Baked.absent());
 
   private final boolean present;
   private final boolean standalone;
@@ -22,6 +23,7 @@ public final class ShirudoDefaults {
   private final String outsideRequest;
   private final String log;
   private final Integer latencySample;
+  private final StartupSettings.Baked baked;
 
   private ShirudoDefaults(
       boolean present,
@@ -31,7 +33,8 @@ public final class ShirudoDefaults {
       String control,
       String outsideRequest,
       String log,
-      Integer latencySample) {
+      Integer latencySample,
+      StartupSettings.Baked baked) {
     this.present = present;
     this.standalone = standalone;
     this.lockConfig = lockConfig;
@@ -40,6 +43,7 @@ public final class ShirudoDefaults {
     this.outsideRequest = outsideRequest;
     this.log = log;
     this.latencySample = latencySample;
+    this.baked = baked;
   }
 
   /**
@@ -68,7 +72,13 @@ public final class ShirudoDefaults {
         trimToNull(props.getProperty("control")),
         trimToNull(props.getProperty(io.ohmyrasp.agent.rules.OutsideRequest.CONTROL_KEY)),
         trimToNull(props.getProperty("log")),
-        parseInteger(props.getProperty("latency_sample")));
+        parseInteger(props.getProperty("latency_sample")),
+        StartupSettings.Baked.fromProperties(props));
+  }
+
+  /** Returns the raw baked properties representation consumed by {@link StartupSettings}. */
+  public StartupSettings.Baked toBaked() {
+    return baked;
   }
 
   public boolean isPresent() {

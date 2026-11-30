@@ -293,5 +293,105 @@ class WiringTest(unittest.TestCase):
                          "not_wired object beside its description in rules/general.json or product.json, or wire it")
 
 
+class RuleRegistryTest(unittest.TestCase):
+    """Single-source rule registry (rules/registry.json) completeness, alias safety, and RuleIds freshness."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        path = HERE / "gen-rule-registry.py"
+        spec = importlib.util.spec_from_file_location("gen_rule_registry", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        cls.gen = module
+
+    def test_registry_is_complete_and_valid(self):
+        rules = self.gen.load_registry()
+        lookup = self.gen.validate_registry(rules)
+        self.assertGreaterEqual(len(rules), len(rule_catalogue.wired_primary_ids()))
+        # Every wired primary rule and every backport family resolves cleanly.
+        for pid in rule_catalogue.wired_primary_ids():
+            self.assertEqual(lookup[pid.lower()], pid)
+        for bf in rule_catalogue.backport_families():
+            self.assertIn(bf.lower(), lookup)
+        # Curated default_policy subset (not blindly enabling all wired rules).
+        default_count = sum(1 for r in rules if r["default_policy"])
+        self.assertGreater(default_count, 0)
+        self.assertLess(default_count, len(rule_catalogue.wired_primary_ids()))
+
+    def test_semantic_separation_and_forbidden_aliases(self):
+        rules = self.gen.load_registry()
+        lookup = self.gen.validate_registry(rules)
+        self.assertNotEqual(lookup["jdbc_derby_code_loading"], lookup["sql_derby_code_execution"])
+        self.assertNotEqual(lookup["java8_jdbc_derby_code_loading"], lookup["sql_derby_code_execution"])
+        self.assertNotEqual(lookup["jdbc_h2_code_execution"], lookup["sql_h2_code_execution"])
+        self.assertEqual(lookup["java8_command_execution_exploit_primitive"], "command_execution_exploit_primitive")
+        self.assertNotEqual(lookup["command_execution_exploit_primitive"], "command_common")
+        self.assertEqual(lookup["java11_command_execution_shell_meta"], "command_userinput")
+
+        # Mutated registry with forbidden Derby alias must be rejected.
+        mutated = [dict(r, aliases=list(r["aliases"])) for r in rules if r["canonical_id"] != "jdbc_derby_code_loading"]
+        for r in mutated:
+            if r["canonical_id"] == "sql_derby_code_execution":
+                r["aliases"].extend([
+                    "jdbc_derby_code_loading",
+                    "java8_jdbc_derby_code_loading",
+                    "java11_jdbc_derby_code_loading",
+                    "java17_jdbc_derby_code_loading",
+                ])
+        with self.assertRaises(ValueError):
+            self.gen.validate_registry(mutated)
+
+    def test_catalogue_ids_still_retains_backport_prefixed_ids_for_docs(self):
+        cat = rule_catalogue.catalogue_ids()
+        for line in rule_catalogue.BACKPORT_LINES:
+            self.assertIn(f"{line}_jdbc_derby_code_loading", cat)
+            self.assertIn(f"{line}_command_execution_exploit_primitive", cat)
+
+    def test_generated_java_rule_ids_is_fresh(self):
+        self.assertEqual(0, self.gen.main(["--check"]))
+
+
+class PreloadVerifyScriptTest(unittest.TestCase):
+    """deploy/shirudo/lib/verify-preload.sh matches Preload.java strict binary-name validation."""
+
+    SCRIPT = HERE.parent.parent / "deploy" / "shirudo" / "lib" / "verify-preload.sh"
+
+    def _run_with_preload(self, preload_text: str, entries: list[str]):
+        import subprocess
+        import tempfile
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            jar = Path(tmp) / "agent.jar"
+            with zipfile.ZipFile(jar, "w") as zf:
+                zf.writestr("META-INF/ohmyrasp/preload/agent-jdk25.txt", preload_text)
+                for entry in entries:
+                    zf.writestr(entry, b"")
+            return subprocess.run(
+                ["bash", str(self.SCRIPT), str(jar), "agent-jdk25"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_accepts_valid_preload_list(self):
+        res = self._run_with_preload(
+            "io.ohmyrasp.agent.Foo\n\nio.ohmyrasp.agent.Bar$Inner\n",
+            ["io/ohmyrasp/agent/Foo.class", "io/ohmyrasp/agent/Bar$Inner.class"],
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_rejects_leading_trailing_whitespace_and_whitespace_only_lines(self):
+        for bad_line in [
+            " io.ohmyrasp.agent.Foo\n",
+            "io.ohmyrasp.agent.Foo \n",
+            "   \nio.ohmyrasp.agent.Foo\n",
+            "io/ohmyrasp/agent/Foo\n",
+        ]:
+            res = self._run_with_preload(bad_line, ["io/ohmyrasp/agent/Foo.class"])
+            self.assertNotEqual(res.returncode, 0, f"expected failure for {bad_line!r}")
+
+
 if __name__ == "__main__":
     unittest.main()

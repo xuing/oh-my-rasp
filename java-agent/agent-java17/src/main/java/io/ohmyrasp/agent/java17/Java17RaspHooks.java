@@ -154,6 +154,10 @@ public final class Java17RaspHooks {
     BackportHooks.afterObjectStreamProxyResolve(selected);
   }
 
+  public static void afterObjectStreamObjectReplace(Object replacement) {
+    BackportHooks.afterObjectStreamObjectReplace(replacement);
+  }
+
   public static void beforeHessianType(String type) {
     BackportHooks.beforeHessianType(type);
   }

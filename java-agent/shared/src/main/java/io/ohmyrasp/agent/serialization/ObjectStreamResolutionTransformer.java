@@ -38,19 +38,29 @@ public abstract class ObjectStreamResolutionTransformer implements ClassFileTran
         MethodVisitor original = super.visitMethod(access, name, desc, signature, exceptions);
         if (jmxAttribute) return JmxAttributeReadVisitor.wrap(original, access, name, desc, hooks);
         if (openWire) return OpenWireThrowableVisitor.wrap(original, access, name, desc, hooks);
-        if (!"readNonProxyDesc".equals(name) && !"readProxyDesc".equals(name)) return original;
+        if (!"readNonProxyDesc".equals(name) && !"readProxyDesc".equals(name)
+            && !"readOrdinaryObject".equals(name) && !"checkResolve".equals(name)) {
+          return original;
+        }
         return new MethodVisitor(Opcodes.ASM9, original) {
           @Override public void visitMethodInsn(int op, String owner, String method, String descriptor, boolean itf) {
             super.visitMethodInsn(op, owner, method, descriptor, itf);
-            if (op != Opcodes.INVOKEVIRTUAL || !STREAM.equals(owner)) return;
-            String hook;
-            if ("resolveClass".equals(method) && "(Ljava/io/ObjectStreamClass;)Ljava/lang/Class;".equals(descriptor)) {
-              hook = "afterObjectStreamClassResolve";
-            } else if ("resolveProxyClass".equals(method) && "([Ljava/lang/String;)Ljava/lang/Class;".equals(descriptor)) {
-              hook = "afterObjectStreamProxyResolve";
-            } else return;
-            mv.visitInsn(Opcodes.DUP);
-            mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks, hook, "(Ljava/lang/Class;)V", false);
+            if (op != Opcodes.INVOKEVIRTUAL) return;
+            if (STREAM.equals(owner) && "resolveClass".equals(method)
+                && "(Ljava/io/ObjectStreamClass;)Ljava/lang/Class;".equals(descriptor)) {
+              mv.visitInsn(Opcodes.DUP);
+              mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks, "afterObjectStreamClassResolve", "(Ljava/lang/Class;)V", false);
+            } else if (STREAM.equals(owner) && "resolveProxyClass".equals(method)
+                && "([Ljava/lang/String;)Ljava/lang/Class;".equals(descriptor)) {
+              mv.visitInsn(Opcodes.DUP);
+              mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks, "afterObjectStreamProxyResolve", "(Ljava/lang/Class;)V", false);
+            } else if (("java/io/ObjectStreamClass".equals(owner) && "invokeReadResolve".equals(method)
+                    && "(Ljava/lang/Object;)Ljava/lang/Object;".equals(descriptor))
+                || (STREAM.equals(owner) && "resolveObject".equals(method)
+                    && "(Ljava/lang/Object;)Ljava/lang/Object;".equals(descriptor))) {
+              mv.visitInsn(Opcodes.DUP);
+              mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks, "afterObjectStreamObjectReplace", "(Ljava/lang/Object;)V", false);
+            }
           }
         };
       }

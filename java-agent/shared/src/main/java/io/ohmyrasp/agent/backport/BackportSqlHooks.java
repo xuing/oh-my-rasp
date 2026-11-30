@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.sql.SqlStatement;
 import io.ohmyrasp.agent.sql.MyBatisSqlTrace;
 import java.net.URL;
@@ -109,7 +110,7 @@ final class BackportSqlHooks {
         structural ? 90 : 85,
         "Suspicious SQL injection pattern reached a " + line().displayName + " JDBC Statement sink",
         "query",
-        abbreviate(sql, 1200));
+        abbreviate(EventRedactor.redactSqlCredentials(sql), 1200));
   }
 
   // Loops, not streams of method references: a hook must not link an invokedynamic call site.
