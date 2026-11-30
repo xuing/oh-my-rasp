@@ -1,0 +1,31 @@
+# Control plane and console subsystem
+
+## Responsibilities and sources of truth
+
+| Responsibility | Owning source |
+|---|---|
+| HTTP API schema and Go server bindings | [openapi.yaml](../../api/api/openapi.yaml), verified by [openapi_contract_test.go](../../api/internal/generated/openapi_contract_test.go) |
+| Generated Go policy algorithm catalogue and alias lookup | [catalogue_gen.go](../../api/internal/control/catalogue_gen.go), generated from [registry.json](../../java-agent/rules/registry.json) |
+| Modular domain HTTP handlers | [strict.go](../../api/internal/httpapi/strict.go) and domain files `strict_{alerts,apps,auth,events,inventory,policies,system}.go` |
+| Trusted proxy parsing and post-auth rate limiting | [server.go](../../api/internal/httpapi/server.go), [login_throttle.go](../../api/internal/httpapi/login_throttle.go), [cache.go](../../api/internal/storage/valkey/cache.go) |
+| Lease-based background workers and webhook SSRF guard | [alert_delivery_worker.go](../../api/internal/httpapi/alert_delivery_worker.go), [event_outbox_worker.go](../../api/internal/httpapi/event_outbox_worker.go) |
+| Serialized schema migrations | [migrations.go](../../api/internal/storage/migrations/migrations.go), [036_add_worker_leases.sql](../../api/internal/storage/migrations/postgres/036_add_worker_leases.sql), [008_replace_rule_overhead_rollups.sql](../../api/internal/storage/migrations/clickhouse/008_replace_rule_overhead_rollups.sql) |
+| Low-cardinality Prometheus exposition | [metrics.go](../../api/internal/httpapi/metrics.go) |
+| Generated Console TypeScript API types and RBAC matrix | [api-types.gen.ts](../../console/src/lib/api-types.gen.ts), [gen-api-types.ts](../../console/scripts/gen-api-types.ts), [rbac.ts](../../console/src/lib/rbac.ts), [rbac-parity.ts](../../console/scripts/rbac-parity.ts) |
+| Helm deployment and nginx proxy | [api-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/api-deployment.yaml), [web-nginx-configmap.yaml](../../deploy/helm/ohmyrasp-control/templates/web-nginx-configmap.yaml), [nginx.conf](../../console/nginx.conf) |
+
+## Failure semantics and design contracts
+
+- **Single-source policy vocabulary.** `catalogue_gen.go` separates `AuthorablePolicyAlgorithms`, `DefaultPolicyAlgorithms` (for Restore Defaults), and `CanonicalAlgorithm` alias lookup so authoring covers wired rules without altering default blocking or breaking historical JSONB policies.
+- **Multi-replica safety.** `ohmyrasp-migrate` holds a PostgreSQL advisory lock across Postgres and ClickHouse migrations inside the API pod `initContainer`. Background alert and outbox workers claim rows with `FOR UPDATE SKIP LOCKED` and durable `lease_until` tokens, perform external I/O outside the transaction, and verify lease ownership on completion.
+- **Idempotent batch ingest.** `POST /api/v1/events/batch` enforces a full-body size cap, scopes `client_event_id` deduplication to `(application_id, environment_id, agent_id)`, inserts with `ON CONFLICT (id) DO NOTHING RETURNING id`, and evaluates alert rules only for newly inserted rows. Unknown agent lookups after valid app credentials return `404` (`agent_not_found`) so daemons re-register cleanly.
+- **Outbound webhook isolation.** `AlertDeliveryWorker` resolves DNS inside a hardened `DialContext` blocking loopback, private, link-local, metadata, and multicast ranges, rejects all `3xx` redirects before `Location` parsing, and retries transient failures with bounded exponential backoff.
+- **Authoritative auth and RBAC parity.** PostgreSQL is authoritative for session validity and current roles on every authenticated request; `POST /api/v1/auth/logout` and role mutations revoke sessions across tabs and Valkey. `console/scripts/rbac-parity.ts` checks Console route and `/access` tab permissions against [rbac.go](../../api/internal/httpapi/rbac.go).
+- **Additive timing rollups.** `POST /api/v1/telemetry/rule-overhead` writes directly to ClickHouse `rule_overhead_rollups_v2` (`AggregatingMergeTree` with additive `executions`, `blocked`, `total_ns`, and `max_ns`), bypassing Postgres outbox and audit tables.
+
+## Verification commands
+
+```bash
+python3 scripts/gates.py run api deploy docs
+cd console && npm run build && npm test
+```
