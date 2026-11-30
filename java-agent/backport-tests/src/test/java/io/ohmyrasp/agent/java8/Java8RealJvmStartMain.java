@@ -58,6 +58,8 @@ public final class Java8RealJvmStartMain {
     final List<ClassFileTransformer> registered = new ArrayList<ClassFileTransformer>();
     Instrumentation counted = counting(real, registered);
     final boolean fail = scenario.equals("fails-during-start");
+    final boolean failOnce = scenario.equals("retry-after-failure");
+    final int[] startLinesSeen = {0};
     final Probe duringStart = new Probe(true);
     final Probe after = new Probe(false);
     final String[] during = {"-"};
@@ -65,8 +67,11 @@ public final class Java8RealJvmStartMain {
       @Override
       public void println(String line) {
         if (line != null && line.contains("-agent-start\"")) {
-          during[0] = duringStart.startAndWait();
-          if (fail) {
+          int seen = ++startLinesSeen[0];
+          if (seen == 1) {
+            during[0] = duringStart.startAndWait();
+          }
+          if (fail || (failOnce && seen == 1)) {
             throw new IllegalStateException("the application's standard error refuses the start line");
           }
         } else if (line != null && line.contains("ohmyrasp-detection") && fromAgent()) {
@@ -80,12 +85,17 @@ public final class Java8RealJvmStartMain {
     String second = "-";
     if (scenario.equals("second-entry")) {
       second = start(counted) + " | transformers " + transformers + " -> " + registered.size();
+    } else if (failOnce) {
+      String retry = start(counted);
+      int afterRetry = registered.size();
+      String third = start(counted);
+      second = retry + " | " + third + " | transformers " + transformers + " -> " + afterRetry + " -> " + registered.size();
     }
     String released = duringStart.releaseAndJoin();
     String afterOutcome = after.runHere();
     System.setErr(ERR);
     OUT.println("RESULT\t" + ended.replace('\n', ' ') + "\t" + during[0] + "\t" + released + "\t"
-        + after.readByAgent + "/" + afterOutcome + "\t" + ourThreads(!ended.equals("started")) + "\t" + hooksActive()
+        + after.readByAgent + "/" + afterOutcome + "\t" + ourThreads(fail) + "\t" + hooksActive()
         + "\t" + registered.size() + "\t" + second.replace('\n', ' '));
     OUT.flush();
     Runtime.getRuntime().halt(0);

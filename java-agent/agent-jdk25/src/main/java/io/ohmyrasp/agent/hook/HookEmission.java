@@ -127,7 +127,8 @@ final class HookEmission {
                 event.algorithm(),
                 event.details().get("decision_basis"),
                 event.requiresExplicitRule(),
-                policyAction),
+                policyAction,
+                "block".equalsIgnoreCase(value.action())),
             control,
             DecisionCore.RequestEvidence.forPrimary(
                 activeRequest(event),

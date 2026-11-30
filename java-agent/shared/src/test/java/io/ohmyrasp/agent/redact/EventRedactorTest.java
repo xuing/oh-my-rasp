@@ -109,4 +109,34 @@ final class EventRedactorTest {
         EventRedactor.redactCommandCredentials(
             "PWD=/var/app mkdir -p /tmp/out && find /tmp -path '*.log' -print"));
   }
+
+  @Test
+  void scrubsUnterminatedSqlQuotesUrlEncodedQueryCredentialsAndPreservesFilePaths() {
+    // 1. Unterminated SQL quote (e.g., from a truncated string) must never leak its secret prefix.
+    String truncatedSql = "CREATE USER 'app'@'%' IDENTIFIED BY 'unterminated_secr";
+    String scrubbedSql = EventRedactor.redactSqlCredentials(truncatedSql);
+    assertFalse(scrubbedSql.contains("unterminated_secr"), scrubbedSql);
+    assertEquals("CREATE USER 'app'@'%' IDENTIFIED BY '[redacted]", scrubbedSql);
+
+    // 2. Percent-encoded URL credentials in query values (including non-keyword passwords that
+    // Redaction.redactedQuery alone would not match) are scrubbed while preserving keys/separators.
+    String encodedQuery = "next=https%3A%2F%2Falice%3As3cr3t%40host%2Fcallback&page=2&q=hello%20world";
+    String scrubbedQuery = EventRedactor.redactQuery(encodedQuery);
+    assertFalse(scrubbedQuery.contains("alice"), scrubbedQuery);
+    assertFalse(scrubbedQuery.contains("s3cr3t"), scrubbedQuery);
+    assertEquals("next=https://[redacted]@host/callback&page=2&q=hello%20world", scrubbedQuery);
+
+    String encodedReferer = "https://app.example/login?next=https%3A%2F%2Fbob%3Atop_pw%40target.example%2F";
+    String scrubbedReferer = EventRedactor.redactHeaderValue("Referer", encodedReferer);
+    assertFalse(scrubbedReferer.contains("top_pw"), scrubbedReferer);
+    assertEquals("https://app.example/login?next=https://[redacted]@target.example/", scrubbedReferer);
+
+    // 3. Command flag redaction (-p...) must NEVER touch generic file paths or path messages.
+    String benignPath = "/srv/reports/Quarterly -preview final.txt";
+    assertEquals(benignPath, EventRedactor.redactDetail("path", benignPath));
+    assertEquals(benignPath, EventRedactor.redactDetail("file", benignPath));
+    assertEquals(
+        "Blocked read of " + benignPath,
+        EventRedactor.redactMessage("Blocked read of " + benignPath));
+  }
 }

@@ -23,13 +23,28 @@ final class RuleIdsTest {
 
     assertEquals("command_common", RuleIds.canonical("command_common"));
     assertEquals("command_common", RuleIds.canonical("COMMAND_COMMON"));
-    assertEquals("command_common", RuleIds.canonical("  command_execution_exploit_primitive  "));
-    assertEquals("command_common", RuleIds.canonical("java8_command_execution_exploit_primitive"));
-    assertEquals("command_common", RuleIds.canonical("JAVA11_COMMAND_EXECUTION_EXPLOIT_PRIMITIVE"));
-    assertEquals("command_common", RuleIds.canonical("java17_command_execution_exploit_primitive"));
+    // command_execution_exploit_primitive is a multi-category backport umbrella rule and must NOT
+    // alias directly onto command_common (specific basis mapping lives in DecisionCore).
+    assertEquals(
+        "command_execution_exploit_primitive",
+        RuleIds.canonical("  command_execution_exploit_primitive  "));
+    assertEquals(
+        "command_execution_exploit_primitive",
+        RuleIds.canonical("java8_command_execution_exploit_primitive"));
+    assertEquals(
+        "command_execution_exploit_primitive",
+        RuleIds.canonical("JAVA11_COMMAND_EXECUTION_EXPLOIT_PRIMITIVE"));
+    assertEquals(
+        "command_execution_exploit_primitive",
+        RuleIds.canonical("java17_command_execution_exploit_primitive"));
+    assertNotEquals(cmdCommon, RuleIds.ordinalOf("java8_command_execution_exploit_primitive"));
 
-    assertEquals(cmdCommon, RuleIds.ordinalOf("java8_command_execution_exploit_primitive"));
-    assertEquals(cmdCommon, RuleIds.ordinalOf("java17_command_execution_exploit_primitive"));
+    // True 1-to-1 backport aliases still map to their primary canonical ID.
+    int cmdUser = RuleIds.ordinalOf("command_userinput");
+    assertEquals("command_userinput", RuleIds.canonical("java8_command_execution_shell_meta"));
+    assertEquals("command_userinput", RuleIds.canonical("JAVA17_COMMAND_EXECUTION_SHELL_META"));
+    assertEquals(cmdUser, RuleIds.ordinalOf("java8_command_execution_shell_meta"));
+    assertEquals(cmdUser, RuleIds.ordinalOf("java17_command_execution_shell_meta"));
 
     assertEquals("deleteFile_userinput", RuleIds.canonical("deletefile_userinput"));
     assertEquals("deleteFile_userinput", RuleIds.canonical("deleteFile_userinput"));

@@ -7,6 +7,7 @@ import static io.ohmyrasp.agent.detect.RequestJson.jsonStringFields;
 import io.ohmyrasp.agent.detect.RequestJson.JsonStringField;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.sql.MysqlDeserializationUrl;
 import io.ohmyrasp.agent.sql.SqlStatement;
 import java.util.List;
@@ -57,6 +58,10 @@ public final class JdbcDetector {
     return classifySql(SqlStatement.fromJdbc(query, jdbcReceiver), request);
   }
 
+  private static String abbreviateSql(String query) {
+    return abbreviate(EventRedactor.redactSqlCredentials(query));
+  }
+
   private static Optional<Detection> classifySql(SqlStatement statement, RequestContext request) {
     String query = statement.source();
     if (request.inputParameters().values().stream().flatMap(List::stream)
@@ -69,7 +74,7 @@ public final class JdbcDetector {
               95,
               "SQL query structure appears altered by request input",
               request,
-              Map.of("query", abbreviate(query))));
+              Map.of("query", abbreviateSql(query))));
     }
     if (statement.hasCommand(H2_REMOTE_RUNSCRIPT)
         || statement.definesSourceMatching(H2_CODE_CONTAINER, H2_CODE_PRIMITIVE)) {
@@ -80,7 +85,7 @@ public final class JdbcDetector {
               95,
               "H2 SQL attempts to load script or executable Java code",
               request,
-              Map.of("query", abbreviate(query))));
+              Map.of("query", abbreviateSql(query))));
     }
     if (request.active() && (statement.matches(DERBY_JAR_OPERATION)
         || statement.hasClausesInOneCommand(DERBY_ROUTINE_LANGUAGE, DERBY_EXTERNAL_NAME))) {
@@ -93,7 +98,7 @@ public final class JdbcDetector {
               "Derby SQL attempts to load Java code or mutate the database classpath",
               request,
               Map.of(
-                  "query", abbreviate(query),
+                  "query", abbreviateSql(query),
                   "requestControlled", String.valueOf(requestControlled))));
     }
     boolean structuralSqlInjection = statement.hasTruncatedLiteral()
@@ -107,7 +112,7 @@ public final class JdbcDetector {
               structuralSqlInjection ? 90 : 85,
               "SQL query matched injection policy features",
               request,
-              Map.of("query", abbreviate(query))));
+              Map.of("query", abbreviateSql(query))));
     }
     return Optional.empty();
   }
@@ -203,8 +208,8 @@ public final class JdbcDetector {
                 "server", normalizedServer,
                 "errorCode", normalizedCode,
                 "errorState", normalizedState,
-                "message", abbreviate(errorMessage),
-                "query", abbreviate(query))));
+                "message", abbreviate(EventRedactor.redactMessage(errorMessage)),
+                "query", abbreviateSql(query))));
   }
 
   public static Optional<Detection> detectSqlRegex(
@@ -220,7 +225,7 @@ public final class JdbcDetector {
               60,
               "SQL query matched configured regex",
               request,
-              Map.of("query", abbreviate(query), "regex", regex)));
+              Map.of("query", abbreviateSql(query), "regex", regex)));
     }
     return Optional.empty();
   }

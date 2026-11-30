@@ -33,7 +33,14 @@ public final class AgentRuntime {
     AgentOwnIo.active();
   }
 
-  private static final AgentRuntime INSTANCE = new AgentRuntime(ShirudoDefaults.load());
+  private static volatile AgentRuntime INSTANCE = new AgentRuntime(ShirudoDefaults.load());
+
+  /** Replaces the shared singleton after a failed startup rolled it back, so a healthy retry starts clean. */
+  public static void resetAfterUndo(AgentRuntime undone) {
+    if (INSTANCE == undone) {
+      INSTANCE = new AgentRuntime(ShirudoDefaults.load());
+    }
+  }
 
   /** A control file larger than this many bytes is unparseable; only this many + 1 are read. */
   static final int MAX_CONTROL_BYTES = 1 << 20;

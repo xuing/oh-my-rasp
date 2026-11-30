@@ -64,6 +64,8 @@ public final class BootstrapAgentFailureMain {
     File jar = new File(args[1]);
     final List<ClassFileTransformer> registered = new ArrayList<>();
     final boolean enumerationFails = scenario.equals("fails-after-transformer") || scenario.equals("miss-then-fails");
+    final boolean enumerationFailsOnce = scenario.equals("again-after-begin-failure");
+    final AtomicInteger enumerationCalls = new AtomicInteger();
     final boolean loadsAMiss = scenario.startsWith("miss-");
     // The start fails after it retransformed one class, so that its undo retransforms it again: the undo's call is
     // held until the threads of ours are gone, or 3 s have passed, and what was still alive is recorded.
@@ -94,7 +96,7 @@ public final class BootstrapAgentFailureMain {
                         }
                       }
                     }
-                    if (enumerationFails) {
+                    if (enumerationFails || (enumerationFailsOnce && enumerationCalls.incrementAndGet() == 1)) {
                       throw new UnsupportedOperationException("the JVM refuses to list its classes");
                     }
                     return retransformThenFails
@@ -156,8 +158,16 @@ public final class BootstrapAgentFailureMain {
       java.util.Arrays.sort(outcomes);
       ended = outcomes[0] + " + " + outcomes[1];
     } else if (scenario.equals("again-after-failure")) {
-      // The first start fails (its JAR has no list); a second, with a good JAR, is refused: one start per JVM.
+      // The first start fails before committing (missing preload list); a second with a good JAR succeeds,
+      // and a third after that committed start is refused.
       String first = start(instrumentation, new File(args[2]));
+      String second = first.startsWith("threw ") ? start(instrumentation, jar) : "the first start did not fail: " + first;
+      String third = second.equals("started") ? start(instrumentation, jar) : "second did not start: " + second;
+      ended = second + " + " + third;
+    } else if (scenario.equals("again-after-begin-failure")) {
+      // The first start fails after starting runtime/logger/transformer and rolls back cleanly;
+      // a subsequent healthy start succeeds and starts fresh threads.
+      String first = start(instrumentation, jar);
       ended = first.startsWith("threw ") ? start(instrumentation, jar) : "the first start did not fail: " + first;
     } else {
       ended = start(instrumentation, scenario.equals("no-jar") ? null : jar);

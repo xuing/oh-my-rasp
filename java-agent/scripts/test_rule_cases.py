@@ -326,7 +326,8 @@ class RuleRegistryTest(unittest.TestCase):
         self.assertNotEqual(lookup["jdbc_derby_code_loading"], lookup["sql_derby_code_execution"])
         self.assertNotEqual(lookup["java8_jdbc_derby_code_loading"], lookup["sql_derby_code_execution"])
         self.assertNotEqual(lookup["jdbc_h2_code_execution"], lookup["sql_h2_code_execution"])
-        self.assertEqual(lookup["java8_command_execution_exploit_primitive"], "command_common")
+        self.assertEqual(lookup["java8_command_execution_exploit_primitive"], "command_execution_exploit_primitive")
+        self.assertNotEqual(lookup["command_execution_exploit_primitive"], "command_common")
         self.assertEqual(lookup["java11_command_execution_shell_meta"], "command_userinput")
 
         # Mutated registry with forbidden Derby alias must be rejected.
@@ -350,6 +351,46 @@ class RuleRegistryTest(unittest.TestCase):
 
     def test_generated_java_rule_ids_is_fresh(self):
         self.assertEqual(0, self.gen.main(["--check"]))
+
+
+class PreloadVerifyScriptTest(unittest.TestCase):
+    """deploy/shirudo/lib/verify-preload.sh matches Preload.java strict binary-name validation."""
+
+    SCRIPT = HERE.parent.parent / "deploy" / "shirudo" / "lib" / "verify-preload.sh"
+
+    def _run_with_preload(self, preload_text: str, entries: list[str]):
+        import subprocess
+        import tempfile
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            jar = Path(tmp) / "agent.jar"
+            with zipfile.ZipFile(jar, "w") as zf:
+                zf.writestr("META-INF/ohmyrasp/preload/agent-jdk25.txt", preload_text)
+                for entry in entries:
+                    zf.writestr(entry, b"")
+            return subprocess.run(
+                ["bash", str(self.SCRIPT), str(jar), "agent-jdk25"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_accepts_valid_preload_list(self):
+        res = self._run_with_preload(
+            "io.ohmyrasp.agent.Foo\n\nio.ohmyrasp.agent.Bar$Inner\n",
+            ["io/ohmyrasp/agent/Foo.class", "io/ohmyrasp/agent/Bar$Inner.class"],
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_rejects_leading_trailing_whitespace_and_whitespace_only_lines(self):
+        for bad_line in [
+            " io.ohmyrasp.agent.Foo\n",
+            "io.ohmyrasp.agent.Foo \n",
+            "   \nio.ohmyrasp.agent.Foo\n",
+            "io/ohmyrasp/agent/Foo\n",
+        ]:
+            res = self._run_with_preload(bad_line, ["io/ohmyrasp/agent/Foo.class"])
+            self.assertNotEqual(res.returncode, 0, f"expected failure for {bad_line!r}")
 
 
 if __name__ == "__main__":

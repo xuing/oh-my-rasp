@@ -299,7 +299,9 @@ final class BackportEventWriter {
    * so a caller that has decided to block always reaches its throw; only the event is lost.
    */
   static void appendEvent(Finding finding, String hook, String action, String resolvedAddress, int argc) {
-    if (finding == null || !RaspRuntime.isAlgorithmEnabled(finding.algorithm)) {
+    if (finding == null
+        || !DecisionCore.isAlgorithmEnabled(
+            RaspRuntime.controlSnapshot(), finding.algorithm, finding.decisionBasis)) {
       return;
     }
     LAST_LOGGED_AT.get()[0] = System.nanoTime();
@@ -311,7 +313,9 @@ final class BackportEventWriter {
   }
 
   static void writeDetection(Finding finding, String hook, String action, String resolvedAddress, int argc) {
-    if (RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled(finding.algorithm)) {
+    if (RaspRuntime.detectionOff()
+        || !DecisionCore.isAlgorithmEnabled(
+            RaspRuntime.controlSnapshot(), finding.algorithm, finding.decisionBasis)) {
       return;
     }
     // The public finding first, then the URL credentials in its detail (a JDBC URL a pool configured). Without a

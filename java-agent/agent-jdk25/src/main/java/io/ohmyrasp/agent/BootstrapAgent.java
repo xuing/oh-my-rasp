@@ -21,14 +21,15 @@ public final class BootstrapAgent {
   /** The module whose preload list this line reads (META-INF/ohmyrasp/preload/&lt;module&gt;.txt, written by the build). */
   static final String MODULE = "agent-jdk25";
 
-  // The one start this JVM makes, whichever entry calls start: NONE until one claims it, then STARTING, then
-  // STARTED or FAILED for good. Guarded by LIFECYCLE. This class is defined once, by the bootstrap loader, so the
-  // claim holds for every entry, the launcher's and one that bypasses it.
+  // The one committed start this JVM makes, whichever entry calls start: NONE until one claims it,
+  // then STARTING, then STARTED permanently once committed. If a start fails and fully rolls back
+  // before committing, the claim returns to NONE so a subsequent healthy load can proceed. Guarded
+  // by LIFECYCLE. This class is defined once, by the bootstrap loader, so the claim holds for every
+  // entry, the launcher's and one that bypasses it.
   private static final Object LIFECYCLE = new Object();
   private static final int NONE = 0;
   private static final int STARTING = 1;
   private static final int STARTED = 2;
-  private static final int FAILED = 3;
   private static int state = NONE;
 
   private BootstrapAgent() {}
@@ -75,17 +76,17 @@ public final class BootstrapAgent {
       started.commit();
     } finally {
       synchronized (LIFECYCLE) {
-        state = committed ? STARTED : FAILED;
+        state = committed ? STARTED : NONE;
       }
     }
   }
 
-  /** Claims the JVM's one start; throws when a start is running or has run, from this entry or another. */
+  /** Claims the JVM's one start; throws when a start is running or has committed, from this entry or another. */
   private static void claim() {
     synchronized (LIFECYCLE) {
       if (state != NONE) {
         throw new IllegalStateException("the primary line was already "
-            + (state == STARTING ? "being started" : state == STARTED ? "started" : "started once and failed")
+            + (state == STARTING ? "being started" : "started")
             + " in this JVM: this start does nothing");
       }
       state = STARTING;
@@ -154,6 +155,8 @@ public final class BootstrapAgent {
           logger.cancel();
         } catch (RuntimeException | Error other) {
           failure.addSuppressed(other);
+        } finally {
+          JsonEventLogger.resetAfterUndo(logger);
         }
       }
       if (runtime != null) {
@@ -161,6 +164,8 @@ public final class BootstrapAgent {
           runtime.stop();
         } catch (RuntimeException | Error other) {
           failure.addSuppressed(other);
+        } finally {
+          AgentRuntime.resetAfterUndo(runtime);
         }
       }
       // Last, because it can run other agents' transformers and stall: by now no worker of ours is left running

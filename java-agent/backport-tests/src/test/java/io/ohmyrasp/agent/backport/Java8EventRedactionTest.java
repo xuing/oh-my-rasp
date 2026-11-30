@@ -87,4 +87,39 @@ final class Java8EventRedactionTest {
     assertTrue(json.contains("ldap://[redacted]@evil.example:389/Exploit"), json);
     assertTrue(json.contains("https://[redacted]@example.com/"), json);
   }
+
+  @Test
+  void backportRedactsLongSqlBeforeAbbreviationAndPreservesBenignFilePaths() throws Exception {
+    Path control = tempDir.resolve("control-long.json");
+    Path events = tempDir.resolve("events-long.jsonl");
+    Files.write(control, "{\"mode\":\"monitor\"}".getBytes(StandardCharsets.UTF_8));
+    ControlAccess.poll(control);
+    System.setProperty("ohmyrasp.java8.log", events.toString());
+
+    StringBuilder pad = new StringBuilder(1170);
+    for (int i = 0; i < 1170; i++) {
+      pad.append('x');
+    }
+    String longSql =
+        "SELECT '" + pad + "' FROM dual WHERE 1=1 OR 1=1; ALTER USER u IDENTIFIED BY 'backport_cutoff_secret_tail_999'";
+    Java8RaspHooks.beforeSqlStatement(longSql);
+
+    BackportEventWriter.writeDetection(
+        new BackportHooks.Finding(
+            "java8_file_sensitive_read",
+            85,
+            "Read /srv/reports/Quarterly -preview final.txt via https%3A%2F%2Falice%3Abp_enc_secret%40example.com%2F",
+            "path",
+            "/srv/reports/Quarterly -preview final.txt"),
+        "FileInputStream.<init>",
+        "log",
+        null,
+        -1);
+
+    String json = new String(Files.readAllBytes(events), StandardCharsets.UTF_8);
+    assertFalse(json.contains("backport_cutoff_secret"), "truncated SQL secret prefix leaked:\n" + json);
+    assertFalse(json.contains("bp_enc_secret"), "percent-encoded URL secret leaked:\n" + json);
+    assertTrue(json.contains("/srv/reports/Quarterly -preview final.txt"),
+        "benign file path with -preview must remain intact:\n" + json);
+  }
 }

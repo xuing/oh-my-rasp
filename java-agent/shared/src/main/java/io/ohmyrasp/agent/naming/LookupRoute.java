@@ -78,6 +78,57 @@ public final class LookupRoute {
         && url.charAt(offset + 1) != '/';
   }
 
+  /**
+   * Returns the effective {@code Context.PROVIDER_URL} from {@code env} when a relative lookup
+   * reaches {@code InitialContext.getDefaultInitCtx()} without an already-observed URL scheme,
+   * recording it on the active lookup frame. Returns {@code null} when hooks are off, no matching
+   * lookup frame is active, a URL scheme was already inspected, or no provider URL is configured.
+   */
+  public static String providerUrl(java.util.Hashtable<?, ?> env, Object initial, Object name) {
+    if (HookActivation.inactive()) return null;
+    LookupRoute frame = CURRENT.get();
+    if (frame == null || frame.initial != initial || frame.name != name || frame.url != null || env == null) {
+      return null;
+    }
+    Object raw = env.get("java.naming.provider.url");
+    if (!(raw instanceof String)) return null;
+    String candidate = firstProviderUrl((String) raw);
+    if (candidate == null) return null;
+    frame.url = candidate;
+    return candidate;
+  }
+
+  /**
+   * Returns the active lookup operation paired with {@link #providerUrl}, or {@code null} when no
+   * provider URL was selected or hooks are off.
+   */
+  public static String providerOperation(String url, Object initial, Object name) {
+    if (HookActivation.inactive()) return null;
+    if (url == null) return null;
+    LookupRoute frame = CURRENT.get();
+    if (frame == null || frame.initial != initial || frame.name != name) return null;
+    return frame.operation;
+  }
+
+  private static String firstProviderUrl(String raw) {
+    int len = raw.length();
+    int i = 0;
+    String first = null;
+    while (i < len) {
+      while (i < len && raw.charAt(i) <= ' ') i++;
+      if (i >= len) break;
+      int start = i;
+      while (i < len && raw.charAt(i) > ' ') i++;
+      String token = raw.substring(start, i);
+      if (first == null) first = token;
+      int colon = token.indexOf(':');
+      if (colon > 0 && hasRemoteDelimiter(token, token.substring(0, colon))) {
+        return token;
+      }
+    }
+    return first;
+  }
+
   public static void dispatch(Object provider, Object name) {
     if (HookActivation.inactive()) return;
     LookupRoute frame = CURRENT.get();

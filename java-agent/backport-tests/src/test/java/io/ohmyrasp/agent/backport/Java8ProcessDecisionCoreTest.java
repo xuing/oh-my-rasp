@@ -72,20 +72,44 @@ final class Java8ProcessDecisionCoreTest {
     System.setProperty("ohmyrasp.java8.log", events.toString());
     ProcessBuilder exploit = new ProcessBuilder("cat", "/etc/passwd");
 
-    // Disabling by canonical ID ("command_common") suppresses backport java8_command_execution_exploit_primitive.
+    // Disabling command_common suppresses command_arguments process-launch findings without
+    // over-broadly disabling unrelated command_execution_exploit_primitive bases (e.g. remote_bean_init_dispatch).
     write(control, "{\"mode\":\"block\",\"algorithms\":{\"command_common\":false}}");
     ControlAccess.poll(control);
     assertFalse(RaspRuntime.isAlgorithmEnabled("command_common"));
-    assertFalse(RaspRuntime.isAlgorithmEnabled("java8_command_execution_exploit_primitive"));
+    assertTrue(RaspRuntime.isAlgorithmEnabled("java8_command_execution_exploit_primitive"));
     assertDoesNotThrow(() -> Java8RaspHooks.beforeProcessBuilderStart(exploit));
     assertDoesNotThrow(() -> Java8RaspHooks.beforeRuntimeExecArray(new String[] {"cat", "/etc/passwd"}));
-    assertFalse(Files.exists(events), "disabled algorithm must not emit events");
+    assertFalse(Files.exists(events), "disabled command_common must not emit command_arguments events");
 
-    // Disabling by backport alias ("java8_command_execution_exploit_primitive") also suppresses before enforcement.
+    BackportHooks.Finding springRemoteInit =
+        new BackportHooks.Finding(
+            "java8_command_execution_exploit_primitive",
+            95,
+            "Spring remote bean init process launch",
+            "command",
+            "id",
+            "remote_bean_init_dispatch");
+    assertTrue(
+        BackportEventWriter.decide(springRemoteInit, false).blocks(),
+        "command_common=false must not suppress remote_bean_init_dispatch");
+
+    // Disabling command_spring_remote_init suppresses remote_bean_init_dispatch without suppressing command_common.
+    write(control, "{\"mode\":\"block\",\"algorithms\":{\"command_spring_remote_init\":false}}");
+    ControlAccess.poll(control);
+    assertTrue(
+        BackportEventWriter.decide(springRemoteInit, false).suppressed(),
+        "command_spring_remote_init=false must suppress remote_bean_init_dispatch");
+    assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeProcessBuilderStart(exploit));
+
+    // Disabling by backport ID ("java8_command_execution_exploit_primitive") suppresses before enforcement.
+    Path umbrellaEvents = tempDir.resolve("umbrella-events.jsonl");
+    System.setProperty("ohmyrasp.java8.log", umbrellaEvents.toString());
     write(control, "{\"mode\":\"block\",\"algorithms\":{\"java8_command_execution_exploit_primitive\":false}}");
     ControlAccess.poll(control);
     assertDoesNotThrow(() -> Java8RaspHooks.beforeProcessBuilderStart(exploit));
-    assertFalse(Files.exists(events), "disabled algorithm via backport alias must not emit events");
+    assertTrue(BackportEventWriter.decide(springRemoteInit, false).suppressed());
+    assertFalse(Files.exists(umbrellaEvents), "disabled backport umbrella id must not emit events");
 
     // Disabling another family (e.g. sql_userinput) does not affect command_common.
     write(control, "{\"mode\":\"block\",\"algorithms\":{\"sql_userinput\":false}}");

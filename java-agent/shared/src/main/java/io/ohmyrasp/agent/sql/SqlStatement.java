@@ -553,7 +553,7 @@ public final class SqlStatement {
   }
 
   private boolean isBenignBenchmarkCall(int start) {
-    if (dialect == Dialect.POSTGRESQL) {
+    if (dialect == Dialect.POSTGRESQL || dialect == Dialect.WRAPPER) {
       return true;
     }
     int i = start - 1;

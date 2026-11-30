@@ -13,7 +13,7 @@ import java.util.Map;
  */
 public final class RuleIds {
   /** Total number of registered canonical rules (ordinals {@code 0 .. COUNT - 1}). */
-  public static final int COUNT = 130;
+  public static final int COUNT = 131;
 
   private static final String[] NAMES = {
     "archive_traversal",
@@ -24,6 +24,7 @@ public final class RuleIds {
     "command_config_listener",
     "command_dnslog",
     "command_error",
+    "command_execution_exploit_primitive",
     "command_reflect",
     "command_spring_remote_init",
     "command_userinput",
@@ -160,6 +161,7 @@ public final class RuleIds {
     "command",
     "command",
     "command",
+    "command",
     "deletefile",
     "deserialization",
     "deserialization",
@@ -282,19 +284,20 @@ public final class RuleIds {
   };
 
   private static final boolean[] DEFAULT_POLICY = {
-    false, true, false, true, false, false, true, true, true, false,
+    false, true, false, true, false, false, true, true, false, true,
+    false, true, true, true, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false,
+    false, false, true, true, true, true, false, false, false, true,
+    false, true, true, false, false, false, false, false, false, false,
+    false, false, false, true, false, true, true, false, true, true,
     true, true, true, false, false, false, false, false, false, false,
     false, false, false, false, false, false, false, false, false, false,
-    false, true, true, true, true, false, false, false, true, false,
-    true, true, false, false, false, false, false, false, false, false,
-    false, false, true, false, true, true, false, true, true, true,
-    true, true, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, true, false,
-    false, false, false, false, false, false, false, false, false, false,
     false, false, false, false, false, false, false, false, false, true,
-    false, true, true, true, false, true, true, true, false, false,
-    false, true, true, true, false, false, false, true, true, true,
+    false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false,
+    true, false, true, true, true, false, true, true, true, false,
+    false, false, true, true, true, false, false, false, true, true,
+    true,
   };
 
   private static final String[] ALIAS_KEYS = {
@@ -309,7 +312,6 @@ public final class RuleIds {
     "java8_classloader_remote_codebase",
     "java11_classloader_remote_codebase",
     "java17_classloader_remote_codebase",
-    "command_execution_exploit_primitive",
     "java8_command_execution_exploit_primitive",
     "java11_command_execution_exploit_primitive",
     "java17_command_execution_exploit_primitive",
@@ -457,17 +459,17 @@ public final class RuleIds {
   };
 
   private static final int[] ALIAS_ORDINALS = {
-    0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
-    10, 10, 10, 10, 14, 14, 14, 16, 16, 16, 17, 17, 17, 23, 23,
-    23, 27, 27, 27, 27, 33, 33, 33, 35, 35, 35, 35, 36, 36, 36,
-    43, 43, 43, 43, 45, 45, 45, 46, 46, 46, 46, 47, 47, 47, 48,
-    48, 48, 48, 50, 50, 50, 50, 51, 51, 51, 51, 52, 52, 52, 52,
-    53, 53, 53, 53, 62, 62, 62, 64, 64, 64, 65, 65, 65, 72, 72,
-    72, 73, 73, 73, 74, 74, 74, 79, 79, 79, 81, 81, 81, 82, 82,
-    82, 86, 86, 86, 97, 97, 97, 99, 99, 99, 103, 103, 103, 103, 108,
-    108, 108, 110, 110, 110, 112, 112, 112, 112, 114, 114, 114, 117, 117, 117,
-    117, 120, 120, 120, 120, 123, 123, 123, 123, 124, 124, 124, 124, 125, 125,
-    125, 125, 129, 129, 129, 129,
+    0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 8, 8, 8, 11,
+    11, 11, 11, 15, 15, 15, 17, 17, 17, 18, 18, 18, 24, 24, 24,
+    28, 28, 28, 28, 34, 34, 34, 36, 36, 36, 36, 37, 37, 37, 44,
+    44, 44, 44, 46, 46, 46, 47, 47, 47, 47, 48, 48, 48, 49, 49,
+    49, 49, 51, 51, 51, 51, 52, 52, 52, 52, 53, 53, 53, 53, 54,
+    54, 54, 54, 63, 63, 63, 65, 65, 65, 66, 66, 66, 73, 73, 73,
+    74, 74, 74, 75, 75, 75, 80, 80, 80, 82, 82, 82, 83, 83, 83,
+    87, 87, 87, 98, 98, 98, 100, 100, 100, 104, 104, 104, 104, 109, 109,
+    109, 111, 111, 111, 113, 113, 113, 113, 115, 115, 115, 118, 118, 118, 118,
+    121, 121, 121, 121, 124, 124, 124, 124, 125, 125, 125, 125, 126, 126, 126,
+    126, 130, 130, 130, 130,
   };
 
   private static final Map<String, Integer> ORDINALS = buildOrdinals();

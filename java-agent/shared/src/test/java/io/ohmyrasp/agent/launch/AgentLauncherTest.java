@@ -259,6 +259,55 @@ class AgentLauncherTest {
   }
 
   @Test
+  void concurrentRetryAfterFailureNeverHasInstalledStateOverwrittenByFailedPublish() throws Exception {
+    for (int iter = 0; iter < 50; iter++) {
+      clearState();
+      Starting.calls = 0;
+      final java.util.concurrent.CountDownLatch failedStarted = new java.util.concurrent.CountDownLatch(1);
+      final java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+      Thread failing = new Thread(new Runnable() {
+        @Override public void run() {
+          try {
+            failedStarted.countDown();
+            go.await();
+            AgentLauncher.launch("premain", "", null, AgentLauncherTest.class,
+                AgentLauncherTest.class.getClassLoader(),
+                new String[] {Throwing.class.getName(), MISSING, MISSING, MISSING},
+                new PrintStream(new ByteArrayOutputStream(), true, "UTF-8"));
+          } catch (Exception ignored) {
+          }
+        }
+      });
+      final String[] retryResult = new String[1];
+      Thread retrying = new Thread(new Runnable() {
+        @Override public void run() {
+          try {
+            failedStarted.await();
+            go.countDown();
+            for (int attempt = 0; attempt < 200 && retryResult[0] == null; attempt++) {
+              retryResult[0] = AgentLauncher.launch("premain", "", null, AgentLauncherTest.class,
+                  AgentLauncherTest.class.getClassLoader(),
+                  new String[] {Starting.class.getName(), MISSING, MISSING, MISSING},
+                  new PrintStream(new ByteArrayOutputStream(), true, "UTF-8"));
+              if (retryResult[0] == null) {
+                Thread.yield();
+              }
+            }
+          } catch (Exception ignored) {
+          }
+        }
+      });
+      failing.start();
+      retrying.start();
+      failing.join(5000);
+      retrying.join(5000);
+      assertEquals("primary", retryResult[0], "retry should succeed once failed attempt releases claim");
+      assertEquals("installed:primary", System.getProperty(AgentLauncher.STATE_PROPERTY),
+          "failed attempt must publish failed:<line> under lock before releasing claim");
+    }
+  }
+
+  @Test
   void aJarWithNoFittingLineIsSkippedAndLeavesNoState() throws IOException {
     assertNull(AgentLauncher.launch("premain", "", null, getClass(), getClass().getClassLoader(),
         new String[] {MISSING, MISSING, MISSING, Starting.class.getName()}, err));

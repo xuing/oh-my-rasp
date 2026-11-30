@@ -431,27 +431,26 @@ public final class RaspRuntime {
   }
 
   /**
-   * Claims the line's one start in this JVM for the calling entry. Throws, and changes nothing, when an entry already
-   * claimed it: one that is starting, one that started, or one whose start failed (a failed start is not retried; its
-   * undo cannot take out the calls its transformers already injected). The entry class calls it once the agent JAR
-   * is on the bootstrap search and this class is the bootstrap one, before it starts or registers anything, and
-   * {@link #endClaim} when its start has ended.
+   * Claims the line's one committed start in this JVM for the calling entry. Throws, and changes
+   * nothing, when an entry is currently starting or has already committed. If a start fails and
+   * fully rolls back before committing, {@link #endClaim(boolean)} releases the claim so a later
+   * healthy load can proceed.
    */
   public static void claimStart() {
     synchronized (START_LOCK) {
       if (claim != CLAIM_NONE) {
         throw new IllegalStateException("[OHMYRASP] the backport line was already "
-            + (claim == CLAIM_STARTING ? "being started" : claim == CLAIM_STARTED ? "started" : "started once and failed")
+            + (claim == CLAIM_STARTING ? "being started" : "started")
             + " in this JVM: this start does nothing");
       }
       claim = CLAIM_STARTING;
     }
   }
 
-  /** Ends the claim of {@link #claimStart}: the start committed, or it failed and was undone. */
+  /** Ends the claim of {@link #claimStart}: retains it once committed, or releases it on rollback. */
   public static void endClaim(boolean committed) {
     synchronized (START_LOCK) {
-      claim = committed ? CLAIM_STARTED : CLAIM_FAILED;
+      claim = committed ? CLAIM_STARTED : CLAIM_NONE;
     }
   }
 

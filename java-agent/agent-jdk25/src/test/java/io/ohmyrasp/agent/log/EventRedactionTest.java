@@ -102,4 +102,55 @@ final class EventRedactionTest {
     assertTrue(json.contains("--password=[redacted]"), json);
     assertTrue(json.contains("ldap://[redacted]@evil.example:389/Exploit"), json);
   }
+
+  @Test
+  void primaryRedactsLongSqlBeforeTruncationPercentEncodedQueryUrlsAndPreservesFilePaths() {
+    ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+    ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+    JsonEventLogger logger =
+        JsonEventLogger.newForTesting(
+            ShirudoDefaults.absent(),
+            "stdout",
+            0,
+            true,
+            new PrintStream(stdout, true, StandardCharsets.UTF_8),
+            new PrintStream(stderr, true, StandardCharsets.UTF_8));
+
+    // SQL whose IDENTIFIED BY password literal straddles JdbcDetector's 240-char abbreviation cutoff.
+    String pad = "a".repeat(215);
+    String longSql =
+        "SELECT '" + pad + "' FROM dual WHERE 1=1 OR 1=1; ALTER USER u IDENTIFIED BY 'long_sql_secret_tail_999'";
+    RequestContext request =
+        new RequestContext(
+            "GET",
+            "/reports",
+            "next=https%3A%2F%2Falice%3Aenc_query_secret%40cb.example%2Fhook&page=2",
+            Map.of("next", List.of("https%3A%2F%2Falice%3Aenc_param_secret%40cb.example%2Fhook")),
+            Map.of("Referer", "https%3A%2F%2Falice%3Aenc_ref_secret%40cb.example%2F"),
+            "");
+
+    Detection sqlFinding =
+        io.ohmyrasp.agent.detect.JdbcDetector.detectSql(longSql, request).orElseThrow();
+    logger.log(sqlFinding);
+
+    Detection pathFinding =
+        new Detection(
+            Instant.parse("2026-01-01T00:00:00Z"),
+            "file",
+            "file_sensitive_read",
+            "log",
+            80,
+            "Read /srv/reports/Quarterly -preview final.txt",
+            request,
+            Map.of("path", "/srv/reports/Quarterly -preview final.txt"));
+    logger.log(pathFinding);
+
+    String json = stdout.toString(StandardCharsets.UTF_8);
+    assertFalse(json.contains("long_sql_secret"), "truncated SQL secret prefix leaked:\n" + json);
+    assertFalse(json.contains("enc_query_secret"), "percent-encoded query URL secret leaked:\n" + json);
+    assertFalse(json.contains("enc_param_secret"), "percent-encoded parameter URL secret leaked:\n" + json);
+    assertFalse(json.contains("enc_ref_secret"), "percent-encoded Referer URL secret leaked:\n" + json);
+    assertTrue(json.contains("/srv/reports/Quarterly -preview final.txt"),
+        "benign file path containing -preview must not be corrupted:\n" + json);
+  }
 }

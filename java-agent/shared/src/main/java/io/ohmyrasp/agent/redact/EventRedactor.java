@@ -129,6 +129,27 @@ public final class EventRedactor {
     "_credentials",
   };
 
+  private static final String[] COMMAND_DETAIL_KEYS = {
+    "command",
+    "cmd",
+    "argv",
+    "arguments",
+    "args",
+    "shell",
+    "script",
+    "exec",
+    "env",
+    "environment",
+    "cmdline",
+  };
+
+  private static final String[] SQL_DETAIL_KEYS = {
+    "query",
+    "sql",
+    "statement",
+    "identifier",
+  };
+
   private EventRedactor() {}
 
   /** Scrubs URL credentials and sensitive query parameters from a request URI. */
@@ -154,13 +175,103 @@ public final class EventRedactor {
     return cleanBase + "?" + cleanQuery;
   }
 
-  /** Scrubs sensitive query parameters and URL credentials embedded inside query values. */
+  /**
+   * Scrubs sensitive query parameters and URL credentials embedded inside raw or percent-encoded
+   * query values while preserving query keys and {@code &} separators.
+   */
   public static String redactQuery(String query) {
     if (query == null || query.isEmpty()) {
       return query;
     }
     String afterParams = Redaction.redactedQuery(query);
-    return Redaction.redactedUrls(afterParams);
+    return redactQueryUrlValues(afterParams);
+  }
+
+  private static String redactQueryUrlValues(String query) {
+    if (query.indexOf("://") < 0 && query.indexOf('%') < 0) {
+      return query;
+    }
+    StringBuilder out = null;
+    int copied = 0;
+    int len = query.length();
+    int segStart = 0;
+    while (segStart <= len) {
+      int amp = query.indexOf('&', segStart);
+      int segEnd = amp < 0 ? len : amp;
+      int eq = query.indexOf('=', segStart);
+      int valStart = (eq >= 0 && eq < segEnd) ? eq + 1 : segStart;
+      if (valStart < segEnd) {
+        String val = query.substring(valStart, segEnd);
+        String scrubbed = redactPossiblyEncodedUrlValue(val);
+        if (scrubbed != val && !scrubbed.equals(val)) {
+          if (out == null) {
+            out = new StringBuilder(len + 16);
+          }
+          out.append(query, copied, valStart).append(scrubbed);
+          copied = segEnd;
+        }
+      }
+      if (amp < 0) {
+        break;
+      }
+      segStart = amp + 1;
+    }
+    if (out == null) {
+      return query;
+    }
+    return out.append(query, copied, len).toString();
+  }
+
+  private static String redactPossiblyEncodedUrlValue(String val) {
+    if (val.isEmpty() || MARKER.equals(val)) {
+      return val;
+    }
+    if (val.indexOf('%') >= 0) {
+      String decoded = val;
+      for (int round = 0; round < 4 && decoded.indexOf('%') >= 0; round++) {
+        String next = percentDecode(decoded);
+        if (next.equals(decoded)) {
+          break;
+        }
+        decoded = next;
+      }
+      if (decoded.indexOf("://") >= 0) {
+        String scrubbedDecoded = redactRequestUri(decoded);
+        if (!scrubbedDecoded.equals(decoded)) {
+          return scrubbedDecoded;
+        }
+      }
+    }
+    if (val.indexOf("://") >= 0) {
+      return Redaction.redactedUrls(val);
+    }
+    return val;
+  }
+
+  private static String percentDecode(String text) {
+    int len = text.length();
+    StringBuilder out = new StringBuilder(len);
+    for (int i = 0; i < len; i++) {
+      char ch = text.charAt(i);
+      if (ch == '%' && i + 2 < len) {
+        int hi = hexDigit(text.charAt(i + 1));
+        int lo = hexDigit(text.charAt(i + 2));
+        if (hi >= 0 && lo >= 0) {
+          out.append((char) ((hi << 4) | lo));
+          i += 2;
+          continue;
+        }
+      }
+      out.append(ch);
+    }
+    return out.toString();
+  }
+
+  private static int hexDigit(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
   }
 
   /**
@@ -182,10 +293,13 @@ public final class EventRedactor {
       }
       return MARKER;
     }
-    if (value == null || value.isEmpty() || value.indexOf("://") < 0) {
+    if (value == null || value.isEmpty() || (value.indexOf("://") < 0 && value.indexOf('%') < 0)) {
       return value;
     }
-    return Redaction.redactedUrls(value);
+    if (value.indexOf('?') >= 0) {
+      return redactRequestUri(value);
+    }
+    return redactPossiblyEncodedUrlValue(value);
   }
 
   /** Scrubs sensitive request parameters and URL credentials inside non-sensitive parameter values. */
@@ -196,28 +310,99 @@ public final class EventRedactor {
     if (Redaction.isRedactedParameterName(name)) {
       return MARKER;
     }
-    return Redaction.redactedUrls(value);
+    if (value.indexOf("://") < 0 && value.indexOf('%') < 0) {
+      return value;
+    }
+    if (value.indexOf('?') >= 0 && value.indexOf("://") >= 0) {
+      return redactRequestUri(value);
+    }
+    return redactPossiblyEncodedUrlValue(value);
   }
 
-  /** Scrubs URL credentials, SQL literal secrets, and command secrets from a rule {@code message}. */
+  private static String redactEncodedUrlsInText(String text) {
+    if (text == null || text.indexOf('%') < 0) {
+      return text;
+    }
+    StringBuilder out = null;
+    int copied = 0;
+    int len = text.length();
+    int i = 0;
+    while (i < len) {
+      while (i < len && isTextUrlDelimiter(text.charAt(i))) {
+        i++;
+      }
+      int start = i;
+      boolean hasPercent = false;
+      boolean hasQuery = false;
+      while (i < len && !isTextUrlDelimiter(text.charAt(i))) {
+        char ch = text.charAt(i);
+        if (ch == '%') hasPercent = true;
+        else if (ch == '?') hasQuery = true;
+        i++;
+      }
+      if (!hasPercent || i <= start) {
+        continue;
+      }
+      String token = text.substring(start, i);
+      String scrubbed =
+          (hasQuery && token.indexOf("://") >= 0)
+              ? redactRequestUri(token)
+              : redactPossiblyEncodedUrlValue(token);
+      if (scrubbed != token && !scrubbed.equals(token)) {
+        if (out == null) {
+          out = new StringBuilder(len + 16);
+        }
+        out.append(text, copied, start).append(scrubbed);
+        copied = i;
+      }
+    }
+    if (out == null) {
+      return text;
+    }
+    return out.append(text, copied, len).toString();
+  }
+
+  private static boolean isTextUrlDelimiter(char ch) {
+    return ch <= ' ' || ch == '"' || ch == '\'' || ch == '<' || ch == '>' || ch == '`';
+  }
+
+  /**
+   * Scrubs URL credentials, SQL literal secrets, and unambiguous command secrets from a rule
+   * {@code message}. Bare {@code -p<word>} tokens are only redacted in messages when a known
+   * password-flag tool is present so prose or file paths like {@code -preview} are never mangled.
+   */
   public static String redactMessage(String message) {
     if (message == null || message.isEmpty()) {
       return message;
     }
     String current = Redaction.redactedUrls(message);
+    current = redactEncodedUrlsInText(current);
     current = redactSqlCredentials(current);
-    current = redactCommandCredentials(current);
+    current = redactCommandCredentials(current, false);
     return current;
   }
 
-  /** Scrubs URL/JNDI/JDBC credentials, SQL literal passwords, and OS command secrets from a detail value. */
+  /**
+   * Scrubs URL/JNDI/JDBC credentials, SQL literal passwords, and OS command secrets from a detail
+   * value. Command-specific CLI flag redaction ({@code -p...}, {@code --password=...}, etc.) is
+   * scoped strictly to command detail keys so generic file paths stay untouched.
+   */
   public static String redactDetail(String key, String value) {
     if (value == null || value.isEmpty()) {
       return value;
     }
-    String current = Redaction.redactedUrls(value);
-    current = redactSqlCredentials(current);
-    current = redactCommandCredentials(current);
+    String normalizedKey = key == null ? "" : RuleIds.asciiLowerTrim(key);
+    String current =
+        value.indexOf("://") >= 0 && value.indexOf('?') >= 0
+            ? redactRequestUri(value)
+            : Redaction.redactedUrls(value);
+    current = redactEncodedUrlsInText(current);
+    if (contains(SQL_DETAIL_KEYS, normalizedKey) || normalizedKey.isEmpty()) {
+      current = redactSqlCredentials(current);
+    }
+    if (contains(COMMAND_DETAIL_KEYS, normalizedKey)) {
+      current = redactCommandCredentials(current, true);
+    }
     return current;
   }
 
@@ -287,6 +472,11 @@ public final class EventRedactor {
       if (literalStart >= 0) {
         char quote = text.charAt(literalStart);
         int literalEnd = scanSqlQuotedEnd(text, literalStart, quote);
+        boolean unterminated = literalEnd < 0;
+        if (unterminated) {
+          // If SQL was truncated mid-literal, scrub the entire remaining prefix instead of leaking it.
+          literalEnd = len;
+        }
         if (literalEnd > literalStart + 1) {
           String inside = text.substring(literalStart + 1, literalEnd);
           if (!MARKER.equals(inside)) {
@@ -312,6 +502,10 @@ public final class EventRedactor {
    * {@code -u user:pass}, and inline {@code Authorization:} headers. Zero allocations on clean strings.
    */
   public static String redactCommandCredentials(String text) {
+    return redactCommandCredentials(text, true);
+  }
+
+  private static String redactCommandCredentials(String text, boolean allowBareShortP) {
     if (text == null || text.length() < 3) {
       return text;
     }
@@ -391,7 +585,9 @@ public final class EventRedactor {
             if (!isAlreadyRedactedToken(val)) {
               replacement = tok.substring(0, 3) + redactedPreservingQuotes(val);
             }
-          } else if (tok.charAt(1) == 'p' && tok.length() > 2 && !contains(SAFE_SINGLE_DASH_P_FLAGS, lowerTok)) {
+          } else if (tok.charAt(1) == 'p' && tok.length() > 2
+              && (allowBareShortP || hasPasswordTool)
+              && !contains(SAFE_SINGLE_DASH_P_FLAGS, lowerTok)) {
             String val = tok.substring(2);
             if (!isAlreadyRedactedToken(val)) {
               replacement = "-p" + redactedPreservingQuotes(val);

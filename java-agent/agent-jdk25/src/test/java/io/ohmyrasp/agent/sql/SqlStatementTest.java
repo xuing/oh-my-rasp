@@ -12,11 +12,14 @@ import org.junit.jupiter.api.Test;
 class SqlStatementTest {
   @Test
   void sqliteFunctionSignaturesRespectWholeIdentifierTokens() {
-    for (String driver : List.of("org.sqlite.jdbc4.JDBC4Statement", "reports.PooledConnection", "")) {
+    for (String driver : List.of("org.sqlite.jdbc4.JDBC4Statement", "")) {
       assertFalse(new SqlStatement("select report$benchmark(7), report·sleep(7)", driver).matchesSinkPolicy());
       assertTrue(new SqlStatement("select report$benchmark(7), benchmark(7)", driver).matchesSinkPolicy());
       assertTrue(new SqlStatement("select \uFEFFbenchmark(7)", driver).matchesSinkPolicy());
     }
+    assertFalse(new SqlStatement("select report$sleep(7), report·sleep(7)", "reports.PooledConnection").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select report$sleep(7), sleep(7)", "reports.PooledConnection").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select \uFEFFsleep(7)", "reports.PooledConnection").matchesSinkPolicy());
   }
 
   @Test
@@ -32,10 +35,10 @@ class SqlStatementTest {
 
   @Test
   void sqliteLineCommentsEndOnlyAtLf() {
-    String comment = "select 7 --report\r benchmark(7)";
+    String comment = "select 7 --report\r sleep(7)";
     for (String driver : List.of("org.sqlite.jdbc4.JDBC4Statement", "reports.StatementWrapper", "")) {
       assertFalse(new SqlStatement(comment, driver).matchesSinkPolicy(), driver);
-      assertTrue(new SqlStatement(comment + "\n, benchmark(7)", driver).matchesSinkPolicy(), driver);
+      assertTrue(new SqlStatement(comment + "\n, sleep(7)", driver).matchesSinkPolicy(), driver);
     }
     assertTrue(new SqlStatement("select 7 --report\r sleep(7)", "org.postgresql.jdbc.PgStatement").matchesSinkPolicy());
   }
@@ -91,11 +94,16 @@ class SqlStatementTest {
   void ignoresPostgresqlCustomBenchmarkFunctionWhilePreservingMysqlBenchmark() {
     String pg = "org.postgresql.jdbc.PgStatement";
     String mysql = "com.mysql.cj.jdbc.StatementImpl";
+    String hikari = "com.zaxxer.hikari.pool.HikariProxyStatement";
     assertFalse(new SqlStatement("SELECT benchmark(42)", pg).matchesSinkPolicy());
     assertFalse(new SqlStatement("SELECT reporting.benchmark(42)", pg).matchesSinkPolicy());
-    assertFalse(new SqlStatement("SELECT reporting.benchmark(42)", "com.zaxxer.hikari.pool.HikariProxyStatement").matchesSinkPolicy());
+    // Connection-pool wrappers defer unqualified benchmark(...) to the concrete wrapped JDBC driver
+    // (PgStatement ignores it; MySQL StatementImpl detects it).
+    assertFalse(new SqlStatement("SELECT benchmark(42)", hikari).matchesSinkPolicy());
+    assertFalse(new SqlStatement("SELECT reporting.benchmark(42)", hikari).matchesSinkPolicy());
     assertTrue(new SqlStatement("SELECT BENCHMARK(1000000, MD5('a'))", mysql).matchesSinkPolicy());
     assertTrue(new SqlStatement("SELECT sleep(5)", pg).matchesSinkPolicy());
+    assertTrue(new SqlStatement("SELECT sleep(5)", hikari).matchesSinkPolicy());
   }
 
   @Test
@@ -136,10 +144,10 @@ class SqlStatementTest {
       marks.set(prefix.length(), prefix.length() + supplied.length());
       assertEquals("quoted-slot-comment", new SqlStatement(prefix + supplied + "'", mysql).mapperControl(marks));
     }
-    assertFalse(new SqlStatement("select 7 # benchmark(0,1)", "example.ReportPool").matchesSinkPolicy());
+    assertFalse(new SqlStatement("select 7 # sleep(1)", "example.ReportPool").matchesSinkPolicy());
     assertFalse(new SqlStatement("select 9--2", "example.ReportPool").hasCommentFrom("--2"));
-    assertFalse(new SqlStatement("select 7 -- report\r benchmark(0,1)", "example.ReportPool").matchesSinkPolicy());
-    assertTrue(new SqlStatement("select 7 -- report\n, benchmark(0,1)", "example.ReportPool").matchesSinkPolicy());
+    assertFalse(new SqlStatement("select 7 -- report\r sleep(1)", "example.ReportPool").matchesSinkPolicy());
+    assertTrue(new SqlStatement("select 7 -- report\n, sleep(1)", "example.ReportPool").matchesSinkPolicy());
     assertTrue(new SqlStatement("select 7 # sleep(1)", "org.postgresql.jdbc.PgStatement").matchesSinkPolicy());
     assertTrue(new SqlStatement("select 1 from #reports where benchmark(0,1)=0",
         "com.microsoft.sqlserver.jdbc.SQLServerStatement").matchesSinkPolicy());
@@ -151,13 +159,13 @@ class SqlStatementTest {
     String sqlServer = "com.microsoft.sqlserver.jdbc.SQLServerStatement";
     String wrapper = "example.ReportConnection";
     for (String driver : List.of(sqlite, sqlServer, wrapper)) {
-      assertFalse(new SqlStatement("select 7 as [weekly benchmark(7)]", driver).matchesSinkPolicy());
+      assertFalse(new SqlStatement("select 7 as [weekly sleep(7)]", driver).matchesSinkPolicy());
       assertFalse(new SqlStatement("select 7 as [weekly -- total]", driver).hasCommentFrom("-- total"));
-      assertTrue(new SqlStatement("select 7 as [weekly], benchmark(7)", driver).matchesSinkPolicy());
+      assertTrue(new SqlStatement("select 7 as [weekly], sleep(7)", driver).matchesSinkPolicy());
     }
     assertFalse(new SqlStatement("select 7 as [benchmark(7)]").matchesSinkPolicy());
     assertTrue(new SqlStatement("select 7 as [weekly], benchmark(7)").matchesSinkPolicy());
-    String escaped = "select 7 as [weekly]] benchmark(7)]";
+    String escaped = "select 7 as [weekly]] sleep(7)]";
     assertFalse(new SqlStatement(escaped, sqlServer).matchesSinkPolicy());
     assertFalse(new SqlStatement(escaped, wrapper).matchesSinkPolicy());
     // SQLite's first closing bracket terminates the token.

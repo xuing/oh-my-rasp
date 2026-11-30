@@ -94,11 +94,27 @@ final class BootstrapAgentFailureTest {
     assertTrue(result.threads.contains("ohmyrasp-event-writer"), result.threads);
   }
 
-  /** The launcher does not retry a failed start; a start that bypasses it does not either. */
+  /** A failed pre-commit start releases the claim so a subsequent healthy load succeeds, then commits permanently. */
   @Test
-  void aStartAfterAFailedStartIsRefused() throws Exception {
+  void aHealthyStartAfterAFailedStartSucceedsAndThenRefusesFurtherStarts() throws Exception {
     Result result = run("again-after-failure", jarWith(List.of(LISTED)), jarWith(null));
-    assertFails(result, "the primary line was already started once and failed in this JVM");
+    assertTrue(
+        result.ended.startsWith("started + threw IllegalStateException: the primary line was already started"),
+        result.ended);
+    assertEquals(1, result.transformers);
+    assertTrue(result.threads.contains("ohmyrasp-control-poller"), result.threads);
+    assertTrue(result.threads.contains("ohmyrasp-event-writer"), result.threads);
+  }
+
+  /** A start that fails mid-begin rolls back its singletons cleanly so a subsequent healthy start succeeds. */
+  @Test
+  void aHealthyStartAfterAMidBeginRollbackSucceedsWithFreshWorkers() throws Exception {
+    Result result = run("again-after-begin-failure", jarWith(List.of(LISTED)));
+    assertEquals("started", result.ended);
+    assertEquals(1, result.transformers);
+    assertTrue(result.threads.contains("ohmyrasp-control-poller"), result.threads);
+    assertTrue(result.threads.contains("ohmyrasp-event-writer"), result.threads);
+    assertTrue(result.reportOn);
   }
 
   @Test

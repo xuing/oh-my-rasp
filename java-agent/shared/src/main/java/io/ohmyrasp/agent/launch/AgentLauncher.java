@@ -197,29 +197,30 @@ public final class AgentLauncher {
         return earlier;
       }
       state = "starting";
+      publish(STATE_PROPERTY, "starting");
     }
-    publish(STATE_PROPERTY, "starting");
     return null;
   }
 
   private static void settle(String outcome) {
     synchronized (lock()) {
       state = outcome;
+      publish(STATE_PROPERTY, outcome);
     }
-    publish(STATE_PROPERTY, outcome);
   }
 
   /**
    * Releases the in-memory one-start claim when an attempt failed before committing, while still
-   * publishing {@code failed:<line>} for diagnostics, so a later healthy load is not poisoned.
+   * publishing {@code failed:<line>} under the launcher lock BEFORE releasing the claim, so a
+   * concurrent healthy retry cannot have its published state overwritten.
    */
   private static void releaseFailure(String line) {
     synchronized (lock()) {
+      publish(STATE_PROPERTY, "failed:" + line);
       if ("starting".equals(state)) {
         state = null;
       }
     }
-    publish(STATE_PROPERTY, "failed:" + line);
   }
 
   /** Writes a published copy; a failure to write it changes nothing the launcher decided. */

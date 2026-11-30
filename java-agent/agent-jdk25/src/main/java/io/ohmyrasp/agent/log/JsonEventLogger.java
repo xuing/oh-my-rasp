@@ -38,7 +38,17 @@ import java.util.concurrent.locks.ReentrantLock;
  * for a bounded time. Diagnostics take a path of their own ({@link #recordDiagnostic}).
  */
 public final class JsonEventLogger {
-  private static final JsonEventLogger INSTANCE = new JsonEventLogger();
+  private static final Object INSTANCE_LOCK = new Object();
+  private static volatile JsonEventLogger instance;
+
+  /** Clears the shared singleton after a failed startup cancelled it, so a healthy retry starts clean. */
+  public static void resetAfterUndo(JsonEventLogger undone) {
+    synchronized (INSTANCE_LOCK) {
+      if (instance == undone) {
+        instance = null;
+      }
+    }
+  }
   // At JVM exit, how long the shutdown hook lets the writer drain what was queued before the hook returns. The hook
   // does no output itself: what the writer has not taken by then is dropped and counted.
   private static final long SHUTDOWN_JOIN_MILLIS = 2000;
@@ -231,10 +241,19 @@ public final class JsonEventLogger {
   }
 
   public static JsonEventLogger get() {
-    return INSTANCE;
+    JsonEventLogger current = instance;
+    if (current != null) {
+      return current;
+    }
+    synchronized (INSTANCE_LOCK) {
+      if (instance == null) {
+        instance = new JsonEventLogger();
+      }
+      return instance;
+    }
   }
 
-  /** Creates an isolated, started logger for unit tests without touching {@link #INSTANCE}. */
+  /** Creates an isolated, started logger for unit tests without touching the shared singleton. */
   public static JsonEventLogger newForTesting(
       ShirudoDefaults defaults,
       String targetOverride,

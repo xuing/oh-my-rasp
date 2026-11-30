@@ -46,20 +46,32 @@ public final class DecisionCore {
     public final String decisionBasis;
     public final boolean requiresExplicitRule;
     public final PolicyAction policyAction;
+    /** Whether the detector itself produced a {@code block} action prior to policy evaluation. */
+    public final boolean detectorBlocks;
 
     public Finding(
         String algorithm,
         String decisionBasis,
         boolean requiresExplicitRule,
         PolicyAction policyAction) {
+      this(algorithm, decisionBasis, requiresExplicitRule, policyAction, false);
+    }
+
+    public Finding(
+        String algorithm,
+        String decisionBasis,
+        boolean requiresExplicitRule,
+        PolicyAction policyAction,
+        boolean detectorBlocks) {
       this.algorithm = algorithm == null ? "" : algorithm;
       this.decisionBasis = decisionBasis;
       this.requiresExplicitRule = requiresExplicitRule;
       this.policyAction = policyAction == null ? PolicyAction.UNCONTROLLED : policyAction;
+      this.detectorBlocks = detectorBlocks;
     }
 
     public static Finding uncontrolled(String algorithm, String decisionBasis) {
-      return new Finding(algorithm, decisionBasis, false, PolicyAction.UNCONTROLLED);
+      return new Finding(algorithm, decisionBasis, false, PolicyAction.UNCONTROLLED, false);
     }
   }
 
@@ -102,16 +114,75 @@ public final class DecisionCore {
     }
   }
 
+  /**
+   * Resolves a basis-specific canonical primary rule ID for multi-category backport umbrella rules
+   * (currently {@code command_execution_exploit_primitive}), or {@code null} when the algorithm ID
+   * itself is already 1-to-1. This keeps disabling {@code command_common=false} from suppressing
+   * unrelated Spring remote init, Solr listener, expression, or deserialization findings.
+   */
+  public static String basisSpecificAlgorithm(String algorithm, String decisionBasis) {
+    if (algorithm == null || decisionBasis == null) {
+      return null;
+    }
+    String family = OutsideRequest.family(algorithm);
+    if (!"command_execution_exploit_primitive".equals(family)) {
+      return null;
+    }
+    if ("command_arguments".equals(decisionBasis)) {
+      return "command_common";
+    }
+    if ("remote_bean_init_dispatch".equals(decisionBasis)) {
+      return "command_spring_remote_init";
+    }
+    if ("configured_listener".equals(decisionBasis)) {
+      return "command_config_listener";
+    }
+    if ("expression_evaluation".equals(decisionBasis)) {
+      return "expression_runtime";
+    }
+    if ("script_evaluation".equals(decisionBasis)) {
+      return "expression_groovy";
+    }
+    if ("object_deserialization".equals(decisionBasis)) {
+      return "deserialization_blacklist";
+    }
+    if ("xml_deserialization".equals(decisionBasis)) {
+      return "deserialization_polymorphic_type";
+    }
+    if ("database_stack".equals(decisionBasis)) {
+      return "sql_h2_code_execution";
+    }
+    return null;
+  }
+
+  /**
+   * Whether {@code (algorithm, decisionBasis)} is enabled under {@code control}: checks the
+   * emitted rule's own switch and, for multi-category umbrella rules, its basis-specific primary
+   * rule switch.
+   */
+  public static boolean isAlgorithmEnabled(
+      ControlSnapshot control, String algorithm, String decisionBasis) {
+    if (control == null) {
+      return true;
+    }
+    if (!control.isAlgorithmEnabled(algorithm)) {
+      return false;
+    }
+    String specific = basisSpecificAlgorithm(algorithm, decisionBasis);
+    return specific == null || control.isAlgorithmEnabled(specific);
+  }
+
   /** Computes the enforcement decision for {@code finding} under {@code control} and {@code evidence}. */
   public static Decision decide(Finding finding, ControlSnapshot control, RequestEvidence evidence) {
     if (finding == null || control == null || evidence == null || evidence.ownIo) {
       return Decision.suppress("", OutsideRequest.CONTEXT);
     }
-    String canonical = RuleIds.canonical(finding.algorithm);
+    String specific = basisSpecificAlgorithm(finding.algorithm, finding.decisionBasis);
+    String canonical = RuleIds.canonical(specific != null ? specific : finding.algorithm);
     if (!control.detectionEnabled()) {
       return Decision.suppress(canonical, OutsideRequest.CONTEXT);
     }
-    if (!control.isAlgorithmEnabled(finding.algorithm)) {
+    if (!isAlgorithmEnabled(control, finding.algorithm, finding.decisionBasis)) {
       return Decision.suppress(canonical, OutsideRequest.CONTEXT);
     }
     if (finding.policyAction == PolicyAction.IGNORE) {
@@ -130,7 +201,9 @@ public final class DecisionCore {
         wantsBlock = false;
       } else {
         wantsBlock =
-            (evidence.legacyBlockFlag || control.mode == StartupSettings.Mode.BLOCK) && blockScope;
+            finding.detectorBlocks
+                || ((evidence.legacyBlockFlag || control.mode == StartupSettings.Mode.BLOCK)
+                    && blockScope);
       }
       if (evidence.forceBlockFlag && blockScope && !finding.requiresExplicitRule) {
         wantsBlock = true;

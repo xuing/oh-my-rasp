@@ -567,6 +567,7 @@ def validate_jar(pkg_name, allow_boot_classpath, premain_class, required_lines, 
             fail(f"{jar_path}: META-INF/ohmyrasp-shirudo.properties {k}={got!r}, expected {want!r}")
 
     name_set = set(names)
+    binary_class_name_re = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$")
     for module in preload_modules:
         preload_path = f"META-INF/ohmyrasp/preload/{module}.txt"
         preload_entry = zip_find_entry(data, preload_path)
@@ -576,7 +577,17 @@ def validate_jar(pkg_name, allow_boot_classpath, premain_class, required_lines, 
             preload_bytes = zip_read_entry(data, preload_entry)
         except ValueError as exc:
             fail(f"{jar_path}: cannot read {preload_path}: {exc}")
-        listed = [ln.strip() for ln in preload_bytes.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+        listed = []
+        invalid_names = []
+        for ln in preload_bytes.decode("utf-8", errors="replace").splitlines():
+            if ln == "":
+                continue
+            if not binary_class_name_re.match(ln):
+                invalid_names.append(ln)
+                continue
+            listed.append(ln)
+        if invalid_names:
+            fail(f"{jar_path}: {preload_path} contains invalid class name entries: {invalid_names[:10]!r}")
         if not listed:
             fail(f"{jar_path}: preload list {preload_path} is empty")
         missing_classes = [cls for cls in listed if cls.replace(".", "/") + ".class" not in name_set]
