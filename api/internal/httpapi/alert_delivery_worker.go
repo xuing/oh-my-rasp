@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -16,20 +18,64 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
+const (
+	defaultAlertDeliveryMaxAttempts    = 5
+	defaultAlertDeliveryRetryBaseDelay = 10 * time.Second
+	defaultAlertDeliveryMaxRetryDelay  = 5 * time.Minute
+)
+
+var blockedWebhookPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),      // unspecified / "this network"
+	netip.MustParsePrefix("10.0.0.0/8"),     // RFC1918
+	netip.MustParsePrefix("100.64.0.0/10"),  // CGNAT (RFC6598)
+	netip.MustParsePrefix("127.0.0.0/8"),    // IPv4 loopback
+	netip.MustParsePrefix("169.254.0.0/16"), // link-local / cloud metadata
+	netip.MustParsePrefix("172.16.0.0/12"),  // RFC1918
+	netip.MustParsePrefix("192.168.0.0/16"), // RFC1918
+	netip.MustParsePrefix("224.0.0.0/4"),    // IPv4 multicast
+	netip.MustParsePrefix("240.0.0.0/4"),    // reserved / broadcast
+	netip.MustParsePrefix("::/128"),         // IPv6 unspecified
+	netip.MustParsePrefix("::1/128"),        // IPv6 loopback
+	netip.MustParsePrefix("fc00::/7"),       // IPv6 ULA
+	netip.MustParsePrefix("fe80::/10"),      // IPv6 link-local
+	netip.MustParsePrefix("ff00::/8"),       // IPv6 multicast
+}
+
+type permanentDeliveryError struct {
+	err error
+}
+
+func (e *permanentDeliveryError) Error() string { return e.err.Error() }
+func (e *permanentDeliveryError) Unwrap() error { return e.err }
+
+func isPermanentDeliveryError(err error) bool {
+	var perm *permanentDeliveryError
+	return errors.As(err, &perm)
+}
+
 type AlertDeliveryWorkerOptions struct {
 	Interval       time.Duration
 	RequestTimeout time.Duration
 	BatchSize      int
 	WorkerID       string
 	LeaseTTL       time.Duration
+	MaxAttempts    int
+	RetryBaseDelay time.Duration
+	MaxRetryDelay  time.Duration
+	// AllowPrivateTargets permits delivering webhooks to loopback/private IPs.
+	// Strictly false by default in production; set only in tests using local servers.
+	AllowPrivateTargets bool
+	// DialContext overrides the transport dialer when non-nil (for tests).
+	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 type AlertDeliveryWorker struct {
-	store  control.Store
-	logger *slog.Logger
-	client *http.Client
-	now    func() time.Time
-	opts   AlertDeliveryWorkerOptions
+	store        control.Store
+	logger       *slog.Logger
+	client       *http.Client
+	now          func() time.Time
+	lookupIPAddr func(ctx context.Context, host string) ([]net.IPAddr, error)
+	opts         AlertDeliveryWorkerOptions
 }
 
 func defaultWorkerID(prefix string) string {
@@ -63,13 +109,119 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 			opts.LeaseTTL = minLease
 		}
 	}
-	return &AlertDeliveryWorker{
-		store:  store,
-		logger: logger,
-		client: &http.Client{Timeout: opts.RequestTimeout},
-		now:    time.Now,
-		opts:   opts,
+	if opts.MaxAttempts <= 0 {
+		opts.MaxAttempts = defaultAlertDeliveryMaxAttempts
 	}
+	if opts.RetryBaseDelay <= 0 {
+		opts.RetryBaseDelay = defaultAlertDeliveryRetryBaseDelay
+	}
+	if opts.MaxRetryDelay <= 0 {
+		opts.MaxRetryDelay = defaultAlertDeliveryMaxRetryDelay
+	}
+	worker := &AlertDeliveryWorker{
+		store:        store,
+		logger:       logger,
+		now:          time.Now,
+		lookupIPAddr: net.DefaultResolver.LookupIPAddr,
+		opts:         opts,
+	}
+	baseDialer := &net.Dialer{
+		Timeout:   opts.RequestTimeout,
+		KeepAlive: 30 * time.Second,
+	}
+	dialFn := opts.DialContext
+	if dialFn == nil {
+		if opts.AllowPrivateTargets {
+			dialFn = baseDialer.DialContext
+		} else {
+			dialFn = worker.safeDialContext(baseDialer)
+		}
+	}
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialFn,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   opts.RequestTimeout,
+		ExpectContinueTimeout: time.Second,
+	}
+	worker.client = &http.Client{
+		Timeout:   opts.RequestTimeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	return worker
+}
+
+func (w *AlertDeliveryWorker) safeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, &permanentDeliveryError{err: fmt.Errorf("invalid webhook address %q: %w", addr, err)}
+		}
+		if parsed, err := netip.ParseAddr(host); err == nil {
+			if isBlockedWebhookIP(parsed) {
+				return nil, &permanentDeliveryError{err: fmt.Errorf("webhook target IP %s is blocked", parsed.Unmap())}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(parsed.Unmap().String(), port))
+		}
+		resolved, err := w.lookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve webhook host %q: %w", host, err)
+		}
+		if len(resolved) == 0 {
+			return nil, fmt.Errorf("resolve webhook host %q: no addresses returned", host)
+		}
+		allowed := make([]netip.Addr, 0, len(resolved))
+		for _, ipAddr := range resolved {
+			addr, ok := netip.AddrFromSlice(ipAddr.IP)
+			if !ok {
+				continue
+			}
+			addr = addr.Unmap()
+			if isBlockedWebhookIP(addr) {
+				return nil, &permanentDeliveryError{err: fmt.Errorf("webhook target %q resolved to blocked IP %s", host, addr)}
+			}
+			allowed = append(allowed, addr)
+		}
+		if len(allowed) == 0 {
+			return nil, fmt.Errorf("resolve webhook host %q: no valid IP addresses", host)
+		}
+		var lastErr error
+		for _, ip := range allowed {
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		return nil, lastErr
+	}
+}
+
+func isBlockedWebhookIP(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() {
+		return true
+	}
+	for _, prefix := range blockedWebhookPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *AlertDeliveryWorker) Run(ctx context.Context) {
@@ -94,8 +246,8 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 	}
 	processed := 0
 	for _, delivery := range deliveries {
-		status, lastError, deliveredAt := w.deliver(ctx, delivery)
-		if _, err := w.store.CompleteAlertDelivery(ctx, w.opts.WorkerID, delivery.ID, status, lastError, deliveredAt, nil); err != nil {
+		status, lastError, deliveredAt, nextAttemptAt := w.deliver(ctx, delivery)
+		if _, err := w.store.CompleteAlertDelivery(ctx, w.opts.WorkerID, delivery.ID, status, lastError, deliveredAt, nextAttemptAt); err != nil {
 			if errors.Is(err, control.ErrLeaseLost) {
 				w.logger.Warn("alert delivery lease lost before completion", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
 				continue
@@ -107,20 +259,45 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 	return processed, nil
 }
 
-func (w *AlertDeliveryWorker) deliver(ctx context.Context, delivery control.AlertDelivery) (string, string, *time.Time) {
+func (w *AlertDeliveryWorker) deliver(ctx context.Context, delivery control.AlertDelivery) (string, string, *time.Time, *time.Time) {
 	target := strings.TrimSpace(delivery.Target)
 	parsed, err := url.Parse(target)
-	if err != nil || parsed.Scheme == "" {
-		return "failed", "alert target must be an http or https webhook URL", nil
+	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
+		return "failed", "alert target must be an http or https webhook URL", nil, nil
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "failed", fmt.Sprintf("unsupported alert target scheme %q", parsed.Scheme), nil
+		return "failed", fmt.Sprintf("unsupported alert target scheme %q", parsed.Scheme), nil, nil
 	}
 	if err := w.postWebhook(ctx, target, delivery); err != nil {
-		return "failed", err.Error(), nil
+		if isPermanentDeliveryError(err) {
+			return "failed", err.Error(), nil, nil
+		}
+		attempt := delivery.Attempts + 1
+		if attempt >= w.opts.MaxAttempts {
+			return "failed", err.Error(), nil, nil
+		}
+		nextAttempt := w.now().UTC().Add(w.retryDelay(attempt))
+		return "queued", err.Error(), nil, &nextAttempt
 	}
 	deliveredAt := w.now().UTC()
-	return "delivered", "", &deliveredAt
+	return "delivered", "", &deliveredAt, nil
+}
+
+func (w *AlertDeliveryWorker) retryDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := w.opts.RetryBaseDelay
+	for i := 1; i < attempt; i++ {
+		if delay >= w.opts.MaxRetryDelay/2 {
+			return w.opts.MaxRetryDelay
+		}
+		delay *= 2
+	}
+	if delay > w.opts.MaxRetryDelay {
+		return w.opts.MaxRetryDelay
+	}
+	return delay
 }
 
 func (w *AlertDeliveryWorker) postWebhook(ctx context.Context, target string, delivery control.AlertDelivery) error {
@@ -139,7 +316,7 @@ func (w *AlertDeliveryWorker) postWebhook(ctx context.Context, target string, de
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return &permanentDeliveryError{err: err}
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "ohmyrasp-alert-delivery")
@@ -148,8 +325,16 @@ func (w *AlertDeliveryWorker) postWebhook(ctx context.Context, target string, de
 		return err
 	}
 	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return fmt.Errorf("webhook returned HTTP %d", response.StatusCode)
+	if response.StatusCode >= 200 && response.StatusCode <= 299 {
+		return nil
 	}
-	return nil
+	if response.StatusCode >= 300 && response.StatusCode <= 399 {
+		return &permanentDeliveryError{err: fmt.Errorf("webhook redirect blocked (HTTP %d)", response.StatusCode)}
+	}
+	if response.StatusCode >= 400 && response.StatusCode <= 499 &&
+		response.StatusCode != http.StatusRequestTimeout &&
+		response.StatusCode != http.StatusTooManyRequests {
+		return &permanentDeliveryError{err: fmt.Errorf("webhook returned HTTP %d", response.StatusCode)}
+	}
+	return fmt.Errorf("webhook returned HTTP %d", response.StatusCode)
 }
