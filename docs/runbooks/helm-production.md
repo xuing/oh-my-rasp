@@ -1,10 +1,10 @@
 # Helm Production Install Runbook
 
-This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api`, `ohmyrasp-web`, the `ohmyrasp-migrate` pre-install/pre-upgrade hook Job, Services, optional Secret, optional PVC, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
+This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api`, `ohmyrasp-web`, the `ohmyrasp-web-nginx` ConfigMap, the `ohmyrasp-migrate` pre-install/pre-upgrade hook Job, Services, optional Secret, optional PVC, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
 
 ## Backing Service Secret
 
-Keep DSNs and Valkey credentials in a Kubernetes Secret in production. Either let the chart create it:
+Keep DSNs, Valkey credentials, the bootstrap admin password, and optional metrics bearer token in a Kubernetes Secret in production. Either let the chart create it:
 
 ```yaml
 secrets:
@@ -16,6 +16,8 @@ secrets:
     valkeyAddr: valkey.example:6379
     valkeyUsername: ohmyrasp
     valkeyPassword: <password>
+    bootstrapAdminPassword: <strong-admin-password>
+    metricsToken: <optional-metrics-bearer-token>
 ```
 
 Or reference an existing Secret:
@@ -25,7 +27,7 @@ secrets:
   existingSecret: ohmyrasp-control-env
 ```
 
-An existing Secret must provide these keys:
+An existing Secret must provide these keys (`OHMYRASP_METRICS_TOKEN` is optional):
 
 ```text
 OHMYRASP_POSTGRES_DSN
@@ -33,9 +35,13 @@ OHMYRASP_CLICKHOUSE_DSN
 OHMYRASP_VALKEY_ADDR
 OHMYRASP_VALKEY_USERNAME
 OHMYRASP_VALKEY_PASSWORD
+OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+OHMYRASP_METRICS_TOKEN
 ```
 
-When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only).
+When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only); `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` still references `ohmyrasp-control-env` unless `api.env.bootstrapAdminPassword` is explicitly set.
+
+Background worker tuning (`api.env.alertDelivery*`, `api.env.eventOutboxDrain*`) and `api.env.metricsCacheTtl` are exposed in `values.yaml`. `api.replicas` defaults to `1` so alert delivery and outbox drain workers do not duplicate work across replicas.
 
 ## Agent Artifact Storage
 

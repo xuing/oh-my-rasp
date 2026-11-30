@@ -22,9 +22,9 @@ containerSecurityContext:
 
 api:
   image:
-    repository: ghcr.io/ohmyrasp/control-api
+    repository: ghcr.io/xuing/control-api
     tag: 0.1.0
-  replicas: 2
+  replicas: 1
   podAnnotations: {}
   podLabels: {}
   nodeSelector: {}
@@ -39,8 +39,20 @@ api:
     valkeyAddr: valkey:6379
     valkeyUsername: ""
     valkeyPassword: ""
+    bootstrapAdminEmail: admin@ohmyrasp.local
+    bootstrapAdminPassword: ""
+    bootstrapAdminName: Default Admin
+    metricsToken: ""
+    metricsCacheTtl: 10s
     rateLimit: "600"
     rateLimitWindow: 1m
+    alertDeliveryEnabled: "true"
+    alertDeliveryInterval: 10s
+    alertDeliveryTimeout: 5s
+    alertDeliveryBatchSize: "50"
+    eventOutboxDrainEnabled: "true"
+    eventOutboxDrainInterval: 15s
+    eventOutboxDrainBatchSize: "200"
   artifacts:
     enabled: true
     mountPath: /var/lib/ohmyrasp/artifacts
@@ -66,7 +78,7 @@ migrations:
 
 web:
   image:
-    repository: ghcr.io/ohmyrasp/control-web
+    repository: ghcr.io/xuing/control-web
     tag: 0.1.0
   replicas: 2
   podAnnotations: {}
@@ -98,6 +110,8 @@ secrets:
     valkeyAddr: ""
     valkeyUsername: ""
     valkeyPassword: ""
+    bootstrapAdminPassword: ""
+    metricsToken: ""
 
 ingress:
   enabled: false

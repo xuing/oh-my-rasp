@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ohmyrasp-web-nginx
+  labels:
+    app.kubernetes.io/name: ohmyrasp-web
+data:
+  default.conf: |
+    server {
+      listen {{ .Values.service.webTargetPort }};
+      server_name _;
+      root /usr/share/nginx/html;
+      index index.html;
+      client_max_body_size 16m;
+
+      # Security headers applied to every response. The CSP is deliberately strict:
+      # the console bundles all script/style locally (no CDNs) and talks only to the
+      # same-origin /api proxy, so 'self' is sufficient. 'unsafe-inline' is required
+      # for style-src because the build inlines critical CSS; script stays 'self'.
+      add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header X-Frame-Options "DENY" always;
+      add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+      add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+
+      # SPA assets are content-hashed and immutable.
+      # Nginx does not inherit server-level add_header directives when a location
+      # defines its own add_header, so repeat all security headers here.
+      location /assets/ {
+        expires 1y;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+      }
+
+      # Same-origin control-plane API (Kubernetes Service ohmyrasp-api).
+      location /api/ {
+        proxy_pass http://ohmyrasp-api:{{ .Values.service.apiPort }}/api/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+      }
+
+      location / {
+        try_files $uri $uri/ /index.html;
+      }
+    }
