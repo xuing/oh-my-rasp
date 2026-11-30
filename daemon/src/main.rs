@@ -119,6 +119,7 @@ async fn main() -> Result<()> {
         config.buffer.dir.clone(),
         client,
         Some(controller.clone()),
+        Some(store.clone()),
         outbox.clone(),
         wal_notify.clone(),
         cloud_status.clone(),
@@ -129,8 +130,9 @@ async fn main() -> Result<()> {
     let (diag_tx, diag_join) = spawn_diagnostic_logger();
 
     // Task 1: Tailer + WAL Writer (zero network I/O).
-    // Tails the spool, updates EventStore, appends detections to the durable WAL,
-    // commits spool.cursor.json ONLY after WAL append succeeds, and notifies Task 2.
+    // Tails the spool, updates EventStore, appends detections and new
+    // deduplicated HookMiss diagnostics to the durable WAL, commits
+    // spool.cursor.json ONLY after WAL append succeeds, and notifies Task 2.
     let store_for_tail = store.clone();
     let outbox_for_tail = outbox.clone();
     let notify_for_tail = wal_notify.clone();
@@ -142,48 +144,15 @@ async fn main() -> Result<()> {
     let tailer_join = tokio::spawn(async move {
         let diag_tx = diag_tx;
         tailer::run(spool_cfg, cursor_path, tail_shutdown, move |lines| {
-            let received_at = now_rfc3339();
-            let mut parsed = Vec::with_capacity(lines.len());
-            let mut wal_batch = Vec::new();
-            let mut tentative_seq = next_seq;
-            for line in lines {
-                if let Some(event) =
-                    AgentEvent::parse_line(tentative_seq, received_at.clone(), &line.text)
-                {
-                    tentative_seq += 1;
-                    if event.class() == EventClass::Detection {
-                        wal_batch.push(WalRecord {
-                            client_event_id: outbox::client_event_id(
-                                &hostname,
-                                line.dev,
-                                line.ino,
-                                line.line_offset,
-                            ),
-                            received_at: event.received_at.clone(),
-                            raw: event.raw.clone(),
-                        });
-                    }
-                    parsed.push(event);
-                }
-            }
-            if !wal_batch.is_empty()
-                && let Err(err) = outbox_for_tail.append_batch(&wal_batch)
-            {
-                tracing::error!(
-                    %err,
-                    batch_len = wal_batch.len(),
-                    "failed to append detections to WAL outbox; deferring spool cursor commit"
-                );
-                return false;
-            }
-            next_seq = tentative_seq;
-            for event in parsed {
-                route_with_diag(event, &store_for_tail, |_| {}, Some(&diag_tx));
-            }
-            if !wal_batch.is_empty() {
-                notify_for_tail.notify_one();
-            }
-            true
+            ingest_tail_lines(
+                lines,
+                &hostname,
+                &mut next_seq,
+                &store_for_tail,
+                &outbox_for_tail,
+                &notify_for_tail,
+                Some(&diag_tx),
+            )
         })
         .await;
     });
@@ -360,8 +329,86 @@ fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::Jo
     (tx, join)
 }
 
+/// Process one tailer batch: parse lines, stage detections and each *new*
+/// deduplicated `HookMiss` (bounded to 64/host) into the durable WAL *before*
+/// mutating [`EventStore`], commit to WAL, update local state, and notify the
+/// HTTP shipper. Returns `false` if WAL persistence fails so the tailer defers
+/// `spool.cursor.json` and retries cleanly.
+fn ingest_tail_lines(
+    lines: &[tailer::TailLine],
+    hostname: &str,
+    next_seq: &mut u64,
+    store: &EventStore,
+    outbox: &Outbox,
+    wal_notify: &Notify,
+    diag_tx: Option<&mpsc::Sender<DiagnosticNotice>>,
+) -> bool {
+    let received_at = now_rfc3339();
+    let mut parsed = Vec::with_capacity(lines.len());
+    let mut wal_batch = Vec::new();
+    let mut batch_new_misses: Vec<HookMiss> = Vec::new();
+    let mut tentative_seq = *next_seq;
+    for line in lines {
+        if let Some(event) = AgentEvent::parse_line(tentative_seq, received_at.clone(), &line.text)
+        {
+            tentative_seq += 1;
+            match event.class() {
+                EventClass::Detection => {
+                    wal_batch.push(WalRecord {
+                        client_event_id: outbox::client_event_id(
+                            hostname,
+                            line.dev,
+                            line.ino,
+                            line.line_offset,
+                        ),
+                        received_at: event.received_at.clone(),
+                        raw: event.raw.clone(),
+                    });
+                }
+                EventClass::Diagnostic => {
+                    if let Some(miss) = event.hook_miss()
+                        && store.is_new_hook_miss(&miss, &batch_new_misses)
+                    {
+                        batch_new_misses.push(miss);
+                        wal_batch.push(WalRecord {
+                            client_event_id: outbox::client_event_id(
+                                hostname,
+                                line.dev,
+                                line.ino,
+                                line.line_offset,
+                            ),
+                            received_at: event.received_at.clone(),
+                            raw: event.raw.clone(),
+                        });
+                    }
+                }
+                EventClass::Telemetry | EventClass::Lifecycle | EventClass::Ignored => {}
+            }
+            parsed.push(event);
+        }
+    }
+    if !wal_batch.is_empty()
+        && let Err(err) = outbox.append_batch(&wal_batch)
+    {
+        tracing::error!(
+            %err,
+            batch_len = wal_batch.len(),
+            "failed to append records to WAL outbox; deferring spool cursor commit"
+        );
+        return false;
+    }
+    *next_seq = tentative_seq;
+    for event in parsed {
+        route_with_diag(event, store, |_| {}, diag_tx);
+    }
+    if !wal_batch.is_empty() {
+        wal_notify.notify_one();
+    }
+    true
+}
+
 /// Send one parsed line where its class says: only a detection reaches the attack log, the
-/// detection counters and `offer` (the WAL outbox / uploader).
+/// detection counters and `offer` (the detection callback).
 #[cfg(test)]
 fn route(event: AgentEvent, store: &EventStore, offer: impl FnOnce(AgentEvent)) {
     route_with_diag(event, store, offer, None);
@@ -587,6 +634,7 @@ mod tests {
             buf_dir.clone(),
             Some(client),
             None,
+            None,
             outbox.clone(),
             wal_notify.clone(),
             status.clone(),
@@ -673,5 +721,122 @@ mod tests {
         assert_eq!(uploaded.load(Ordering::SeqCst), 1);
         assert_eq!(outbox.stats().pending, 0);
         assert_eq!(status.snapshot().pending, 0);
+    }
+
+    #[test]
+    fn ingest_tail_lines_forwards_only_new_deduplicated_hook_misses_and_bounds_to_64() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(50);
+        let outbox = Outbox::open(&crate::config::BufferConfig {
+            dir: dir.path().join("buf"),
+            max_pending: 1000,
+            max_pending_bytes: 1024 * 1024,
+        })
+        .unwrap();
+        let notify = Notify::new();
+        let mut next_seq = 1u64;
+
+        let mk_line = |offset: u64, text: String| tailer::TailLine {
+            dev: 1,
+            ino: 2,
+            line_offset: offset,
+            text,
+        };
+
+        let batch = vec![
+            mk_line(
+                0,
+                r#"{"hook":"sql","algorithm":"sqli","action":"block","confidence":95,"message":"sqli"}"#.into(),
+            ),
+            mk_line(
+                100,
+                r#"{"kind":"diagnostic","diagnostic":"hook_miss","unit":"U1","class":"a.C1","reason":"no_agent_call","code_source":"x.jar"}"#.into(),
+            ),
+            // Duplicate of the same hook miss in the same batch: must NOT be forwarded twice.
+            mk_line(
+                200,
+                r#"{"event":"ohmyrasp-hook-miss","unit":"U1","class":"a.C1","reason":"no_agent_call","code_source":"x.jar"}"#.into(),
+            ),
+            // Distinct hook miss: MUST be forwarded.
+            mk_line(
+                300,
+                r#"{"kind":"diagnostic","diagnostic":"hook_miss","unit":"U2","class":"a.C2","reason":"transform_failed"}"#.into(),
+            ),
+            // Suppressed line: local count/runtime_state only, NOT forwarded to WAL.
+            mk_line(
+                400,
+                r#"{"kind":"diagnostic","diagnostic":"hook_miss_suppressed","limit":32}"#.into(),
+            ),
+            // Lifecycle with agent_args: never forwarded, agent_args never retained.
+            mk_line(
+                500,
+                r#"{"event":"ohmyrasp-java17-agent-start","java_version":"17.0.10","agent_args":"secret=hunter2"}"#.into(),
+            ),
+        ];
+
+        assert!(ingest_tail_lines(
+            &batch,
+            "host-1",
+            &mut next_seq,
+            &store,
+            &outbox,
+            &notify,
+            None,
+        ));
+
+        // 1 detection + 2 distinct new HookMiss = 3 WAL records.
+        assert_eq!(outbox.stats().pending, 3);
+        let stats = store.stats();
+        assert_eq!(stats.detections, 1);
+        assert_eq!(stats.retained, 1);
+        assert_eq!(stats.diagnostics, 4);
+        assert_eq!(stats.hook_misses.len(), 2);
+        assert!(stats.hook_misses_suppressed);
+        let stats_json = serde_json::to_string(&stats).unwrap();
+        assert!(!stats_json.contains("agent_args"));
+        assert!(!stats_json.contains("hunter2"));
+
+        // Duplicate in a subsequent batch is also not forwarded.
+        let dup_batch = vec![mk_line(
+            600,
+            r#"{"kind":"diagnostic","diagnostic":"hook_miss","unit":"U1","class":"a.C1","reason":"no_agent_call","code_source":"x.jar"}"#.into(),
+        )];
+        assert!(ingest_tail_lines(
+            &dup_batch,
+            "host-1",
+            &mut next_seq,
+            &store,
+            &outbox,
+            &notify,
+            None,
+        ));
+        assert_eq!(outbox.stats().pending, 3);
+
+        // 70 additional distinct HookMiss entries: capped at 64 total distinct misses (+1 detection = 65 WAL records).
+        let many: Vec<_> = (0..70u64)
+            .map(|i| {
+                mk_line(
+                    1000 + i * 100,
+                    format!(
+                        r#"{{"kind":"diagnostic","diagnostic":"hook_miss","unit":"Cap","class":"a.Extra{i}","reason":"no_agent_call"}}"#
+                    ),
+                )
+            })
+            .collect();
+        assert!(ingest_tail_lines(
+            &many,
+            "host-1",
+            &mut next_seq,
+            &store,
+            &outbox,
+            &notify,
+            None,
+        ));
+        assert_eq!(store.stats().hook_misses.len(), 64);
+        assert_eq!(
+            outbox.stats().pending,
+            65,
+            "1 detection + 64 capped HookMiss"
+        );
     }
 }

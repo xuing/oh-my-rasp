@@ -439,6 +439,23 @@ impl Outbox {
         Ok(inner.stats())
     }
 
+    /// Write any rejected records from a batch upload durably to `deadletter.ndjson`
+    /// first, then atomically advance `outbox.ack.json` past the entire batch.
+    pub fn ack_batch_with_deadletters(
+        &self,
+        dead_letters: &[(&WalRecord, String)],
+        next_ack: OutboxAck,
+        acked_records: usize,
+        acked_bytes: u64,
+    ) -> Result<OutboxStats> {
+        let mut inner = self.inner.lock().expect("outbox mutex");
+        for (record, reason) in dead_letters {
+            inner.write_deadletter(record, reason)?;
+        }
+        inner.advance_ack_locked(next_ack, acked_records, acked_bytes)?;
+        Ok(inner.stats())
+    }
+
     /// Snapshot current outbox counters (`pending`, `pending_bytes`,
     /// `dropped_total`, `dead_lettered_total`).
     pub fn stats(&self) -> OutboxStats {

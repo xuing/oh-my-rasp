@@ -14,6 +14,7 @@
 //!   on `404`), runs heartbeats + policy pulls, writes `control.json`, and
 //!   publishes [`CloudIdentity`] via `tokio::sync::watch`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,15 +24,21 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 use tokio::time::{MissedTickBehavior, interval, sleep};
 
-use crate::cloud::{CloudClient, UploadError};
+use crate::cloud::{AgentRuntimeState, BatchUploadResponse, CloudClient, UploadError};
 use crate::config::CloudConfig;
 use crate::control::Controller;
-use crate::model::{AgentEvent, CloudIdentity};
-use crate::outbox::Outbox;
+use crate::model::{AgentEvent, BatchEventItem, CloudIdentity};
+use crate::outbox::{Outbox, PendingItem};
+use crate::store::EventStore;
 use crate::util::{self, now_rfc3339};
 
 /// Maximum overall time spent draining pending WAL events during graceful shutdown.
 const DEFAULT_FINAL_FLUSH_DEADLINE: Duration = Duration::from_secs(5);
+/// Maximum events per `POST /api/v1/events/batch` request (matching API limit).
+pub const MAX_BATCH_EVENTS: usize = 200;
+/// Maximum serialized JSON payload bytes per batch request (strictly `< 2 MiB`).
+pub const MAX_BATCH_PAYLOAD_BYTES: usize = (2 * 1024 * 1024) - 4096;
+const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Persisted agent identity + installed policy metadata written atomically
 /// (`0600`) to `<buffer_dir>/agent-identity.json` so restarts reuse the existing
@@ -184,6 +191,7 @@ pub fn spawn_cloud_tasks(
     buffer_dir: PathBuf,
     client: Option<Arc<CloudClient>>,
     controller: Option<Arc<Controller>>,
+    store: Option<Arc<EventStore>>,
     outbox: Arc<Outbox>,
     wal_notify: Arc<Notify>,
     status: CloudStatusHandle,
@@ -201,6 +209,7 @@ pub fn spawn_cloud_tasks(
         buffer_dir.join("agent-identity.json"),
         client.clone(),
         controller,
+        store,
         identity_tx,
         reregister_notify.clone(),
         status.clone(),
@@ -257,6 +266,7 @@ struct ControlHeartbeatTask {
     identity_path: PathBuf,
     client: Arc<CloudClient>,
     controller: Option<Arc<Controller>>,
+    store: Option<Arc<EventStore>>,
     identity_tx: watch::Sender<Option<CloudIdentity>>,
     reregister_notify: Arc<Notify>,
     status: CloudStatusHandle,
@@ -273,6 +283,7 @@ impl ControlHeartbeatTask {
         identity_path: PathBuf,
         client: Arc<CloudClient>,
         controller: Option<Arc<Controller>>,
+        store: Option<Arc<EventStore>>,
         identity_tx: watch::Sender<Option<CloudIdentity>>,
         reregister_notify: Arc<Notify>,
         status: CloudStatusHandle,
@@ -288,6 +299,7 @@ impl ControlHeartbeatTask {
             identity_path,
             client,
             controller,
+            store,
             identity_tx,
             reregister_notify,
             status,
@@ -431,6 +443,39 @@ impl ControlHeartbeatTask {
         }
     }
 
+    fn build_runtime_state(&self) -> AgentRuntimeState {
+        let mut state = AgentRuntimeState {
+            daemon_version: Some(DAEMON_VERSION.to_string()),
+            ..Default::default()
+        };
+        if let Some(controller) = &self.controller {
+            let (doc, ctrl_status) = controller.view();
+            state.mode = Some(doc.mode.as_str().to_string());
+            state.outside_request = Some(doc.outside_request_view().effective.to_string());
+            state.control_write_refused = Some(ctrl_status.write_refused.is_some());
+        }
+        if let Some(policy_id) = &self.identity.policy_id
+            && !policy_id.is_empty()
+        {
+            state.installed_policy_id = Some(policy_id.clone());
+        }
+        if self.identity.policy_version > 0 {
+            state.installed_policy_version = Some(self.identity.policy_version);
+        }
+        if let Some(store) = &self.store {
+            let summary = store.runtime_state_summary();
+            state.hook_misses_count = Some(summary.hook_misses_count);
+            state.hook_misses_suppressed = Some(summary.hook_misses_suppressed);
+            if !summary.agent_line.is_empty() {
+                state.agent_line = Some(summary.agent_line);
+            }
+            if !summary.java_version.is_empty() {
+                state.java_version = Some(summary.java_version);
+            }
+        }
+        state
+    }
+
     async fn ensure_registered(&mut self) {
         if !self.identity.agent_id.is_empty() {
             return;
@@ -446,7 +491,7 @@ impl ControlHeartbeatTask {
                     id: assignment.policy_id,
                     version: assignment.policy_version,
                 };
-                let reported = self.settle_policy(assigned).await;
+                let (reported, _) = self.settle_policy(assigned).await;
                 self.identity.policy_id = reported.id.clone();
                 self.identity.policy_version = reported.version;
                 self.persist_identity();
@@ -478,14 +523,28 @@ impl ControlHeartbeatTask {
         if self.identity.agent_id.is_empty() {
             return;
         }
-        match self.client.heartbeat(&self.identity.agent_id).await {
+        let runtime_state = self.build_runtime_state();
+        match self
+            .client
+            .heartbeat(&self.identity.agent_id, Some(&runtime_state))
+            .await
+        {
             Ok(assignment) => {
                 self.backoff.reset();
                 let assigned = PolicyRef {
                     id: assignment.policy_id,
                     version: assignment.policy_version,
                 };
-                let reported = self.settle_policy(assigned).await;
+                let (reported, agent_not_found) = self.settle_policy(assigned).await;
+                if agent_not_found {
+                    tracing::warn!(
+                        agent_id = %self.identity.agent_id,
+                        "policy pull returned 404 agent_not_found; clearing persisted identity and re-registering"
+                    );
+                    self.invalidate_identity();
+                    self.ensure_registered().await;
+                    return;
+                }
                 let prev_policy = (
                     self.identity.policy_id.clone(),
                     self.identity.policy_version,
@@ -514,13 +573,23 @@ impl ControlHeartbeatTask {
                 });
                 self.publish_identity();
             }
-            Err(err) if err.is_not_found() => {
+            Err(err) if err.is_agent_not_found() => {
                 tracing::warn!(
                     agent_id = %self.identity.agent_id,
-                    "heartbeat returned 404; clearing persisted identity and re-registering"
+                    "heartbeat returned 404 agent_not_found; clearing persisted identity and re-registering"
                 );
                 self.invalidate_identity();
                 self.ensure_registered().await;
+            }
+            Err(UploadError::AuthRejected { status, body }) => {
+                tracing::warn!(
+                    status,
+                    "heartbeat authentication rejected; keeping persisted agent_id and backing off"
+                );
+                self.status.update(|s| {
+                    s.connected = false;
+                    s.last_error = Some(format!("heartbeat auth HTTP {status}: {body}"));
+                });
             }
             Err(err) => {
                 self.status.update(|s| {
@@ -531,21 +600,26 @@ impl ControlHeartbeatTask {
         }
     }
 
-    async fn settle_policy(&mut self, assigned: PolicyRef) -> PolicyRef {
-        self.refresh_policy(&assigned).await;
-        reported_policy(
-            assigned,
-            self.installed_policy.as_ref(),
-            self.controller.is_some(),
+    async fn settle_policy(&mut self, assigned: PolicyRef) -> (PolicyRef, bool) {
+        let agent_not_found = self.refresh_policy(&assigned).await;
+        (
+            reported_policy(
+                assigned,
+                self.installed_policy.as_ref(),
+                self.controller.is_some(),
+            ),
+            agent_not_found,
         )
     }
 
-    async fn refresh_policy(&mut self, assigned: &PolicyRef) {
+    /// Pull policy and apply it to `control.json`. Returns `true` when the control
+    /// plane rejected the request with `404 agent_not_found`.
+    async fn refresh_policy(&mut self, assigned: &PolicyRef) -> bool {
         let Some(controller) = &self.controller else {
-            return;
+            return false;
         };
         if self.identity.agent_id.is_empty() {
-            return;
+            return false;
         }
         match self.client.pull_policy(&self.identity.agent_id).await {
             Ok(policy) => {
@@ -567,8 +641,21 @@ impl ControlHeartbeatTask {
                             .is_some() => {}
                     Err(err) => tracing::warn!(%err, "failed to write policy to control file"),
                 }
+                false
             }
-            Err(err) => tracing::debug!(%err, "policy pull failed; keeping last policy"),
+            Err(UploadError::AgentNotFound { .. }) => true,
+            Err(UploadError::AuthRejected { status, body }) => {
+                tracing::warn!(
+                    status,
+                    %body,
+                    "policy pull authentication rejected; keeping last policy"
+                );
+                false
+            }
+            Err(err) => {
+                tracing::debug!(%err, "policy pull failed; keeping last policy");
+                false
+            }
         }
     }
 }
@@ -592,6 +679,12 @@ struct HttpShipperTask {
     reregister_notify: Arc<Notify>,
     status: CloudStatusHandle,
     backoff: BackoffPolicy,
+    /// Whether `/api/v1/events/batch` is supported by the control plane.
+    /// Automatically flips to `false` on HTTP `404` (non-`agent_not_found`) or `405`
+    /// so legacy servers fall back to single-event `POST /api/v1/events/{type}`.
+    batch_supported: bool,
+    /// Maximum serialized JSON payload bytes per batch request (default `< 2 MiB`).
+    max_batch_payload_bytes: usize,
     /// Deadline until which uploads are paused (from 429 Retry-After, 5xx, or
     /// auth errors). Maintained independently of routine heartbeat identity
     /// updates and respected during graceful shutdown.
@@ -621,6 +714,8 @@ impl HttpShipperTask {
             reregister_notify,
             status,
             backoff: BackoffPolicy::default(),
+            batch_supported: true,
+            max_batch_payload_bytes: MAX_BATCH_PAYLOAD_BYTES,
             retry_until: None,
             final_flush_deadline: DEFAULT_FINAL_FLUSH_DEADLINE,
             shutdown,
@@ -662,6 +757,7 @@ impl HttpShipperTask {
                                 if new_agent_id.is_some() && new_agent_id != prev_agent_id {
                                     self.retry_until = None;
                                     self.backoff.reset();
+                                    self.batch_supported = true;
                                 }
                             }
                         }
@@ -731,7 +827,7 @@ impl HttpShipperTask {
     }
 
     async fn flush_once(&mut self, ident: &CloudIdentity) -> FlushOutcome {
-        let batch_max = self.cfg.upload_batch_max.max(1);
+        let batch_max = self.cfg.upload_batch_max.clamp(1, MAX_BATCH_EVENTS);
         let items = match self.outbox.peek_batch(batch_max) {
             Ok(items) => items,
             Err(err) => {
@@ -743,10 +839,17 @@ impl HttpShipperTask {
             return FlushOutcome::Empty;
         }
 
+        let envelope_overhead = batch_envelope_overhead(ident);
+        let mut payload_bytes = envelope_overhead;
+        let mut prepared: Vec<(PendingItem, BatchEventItem)> = Vec::with_capacity(items.len());
+
         for item in items {
             let line = match serde_json::to_string(&item.record.raw) {
                 Ok(s) => s,
                 Err(err) => {
+                    if !prepared.is_empty() {
+                        break;
+                    }
                     let _ = self
                         .outbox
                         .dead_letter_and_ack(&item, &format!("serialize error: {err}"));
@@ -755,25 +858,352 @@ impl HttpShipperTask {
             };
             let Some(event) = AgentEvent::parse_line(0, item.record.received_at.clone(), &line)
             else {
+                if !prepared.is_empty() {
+                    break;
+                }
                 let _ = self
                     .outbox
                     .dead_letter_and_ack(&item, "unparseable event JSON in WAL");
                 continue;
             };
-            if !event.is_detection() {
+            let Some(batch_item) = event.to_cloud_batch_item(ident, &item.record.client_event_id)
+            else {
+                if !prepared.is_empty() {
+                    break;
+                }
                 let _ = self.outbox.advance_ack(item.next_ack, 1, item.record_bytes);
                 continue;
+            };
+            let item_bytes = match serde_json::to_vec(&batch_item) {
+                Ok(v) => v.len(),
+                Err(err) => {
+                    if !prepared.is_empty() {
+                        break;
+                    }
+                    let _ = self
+                        .outbox
+                        .dead_letter_and_ack(&item, &format!("batch serialize error: {err}"));
+                    continue;
+                }
+            };
+            let sep = usize::from(!prepared.is_empty());
+            if !prepared.is_empty()
+                && payload_bytes.saturating_add(sep).saturating_add(item_bytes)
+                    > self.max_batch_payload_bytes
+            {
+                break;
             }
+            payload_bytes = payload_bytes.saturating_add(sep).saturating_add(item_bytes);
+            prepared.push((item, batch_item));
+        }
 
-            let body = event.to_cloud_attack_with_id(ident, &item.record.client_event_id);
+        if prepared.is_empty() {
+            return if self.outbox.stats().pending > 0 {
+                FlushOutcome::More
+            } else {
+                FlushOutcome::Empty
+            };
+        }
+
+        if self.batch_supported {
+            self.flush_batch(ident, prepared).await
+        } else {
+            self.flush_single_events(ident, prepared).await
+        }
+    }
+
+    async fn flush_batch(
+        &mut self,
+        ident: &CloudIdentity,
+        prepared: Vec<(PendingItem, BatchEventItem)>,
+    ) -> FlushOutcome {
+        let batch_items: Vec<BatchEventItem> =
+            prepared.iter().map(|(_, item)| item.clone()).collect();
+        match self.client.upload_batch(ident, &batch_items).await {
+            Ok(resp) => self.commit_batch_response(&prepared, resp),
+            Err(UploadError::EndpointUnsupported { status, .. }) => {
+                tracing::info!(
+                    status,
+                    "control plane does not support /api/v1/events/batch; falling back to single-event upload"
+                );
+                self.batch_supported = false;
+                self.flush_single_events(ident, prepared).await
+            }
+            Err(UploadError::PermanentReject { status, body }) => {
+                if prepared.len() == 1 {
+                    let (pending, _) = &prepared[0];
+                    let reason = format!("HTTP {status}: {body}");
+                    tracing::warn!(
+                        status,
+                        client_event_id = %pending.record.client_event_id,
+                        "control plane permanently rejected event; moving to deadletter"
+                    );
+                    match self.outbox.dead_letter_and_ack(pending, &reason) {
+                        Ok(_) => {
+                            self.status.update(|s| {
+                                s.connected = true;
+                                s.last_error = Some(format!("dead-lettered {reason}"));
+                            });
+                            if self.outbox.stats().pending > 0 {
+                                FlushOutcome::More
+                            } else {
+                                FlushOutcome::Empty
+                            }
+                        }
+                        Err(err) => {
+                            tracing::error!(%err, "failed to write deadletter entry");
+                            FlushOutcome::Backoff(self.backoff.next_delay())
+                        }
+                    }
+                } else {
+                    tracing::warn!(
+                        status,
+                        batch_len = prepared.len(),
+                        "batch rejected at envelope level; isolating items individually"
+                    );
+                    self.flush_batch_individually(ident, prepared).await
+                }
+            }
+            Err(UploadError::AgentNotFound { body }) => {
+                tracing::warn!(
+                    agent_id = %ident.agent_id,
+                    "batch upload returned 404 agent_not_found; triggering identity re-registration"
+                );
+                self.status.update(|s| {
+                    s.connected = false;
+                    s.failed_total += 1;
+                    s.last_error = Some(format!("upload HTTP 404 agent_not_found: {body}"));
+                });
+                self.reregister_notify.notify_one();
+                FlushOutcome::Backoff(self.backoff.next_delay())
+            }
+            Err(UploadError::AuthRejected { status, body }) => {
+                tracing::warn!(
+                    status,
+                    "batch upload authentication rejected; retaining events in outbox and backing off"
+                );
+                self.status.update(|s| {
+                    s.connected = false;
+                    s.failed_total += 1;
+                    s.last_error = Some(format!("upload auth HTTP {status}: {body}"));
+                });
+                FlushOutcome::Backoff(self.backoff.next_delay())
+            }
+            Err(UploadError::RateLimited { retry_after, body }) => {
+                let delay = retry_after.unwrap_or_else(|| self.backoff.next_delay());
+                tracing::warn!(
+                    retry_after_s = delay.as_secs(),
+                    "control plane rate limited batch upload (HTTP 429); backing off"
+                );
+                self.status.update(|s| {
+                    s.connected = false;
+                    s.failed_total += 1;
+                    s.last_error = Some(format!("upload HTTP 429: {body}"));
+                });
+                FlushOutcome::Backoff(delay)
+            }
+            Err(UploadError::Transient { status, message }) => {
+                let delay = self.backoff.next_delay();
+                tracing::debug!(
+                    ?status,
+                    %message,
+                    backoff_ms = delay.as_millis(),
+                    "transient batch upload error; will retry"
+                );
+                self.status.update(|s| {
+                    s.connected = false;
+                    s.failed_total += 1;
+                    s.last_error = Some(format!("upload transient: {message}"));
+                });
+                FlushOutcome::Backoff(delay)
+            }
+        }
+    }
+
+    async fn flush_batch_individually(
+        &mut self,
+        ident: &CloudIdentity,
+        prepared: Vec<(PendingItem, BatchEventItem)>,
+    ) -> FlushOutcome {
+        let mut iter = prepared.into_iter();
+        while let Some((pending, item)) = iter.next() {
             match self
                 .client
-                .upload_attack(&body, Some(&item.record.client_event_id))
+                .upload_batch(ident, std::slice::from_ref(&item))
+                .await
+            {
+                Ok(resp) => {
+                    let single = [(pending, item)];
+                    if let FlushOutcome::Backoff(d) = self.commit_batch_response(&single, resp) {
+                        return FlushOutcome::Backoff(d);
+                    }
+                }
+                Err(UploadError::EndpointUnsupported { status, .. }) => {
+                    tracing::info!(
+                        status,
+                        "control plane does not support /api/v1/events/batch; falling back to single-event upload"
+                    );
+                    self.batch_supported = false;
+                    let mut rest = vec![(pending, item)];
+                    rest.extend(iter);
+                    return self.flush_single_events(ident, rest).await;
+                }
+                Err(UploadError::PermanentReject { status, body }) => {
+                    let reason = format!("HTTP {status}: {body}");
+                    tracing::warn!(
+                        status,
+                        client_event_id = %pending.record.client_event_id,
+                        "control plane permanently rejected event; moving to deadletter"
+                    );
+                    match self.outbox.dead_letter_and_ack(&pending, &reason) {
+                        Ok(_) => {
+                            self.status.update(|s| {
+                                s.connected = true;
+                                s.last_error = Some(format!("dead-lettered {reason}"));
+                            });
+                        }
+                        Err(err) => {
+                            tracing::error!(%err, "failed to write deadletter entry");
+                            return FlushOutcome::Backoff(self.backoff.next_delay());
+                        }
+                    }
+                }
+                Err(UploadError::AgentNotFound { body }) => {
+                    self.status.update(|s| {
+                        s.connected = false;
+                        s.failed_total += 1;
+                        s.last_error = Some(format!("upload HTTP 404 agent_not_found: {body}"));
+                    });
+                    self.reregister_notify.notify_one();
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+                Err(UploadError::AuthRejected { status, body }) => {
+                    self.status.update(|s| {
+                        s.connected = false;
+                        s.failed_total += 1;
+                        s.last_error = Some(format!("upload auth HTTP {status}: {body}"));
+                    });
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+                Err(UploadError::RateLimited { retry_after, body }) => {
+                    let delay = retry_after.unwrap_or_else(|| self.backoff.next_delay());
+                    self.status.update(|s| {
+                        s.connected = false;
+                        s.failed_total += 1;
+                        s.last_error = Some(format!("upload HTTP 429: {body}"));
+                    });
+                    return FlushOutcome::Backoff(delay);
+                }
+                Err(UploadError::Transient { message, .. }) => {
+                    self.status.update(|s| {
+                        s.connected = false;
+                        s.failed_total += 1;
+                        s.last_error = Some(format!("upload transient: {message}"));
+                    });
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+            }
+        }
+        if self.outbox.stats().pending > 0 {
+            FlushOutcome::More
+        } else {
+            FlushOutcome::Empty
+        }
+    }
+
+    fn commit_batch_response(
+        &mut self,
+        prepared: &[(PendingItem, BatchEventItem)],
+        resp: BatchUploadResponse,
+    ) -> FlushOutcome {
+        self.backoff.reset();
+        let mut seen_idx = HashSet::new();
+        let mut dead_letters: Vec<(&crate::outbox::WalRecord, String)> = Vec::new();
+        for rej in &resp.rejected {
+            if rej.index >= prepared.len() || !seen_idx.insert(rej.index) {
+                continue;
+            }
+            let pending = &prepared[rej.index].0;
+            let code = if rej.code.is_empty() {
+                "rejected"
+            } else {
+                rej.code.as_str()
+            };
+            let reason = if rej.message.is_empty() {
+                format!("batch reject {code}")
+            } else {
+                format!("batch reject {code}: {}", rej.message)
+            };
+            tracing::warn!(
+                index = rej.index,
+                client_event_id = %pending.record.client_event_id,
+                code,
+                message = %rej.message,
+                "batch item rejected by control plane; moving only rejected item to deadletter"
+            );
+            dead_letters.push((&pending.record, reason));
+        }
+
+        let last_ack = prepared
+            .last()
+            .expect("non-empty prepared batch")
+            .0
+            .next_ack;
+        let total_bytes: u64 = prepared.iter().map(|(p, _)| p.record_bytes).sum();
+        match self.outbox.ack_batch_with_deadletters(
+            &dead_letters,
+            last_ack,
+            prepared.len(),
+            total_bytes,
+        ) {
+            Ok(_) => {
+                let delivered = prepared.len().saturating_sub(dead_letters.len()) as u64;
+                let rejected_count = dead_letters.len();
+                self.status.update(|s| {
+                    s.connected = true;
+                    s.uploaded_total += delivered;
+                    if delivered > 0 {
+                        s.last_upload_at = Some(now_rfc3339());
+                    }
+                    if rejected_count == 0 {
+                        s.last_error = None;
+                    } else {
+                        s.last_error = Some(format!(
+                            "batch rejected {rejected_count} event(s) -> deadletter"
+                        ));
+                    }
+                });
+                if self.outbox.stats().pending > 0 {
+                    FlushOutcome::More
+                } else {
+                    FlushOutcome::Empty
+                }
+            }
+            Err(err) => {
+                tracing::error!(%err, "failed to persist batch deadletters / advance outbox.ack.json");
+                FlushOutcome::Backoff(self.backoff.next_delay())
+            }
+        }
+    }
+
+    async fn flush_single_events(
+        &mut self,
+        ident: &CloudIdentity,
+        prepared: Vec<(PendingItem, BatchEventItem)>,
+    ) -> FlushOutcome {
+        for (pending, item) in prepared {
+            let body = item.to_single_event_body(ident);
+            match self
+                .client
+                .upload_event(&item.event_type, &body, item.client_event_id.as_deref())
                 .await
             {
                 Ok(()) => {
                     self.backoff.reset();
-                    match self.outbox.advance_ack(item.next_ack, 1, item.record_bytes) {
+                    match self
+                        .outbox
+                        .advance_ack(pending.next_ack, 1, pending.record_bytes)
+                    {
                         Ok(_) => {
                             self.status.update(|s| {
                                 s.connected = true;
@@ -792,10 +1222,10 @@ impl HttpShipperTask {
                     let reason = format!("HTTP {status}: {body}");
                     tracing::warn!(
                         status,
-                        client_event_id = %item.record.client_event_id,
+                        client_event_id = %pending.record.client_event_id,
                         "control plane permanently rejected event; moving to deadletter"
                     );
-                    match self.outbox.dead_letter_and_ack(&item, &reason) {
+                    match self.outbox.dead_letter_and_ack(&pending, &reason) {
                         Ok(_) => {
                             self.status.update(|s| {
                                 s.connected = true;
@@ -809,20 +1239,20 @@ impl HttpShipperTask {
                     }
                     // Never head-of-line stall: keep draining subsequent items!
                 }
-                Err(UploadError::AuthOrIdentity { status: 404, body }) => {
+                Err(UploadError::AgentNotFound { body }) => {
                     tracing::warn!(
                         agent_id = %ident.agent_id,
-                        "upload returned 404; triggering identity re-registration"
+                        "upload returned 404 agent_not_found; triggering identity re-registration"
                     );
                     self.status.update(|s| {
                         s.connected = false;
                         s.failed_total += 1;
-                        s.last_error = Some(format!("upload HTTP 404: {body}"));
+                        s.last_error = Some(format!("upload HTTP 404 agent_not_found: {body}"));
                     });
                     self.reregister_notify.notify_one();
                     return FlushOutcome::Backoff(self.backoff.next_delay());
                 }
-                Err(UploadError::AuthOrIdentity { status, body }) => {
+                Err(UploadError::AuthRejected { status, body }) => {
                     tracing::warn!(
                         status,
                         "upload authentication rejected; retaining event in outbox and backing off"
@@ -831,6 +1261,19 @@ impl HttpShipperTask {
                         s.connected = false;
                         s.failed_total += 1;
                         s.last_error = Some(format!("upload auth HTTP {status}: {body}"));
+                    });
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+                Err(UploadError::EndpointUnsupported { status, body }) => {
+                    tracing::warn!(
+                        status,
+                        event_type = %item.event_type,
+                        "single-event upload endpoint unsupported; retaining event and backing off"
+                    );
+                    self.status.update(|s| {
+                        s.connected = false;
+                        s.failed_total += 1;
+                        s.last_error = Some(format!("upload HTTP {status}: {body}"));
                     });
                     return FlushOutcome::Backoff(self.backoff.next_delay());
                 }
@@ -871,6 +1314,17 @@ impl HttpShipperTask {
             FlushOutcome::Empty
         }
     }
+}
+
+fn batch_envelope_overhead(ident: &CloudIdentity) -> usize {
+    serde_json::json!({
+        "application_id": ident.app_id,
+        "environment_id": ident.environment_id,
+        "agent_id": ident.agent_id,
+        "events": []
+    })
+    .to_string()
+    .len()
 }
 
 pub fn load_persisted_identity(
@@ -1146,6 +1600,7 @@ mod tests {
             dir.join("agent-identity.json"),
             client.clone(),
             controller,
+            None,
             id_tx,
             rereg_notify.clone(),
             status.clone(),
@@ -1491,6 +1946,7 @@ mod tests {
             dir.path().to_path_buf(),
             Some(client),
             None,
+            None,
             outbox.clone(),
             wal_notify.clone(),
             status.clone(),
@@ -1556,6 +2012,7 @@ mod tests {
                 id_path.clone(),
                 client,
                 None,
+                None,
                 id_tx,
                 Arc::new(Notify::new()),
                 CloudStatusHandle::new(true),
@@ -1602,6 +2059,7 @@ mod tests {
                 id_path.clone(),
                 client,
                 None,
+                None,
                 id_tx,
                 Arc::new(Notify::new()),
                 CloudStatusHandle::new(true),
@@ -1638,6 +2096,7 @@ mod tests {
                 cfg,
                 id_path.clone(),
                 client,
+                None,
                 None,
                 id_tx,
                 Arc::new(Notify::new()),
@@ -1843,6 +2302,7 @@ mod tests {
                 id_path.clone(),
                 client,
                 Some(controller.clone()),
+                None,
                 id_tx,
                 Arc::new(Notify::new()),
                 CloudStatusHandle::new(true),
@@ -1870,6 +2330,7 @@ mod tests {
                 id_path.clone(),
                 client,
                 Some(controller.clone()),
+                None,
                 id_tx,
                 Arc::new(Notify::new()),
                 CloudStatusHandle::new(true),
@@ -1902,6 +2363,7 @@ mod tests {
                 id_path,
                 client,
                 Some(controller),
+                None,
                 id_tx,
                 Arc::new(Notify::new()),
                 CloudStatusHandle::new(true),
@@ -1945,5 +2407,760 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(status.snapshot().pending, 0);
+    }
+
+    /// Extract the `(properties, required)` sets of a named schema in `api/api/openapi.yaml`.
+    fn openapi_schema_fields(
+        schema_name: &str,
+    ) -> (
+        std::collections::BTreeSet<String>,
+        std::collections::BTreeSet<String>,
+    ) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../api/api/openapi.yaml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let header = format!("    {schema_name}:");
+        let mut lines = text.lines().skip_while(|l| *l != header);
+        lines
+            .next()
+            .unwrap_or_else(|| panic!("{schema_name} missing from openapi.yaml"));
+        let (mut properties, mut required) = (
+            std::collections::BTreeSet::new(),
+            std::collections::BTreeSet::new(),
+        );
+        for line in lines.take_while(|l| l.starts_with("      ")) {
+            if let Some(list) = line.trim().strip_prefix("required: [") {
+                required.extend(
+                    list.trim_end_matches(']')
+                        .split(',')
+                        .map(|s| s.trim().to_string()),
+                );
+            } else if line.starts_with("        ")
+                && !line.starts_with("         ")
+                && let Some((name, _)) = line.trim().split_once(':')
+            {
+                properties.insert(name.to_string());
+            }
+        }
+        assert!(
+            !properties.is_empty(),
+            "parsed empty properties for {schema_name}"
+        );
+        (properties, required)
+    }
+
+    #[derive(Clone)]
+    enum ScriptedBatch {
+        Respond(StatusCode, Value),
+        RawStatus(StatusCode, String),
+    }
+
+    struct BatchMock {
+        next_agent_seq: u64,
+        register_calls: usize,
+        heartbeat_bodies: Vec<(String, Value)>,
+        heartbeat_script: VecDeque<(StatusCode, Value)>,
+        policy_script: VecDeque<(StatusCode, String)>,
+        batch_requests: Vec<Value>,
+        batch_script: VecDeque<ScriptedBatch>,
+        single_attacks: Vec<(Option<String>, Value)>,
+        single_errors: Vec<(Option<String>, Value)>,
+        single_script: VecDeque<StatusCode>,
+    }
+
+    impl Default for BatchMock {
+        fn default() -> Self {
+            Self {
+                next_agent_seq: 1,
+                register_calls: 0,
+                heartbeat_bodies: Vec::new(),
+                heartbeat_script: VecDeque::new(),
+                policy_script: VecDeque::new(),
+                batch_requests: Vec::new(),
+                batch_script: VecDeque::new(),
+                single_attacks: Vec::new(),
+                single_errors: Vec::new(),
+                single_script: VecDeque::new(),
+            }
+        }
+    }
+
+    async fn mock_batch_control_plane(mock: Arc<Mutex<BatchMock>>) -> std::net::SocketAddr {
+        use axum::extract::{Path as AxumPath, State};
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        type Shared = State<Arc<Mutex<BatchMock>>>;
+
+        let app = Router::new()
+            .route(
+                "/api/v1/agents/register",
+                post(|State(state): Shared| async move {
+                    let mut m = state.lock().unwrap();
+                    m.register_calls += 1;
+                    let id = format!("ag_{}", m.next_agent_seq);
+                    m.next_agent_seq += 1;
+                    (
+                        StatusCode::CREATED,
+                        Json(json!({
+                            "id": id,
+                            "policy_id": "pol_1",
+                            "policy_version": 1,
+                        })),
+                    )
+                }),
+            )
+            .route(
+                "/api/v1/agents/{id}/heartbeat",
+                post(
+                    |State(state): Shared,
+                     AxumPath(id): AxumPath<String>,
+                     Json(body): Json<Value>| async move {
+                        let mut m = state.lock().unwrap();
+                        m.heartbeat_bodies.push((id.clone(), body));
+                        if let Some((status, resp)) = m.heartbeat_script.pop_front() {
+                            return (status, Json(resp));
+                        }
+                        (
+                            StatusCode::OK,
+                            Json(json!({
+                                "id": id,
+                                "policy_id": "pol_1",
+                                "policy_version": 1,
+                            })),
+                        )
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/agents/{id}/policy",
+                get(|State(state): Shared| async move {
+                    let mut m = state.lock().unwrap();
+                    if let Some((status, text)) = m.policy_script.pop_front() {
+                        return (status, text);
+                    }
+                    (StatusCode::OK, "{\"version\":1}".to_string())
+                }),
+            )
+            .route(
+                "/api/v1/events/batch",
+                post(|State(state): Shared, Json(body): Json<Value>| async move {
+                    let mut m = state.lock().unwrap();
+                    m.batch_requests.push(body.clone());
+                    let count = body["events"].as_array().map_or(0, Vec::len);
+                    match m.batch_script.pop_front() {
+                        Some(ScriptedBatch::Respond(status, payload)) => {
+                            (status, payload.to_string())
+                        }
+                        Some(ScriptedBatch::RawStatus(status, text)) => (status, text),
+                        None => (
+                            StatusCode::ACCEPTED,
+                            json!({
+                                "accepted": count,
+                                "deduplicated": 0,
+                                "rejected": [],
+                            })
+                            .to_string(),
+                        ),
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/events/attack",
+                post(
+                    |State(state): Shared, headers: HeaderMap, Json(body): Json<Value>| async move {
+                        let idem = headers
+                            .get("x-idempotency-key")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string);
+                        let mut m = state.lock().unwrap();
+                        let status = m.single_script.pop_front().unwrap_or(StatusCode::ACCEPTED);
+                        if status.is_success() {
+                            m.single_attacks.push((idem, body));
+                        }
+                        (status, "attack-resp".to_string())
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/events/error",
+                post(
+                    |State(state): Shared, headers: HeaderMap, Json(body): Json<Value>| async move {
+                        let idem = headers
+                            .get("x-idempotency-key")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string);
+                        let mut m = state.lock().unwrap();
+                        let status = m.single_script.pop_front().unwrap_or(StatusCode::ACCEPTED);
+                        if status.is_success() {
+                            m.single_errors.push((idem, body));
+                        }
+                        (status, "error-resp".to_string())
+                    },
+                ),
+            )
+            .with_state(mock);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        addr
+    }
+
+    #[tokio::test]
+    async fn batch_upload_partial_reject_dead_letters_only_rejected_and_handles_deduplicated() {
+        let mock = Arc::new(Mutex::new(BatchMock::default()));
+        let rec0 = wal_event(1, "ev-accepted-1");
+        let rec1 = wal_event(2, "ev-rejected-poison");
+        let rec2 = wal_event(3, "ev-deduplicated");
+        let rec3 = wal_event(4, "ev-accepted-2");
+        mock.lock()
+            .unwrap()
+            .batch_script
+            .push_back(ScriptedBatch::Respond(
+                StatusCode::ACCEPTED,
+                json!({
+                    "accepted": 2,
+                    "deduplicated": 1,
+                    "rejected": [
+                        {
+                            "index": 1,
+                            "client_event_id": rec1.client_event_id,
+                            "code": "invalid_type",
+                            "message": "rejected poison item"
+                        }
+                    ]
+                }),
+            ));
+
+        let addr = mock_batch_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+        control.ensure_registered().await;
+        outbox
+            .append_batch(&[rec0.clone(), rec1.clone(), rec2.clone(), rec3.clone()])
+            .unwrap();
+
+        let ident = control.identity.clone();
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::Empty
+        ));
+        assert_eq!(outbox.stats().pending, 0, "whole batch acked in WAL");
+        assert_eq!(status.snapshot().uploaded_total, 3, "2 accepted + 1 dedup");
+        assert_eq!(
+            status.snapshot().dead_lettered_total,
+            1,
+            "only rejected item dead-lettered"
+        );
+
+        let dl_text = std::fs::read_to_string(dir.path().join("deadletter.ndjson")).unwrap();
+        let dl_lines: Vec<&str> = dl_text.lines().collect();
+        assert_eq!(dl_lines.len(), 1);
+        assert!(dl_lines[0].contains("ev-rejected-poison"));
+        assert!(dl_lines[0].contains("invalid_type"));
+        assert!(!dl_text.contains("ev-accepted-1"));
+        assert!(!dl_text.contains("ev-deduplicated"));
+        assert!(!dl_text.contains("ev-accepted-2"));
+
+        // Verify the posted batch envelope matches OpenAPI schemas strictly.
+        let reqs = mock.lock().unwrap().batch_requests.clone();
+        assert_eq!(reqs.len(), 1);
+        let env = &reqs[0];
+        let (env_props, env_req) = openapi_schema_fields("SecurityEventBatchRequest");
+        let env_keys: std::collections::BTreeSet<String> =
+            env.as_object().unwrap().keys().cloned().collect();
+        assert!(
+            env_keys.is_subset(&env_props),
+            "{env_keys:?} vs {env_props:?}"
+        );
+        assert!(env_req.is_subset(&env_keys), "{env_req:?} vs {env_keys:?}");
+
+        let (item_props, _) = openapi_schema_fields("SecurityEventBatchItem");
+        let events = env["events"].as_array().unwrap();
+        assert_eq!(events.len(), 4);
+        for ev in events {
+            let keys: std::collections::BTreeSet<String> =
+                ev.as_object().unwrap().keys().cloned().collect();
+            assert!(keys.is_subset(&item_props), "{keys:?} vs {item_props:?}");
+            assert_eq!(ev["type"], json!("attack"));
+            assert!(ev["client_event_id"].as_str().is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_upload_caps_at_200_events_and_under_2mib_payload() {
+        const {
+            assert!(MAX_BATCH_PAYLOAD_BYTES < 2 * 1024 * 1024);
+        }
+        let mock = Arc::new(Mutex::new(BatchMock::default()));
+        let addr = mock_batch_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+        // Even if configured above 200, shipper must clamp to 200 per batch.
+        shipper.cfg.upload_batch_max = 500;
+        control.ensure_registered().await;
+
+        let recs: Vec<WalRecord> = (1..=205u64)
+            .map(|i| wal_event(i, &format!("ev-{i}")))
+            .collect();
+        outbox.append_batch(&recs).unwrap();
+
+        let ident = control.identity.clone();
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::More
+        ));
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::Empty
+        ));
+        assert_eq!(status.snapshot().uploaded_total, 205);
+        assert_eq!(outbox.stats().pending, 0);
+        {
+            let m = mock.lock().unwrap();
+            assert_eq!(m.batch_requests.len(), 2);
+            assert_eq!(m.batch_requests[0]["events"].as_array().unwrap().len(), 200);
+            assert_eq!(m.batch_requests[1]["events"].as_array().unwrap().len(), 5);
+        }
+
+        // Byte-budget splitting: 3 events whose combined JSON exceeds max_batch_payload_bytes.
+        mock.lock().unwrap().batch_requests.clear();
+        shipper.max_batch_payload_bytes = 1200;
+        let big_msg = "X".repeat(450);
+        outbox
+            .append_batch(&[
+                wal_event(301, &big_msg),
+                wal_event(302, &big_msg),
+                wal_event(303, &big_msg),
+            ])
+            .unwrap();
+        let mut rounds = 0;
+        loop {
+            rounds += 1;
+            match shipper.flush_once(&ident).await {
+                FlushOutcome::More => assert!(rounds < 10),
+                FlushOutcome::Empty => break,
+                FlushOutcome::Backoff(d) => panic!("unexpected backoff {d:?}"),
+            }
+        }
+        assert_eq!(outbox.stats().pending, 0);
+        let reqs = mock.lock().unwrap().batch_requests.clone();
+        assert!(
+            reqs.len() >= 2,
+            "expected byte budget to split into multiple batches, got {}",
+            reqs.len()
+        );
+        for req in &reqs {
+            let raw_bytes = serde_json::to_vec(req).unwrap().len();
+            assert!(
+                raw_bytes <= 1200,
+                "batch JSON exceeded cap: {raw_bytes} > 1200"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_fallback_on_404_and_405_routes_to_single_event_and_preserves_dead_letter() {
+        for (status_code, body) in [
+            (StatusCode::NOT_FOUND, "404 page not found"),
+            (StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
+        ] {
+            let mock = Arc::new(Mutex::new(BatchMock::default()));
+            {
+                let mut m = mock.lock().unwrap();
+                m.batch_script
+                    .push_back(ScriptedBatch::RawStatus(status_code, body.into()));
+                m.single_script.push_back(StatusCode::ACCEPTED);
+                m.single_script.push_back(StatusCode::UNPROCESSABLE_ENTITY);
+                m.single_script.push_back(StatusCode::ACCEPTED);
+            }
+            let addr = mock_batch_control_plane(mock.clone()).await;
+            let dir = tempfile::tempdir().unwrap();
+            let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+            control.ensure_registered().await;
+
+            let hm = WalRecord {
+                client_event_id: client_event_id("host-test", 1, 2, 999),
+                received_at: "2026-06-06T00:00:00Z".into(),
+                raw: json!({
+                    "kind": "diagnostic",
+                    "diagnostic": "hook_miss",
+                    "unit": "SqlHookModule",
+                    "class": "org.example.Jdbc",
+                    "reason": "no_agent_call",
+                }),
+            };
+            outbox
+                .append_batch(&[wal_event(1, "ok-attack"), wal_event(2, "bad-422"), hm])
+                .unwrap();
+
+            let ident = control.identity.clone();
+            assert!(matches!(
+                shipper.flush_once(&ident).await,
+                FlushOutcome::Empty
+            ));
+            assert!(
+                !shipper.batch_supported,
+                "flipped to fallback for {status_code}"
+            );
+            assert_eq!(outbox.stats().pending, 0);
+            assert_eq!(status.snapshot().uploaded_total, 2);
+            assert_eq!(status.snapshot().dead_lettered_total, 1);
+
+            let m = mock.lock().unwrap();
+            assert_eq!(
+                m.register_calls, 1,
+                "legacy {status_code} must not re-register"
+            );
+            assert_eq!(m.batch_requests.len(), 1);
+            assert_eq!(m.single_attacks.len(), 1);
+            assert_eq!(m.single_attacks[0].1["message"], json!("ok-attack"));
+            assert!(m.single_attacks[0].0.is_some(), "X-Idempotency-Key sent");
+            assert_eq!(
+                m.single_errors.len(),
+                1,
+                "HookMiss fell back to /events/error"
+            );
+            assert_eq!(m.single_errors[0].1["hook"], json!("diagnostic"));
+            assert_eq!(m.single_errors[0].1["algorithm"], json!("hook_miss"));
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_not_found_404_reregisters_on_batch_and_policy_while_401_retains() {
+        let mock = Arc::new(Mutex::new(BatchMock::default()));
+        {
+            let mut m = mock.lock().unwrap();
+            // 1. Batch upload gets 404 agent_not_found -> triggers re-registration (NOT legacy fallback!).
+            m.batch_script.push_back(ScriptedBatch::Respond(
+                StatusCode::NOT_FOUND,
+                json!({ "error": "agent_not_found", "message": "agent not found", "status": "404" }),
+            ));
+            // 2. Batch upload gets 401 unauthorized -> retains event without dead-lettering or re-registering.
+            m.batch_script.push_back(ScriptedBatch::Respond(
+                StatusCode::UNAUTHORIZED,
+                json!({ "error": "unauthorized", "message": "invalid secret", "status": "401" }),
+            ));
+        }
+
+        let addr = mock_batch_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let buf_cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 1000,
+            max_pending_bytes: 16 * 1024 * 1024,
+        };
+        let outbox = Arc::new(Outbox::open(&buf_cfg).unwrap());
+        let controller = Arc::new(
+            Controller::load_or_init(
+                &dir.path().join("control.json"),
+                crate::control::Mode::Monitor,
+            )
+            .unwrap(),
+        );
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            upload_interval_ms: 100,
+            heartbeat_interval_s: 60,
+            ..CloudConfig::default()
+        };
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let id_path = dir.path().join("agent-identity.json");
+        let (id_tx, id_rx) = watch::channel(None);
+        let (_sd_tx, sd_rx) = watch::channel(false);
+        let rereg = Arc::new(Notify::new());
+
+        let mut control = ControlHeartbeatTask::new(
+            cfg.clone(),
+            id_path.clone(),
+            client.clone(),
+            Some(controller.clone()),
+            None,
+            id_tx,
+            rereg.clone(),
+            status.clone(),
+            sd_rx.clone(),
+        );
+        let mut shipper = HttpShipperTask::new(
+            cfg,
+            client,
+            outbox.clone(),
+            Arc::new(Notify::new()),
+            id_rx,
+            rereg.clone(),
+            status.clone(),
+            sd_rx,
+        );
+        shipper.backoff = BackoffPolicy::new(Duration::from_millis(5), Duration::from_millis(20));
+
+        // Initial register -> ag_1.
+        control.ensure_registered().await;
+        assert_eq!(control.identity.agent_id, "ag_1");
+
+        outbox.append_batch(&[wal_event(1, "needs-rereg")]).unwrap();
+        let ident1 = control.identity.clone();
+
+        // Hit 404 agent_not_found on /events/batch -> retains event, keeps batch_supported=true, notifies rereg!
+        assert!(matches!(
+            shipper.flush_once(&ident1).await,
+            FlushOutcome::Backoff(_)
+        ));
+        assert!(
+            shipper.batch_supported,
+            "agent_not_found 404 must NOT disable /events/batch"
+        );
+        assert_eq!(outbox.stats().pending, 1);
+        assert_eq!(status.snapshot().dead_lettered_total, 0);
+
+        // Control task receives rereg notify, invalidates ag_1, re-registers as ag_2, persists ag_2.
+        rereg.notified().await;
+        control.invalidate_identity();
+        control.ensure_registered().await;
+        assert_eq!(control.identity.agent_id, "ag_2");
+        let persisted: PersistedIdentity =
+            serde_json::from_str(&std::fs::read_to_string(&id_path).unwrap()).unwrap();
+        assert_eq!(persisted.agent_id, "ag_2");
+
+        // Next batch upload hits 401 unauthorized -> retains event, zero dead-letter, NO reregister!
+        let ident2 = control.identity.clone();
+        assert!(matches!(
+            shipper.flush_once(&ident2).await,
+            FlushOutcome::Backoff(_)
+        ));
+        assert_eq!(outbox.stats().pending, 1);
+        assert_eq!(status.snapshot().dead_lettered_total, 0);
+        assert_eq!(mock.lock().unwrap().register_calls, 2);
+
+        // Credentials fixed -> batch upload succeeds under ag_2!
+        assert!(matches!(
+            shipper.flush_once(&ident2).await,
+            FlushOutcome::Empty
+        ));
+        assert_eq!(outbox.stats().pending, 0);
+        assert_eq!(status.snapshot().uploaded_total, 1);
+        assert_eq!(
+            mock.lock().unwrap().batch_requests.last().unwrap()["agent_id"],
+            json!("ag_2")
+        );
+
+        // Policy pull 404 with plain not_found withdraws policy WITHOUT re-registering.
+        mock.lock().unwrap().policy_script.push_back((
+            StatusCode::NOT_FOUND,
+            r#"{"error":"not_found","message":"no policy"}"#.into(),
+        ));
+        control.heartbeat().await;
+        assert_eq!(control.identity.agent_id, "ag_2");
+        assert_eq!(mock.lock().unwrap().register_calls, 2);
+        assert!(controller.snapshot().policy.is_none());
+
+        // Policy pull 404 with agent_not_found triggers re-registration -> ag_3!
+        mock.lock().unwrap().policy_script.push_back((
+            StatusCode::NOT_FOUND,
+            r#"{"error":"agent_not_found","message":"agent not found"}"#.into(),
+        ));
+        control.heartbeat().await;
+        assert_eq!(control.identity.agent_id, "ag_3");
+        assert_eq!(mock.lock().unwrap().register_calls, 3);
+        let persisted3: PersistedIdentity =
+            serde_json::from_str(&std::fs::read_to_string(&id_path).unwrap()).unwrap();
+        assert_eq!(persisted3.agent_id, "ag_3");
+
+        // Heartbeat 401 keeps persisted ag_3 without re-registering.
+        mock.lock().unwrap().heartbeat_script.push_back((
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "unauthorized", "message": "bad secret" }),
+        ));
+        control.heartbeat().await;
+        assert_eq!(control.identity.agent_id, "ag_3");
+        assert_eq!(mock.lock().unwrap().register_calls, 3);
+    }
+
+    #[tokio::test]
+    async fn hook_miss_uploads_via_batch_as_error_diagnostic_never_attack() {
+        let mock = Arc::new(Mutex::new(BatchMock::default()));
+        let addr = mock_batch_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+        control.ensure_registered().await;
+
+        let primary_hm = WalRecord {
+            client_event_id: client_event_id("host-1", 1, 2, 10),
+            received_at: "2026-06-06T12:00:00Z".into(),
+            raw: json!({
+                "timestamp": "2026-06-06T12:00:00Z",
+                "kind": "diagnostic",
+                "diagnostic": "hook_miss",
+                "unit": "SqlHookModule",
+                "class": "org.apache.ibatis.executor.statement.BaseStatementHandler",
+                "reason": "no_agent_call",
+                "code_source": "mybatis-9.9.9.jar",
+                "implementation_version": "9.9.9",
+                "looked_for": ["prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;"],
+                "found": ["prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;"]
+            }),
+        };
+        let backport_hm = WalRecord {
+            client_event_id: client_event_id("host-1", 1, 2, 20),
+            received_at: "2026-06-06T12:00:01Z".into(),
+            raw: json!({
+                "timestamp": 1767225600000i64,
+                "event": "ohmyrasp-hook-miss",
+                "unit": "JavaNJdbcTransformer",
+                "class": "org.example.Driver",
+                "reason": "transform_failed",
+                "exception": "IllegalStateException"
+            }),
+        };
+        outbox.append_batch(&[primary_hm, backport_hm]).unwrap();
+
+        let ident = control.identity.clone();
+        assert!(matches!(
+            shipper.flush_once(&ident).await,
+            FlushOutcome::Empty
+        ));
+        assert_eq!(status.snapshot().uploaded_total, 2);
+
+        let m = mock.lock().unwrap();
+        assert_eq!(m.batch_requests.len(), 1);
+        assert!(m.single_attacks.is_empty());
+        let events = m.batch_requests[0]["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        for ev in events {
+            assert_eq!(ev["type"], json!("error"));
+            assert_ne!(ev["type"], json!("attack"));
+            assert_eq!(ev["hook"], json!("diagnostic"));
+            assert_eq!(ev["algorithm"], json!("hook_miss"));
+            assert_eq!(ev["severity"], json!("medium"));
+            assert_eq!(ev["attributes"]["diagnostic"], json!("hook_miss"));
+        }
+        assert_eq!(events[0]["attributes"]["unit"], json!("SqlHookModule"));
+        assert_eq!(
+            events[0]["attributes"]["code_source"],
+            json!("mybatis-9.9.9.jar")
+        );
+        assert_eq!(
+            events[1]["attributes"]["unit"],
+            json!("JavaNJdbcTransformer")
+        );
+        assert_eq!(
+            events[1]["attributes"]["exception"],
+            json!("IllegalStateException")
+        );
+    }
+
+    #[tokio::test]
+    async fn heartbeat_populates_runtime_state_matching_openapi_and_omits_agent_args() {
+        let mock = Arc::new(Mutex::new(BatchMock::default()));
+        let addr = mock_batch_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let controller = Arc::new(
+            Controller::load_or_init(
+                &dir.path().join("control.json"),
+                crate::control::Mode::Block,
+            )
+            .unwrap(),
+        );
+        controller
+            .update_with(
+                Some(crate::control::Mode::Block),
+                Some(Some(crate::control::OutsideRequest::Log)),
+                None,
+            )
+            .unwrap();
+
+        let store = Arc::new(EventStore::new(50));
+        // Lifecycle event carrying sensitive agent_args that MUST NOT leak.
+        let start_ev = AgentEvent::parse_line(
+            1,
+            "2026-06-06T12:00:00Z".into(),
+            r#"{"event":"ohmyrasp-java17-agent-start","java_version":"17.0.10","java_vendor":"Temurin","agent_args":"app_secret=hunter2"}"#,
+        )
+        .unwrap();
+        store.record_lifecycle(&start_ev);
+
+        // Two distinct hook misses + one suppression line.
+        for (seq, cls) in [(2, "a.One"), (3, "a.Two")] {
+            let ev = AgentEvent::parse_line(
+                seq,
+                "2026-06-06T12:00:01Z".into(),
+                &format!(
+                    r#"{{"kind":"diagnostic","diagnostic":"hook_miss","unit":"U","class":"{cls}","reason":"no_agent_call"}}"#
+                ),
+            )
+            .unwrap();
+            store.record_diagnostic(&ev);
+        }
+        let sup = AgentEvent::parse_line(
+            4,
+            "2026-06-06T12:00:02Z".into(),
+            r#"{"kind":"diagnostic","diagnostic":"hook_miss_suppressed","limit":32}"#,
+        )
+        .unwrap();
+        store.record_diagnostic(&sup);
+
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            ..CloudConfig::default()
+        };
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let (id_tx, _id_rx) = watch::channel(None);
+        let (_sd_tx, sd_rx) = watch::channel(false);
+        let mut control = ControlHeartbeatTask::new(
+            cfg,
+            dir.path().join("agent-identity.json"),
+            client,
+            Some(controller.clone()),
+            Some(store),
+            id_tx,
+            Arc::new(Notify::new()),
+            CloudStatusHandle::new(true),
+            sd_rx,
+        );
+
+        control.ensure_registered().await;
+        // Refuse an oversized policy write so control_write_refused == true on heartbeat.
+        let _ = controller.set_policy(Some("a".repeat(crate::control::MAX_CONTROL_BYTES)));
+        assert!(controller.status().write_refused.is_some());
+
+        control.heartbeat().await;
+
+        let bodies = mock.lock().unwrap().heartbeat_bodies.clone();
+        assert_eq!(bodies.len(), 1);
+        let hb = &bodies[0].1;
+        assert_eq!(hb["status"], json!("online"));
+        let rs = hb["runtime_state"]
+            .as_object()
+            .expect("runtime_state object");
+
+        // Validate runtime_state keys strictly against AgentRuntimeState in openapi.yaml.
+        let (rs_props, _) = openapi_schema_fields("AgentRuntimeState");
+        let rs_keys: std::collections::BTreeSet<String> = rs.keys().cloned().collect();
+        assert!(
+            rs_keys.is_subset(&rs_props),
+            "runtime_state keys {rs_keys:?} must match OpenAPI AgentRuntimeState {rs_props:?}"
+        );
+
+        assert_eq!(rs["mode"], json!("block"));
+        assert_eq!(rs["outside_request"], json!("log"));
+        assert_eq!(rs["installed_policy_id"], json!("pol_1"));
+        assert_eq!(rs["installed_policy_version"], json!(1));
+        assert_eq!(rs["control_write_refused"], json!(true));
+        assert_eq!(rs["hook_misses_count"], json!(2));
+        assert_eq!(rs["hook_misses_suppressed"], json!(1));
+        assert_eq!(rs["agent_line"], json!("java17"));
+        assert_eq!(rs["java_version"], json!("17.0.10"));
+        assert_eq!(rs["daemon_version"], json!(DAEMON_VERSION));
+
+        let hb_text = hb.to_string();
+        assert!(!hb_text.contains("agent_args"));
+        assert!(!hb_text.contains("hunter2"));
     }
 }

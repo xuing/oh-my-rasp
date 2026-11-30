@@ -243,7 +243,7 @@ impl Default for CloudConfig {
             version: "unknown".into(),
             heartbeat_interval_s: 30,
             upload_interval_ms: 1000,
-            upload_batch_max: 50,
+            upload_batch_max: 200,
             request_timeout_s: 5,
         }
     }

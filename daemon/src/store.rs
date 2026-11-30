@@ -60,6 +60,7 @@ struct Inner {
     hook_misses: Vec<HookMissEntry>,
     hook_misses_dropped: u64,
     hook_misses_suppressed: bool,
+    hook_misses_suppressed_events: u64,
     agents: VecDeque<AgentInfo>,
     latencies: VecDeque<i64>,
     started_at: String,
@@ -93,6 +94,16 @@ pub struct HookMissEntry {
     pub first_seen: String,
     /// How many lines named this miss (the agents write one per JVM; several JVMs add up).
     pub count: u64,
+}
+
+/// Compact diagnostic & JVM summary extracted for heartbeat `runtime_state`
+/// without cloning the full console snapshot. Explicitly excludes `agent_args`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuntimeStateSummary {
+    pub hook_misses_count: u64,
+    pub hook_misses_suppressed: u64,
+    pub agent_line: String,
+    pub java_version: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -146,6 +157,7 @@ impl EventStore {
                 hook_misses: Vec::new(),
                 hook_misses_dropped: 0,
                 hook_misses_suppressed: false,
+                hook_misses_suppressed_events: 0,
                 agents: VecDeque::new(),
                 latencies: VecDeque::new(),
                 started_at: now_rfc3339(),
@@ -224,12 +236,52 @@ impl EventStore {
         *inner.ignored_kinds.entry(key).or_default() += 1;
     }
 
-    /// Count an agent diagnostic line. It is not retained in the attack log, not counted as a
-    /// detection and not uploaded. A hook miss is kept per unit, class and code identity (file name,
-    /// path and version, so two JARs of one file name, or two versions, are two entries) and the
-    /// outcome says when that miss is new and kept, so the caller logs it once; the first line that
-    /// says further misses are suppressed sets `hook_misses_suppressed` and says so, so the caller
-    /// warns once. Any other diagnostic is only counted in the total.
+    /// Return true when `miss` has not yet been recorded (either in this store
+    /// or in `pending_in_batch`) and fits within [`MAX_HOOK_MISSES`].
+    ///
+    /// This read-only check lets the tailer decide which new deduplicated
+    /// `HookMiss` lines to append to the durable WAL *before* mutating
+    /// [`EventStore`], so a failed WAL append that retries the batch does not
+    /// lose the forwarding decision.
+    pub fn is_new_hook_miss(&self, miss: &HookMiss, pending_in_batch: &[HookMiss]) -> bool {
+        let inner = self.inner.lock().expect("store mutex");
+        if inner.hook_misses.len() + pending_in_batch.len() >= MAX_HOOK_MISSES {
+            return false;
+        }
+        if inner
+            .hook_misses
+            .iter()
+            .any(|kept| same_hook_miss(&kept.miss, miss))
+        {
+            return false;
+        }
+        !pending_in_batch
+            .iter()
+            .any(|queued| same_hook_miss(queued, miss))
+    }
+
+    /// Compact summary of hook-miss counts and latest JVM runtime metadata for
+    /// heartbeat `runtime_state`. Never includes `agent_args`.
+    pub fn runtime_state_summary(&self) -> RuntimeStateSummary {
+        let inner = self.inner.lock().expect("store mutex");
+        let latest = inner.agents.back();
+        RuntimeStateSummary {
+            hook_misses_count: inner.hook_misses.len() as u64,
+            hook_misses_suppressed: inner
+                .hook_misses_dropped
+                .saturating_add(inner.hook_misses_suppressed_events),
+            agent_line: latest.map(|a| a.line.clone()).unwrap_or_default(),
+            java_version: latest.map(|a| a.java_version.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Count an agent diagnostic line. It is not retained in the attack log and
+    /// never counted as a detection. A hook miss is kept per unit, class and code
+    /// identity (file name, path and version, so two JARs of one file name, or
+    /// two versions, are two entries) and the outcome says when that miss is new
+    /// and kept, so the caller logs it once; the first line that says further
+    /// misses are suppressed sets `hook_misses_suppressed` and says so, so the
+    /// caller warns once. Any other diagnostic is only counted in the total.
     pub fn record_diagnostic(&self, event: &AgentEvent) -> DiagnosticOutcome {
         let miss = event.hook_miss();
         let mut inner = self.inner.lock().expect("store mutex");
@@ -237,6 +289,8 @@ impl EventStore {
         if event.is_hook_miss_suppressed() {
             let first = !inner.hook_misses_suppressed;
             inner.hook_misses_suppressed = true;
+            inner.hook_misses_suppressed_events =
+                inner.hook_misses_suppressed_events.saturating_add(1);
             return if first {
                 DiagnosticOutcome::FirstSuppression
             } else {
@@ -246,14 +300,11 @@ impl EventStore {
         let Some(miss) = miss else {
             return DiagnosticOutcome::Counted;
         };
-        let same = |kept: &HookMissEntry| {
-            kept.miss.unit == miss.unit
-                && kept.miss.class == miss.class
-                && kept.miss.code_source == miss.code_source
-                && kept.miss.code_source_path == miss.code_source_path
-                && kept.miss.implementation_version == miss.implementation_version
-        };
-        if let Some(kept) = inner.hook_misses.iter_mut().find(|kept| same(kept)) {
+        if let Some(kept) = inner
+            .hook_misses
+            .iter_mut()
+            .find(|kept| same_hook_miss(&kept.miss, &miss))
+        {
             kept.count += 1;
             return DiagnosticOutcome::Counted;
         }
@@ -312,6 +363,14 @@ impl EventStore {
             agents: inner.agents.iter().cloned().collect(),
         }
     }
+}
+
+fn same_hook_miss(a: &HookMiss, b: &HookMiss) -> bool {
+    a.unit == b.unit
+        && a.class == b.class
+        && a.code_source == b.code_source
+        && a.code_source_path == b.code_source_path
+        && a.implementation_version == b.implementation_version
 }
 
 fn bump_bounded_counter(map: &mut HashMap<String, u64>, key: &str, cap: usize) {

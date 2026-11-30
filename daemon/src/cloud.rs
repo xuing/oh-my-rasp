@@ -10,9 +10,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::CloudConfig;
+use crate::model::{BatchEventItem, CloudIdentity};
 
 const APP_ID_HEADER: &str = "X-OhMyRasp-App-ID";
 const APP_SECRET_HEADER: &str = "X-OhMyRasp-App-Secret";
@@ -27,9 +29,14 @@ pub const MAX_RETRY_AFTER_SECS: u64 = 300;
 pub enum UploadError {
     /// HTTP `400`, `413`, `422`: payload permanently rejected — move to dead-letter.
     PermanentReject { status: u16, body: String },
-    /// HTTP `401`, `403`, `404`: auth failure or unknown agent identity.
-    /// Re-register on `404`; backoff + warn on `401`/`403` without dead-lettering.
-    AuthOrIdentity { status: u16, body: String },
+    /// HTTP `404` with `error == "agent_not_found"` (or `404` on `/agents/{id}/heartbeat`):
+    /// server no longer recognizes `agent_id` — clear persisted identity and re-register.
+    AgentNotFound { body: String },
+    /// HTTP `404` (without `agent_not_found`) or `405`: endpoint not supported by a legacy API.
+    EndpointUnsupported { status: u16, body: String },
+    /// HTTP `401`, `403`: invalid application credentials — retain events and backoff without
+    /// dead-lettering or re-registering.
+    AuthRejected { status: u16, body: String },
     /// HTTP `429`: rate-limited; honor `Retry-After` clamped to `1s..300s`.
     RateLimited {
         retry_after: Option<Duration>,
@@ -43,8 +50,8 @@ pub enum UploadError {
 }
 
 impl UploadError {
-    pub fn is_not_found(&self) -> bool {
-        matches!(self, Self::AuthOrIdentity { status: 404, .. })
+    pub fn is_agent_not_found(&self) -> bool {
+        matches!(self, Self::AgentNotFound { .. })
     }
 }
 
@@ -54,8 +61,14 @@ impl fmt::Display for UploadError {
             Self::PermanentReject { status, body } => {
                 write!(f, "permanent reject HTTP {status}: {body}")
             }
-            Self::AuthOrIdentity { status, body } => {
-                write!(f, "auth/identity HTTP {status}: {body}")
+            Self::AgentNotFound { body } => {
+                write!(f, "agent not found HTTP 404: {body}")
+            }
+            Self::EndpointUnsupported { status, body } => {
+                write!(f, "endpoint unsupported HTTP {status}: {body}")
+            }
+            Self::AuthRejected { status, body } => {
+                write!(f, "auth rejected HTTP {status}: {body}")
             }
             Self::RateLimited { retry_after, body } => match retry_after {
                 Some(d) => write!(
@@ -79,6 +92,16 @@ impl fmt::Display for UploadError {
 
 impl std::error::Error for UploadError {}
 
+/// Return true when a JSON error body carries `{"error": "agent_not_found"}`.
+pub fn is_agent_not_found_body(body: &str) -> bool {
+    let Ok(val) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    val.get("error")
+        .and_then(Value::as_str)
+        .is_some_and(|code| code.eq_ignore_ascii_case("agent_not_found"))
+}
+
 /// Classify a non-success HTTP response into a typed [`UploadError`].
 pub fn classify_http_status(
     status: u16,
@@ -87,7 +110,9 @@ pub fn classify_http_status(
 ) -> UploadError {
     match status {
         400 | 413 | 422 => UploadError::PermanentReject { status, body },
-        401 | 403 | 404 => UploadError::AuthOrIdentity { status, body },
+        401 | 403 => UploadError::AuthRejected { status, body },
+        404 if is_agent_not_found_body(&body) => UploadError::AgentNotFound { body },
+        404 | 405 => UploadError::EndpointUnsupported { status, body },
         429 => UploadError::RateLimited {
             retry_after: retry_after_header.and_then(parse_retry_after),
             body,
@@ -109,6 +134,64 @@ pub fn parse_retry_after(raw: &str) -> Option<Duration> {
     Some(Duration::from_secs(
         secs.clamp(MIN_RETRY_AFTER_SECS, MAX_RETRY_AFTER_SECS),
     ))
+}
+
+/// Optional runtime diagnostics reported on `POST /api/v1/agents/{id}/heartbeat`
+/// (`AgentRuntimeState` in `api/api/openapi.yaml`). Explicitly omits `agent_args`.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct AgentRuntimeState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside_request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_policy_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_policy_version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_write_refused: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook_misses_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook_misses_suppressed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_line: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daemon_version: Option<String>,
+}
+
+/// Envelope for `POST /api/v1/events/batch` (`SecurityEventBatchRequest`).
+#[derive(Debug, Serialize)]
+pub struct BatchEventRequest<'a> {
+    pub application_id: &'a str,
+    pub environment_id: &'a str,
+    pub agent_id: &'a str,
+    pub events: &'a [BatchEventItem],
+}
+
+/// Per-item rejection reported inside `SecurityEventBatchResponse`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct BatchRejection {
+    pub index: usize,
+    #[serde(default)]
+    pub client_event_id: Option<String>,
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// `202` response from `POST /api/v1/events/batch` (`SecurityEventBatchResponse`).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct BatchUploadResponse {
+    #[serde(default)]
+    pub accepted: usize,
+    #[serde(default)]
+    pub deduplicated: usize,
+    #[serde(default)]
+    pub rejected: Vec<BatchRejection>,
 }
 
 /// Result of a registration or heartbeat: the assigned identity slice.
@@ -187,18 +270,112 @@ impl CloudClient {
     }
 
     /// Heartbeat for an already-registered agent; returns any updated assignment
-    /// or a typed [`UploadError`] (including `404` when the server no longer
-    /// recognizes `agent_id`).
-    pub async fn heartbeat(&self, agent_id: &str) -> std::result::Result<Assignment, UploadError> {
+    /// or a typed [`UploadError`] (returning [`UploadError::AgentNotFound`] on
+    /// HTTP `404` so the caller clears persisted identity and re-registers).
+    pub async fn heartbeat(
+        &self,
+        agent_id: &str,
+        runtime_state: Option<&AgentRuntimeState>,
+    ) -> std::result::Result<Assignment, UploadError> {
+        let mut payload = serde_json::json!({ "status": "online" });
+        if let Some(rs) = runtime_state
+            && let Ok(val) = serde_json::to_value(rs)
+        {
+            payload["runtime_state"] = val;
+        }
         let resp = self
             .http
             .post(self.url(&format!("/agents/{}/heartbeat", encode_segment(agent_id))))
-            .json(&serde_json::json!({ "status": "online" }))
+            .json(&payload)
             .send()
             .await
             .map_err(|err| UploadError::Transient {
                 status: None,
                 message: format!("heartbeat request: {err}"),
+            })?;
+        let status = resp.status();
+        let retry_after = resp
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let text = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 404 {
+            return Err(UploadError::AgentNotFound { body: text });
+        }
+        if !status.is_success() {
+            return Err(classify_http_status(
+                status.as_u16(),
+                retry_after.as_deref(),
+                text,
+            ));
+        }
+        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        Ok(assignment_from(Some(agent_id.to_string()), &value))
+    }
+
+    /// Pull the assigned policy document, if any.
+    ///
+    /// Distinguishes HTTP `404` with `error == "agent_not_found"` (returns
+    /// `Err(UploadError::AgentNotFound)` so the daemon re-registers) from a
+    /// plain `404` meaning no policy is currently assigned (`Ok(None)`).
+    pub async fn pull_policy(
+        &self,
+        agent_id: &str,
+    ) -> std::result::Result<Option<String>, UploadError> {
+        let resp = self
+            .http
+            .get(self.url(&format!("/agents/{}/policy", encode_segment(agent_id))))
+            .send()
+            .await
+            .map_err(|err| UploadError::Transient {
+                status: None,
+                message: format!("policy request: {err}"),
+            })?;
+        let status = resp.status();
+        let retry_after = resp
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let text = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 404 {
+            if is_agent_not_found_body(&text) {
+                return Err(UploadError::AgentNotFound { body: text });
+            }
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(classify_http_status(
+                status.as_u16(),
+                retry_after.as_deref(),
+                text,
+            ));
+        }
+        Ok(Some(text))
+    }
+
+    /// Upload a batch of events (`<= 200` items, `< 2 MiB`) to `POST /api/v1/events/batch`.
+    pub async fn upload_batch(
+        &self,
+        ident: &CloudIdentity,
+        events: &[BatchEventItem],
+    ) -> std::result::Result<BatchUploadResponse, UploadError> {
+        let envelope = BatchEventRequest {
+            application_id: &ident.app_id,
+            environment_id: &ident.environment_id,
+            agent_id: &ident.agent_id,
+            events,
+        };
+        let resp = self
+            .http
+            .post(self.url("/events/batch"))
+            .json(&envelope)
+            .send()
+            .await
+            .map_err(|err| UploadError::Transient {
+                status: None,
+                message: format!("upload batch request: {err}"),
             })?;
         let status = resp.status();
         let retry_after = resp
@@ -214,38 +391,27 @@ impl CloudClient {
                 text,
             ));
         }
-        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        Ok(assignment_from(Some(agent_id.to_string()), &value))
+        let parsed: BatchUploadResponse =
+            serde_json::from_str(&text).unwrap_or_else(|_| BatchUploadResponse {
+                accepted: events.len(),
+                deduplicated: 0,
+                rejected: Vec::new(),
+            });
+        Ok(parsed)
     }
 
-    /// Pull the assigned policy document, if any. Returns `None` on 404.
-    /// The daemon distributes it to the agent via the control file.
-    pub async fn pull_policy(&self, agent_id: &str) -> Result<Option<String>> {
-        let resp = self
-            .http
-            .get(self.url(&format!("/agents/{}/policy", encode_segment(agent_id))))
-            .send()
-            .await
-            .context("policy request")?;
-        if resp.status().as_u16() == 404 {
-            return Ok(None);
-        }
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        if !status.is_success() {
-            bail!("pull policy returned {status}: {text}");
-        }
-        Ok(Some(text))
-    }
-
-    /// Upload one enriched attack event, classifying non-2xx and network
-    /// failures into typed [`UploadError`] variants.
-    pub async fn upload_attack(
+    /// Upload one enriched event to `POST /api/v1/events/{event_type}` (used as
+    /// legacy fallback when `/api/v1/events/batch` returns `404`/`405`).
+    pub async fn upload_event(
         &self,
+        event_type: &str,
         body: &Value,
         client_event_id: Option<&str>,
     ) -> std::result::Result<(), UploadError> {
-        let mut req = self.http.post(self.url("/events/attack")).json(body);
+        let mut req = self
+            .http
+            .post(self.url(&format!("/events/{}", encode_segment(event_type))))
+            .json(body);
         if let Some(id) = client_event_id
             && let Ok(val) = HeaderValue::from_str(id)
         {
@@ -253,7 +419,7 @@ impl CloudClient {
         }
         let resp = req.send().await.map_err(|err| UploadError::Transient {
             status: None,
-            message: format!("upload attack request: {err}"),
+            message: format!("upload {event_type} request: {err}"),
         })?;
         let status = resp.status();
         if !status.is_success() {
@@ -345,10 +511,28 @@ mod tests {
                 UploadError::PermanentReject { status, .. } if status == code
             ));
         }
-        for code in [401, 403, 404] {
+        for code in [401, 403] {
             assert!(matches!(
                 classify_http_status(code, None, "auth".into()),
-                UploadError::AuthOrIdentity { status, .. } if status == code
+                UploadError::AuthRejected { status, .. } if status == code
+            ));
+        }
+        assert!(matches!(
+            classify_http_status(
+                404,
+                None,
+                r#"{"error":"agent_not_found","message":"agent not found"}"#.into()
+            ),
+            UploadError::AgentNotFound { .. }
+        ));
+        for (code, body) in [
+            (404, "404 page not found"),
+            (404, r#"{"error":"not_found"}"#),
+            (405, "method not allowed"),
+        ] {
+            assert!(matches!(
+                classify_http_status(code, None, body.into()),
+                UploadError::EndpointUnsupported { status, .. } if status == code
             ));
         }
         assert_eq!(
