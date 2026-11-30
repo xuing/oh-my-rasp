@@ -233,10 +233,11 @@ tasks.register<Sync>("stageOpenWireProbe") {
     into(layout.buildDirectory.dir("openwire-probe"))
 }
 
-// Local DTO round trips only; these codecs are not agent runtime dependencies.
+// Local DTO round trips only; these codecs are not agent runtime dependencies. They stay at these releases:
+// the hessian-allocation probe asserts how they decode its DTOs (a later hessian-lite decodes one differently).
 tasks.register<Sync>("stageHessianProbe") {
     val dubbo = "2.7.3"
-    val libraries = listOf("com.caucho:hessian:4.0.66@jar", "com.alibaba:hessian-lite:3.2.13@jar",
+    val libraries = listOf("com.caucho:hessian:4.0.66@jar", "com.alibaba:hessian-lite:3.2.5@jar",
         "org.apache.dubbo:dubbo-common:$dubbo@jar", "org.apache.dubbo:dubbo-serialization-api:$dubbo@jar",
         "org.apache.dubbo:dubbo-serialization-hessian2:$dubbo@jar").map { rootProject.dependencies.create(it) }
     from(rootProject.configurations.detachedConfiguration(*libraries.toTypedArray()).apply { isTransitive = false })
