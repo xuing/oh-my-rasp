@@ -87,3 +87,44 @@ func TestEventOutboxWorkerRunTicks(t *testing.T) {
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))
 }
+
+type fakeLeasedOutboxDrainer struct {
+	mu       sync.Mutex
+	workerID string
+	limit    int
+	leaseTTL time.Duration
+	drained  int
+	err      error
+}
+
+func (f *fakeLeasedOutboxDrainer) DrainEventOutbox(_ context.Context, _ int) (int, error) {
+	return 0, errors.New("expected leased drain method to be used")
+}
+
+func (f *fakeLeasedOutboxDrainer) DrainEventOutboxWithLease(_ context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.workerID = workerID
+	f.limit = limit
+	f.leaseTTL = leaseTTL
+	return f.drained, f.err
+}
+
+func TestEventOutboxWorkerUsesLeasedDrainWhenSupported(t *testing.T) {
+	drainer := &fakeLeasedOutboxDrainer{drained: 7}
+	worker := NewEventOutboxWorker(drainer, discardLogger(), EventOutboxWorkerOptions{
+		BatchSize: 40,
+		WorkerID:  "outbox-pod-1",
+		LeaseTTL:  45 * time.Second,
+	})
+	drained, err := worker.ProcessOnce(context.Background())
+	if err != nil {
+		t.Fatalf("process once: %v", err)
+	}
+	if drained != 7 {
+		t.Fatalf("expected 7 drained events, got %d", drained)
+	}
+	if drainer.workerID != "outbox-pod-1" || drainer.limit != 40 || drainer.leaseTTL != 45*time.Second {
+		t.Fatalf("unexpected leased drain args: worker=%q limit=%d ttl=%v", drainer.workerID, drainer.limit, drainer.leaseTTL)
+	}
+}

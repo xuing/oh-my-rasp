@@ -16,9 +16,10 @@ import {
   UsersRound,
   X
 } from "lucide-react";
+import { api } from "../lib/api";
 import { useApplications } from "../lib/queries";
 import { ensureScope, selectApplication, selectEnvironment, useAppScope } from "../lib/app-context";
-import { clearSession, isPrivileged, useSession } from "../lib/session";
+import { useSession } from "../lib/session";
 import { shortId } from "../lib/format";
 import { cn } from "../lib/cn";
 import { useT } from "../i18n";
@@ -28,7 +29,6 @@ interface NavItem {
   to: string;
   label: string;
   icon: typeof LayoutDashboard;
-  admin?: boolean;
 }
 interface NavSection {
   heading: string;
@@ -56,19 +56,27 @@ const NAV: NavSection[] = [
   },
   {
     heading: "Administer",
-    items: [{ to: "/access", label: "Access & Audit", icon: UsersRound, admin: true }]
+    items: [{ to: "/access", label: "Access & Audit", icon: UsersRound }]
   }
 ];
 
 export function AppShell() {
   const apps = useApplications();
   const scope = useAppScope();
+  const session = useSession();
+  const navigate = useNavigate();
   const t = useT();
   const [mobileNav, setMobileNav] = useState(false);
 
   useEffect(() => {
     if (apps.data) ensureScope(apps.data);
   }, [apps.data]);
+
+  useEffect(() => {
+    if (!session.token) {
+      void navigate({ to: "/login" });
+    }
+  }, [session.token, navigate]);
 
   const selectedApp = apps.data?.find((a) => a.id === scope.applicationId) ?? null;
 
@@ -106,7 +114,6 @@ export function AppShell() {
 }
 
 function Sidebar({ mobile = false, onNavigate }: { mobile?: boolean; onNavigate?: () => void }) {
-  const admin = isPrivileged();
   const t = useT();
   return (
     <aside
@@ -140,9 +147,7 @@ function Sidebar({ mobile = false, onNavigate }: { mobile?: boolean; onNavigate?
           <div key={section.heading}>
             <div className="eyebrow px-3 pb-2 text-[10px]">{t(section.heading)}</div>
             <div className="space-y-0.5">
-              {section.items
-                .filter((i) => !i.admin || admin)
-                .map((item) => (
+              {section.items.map((item) => (
                   <Link
                     key={item.to}
                     to={item.to}
@@ -294,10 +299,12 @@ function UserMenu() {
             </div>
           </div>
           <button
-            onClick={() => {
-              clearSession();
+            onClick={async () => {
               setOpen(false);
-              navigate({ to: "/login" });
+              const signedOut = await api.logout();
+              if (signedOut) {
+                void navigate({ to: "/login" });
+              }
             }}
             className={cn(
               "flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[13px] text-muted transition-colors hover:bg-raised hover:text-critical"

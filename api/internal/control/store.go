@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,14 +19,17 @@ import (
 )
 
 var (
-	ErrNotFound     = errors.New("not found")
-	ErrUnauthorized = errors.New("unauthorized")
-	ErrForbidden    = errors.New("forbidden")
-	ErrInvalid      = errors.New("invalid")
+	ErrNotFound      = errors.New("not found")
+	ErrAgentNotFound = fmt.Errorf("%w: agent not found", ErrNotFound)
+	ErrUnauthorized  = errors.New("unauthorized")
+	ErrForbidden     = errors.New("forbidden")
+	ErrInvalid       = errors.New("invalid")
+	ErrLeaseLost     = errors.New("lease lost")
 )
 
 type Store interface {
 	Login(ctx context.Context, email string, password string) (Session, User, error)
+	Logout(ctx context.Context, token string) error
 	UserForToken(ctx context.Context, token string) (User, error)
 	ListUsers(ctx context.Context, queries ...UserQuery) ([]User, error)
 	CreateUser(ctx context.Context, actorID string, input User, password string) (User, error)
@@ -41,7 +45,7 @@ type Store interface {
 	DeleteAgents(ctx context.Context, actorID string, agentIDs []string) (AgentBatchOperationReport, error)
 	RegisterAgent(ctx context.Context, appID string, appSecret string, input Agent) (Agent, error)
 	AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) error
-	HeartbeatAgent(ctx context.Context, agentID string, status string) (Agent, error)
+	HeartbeatAgent(ctx context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error)
 	GetAgentPolicy(ctx context.Context, agentID string) (PolicyVersion, error)
 	ListPolicies(ctx context.Context) ([]PolicySet, error)
 	CreatePolicy(ctx context.Context, actorID string, input PolicySet) (PolicySet, error)
@@ -53,9 +57,12 @@ type Store interface {
 	RolloutPolicy(ctx context.Context, actorID string, policyID string, rollout PolicyRollout) (PolicySet, error)
 	RollbackPolicy(ctx context.Context, actorID string, policyID string) (PolicySet, error)
 	IngestEvent(ctx context.Context, event SecurityEvent) (SecurityEvent, error)
+	IngestEventsBatch(ctx context.Context, events []SecurityEvent) (EventBatchIngestResult, error)
+	RecordRuleOverhead(ctx context.Context, samples []RuleOverheadSample) error
 	IngestDependency(ctx context.Context, dep Dependency) (Dependency, error)
 	IngestBaselineFinding(ctx context.Context, finding BaselineFinding) (BaselineFinding, error)
 	ListEvents(ctx context.Context, query SecurityEventQuery) ([]SecurityEvent, error)
+	EventFreshness(ctx context.Context) (map[string]time.Time, error)
 	SoftDeleteEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
 	RestoreDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
 	PurgeDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
@@ -75,6 +82,8 @@ type Store interface {
 	UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error)
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
 	ListQueuedAlertDeliveries(ctx context.Context, limit int) ([]AlertDelivery, error)
+	ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error)
+	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error)
 	RecordAlertDeliveryAttempt(ctx context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)
@@ -83,6 +92,7 @@ type Store interface {
 type MemoryStore struct {
 	mu                  sync.RWMutex
 	now                 func() time.Time
+	agentOfflineTTL     time.Duration
 	organization        Organization
 	users               map[string]User
 	sessions            map[string]Session
@@ -124,6 +134,7 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore 
 	seed = normalizeMemorySeed(seed)
 	store := &MemoryStore{
 		now:                 now,
+		agentOfflineTTL:     DefaultAgentOfflineTTL,
 		organization:        Organization{ID: "org_default", Name: "Default Organization"},
 		users:               make(map[string]User),
 		sessions:            make(map[string]Session),
@@ -234,6 +245,21 @@ func (s *MemoryStore) Login(_ context.Context, email string, password string) (S
 	return Session{}, User{}, ErrUnauthorized
 }
 
+func (s *MemoryStore) Logout(_ context.Context, token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ErrUnauthorized
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.sessions[token]
+	if ok {
+		delete(s.sessions, token)
+		s.audit(session.UserID, "auth.logout", "session", nil)
+	}
+	return nil
+}
+
 func (s *MemoryStore) UserForToken(_ context.Context, token string) (User, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -308,12 +334,13 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actorID string, userID strin
 			return User{}, fmt.Errorf("%w: cannot remove your own admin role", ErrInvalid)
 		}
 	}
+	rolesChanged := !RolesEqual(current.Roles, user.Roles)
 	user.ID = userID
 	user.Email = current.Email
 	user.PasswordHash = current.PasswordHash
 	user.CreatedAt = current.CreatedAt
 	s.users[userID] = user
-	if user.DisabledAt != nil {
+	if user.DisabledAt != nil || rolesChanged {
 		for token, session := range s.sessions {
 			if session.UserID == userID {
 				delete(s.sessions, token)
@@ -434,10 +461,38 @@ func (s *MemoryStore) CreateEnvironment(_ context.Context, actorID string, appID
 	return input, nil
 }
 
+func (s *MemoryStore) WithAgentOfflineTTL(ttl time.Duration) *MemoryStore {
+	if ttl > 0 {
+		s.mu.Lock()
+		s.agentOfflineTTL = ttl
+		s.mu.Unlock()
+	}
+	return s
+}
+
+func EffectiveAgentStatus(status string, lastSeenAt time.Time, now time.Time, offlineTTL time.Duration) string {
+	if offlineTTL <= 0 {
+		offlineTTL = DefaultAgentOfflineTTL
+	}
+	normalized := strings.ToLower(strings.TrimSpace(status))
+	if normalized != "online" {
+		if normalized == "" {
+			return "offline"
+		}
+		return normalized
+	}
+	cutoff := now.UTC().Add(-offlineTTL)
+	if lastSeenAt.IsZero() || lastSeenAt.UTC().Before(cutoff) {
+		return "offline"
+	}
+	return "online"
+}
+
 func (s *MemoryStore) ListAgents(_ context.Context, queries ...AgentQuery) ([]Agent, error) {
 	query := firstAgentQuery(queries)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	now := s.now().UTC()
 	agents := make([]Agent, 0, len(s.agents))
 	for _, agent := range s.agents {
 		if query.ApplicationID != "" && agent.ApplicationID != query.ApplicationID {
@@ -446,6 +501,8 @@ func (s *MemoryStore) ListAgents(_ context.Context, queries ...AgentQuery) ([]Ag
 		if query.EnvironmentID != "" && agent.EnvironmentID != query.EnvironmentID {
 			continue
 		}
+		agent.Status = EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL)
+		agent.RuntimeState = agent.RuntimeState.Clone()
 		agents = append(agents, agent)
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].LastSeenAt.After(agents[j].LastSeenAt) })
@@ -553,7 +610,7 @@ func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret 
 	if agentID != "" {
 		agent, ok := s.agents[agentID]
 		if !ok {
-			return ErrUnauthorized
+			return ErrAgentNotFound
 		}
 		if agent.ApplicationID != appID {
 			return ErrUnauthorized
@@ -565,20 +622,24 @@ func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret 
 	return nil
 }
 
-func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status string) (Agent, error) {
+func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	agent, ok := s.agents[agentID]
 	if !ok {
-		return Agent{}, ErrNotFound
+		return Agent{}, ErrAgentNotFound
 	}
+	status = strings.ToLower(strings.TrimSpace(status))
 	if status == "" {
 		status = "online"
 	}
 	agent.Status = status
 	agent.LastSeenAt = s.now()
+	if len(runtimeState) > 0 && runtimeState[0] != nil {
+		agent.RuntimeState = runtimeState[0].Clone()
+	}
 	s.agents[agentID] = agent
-	s.audit(agentID, "agent.heartbeat", agentID, map[string]any{"application_id": agent.ApplicationID, "status": agent.Status})
+	agent.RuntimeState = agent.RuntimeState.Clone()
 	return agent, nil
 }
 
@@ -1216,13 +1277,60 @@ func (s *MemoryStore) IngestEvent(_ context.Context, event SecurityEvent) (Secur
 			s.alertDeliveries[delivery.ID] = delivery
 		}
 	}
-	s.audit(actorIDForAgent(event.AgentID), "event.ingest", event.ID, map[string]any{
-		"application_id": event.ApplicationID,
-		"environment_id": event.EnvironmentID,
-		"severity":       event.Severity,
-		"type":           event.Type,
-	})
 	return event, nil
+}
+
+// ScopedBatchEventID derives a deterministic storage ID scoped to
+// (application_id, environment_id, agent_id, client_event_id) so distinct
+// agents or scopes reusing the same client_event_id never collide.
+func ScopedBatchEventID(applicationID string, environmentID string, agentID string, clientEventID string) string {
+	clientEventID = strings.TrimSpace(clientEventID)
+	if clientEventID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(
+		strings.TrimSpace(applicationID) + "\x00" +
+			strings.TrimSpace(environmentID) + "\x00" +
+			strings.TrimSpace(agentID) + "\x00" +
+			clientEventID,
+	))
+	return "evt_" + hex.EncodeToString(sum[:16])
+}
+
+func (s *MemoryStore) IngestEventsBatch(_ context.Context, events []SecurityEvent) (EventBatchIngestResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result EventBatchIngestResult
+	now := s.now().UTC()
+	for _, event := range events {
+		id := ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
+		if id == "" {
+			id = newID("evt")
+		}
+		if _, exists := s.events[id]; exists {
+			result.Deduplicated++
+			continue
+		}
+		event.ID = id
+		if event.OccurredAt.IsZero() {
+			event.OccurredAt = now
+		}
+		s.events[event.ID] = event
+		result.Accepted++
+		for _, rule := range s.alertRules {
+			if MatchAlertRule(rule, event) {
+				delivery := NewAlertDelivery(rule, event, now)
+				delivery.ID = newID("adl")
+				s.alertDeliveries[delivery.ID] = delivery
+			}
+		}
+	}
+	return result, nil
+}
+
+func (s *MemoryStore) RecordRuleOverhead(_ context.Context, _ []RuleOverheadSample) error {
+	// MemoryStore has no ClickHouse analytics backend; rule-overhead telemetry is a clean no-op.
+	return nil
 }
 
 func (s *MemoryStore) IngestDependency(_ context.Context, dep Dependency) (Dependency, error) {
@@ -1278,6 +1386,10 @@ func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineF
 
 func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([]SecurityEvent, error) {
 	query = NormalizeSecurityEventQuery(query)
+	excluded := make(map[string]struct{}, len(query.ExcludeIDs))
+	for _, id := range query.ExcludeIDs {
+		excluded[id] = struct{}{}
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	events := make([]SecurityEvent, 0, len(s.events))
@@ -1288,15 +1400,46 @@ func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([
 		if !query.DeletedOnly && !query.IncludeDeleted && event.DeletedAt != nil {
 			continue
 		}
+		if _, skip := excluded[event.ID]; skip {
+			continue
+		}
+		if !query.CursorOccurredAt.IsZero() {
+			if event.OccurredAt.After(query.CursorOccurredAt) {
+				continue
+			}
+			if event.OccurredAt.Equal(query.CursorOccurredAt) && (query.CursorID == "" || event.ID >= query.CursorID) {
+				continue
+			}
+		}
 		if SecurityEventMatchesQuery(event, query) {
 			events = append(events, event)
 		}
 	}
-	sort.Slice(events, func(i, j int) bool { return events[i].OccurredAt.After(events[j].OccurredAt) })
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].OccurredAt.Equal(events[j].OccurredAt) {
+			return events[i].ID > events[j].ID
+		}
+		return events[i].OccurredAt.After(events[j].OccurredAt)
+	})
 	if len(events) > query.Limit {
 		events = events[:query.Limit]
 	}
 	return events, nil
+}
+
+func (s *MemoryStore) EventFreshness(_ context.Context) (map[string]time.Time, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	latest := make(map[string]time.Time)
+	for _, event := range s.events {
+		if event.DeletedAt != nil || event.Type == "" || event.OccurredAt.IsZero() {
+			continue
+		}
+		if prev, ok := latest[event.Type]; !ok || prev.Before(event.OccurredAt) {
+			latest[event.Type] = event.OccurredAt
+		}
+	}
+	return latest, nil
 }
 
 func (s *MemoryStore) SoftDeleteEvents(_ context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error) {
@@ -1698,12 +1841,13 @@ func (s *MemoryStore) Overview(_ context.Context, queries ...OverviewQuery) (Ove
 		}
 		overview.ApplicationCount++
 	}
+	now := s.now().UTC()
 	for _, agent := range s.agents {
 		if !overviewAgentMatches(agent, query) {
 			continue
 		}
 		overview.AgentCount++
-		if agent.Status == "online" {
+		if EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL) == "online" {
 			overview.OnlineAgents++
 		}
 	}
@@ -1880,15 +2024,25 @@ func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery)
 			MaxLatencyUS:     acc.max,
 		})
 	}
+	var maxAgentCPU float64
+	hasAgentCPU := false
 	for agentID, acc := range agents {
+		avgCPU := acc.averageCPU()
+		if !hasAgentCPU || avgCPU > maxAgentCPU {
+			maxAgentCPU = avgCPU
+			hasAgentCPU = true
+		}
 		report.AgentOverhead = append(report.AgentOverhead, AgentOverhead{
 			AgentID:             agentID,
 			Samples:             acc.samples,
-			CPUOverheadPCT:      acc.averageCPU(),
+			CPUOverheadPCT:      avgCPU,
 			MemoryOverheadBytes: acc.averageMemory(),
 			HookLatencyP95US:    acc.hookLatency.p95(),
 			RuleEvalP95US:       acc.ruleEval.p95(),
 		})
+	}
+	if hasAgentCPU {
+		report.MaxAgentCPUOverheadPCT = &maxAgentCPU
 	}
 	for _, acc := range policies {
 		report.PolicyPerformance = append(report.PolicyPerformance, PolicyPerformance{
@@ -2341,17 +2495,105 @@ func (s *MemoryStore) ListQueuedAlertDeliveries(_ context.Context, limit int) ([
 	if limit <= 0 {
 		limit = 50
 	}
+	now := s.now().UTC()
 	deliveries := make([]AlertDelivery, 0, len(s.alertDeliveries))
 	for _, delivery := range s.alertDeliveries {
-		if delivery.Status == "queued" {
+		if delivery.Status == "queued" && (delivery.NextAttemptAt == nil || !delivery.NextAttemptAt.After(now)) {
 			deliveries = append(deliveries, delivery)
 		}
 	}
-	sort.Slice(deliveries, func(i, j int) bool { return deliveries[i].CreatedAt.Before(deliveries[j].CreatedAt) })
+	sort.Slice(deliveries, func(i, j int) bool {
+		if deliveries[i].CreatedAt.Equal(deliveries[j].CreatedAt) {
+			return deliveries[i].ID < deliveries[j].ID
+		}
+		return deliveries[i].CreatedAt.Before(deliveries[j].CreatedAt)
+	})
 	if len(deliveries) > limit {
 		deliveries = deliveries[:limit]
 	}
 	return deliveries, nil
+}
+
+func (s *MemoryStore) ClaimAlertDeliveries(_ context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return nil, fmt.Errorf("%w: worker_id is required", ErrInvalid)
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if leaseTTL <= 0 {
+		leaseTTL = 60 * time.Second
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	leaseUntil := now.Add(leaseTTL)
+	candidates := make([]AlertDelivery, 0, len(s.alertDeliveries))
+	for _, delivery := range s.alertDeliveries {
+		if delivery.Status != "queued" {
+			continue
+		}
+		if delivery.NextAttemptAt != nil && delivery.NextAttemptAt.After(now) {
+			continue
+		}
+		if delivery.LeaseUntil != nil && delivery.LeaseUntil.After(now) {
+			continue
+		}
+		candidates = append(candidates, delivery)
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
+			return candidates[i].ID < candidates[j].ID
+		}
+		return candidates[i].CreatedAt.Before(candidates[j].CreatedAt)
+	})
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	claimed := make([]AlertDelivery, 0, len(candidates))
+	for _, delivery := range candidates {
+		leaseCopy := leaseUntil
+		delivery.ClaimedBy = workerID
+		delivery.LeaseUntil = &leaseCopy
+		s.alertDeliveries[delivery.ID] = delivery
+		claimed = append(claimed, delivery)
+	}
+	return claimed, nil
+}
+
+func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return AlertDelivery{}, fmt.Errorf("%w: worker_id is required", ErrInvalid)
+	}
+	if !contains([]string{"delivered", "failed", "queued"}, status) {
+		return AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delivery, ok := s.alertDeliveries[deliveryID]
+	if !ok {
+		return AlertDelivery{}, ErrNotFound
+	}
+	now := s.now().UTC()
+	if delivery.Status != "queued" || delivery.ClaimedBy != workerID || delivery.LeaseUntil == nil || !delivery.LeaseUntil.After(now) {
+		return AlertDelivery{}, ErrLeaseLost
+	}
+	delivery.Status = status
+	delivery.Attempts++
+	delivery.LastError = strings.TrimSpace(lastError)
+	delivery.DeliveredAt = deliveredAt
+	delivery.ClaimedBy = ""
+	delivery.LeaseUntil = nil
+	if status == "queued" && nextAttemptAt != nil {
+		nextCopy := nextAttemptAt.UTC()
+		delivery.NextAttemptAt = &nextCopy
+	} else {
+		delivery.NextAttemptAt = nil
+	}
+	s.alertDeliveries[deliveryID] = delivery
+	return delivery, nil
 }
 
 func (s *MemoryStore) RecordAlertDeliveryAttempt(_ context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error) {
@@ -2368,6 +2610,9 @@ func (s *MemoryStore) RecordAlertDeliveryAttempt(_ context.Context, deliveryID s
 	delivery.Attempts++
 	delivery.LastError = strings.TrimSpace(lastError)
 	delivery.DeliveredAt = deliveredAt
+	delivery.ClaimedBy = ""
+	delivery.LeaseUntil = nil
+	delivery.NextAttemptAt = nil
 	s.alertDeliveries[deliveryID] = delivery
 	return delivery, nil
 }
@@ -2732,6 +2977,23 @@ func userMatchesQuery(user User, query UserQuery) bool {
 
 func validHumanRole(role Role) bool {
 	return role == RoleAdmin || role == RoleSecurityEngineer || role == RoleViewer
+}
+
+func RolesEqual(a []Role, b []Role) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	counts := make(map[Role]int, len(a))
+	for _, r := range a {
+		counts[r]++
+	}
+	for _, r := range b {
+		if counts[r] == 0 {
+			return false
+		}
+		counts[r]--
+	}
+	return true
 }
 
 func hasRole(roles []Role, role Role) bool {

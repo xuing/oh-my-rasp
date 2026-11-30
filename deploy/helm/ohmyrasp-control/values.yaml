@@ -24,7 +24,7 @@ api:
   image:
     repository: ghcr.io/xuing/control-api
     tag: 0.1.0
-  replicas: 1
+  replicas: 2
   podAnnotations: {}
   podLabels: {}
   nodeSelector: {}

@@ -66,6 +66,7 @@ func main() {
 			Interval:       envDuration("OHMYRASP_ALERT_DELIVERY_INTERVAL", 10*time.Second),
 			RequestTimeout: envDuration("OHMYRASP_ALERT_DELIVERY_TIMEOUT", 5*time.Second),
 			BatchSize:      envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50),
+			LeaseTTL:       envDuration("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", 60*time.Second),
 		})
 		go worker.Run(workerCtx)
 		logger.Info("alert delivery worker enabled")
@@ -74,6 +75,7 @@ func main() {
 		worker := httpapi.NewEventOutboxWorker(drainer, logger, httpapi.EventOutboxWorkerOptions{
 			Interval:  envDuration("OHMYRASP_EVENT_OUTBOX_DRAIN_INTERVAL", 15*time.Second),
 			BatchSize: envInt("OHMYRASP_EVENT_OUTBOX_DRAIN_BATCH_SIZE", 200),
+			LeaseTTL:  envDuration("OHMYRASP_EVENT_OUTBOX_DRAIN_LEASE_TTL", 60*time.Second),
 		})
 		go worker.Run(workerCtx)
 		logger.Info("event outbox drain worker enabled")
@@ -167,7 +169,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 			ApplicationName:   env("OHMYRASP_BOOTSTRAP_APP_NAME", "Local Java Service"),
 			EnvironmentName:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_NAME", "production"),
 			EnvironmentKind:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_KIND", "production"),
-		}), limiter, cleanup, nil
+		}).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)), limiter, cleanup, nil
 	}
 	if postgresDSN == "" {
 		cleanup()
@@ -209,7 +211,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"),
 		bootstrapPassword,
 		env("OHMYRASP_BOOTSTRAP_ADMIN_NAME", "Default Admin"),
-	)
+	).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
 	if valkeyCache != nil {
 		store.WithSessionCache(valkeyCache).WithAgentPolicyCache(valkeyCache)
 		logger.Info("postgres store valkey caches enabled")
@@ -236,7 +238,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 				return nil, nil, func() {}, err
 			}
 		}
-		store.WithEventAnalytics(chstore.NewAnalytics(chDB, time.Now))
+		analytics := chstore.NewAnalytics(chDB, time.Now).
+			WithAsyncInsert(envBool("OHMYRASP_CLICKHOUSE_ASYNC_INSERT", false))
+		store.WithEventAnalytics(analytics)
 		previousCleanup := cleanup
 		cleanup = func() {
 			_ = chDB.Close()

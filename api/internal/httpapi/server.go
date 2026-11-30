@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -429,6 +431,7 @@ func (s *Server) Routes() http.Handler {
 			private.Use(s.limitByClientIP)
 			private.Use(s.requireAuthenticatedUser)
 			private.Use(s.limitAuthenticatedUser)
+			private.With(s.requirePermission(permissionReadProfile)).Post("/auth/logout", strict.PostApiV1AuthLogout)
 			private.With(s.requirePermission(permissionReadProfile)).Get("/me", strict.GetApiV1Me)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications", strict.GetApiV1Applications)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications/export", strict.GetApiV1ApplicationsExport)
@@ -630,6 +633,18 @@ func (s *Server) Routes() http.Handler {
 			ingest.Use(s.limitByClientIP)
 			ingest.Use(s.requireAuthenticatedApp)
 			ingest.Use(s.limitAuthenticatedApp)
+			ingest.With(maxBodyBytes(2 << 20)).Post("/events/batch", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsBatch(w, r, generated.PostApiV1EventsBatchParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
+			})
+			ingest.With(maxBodyBytes(2 << 20)).Post("/telemetry/rule-overhead", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1TelemetryRuleOverhead(w, r, generated.PostApiV1TelemetryRuleOverheadParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
+			})
 			ingest.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
 				strict.PostApiV1EventsAttack(w, r, generated.PostApiV1EventsAttackParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
@@ -857,7 +872,8 @@ func (s *Server) requireAuthenticatedUser(next http.Handler) http.Handler {
 			s.writeError(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), user)))
+		ctx := withSessionToken(withUser(r.Context(), user), token)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -1005,12 +1021,52 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
+func maxBodyBytes(limit int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ContentLength > limit {
+				writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "request body exceeds maximum size")
+				return
+			}
+			limited := http.MaxBytesReader(w, r.Body, limit)
+			raw, err := io.ReadAll(limited)
+			if err != nil {
+				var maxBytesErr *http.MaxBytesError
+				if errors.As(err, &maxBytesErr) {
+					writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "request body exceeds maximum size")
+					return
+				}
+				writeErrorResponse(w, http.StatusBadRequest, "invalid_json", err.Error())
+				return
+			}
+			if len(bytes.TrimSpace(raw)) > 0 {
+				dec := json.NewDecoder(bytes.NewReader(raw))
+				var first json.RawMessage
+				if err := dec.Decode(&first); err != nil {
+					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", err.Error())
+					return
+				}
+				var trailing any
+				if err := dec.Decode(&trailing); err != io.EOF {
+					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "unexpected trailing data after JSON body")
+					return
+				}
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 func (s *Server) writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, control.ErrUnauthorized):
 		writeErrorResponse(w, http.StatusUnauthorized, "unauthorized", err.Error())
 	case errors.Is(err, control.ErrForbidden):
 		writeErrorResponse(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, control.ErrAgentNotFound):
+		writeErrorResponse(w, http.StatusNotFound, "agent_not_found", "agent not found")
 	case errors.Is(err, control.ErrNotFound):
 		writeErrorResponse(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, control.ErrInvalid):

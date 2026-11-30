@@ -1,7 +1,13 @@
 package migrations
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -10,8 +16,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 35 {
-		t.Fatalf("expected 35 postgres migrations, got %d", len(got))
+	if len(got) != 36 {
+		t.Fatalf("expected 36 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -69,6 +75,13 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"DROP TABLE IF EXISTS daemon_workloads",
 		"DROP TABLE IF EXISTS daemon_settings",
 		"DROP COLUMN IF EXISTS agent_secret_value",
+		"ADD COLUMN IF NOT EXISTS claimed_by TEXT",
+		"ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ",
+		"ADD COLUMN IF NOT EXISTS attempt_count INT NOT NULL DEFAULT 0",
+		"ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ",
+		"idx_alert_deliveries_claimable",
+		"idx_alert_deliveries_lease_retry",
+		"idx_event_ingest_outbox_claimable",
 	}
 	for _, fragment := range required {
 		if !strings.Contains(combined, fragment) {
@@ -82,8 +95,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list clickhouse migrations: %v", err)
 	}
-	if len(got) != 6 {
-		t.Fatalf("expected 6 clickhouse migrations, got %d", len(got))
+	if len(got) != 8 {
+		t.Fatalf("expected 8 clickhouse migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -93,9 +106,16 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS crash_events",
 		"CREATE TABLE IF NOT EXISTS dependency_observations",
 		"CREATE TABLE IF NOT EXISTS rule_overhead_rollups",
+		"CREATE TABLE IF NOT EXISTS rule_overhead_rollups_v2",
 		"ENGINE = MergeTree",
 		"ENGINE = ReplacingMergeTree",
 		"ENGINE = SummingMergeTree",
+		"ENGINE = AggregatingMergeTree",
+		"algorithm_canonical String DEFAULT algorithm",
+		"SimpleAggregateFunction(sum, UInt64)",
+		"SimpleAggregateFunction(max, UInt64)",
+		"total_ns",
+		"max_ns",
 		"p95_latency_us",
 		"policy_version UInt32",
 	}
@@ -103,6 +123,10 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		if !strings.Contains(combined, fragment) {
 			t.Fatalf("clickhouse migrations missing %q", fragment)
 		}
+	}
+	m008 := got[7]
+	if strings.Contains(strings.ToUpper(m008.SQL), "CREATE OR REPLACE") || strings.Contains(strings.ToUpper(m008.SQL), "DROP TABLE") {
+		t.Fatalf("migration 008 must be non-destructive and idempotent, got:\n%s", m008.SQL)
 	}
 }
 
@@ -159,4 +183,118 @@ func combineSQL(migrations []Migration) string {
 		builder.WriteByte('\n')
 	}
 	return builder.String()
+}
+
+type migEvent struct {
+	target string
+	query  string
+}
+
+type migCaptureDriver struct {
+	mu     sync.Mutex
+	events []migEvent
+}
+
+func (d *migCaptureDriver) reset() {
+	d.mu.Lock()
+	d.events = nil
+	d.mu.Unlock()
+}
+
+func (d *migCaptureDriver) record(target string, query string) {
+	d.mu.Lock()
+	d.events = append(d.events, migEvent{target: target, query: strings.Join(strings.Fields(strings.ToLower(query)), " ")})
+	d.mu.Unlock()
+}
+
+func (d *migCaptureDriver) Open(dsn string) (driver.Conn, error) {
+	return &migCaptureConn{drv: d, target: dsn}, nil
+}
+
+type migCaptureConn struct {
+	drv    *migCaptureDriver
+	target string
+}
+
+func (c *migCaptureConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
+func (c *migCaptureConn) Close() error                        { return nil }
+func (c *migCaptureConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused") }
+func (c *migCaptureConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.drv.record(c.target, query)
+	return driver.RowsAffected(1), nil
+}
+func (c *migCaptureConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	c.drv.record(c.target, query)
+	// Report all existing versions already applied so ApplyAll exercises the full
+	// lock -> inspect -> unlock lifecycle cleanly without running 44 DDL statements.
+	var rows [][]driver.Value
+	for v := 1; v <= 36; v++ {
+		rows = append(rows, []driver.Value{int64(v)})
+	}
+	return &migSliceRows{rows: rows}, nil
+}
+
+type migSliceRows struct {
+	rows [][]driver.Value
+	idx  int
+}
+
+func (r *migSliceRows) Columns() []string { return []string{"version"} }
+func (r *migSliceRows) Close() error      { return nil }
+func (r *migSliceRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.idx])
+	r.idx++
+	return nil
+}
+
+var (
+	registerMigDriver sync.Once
+	migDriver         = &migCaptureDriver{}
+)
+
+func TestMigrationsAdvisoryLockSerializesPostgresAndClickHouse(t *testing.T) {
+	registerMigDriver.Do(func() {
+		sql.Register("migrations-lock-capture-test", migDriver)
+	})
+	migDriver.reset()
+
+	pgDB, err := sql.Open("migrations-lock-capture-test", "pg")
+	if err != nil {
+		t.Fatalf("open fake pg: %v", err)
+	}
+	defer pgDB.Close()
+	chDB, err := sql.Open("migrations-lock-capture-test", "ch")
+	if err != nil {
+		t.Fatalf("open fake ch: %v", err)
+	}
+	defer chDB.Close()
+
+	if err := ApplyAll(context.Background(), pgDB, true, chDB, true); err != nil {
+		t.Fatalf("ApplyAll: %v", err)
+	}
+
+	lockIdx, pgDDLIdx, chDDLIdx, unlockIdx := -1, -1, -1, -1
+	for i, ev := range migDriver.events {
+		switch {
+		case ev.target == "pg" && strings.Contains(ev.query, "pg_advisory_lock"):
+			lockIdx = i
+		case ev.target == "pg" && strings.Contains(ev.query, "create table if not exists schema_migrations"):
+			pgDDLIdx = i
+		case ev.target == "ch" && strings.Contains(ev.query, "create table if not exists schema_migrations"):
+			chDDLIdx = i
+		case ev.target == "pg" && strings.Contains(ev.query, "pg_advisory_unlock"):
+			unlockIdx = i
+		}
+	}
+	if lockIdx == -1 || pgDDLIdx == -1 || chDDLIdx == -1 || unlockIdx == -1 {
+		t.Fatalf("missing expected migration lock/DDL sequence: lock=%d pg=%d ch=%d unlock=%d events=%+v",
+			lockIdx, pgDDLIdx, chDDLIdx, unlockIdx, migDriver.events)
+	}
+	if !(lockIdx < pgDDLIdx && pgDDLIdx < chDDLIdx && chDDLIdx < unlockIdx) {
+		t.Fatalf("expected pg_advisory_lock to span both PG and ClickHouse migrations: lock=%d pg=%d ch=%d unlock=%d",
+			lockIdx, pgDDLIdx, chDDLIdx, unlockIdx)
+	}
 }

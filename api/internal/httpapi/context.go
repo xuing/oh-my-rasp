@@ -8,6 +8,8 @@ import (
 
 type userContextKey struct{}
 
+type sessionTokenContextKey struct{}
+
 type authenticatedAgentKey struct{}
 
 type authenticatedAgent struct {
@@ -22,6 +24,15 @@ func withUser(ctx context.Context, user control.User) context.Context {
 func userFromContext(ctx context.Context) control.User {
 	user, _ := ctx.Value(userContextKey{}).(control.User)
 	return user
+}
+
+func withSessionToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, sessionTokenContextKey{}, token)
+}
+
+func sessionTokenFromContext(ctx context.Context) string {
+	token, _ := ctx.Value(sessionTokenContextKey{}).(string)
+	return token
 }
 
 func withAuthenticatedAgent(ctx context.Context, appID string, agentID string) context.Context {

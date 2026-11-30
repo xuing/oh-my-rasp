@@ -5,8 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,7 +66,9 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	worker := NewAlertDeliveryWorker(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)), AlertDeliveryWorkerOptions{})
+	worker := NewAlertDeliveryWorker(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)), AlertDeliveryWorkerOptions{
+		AllowPrivateTargets: true,
+	})
 	worker.now = func() time.Time { return now().Add(time.Minute) }
 	processed, err := worker.ProcessOnce(ctx)
 	if err != nil {
@@ -133,6 +140,345 @@ func TestAlertDeliveryWorkerFailsUnsupportedTargets(t *testing.T) {
 	}
 }
 
+func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
+	var hits atomic.Int32
+	localWebhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer localWebhook.Close()
+
+	blockedTargets := []struct {
+		name   string
+		target string
+	}{
+		{"loopback httptest", localWebhook.URL},
+		{"loopback ipv6", "http://[::1]:8080/hook"},
+		{"cloud metadata", "http://169.254.169.254/latest/meta-data/"},
+		{"rfc1918 10/8", "http://10.0.0.1/hook"},
+		{"rfc1918 172.16/12", "http://172.16.10.20/hook"},
+		{"rfc1918 192.168/16", "http://192.168.1.50/hook"},
+		{"cgnat", "http://100.64.0.1/hook"},
+		{"ipv6 ula", "http://[fc00::1]/hook"},
+		{"ipv6 link-local", "http://[fe80::1]/hook"},
+		{"unspecified", "http://0.0.0.0/hook"},
+		{"multicast", "http://224.0.0.1/hook"},
+	}
+
+	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
+	for _, tc := range blockedTargets {
+		t.Run(tc.name, func(t *testing.T) {
+			store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+				AdminEmail:        "admin@ohmyrasp.local",
+				AdminPassword:     "change-me",
+				ApplicationSecret: "app-secret",
+				EnvironmentName:   "production",
+				EnvironmentKind:   "production",
+			})
+			ctx := context.Background()
+			rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+				Name:      tc.name,
+				Enabled:   true,
+				EventType: "attack",
+				Severity:  "high",
+				Condition: "severity == high",
+				Target:    tc.target,
+			})
+			if err != nil {
+				t.Fatalf("create alert rule: %v", err)
+			}
+			if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+				Type:          "attack",
+				ApplicationID: "app_default",
+				EnvironmentID: "env_default",
+				AgentID:       "agt_live",
+				Severity:      "high",
+				Message:       "ssrf attempt",
+			}); err != nil {
+				t.Fatalf("ingest event: %v", err)
+			}
+
+			// Default options strictly block private/loopback targets.
+			worker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+				RequestTimeout: 2 * time.Second,
+			})
+			processed, err := worker.ProcessOnce(ctx)
+			if err != nil {
+				t.Fatalf("process once: %v", err)
+			}
+			if processed != 1 {
+				t.Fatalf("expected 1 processed delivery, got %d", processed)
+			}
+			deliveries, err := store.ListAlertDeliveries(ctx)
+			if err != nil {
+				t.Fatalf("list deliveries: %v", err)
+			}
+			delivery := alertDeliveryForRule(t, deliveries, rule.ID)
+			if delivery.Status != "failed" || delivery.Attempts != 1 || delivery.NextAttemptAt != nil {
+				t.Fatalf("expected immediate permanent failure for %s, got %#v", tc.target, delivery)
+			}
+			if !strings.Contains(delivery.LastError, "blocked") {
+				t.Fatalf("expected SSRF blocked error message for %s, got %q", tc.target, delivery.LastError)
+			}
+		})
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected loopback server to receive 0 requests, got %d", hits.Load())
+	}
+}
+
+func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+	ctx := context.Background()
+	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "DNS rebind rule",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    "https://hooks.internal.example/notify",
+	})
+	if err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "dns rebind ssrf test",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	worker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{})
+	worker.lookupIPAddr = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{
+			{IP: net.ParseIP("93.184.216.34")},
+			{IP: net.ParseIP("169.254.169.254")},
+		}, nil
+	}
+	processed, err := worker.ProcessOnce(ctx)
+	if err != nil || processed != 1 {
+		t.Fatalf("process once: processed=%d err=%v", processed, err)
+	}
+	deliveries, err := store.ListAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("list deliveries: %v", err)
+	}
+	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
+	if delivery.Status != "failed" || delivery.Attempts != 1 || !strings.Contains(delivery.LastError, "169.254.169.254") {
+		t.Fatalf("expected immediate permanent DNS SSRF failure, got %#v", delivery)
+	}
+
+	if isBlockedWebhookIP(netip.MustParseAddr("93.184.216.34")) {
+		t.Fatal("expected public IP 93.184.216.34 to be allowed")
+	}
+	if !isBlockedWebhookIP(netip.MustParseAddr("::ffff:127.0.0.1")) {
+		t.Fatal("expected IPv4-mapped IPv6 loopback to be blocked")
+	}
+}
+
+func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+	var targetHits atomic.Int32
+	redirectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/final" {
+			targetHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, "/final", http.StatusFound)
+	}))
+	defer redirectServer.Close()
+
+	ctx := context.Background()
+	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Redirect webhook",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    redirectServer.URL + "/start",
+	})
+	if err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "redirect test",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	worker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		AllowPrivateTargets: true,
+	})
+	processed, err := worker.ProcessOnce(ctx)
+	if err != nil || processed != 1 {
+		t.Fatalf("process once: processed=%d err=%v", processed, err)
+	}
+	if targetHits.Load() != 0 {
+		t.Fatalf("expected redirect target to receive 0 hits, got %d", targetHits.Load())
+	}
+	deliveries, err := store.ListAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("list deliveries: %v", err)
+	}
+	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
+	if delivery.Status != "failed" || delivery.Attempts != 1 || !strings.Contains(delivery.LastError, "redirect") {
+		t.Fatalf("expected immediate permanent redirect failure, got %#v", delivery)
+	}
+}
+
+func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) {
+	var mu sync.Mutex
+	currentTime := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	now := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return currentTime
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		currentTime = currentTime.Add(d)
+		mu.Unlock()
+	}
+
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+
+	var transientCalls atomic.Int32
+	flakyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad-request" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		transientCalls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer flakyServer.Close()
+
+	ctx := context.Background()
+	transientRule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Transient 503 webhook",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    flakyServer.URL + "/flaky",
+	})
+	if err != nil {
+		t.Fatalf("create transient alert rule: %v", err)
+	}
+	permanentRule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Permanent 400 webhook",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    flakyServer.URL + "/bad-request",
+	})
+	if err != nil {
+		t.Fatalf("create permanent alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "backoff test",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	worker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		AllowPrivateTargets: true,
+		MaxAttempts:         5,
+		RetryBaseDelay:      10 * time.Second,
+		MaxRetryDelay:       5 * time.Minute,
+	})
+	worker.now = now
+
+	// Attempt 1: 400 fails immediately; 503 requeues with +10s backoff.
+	processed, err := worker.ProcessOnce(ctx)
+	if err != nil || processed != 2 {
+		t.Fatalf("attempt 1: processed=%d err=%v", processed, err)
+	}
+	deliveries, err := store.ListAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("list deliveries: %v", err)
+	}
+	perm := alertDeliveryForRule(t, deliveries, permanentRule.ID)
+	if perm.Status != "failed" || perm.Attempts != 1 || perm.NextAttemptAt != nil {
+		t.Fatalf("expected 400 to fail immediately on attempt 1, got %#v", perm)
+	}
+
+	expectedDelays := []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second}
+	for i, delay := range expectedDelays {
+		deliveries, err = store.ListAlertDeliveries(ctx)
+		if err != nil {
+			t.Fatalf("list deliveries: %v", err)
+		}
+		tr := alertDeliveryForRule(t, deliveries, transientRule.ID)
+		if tr.Status != "queued" || tr.Attempts != i+1 || tr.NextAttemptAt == nil {
+			t.Fatalf("attempt %d: expected queued with retry schedule, got %#v", i+1, tr)
+		}
+		wantNext := now().Add(delay)
+		if !tr.NextAttemptAt.Equal(wantNext) {
+			t.Fatalf("attempt %d: expected next_attempt_at=%v, got %v", i+1, wantNext, *tr.NextAttemptAt)
+		}
+		// Before backoff elapses, worker must NOT claim or retry the delivery.
+		advance(delay - time.Second)
+		if p, err := worker.ProcessOnce(ctx); err != nil || p != 0 {
+			t.Fatalf("attempt %d before backoff: expected 0 processed, got %d (err=%v)", i+1, p, err)
+		}
+		// Advance to exact next_attempt_at so next attempt runs.
+		advance(time.Second)
+		if p, err := worker.ProcessOnce(ctx); err != nil || p != 1 {
+			t.Fatalf("attempt %d after backoff: expected 1 processed, got %d (err=%v)", i+2, p, err)
+		}
+	}
+
+	// After 5 total attempts, transient delivery must transition to permanent failed.
+	deliveries, err = store.ListAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("list deliveries: %v", err)
+	}
+	tr := alertDeliveryForRule(t, deliveries, transientRule.ID)
+	if tr.Status != "failed" || tr.Attempts != 5 || tr.NextAttemptAt != nil {
+		t.Fatalf("expected failed after 5 attempts, got %#v", tr)
+	}
+	if transientCalls.Load() != 5 {
+		t.Fatalf("expected 5 total HTTP attempts for 503 target, got %d", transientCalls.Load())
+	}
+}
+
 func alertDeliveryForRule(t *testing.T, deliveries []control.AlertDelivery, ruleID string) control.AlertDelivery {
 	t.Helper()
 	for _, delivery := range deliveries {
@@ -142,4 +488,331 @@ func alertDeliveryForRule(t *testing.T, deliveries []control.AlertDelivery, rule
 	}
 	t.Fatalf("missing alert delivery for rule %s in %#v", ruleID, deliveries)
 	return control.AlertDelivery{}
+}
+
+func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+	var deliveredCount atomic.Int32
+	inFlight := make(chan struct{}, 2)
+	release := make(chan struct{})
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		deliveredCount.Add(1)
+		inFlight <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer webhook.Close()
+
+	ctx := context.Background()
+	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Concurrent webhook",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    webhook.URL,
+	})
+	if err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "concurrent delivery test",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	workerA := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		WorkerID:            "worker-a",
+		LeaseTTL:            30 * time.Second,
+		AllowPrivateTargets: true,
+	})
+	workerB := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		WorkerID:            "worker-b",
+		LeaseTTL:            30 * time.Second,
+		AllowPrivateTargets: true,
+	})
+
+	var wg sync.WaitGroup
+	var processedA, processedB int
+	var errA, errB error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		processedA, errA = workerA.ProcessOnce(ctx)
+	}()
+
+	<-inFlight
+	processedB, errB = workerB.ProcessOnce(ctx)
+	close(release)
+	wg.Wait()
+
+	if errA != nil || errB != nil {
+		t.Fatalf("unexpected worker errors: errA=%v errB=%v", errA, errB)
+	}
+	if processedA != 1 || processedB != 0 {
+		t.Fatalf("expected workerA=1 workerB=0, got workerA=%d workerB=%d", processedA, processedB)
+	}
+	if got := deliveredCount.Load(); got != 1 {
+		t.Fatalf("expected exactly one webhook POST across two workers, got %d", got)
+	}
+	deliveries, err := store.ListAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("list alert deliveries: %v", err)
+	}
+	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
+	if delivery.Status != "delivered" || delivery.Attempts != 1 {
+		t.Fatalf("expected delivered once, got %#v", delivery)
+	}
+}
+
+func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
+	var mu sync.Mutex
+	currentTime := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	now := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return currentTime
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		currentTime = currentTime.Add(d)
+		mu.Unlock()
+	}
+
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+	var calls atomic.Int32
+	firstStarted := make(chan struct{})
+	unblockFirst := make(chan struct{})
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			close(firstStarted)
+			<-unblockFirst
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer webhook.Close()
+
+	ctx := context.Background()
+	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Lease expiry webhook",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    webhook.URL,
+	})
+	if err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "lease expiry test",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	workerA := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		WorkerID:            "worker-a",
+		LeaseTTL:            10 * time.Second,
+		AllowPrivateTargets: true,
+	})
+	workerA.now = now
+	workerB := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		WorkerID:            "worker-b",
+		LeaseTTL:            10 * time.Second,
+		AllowPrivateTargets: true,
+	})
+	workerB.now = now
+
+	var wg sync.WaitGroup
+	var processedA int
+	var errA error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		processedA, errA = workerA.ProcessOnce(ctx)
+	}()
+
+	<-firstStarted
+	advance(15 * time.Second)
+	processedB, errB := workerB.ProcessOnce(ctx)
+	if errB != nil || processedB != 1 {
+		t.Fatalf("expected worker B to reclaim and process 1 delivery, got processed=%d err=%v", processedB, errB)
+	}
+
+	close(unblockFirst)
+	wg.Wait()
+	if errA != nil {
+		t.Fatalf("expected stale worker A to ignore ErrLeaseLost cleanly, got %v", errA)
+	}
+	if processedA != 0 {
+		t.Fatalf("expected stale worker A to report 0 completed deliveries, got %d", processedA)
+	}
+
+	deliveries, err := store.ListAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("list alert deliveries: %v", err)
+	}
+	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
+	if delivery.Status != "delivered" || delivery.Attempts != 1 || delivery.LastError != "" {
+		t.Fatalf("expected worker B's delivered status preserved, got %#v", delivery)
+	}
+}
+
+func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+
+	defaultWorker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{})
+	if defaultWorker.opts.BatchSize != defaultAlertDeliveryBatchSize {
+		t.Fatalf("expected default BatchSize=%d, got %d", defaultAlertDeliveryBatchSize, defaultWorker.opts.BatchSize)
+	}
+	if time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout >= defaultWorker.opts.LeaseTTL {
+		t.Fatalf("default BatchSize*RequestTimeout (%v) must stay < LeaseTTL (%v)",
+			time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout, defaultWorker.opts.LeaseTTL)
+	}
+
+	cappedWorker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		BatchSize:      50,
+		RequestTimeout: 5 * time.Second,
+		LeaseTTL:       60 * time.Second,
+	})
+	if time.Duration(cappedWorker.opts.BatchSize)*cappedWorker.opts.RequestTimeout >= cappedWorker.opts.LeaseTTL {
+		t.Fatalf("expected oversized BatchSize capped so BatchSize*RequestTimeout < LeaseTTL, got batch=%d timeout=%v lease=%v",
+			cappedWorker.opts.BatchSize, cappedWorker.opts.RequestTimeout, cappedWorker.opts.LeaseTTL)
+	}
+}
+
+func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+	var hits atomic.Int32
+	malformedRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Location", "http://[::1")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer malformedRedirect.Close()
+
+	ctx := context.Background()
+	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Malformed redirect rule",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    malformedRedirect.URL,
+	})
+	if err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "malformed 302 test",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	worker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		AllowPrivateTargets: true,
+		MaxAttempts:         5,
+	})
+	worker.now = now
+	processed, err := worker.ProcessOnce(ctx)
+	if err != nil || processed != 1 {
+		t.Fatalf("process once: processed=%d err=%v", processed, err)
+	}
+	deliveries, err := store.ListAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("list deliveries: %v", err)
+	}
+	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
+	if delivery.Status != "failed" || delivery.Attempts != 1 || delivery.NextAttemptAt != nil || !strings.Contains(delivery.LastError, "redirect") {
+		t.Fatalf("expected malformed 3xx Location to fail permanently on attempt 1 without retry, got %#v", delivery)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected exactly 1 HTTP attempt, got %d", hits.Load())
+	}
+}
+
+func TestCompleteAlertDeliveryRejectsExpiredLeaseEvenBeforeReclaim(t *testing.T) {
+	current := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	store := control.NewMemoryStoreWithSeed(func() time.Time { return current }, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+	ctx := context.Background()
+	if _, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Lease live check",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    "https://hooks.example.com/live",
+	}); err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "live lease check",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	claimed, err := store.ClaimAlertDeliveries(ctx, "worker-a:clm1", 5, 10*time.Second)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim deliveries: %d err=%v", len(claimed), err)
+	}
+	current = current.Add(15 * time.Second)
+	deliveredAt := current
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a:clm1", claimed[0].ID, "delivered", "", &deliveredAt, nil); err != control.ErrLeaseLost {
+		t.Fatalf("expected ErrLeaseLost on expired lease before any reclaim, got %v", err)
+	}
 }

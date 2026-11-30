@@ -1,20 +1,25 @@
 import { useEffect, useState } from "react";
 import { BellRing, Info, Plus, ScrollText, UsersRound } from "lucide-react";
-import { api, type AlertRule, type User, type UserRole } from "../lib/api";
+import { api, type AlertRule, type AlertRuleInput, type User, type UserRole } from "../lib/api";
 import { useAppScope } from "../lib/app-context";
 import { focusStoredSection, pendingFocusTarget } from "../lib/focus";
 import { useAlertDeliveries, useAlertRules, useAuditLogs, useEdition, useInvalidator, useMutation, useUsers, useVersion } from "../lib/queries";
+import { canViewAccessTab, canWriteAccessTab, defaultAccessTab, visibleAccessTabs, type AccessTab } from "../lib/rbac";
+import { useSession } from "../lib/session";
 import { PageHeader, Grid } from "../components/page";
 import { Badge, Button, Field, Mono, Panel, QueryState, Segmented, SelectInput, SeverityTag, Table, Td, TextInput, Th } from "../components/ui";
 import { relativeTime, shortDateTime, titleCase } from "../lib/format";
 import { useT } from "../i18n";
 
-type Tab = "users" | "alerts" | "audit" | "system";
-
 export function AccessPage() {
   const t = useT();
-  const [tab, setTab] = useState<Tab>("users");
+  const session = useSession();
+  const roles = session.user?.roles;
+  const allowedTabs = visibleAccessTabs(roles);
+  const [tab, setTab] = useState<AccessTab>(() => defaultAccessTab(roles));
   const [focusPending, setFocusPending] = useState(false);
+
+  const activeTab: AccessTab = canViewAccessTab(tab, roles) ? tab : defaultAccessTab(roles);
 
   useEffect(() => {
     const target = pendingFocusTarget();
@@ -22,9 +27,9 @@ export function AccessPage() {
     if (target.startsWith("alert")) setTab("alerts");
     else if (target === "audit") setTab("audit");
     else if (target === "system" || target === "maintenance-cleanup") setTab("system");
-    else setTab("users");
+    else setTab(canViewAccessTab("users", roles) ? "users" : "alerts");
     setFocusPending(true);
-  }, []);
+  }, [roles]);
 
   useEffect(() => {
     if (!focusPending) return;
@@ -33,7 +38,14 @@ export function AccessPage() {
       setFocusPending(false);
     });
     return () => window.clearTimeout(id);
-  }, [focusPending, tab]);
+  }, [focusPending, activeTab]);
+
+  const tabOptions: { value: AccessTab; label: string }[] = [
+    { value: "users" as const, label: t("Operators") },
+    { value: "alerts" as const, label: t("Alerts") },
+    { value: "audit" as const, label: t("Audit") },
+    { value: "system" as const, label: t("System") }
+  ].filter((opt) => allowedTabs.includes(opt.value));
 
   return (
     <>
@@ -43,21 +55,12 @@ export function AccessPage() {
         description={t("Organization-level controls — operators and roles, alert routing, the operation audit trail, and system information.")}
       />
       <div className="mb-4">
-        <Segmented
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "users", label: t("Operators") },
-            { value: "alerts", label: t("Alerts") },
-            { value: "audit", label: t("Audit") },
-            { value: "system", label: t("System") }
-          ]}
-        />
+        <Segmented value={activeTab} onChange={setTab} options={tabOptions} />
       </div>
-      {tab === "users" && <Users />}
-      {tab === "alerts" && <Alerts />}
-      {tab === "audit" && <Audit />}
-      {tab === "system" && <System />}
+      {activeTab === "users" && canViewAccessTab("users", roles) && <Users />}
+      {activeTab === "alerts" && <Alerts canWrite={canWriteAccessTab("alerts", roles)} />}
+      {activeTab === "audit" && <Audit />}
+      {activeTab === "system" && <System canWrite={canWriteAccessTab("system", roles)} />}
     </>
   );
 }
@@ -173,14 +176,14 @@ function CreateUserForm() {
   );
 }
 
-function Alerts() {
+function Alerts({ canWrite }: { canWrite: boolean }) {
   const t = useT();
   const rules = useAlertRules();
   const deliveries = useAlertDeliveries();
   const [selectedRule, setSelectedRule] = useState<AlertRule | null>(null);
   return (
     <div className="space-y-4" data-section="alert-rules" tabIndex={-1}>
-      <AlertRuleForm selectedRule={selectedRule} onClear={() => setSelectedRule(null)} />
+      {canWrite && <AlertRuleForm selectedRule={selectedRule} onClear={() => setSelectedRule(null)} />}
       <Grid className="lg:grid-cols-2">
         <Panel eyebrow={t("Routing")} title={t("Alert rules")} flush>
           <QueryState isLoading={rules.isLoading} isError={rules.isError} error={rules.error} isEmpty={(rules.data ?? []).length === 0} emptyTitle={t("No alert rules")} emptyIcon={<BellRing className="h-5 w-5" />}>
@@ -197,16 +200,20 @@ function Alerts() {
                 {(rules.data ?? []).map((r) => (
                   <tr
                     key={r.id}
-                    className="interactive cursor-pointer"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setSelectedRule(r)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        setSelectedRule(r);
-                      }
-                    }}
+                    className={canWrite ? "interactive cursor-pointer" : undefined}
+                    role={canWrite ? "button" : undefined}
+                    tabIndex={canWrite ? 0 : undefined}
+                    onClick={canWrite ? () => setSelectedRule(r) : undefined}
+                    onKeyDown={
+                      canWrite
+                        ? (event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              setSelectedRule(r);
+                            }
+                          }
+                        : undefined
+                    }
                   >
                     <Td>
                       <div className="text-[13px] text-ink">{r.name}</div>
@@ -270,8 +277,8 @@ function AlertRuleForm({ selectedRule, onClear }: { selectedRule: AlertRule | nu
   const scope = useAppScope();
   const invalidate = useInvalidator();
   const [name, setName] = useState("");
-  const [severity, setSeverity] = useState("critical");
-  const [eventType, setEventType] = useState("attack");
+  const [severity, setSeverity] = useState<AlertRuleInput["severity"]>("critical");
+  const [eventType, setEventType] = useState<AlertRuleInput["event_type"]>("attack");
   const [target, setTarget] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [condition, setCondition] = useState("");
@@ -287,7 +294,7 @@ function AlertRuleForm({ selectedRule, onClear }: { selectedRule: AlertRule | nu
 
   const save = useMutation({
     mutationFn: () => {
-      const input = {
+      const input: AlertRuleInput = {
         application_id: scope.applicationId ?? undefined,
         name: name.trim(),
         enabled,
@@ -317,14 +324,14 @@ function AlertRuleForm({ selectedRule, onClear }: { selectedRule: AlertRule | nu
           <TextInput value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
         <Field label={t("Event type")}>
-          <SelectInput value={eventType} onChange={(e) => setEventType(e.target.value)}>
+          <SelectInput value={eventType} onChange={(e) => setEventType(e.target.value as AlertRuleInput["event_type"])}>
             <option value="attack">{t("Attacks")}</option>
             <option value="error">{t("Errors")}</option>
             <option value="crash">{t("Crashes")}</option>
           </SelectInput>
         </Field>
         <Field label={t("Severity")}>
-          <SelectInput value={severity} onChange={(e) => setSeverity(e.target.value)}>
+          <SelectInput value={severity} onChange={(e) => setSeverity(e.target.value as AlertRuleInput["severity"])}>
             <option value="critical">{t("Critical")}</option>
             <option value="high">{t("High")}</option>
             <option value="medium">{t("Medium")}</option>
@@ -392,7 +399,7 @@ function Audit() {
   );
 }
 
-function System() {
+function System({ canWrite }: { canWrite: boolean }) {
   const t = useT();
   const version = useVersion();
   const edition = useEdition();
@@ -420,16 +427,13 @@ function System() {
         <div className="space-y-3">
           <div className="display text-lg font-semibold text-ink">{e?.display_name || t("OSS Edition")}</div>
           <div className="flex flex-wrap gap-1.5">
-            {(e?.features ?? []).map((f) => (
-              <Badge key={f} tone="neutral">
-                {titleCase(f)}
-              </Badge>
-            ))}
-            {(e?.features ?? []).length === 0 && <span className="text-[12px] text-faint">{t("Single-organization self-hosted control plane.")}</span>}
+            {e?.deployment_model && <Badge tone="neutral">{titleCase(e.deployment_model)}</Badge>}
+            {e?.license_status && <Badge tone="neutral">{titleCase(e.license_status)}</Badge>}
           </div>
+          <p className="text-[12px] text-faint">{e?.note || t("Single-organization self-hosted control plane.")}</p>
         </div>
       </Panel>
-      <MaintenanceCleanup />
+      {canWrite && <MaintenanceCleanup />}
     </Grid>
   );
 }

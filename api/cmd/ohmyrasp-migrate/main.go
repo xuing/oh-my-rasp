@@ -33,34 +33,43 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	if !skipPostgres {
-		if postgresDSN == "" {
+	var pgDB *sql.DB
+	if !skipPostgres || postgresDSN != "" {
+		if !skipPostgres && postgresDSN == "" {
 			exit(errors.New("postgres DSN is required unless -skip-postgres is set"))
 		}
-		apply(ctx, logger, "pgx", postgresDSN, migrations.Postgres)
+		if postgresDSN != "" {
+			pgDB = openAndPing(ctx, "pgx", postgresDSN, migrations.Postgres)
+			defer pgDB.Close()
+		}
 	}
+	var chDB *sql.DB
 	if !skipClickHouse {
 		if clickhouseDSN == "" {
 			exit(errors.New("clickhouse DSN is required unless -skip-clickhouse is set"))
 		}
-		apply(ctx, logger, "clickhouse", clickhouseDSN, migrations.ClickHouse)
+		chDB = openAndPing(ctx, "clickhouse", clickhouseDSN, migrations.ClickHouse)
+		defer chDB.Close()
+	}
+	if !skipPostgres || !skipClickHouse {
+		logger.Info("applying migrations", "postgres", !skipPostgres, "clickhouse", !skipClickHouse, "advisory_lock", pgDB != nil)
+		if err := migrations.ApplyAll(ctx, pgDB, !skipPostgres, chDB, !skipClickHouse); err != nil {
+			exit(err)
+		}
+		logger.Info("migrations applied", "postgres", !skipPostgres, "clickhouse", !skipClickHouse)
 	}
 }
 
-func apply(ctx context.Context, logger *slog.Logger, driver string, dsn string, dialect migrations.Dialect) {
+func openAndPing(ctx context.Context, driver string, dsn string, dialect migrations.Dialect) *sql.DB {
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		exit(fmt.Errorf("open %s: %w", dialect, err))
 	}
-	defer db.Close()
 	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
 		exit(fmt.Errorf("ping %s: %w", dialect, err))
 	}
-	logger.Info("applying migrations", "dialect", dialect)
-	if err := migrations.Apply(ctx, db, dialect); err != nil {
-		exit(fmt.Errorf("apply %s migrations: %w", dialect, err))
-	}
-	logger.Info("migrations applied", "dialect", dialect)
+	return db
 }
 
 func env(name string, fallback string) string {

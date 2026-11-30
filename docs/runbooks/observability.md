@@ -36,19 +36,20 @@ deploy/scripts/validate-observability-assets.sh
 
 - `ohmyrasp_api_up`: API process liveness gauge.
 - `ohmyrasp_applications_total`: registered application count.
-- `ohmyrasp_agents_total` and `ohmyrasp_agents_online`: registered and currently online Agent counts.
-- `ohmyrasp_agent_last_seen_timestamp_seconds`: latest heartbeat Unix timestamp per Agent.
+- `ohmyrasp_agents_total` and `ohmyrasp_agents_online`: registered and currently online Agent counts (status derived from `last_seen_at` against `OHMYRASP_AGENT_OFFLINE_TTL`, default `90s`).
+- `ohmyrasp_agents_by_status`: registered Agent counts aggregated by `application_id`, `environment_id`, and `status`.
+- `ohmyrasp_agent_last_seen_timestamp_seconds`: newest Agent heartbeat Unix timestamp aggregated by `application_id`, `environment_id`, and `status` (low-cardinality; excludes per-host `agent_id`, `hostname`, and `version` labels).
 - `ohmyrasp_events_total`: accepted security events by `type` and `severity`.
 - `ohmyrasp_last_event_ingested_timestamp_seconds`: newest accepted event timestamp by `type`.
 - `ohmyrasp_event_ingest_lag_seconds`: age in seconds of the newest accepted event by `type`.
 - `ohmyrasp_policy_pull_latency_seconds` (`_bucket`, `_sum`, `_count`): Agent policy-pull latency histogram by `status` (`success`, `error`).
 - `ohmyrasp_hook_latency_p95_seconds`: hook execution p95 latency by `hook`.
 - `ohmyrasp_rule_eval_latency_p95_seconds`: rule evaluation p95 latency by `policy_id` and `policy_version`.
-- `ohmyrasp_agent_cpu_overhead_percent`: Agent CPU overhead percentage by `agent_id`.
+- `ohmyrasp_agent_cpu_overhead_percent`: max reported Agent CPU overhead percentage.
 - `ohmyrasp_event_outbox_undelivered`: PostgreSQL event outbox backlog awaiting ClickHouse delivery (emitted in PostgreSQL mode).
 - `ohmyrasp_metrics_scrape_error`: per-source (`agents`, `overview`, `events`, `observability`, `event_outbox`) store query failure indicator.
 
-Responses are cached in-memory for `OHMYRASP_METRICS_CACHE_TTL` (default `10s`) to bound store query load.
+Responses are cached in-memory for `OHMYRASP_METRICS_CACHE_TTL` (default `10s`) with `singleflight` refresh coalescing to bound store query load under concurrent scrapes.
 
 ## Alerts
 

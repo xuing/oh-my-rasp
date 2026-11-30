@@ -52,6 +52,20 @@ export function clearSession(): void {
   emit();
 }
 
+export function clearSessionIfTokenMatches(expectedToken: string | null): boolean {
+  if (!expectedToken) return false;
+  const stored = read();
+  if (stored.token !== expectedToken) {
+    if (stored.token !== current.token) {
+      current = stored;
+      emit();
+    }
+    return false;
+  }
+  clearSession();
+  return true;
+}
+
 export function authToken(): string | null {
   return current.token;
 }
@@ -61,12 +75,14 @@ export function hasRole(...roles: Role[]): boolean {
   return roles.some((r) => owned.has(r));
 }
 
+export const isAdmin = () => hasRole("admin");
+
 export const isPrivileged = () => hasRole("admin", "security_engineer");
 
-// Keep tabs in sync.
+// Keep tabs in sync on sign-in, sign-out, or storage clear.
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
-    if (e.key === STORAGE_KEY) {
+    if (e.key === STORAGE_KEY || e.key === null) {
       current = read();
       for (const l of listeners) l();
     }

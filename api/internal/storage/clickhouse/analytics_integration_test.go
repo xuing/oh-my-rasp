@@ -139,18 +139,17 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		t.Fatalf("ingest dependency: %v", err)
 	}
 	if err := analytics.RecordRuleOverhead(ctx, RuleOverheadSample{
-		BucketStart:      now(),
-		ApplicationID:    appID,
-		EnvironmentID:    envID,
-		PolicyID:         policyID,
-		PolicyVersion:    3,
-		RuleID:           "rul_sql",
-		Hook:             "sql",
-		Executions:       1000,
-		Blocked:          12,
-		AverageLatencyUS: 42.5,
-		P95LatencyUS:     180,
-		MaxLatencyUS:     900,
+		BucketStart:   now(),
+		ApplicationID: appID,
+		EnvironmentID: envID,
+		PolicyID:      policyID,
+		PolicyVersion: 3,
+		RuleID:        "rul_sql",
+		Hook:          "sql",
+		Executions:    1000,
+		Blocked:       12,
+		TotalNS:       42_500_000,
+		MaxNS:         900_000,
 	}); err != nil {
 		t.Fatalf("record overhead: %v", err)
 	}
@@ -188,7 +187,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rule overhead: %v", err)
 	}
-	if len(overhead) != 1 || overhead[0].RuleID != "rul_sql" || overhead[0].P95LatencyUS != 180 {
+	if len(overhead) != 1 || overhead[0].RuleID != "rul_sql" || overhead[0].AverageLatencyUS != 42.5 || overhead[0].MaxLatencyUS != 900 {
 		t.Fatalf("unexpected overhead: %#v", overhead)
 	}
 

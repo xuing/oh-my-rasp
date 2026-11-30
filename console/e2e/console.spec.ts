@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-type RequestRecord = { method: string; path: string; query: string; body: unknown; headers: Record<string, string> };
+type RequestRecord = { method: string; path: string; query: string; body: unknown; headers: Record<string, string>; status: number };
 
 function json(route: Route, data: unknown, status = 200) {
   return route.fulfill({
@@ -12,6 +12,8 @@ function json(route: Route, data: unknown, status = 200) {
 
 async function setupConsole(page: Page, roles: string[] = ["admin"]) {
   const requests: RequestRecord[] = [];
+  const isAdmin = roles.includes("admin");
+  const isPrivileged = isAdmin || roles.includes("security_engineer");
   const savedSettings: Record<string, Record<string, unknown>> = {};
   const state = {
     applications: [
@@ -93,7 +95,15 @@ async function setupConsole(page: Page, roles: string[] = ["admin"]) {
         status: "online",
         policy_id: "policy_default",
         policy_version: 1,
-        last_seen_at: "2026-06-02T00:00:00Z"
+        last_seen_at: "2026-06-02T00:00:00Z",
+        runtime_state: {
+          mode: "enforce",
+          outside_request: "block",
+          installed_policy_id: "policy_default",
+          installed_policy_version: 1,
+          control_write_refused: true,
+          hook_misses_count: 3
+        }
       }
     ],
     alertRules: [
@@ -162,19 +172,28 @@ async function setupConsole(page: Page, roles: string[] = ["admin"]) {
     const url = new URL(request.url());
     const path = url.pathname.replace("/api/v1", "");
     const body = request.postData() ? request.postDataJSON() : null;
-    requests.push({ method: request.method(), path, query: url.search, body, headers: request.headers() });
+    const record: RequestRecord = { method: request.method(), path, query: url.search, body, headers: request.headers(), status: 200 };
+    requests.push(record);
+    const reply = (data: unknown, status = 200) => {
+      record.status = status;
+      return json(route, data, status);
+    };
 
-    if (request.method() === "GET" && path === "/applications") return json(route, { items: state.applications });
+    if (request.method() === "POST" && path === "/auth/logout") {
+      record.status = 204;
+      return route.fulfill({ status: 204 });
+    }
+    if (request.method() === "GET" && path === "/applications") return reply({ items: state.applications });
     if (request.method() === "POST" && path === "/applications") {
       const app = { id: "app_new", environment_ids: [], policy_id: "", policy_version: 0, created_at: "2026-06-02T00:00:00Z", secret: "new-secret", ...(body as object) };
       state.applications.push(app as (typeof state.applications)[number]);
-      return json(route, app);
+      return reply(app);
     }
-    if (request.method() === "DELETE" && path.startsWith("/applications/")) return json(route, {});
-    if (request.method() === "POST" && path.endsWith("/secret/rotate")) return json(route, { ...state.applications[0], secret: "rotated-secret" });
+    if (request.method() === "DELETE" && path.startsWith("/applications/")) return reply({});
+    if (request.method() === "POST" && path.endsWith("/secret/rotate")) return reply({ ...state.applications[0], secret: "rotated-secret" });
     if (request.method() === "POST" && path.includes("/environments")) {
       state.applications[0].environment_ids.push("env_stage");
-      return json(route, { id: "env_stage", application_id: "app_main", ...(body as object) });
+      return reply({ id: "env_stage", application_id: "app_main", ...(body as object) });
     }
     // Settings keep what a PUT stored, so a test can read a saved value back. Like the API, an
     // environment whose row has no outside_request resolves to the application's value and reports
@@ -182,65 +201,96 @@ async function setupConsole(page: Page, roles: string[] = ["admin"]) {
     const applicationPath = "/applications/app_main/settings";
     const environmentPath = "/applications/app_main/environments/env_prod/settings";
     if (request.method() === "GET" && path === applicationPath) {
-      return json(route, { items: [{ application_id: "app_main", key: "protection.hardening", value: { outside_request: "block", ...(savedSettings[path] ?? { mode: "monitor" }) } }] });
+      return reply({ items: [{ application_id: "app_main", key: "protection.hardening", value: { outside_request: "block", ...(savedSettings[path] ?? { mode: "monitor" }) } }] });
     }
     if (request.method() === "GET" && path === environmentPath) {
       const row = savedSettings[path] ?? { mode: "monitor" };
       const inherited = !("outside_request" in row);
       const applicationValue = savedSettings[applicationPath]?.outside_request ?? "block";
-      return json(route, {
+      return reply({
         items: [{ application_id: "app_main", environment_id: "env_prod", key: "protection.hardening", value: inherited ? { ...row, outside_request: applicationValue } : row, ...(inherited ? { inherited: ["outside_request"] } : {}) }]
       });
     }
     if (request.method() === "PUT" && path.includes("/settings")) {
       const stored = Object.fromEntries(Object.entries((body as { value?: Record<string, unknown> }).value ?? {}).filter(([, member]) => member !== null));
       savedSettings[path] = stored;
-      return json(route, { application_id: "app_main", key: (body as { key?: string }).key, value: stored });
+      return reply({ application_id: "app_main", key: (body as { key?: string }).key, value: stored });
     }
-    if (request.method() === "GET" && path === "/agents") return json(route, { items: state.agents });
+    if (request.method() === "GET" && path === "/agents") return reply({ items: state.agents });
     if (request.method() === "POST" && path === "/agents/register") {
       const agent = { id: "agent_registered", application_id: "app_main", status: "online", ...(body as object) };
       state.agents.push(agent as (typeof state.agents)[number]);
-      return json(route, agent);
+      return reply(agent);
     }
-    if (request.method() === "PUT" && path.includes("/alias")) return json(route, state.agents[0]);
-    if (request.method() === "POST" && path.includes("/ignore")) return json(route, { ...state.agents[0], ignored_at: new Date().toISOString() });
-    if (request.method() === "DELETE" && path.startsWith("/agents/")) return json(route, { ids: ["agent_1"], count: 1 });
+    if (request.method() === "PUT" && path.includes("/alias")) return reply(state.agents[0]);
+    if (request.method() === "POST" && path.includes("/ignore")) return reply({ ...state.agents[0], ignored_at: new Date().toISOString() });
+    if (request.method() === "DELETE" && path.startsWith("/agents/")) return reply({ ids: ["agent_1"], count: 1 });
 
-    if (request.method() === "GET" && path === "/events/recycle-bin") return json(route, { items: state.recycle });
-    if (request.method() === "POST" && path === "/events/recycle-bin/delete") return json(route, { ids: ["event_1"], count: 1 });
-    if (request.method() === "POST" && path === "/events/recycle-bin/restore") return json(route, { ids: ["event_old"], count: 1 });
-    if (request.method() === "POST" && path === "/events/recycle-bin/purge") return json(route, { ids: ["event_old"], count: 1 });
-    if (request.method() === "GET" && path.startsWith("/events/")) return json(route, { items: path === "/events/attack" ? state.events : [] });
+    if (request.method() === "GET" && path === "/events/recycle-bin") return reply({ items: state.recycle });
+    if (request.method() === "POST" && path === "/events/recycle-bin/delete") return reply({ ids: ["event_1"], count: 1 });
+    if (request.method() === "POST" && path === "/events/recycle-bin/restore") return reply({ ids: ["event_old"], count: 1 });
+    if (request.method() === "POST" && path === "/events/recycle-bin/purge") return reply({ ids: ["event_old"], count: 1 });
+    if (request.method() === "GET" && path.startsWith("/events/")) return reply({ items: path === "/events/attack" ? state.events : [] });
 
-    if (request.method() === "GET" && path === "/policies") return json(route, { items: state.policies });
-    if (request.method() === "POST" && path === "/policies") return json(route, { id: "policy_new", versions: [], active: null, created_at: "2026-06-02T00:00:00Z", ...(body as object) });
-    if (request.method() === "POST" && path === "/policies/validate") return json(route, { valid: true, errors: [] });
-    if (request.method() === "POST" && path === "/policies/test") return json(route, { matched: true, action: "block", algorithm: "regex", confidence: 90 });
-    if (request.method() === "POST" && path.endsWith("/versions")) return json(route, state.policies[0]);
-    if (request.method() === "POST" && path.endsWith("/rollout")) return json(route, state.policies[0]);
-    if (request.method() === "POST" && path.endsWith("/rollback")) return json(route, state.policies[0]);
-    if (request.method() === "POST" && path.endsWith("/restore-default")) return json(route, state.policies[0]);
+    if (request.method() === "GET" && path === "/policies") return reply({ items: state.policies });
+    if (request.method() === "POST" && path === "/policies") {
+      if ((body as { name?: string })?.name === "__conflict__") {
+        return reply({ error: "conflict", message: "policy name already exists" }, 409);
+      }
+      return reply({ id: "policy_new", versions: [], active: null, created_at: "2026-06-02T00:00:00Z", ...(body as object) });
+    }
+    if (request.method() === "POST" && path === "/policies/validate") return reply({ valid: true, errors: [] });
+    if (request.method() === "POST" && path === "/policies/test") return reply({ matched: true, action: "block", algorithm: "sql_regex", confidence: 90 });
+    if (request.method() === "POST" && path.endsWith("/versions")) return reply(state.policies[0]);
+    if (request.method() === "POST" && path.endsWith("/rollout")) return reply(state.policies[0]);
+    if (request.method() === "POST" && path.endsWith("/rollback")) return reply(state.policies[0]);
+    if (request.method() === "POST" && path.endsWith("/restore-default")) return reply(state.policies[0]);
 
-    if (request.method() === "GET" && path === "/alert-rules") return json(route, { items: state.alertRules });
-    if (request.method() === "POST" && path === "/alert-rules") return json(route, { id: "alert_new", ...(body as object) });
-    if (request.method() === "PUT" && path.startsWith("/alert-rules/")) return json(route, { id: "alert_1", ...(body as object) });
+    if (request.method() === "GET" && path === "/alert-rules") return reply({ items: state.alertRules });
+    if (request.method() === "POST" && path === "/alert-rules") {
+      if (!isPrivileged) return reply({ error: "forbidden", message: "privileged role required" }, 403);
+      return reply({ id: "alert_new", ...(body as object) });
+    }
+    if (request.method() === "PUT" && path.startsWith("/alert-rules/")) {
+      if (!isPrivileged) return reply({ error: "forbidden", message: "privileged role required" }, 403);
+      return reply({ id: "alert_1", ...(body as object) });
+    }
     if (request.method() === "GET" && path === "/alert-deliveries") {
-      return json(route, { items: [{ id: "delivery_1", alert_rule_id: "alert_1", alert_rule_name: "Critical attacks", event_id: "event_1", event_type: "attack", severity: "critical", target: "https://hooks.example", status: "delivered", attempts: 1, created_at: "2026-06-02T00:00:00Z", delivered_at: "2026-06-02T00:00:00Z" }] });
+      return reply({ items: [{ id: "delivery_1", alert_rule_id: "alert_1", alert_rule_name: "Critical attacks", event_id: "event_1", event_type: "attack", severity: "critical", target: "https://hooks.example", status: "delivered", attempts: 1, created_at: "2026-06-02T00:00:00Z", delivered_at: "2026-06-02T00:00:00Z" }] });
     }
     if (request.method() === "GET" && path === "/users") {
-      return json(route, { items: [{ id: "user_1", email: "admin@example.test", name: "Admin", roles: ["admin"], created_at: "2026-06-01T00:00:00Z" }] });
+      if (!isAdmin) return reply({ error: "forbidden", message: "admin role required" }, 403);
+      return reply({ items: [{ id: "user_1", email: "admin@example.test", name: "Admin", roles: ["admin"], created_at: "2026-06-01T00:00:00Z", updated_at: "2026-06-01T00:00:00Z" }] });
     }
-    if (request.method() === "POST" && path === "/users") return json(route, { id: "user_new", ...(body as object) });
-    if (request.method() === "PUT" && path.startsWith("/users/")) return json(route, { id: "user_1", ...(body as object) });
-    if (request.method() === "GET" && path === "/audit-logs") return json(route, { items: [] });
-    if (request.method() === "GET" && path === "/system/version") return json(route, { component: "api", version: "dev", commit: "test", build_time: "2026-06-02T00:00:00Z", go_version: "go1.25" });
-    if (request.method() === "GET" && path === "/system/edition") return json(route, { display_name: "OSS Edition", features: ["self_hosted"] });
-    if (request.method() === "POST" && path === "/maintenance/cleanup") return json(route, { dry_run: Boolean((body as { dry_run?: boolean }).dry_run), before: "2026-05-26", counts: { events: 2, dependencies: 1 } });
+    if (request.method() === "POST" && path === "/users") {
+      if (!isAdmin) return reply({ error: "forbidden", message: "admin role required" }, 403);
+      return reply({ id: "user_new", ...(body as object) });
+    }
+    if (request.method() === "PUT" && path.startsWith("/users/")) {
+      if (!isAdmin) return reply({ error: "forbidden", message: "admin role required" }, 403);
+      return reply({ id: "user_1", ...(body as object) });
+    }
+    if (request.method() === "GET" && path === "/audit-logs") return reply({ items: [] });
+    if (request.method() === "GET" && path === "/system/version") return reply({ component: "api", version: "dev", commit: "test", build_time: "2026-06-02T00:00:00Z", go_version: "go1.25" });
+    if (request.method() === "GET" && path === "/system/edition") {
+      return reply({
+        edition: "oss_self_hosted",
+        display_name: "OSS Edition",
+        deployment_model: "single_organization_self_hosted",
+        license_required: false,
+        license_enforcement: "none",
+        license_status: "not_applicable",
+        note: "Single-organization self-hosted control plane."
+      });
+    }
+    if (request.method() === "POST" && path === "/maintenance/cleanup") {
+      if (!isPrivileged) return reply({ error: "forbidden", message: "privileged role required" }, 403);
+      return reply({ dry_run: Boolean((body as { dry_run?: boolean }).dry_run), before: "2026-05-26", counts: { events: 2, dependencies: 1 } });
+    }
     if (request.method() === "GET" && path.startsWith("/analytics/")) {
-      return json(route, { application_count: 1, agent_count: 1, online_agents: 1, event_count: 1, crash_count: 0, events_by_type: {}, events_by_severity: {}, attack_trend: [], attacks_by_hook: {}, attacks_by_algorithm: {}, attacks_by_user_agent: {} });
+      return reply({ application_count: 1, agent_count: 1, online_agents: 1, event_count: 1, crash_count: 0, events_by_type: {}, events_by_severity: {}, attack_trend: [], attacks_by_hook: {}, attacks_by_algorithm: {}, attacks_by_user_agent: {} });
     }
-    return json(route, { items: [] });
+    return reply({ items: [] });
   });
 
   return { requests, state };
@@ -371,7 +421,13 @@ test("policy lifecycle validates, tests, versions, restores, and rolls out scope
   await page.getByRole("button", { name: "Rollout" }).click();
   await expect(page.getByText("Policy rolled out.")).toBeVisible();
 
-  expect(requests.some((request) => request.path === "/policies/validate")).toBeTruthy();
+  expect(
+    requests.some(
+      (request) =>
+        request.path === "/policies/validate" &&
+        (request.body as { rules?: { algorithm?: string }[] }).rules?.[0]?.algorithm === "sql_regex"
+    )
+  ).toBeTruthy();
   expect(requests.some((request) => request.path === "/policies/test")).toBeTruthy();
   expect(
     requests.some(
@@ -424,4 +480,102 @@ test("threat recycle-bin actions move, restore, and purge events", async ({ page
   expect(requests.some((request) => request.path === "/events/recycle-bin/delete")).toBeTruthy();
   expect(requests.some((request) => request.path === "/events/recycle-bin/restore")).toBeTruthy();
   expect(requests.some((request) => request.path === "/events/recycle-bin/purge")).toBeTruthy();
+});
+
+test("instances surface agent runtime_state diagnostics", async ({ page }) => {
+  await setupConsole(page);
+  await page.goto("/instances");
+
+  await expect(page.getByText("enforce", { exact: true })).toBeVisible();
+  await expect(page.getByText("outside: block")).toBeVisible();
+  await expect(page.getByText("control write refused")).toBeVisible();
+  await expect(page.getByText("3 hook misses")).toBeVisible();
+});
+
+test("viewer and security_engineer use /access with zero 403 responses", async ({ page }) => {
+  const { requests: viewerReqs } = await setupConsole(page, ["viewer"]);
+  await page.goto("/access");
+
+  await expect(page.getByRole("heading", { name: "Access & Audit" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Operators" })).toHaveCount(0);
+  await expect(page.getByText("Create alert rule")).toHaveCount(0);
+  await expect(page.getByText("Critical attacks").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Audit" }).click();
+  await expect(page.getByText("No audit entries")).toBeVisible();
+
+  await page.getByRole("button", { name: "System" }).click();
+  await expect(page.getByText("OSS Edition")).toBeVisible();
+  await expect(page.getByText("Maintenance cleanup")).toHaveCount(0);
+
+  expect(viewerReqs.filter((r) => r.status === 403)).toEqual([]);
+  expect(viewerReqs.some((r) => r.path === "/users")).toBeFalsy();
+
+  const engPage = await page.context().newPage();
+  const { requests: engReqs } = await setupConsole(engPage, ["security_engineer"]);
+  await engPage.goto("/access");
+
+  await expect(engPage.getByRole("button", { name: "Operators" })).toHaveCount(0);
+  await expect(engPage.getByText("Create alert rule")).toBeVisible();
+
+  await engPage.getByRole("button", { name: "System" }).click();
+  await expect(engPage.getByText("Maintenance cleanup")).toBeVisible();
+
+  expect(engReqs.filter((r) => r.status === 403)).toEqual([]);
+  expect(engReqs.some((r) => r.path === "/users")).toBeFalsy();
+  await engPage.close();
+});
+
+test("api error surfaces server message and sign-out calls server logout", async ({ page }) => {
+  const { requests } = await setupConsole(page);
+  await page.goto("/policies");
+
+  const create = page.locator("section").filter({ hasText: "Create policy" });
+  await create.getByLabel("Name").fill("__conflict__");
+  await create.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByText("policy name already exists")).toBeVisible();
+
+  await page.getByRole("button", { name: /Admin/ }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(requests.some((r) => r.method === "POST" && r.path === "/auth/logout")).toBeTruthy();
+});
+
+test("delayed logout does not wipe a newer login session", async ({ page }) => {
+  await setupConsole(page);
+  let releaseLogout!: () => void;
+  const logoutStarted = new Promise<void>((resolve) => {
+    void page.route("**/api/v1/auth/logout", async (route) => {
+      resolve();
+      await new Promise<void>((done) => {
+        releaseLogout = done;
+      });
+      await route.fulfill({ status: 204 });
+    });
+  });
+
+  await page.goto("/policies");
+  await page.getByRole("button", { name: /Admin/ }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await logoutStarted;
+
+  // Simulate a newer login updating localStorage while the old logout is still in flight.
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "ohmyrasp.console.session",
+      JSON.stringify({
+        token: "newer-session-token",
+        user: { id: "user_1", email: "admin@example.test", name: "Admin", roles: ["admin"] }
+      })
+    );
+  });
+  releaseLogout();
+  await page.waitForTimeout(200);
+
+  await expect(page).toHaveURL(/\/policies$/);
+  const storedToken = await page.evaluate(() => {
+    const raw = localStorage.getItem("ohmyrasp.console.session");
+    return raw ? (JSON.parse(raw) as { token?: string }).token : null;
+  });
+  expect(storedToken).toBe("newer-session-token");
 });

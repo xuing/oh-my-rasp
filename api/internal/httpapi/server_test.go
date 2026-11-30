@@ -104,8 +104,8 @@ func TestAgentRegistrationHeartbeatAndPolicyPull(t *testing.T) {
 	}
 	audit := client.request(t, http.MethodGet, "/api/v1/audit-logs", token, nil)
 	items := arrayValue(t, audit, "items")
-	if !containsAuditAction(items, "agent.heartbeat") {
-		t.Fatalf("expected agent heartbeat audit entry, got %#v", items)
+	if containsAuditAction(items, "agent.heartbeat") {
+		t.Fatalf("expected agent heartbeat to be excluded from audit logs, got %#v", items)
 	}
 	if !containsAuditAction(items, "application.secret.rotate") {
 		t.Fatalf("expected application secret rotation audit entry, got %#v", items)
@@ -457,7 +457,8 @@ func TestMetricsExposeOperationalSignals(t *testing.T) {
 		"ohmyrasp_api_up 1",
 		"ohmyrasp_agents_total 1",
 		"ohmyrasp_agents_online 1",
-		`ohmyrasp_agent_last_seen_timestamp_seconds{agent_id="` + agentID + `"`,
+		`ohmyrasp_agents_by_status{application_id="` + appID + `",environment_id="` + envID + `",status="online"} 1`,
+		`ohmyrasp_agent_last_seen_timestamp_seconds{application_id="` + appID + `",environment_id="` + envID + `",status="online"} `,
 		`ohmyrasp_events_total{severity="critical",type=""} 1`,
 		`ohmyrasp_last_event_ingested_timestamp_seconds{type="attack"} 1780185600`,
 		`ohmyrasp_event_ingest_lag_seconds{type="attack"} `,
@@ -466,6 +467,11 @@ func TestMetricsExposeOperationalSignals(t *testing.T) {
 	} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("expected metrics to contain %q, got:\n%s", expected, body)
+		}
+	}
+	for _, forbidden := range []string{`agent_id="`, `hostname="`, `version="`} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("expected low-cardinality metrics to omit %q, got:\n%s", forbidden, body)
 		}
 	}
 }
@@ -1067,8 +1073,8 @@ func TestEventAggregationAndAuditLog(t *testing.T) {
 	if len(items) == 0 {
 		t.Fatal("expected login audit log")
 	}
-	if !containsAuditAction(items, "event.ingest") {
-		t.Fatalf("expected event ingest audit entry, got %#v", items)
+	if containsAuditAction(items, "event.ingest") {
+		t.Fatalf("expected event ingest to be excluded from audit logs, got %#v", items)
 	}
 }
 
