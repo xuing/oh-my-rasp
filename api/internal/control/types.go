@@ -152,19 +152,24 @@ type SecurityEvent struct {
 	DeletedBy     string         `json:"deleted_by,omitempty"`
 }
 
+const DefaultAgentOfflineTTL = 90 * time.Second
+
 type SecurityEventQuery struct {
-	Type           string    `json:"type,omitempty"`
-	ApplicationID  string    `json:"application_id,omitempty"`
-	EnvironmentID  string    `json:"environment_id,omitempty"`
-	AgentID        string    `json:"agent_id,omitempty"`
-	PolicyID       string    `json:"policy_id,omitempty"`
-	Severity       string    `json:"severity,omitempty"`
-	Hook           string    `json:"hook,omitempty"`
-	OccurredAfter  time.Time `json:"occurred_after,omitempty"`
-	OccurredBefore time.Time `json:"occurred_before,omitempty"`
-	Limit          int       `json:"limit,omitempty"`
-	DeletedOnly    bool      `json:"deleted_only,omitempty"`
-	IncludeDeleted bool      `json:"include_deleted,omitempty"`
+	Type             string    `json:"type,omitempty"`
+	ApplicationID    string    `json:"application_id,omitempty"`
+	EnvironmentID    string    `json:"environment_id,omitempty"`
+	AgentID          string    `json:"agent_id,omitempty"`
+	PolicyID         string    `json:"policy_id,omitempty"`
+	Severity         string    `json:"severity,omitempty"`
+	Hook             string    `json:"hook,omitempty"`
+	OccurredAfter    time.Time `json:"occurred_after,omitempty"`
+	OccurredBefore   time.Time `json:"occurred_before,omitempty"`
+	Limit            int       `json:"limit,omitempty"`
+	DeletedOnly      bool      `json:"deleted_only,omitempty"`
+	IncludeDeleted   bool      `json:"include_deleted,omitempty"`
+	ExcludeIDs       []string  `json:"-"`
+	CursorOccurredAt time.Time `json:"-"`
+	CursorID         string    `json:"-"`
 }
 
 type EventRecycleBinRequest struct {

@@ -457,9 +457,14 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if !containsAuditAction(audit, "policy.rollout") {
 		t.Fatalf("expected policy rollout audit in %#v", audit)
 	}
-	for _, action := range []string{"policy.version.update", "agent.heartbeat", "event.ingest", "dependency.ingest", "baseline.ingest"} {
+	for _, action := range []string{"policy.version.update", "dependency.ingest", "baseline.ingest"} {
 		if !containsAuditAction(audit, action) {
 			t.Fatalf("expected %s audit in %#v", action, audit)
+		}
+	}
+	for _, noisy := range []string{"agent.heartbeat", "event.ingest"} {
+		if containsAuditAction(audit, noisy) {
+			t.Fatalf("expected %s to be excluded from audit logs, got %#v", noisy, audit)
 		}
 	}
 	if _, err := store.UpsertApplicationSetting(ctx, admin.ID, control.ApplicationSetting{

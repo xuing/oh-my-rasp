@@ -31,6 +31,7 @@ type Store struct {
 	bootstrapAdminPass  string
 	bootstrapAdminName  string
 	sessionTTL          time.Duration
+	agentOfflineTTL     time.Duration
 	analytics           EventAnalytics
 	sessionCache        SessionCache
 	agentPolicyCache    AgentPolicyCache
@@ -48,6 +49,10 @@ type EventAnalytics interface {
 	ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error)
 	EventOverview(ctx context.Context) (control.EventOverview, error)
 	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
+}
+
+type BatchEventAnalytics interface {
+	IngestEvents(ctx context.Context, events []control.SecurityEvent) error
 }
 
 type MaintenanceAnalytics interface {
@@ -83,7 +88,22 @@ func NewStore(db *sql.DB, now func() time.Time) *Store {
 		bootstrapAdminEmail: "admin@ohmyrasp.local",
 		bootstrapAdminName:  "Default Admin",
 		sessionTTL:          12 * time.Hour,
+		agentOfflineTTL:     control.DefaultAgentOfflineTTL,
 	}
+}
+
+func (s *Store) WithAgentOfflineTTL(ttl time.Duration) *Store {
+	if ttl > 0 {
+		s.agentOfflineTTL = ttl
+	}
+	return s
+}
+
+func (s *Store) offlineTTL() time.Duration {
+	if s.agentOfflineTTL <= 0 {
+		return control.DefaultAgentOfflineTTL
+	}
+	return s.agentOfflineTTL
 }
 
 func (s *Store) WithEventAnalytics(analytics EventAnalytics) *Store {
@@ -644,12 +664,15 @@ func (s *Store) ListAgents(ctx context.Context, queries ...control.AgentQuery) (
 		return nil, err
 	}
 	defer rows.Close()
+	now := s.now().UTC()
+	offlineTTL := s.offlineTTL()
 	var agents []control.Agent
 	for rows.Next() {
 		agent, err := scanAgentRows(rows)
 		if err != nil {
 			return nil, err
 		}
+		agent.Status = control.EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, offlineTTL)
 		agents = append(agents, agent)
 	}
 	return agents, rows.Err()
@@ -896,12 +919,7 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 	if status == "" {
 		status = "online"
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.Agent{}, err
-	}
-	defer rollback(tx)
-	row := tx.QueryRowContext(ctx, `
+	row := s.db.QueryRowContext(ctx, `
 		UPDATE agents
 		SET status = $2, last_seen_at = $3, updated_at = $3
 		WHERE id = $1
@@ -913,12 +931,6 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 		return control.Agent{}, control.ErrNotFound
 	}
 	if err != nil {
-		return control.Agent{}, err
-	}
-	if err := s.audit(ctx, tx, agent.ID, "agent.heartbeat", agent.ID, map[string]any{"application_id": agent.ApplicationID, "status": agent.Status}); err != nil {
-		return control.Agent{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return control.Agent{}, err
 	}
 	return agent, nil
@@ -1501,14 +1513,6 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 			return control.SecurityEvent{}, err
 		}
 	}
-	if err := s.audit(ctx, tx, auditActorForAgent(event.AgentID), "event.ingest", event.ID, map[string]any{
-		"application_id": event.ApplicationID,
-		"environment_id": event.EnvironmentID,
-		"severity":       event.Severity,
-		"type":           event.Type,
-	}); err != nil {
-		return control.SecurityEvent{}, err
-	}
 	if err := tx.Commit(); err != nil {
 		return control.SecurityEvent{}, err
 	}
@@ -1547,6 +1551,20 @@ func (s *Store) DrainEventOutboxWithLease(ctx context.Context, workerID string, 
 	events, err := s.ClaimEventOutbox(ctx, workerID, limit, leaseTTL)
 	if err != nil || len(events) == 0 {
 		return 0, err
+	}
+	if batcher, ok := s.analytics.(BatchEventAnalytics); ok {
+		allIDs := make([]string, len(events))
+		for i, event := range events {
+			allIDs[i] = event.ID
+		}
+		if err := batcher.IngestEvents(ctx, events); err != nil {
+			_ = s.ReleaseEventOutboxLease(ctx, workerID, allIDs)
+			return 0, err
+		}
+		if err := s.CompleteEventOutboxDelivery(ctx, workerID, allIDs); err != nil {
+			return 0, err
+		}
+		return len(allIDs), nil
 	}
 	deliveredIDs := make([]string, 0, len(events))
 	for i, event := range events {
@@ -1866,18 +1884,162 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 	return finding, nil
 }
 
+const (
+	maxSoftDeletedExcludeIDs   = 2000
+	maxSoftDeletePaginationHops = 10
+)
+
 func (s *Store) ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
 	query = control.NormalizeSecurityEventQuery(query)
 	if s.analytics != nil && !query.DeletedOnly {
-		events, err := s.analytics.ListEvents(ctx, query)
+		events, err := s.listEventsFromAnalytics(ctx, query)
 		if err == nil {
-			if query.IncludeDeleted {
-				return events, nil
-			}
-			return s.excludeDeletedEvents(ctx, events)
+			return events, nil
 		}
 	}
 	return s.listEventsFromPostgres(ctx, query)
+}
+
+func (s *Store) listEventsFromAnalytics(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
+	if query.IncludeDeleted {
+		return s.analytics.ListEvents(ctx, query)
+	}
+	targetLimit := query.Limit
+	if targetLimit <= 0 {
+		targetLimit = 100
+	}
+	deletedIDs, truncated, err := s.listSoftDeletedEventIDs(ctx, query, maxSoftDeletedExcludeIDs)
+	if err != nil {
+		return nil, err
+	}
+	pageQuery := query
+	if !truncated && len(deletedIDs) > 0 {
+		pageQuery.ExcludeIDs = append([]string(nil), query.ExcludeIDs...)
+		pageQuery.ExcludeIDs = append(pageQuery.ExcludeIDs, deletedIDs...)
+	}
+
+	collected := make([]control.SecurityEvent, 0, targetLimit)
+	for hop := 0; hop < maxSoftDeletePaginationHops; hop++ {
+		remaining := targetLimit - len(collected)
+		if remaining <= 0 {
+			break
+		}
+		pageQuery.Limit = remaining
+		page, err := s.analytics.ListEvents(ctx, pageQuery)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		filtered := page
+		if len(deletedIDs) > 0 || truncated {
+			filtered, err = s.excludeDeletedEvents(ctx, page)
+			if err != nil {
+				return nil, err
+			}
+		}
+		collected = append(collected, filtered...)
+		if len(collected) >= targetLimit || len(page) < remaining {
+			break
+		}
+		last := page[len(page)-1]
+		pageQuery.CursorOccurredAt = last.OccurredAt
+		pageQuery.CursorID = last.ID
+	}
+	if len(collected) > targetLimit {
+		collected = collected[:targetLimit]
+	}
+	return collected, nil
+}
+
+func (s *Store) listSoftDeletedEventIDs(ctx context.Context, query control.SecurityEventQuery, capLimit int) ([]string, bool, error) {
+	sqlQuery := `SELECT id FROM event_ingest_outbox`
+	args := []any{}
+	where := []string{"deleted_at IS NOT NULL"}
+	addFilter := func(column string, value any) {
+		args = append(args, value)
+		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
+	}
+	if query.Type != "" {
+		addFilter("type", query.Type)
+	}
+	if query.ApplicationID != "" {
+		addFilter("application_id", query.ApplicationID)
+	}
+	if query.EnvironmentID != "" {
+		addFilter("environment_id", query.EnvironmentID)
+	}
+	if query.AgentID != "" {
+		addFilter("agent_id", query.AgentID)
+	}
+	if query.PolicyID != "" {
+		addFilter("policy_id", query.PolicyID)
+	}
+	if query.Severity != "" {
+		addFilter("severity", query.Severity)
+	}
+	if query.Hook != "" {
+		addFilter("hook", query.Hook)
+	}
+	if !query.OccurredAfter.IsZero() {
+		args = append(args, query.OccurredAfter.UTC())
+		where = append(where, fmt.Sprintf("occurred_at >= $%d", len(args)))
+	}
+	if !query.OccurredBefore.IsZero() {
+		args = append(args, query.OccurredBefore.UTC())
+		where = append(where, fmt.Sprintf("occurred_at <= $%d", len(args)))
+	}
+	sqlQuery += ` WHERE ` + strings.Join(where, " AND ")
+	args = append(args, capLimit+1)
+	sqlQuery += fmt.Sprintf(` ORDER BY occurred_at DESC, id DESC LIMIT $%d`, len(args))
+	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, false, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(ids) > capLimit {
+		return ids[:capLimit], true, nil
+	}
+	return ids, false, nil
+}
+
+// EventFreshness returns the newest non-deleted event timestamp per event type
+// via a single aggregate query instead of scanning full event payloads.
+func (s *Store) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT type, MAX(occurred_at)
+		FROM event_ingest_outbox
+		WHERE deleted_at IS NULL AND type <> ''
+		GROUP BY type
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	latest := make(map[string]time.Time)
+	for rows.Next() {
+		var eventType string
+		var occurredAt sql.NullTime
+		if err := rows.Scan(&eventType, &occurredAt); err != nil {
+			return nil, err
+		}
+		if eventType != "" && occurredAt.Valid {
+			latest[eventType] = occurredAt.Time
+		}
+	}
+	return latest, rows.Err()
 }
 
 func (s *Store) listEventsFromPostgres(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
@@ -1921,6 +2083,25 @@ func (s *Store) listEventsFromPostgres(ctx context.Context, query control.Securi
 		args = append(args, query.OccurredBefore.UTC())
 		where = append(where, fmt.Sprintf("occurred_at <= $%d", len(args)))
 	}
+	if len(query.ExcludeIDs) > 0 {
+		start := len(args) + 1
+		for _, id := range query.ExcludeIDs {
+			args = append(args, id)
+		}
+		where = append(where, fmt.Sprintf("id NOT IN (%s)", sqlPlaceholders(start, len(query.ExcludeIDs))))
+	}
+	if !query.CursorOccurredAt.IsZero() {
+		cursorAt := query.CursorOccurredAt.UTC()
+		if query.CursorID != "" {
+			tIdx := len(args) + 1
+			idIdx := len(args) + 2
+			args = append(args, cursorAt, query.CursorID)
+			where = append(where, fmt.Sprintf("(occurred_at < $%d OR (occurred_at = $%d AND id < $%d))", tIdx, tIdx, idIdx))
+		} else {
+			args = append(args, cursorAt)
+			where = append(where, fmt.Sprintf("occurred_at < $%d", len(args)))
+		}
+	}
 	if query.DeletedOnly {
 		where = append(where, "deleted_at IS NOT NULL")
 	} else if !query.IncludeDeleted {
@@ -1930,7 +2111,7 @@ func (s *Store) listEventsFromPostgres(ctx context.Context, query control.Securi
 		sqlQuery += ` WHERE ` + strings.Join(where, " AND ")
 	}
 	args = append(args, query.Limit)
-	sqlQuery += fmt.Sprintf(` ORDER BY occurred_at DESC LIMIT $%d`, len(args))
+	sqlQuery += fmt.Sprintf(` ORDER BY occurred_at DESC, id DESC LIMIT $%d`, len(args))
 	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, err
@@ -2229,7 +2410,10 @@ func (s *Store) Overview(ctx context.Context, queries ...control.OverviewQuery) 
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+agentWhere, agentArgs...).Scan(&overview.AgentCount); err != nil {
 		return control.Overview{}, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+whereClauseWith(agentWhere, "status = 'online'"), agentArgs...).Scan(&overview.OnlineAgents); err != nil {
+	onlineCutoff := s.now().UTC().Add(-s.offlineTTL())
+	onlineArgs := append(append([]any(nil), agentArgs...), onlineCutoff)
+	onlineCondition := fmt.Sprintf("status = 'online' AND last_seen_at >= $%d", len(onlineArgs))
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+whereClauseWith(agentWhere, onlineCondition), onlineArgs...).Scan(&overview.OnlineAgents); err != nil {
 		return control.Overview{}, err
 	}
 	eventWhere, eventArgs := overviewEventWhere(query)

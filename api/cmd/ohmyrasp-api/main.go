@@ -169,7 +169,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 			ApplicationName:   env("OHMYRASP_BOOTSTRAP_APP_NAME", "Local Java Service"),
 			EnvironmentName:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_NAME", "production"),
 			EnvironmentKind:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_KIND", "production"),
-		}), limiter, cleanup, nil
+		}).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)), limiter, cleanup, nil
 	}
 	if postgresDSN == "" {
 		cleanup()
@@ -211,7 +211,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"),
 		bootstrapPassword,
 		env("OHMYRASP_BOOTSTRAP_ADMIN_NAME", "Default Admin"),
-	)
+	).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
 	if valkeyCache != nil {
 		store.WithSessionCache(valkeyCache).WithAgentPolicyCache(valkeyCache)
 		logger.Info("postgres store valkey caches enabled")
@@ -238,7 +238,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 				return nil, nil, func() {}, err
 			}
 		}
-		store.WithEventAnalytics(chstore.NewAnalytics(chDB, time.Now))
+		analytics := chstore.NewAnalytics(chDB, time.Now).
+			WithAsyncInsert(envBool("OHMYRASP_CLICKHOUSE_ASYNC_INSERT", false))
+		store.WithEventAnalytics(analytics)
 		previousCleanup := cleanup
 		cleanup = func() {
 			_ = chDB.Close()

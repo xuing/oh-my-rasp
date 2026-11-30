@@ -57,6 +57,7 @@ type Store interface {
 	IngestDependency(ctx context.Context, dep Dependency) (Dependency, error)
 	IngestBaselineFinding(ctx context.Context, finding BaselineFinding) (BaselineFinding, error)
 	ListEvents(ctx context.Context, query SecurityEventQuery) ([]SecurityEvent, error)
+	EventFreshness(ctx context.Context) (map[string]time.Time, error)
 	SoftDeleteEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
 	RestoreDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
 	PurgeDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
@@ -86,6 +87,7 @@ type Store interface {
 type MemoryStore struct {
 	mu                  sync.RWMutex
 	now                 func() time.Time
+	agentOfflineTTL     time.Duration
 	organization        Organization
 	users               map[string]User
 	sessions            map[string]Session
@@ -127,6 +129,7 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore 
 	seed = normalizeMemorySeed(seed)
 	store := &MemoryStore{
 		now:                 now,
+		agentOfflineTTL:     DefaultAgentOfflineTTL,
 		organization:        Organization{ID: "org_default", Name: "Default Organization"},
 		users:               make(map[string]User),
 		sessions:            make(map[string]Session),
@@ -437,10 +440,38 @@ func (s *MemoryStore) CreateEnvironment(_ context.Context, actorID string, appID
 	return input, nil
 }
 
+func (s *MemoryStore) WithAgentOfflineTTL(ttl time.Duration) *MemoryStore {
+	if ttl > 0 {
+		s.mu.Lock()
+		s.agentOfflineTTL = ttl
+		s.mu.Unlock()
+	}
+	return s
+}
+
+func EffectiveAgentStatus(status string, lastSeenAt time.Time, now time.Time, offlineTTL time.Duration) string {
+	if offlineTTL <= 0 {
+		offlineTTL = DefaultAgentOfflineTTL
+	}
+	normalized := strings.ToLower(strings.TrimSpace(status))
+	if normalized != "online" {
+		if normalized == "" {
+			return "offline"
+		}
+		return normalized
+	}
+	cutoff := now.UTC().Add(-offlineTTL)
+	if lastSeenAt.IsZero() || lastSeenAt.UTC().Before(cutoff) {
+		return "offline"
+	}
+	return "online"
+}
+
 func (s *MemoryStore) ListAgents(_ context.Context, queries ...AgentQuery) ([]Agent, error) {
 	query := firstAgentQuery(queries)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	now := s.now().UTC()
 	agents := make([]Agent, 0, len(s.agents))
 	for _, agent := range s.agents {
 		if query.ApplicationID != "" && agent.ApplicationID != query.ApplicationID {
@@ -449,6 +480,7 @@ func (s *MemoryStore) ListAgents(_ context.Context, queries ...AgentQuery) ([]Ag
 		if query.EnvironmentID != "" && agent.EnvironmentID != query.EnvironmentID {
 			continue
 		}
+		agent.Status = EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL)
 		agents = append(agents, agent)
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].LastSeenAt.After(agents[j].LastSeenAt) })
@@ -581,7 +613,6 @@ func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status s
 	agent.Status = status
 	agent.LastSeenAt = s.now()
 	s.agents[agentID] = agent
-	s.audit(agentID, "agent.heartbeat", agentID, map[string]any{"application_id": agent.ApplicationID, "status": agent.Status})
 	return agent, nil
 }
 
@@ -1219,12 +1250,6 @@ func (s *MemoryStore) IngestEvent(_ context.Context, event SecurityEvent) (Secur
 			s.alertDeliveries[delivery.ID] = delivery
 		}
 	}
-	s.audit(actorIDForAgent(event.AgentID), "event.ingest", event.ID, map[string]any{
-		"application_id": event.ApplicationID,
-		"environment_id": event.EnvironmentID,
-		"severity":       event.Severity,
-		"type":           event.Type,
-	})
 	return event, nil
 }
 
@@ -1281,6 +1306,10 @@ func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineF
 
 func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([]SecurityEvent, error) {
 	query = NormalizeSecurityEventQuery(query)
+	excluded := make(map[string]struct{}, len(query.ExcludeIDs))
+	for _, id := range query.ExcludeIDs {
+		excluded[id] = struct{}{}
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	events := make([]SecurityEvent, 0, len(s.events))
@@ -1291,15 +1320,46 @@ func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([
 		if !query.DeletedOnly && !query.IncludeDeleted && event.DeletedAt != nil {
 			continue
 		}
+		if _, skip := excluded[event.ID]; skip {
+			continue
+		}
+		if !query.CursorOccurredAt.IsZero() {
+			if event.OccurredAt.After(query.CursorOccurredAt) {
+				continue
+			}
+			if event.OccurredAt.Equal(query.CursorOccurredAt) && (query.CursorID == "" || event.ID >= query.CursorID) {
+				continue
+			}
+		}
 		if SecurityEventMatchesQuery(event, query) {
 			events = append(events, event)
 		}
 	}
-	sort.Slice(events, func(i, j int) bool { return events[i].OccurredAt.After(events[j].OccurredAt) })
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].OccurredAt.Equal(events[j].OccurredAt) {
+			return events[i].ID > events[j].ID
+		}
+		return events[i].OccurredAt.After(events[j].OccurredAt)
+	})
 	if len(events) > query.Limit {
 		events = events[:query.Limit]
 	}
 	return events, nil
+}
+
+func (s *MemoryStore) EventFreshness(_ context.Context) (map[string]time.Time, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	latest := make(map[string]time.Time)
+	for _, event := range s.events {
+		if event.DeletedAt != nil || event.Type == "" || event.OccurredAt.IsZero() {
+			continue
+		}
+		if prev, ok := latest[event.Type]; !ok || prev.Before(event.OccurredAt) {
+			latest[event.Type] = event.OccurredAt
+		}
+	}
+	return latest, nil
 }
 
 func (s *MemoryStore) SoftDeleteEvents(_ context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error) {
@@ -1701,12 +1761,13 @@ func (s *MemoryStore) Overview(_ context.Context, queries ...OverviewQuery) (Ove
 		}
 		overview.ApplicationCount++
 	}
+	now := s.now().UTC()
 	for _, agent := range s.agents {
 		if !overviewAgentMatches(agent, query) {
 			continue
 		}
 		overview.AgentCount++
-		if agent.Status == "online" {
+		if EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL) == "online" {
 			overview.OnlineAgents++
 		}
 	}
