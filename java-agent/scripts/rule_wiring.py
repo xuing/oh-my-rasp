@@ -40,6 +40,8 @@ AGENT = ROOT / "agent-jdk25" / "src" / "main" / "java" / "io" / "ohmyrasp" / "ag
 SHARED = ROOT / "shared" / "src" / "main" / "java"
 ASM = AGENT / "asm"
 HOOKS_CLASS = "OhMyRaspHooks"
+# Classes under hook/ installed directly by the agent (not per-family delegates behind OhMyRaspHooks).
+HOOK_DIRECT_ROOTS = {"DeserializationGuard"}
 # Agent classes that call OhMyRaspHooks entries without being a hook: a call from one is no evidence that a module
 # injects that entry, so they are neither roots nor walked into (BootstrapAgent, a root, calls Warmup.run()).
 NOT_HOOK_EVIDENCE = {
@@ -365,7 +367,8 @@ def reachable_methods() -> frozenset[tuple[str, str, int]]:
     """Method keys (class, name, number of parameters) that can run once some module has injected a call."""
     by_key, _, _ = _graph()
     roots = {m.key for m in _agent_methods() if m.owner == HOOKS_CLASS and m.name in named_in_emitters()}
-    roots |= {m.key for m in _agent_methods() if m.owner != HOOKS_CLASS and m.package not in ("detect", "asm")
+    roots |= {m.key for m in _agent_methods() if m.owner in HOOK_DIRECT_ROOTS}
+    roots |= {m.key for m in _agent_methods() if m.package not in ("detect", "asm", "hook")
               and m.owner not in NOT_HOOK_EVIDENCE}
     seen: set[tuple[str, str, int]] = set()
     todo = [k for k in roots if k in by_key]

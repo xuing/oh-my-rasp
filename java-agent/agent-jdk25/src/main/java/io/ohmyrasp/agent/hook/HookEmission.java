@@ -1,0 +1,348 @@
+package io.ohmyrasp.agent.hook;
+
+import io.ohmyrasp.agent.decision.ControlSnapshot;
+import io.ohmyrasp.agent.decision.Decision;
+import io.ohmyrasp.agent.decision.DecisionCore;
+import io.ohmyrasp.agent.http.BodyEvidence;
+import io.ohmyrasp.agent.http.RequestBody;
+import io.ohmyrasp.agent.http.RequestBodyCapture;
+import io.ohmyrasp.agent.http.ServletContracts;
+import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.model.Detection;
+import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.net.HttpTransportObservation;
+import io.ohmyrasp.agent.policy.AgentPolicy;
+import io.ohmyrasp.agent.policy.PolicyEvaluation;
+import io.ohmyrasp.agent.redact.EventRedactor;
+import io.ohmyrasp.agent.rules.OutsideRequest;
+import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import io.ohmyrasp.agent.runtime.AgentRuntime;
+import io.ohmyrasp.agent.runtime.DetectionMode;
+import java.lang.reflect.Method;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
+
+/**
+ * Shared decision, redaction, event reporting, block redirect, and failure-isolation pipeline
+ * invoked by all hook families behind {@link OhMyRaspHooks}.
+ */
+final class HookEmission {
+  // The logger emit reports to in place of the shared one; tests set it. The warm-up's thread needs
+  // none: events() gives it a logger of its own that writes nothing.
+  private static volatile JsonEventLogger reporter;
+
+  private HookEmission() {}
+
+  static void reportTo(JsonEventLogger logger) {
+    reporter = logger;
+  }
+
+  static JsonEventLogger reportingTo() {
+    return reporter;
+  }
+
+  static JsonEventLogger events() {
+    if (Thread.currentThread() instanceof Warmup.Worker warmUp) {
+      return warmUp.sink();
+    }
+    JsonEventLogger replaced = reporter;
+    return replaced != null ? replaced : JsonEventLogger.get();
+  }
+
+  static AgentPolicy policy() {
+    return AgentRuntime.get().policy();
+  }
+
+  static boolean detectionDisabled() {
+    return AgentRuntime.get().mode() == DetectionMode.OFF || AgentOwnIo.active();
+  }
+
+  static boolean runtimeRepairEnabled() {
+    return AgentRuntime.get().mode() == DetectionMode.BLOCK || blockingEnabled();
+  }
+
+  static boolean blockingEnabled() {
+    return AgentRuntime.get().blockingAllowed()
+        && (legacyBlockEnabled() || forceBlockEnabled());
+  }
+
+  static long elapsedMicros(long startedNanos) {
+    return Math.max(0, (System.nanoTime() - startedNanos) / 1_000);
+  }
+
+  static void emit(Optional<Detection> detection) {
+    emit(detection, null);
+  }
+
+  static void emit(Optional<Detection> detection, Predicate<String> repeatedObservation) {
+    emit(detection, repeatedObservation, true);
+  }
+
+  /**
+   * Decides and records a finding. It blocks when blocking is permitted, the finding's action is
+   * block, and its block scope allows it ({@link #blockScope}): the same decision as the backport
+   * lines make.
+   */
+  static void emit(
+      Optional<Detection> detection, Predicate<String> repeatedObservation, boolean mayRedirect) {
+    // The agent's own event and control I/O is neither reported nor blocked.
+    if (detection.isEmpty() || AgentOwnIo.active()) {
+      return;
+    }
+    long started = System.nanoTime();
+    Detection value = detection.orElseThrow();
+    // Local runtime controls (mode + per-algorithm switches), hot-reloaded from
+    // the daemon/operator control file. Unset mode keeps legacy behavior.
+    // One snapshot for the whole decision: mode, switches and policy always belong together.
+    AgentRuntime.ControlState runtime = AgentRuntime.get().state();
+    ControlSnapshot control = runtime.snapshot();
+    if (!control.detectionEnabled() || !control.isAlgorithmEnabled(value.algorithm())) {
+      return;
+    }
+    long ruleEvaluationStarted = System.nanoTime();
+    PolicyEvaluation policyEvaluation = runtime.policy().evaluate(value, runtime.policyAgentKey());
+    long ruleEvaluationUs = elapsedMicros(ruleEvaluationStarted);
+    DecisionCore.PolicyAction policyAction;
+    if (policyEvaluation.ignored()) {
+      policyAction = DecisionCore.PolicyAction.IGNORE;
+    } else if (!policyEvaluation.controlled()) {
+      policyAction = DecisionCore.PolicyAction.UNCONTROLLED;
+    } else if ("block".equalsIgnoreCase(policyEvaluation.detection().action())) {
+      policyAction = DecisionCore.PolicyAction.BLOCK;
+    } else {
+      policyAction = DecisionCore.PolicyAction.LOG;
+    }
+    Detection event = policyEvaluation.ignored() ? value : policyEvaluation.detection();
+    Decision decision =
+        DecisionCore.decide(
+            new DecisionCore.Finding(
+                event.algorithm(),
+                event.details().get("decision_basis"),
+                event.requiresExplicitRule(),
+                policyAction),
+            control,
+            DecisionCore.RequestEvidence.forPrimary(
+                activeRequest(event),
+                AgentOwnIo.active(),
+                legacyBlockEnabled(),
+                forceBlockEnabled()));
+    if (decision.suppressed()) {
+      return;
+    }
+    boolean willBlock = decision.blocks();
+    if (!willBlock && repeatedObservation != null && repeatedObservation.test(event.algorithm())) {
+      return;
+    }
+    Detection recorded = decision.action.equals(event.action()) ? event : event.withAction(decision.action);
+    if (!willBlock && "request".equals(recorded.hook()) && RequestHooks.dispatch().inspectingRequest()) {
+      RequestContext r = recorded.request();
+      if (RequestHooks.dispatch().repeatedAdmission(List.of(recorded.algorithm(), recorded.action(),
+          recorded.details(), r.method(), r.uri(), r.query(), r.headers(), r.parameters(), r.body()))) {
+        return;
+      }
+    }
+    if (!willBlock) {
+      report(recorded, started, ruleEvaluationUs);
+      return;
+    }
+    // Blocking is decided. Nothing that fails while the event is redacted, scrubbed or recorded, or
+    // while the response is redirected, stops the block: the block starts from the finding without
+    // its evidence, which nothing can fail to build, and every step that reads the evidence runs
+    // inside the try. A failure loses the event, or the evidence the block carries, or the redirect.
+    Detection blocked = withoutEvidence(recorded);
+    try {
+      blocked = reportable(recorded);
+      record(blocked, started, ruleEvaluationUs);
+    } catch (Throwable reportingFailure) {
+      // The block below stands.
+    }
+    boolean redirected = false;
+    try {
+      redirected = mayRedirect && redirectToBlockPage(blocked);
+    } catch (Throwable redirectFailure) {
+      // Block without the redirect.
+    }
+    throw new OhMyRaspBlockException(blocked, redirected);
+  }
+
+  private static Detection report(Detection event, long started, long ruleEvaluationUs) {
+    Detection recorded = reportable(event);
+    record(recorded, started, ruleEvaluationUs);
+    return recorded;
+  }
+
+  private static void record(Detection reportable, long started, long ruleEvaluationUs) {
+    events().record(redactHttpObservation(reportable), elapsedMicros(started), ruleEvaluationUs);
+  }
+
+  private static Detection reportable(Detection event) {
+    UnaryOperator<Detection> replaced = OhMyRaspHooks.scrubberForTesting;
+    Detection recorded = replaced != null ? replaced.apply(event) : withoutUrlCredentials(publicView(event));
+    if ("response_dataLeak".equals(recorded.algorithm()) || "xss_echo".equals(recorded.algorithm())) {
+      Map<String, String> evidence = "response_dataLeak".equals(recorded.algorithm())
+          ? Map.of("kind", recorded.details().get("kind")) : Map.of("decision_basis", "verbatim_request_markup");
+      recorded = new Detection(recorded.timestamp(), recorded.hook(), recorded.algorithm(), recorded.action(),
+          recorded.confidence(), recorded.message(), RequestContext.empty(), evidence);
+    }
+    return recorded;
+  }
+
+  static Detection publicView(Detection event) {
+    RequestContext request = event.request();
+    try {
+      RequestBody current = RequestBodyCapture.current();
+      boolean bodied = (request != null && request.bodyDerived()) || (current != null && current.version() > 0);
+      if (!bodied) {
+        return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
+            event.message(), request == null ? null : request.withoutBody(), event.details());
+      }
+      Map<String, String> details = new LinkedHashMap<>();
+      List<String> operands = new ArrayList<>();
+      for (Map.Entry<String, String> detail : event.details().entrySet()) {
+        if (BodyEvidence.RULE_CONSTANTS.contains(detail.getKey())) details.put(detail.getKey(), detail.getValue());
+        else if (!BodyEvidence.PARAMETER.equals(detail.getKey())) operands.add(detail.getValue());
+      }
+      String[] input = request == null ? null : BodyEvidence.matched(request.inputParameters(),
+          event.details().get(BodyEvidence.PARAMETER), operands);
+      if (input != null) {
+        details.put(BodyEvidence.INPUT_FIELD, input[0]);
+        if (input[1] != null) details.put(BodyEvidence.INPUT_VALUE, input[1]);
+      }
+      String operand = BodyEvidence.operand(event.hook(), operands);
+      if (operand != null) details.put(BodyEvidence.OPERAND, operand);
+      return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
+          BodyEvidence.fixedMessage(event.algorithm()), request == null ? null : request.publicEnvelope(),
+          Map.copyOf(details));
+    } catch (Throwable failure) {
+      return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
+          BodyEvidence.fixedMessage(event.algorithm()), request == null ? null : RequestContext.empty(), Map.of());
+    }
+  }
+
+  static Detection withoutEvidence(Detection event) {
+    return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
+        "OhMyRasp blocked a " + event.algorithm() + " finding", RequestContext.empty(), Map.of());
+  }
+
+  private static Detection withoutUrlCredentials(Detection event) {
+    String cleanMessage = EventRedactor.redactMessage(event.message());
+    boolean messageChanged = cleanMessage != event.message() && !Objects.equals(cleanMessage, event.message());
+    LinkedHashMap<String, String> details = null;
+    for (Map.Entry<String, String> entry : event.details().entrySet()) {
+      String value = entry.getValue();
+      String redacted = EventRedactor.redactDetail(entry.getKey(), value);
+      if (redacted != value && !Objects.equals(redacted, value)) {
+        if (details == null) details = new LinkedHashMap<>(event.details());
+        details.put(entry.getKey(), redacted);
+      }
+    }
+    if (!messageChanged && details == null) return event;
+    return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
+        event.confidence(), cleanMessage, event.request(), details == null ? event.details() : details);
+  }
+
+  private static Detection redactHttpObservation(Detection event) {
+    if (!"ssrf".equals(event.hook())) return event;
+    String basis = event.details().get("decision_basis");
+    if (!"http_transport_acquire".equals(basis) && !"http_request_write".equals(basis)
+        && !"http_exchange_acquire".equals(basis) && !"http_resolved_route".equals(basis)
+        && !"http_direct_connect".equals(basis)) return event;
+    var details = new LinkedHashMap<>(event.details());
+    details.computeIfPresent("url", (key, value) -> HttpTransportObservation.recordedAddress(value));
+    var request = new RequestContext(event.request().method(), event.request().uri(), "", Map.of(), Map.of());
+    return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
+        event.confidence(), event.message(), request, details);
+  }
+
+  static boolean blockScope(Detection finding, boolean outsideRequestBlocks) {
+    if (finding == null) return false;
+    boolean requestEvidence = activeRequest(finding);
+    int scope = OutsideRequest.scopeHere(finding.algorithm(), finding.details().get("decision_basis"), requestEvidence);
+    return OutsideRequest.mayBlock(scope, requestEvidence, outsideRequestBlocks);
+  }
+
+  private static boolean activeRequest(Detection detection) {
+    return detection != null && detection.request() != null && detection.request().active();
+  }
+
+  private static boolean legacyBlockEnabled() {
+    return Boolean.getBoolean("ohmyrasp.block")
+        || "true".equalsIgnoreCase(System.getenv("OHMYRASP_BLOCK"));
+  }
+
+  private static boolean forceBlockEnabled() {
+    return Boolean.getBoolean("ohmyrasp.force_block")
+        || "true".equalsIgnoreCase(System.getenv("OHMYRASP_FORCE_BLOCK"));
+  }
+
+  private static boolean redirectToBlockPage(Detection detection) {
+    Object response = RequestHooks.currentResponse();
+    if (response == null) {
+      return false;
+    }
+    String location =
+        "/rasp/blocked?hook="
+            + encode(detection.hook())
+            + "&algorithm="
+            + encode(detection.algorithm())
+            + "&message="
+            + encode(detection.message());
+    try {
+      Method sendRedirect = ServletContracts.of(response).getMethod("sendRedirect", String.class);
+      sendRedirect.invoke(response, location);
+      return true;
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      if (Boolean.getBoolean("ohmyrasp.debug")) {
+        System.err.println("[OHMYRASP] redirect failed: " + e);
+      }
+    }
+    return false;
+  }
+
+  private static String encode(String value) {
+    return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
+  }
+
+  static void quiet(String hook, Throwable throwable) {
+    try {
+      JsonEventLogger events = events();
+      if (events.discards()) {
+        return; // the warm-up's logger: nothing is reported anywhere
+      }
+      // A failure on a request with a body may quote it (a sink's exception message): its class alone.
+      if (Boolean.getBoolean("ohmyrasp.debug")) {
+        Throwable shown = requestBodyMayBeIn() ? new IllegalStateException(throwable.getClass().getName()) : throwable;
+        System.err.println("[OHMYRASP] hook failure in " + hook + ": " + shown);
+      }
+    } catch (Throwable unreportable) {
+      // Reporting a failure never fails the application's call.
+    }
+  }
+
+  static void quietBody(Throwable throwable) {
+    try {
+      quiet("requestBody", new IllegalStateException(throwable.getClass().getName()));
+    } catch (Throwable ignored) {
+      // Reporting a failure never fails the application's read.
+    }
+  }
+
+  private static boolean requestBodyMayBeIn() {
+    try {
+      RequestBody current = RequestBodyCapture.current();
+      if (current != null && current.version() > 0) return true;
+      RequestContext context = RequestHooks.currentRequestRaw();
+      return context != null && context.bodyDerived();
+    } catch (Throwable unknown) {
+      return true;
+    }
+  }
+}
