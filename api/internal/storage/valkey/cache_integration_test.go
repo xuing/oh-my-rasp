@@ -135,4 +135,24 @@ func TestCacheIntegrationValkeyWorkflow(t *testing.T) {
 	if !first.Allowed || !second.Allowed || third.Allowed || third.Remaining != 0 {
 		t.Fatalf("unexpected rate decisions: %#v %#v %#v", first, second, third)
 	}
+
+	throttleKey := fmt.Sprintf("ip:198.51.100.1|acct:user_%d@example.test", suffix)
+	if _, allowed, err := cache.CheckLoginLockout(ctx, throttleKey); err != nil || !allowed {
+		t.Fatalf("expected unlocked login initially, allowed=%v err=%v", allowed, err)
+	}
+	if locked, err := cache.RecordLoginFailure(ctx, throttleKey, 2, time.Minute); err != nil || locked {
+		t.Fatalf("expected first failure unlocked, locked=%v err=%v", locked, err)
+	}
+	if locked, err := cache.RecordLoginFailure(ctx, throttleKey, 2, time.Minute); err != nil || !locked {
+		t.Fatalf("expected second failure locked, locked=%v err=%v", locked, err)
+	}
+	if retry, allowed, err := cache.CheckLoginLockout(ctx, throttleKey); err != nil || allowed || retry <= 0 {
+		t.Fatalf("expected locked login with positive retry, allowed=%v retry=%v err=%v", allowed, retry, err)
+	}
+	if err := cache.ResetLoginFailures(ctx, throttleKey); err != nil {
+		t.Fatalf("reset login failures: %v", err)
+	}
+	if _, allowed, err := cache.CheckLoginLockout(ctx, throttleKey); err != nil || !allowed {
+		t.Fatalf("expected unlocked login after reset, allowed=%v err=%v", allowed, err)
+	}
 }

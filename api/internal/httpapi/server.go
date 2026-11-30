@@ -2,15 +2,14 @@ package httpapi
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -27,9 +26,9 @@ type Server struct {
 	rateLimiter      RateLimiter
 	rateLimit        int64
 	rateLimitWindow  time.Duration
-	metrics          *metricsRecorder
-	agentArtifactDir string
-	now              func() time.Time
+	trustedProxies  []netip.Prefix
+	metrics         *metricsRecorder
+	now             func() time.Time
 	metricsToken     string
 	metricsCacheTTL  time.Duration
 	loginThrottle    *loginThrottle
@@ -60,9 +59,58 @@ func (s *Server) WithRateLimiter(limiter RateLimiter, limit int64, window time.D
 	return s
 }
 
-func (s *Server) WithAgentArtifactDir(dir string) *Server {
-	s.agentArtifactDir = strings.TrimSpace(dir)
+// WithLoginThrottleStore configures a distributed backing store (such as Valkey)
+// for login failure throttling. When nil, the bounded in-memory throttle is used.
+func (s *Server) WithLoginThrottleStore(store LoginThrottleStore) *Server {
+	if s.loginThrottle == nil {
+		s.loginThrottle = newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout)
+	}
+	s.loginThrottle.store = store
 	return s
+}
+
+// WithTrustedProxies configures the CIDRs/IPs allowed to supply forwarded client
+// IP headers (X-Forwarded-For, X-Real-IP). When empty, forwarded headers are
+// ignored and direct RemoteAddr is always used.
+func (s *Server) WithTrustedProxies(prefixes []netip.Prefix) *Server {
+	s.trustedProxies = append([]netip.Prefix(nil), prefixes...)
+	return s
+}
+
+// ParseTrustedProxies parses a comma-separated list of IP addresses or CIDRs
+// (such as "10.0.0.0/8,127.0.0.1,::1") into normalized prefixes.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	prefixes := make([]netip.Prefix, 0, len(parts))
+	for _, part := range parts {
+		token := strings.TrimSpace(part)
+		if token == "" {
+			continue
+		}
+		if strings.Contains(token, "/") {
+			prefix, err := netip.ParsePrefix(token)
+			if err != nil {
+				return nil, fmt.Errorf("invalid trusted proxy CIDR %q: %w", token, err)
+			}
+			addr := prefix.Addr().Unmap()
+			bits := prefix.Bits()
+			if prefix.Addr().Is4In6() {
+				bits -= 96
+			}
+			prefixes = append(prefixes, netip.PrefixFrom(addr, bits).Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(token)
+		if err != nil {
+			return nil, fmt.Errorf("invalid trusted proxy IP %q: %w", token, err)
+		}
+		addr = addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
 }
 
 // WithMetricsToken gates the /metrics endpoint behind a bearer token. When the
@@ -360,29 +408,27 @@ func optionalString(value string) *string {
 func (s *Server) Routes() http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
-	router.Use(middleware.RealIP)
 	router.Use(s.logRequests)
-	router.Use(s.limitRequests)
 	router.Use(middleware.Recoverer)
 
 	strict := s.openAPIStrictHandler()
 
 	router.Get("/healthz", strict.GetHealthz)
 	router.Get("/readyz", s.handleReadyz)
-	router.Get("/v1/version", strict.GetV1Version)
-	router.Get("/metrics", s.handleMetrics)
-	router.Get("/v1/service/app/get", s.legacyDaemonApplication)
-	router.Get("/v1/service/command", s.legacyDaemonCommandWebsocket)
-	router.Post("/v1/service/command/daemon_set/inject", s.legacyDaemonSetInject)
-	router.Get("/v1/service/dl/agent/info", s.legacyDaemonArtifactInfo)
-	router.Get("/v1/service/dl/agent", s.daemonArtifactDownload)
-	router.Get("/v2/service/dl/agent", s.daemonArtifactDownload)
+
+	router.Group(func(limited chi.Router) {
+		limited.Use(s.limitByClientIP)
+		limited.Get("/v1/version", strict.GetV1Version)
+		limited.Get("/metrics", s.handleMetrics)
+	})
 
 	router.Route("/api/v1", func(api chi.Router) {
-		api.Post("/auth/login", s.throttleLogin(strict.PostApiV1AuthLogin))
+		api.With(s.limitByClientIP).Post("/auth/login", s.throttleLogin(strict.PostApiV1AuthLogin))
 
 		api.Group(func(private chi.Router) {
+			private.Use(s.limitByClientIP)
 			private.Use(s.requireAuthenticatedUser)
+			private.Use(s.limitAuthenticatedUser)
 			private.With(s.requirePermission(permissionReadProfile)).Get("/me", strict.GetApiV1Me)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications", strict.GetApiV1Applications)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications/export", strict.GetApiV1ApplicationsExport)
@@ -390,11 +436,6 @@ func (s *Server) Routes() http.Handler {
 				strict.GetApiV1Agents(w, r, agentQueryParams(r))
 			})
 			private.With(s.requirePermission(permissionManageAgents)).Post("/agents/batch-delete", strict.PostApiV1AgentsBatchDelete)
-			private.With(s.requirePermission(permissionReadDaemon)).Get("/agent-artifacts", strict.GetApiV1AgentArtifacts)
-			private.With(s.requirePermission(permissionManageDaemon)).Post("/agent-artifacts", strict.PostApiV1AgentArtifacts)
-			private.With(s.requirePermission(permissionManageDaemon)).Get("/daemon/token", strict.GetApiV1DaemonToken)
-			private.With(s.requirePermission(permissionManageDaemon)).Post("/daemon/token/reset", strict.PostApiV1DaemonTokenReset)
-			private.With(s.requirePermission(permissionReadDaemon)).Get("/daemon/workloads", strict.GetApiV1DaemonWorkloads)
 			private.With(s.requirePermission(permissionReadPolicies)).Get("/policies", strict.GetApiV1Policies)
 			private.With(s.requirePermission(permissionReadPolicies)).Get("/policies/algorithms", strict.GetApiV1PoliciesAlgorithms)
 			private.With(s.requirePermission(permissionReadEvents)).Get("/events/attack", func(w http.ResponseWriter, r *http.Request) {
@@ -525,12 +566,6 @@ func (s *Server) Routes() http.Handler {
 			private.With(s.requirePermission(permissionManageAgents)).Post("/agents/{agentID}/ignore", func(w http.ResponseWriter, r *http.Request) {
 				strict.PostApiV1AgentsAgentIDIgnore(w, r, chi.URLParam(r, "agentID"))
 			})
-			private.With(s.requirePermission(permissionManageDaemon)).Post("/daemon/workloads/{workloadID}/bind", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1DaemonWorkloadsWorkloadIDBind(w, r, chi.URLParam(r, "workloadID"))
-			})
-			private.With(s.requirePermission(permissionManageDaemon)).Post("/daemon/workloads/{workloadID}/unbind", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1DaemonWorkloadsWorkloadIDUnbind(w, r, chi.URLParam(r, "workloadID"))
-			})
 			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies", strict.PostApiV1Policies)
 			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/versions", func(w http.ResponseWriter, r *http.Request) {
 				strict.PostApiV1PoliciesPolicyIDVersions(w, r, chi.URLParam(r, "policyID"))
@@ -573,82 +608,69 @@ func (s *Server) Routes() http.Handler {
 			})
 		})
 
-		api.Post("/agents/register", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitByClientIP, s.requireAuthenticatedApp, s.limitAuthenticatedApp).Post("/agents/register", func(w http.ResponseWriter, r *http.Request) {
 			strict.PostApiV1AgentsRegister(w, r, generated.PostApiV1AgentsRegisterParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
-		api.Post("/agents/{agentID}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitByClientIP, s.requireAuthenticatedAgent, s.limitAuthenticatedAgent).Post("/agents/{agentID}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
 			strict.PostApiV1AgentsAgentIDHeartbeat(w, r, chi.URLParam(r, "agentID"), generated.PostApiV1AgentsAgentIDHeartbeatParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
-		api.Get("/agents/{agentID}/policy", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitByClientIP, s.requireAuthenticatedAgent, s.limitAuthenticatedAgent).Get("/agents/{agentID}/policy", func(w http.ResponseWriter, r *http.Request) {
 			strict.GetApiV1AgentsAgentIDPolicy(w, r, chi.URLParam(r, "agentID"), generated.GetApiV1AgentsAgentIDPolicyParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
-		api.Post("/daemon/workloads/report", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1DaemonWorkloadsReport(w, r, generated.PostApiV1DaemonWorkloadsReportParams{
-				XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+		api.Group(func(ingest chi.Router) {
+			ingest.Use(s.limitByClientIP)
+			ingest.Use(s.requireAuthenticatedApp)
+			ingest.Use(s.limitAuthenticatedApp)
+			ingest.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsAttack(w, r, generated.PostApiV1EventsAttackParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/daemon/injection-reports", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1DaemonInjectionReports(w, r, generated.PostApiV1DaemonInjectionReportsParams{
-				XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+			ingest.Post("/events/hook", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsHook(w, r, generated.PostApiV1EventsHookParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Get("/daemon/commands", func(w http.ResponseWriter, r *http.Request) {
-			strict.GetApiV1DaemonCommands(w, r, generated.GetApiV1DaemonCommandsParams{
-				XOhMyRaspDaemonToken: r.Header.Get("X-OhMyRasp-Daemon-Token"),
+			ingest.Post("/events/performance", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsPerformance(w, r, generated.PostApiV1EventsPerformanceParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Get("/daemon/app", s.daemonApplication)
-		api.Get("/daemon/artifacts/agent/info", s.daemonArtifactInfo)
-		api.Get("/daemon/artifacts/agent", s.daemonArtifactDownload)
-		api.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsAttack(w, r, generated.PostApiV1EventsAttackParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/events/crash", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsCrash(w, r, generated.PostApiV1EventsCrashParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/events/hook", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsHook(w, r, generated.PostApiV1EventsHookParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/events/error", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsError(w, r, generated.PostApiV1EventsErrorParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/events/performance", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsPerformance(w, r, generated.PostApiV1EventsPerformanceParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/dependencies", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1Dependencies(w, r, generated.PostApiV1DependenciesParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
-		})
-		api.Post("/events/crash", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsCrash(w, r, generated.PostApiV1EventsCrashParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-			})
-		})
-		api.Post("/events/error", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1EventsError(w, r, generated.PostApiV1EventsErrorParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-			})
-		})
-		api.Post("/dependencies", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1Dependencies(w, r, generated.PostApiV1DependenciesParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-			})
-		})
-		api.Post("/baseline-findings", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1BaselineFindings(w, r, generated.PostApiV1BaselineFindingsParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+			ingest.Post("/baseline-findings", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1BaselineFindings(w, r, generated.PostApiV1BaselineFindingsParams{
+					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
+					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
+				})
 			})
 		})
 	})
@@ -656,45 +678,88 @@ func (s *Server) Routes() http.Handler {
 	return router
 }
 
-func (s *Server) limitRequests(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.rateLimiter == nil || s.rateLimit <= 0 || !shouldRateLimit(r.URL.Path) {
-			next.ServeHTTP(w, r)
-			return
+func (s *Server) limitByClientIP(next http.Handler) http.Handler {
+	return s.limitByKey(func(r *http.Request) string {
+		return "ip:" + s.clientIP(r)
+	})(next)
+}
+
+func (s *Server) limitAuthenticatedUser(next http.Handler) http.Handler {
+	return s.limitByKey(func(r *http.Request) string {
+		userID := userFromContext(r.Context()).ID
+		if userID == "" {
+			return ""
 		}
-		decision, err := s.rateLimiter.Allow(r.Context(), rateLimitKey(r), s.rateLimit, s.rateLimitWindow)
-		if err != nil {
-			// The limiter backend is unavailable. Fail OPEN for ordinary traffic
-			// to preserve availability, but fail CLOSED for the login endpoint so
-			// a backend outage cannot be used to bypass brute-force protection.
-			if isLoginRequest(r) {
-				s.logger.Warn("rate limiter unavailable, refusing login", "error", err)
-				writeErrorResponse(w, http.StatusServiceUnavailable, "rate_limiter_unavailable", "login temporarily unavailable")
+		return "user:" + userID
+	})(next)
+}
+
+func (s *Server) limitAuthenticatedAgent(next http.Handler) http.Handler {
+	return s.limitByKey(func(r *http.Request) string {
+		agentID := chi.URLParam(r, "agentID")
+		if agentID == "" {
+			return ""
+		}
+		return "agent:" + agentID
+	})(next)
+}
+
+func (s *Server) limitAuthenticatedApp(next http.Handler) http.Handler {
+	return s.limitByKey(func(r *http.Request) string {
+		appID := r.Header.Get("X-OhMyRasp-App-ID")
+		if appID == "" {
+			return ""
+		}
+		return "app:" + appID
+	})(next)
+}
+
+func (s *Server) limitByKey(keyFn func(*http.Request) string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if s.rateLimiter == nil || s.rateLimit <= 0 || !shouldRateLimit(r.URL.Path) {
+				next.ServeHTTP(w, r)
 				return
 			}
-			s.logger.Warn("rate limiter failed open", "error", err)
+			key := keyFn(r)
+			if key == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			decision, err := s.rateLimiter.Allow(r.Context(), key, s.rateLimit, s.rateLimitWindow)
+			if err != nil {
+				// The limiter backend is unavailable. Fail OPEN for ordinary traffic
+				// to preserve availability, but fail CLOSED for the login endpoint so
+				// a backend outage cannot be used to bypass brute-force protection.
+				if isLoginRequest(r) {
+					s.logger.Warn("rate limiter unavailable, refusing login", "error", err)
+					writeErrorResponse(w, http.StatusServiceUnavailable, "rate_limiter_unavailable", "login temporarily unavailable")
+					return
+				}
+				s.logger.Warn("rate limiter failed open", "error", err)
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("X-RateLimit-Limit", strconv.FormatInt(decision.Limit, 10))
+			w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(decision.Remaining, 10))
+			if !decision.Allowed {
+				w.Header().Set("Retry-After", strconv.FormatInt(maxInt64(1, int64(decision.RetryAfter/time.Second)), 10))
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{
+					"error":       "rate_limited",
+					"message":     "too many requests",
+					"retry_after": decision.RetryAfter.String(),
+					"status":      strconv.Itoa(http.StatusTooManyRequests),
+				})
+				return
+			}
 			next.ServeHTTP(w, r)
-			return
-		}
-		w.Header().Set("X-RateLimit-Limit", strconv.FormatInt(decision.Limit, 10))
-		w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(decision.Remaining, 10))
-		if !decision.Allowed {
-			w.Header().Set("Retry-After", strconv.FormatInt(maxInt64(1, int64(decision.RetryAfter/time.Second)), 10))
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{
-				"error":       "rate_limited",
-				"message":     "too many requests",
-				"retry_after": decision.RetryAfter.String(),
-				"status":      strconv.Itoa(http.StatusTooManyRequests),
-			})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+		})
+	}
 }
 
 // shouldRateLimit reports whether a path is subject to request rate limiting.
-// Everything is throttled except the cheap liveness/readiness probes, so the
-// previously unprotected /metrics and daemon /v1/service/* routes are covered.
+// Everything is throttled except the cheap liveness/readiness probes, so
+// endpoints such as /metrics and /v1/version are covered.
 func shouldRateLimit(path string) bool {
 	switch path {
 	case "/healthz", "/readyz":
@@ -763,404 +828,6 @@ func bearerToken(r *http.Request) string {
 	return strings.TrimSpace(token)
 }
 
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	session, user, err := s.store.Login(r.Context(), input.Email, input.Password)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"session": session, "user": user})
-}
-
-func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"user": userFromRequest(r)})
-}
-
-func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
-	users, err := s.store.ListUsers(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": users})
-}
-
-func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Email    string         `json:"email"`
-		Name     string         `json:"name"`
-		Password string         `json:"password"`
-		Roles    []control.Role `json:"roles"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	user, err := s.store.CreateUser(r.Context(), userFromRequest(r).ID, control.User{
-		Email: input.Email,
-		Name:  input.Name,
-		Roles: input.Roles,
-	}, input.Password)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, user)
-}
-
-func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Name     string         `json:"name"`
-		Roles    []control.Role `json:"roles"`
-		Disabled bool           `json:"disabled"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	var disabledAt *time.Time
-	if input.Disabled {
-		disabledAt = &time.Time{}
-	}
-	user, err := s.store.UpdateUser(r.Context(), userFromRequest(r).ID, chi.URLParam(r, "userID"), control.User{
-		Name:       input.Name,
-		Roles:      input.Roles,
-		DisabledAt: disabledAt,
-	})
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, user)
-}
-
-func (s *Server) listApplications(w http.ResponseWriter, r *http.Request) {
-	apps, err := s.store.ListApplications(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": apps})
-}
-
-func (s *Server) createApplication(w http.ResponseWriter, r *http.Request) {
-	var input control.Application
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	app, err := s.store.CreateApplication(r.Context(), userFromRequest(r).ID, input)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, app)
-}
-
-func (s *Server) createEnvironment(w http.ResponseWriter, r *http.Request) {
-	var input control.Environment
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	env, err := s.store.CreateEnvironment(r.Context(), userFromRequest(r).ID, chi.URLParam(r, "appID"), input)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, env)
-}
-
-func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
-	agents, err := s.store.ListAgents(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": agents})
-}
-
-func (s *Server) registerAgent(w http.ResponseWriter, r *http.Request) {
-	var input control.Agent
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	appID := r.Header.Get("X-OhMyRasp-App-ID")
-	appSecret := r.Header.Get("X-OhMyRasp-App-Secret")
-	agent, err := s.store.RegisterAgent(r.Context(), appID, appSecret, input)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, agent)
-}
-
-func (s *Server) heartbeatAgent(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Status string `json:"status"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	agentID := chi.URLParam(r, "agentID")
-	if err := s.store.AuthorizeAgent(r.Context(), r.Header.Get("X-OhMyRasp-App-ID"), r.Header.Get("X-OhMyRasp-App-Secret"), "", agentID); err != nil {
-		s.writeError(w, err)
-		return
-	}
-	agent, err := s.store.HeartbeatAgent(r.Context(), agentID, input.Status)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, agent)
-}
-
-func (s *Server) getAgentPolicy(w http.ResponseWriter, r *http.Request) {
-	agentID := chi.URLParam(r, "agentID")
-	if err := s.store.AuthorizeAgent(r.Context(), r.Header.Get("X-OhMyRasp-App-ID"), r.Header.Get("X-OhMyRasp-App-Secret"), "", agentID); err != nil {
-		s.writeError(w, err)
-		return
-	}
-	policy, err := s.store.GetAgentPolicy(r.Context(), agentID)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, policy)
-}
-
-func (s *Server) createPolicy(w http.ResponseWriter, r *http.Request) {
-	var input control.PolicySet
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	policy, err := s.store.CreatePolicy(r.Context(), userFromRequest(r).ID, input)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, policy)
-}
-
-func (s *Server) listPolicies(w http.ResponseWriter, r *http.Request) {
-	policies, err := s.store.ListPolicies(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": policies})
-}
-
-func (s *Server) addPolicyVersion(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Rules []control.Rule `json:"rules"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	policy, err := s.store.AddPolicyVersion(r.Context(), userFromRequest(r).ID, chi.URLParam(r, "policyID"), input.Rules)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, policy)
-}
-
-func (s *Server) validateRules(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Rules []control.Rule `json:"rules"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	writeJSON(w, http.StatusOK, s.store.ValidateRules(r.Context(), input.Rules))
-}
-
-func (s *Server) testRule(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Rule  control.Rule          `json:"rule"`
-		Event control.SecurityEvent `json:"event"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	writeJSON(w, http.StatusOK, s.store.TestRule(r.Context(), input.Rule, input.Event))
-}
-
-func (s *Server) rolloutPolicy(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Version       int    `json:"version"`
-		CanaryPercent int    `json:"canary_percent"`
-		ApplicationID string `json:"application_id"`
-		EnvironmentID string `json:"environment_id"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	policy, err := s.store.RolloutPolicy(r.Context(), userFromRequest(r).ID, chi.URLParam(r, "policyID"), control.PolicyRollout{
-		Version:       input.Version,
-		CanaryPercent: input.CanaryPercent,
-		ApplicationID: input.ApplicationID,
-		EnvironmentID: input.EnvironmentID,
-	})
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, policy)
-}
-
-func (s *Server) rollbackPolicy(w http.ResponseWriter, r *http.Request) {
-	policy, err := s.store.RollbackPolicy(r.Context(), userFromRequest(r).ID, chi.URLParam(r, "policyID"))
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, policy)
-}
-
-func (s *Server) ingestEvent(eventType string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var input control.SecurityEvent
-		if !decodeJSON(w, r, &input) {
-			return
-		}
-		input.Type = eventType
-		event, err := s.store.IngestEvent(r.Context(), input)
-		if err != nil {
-			s.writeError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusAccepted, event)
-	}
-}
-
-func (s *Server) ingestDependency(w http.ResponseWriter, r *http.Request) {
-	var input control.Dependency
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	dep, err := s.store.IngestDependency(r.Context(), input)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, dep)
-}
-
-func (s *Server) listAttackEvents(w http.ResponseWriter, r *http.Request) {
-	events, err := s.store.ListEvents(r.Context(), control.SecurityEventQuery{Type: "attack"})
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": events})
-}
-
-func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
-	overview, err := s.store.Overview(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, overview)
-}
-
-func (s *Server) observability(w http.ResponseWriter, r *http.Request) {
-	report, err := s.store.Observability(r.Context(), control.ObservabilityQuery{
-		ApplicationID: r.URL.Query().Get("application_id"),
-		PolicyID:      r.URL.Query().Get("policy_id"),
-	})
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, report)
-}
-
-func (s *Server) listSystemSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.store.ListSystemSettings(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": settings})
-}
-
-func (s *Server) upsertSystemSetting(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Value map[string]any `json:"value"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	setting, err := s.store.UpsertSystemSetting(r.Context(), userFromRequest(r).ID, control.SystemSetting{
-		Key:   chi.URLParam(r, "key"),
-		Value: input.Value,
-	})
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, setting)
-}
-
-func (s *Server) listAlertRules(w http.ResponseWriter, r *http.Request) {
-	rules, err := s.store.ListAlertRules(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": rules})
-}
-
-func (s *Server) createAlertRule(w http.ResponseWriter, r *http.Request) {
-	var input control.AlertRule
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	rule, err := s.store.CreateAlertRule(r.Context(), userFromRequest(r).ID, input)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, rule)
-}
-
-func (s *Server) updateAlertRule(w http.ResponseWriter, r *http.Request) {
-	var input control.AlertRule
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	rule, err := s.store.UpdateAlertRule(r.Context(), userFromRequest(r).ID, chi.URLParam(r, "alertRuleID"), input)
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rule)
-}
-
-func (s *Server) listAlertDeliveries(w http.ResponseWriter, r *http.Request) {
-	deliveries, err := s.store.ListAlertDeliveries(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": deliveries})
-}
-
-func (s *Server) listAuditLogs(w http.ResponseWriter, r *http.Request) {
-	logs, err := s.store.ListAuditLogs(r.Context())
-	if err != nil {
-		s.writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": logs})
-}
-
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -1217,39 +884,112 @@ func hasAnyRole(user control.User, roles []control.Role) bool {
 	return false
 }
 
-func rateLimitKey(r *http.Request) string {
-	auth := r.Header.Get("Authorization")
-	token := strings.TrimPrefix(auth, "Bearer ")
-	if token != "" && token != auth {
-		return "user:" + shortHash(token)
-	}
-	agentID := chi.URLParam(r, "agentID")
-	if agentID != "" {
-		return "agent:" + agentID
-	}
-	appID := r.Header.Get("X-OhMyRasp-App-ID")
-	if appID != "" {
-		return "app:" + appID
-	}
-	return "ip:" + clientIP(r)
+func (s *Server) requireAuthenticatedAgent(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agentID := chi.URLParam(r, "agentID")
+		appID := r.Header.Get("X-OhMyRasp-App-ID")
+		appSecret := r.Header.Get("X-OhMyRasp-App-Secret")
+		if appID == "" || appSecret == "" || agentID == "" {
+			s.writeError(w, control.ErrUnauthorized)
+			return
+		}
+		if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", agentID); err != nil {
+			s.writeError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withAuthenticatedAgent(r.Context(), appID, agentID)))
+	})
 }
 
-func clientIP(r *http.Request) string {
-	host := r.RemoteAddr
-	if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
-		host = realIP
-	} else if forwardedFor := r.Header.Get("X-Forwarded-For"); forwardedFor != "" {
-		host = strings.TrimSpace(strings.Split(forwardedFor, ",")[0])
-	}
-	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
-		host = parsedHost
-	}
-	return host
+func (s *Server) requireAuthenticatedApp(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		appID := r.Header.Get("X-OhMyRasp-App-ID")
+		appSecret := r.Header.Get("X-OhMyRasp-App-Secret")
+		if appID == "" || appSecret == "" {
+			s.writeError(w, control.ErrUnauthorized)
+			return
+		}
+		if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", ""); err != nil {
+			s.writeError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
-func shortHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:8])
+func (s *Server) isTrustedProxy(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, prefix := range s.trustedProxies {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	peerHost := extractHost(r.RemoteAddr)
+	peerAddr, err := parseIP(peerHost)
+	if err != nil {
+		return peerHost
+	}
+	if len(s.trustedProxies) == 0 || !s.isTrustedProxy(peerAddr) {
+		return peerAddr.String()
+	}
+	if forwardedValues := r.Header.Values("X-Forwarded-For"); len(forwardedValues) > 0 {
+		joined := strings.Join(forwardedValues, ",")
+		if strings.TrimSpace(joined) != "" {
+			if ip, ok := s.extractForwardedForIP(joined); ok {
+				return ip
+			}
+			return peerAddr.String()
+		}
+	}
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		if addr, err := parseIP(extractHost(realIP)); err == nil {
+			return addr.String()
+		}
+	}
+	return peerAddr.String()
+}
+
+func (s *Server) extractForwardedForIP(header string) (string, bool) {
+	parts := strings.Split(header, ",")
+	var leftmostValid netip.Addr
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(parts[i])
+		if candidate == "" {
+			continue
+		}
+		addr, err := parseIP(extractHost(candidate))
+		if err != nil {
+			return "", false
+		}
+		leftmostValid = addr
+		if !s.isTrustedProxy(addr) {
+			return addr.String(), true
+		}
+	}
+	if leftmostValid.IsValid() {
+		return leftmostValid.String(), true
+	}
+	return "", false
+}
+
+func extractHost(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if parsedHost, _, err := net.SplitHostPort(trimmed); err == nil {
+		return parsedHost
+	}
+	return strings.Trim(trimmed, "[]")
+}
+
+func parseIP(host string) (netip.Addr, error) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return addr.Unmap(), nil
 }
 
 func maxInt64(left int64, right int64) int64 {
@@ -1257,16 +997,6 @@ func maxInt64(left int64, right int64) int64 {
 		return left
 	}
 	return right
-}
-
-func decodeJSON(w http.ResponseWriter, r *http.Request, out any) bool {
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(out); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": err.Error()})
-		return false
-	}
-	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

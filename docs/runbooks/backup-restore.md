@@ -8,7 +8,6 @@ Back up these components together under one timestamp:
 
 - **PostgreSQL**: users, sessions, applications, environments, Agents, policies, dependency inventory, event ingest outbox, settings, alert rules, alert deliveries, and audit logs.
 - **ClickHouse**: security events, hook/performance/crash/error detail tables, dependency observations, and overhead rollups.
-- **Agent artifacts**: uploaded Java Agent ZIP packages in the `agent-artifacts` Compose volume or the Helm artifact PVC.
 - **Valkey**: optional. Restore is not required for correctness; logins and policy pulls repopulate it.
 
 Use a maintenance window and stop API writes before taking a cold ClickHouse volume backup.
@@ -52,15 +51,6 @@ docker compose -f "$COMPOSE_FILE" exec -T valkey \
   sh -c 'valkey-cli -a "$VALKEY_PASSWORD" BGSAVE'
 docker cp "$(docker compose -f "$COMPOSE_FILE" ps -q valkey)":/data/dump.rdb \
   "$BACKUP_DIR/valkey-dump.rdb"
-```
-
-Capture uploaded Agent artifacts:
-
-```bash
-docker run --rm \
-  -v ohmyrasp-control_agent-artifacts:/data:ro \
-  -v "$BACKUP_DIR":/backup \
-  busybox sh -c 'tar czf /backup/agent-artifacts.tgz -C /data .'
 ```
 
 Record the running image and source revision with the backup:
@@ -118,22 +108,6 @@ docker compose -f "$COMPOSE_FILE" exec -T valkey \
   sh -c 'valkey-cli -a "$VALKEY_PASSWORD" FLUSHDB'
 ```
 
-Restore uploaded Agent artifacts:
-
-```bash
-export ARTIFACT_VOLUME="${COMPOSE_PROJECT_NAME}_agent-artifacts"
-docker volume rm "$ARTIFACT_VOLUME" 2>/dev/null || true
-docker volume create \
-  --label "com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
-  --label "com.docker.compose.volume=agent-artifacts" \
-  "$ARTIFACT_VOLUME"
-
-docker run --rm \
-  -v "$ARTIFACT_VOLUME":/data \
-  -v "$BACKUP_DIR":/backup \
-  busybox sh -c 'tar xzf /backup/agent-artifacts.tgz -C /data'
-```
-
 Start the stack and verify:
 
 ```bash
@@ -172,7 +146,6 @@ The `ohmyrasp-control` Helm chart does not deploy PostgreSQL, ClickHouse, or Val
 
 - PostgreSQL logical dump or managed snapshot.
 - ClickHouse snapshot or volume backup.
-- Agent artifact PVC snapshot or archive when `api.artifacts.persistence.enabled=true`.
 - Helm release values and manifest:
 
 ```bash
@@ -184,9 +157,8 @@ Restore order:
 
 1. Scale `deploy/ohmyrasp-api` and `deploy/ohmyrasp-web` to zero.
 2. Restore PostgreSQL and ClickHouse.
-3. Restore the Agent artifact PVC if persistence is enabled.
-4. Flush or restore Valkey.
-5. Reinstall the matching chart version and image tags with the saved values.
+3. Flush or restore Valkey.
+4. Reinstall the matching chart version and image tags with the saved values.
 
 ```bash
 kubectl -n ohmyrasp scale deploy/ohmyrasp-api deploy/ohmyrasp-web --replicas=0
@@ -209,4 +181,3 @@ Verify before reopening traffic:
 - Applications, Agents, Policies, System Settings, Alert Rules, Alert Deliveries, and Audit Logs load in the console.
 - Recent event counts match the recovery point objective.
 - Agents can heartbeat and pull policy.
-- Daemon artifact metadata and download succeed for at least one uploaded or filesystem Java Agent ZIP.

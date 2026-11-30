@@ -2,22 +2,33 @@ package httpapi
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
 type userContextKey struct{}
 
-func withUser(ctx context.Context, user control.User) context.Context {
-	return context.WithValue(ctx, userContextKey{}, user)
+type authenticatedAgentKey struct{}
+
+type authenticatedAgent struct {
+	appID   string
+	agentID string
 }
 
-func userFromRequest(r *http.Request) control.User {
-	return userFromContext(r.Context())
+func withUser(ctx context.Context, user control.User) context.Context {
+	return context.WithValue(ctx, userContextKey{}, user)
 }
 
 func userFromContext(ctx context.Context) control.User {
 	user, _ := ctx.Value(userContextKey{}).(control.User)
 	return user
+}
+
+func withAuthenticatedAgent(ctx context.Context, appID string, agentID string) context.Context {
+	return context.WithValue(ctx, authenticatedAgentKey{}, authenticatedAgent{appID: appID, agentID: agentID})
+}
+
+func isAuthenticatedAgent(ctx context.Context, appID string, agentID string) bool {
+	auth, ok := ctx.Value(authenticatedAgentKey{}).(authenticatedAgent)
+	return ok && auth.appID == appID && auth.agentID == agentID
 }

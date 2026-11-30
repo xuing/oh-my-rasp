@@ -141,7 +141,7 @@ const routeTree = rootRoute.addChildren([
     aliasRedirect("/settings/panel", "/access", "system"),
     aliasRedirect("/settings/alarm", "/access", "alert-rules"),
     aliasRedirect("/settings/systemInfo", "/access", "system"),
-    aliasRedirect("/settings/poolVersion", "/instances", "agent-artifacts"),
+    aliasRedirect("/settings/poolVersion", "/instances", "agent-inventory"),
     aliasRedirect("/settings/version", "/instances", "agent-inventory")
   ])
 ]);

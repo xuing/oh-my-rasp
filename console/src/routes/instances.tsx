@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { EyeOff, Eye, Trash2, Server, Tag, PackageOpen, Upload } from "lucide-react";
+import { EyeOff, Eye, Trash2, Server, Tag } from "lucide-react";
 import { api, type Agent } from "../lib/api";
 import { useAppScope } from "../lib/app-context";
 import { focusStoredSection } from "../lib/focus";
-import { useAgentArtifacts, useAgents, useApplications, useInvalidator, useMutation } from "../lib/queries";
+import { useAgents, useApplications, useInvalidator, useMutation } from "../lib/queries";
 import { PageHeader, RequireApplication, Grid } from "../components/page";
 import { Panel, Stat, QueryState, StatusDot, Table, Th, Td, Mono, Button, Badge, Segmented, Field, TextInput, SelectInput } from "../components/ui";
 import { isPrivileged } from "../lib/session";
@@ -69,7 +69,6 @@ function InstancesBody() {
       {privileged && selectedApp && (
         <RegisterAgentPanel appId={selectedApp.id} environmentIds={selectedApp.environment_ids ?? []} selectedEnvId={scope.environmentId} />
       )}
-      {privileged && <ArtifactPanel />}
 
       <div className="flex items-center justify-between">
         <Segmented
@@ -275,109 +274,4 @@ function RegisterAgentPanel({
       </form>
     </Panel>
   );
-}
-
-function ArtifactPanel() {
-  const t = useT();
-  const artifacts = useAgentArtifacts();
-  const invalidate = useInvalidator();
-  const [file, setFile] = useState<File | null>(null);
-  const [systemType, setSystemType] = useState("linux-x64");
-  const [languageVersion, setLanguageVersion] = useState("25");
-  const [message, setMessage] = useState("");
-
-  const upload = useMutation({
-    mutationFn: async () => {
-      if (!file) throw new Error("missing file");
-      const content = await fileToBase64(file);
-      return api.uploadAgentArtifact({
-        filename: file.name,
-        language: "java",
-        system_type: systemType,
-        language_version: languageVersion,
-        content_base64: content
-      });
-    },
-    onSuccess: () => {
-      setMessage(t("Artifact uploaded."));
-      setFile(null);
-      invalidate("agent-artifacts");
-    }
-  });
-
-  return (
-    <Panel
-      title={t("Agent artifacts")}
-      eyebrow={t("Upgrade")}
-      data-section="agent-artifacts"
-      tabIndex={-1}
-      actions={
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (file) upload.mutate();
-          }}
-        >
-          <TextInput className="w-32" value={systemType} onChange={(e) => setSystemType(e.target.value)} aria-label={t("System type")} />
-          <TextInput className="w-24" value={languageVersion} onChange={(e) => setLanguageVersion(e.target.value)} aria-label={t("JDK version")} />
-          <input
-            className="max-w-[190px] text-[12px] text-faint file:mr-2 file:rounded file:border-0 file:bg-raised file:px-2 file:py-1 file:text-muted"
-            type="file"
-            accept=".zip,application/zip"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
-          <Button size="sm" variant="primary" type="submit" disabled={!file || upload.isPending}>
-            <Upload className="h-3.5 w-3.5" /> {t("Upload")}
-          </Button>
-        </form>
-      }
-      flush
-    >
-      {message && <div className="mx-5 mb-3 text-[12px] text-signal">{message}</div>}
-      <QueryState isLoading={artifacts.isLoading} isError={artifacts.isError} error={artifacts.error} isEmpty={(artifacts.data?.items ?? []).length === 0} emptyTitle={t("No Agent artifacts discovered")} emptyIcon={<PackageOpen className="h-5 w-5" />}>
-        <Table>
-          <thead>
-            <tr>
-              <Th>{t("Artifact")}</Th>
-              <Th>{t("Runtime")}</Th>
-              <Th>{t("Size")}</Th>
-              <Th>MD5</Th>
-              <Th>{t("Updated")}</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {(artifacts.data?.items ?? []).map((artifact) => (
-              <tr key={`${artifact.filename}-${artifact.md5}`}>
-                <Td>
-                  <div className="text-[13px] text-ink">{artifact.filename}</div>
-                  <Mono className="text-[11px] text-faint">{artifact.source ?? "managed"}</Mono>
-                </Td>
-                <Td>
-                  {artifact.language} {artifact.language_version} · {artifact.system_type}
-                </Td>
-                <Td>{Math.ceil(artifact.size / 1024)} KiB</Td>
-                <Td>
-                  <Mono className="text-[11px]">{artifact.md5}</Mono>
-                </Td>
-                <Td>{relativeTime(artifact.updated_at)}</Td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </QueryState>
-    </Panel>
-  );
-}
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => {
-      const result = String(reader.result ?? "");
-      resolve(result.includes(",") ? result.split(",", 2)[1] : result);
-    };
-    reader.readAsDataURL(file);
-  });
 }

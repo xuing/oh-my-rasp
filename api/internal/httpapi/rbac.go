@@ -12,8 +12,6 @@ const (
 	permissionManageApplications  permission = "applications:manage"
 	permissionReadAgents          permission = "agents:read"
 	permissionManageAgents        permission = "agents:manage"
-	permissionReadDaemon          permission = "daemon:read"
-	permissionManageDaemon        permission = "daemon:manage"
 	permissionReadPolicies        permission = "policies:read"
 	permissionManagePolicies      permission = "policies:manage"
 	permissionEvaluatePolicies    permission = "policies:evaluate"
@@ -36,8 +34,6 @@ var permissionMatrix = map[permission][]control.Role{
 	permissionManageApplications:  {control.RoleAdmin, control.RoleSecurityEngineer},
 	permissionReadAgents:          allHumanRoles(),
 	permissionManageAgents:        {control.RoleAdmin, control.RoleSecurityEngineer},
-	permissionReadDaemon:          allHumanRoles(),
-	permissionManageDaemon:        {control.RoleAdmin, control.RoleSecurityEngineer},
 	permissionReadPolicies:        allHumanRoles(),
 	permissionManagePolicies:      {control.RoleAdmin, control.RoleSecurityEngineer},
 	permissionEvaluatePolicies:    {control.RoleAdmin, control.RoleSecurityEngineer},

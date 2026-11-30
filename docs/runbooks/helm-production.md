@@ -1,10 +1,10 @@
 # Helm Production Install Runbook
 
-This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api`, `ohmyrasp-web`, the `ohmyrasp-migrate` pre-install/pre-upgrade hook Job, Services, optional Secret, optional PVC, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
+This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api` (with an optional `migrate` initContainer), `ohmyrasp-web`, the `ohmyrasp-web-nginx` ConfigMap, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
 
 ## Backing Service Secret
 
-Keep DSNs and Valkey credentials in a Kubernetes Secret in production. Either let the chart create it:
+Keep DSNs, Valkey credentials, the bootstrap admin password, and optional metrics bearer token in a Kubernetes Secret in production. Either let the chart create it:
 
 ```yaml
 secrets:
@@ -16,6 +16,8 @@ secrets:
     valkeyAddr: valkey.example:6379
     valkeyUsername: ohmyrasp
     valkeyPassword: <password>
+    bootstrapAdminPassword: <strong-admin-password>
+    metricsToken: <optional-metrics-bearer-token>
 ```
 
 Or reference an existing Secret:
@@ -25,7 +27,7 @@ secrets:
   existingSecret: ohmyrasp-control-env
 ```
 
-An existing Secret must provide these keys:
+An existing Secret must provide these keys (`OHMYRASP_METRICS_TOKEN` is optional):
 
 ```text
 OHMYRASP_POSTGRES_DSN
@@ -33,52 +35,29 @@ OHMYRASP_CLICKHOUSE_DSN
 OHMYRASP_VALKEY_ADDR
 OHMYRASP_VALKEY_USERNAME
 OHMYRASP_VALKEY_PASSWORD
+OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+OHMYRASP_METRICS_TOKEN
 ```
 
-When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only).
+When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only); `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` still references `ohmyrasp-control-env` unless `api.env.bootstrapAdminPassword` is explicitly set.
 
-## Agent Artifact Storage
-
-The API serves uploaded (`ohmyrasp-agent-<language>-<system_type>-<language_version>.zip`) or pre-staged filesystem Java Agent ZIP packages from `OHMYRASP_AGENT_ARTIFACT_DIR` (`/var/lib/ohmyrasp/artifacts` by default; generated bootstrap ZIPs are not created by the API):
-
-```yaml
-api:
-  artifacts:
-    enabled: true
-    mountPath: /var/lib/ohmyrasp/artifacts
-```
-
-Enable a PVC (`ohmyrasp-agent-artifacts`) so uploaded ZIPs survive pod replacement:
-
-```yaml
-api:
-  artifacts:
-    persistence:
-      enabled: true
-      storageClassName: fast-retain
-      size: 20Gi
-```
-
-Or bind a pre-created claim:
-
-```yaml
-api:
-  artifacts:
-    persistence:
-      enabled: true
-      existingClaim: ohmyrasp-agent-artifacts
-```
+Background worker tuning (`api.env.alertDelivery*`, `api.env.eventOutboxDrain*`), `api.env.metricsCacheTtl`, and `api.env.trustedProxies` (`OHMYRASP_TRUSTED_PROXIES`, comma-separated proxy/ingress IPs or CIDRs; empty by default so forwarded headers are ignored unless explicitly trusted) are exposed in `values.yaml`. `api.replicas` defaults to `1` so alert delivery and outbox drain workers do not duplicate work across replicas.
 
 ## Ingress and TLS
 
-Enable ingress for `ohmyrasp-web`. The web nginx container proxies `/api/` to `ohmyrasp-api`, so one host serves both the console and API:
+Enable ingress for `ohmyrasp-web`. The web nginx container proxies `/api/` to `ohmyrasp-api`, so one host serves both the console and API. Set `api.env.trustedProxies` to your cluster pod/ingress CIDR if you want API rate limiting and login throttling to honor `X-Forwarded-For` from the reverse proxy:
 
 ```yaml
+api:
+  env:
+    trustedProxies: "10.0.0.0/8"
+
 ingress:
   enabled: true
   className: nginx
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
   hosts:
     - host: rasp.example.com
       paths:
@@ -253,7 +232,7 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   --wait
 ```
 
-Verify rollout (`ohmyrasp-migrate` uses `before-hook-creation,hook-succeeded`, so Helm deletes the Job after it succeeds):
+Verify rollout (when `migrations.enabled=true`, the `migrate` initContainer in `ohmyrasp-api` runs `/ohmyrasp-migrate` after the release ServiceAccount and Secret exist, before the API container starts):
 
 ```bash
 kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api

@@ -47,6 +47,37 @@ spec:
       topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if .Values.migrations.enabled }}
+      initContainers:
+        - name: migrate
+          image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}"
+          command: ["/ohmyrasp-migrate"]
+          securityContext:
+            {{- include "ohmyrasp.containerSecurityContext" (dict "Values" .Values "componentSecurityContext" .Values.migrations.securityContext) | nindent 12 }}
+          env:
+            - name: OHMYRASP_POSTGRES_DSN
+              {{- if include "ohmyrasp.useSecretEnv" . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ohmyrasp.secretName" . }}
+                  key: OHMYRASP_POSTGRES_DSN
+              {{- else }}
+              value: {{ .Values.api.env.postgresDsn | quote }}
+              {{- end }}
+            - name: OHMYRASP_CLICKHOUSE_DSN
+              {{- if include "ohmyrasp.useSecretEnv" . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ohmyrasp.secretName" . }}
+                  key: OHMYRASP_CLICKHOUSE_DSN
+              {{- else }}
+              value: {{ .Values.api.env.clickhouseDsn | quote }}
+              {{- end }}
+          {{- with .Values.migrations.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- end }}
       containers:
         - name: api
           image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}"
@@ -102,19 +133,63 @@ spec:
               {{- else }}
               value: {{ .Values.api.env.valkeyPassword | quote }}
               {{- end }}
+            {{- if .Values.api.env.bootstrapAdminEmail }}
+            - name: OHMYRASP_BOOTSTRAP_ADMIN_EMAIL
+              value: {{ .Values.api.env.bootstrapAdminEmail | quote }}
+            {{- end }}
+            - name: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+              {{- if include "ohmyrasp.useSecretEnv" . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ohmyrasp.secretName" . }}
+                  key: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+              {{- else if .Values.api.env.bootstrapAdminPassword }}
+              value: {{ .Values.api.env.bootstrapAdminPassword | quote }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ohmyrasp.secretName" . }}
+                  key: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+              {{- end }}
+            {{- if .Values.api.env.bootstrapAdminName }}
+            - name: OHMYRASP_BOOTSTRAP_ADMIN_NAME
+              value: {{ .Values.api.env.bootstrapAdminName | quote }}
+            {{- end }}
+            {{- if include "ohmyrasp.useSecretEnv" . }}
+            - name: OHMYRASP_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ohmyrasp.secretName" . }}
+                  key: OHMYRASP_METRICS_TOKEN
+                  optional: true
+            {{- else if .Values.api.env.metricsToken }}
+            - name: OHMYRASP_METRICS_TOKEN
+              value: {{ .Values.api.env.metricsToken | quote }}
+            {{- end }}
+            - name: OHMYRASP_METRICS_CACHE_TTL
+              value: {{ .Values.api.env.metricsCacheTtl | quote }}
+            {{- if .Values.api.env.trustedProxies }}
+            - name: OHMYRASP_TRUSTED_PROXIES
+              value: {{ .Values.api.env.trustedProxies | quote }}
+            {{- end }}
             - name: OHMYRASP_RATE_LIMIT
               value: {{ .Values.api.env.rateLimit | quote }}
             - name: OHMYRASP_RATE_LIMIT_WINDOW
               value: {{ .Values.api.env.rateLimitWindow | quote }}
-            {{- if .Values.api.artifacts.enabled }}
-            - name: OHMYRASP_AGENT_ARTIFACT_DIR
-              value: {{ .Values.api.artifacts.mountPath | quote }}
-            {{- end }}
-          {{- if .Values.api.artifacts.enabled }}
-          volumeMounts:
-            - name: agent-artifacts
-              mountPath: {{ .Values.api.artifacts.mountPath | quote }}
-          {{- end }}
+            - name: OHMYRASP_ALERT_DELIVERY_ENABLED
+              value: {{ .Values.api.env.alertDeliveryEnabled | quote }}
+            - name: OHMYRASP_ALERT_DELIVERY_INTERVAL
+              value: {{ .Values.api.env.alertDeliveryInterval | quote }}
+            - name: OHMYRASP_ALERT_DELIVERY_TIMEOUT
+              value: {{ .Values.api.env.alertDeliveryTimeout | quote }}
+            - name: OHMYRASP_ALERT_DELIVERY_BATCH_SIZE
+              value: {{ .Values.api.env.alertDeliveryBatchSize | quote }}
+            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_ENABLED
+              value: {{ .Values.api.env.eventOutboxDrainEnabled | quote }}
+            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_INTERVAL
+              value: {{ .Values.api.env.eventOutboxDrainInterval | quote }}
+            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_BATCH_SIZE
+              value: {{ .Values.api.env.eventOutboxDrainBatchSize | quote }}
           readinessProbe:
             httpGet:
               path: /readyz
@@ -127,13 +202,3 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-      {{- if .Values.api.artifacts.enabled }}
-      volumes:
-        - name: agent-artifacts
-          {{- if .Values.api.artifacts.persistence.enabled }}
-          persistentVolumeClaim:
-            claimName: {{ default "ohmyrasp-agent-artifacts" .Values.api.artifacts.persistence.existingClaim | quote }}
-          {{- else }}
-          emptyDir: {}
-          {{- end }}
-      {{- end }}

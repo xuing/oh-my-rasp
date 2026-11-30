@@ -168,105 +168,6 @@ func (s *strictServer) PostApiV1ApplicationsAppIDSecretRotate(ctx context.Contex
 	return generated.PostApiV1ApplicationsAppIDSecretRotate200JSONResponse(openAPIApplication(application)), nil
 }
 
-func (s *strictServer) GetApiV1DaemonToken(ctx context.Context, _ generated.GetApiV1DaemonTokenRequestObject) (generated.GetApiV1DaemonTokenResponseObject, error) {
-	token, err := s.server.store.DaemonAccessToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return generated.GetApiV1DaemonToken200JSONResponse(openAPIDaemonAccessToken(token)), nil
-}
-
-func (s *strictServer) PostApiV1DaemonTokenReset(ctx context.Context, _ generated.PostApiV1DaemonTokenResetRequestObject) (generated.PostApiV1DaemonTokenResetResponseObject, error) {
-	token, err := s.server.store.ResetDaemonAccessToken(ctx, userFromContext(ctx).ID)
-	if err != nil {
-		return nil, err
-	}
-	return generated.PostApiV1DaemonTokenReset200JSONResponse(openAPIDaemonAccessToken(token)), nil
-}
-
-func (s *strictServer) GetApiV1DaemonWorkloads(ctx context.Context, _ generated.GetApiV1DaemonWorkloadsRequestObject) (generated.GetApiV1DaemonWorkloadsResponseObject, error) {
-	workloads, err := s.server.store.ListDaemonWorkloads(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return generated.GetApiV1DaemonWorkloads200JSONResponse{Items: openAPIDaemonWorkloads(workloads)}, nil
-}
-
-func (s *strictServer) GetApiV1DaemonCommands(ctx context.Context, request generated.GetApiV1DaemonCommandsRequestObject) (generated.GetApiV1DaemonCommandsResponseObject, error) {
-	commands, err := s.server.store.ListDaemonCommands(ctx, request.Params.XOhMyRaspDaemonToken)
-	if err != nil {
-		return nil, err
-	}
-	return generated.GetApiV1DaemonCommands200JSONResponse{Items: openAPIDaemonCommandGroups(commands)}, nil
-}
-
-func (s *strictServer) GetApiV1AgentArtifacts(context.Context, generated.GetApiV1AgentArtifactsRequestObject) (generated.GetApiV1AgentArtifactsResponseObject, error) {
-	catalog, err := s.server.agentArtifactCatalog()
-	if err != nil {
-		return nil, err
-	}
-	return generated.GetApiV1AgentArtifacts200JSONResponse(catalog), nil
-}
-
-func (s *strictServer) PostApiV1AgentArtifacts(ctx context.Context, request generated.PostApiV1AgentArtifactsRequestObject) (generated.PostApiV1AgentArtifactsResponseObject, error) {
-	if request.Body == nil {
-		return nil, control.ErrInvalid
-	}
-	item, err := s.server.uploadAgentArtifact(ctx, userFromContext(ctx).ID, *request.Body)
-	if err != nil {
-		return nil, err
-	}
-	return generated.PostApiV1AgentArtifacts201JSONResponse(item), nil
-}
-
-func (s *strictServer) PostApiV1DaemonWorkloadsReport(ctx context.Context, request generated.PostApiV1DaemonWorkloadsReportRequestObject) (generated.PostApiV1DaemonWorkloadsReportResponseObject, error) {
-	if request.Body == nil {
-		return nil, control.ErrInvalid
-	}
-	workloads, err := s.server.store.ReportDaemonWorkloads(ctx, request.Params.XOhMyRaspDaemonToken, controlDaemonWorkloadReportFromOpenAPI(*request.Body))
-	if err != nil {
-		return nil, err
-	}
-	return generated.PostApiV1DaemonWorkloadsReport200JSONResponse{Items: openAPIDaemonWorkloads(workloads)}, nil
-}
-
-func (s *strictServer) PostApiV1DaemonInjectionReports(ctx context.Context, request generated.PostApiV1DaemonInjectionReportsRequestObject) (generated.PostApiV1DaemonInjectionReportsResponseObject, error) {
-	if request.Body == nil {
-		return nil, control.ErrInvalid
-	}
-	workload, err := s.server.store.ReportDaemonInjection(ctx, request.Params.XOhMyRaspDaemonToken, control.DaemonInjectionReport{
-		WorkloadID:    request.Body.WorkloadId,
-		Status:        string(request.Body.Status),
-		HelperID:      stringFromPointer(request.Body.HelperId),
-		HelperVersion: stringFromPointer(request.Body.HelperVersion),
-		Error:         stringFromPointer(request.Body.Error),
-		ReportedAt:    timeFromPointer(request.Body.ReportedAt),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return generated.PostApiV1DaemonInjectionReports200JSONResponse(openAPIDaemonWorkload(workload)), nil
-}
-
-func (s *strictServer) PostApiV1DaemonWorkloadsWorkloadIDBind(ctx context.Context, request generated.PostApiV1DaemonWorkloadsWorkloadIDBindRequestObject) (generated.PostApiV1DaemonWorkloadsWorkloadIDBindResponseObject, error) {
-	if request.Body == nil {
-		return nil, control.ErrInvalid
-	}
-	workload, err := s.server.store.BindDaemonWorkload(ctx, userFromContext(ctx).ID, request.WorkloadID, request.Body.ApplicationId)
-	if err != nil {
-		return nil, err
-	}
-	return generated.PostApiV1DaemonWorkloadsWorkloadIDBind200JSONResponse(openAPIDaemonWorkload(workload)), nil
-}
-
-func (s *strictServer) PostApiV1DaemonWorkloadsWorkloadIDUnbind(ctx context.Context, request generated.PostApiV1DaemonWorkloadsWorkloadIDUnbindRequestObject) (generated.PostApiV1DaemonWorkloadsWorkloadIDUnbindResponseObject, error) {
-	workload, err := s.server.store.UnbindDaemonWorkload(ctx, userFromContext(ctx).ID, request.WorkloadID)
-	if err != nil {
-		return nil, err
-	}
-	return generated.PostApiV1DaemonWorkloadsWorkloadIDUnbind200JSONResponse(openAPIDaemonWorkload(workload)), nil
-}
-
 func (s *strictServer) GetApiV1Agents(ctx context.Context, request generated.GetApiV1AgentsRequestObject) (generated.GetApiV1AgentsResponseObject, error) {
 	// TODO(tenant-isolation): restrict to applications the caller is entitled to;
 	// the application_id filter here is caller-supplied, not enforced. Tracked as
@@ -734,6 +635,9 @@ func (s *strictServer) authorizeAgent(ctx context.Context, appID string, appSecr
 	if appID == "" || appSecret == "" || agentID == "" {
 		return control.ErrUnauthorized
 	}
+	if environmentID == "" && isAuthenticatedAgent(ctx, appID, agentID) {
+		return nil
+	}
 	return s.server.store.AuthorizeAgent(ctx, appID, appSecret, environmentID, agentID)
 }
 
@@ -1066,111 +970,6 @@ func openAPIAgentBatchOperationReport(report control.AgentBatchOperationReport) 
 	}
 }
 
-func openAPIDaemonAccessToken(token control.DaemonAccessToken) generated.DaemonAccessToken {
-	return generated.DaemonAccessToken{
-		AccessToken: token.AccessToken,
-		UpdatedAt:   token.UpdatedAt,
-	}
-}
-
-func openAPIDaemonWorkloads(workloads []control.DaemonWorkload) []generated.DaemonWorkload {
-	result := make([]generated.DaemonWorkload, 0, len(workloads))
-	for _, workload := range workloads {
-		result = append(result, openAPIDaemonWorkload(workload))
-	}
-	return result
-}
-
-func openAPIDaemonCommandGroups(commands []control.DaemonCommandGroup) []generated.DaemonCommandGroup {
-	result := make([]generated.DaemonCommandGroup, 0, len(commands))
-	for _, command := range commands {
-		result = append(result, generated.DaemonCommandGroup{
-			ApplicationId:     command.ApplicationID,
-			ApplicationSecret: command.ApplicationSecret,
-			Language:          generated.DaemonCommandGroupLanguage(command.Language),
-			Workloads:         openAPIDaemonWorkloads(command.Workloads),
-		})
-	}
-	return result
-}
-
-func openAPIDaemonWorkload(workload control.DaemonWorkload) generated.DaemonWorkload {
-	var appID *string
-	if workload.ApplicationID != "" {
-		appID = &workload.ApplicationID
-	}
-	var pid *int
-	if workload.PID != 0 {
-		pid = &workload.PID
-	}
-	var cmdline *[]string
-	if len(workload.Cmdline) > 0 {
-		copied := append([]string(nil), workload.Cmdline...)
-		cmdline = &copied
-	}
-	var containerID *string
-	if workload.ContainerID != "" {
-		containerID = &workload.ContainerID
-	}
-	var containerName *string
-	if workload.ContainerName != "" {
-		containerName = &workload.ContainerName
-	}
-	var imageID *string
-	if workload.ImageID != "" {
-		imageID = &workload.ImageID
-	}
-	var imageTag *string
-	if workload.ImageTag != "" {
-		imageTag = &workload.ImageTag
-	}
-	var injectionStatus *generated.DaemonWorkloadInjectionStatus
-	if workload.InjectionStatus != "" {
-		status := generated.DaemonWorkloadInjectionStatus(workload.InjectionStatus)
-		injectionStatus = &status
-	}
-	var injectionError *string
-	if workload.InjectionError != "" {
-		injectionError = &workload.InjectionError
-	}
-	var injectionHelperID *string
-	if workload.InjectionHelperID != "" {
-		injectionHelperID = &workload.InjectionHelperID
-	}
-	var injectionHelperVersion *string
-	if workload.InjectionHelperVersion != "" {
-		injectionHelperVersion = &workload.InjectionHelperVersion
-	}
-	var injectionReportedAt *time.Time
-	if !workload.InjectionReportedAt.IsZero() {
-		injectionReportedAt = &workload.InjectionReportedAt
-	}
-	var injectionStatusUpdatedAt *time.Time
-	if !workload.InjectionStatusUpdatedAt.IsZero() {
-		injectionStatusUpdatedAt = &workload.InjectionStatusUpdatedAt
-	}
-	return generated.DaemonWorkload{
-		Id:                       workload.ID,
-		ApplicationId:            appID,
-		NodeName:                 workload.NodeName,
-		Type:                     generated.DaemonWorkloadType(workload.Type),
-		Pid:                      pid,
-		Cmdline:                  cmdline,
-		ContainerId:              containerID,
-		ContainerName:            containerName,
-		ImageId:                  imageID,
-		ImageTag:                 imageTag,
-		InjectionStatus:          injectionStatus,
-		InjectionError:           injectionError,
-		InjectionHelperId:        injectionHelperID,
-		InjectionHelperVersion:   injectionHelperVersion,
-		InjectionReportedAt:      injectionReportedAt,
-		InjectionStatusUpdatedAt: injectionStatusUpdatedAt,
-		ObservedAt:               workload.ObservedAt,
-		UpdatedAt:                workload.UpdatedAt,
-	}
-}
-
 func stringFromPointer(value *string) string {
 	if value == nil {
 		return ""
@@ -1190,41 +989,6 @@ func boolFromPointerDefault(value *bool, fallback bool) bool {
 		return fallback
 	}
 	return *value
-}
-
-func controlDaemonWorkloadReportFromOpenAPI(report generated.DaemonWorkloadReport) control.DaemonWorkloadReport {
-	output := control.DaemonWorkloadReport{
-		NodeName:  report.NodeName,
-		Workloads: make([]control.DaemonWorkloadInput, 0, len(report.Workloads)),
-	}
-	for _, input := range report.Workloads {
-		workload := control.DaemonWorkloadInput{
-			Type: string(input.Type),
-		}
-		if input.Pid != nil {
-			workload.PID = *input.Pid
-		}
-		if input.Cmdline != nil {
-			workload.Cmdline = append([]string(nil), (*input.Cmdline)...)
-		}
-		if input.ContainerId != nil {
-			workload.ContainerID = *input.ContainerId
-		}
-		if input.ContainerName != nil {
-			workload.ContainerName = *input.ContainerName
-		}
-		if input.ImageId != nil {
-			workload.ImageID = *input.ImageId
-		}
-		if input.ImageTag != nil {
-			workload.ImageTag = *input.ImageTag
-		}
-		if input.ObservedAt != nil {
-			workload.ObservedAt = *input.ObservedAt
-		}
-		output.Workloads = append(output.Workloads, workload)
-	}
-	return output
 }
 
 func openAPIPolicySets(policies []control.PolicySet) []generated.PolicySet {

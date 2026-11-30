@@ -35,9 +35,9 @@ services:
       OHMYRASP_CLICKHOUSE_DSN: clickhouse://${CLICKHOUSE_USER}:${CLICKHOUSE_PASSWORD}@clickhouse:9000?database=${CLICKHOUSE_DB}
       OHMYRASP_VALKEY_ADDR: valkey:6379
       OHMYRASP_VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+      OHMYRASP_TRUSTED_PROXIES: ${OHMYRASP_TRUSTED_PROXIES:-}
       OHMYRASP_RATE_LIMIT: "600"
       OHMYRASP_RATE_LIMIT_WINDOW: 1m
-      OHMYRASP_AGENT_ARTIFACT_DIR: /var/lib/ohmyrasp/artifacts
       OHMYRASP_BOOTSTRAP_ADMIN_EMAIL: ${OHMYRASP_BOOTSTRAP_ADMIN_EMAIL}
       OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD: ${OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD}
       OHMYRASP_BOOTSTRAP_ADMIN_NAME: ${OHMYRASP_BOOTSTRAP_ADMIN_NAME}
@@ -53,8 +53,6 @@ services:
       OHMYRASP_METRICS_CACHE_TTL: ${OHMYRASP_METRICS_CACHE_TTL:-10s}
     ports:
       - "0.0.0.0:${API_PORT}:8080"
-    volumes:
-      - agent-artifacts:/var/lib/ohmyrasp/artifacts
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -163,4 +161,3 @@ volumes:
   postgres-data:
     name: ${POSTGRES_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_postgres-data}
   clickhouse-data:
-  agent-artifacts:
