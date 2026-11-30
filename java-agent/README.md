@@ -95,8 +95,7 @@ java-agent/
 │   │   ├── file/                     Windows data-stream names
 │   │   ├── runtime/                  AgentRuntime, DetectionMode, ShirudoDefaults
 │   │   ├── log/JsonEventLogger.java  async NDJSON spool + redaction + telemetry
-│   │   ├── policy/                   local AgentPolicy evaluation
-│   │   └── control/                  legacy direct-cloud client (off by default)
+│   │   └── policy/                   local AgentPolicy evaluation
 │   └── src/test/                     unit tests
 ├── agent-java8 / -java11 / -java17   backport builds: entry classes, transformers, per-line hooks delegates
 ├── agent-all/                        universal JARs: every line, started by the launcher

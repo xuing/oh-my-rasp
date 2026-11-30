@@ -3,8 +3,6 @@ package io.ohmyrasp.agent;
 import io.ohmyrasp.agent.sql.JdbcSqlMethod;
 import io.ohmyrasp.agent.asm.HookRegistry;
 import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
-import io.ohmyrasp.agent.control.ControlPlaneClient;
-import io.ohmyrasp.agent.control.ControlPlaneConfig;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.Warmup;
@@ -43,7 +41,7 @@ public final class BootstrapAgent {
    * <p>Every class of ours its preload list names is loaded and initialised before the transformer is registered,
    * so no hook or transformer loads one for the first time inside an instrumented call, where loading can re-enter
    * the hook. The hooks the transformer injects stay inert ({@link HookActivation}) until the start commits, its
-   * last step; the hook-miss report's worker, the cloud client's I/O and the crash reporter start only after that.
+   * last step; the hook-miss report's worker starts only after that.
    * A failure before the commit (a missing list or JAR, a class that is not there or fails to initialise, the JVM
    * shutting down, anything after the transformer was registered) undoes the start: the hooks stay off, the
    * transformer is removed, the classes it retransformed are retransformed again without it, and what this call
@@ -110,13 +108,11 @@ public final class BootstrapAgent {
     AgentRuntime runtime;
     JsonEventLogger logger;
     boolean hookMisses;
-    ControlPlaneClient controlPlane;
     ClassFileTransformer transformer;
     final List<Class<?>> retransformed = new ArrayList<>();
 
     /**
-     * The start committed: the hooks act from now on. Then, each on its own and none able to fail the start, the
-     * hook-miss worker, the cloud client's registration and heartbeats, and the crash reporter.
+     * The start committed: the hooks act from now on. Then, unable to fail the start, the hook-miss worker starts.
      */
     void commit() {
       HookActivation.activate();
@@ -126,41 +122,8 @@ public final class BootstrapAgent {
         if (hookMisses) {
           HookMisses.release();
         }
-        if (controlPlane != null) {
-          startCloudReporting();
-        }
       } catch (Throwable ignored) {
         // Whatever failed here is not the start's.
-      }
-    }
-
-    private void startCloudReporting() {
-      try {
-        // The logger sees the client only once its I/O is scheduled; a refused start leaves the logger without it.
-        controlPlane.startReporting();
-        logger.setControlPlaneClient(controlPlane);
-      } catch (Throwable refused) {
-        try {
-          logger.setControlPlaneClient(null);
-        } catch (Throwable ignored) {
-          // Nothing more to undo.
-        }
-        try {
-          controlPlane.close();
-        } catch (Throwable ignored) {
-          // Closed as far as it can be.
-        }
-        try {
-          System.err.println("[OHMYRASP] direct cloud reporting did not start: " + refused);
-        } catch (Throwable ignored) {
-          // A console the application broke does not fail a start that committed.
-        }
-        return;
-      }
-      try {
-        installCrashReporter(controlPlane);
-      } catch (Throwable refused) {
-        // Crashes are not reported to the cloud; everything else is.
       }
     }
 
@@ -182,13 +145,6 @@ public final class BootstrapAgent {
       if (transformer != null) {
         try {
           instrumentation.removeTransformer(transformer);
-        } catch (RuntimeException | Error other) {
-          failure.addSuppressed(other);
-        }
-      }
-      if (controlPlane != null) {
-        try {
-          controlPlane.close();
         } catch (RuntimeException | Error other) {
           failure.addSuppressed(other);
         }
@@ -243,14 +199,6 @@ public final class BootstrapAgent {
     started.logger = logger;
     logger.start();
 
-    // Direct cloud communication and heartbeats are off by default — that is the daemon's job now — and
-    // suppressed entirely in standalone or locked-config mode, remaining available only for legacy deployments
-    // via cloud_direct=true. The client is prepared here and sends nothing until the start commits.
-    if (!runtime.isDirectCloudDisabled() && ControlPlaneConfig.directCloudEnabled(agentArgs)) {
-      started.controlPlane =
-          ControlPlaneClient.prepare(ControlPlaneConfig.load(agentArgs), OhMyRaspHooks::installPolicy);
-    }
-
     started.hookMisses = io.ohmyrasp.agent.log.HookMissLines.start();
     // Hooks run, on any thread, once the start commits. Initialise what they use first, so that no hook does: the
     // hooks' static state (DetectorEngine and the request scopes, whose initial value is an empty RequestContext)
@@ -295,21 +243,6 @@ public final class BootstrapAgent {
   private static String describeMode() {
     DetectionMode mode = AgentRuntime.get().mode();
     return mode == null ? "legacy" : mode.token();
-  }
-
-  /**
-   * Reports a thread's uncaught exception to the cloud and hands it on to the handler that was there. Installed only
-   * after the start committed, so a failed start never replaces the JVM-wide handler and never has to restore it.
-   */
-  private static void installCrashReporter(ControlPlaneClient controlPlane) {
-    Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
-    Thread.setDefaultUncaughtExceptionHandler(
-        (thread, throwable) -> {
-          controlPlane.submitCrash(thread == null ? "" : thread.getName(), throwable);
-          if (previous != null) {
-            previous.uncaughtException(thread, throwable);
-          }
-        });
   }
 
   private static void retransformAlreadyLoadedTargets(

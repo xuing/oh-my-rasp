@@ -507,8 +507,8 @@ def render_top_readme(
     w("")
     w("Each shirudo upatch JAR, the universal one included, embeds `META-INF/ohmyrasp-shirudo.properties` so it runs without a host daemon, control file, or spool rotation:")
     w("")
-    w("- `standalone=true`: turns cloud upload off (`cloud_direct` forced off) and control-file polling off, whatever control path is set.")
-    w("- `lock_config=true`: `standalone`, `mode` and `control` come only from this baked file; `OHMYRASP_MODE=off` and `OHMYRASP_CONTROL` are ignored, and a baked file without `control` polls no control file, not even the default `/tmp/ohmyrasp-control.json`. A locked JAR that is not standalone polls a baked control path, the default one included. `log` and `latency_sample` stay overridable. Every package reads the file only from its own JAR; a same-named file on the application class path is ignored. When two OhMyRASP JARs hold the same line, that line's classes and the baked file it reads come from the first of them on the class path.")
+    w("- `standalone=true`: turns control-file polling off, whatever control path is set.")
+    w("- `lock_config=true`: `standalone`, `mode` and `control` come only from this baked file; `OHMYRASP_MODE=off` and `OHMYRASP_CONTROL` are ignored, and a baked file without `control` polls no control file, not even the default `/tmp/ohmyrasp-control.json`. A locked JAR that is not standalone polls a baked control path, the default one included. `log` and `latency_sample` stay overridable, except that external overrides of `log` to `none`, `off`, or `disabled` are ignored so alerts cannot be silenced. Every package reads the file only from its own JAR; a same-named file on the application class path is ignored. When two OhMyRASP JARs hold the same line, that line's classes and the baked file it reads come from the first of them on the class path.")
     w("- `mode=block`: enables blocking immediately at JVM startup (use `--mode monitor` when building for observe-only rollout).")
     w("- `control=none`: starts zero background control-poller threads.")
     w("- `log=stderr`: writes structured JSON detection events directly to `stderr` with zero file-writer threads and no `/tmp/ohmyrasp-events.jsonl`, unless a log override names a file at start-up.")
@@ -748,8 +748,8 @@ def render_primary_readme(jdk25: dict[str, object], bf: dict[str, str], vulhub: 
     w("")
     w(
         "- **Standalone and daemonless**: Built with `standalone=true`, `lock_config=true`, "
-        "`control=none` and `log=stderr`. No control-file poller is started, `cloud_direct` "
-        "is forced off, and `/tmp/ohmyrasp-control.json` or `OHMYRASP_MODE=off` is ignored. "
+        "`control=none` and `log=stderr`. No control-file poller is started, and "
+        "`/tmp/ohmyrasp-control.json` or `OHMYRASP_MODE=off` is ignored. "
         "No background event-writer thread is started unless a log override names a file "
         "at start-up."
     )

@@ -207,10 +207,11 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
 
 ### Attach the agent: standalone mode
 
-Standalone mode requires no control plane. The agent runs in `monitor` or `block` mode and writes NDJSON events locally:
+Standalone mode requires no control plane. The agent runs in `monitor` or `block` mode on JDK 8, 11, 17, 21, and 25 and writes NDJSON events locally:
 
 ```bash
-java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar=mode=monitor \
+java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+     -Dohmyrasp.mode=monitor \
      -Dohmyrasp.log=/var/log/ohmyrasp/events.jsonl \
      -jar your-app.jar
 ```
@@ -223,24 +224,36 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### Attach the agent: daemonless shirudo mode
 
-For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the universal shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agent-all:shirudoUpatchJar`): every JVM on the host gets the line that fits its Java version. Hosts pinned to one Java version can use the per-line upatch JARs (`ohmyrasp-{java8,java11,java17,jdk21,jdk25}.jar`) built via `:agent-*:shirudoUpatchJar` (the `jdk21` copy comes from `:agent-jdk25:jdk21Jars`). They embed signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `control=none`, `log=stderr`, `latency_sample=0`), start zero background threads, and install via `shirudo bpm install` or `-javaagent:/run/shirudo-java/<name>.jar`. See [Shirudo Java Upatches](../deploy/shirudo/README.md).
+For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the universal shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agent-all:shirudoUpatchJar`): every JVM on the host gets the line that fits its Java version. Hosts pinned to one Java version can use the per-line upatch JARs (`ohmyrasp-{java8,java11,java17,jdk21,jdk25}.jar`) built via `:agent-*:shirudoUpatchJar` (the `jdk21` copy comes from `:agent-jdk25:jdk21Jars`). They embed signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `control=none`, `log=stderr`, `latency_sample=0`), start zero background threads by default (no control poller, and no file-writer thread unless `log` is overridden to a file at start-up), and install via `shirudo bpm install` or `-javaagent:/run/shirudo-java/<name>.jar`. See [Shirudo Java Upatches](../deploy/shirudo/README.md).
 
 ### Attach the agent: connected to the control plane
 
-Create an application in the console (`http://<host>:18091` -> Applications) to obtain an `app_id`, `app_secret`, and `environment_id`. You can attach either through the [Rust Host Daemon](../daemon/README.md) (recommended for decoupling control-plane network I/O and offline buffering from the JVM) or pass credentials directly to the agent:
+Create an application in the console (`http://<host>:18091` -> Applications) to obtain an `app_id`, `app_secret`, and `environment_id`. Connect the host through the [Rust Host Daemon](../daemon/README.md), which keeps control-plane network I/O, retries, and offline buffering out of the JVM and works uniformly across JDK 8, 11, 17, 21, and 25:
 
 ```bash
-java -javaagent:/opt/ohmyrasp/ohmyrasp-agent.jar=backend_url=http://127.0.0.1:18090,app_id=<app-id>,app_secret=<secret>,environment_id=<env-id>,mode=block \
+# 1. Start the host daemon
+OHMYRASP_APP_ID=<app-id> \
+OHMYRASP_APP_SECRET=<secret> \
+OHMYRASP_ENVIRONMENT_ID=<env-id> \
+ohmyrasp-daemon \
+  --backend-url http://127.0.0.1:18090 \
+  --default-mode block
+
+# 2. Attach the agent to your JVM
+java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+     -Dohmyrasp.log=/tmp/ohmyrasp-events.jsonl \
      -jar your-app.jar
 ```
 
-| `-javaagent` argument | Environment variable | System property |
+| Setting | Daemon CLI / env var | JVM system property / env var |
 |---|---|---|
-| `backend_url` | `OHMYRASP_BACKEND_URL` | `-Dohmyrasp.backend_url` |
-| `app_id` | `OHMYRASP_APP_ID` | `-Dohmyrasp.app_id` |
-| `app_secret` | `OHMYRASP_APP_SECRET` | `-Dohmyrasp.app_secret` |
-| `environment_id` | `OHMYRASP_ENVIRONMENT_ID` | `-Dohmyrasp.environment_id` |
-| `mode` | `OHMYRASP_MODE` | `-Dohmyrasp.mode` |
+| Control plane URL | `--backend-url` / `OHMYRASP_BACKEND_URL` | - |
+| App ID | `OHMYRASP_APP_ID` | - |
+| App secret | `OHMYRASP_APP_SECRET` | - |
+| Environment ID | `OHMYRASP_ENVIRONMENT_ID` | - |
+| Event spool path | `--spool` / `OHMYRASP_DAEMON_SPOOL_PATH` | `-Dohmyrasp.log` / `OHMYRASP_LOG` |
+| Control file path | `--control` / `OHMYRASP_DAEMON_CONTROL_PATH` | `-Dohmyrasp.control` / `OHMYRASP_CONTROL` |
+| Initial mode | `--default-mode` / `OHMYRASP_DAEMON_DEFAULT_MODE` | `-Dohmyrasp.mode` / `OHMYRASP_MODE` |
 
 ## 4. See It Block an Attack
 

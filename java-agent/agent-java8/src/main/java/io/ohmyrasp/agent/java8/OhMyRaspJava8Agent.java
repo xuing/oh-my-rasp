@@ -170,7 +170,8 @@ public final class OhMyRaspJava8Agent {
         + "\"mode\":\"" + json(mode) + "\","
         + "\"java_version\":\"" + json(System.getProperty("java.version", "unknown")) + "\","
         + "\"java_vendor\":\"" + json(System.getProperty("java.vendor", "unknown")) + "\","
-        + "\"agent_args\":\"" + json(agentArgs == null ? "" : agentArgs) + "\","
+        // Backports ignore -javaagent arguments; never echo raw agentArgs into the startup log.
+        + "\"agent_args\":\"\","
         + "\"request_hook\":\"installed\","
         + "\"remote_job_hook\":\"installed\","
         + "\"command_hook\":\"installed\","

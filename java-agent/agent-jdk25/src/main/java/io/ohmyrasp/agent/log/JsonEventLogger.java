@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent.log;
 
-import io.ohmyrasp.agent.control.ControlPlaneClient;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.util.Redaction;
@@ -31,8 +30,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * stdout.
  *
  * <p>For a file target, all output of a detection happens on a dedicated background daemon thread fed by a bounded
- * queue, so the protected request never blocks on a file write, a {@code System.out.println}, or a control-plane
- * upload (sync mode, for acceptance runs, writes on the caller's thread; so does a console target). The
+ * queue, so the protected request never blocks on a file write or a {@code System.out.println} (sync mode, for
+ * acceptance runs, writes on the caller's thread; so does a console target). The
  * blocking/allow decision is still made synchronously in the hook (see {@code OhMyRaspHooks}); only the reporting
  * is asynchronous. If the queue is full (a sustained event storm) the event is dropped and counted rather than
  * stalling business logic. At JVM exit the shutdown hook writes nothing itself: it lets that thread drain the queue
@@ -114,7 +113,6 @@ public final class JsonEventLogger {
   // Set by start, for every target (a console or none target has no writer to show it): a diagnostic is written
   // only by a logger that started and was not cancelled. Written under lifecycle.
   private volatile boolean started;
-  private volatile ControlPlaneClient controlPlaneClient;
 
   private JsonEventLogger() {
     this(
@@ -234,14 +232,14 @@ public final class JsonEventLogger {
     }
   }
 
-  /** A logger that writes nothing anywhere and reports nothing to a cloud client: the warm-up's. */
+  /** A logger that writes nothing anywhere: the warm-up's. */
   public static JsonEventLogger discarding() {
     return new JsonEventLogger(ShirudoDefaults.absent(), null, "none", 0, true, null, null);
   }
 
   /** Whether this logger drops every event and error report. */
   public boolean discards() {
-    return target == LogTarget.NONE && controlPlaneClient == null;
+    return target == LogTarget.NONE;
   }
 
   public static JsonEventLogger get() {
@@ -284,10 +282,6 @@ public final class JsonEventLogger {
 
   public int latencySampleRate() {
     return latencySampleRate;
-  }
-
-  public void setControlPlaneClient(ControlPlaneClient controlPlaneClient) {
-    this.controlPlaneClient = controlPlaneClient;
   }
 
   /** Number of events dropped because the async queue was saturated. */
@@ -348,7 +342,7 @@ public final class JsonEventLogger {
    * diagnostic stalled in the stream the detections are written to would hold them up. The line is also dropped when
    * the logger has not started, was cancelled (a start that failed), or is closing at JVM exit, checked again just
    * before the output call, and when the write fails. Each dropped line is counted in
-   * {@link #diagnosticsDroppedCount}. It never goes to the direct-cloud client.
+   * {@link #diagnosticsDroppedCount}.
    */
   public void recordDiagnostic(String diagnostic, String fields) {
     try {
@@ -448,7 +442,7 @@ public final class JsonEventLogger {
       return;
     }
     if (target != LogTarget.FILE) {
-      if (target == LogTarget.NONE && controlPlaneClient == null) {
+      if (target == LogTarget.NONE) {
         return;
       }
       flush(List.of(sample));
@@ -469,21 +463,6 @@ public final class JsonEventLogger {
     if (closed && writerDone && queue.remove(sample)) {
       // The admission closed while this event was queued, and the writer has already ended.
       dropped.incrementAndGet();
-    }
-  }
-
-  /** Retained for backward compatibility; latency now travels with {@link #record}. */
-  public void recordHookTelemetry(Detection detection, long latencyUs, long ruleEvaluationUs) {
-    ControlPlaneClient client = controlPlaneClient;
-    if (client != null) {
-      client.submitHookTelemetry(detection, latencyUs, ruleEvaluationUs);
-    }
-  }
-
-  public void reportError(String hook, Throwable throwable) {
-    ControlPlaneClient client = controlPlaneClient;
-    if (client != null) {
-      client.submitError(hook, "Agent hook failure", throwable);
     }
   }
 
@@ -581,50 +560,6 @@ public final class JsonEventLogger {
         writeLock.unlock();
       }
     }
-
-    ControlPlaneClient client = controlPlaneClient;
-    if (client != null) {
-      for (Sample sample : batch) {
-        if (sample.detection() == null) {
-          continue; // telemetry stays local
-        }
-        Detection upload = withRedactedQuery(sample.detection());
-        client.submit(upload);
-        if (sample.latencyUs() >= 0) {
-          client.submitHookTelemetry(upload, sample.latencyUs(), sample.ruleEvaluationUs());
-        }
-      }
-    }
-  }
-
-  /**
-   * The detection as the direct-cloud client uploads it: its {@code request.query} attribute is
-   * the query string, so it gets the redaction the spool line gets.
-   */
-  private static Detection withRedactedQuery(Detection detection) {
-    RequestContext request = detection.request();
-    if (request == null) {
-      return detection;
-    }
-    String redacted = redactedQuery(request.query());
-    if (redacted == null || redacted.equals(request.query())) {
-      return detection;
-    }
-    return new Detection(
-        detection.timestamp(),
-        detection.hook(),
-        detection.algorithm(),
-        detection.action(),
-        detection.confidence(),
-        detection.message(),
-        new RequestContext(
-            request.method(),
-            request.uri(),
-            redacted,
-            request.parameters(),
-            request.headers(),
-            request.body()),
-        detection.details());
   }
 
   private PrintStream outStream() {
@@ -640,24 +575,55 @@ public final class JsonEventLogger {
     if (targetOverride != null && !targetOverride.isBlank()) {
       return targetOverride;
     }
-    if (runtime != null) {
-      String argLog = runtime.agentArgLogTarget();
-      if (argLog != null && !argLog.isBlank()) {
-        return argLog;
-      }
-    }
-    String configured = System.getProperty("ohmyrasp.log");
-    if (configured != null && !configured.isBlank()) {
+    return resolveTarget(
+        defaults,
+        runtime == null ? null : runtime.agentArgLogTarget(),
+        System.getProperty("ohmyrasp.log"),
+        System.getenv("OHMYRASP_LOG"),
+        standalone);
+  }
+
+  public static String resolveTarget(
+      ShirudoDefaults defaults,
+      String argLog,
+      String sysLog,
+      String envLog,
+      boolean standalone) {
+    boolean lockConfig = defaults != null && defaults.lockConfig();
+    String configured = allowedLogOverride(argLog, lockConfig);
+    if (configured != null) {
       return configured;
     }
-    configured = System.getenv("OHMYRASP_LOG");
-    if (configured != null && !configured.isBlank()) {
+    configured = allowedLogOverride(sysLog, lockConfig);
+    if (configured != null) {
       return configured;
     }
-    if (defaults.log() != null && !defaults.log().isBlank()) {
-      return defaults.log();
+    configured = allowedLogOverride(envLog, lockConfig);
+    if (configured != null) {
+      return configured;
+    }
+    if (defaults != null && defaults.log() != null && !defaults.log().isBlank()) {
+      return defaults.log().trim();
     }
     return standalone ? "stderr" : "/tmp/ohmyrasp-events.jsonl";
+  }
+
+  private static String allowedLogOverride(String value, boolean lockConfig) {
+    if (value == null || value.isBlank()) {
+      return null;
+    }
+    String trimmed = value.trim();
+    if (lockConfig && isSilencingLogTarget(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  private static boolean isSilencingLogTarget(String value) {
+    String normalized = value.toLowerCase(Locale.ROOT);
+    return normalized.equals("none")
+        || normalized.equals("off")
+        || normalized.equals("disabled");
   }
 
   /**

@@ -11,6 +11,17 @@ final class SqlHookModule implements HookModule {
     return className.equals("java/sql/DriverManager") || isJdbcStatementClass(className) || MyBatisSqlVisitor.matches(className);
   }
 
+  @Override
+  public boolean matchesMethod(MethodMatchContext context) {
+    if (matchesClass(context.className())) {
+      return true;
+    }
+    return context.jdbcImplementation()
+        && (context.access() & Opcodes.ACC_STATIC) == 0
+        && (JdbcSqlMethod.preparesSql(context.methodName(), context.descriptor())
+            || JdbcSqlMethod.executesSql(context.methodName(), context.descriptor()));
+  }
+
   private static boolean isJdbcStatementClass(String className) {
     return JdbcSqlMethod.driverOrPoolPackage(className);
   }

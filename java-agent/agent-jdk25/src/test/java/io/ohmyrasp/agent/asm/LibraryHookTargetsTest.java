@@ -54,20 +54,24 @@ final class LibraryHookTargetsTest {
     assertEquals(List.of(), hookCalls(transformed, "cook", "(Ljava/lang/String;Ljava/io/InputStream;)V"));
     assertEquals(List.of(), hookCalls(transformed, "cook", "(Ljava/io/Reader;)V"));
     // The janino compilers' own cook(String fileName, Reader) is not hooked: it has no text either.
-    // (The agent still rewrites these classes for its other hooks, so the test looks at the calls.)
     for (String name :
         List.of(
             "org/codehaus/janino/SimpleCompiler",
             "org/codehaus/janino/ScriptEvaluator",
             "org/codehaus/janino/ExpressionEvaluator",
             "org/codehaus/janino/ClassBodyEvaluator")) {
-      byte[] compiler = transform(name);
-      assertEquals(List.of(), hookCalls(compiler, "cook", "(Ljava/lang/String;Ljava/io/Reader;)V"), name);
+      byte[] compiler = transformOrNull(name);
+      if (compiler != null) {
+        assertEquals(List.of(), hookCalls(compiler, "cook", "(Ljava/lang/String;Ljava/io/Reader;)V"), name);
+      }
     }
     String scriptCook =
         "(Ljava/lang/String;[Lorg/codehaus/janino/Java$AbstractCompilationUnit$ImportDeclaration;"
             + "[[Lorg/codehaus/janino/Java$BlockStatement;[[Lorg/codehaus/janino/Java$MethodDeclarator;)V";
-    assertEquals(List.of(), hookCalls(transform("org/codehaus/janino/ScriptEvaluator"), "cook", scriptCook));
+    byte[] scriptEvaluator = transformOrNull("org/codehaus/janino/ScriptEvaluator");
+    if (scriptEvaluator != null) {
+      assertEquals(List.of(), hookCalls(scriptEvaluator, "cook", scriptCook));
+    }
   }
 
   @Test
@@ -101,9 +105,13 @@ final class LibraryHookTargetsTest {
 
   /** Runs the primary agent's transformer over the class as the library ships it. */
   private static byte[] transform(String internalName) throws IOException {
-    byte[] transformed = new OhMyRaspTransformer().transform(null, null, internalName, null, null, classBytes(internalName));
+    byte[] transformed = transformOrNull(internalName);
     assertNotNull(transformed, internalName + " is not hooked");
     return transformed;
+  }
+
+  private static byte[] transformOrNull(String internalName) throws IOException {
+    return new OhMyRaspTransformer().transform(null, null, internalName, null, null, classBytes(internalName));
   }
 
   /** One entry per call into the agent's hook class in the method, with the constant and local loaded just before it. */

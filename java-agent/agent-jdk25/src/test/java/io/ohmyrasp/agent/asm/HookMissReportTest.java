@@ -59,7 +59,7 @@ final class HookMissReportTest {
     byte[] out = transform(HANDLER, classWith(HANDLER, CHANGED, "toString()Ljava/lang/String;"), null);
     transform(HANDLER, classWith(HANDLER, CHANGED), null);
 
-    assertNotNull(out, "the class is still transformed");
+    assertNull(out, "an unmodified class returns null instead of re-emitting bytes");
     assertEquals(1, lines.size(), "one line per module and class in a JVM");
     assertEquals("hook_miss", lines.get(0)[0]);
     String fields = lines.get(0)[1];
@@ -279,7 +279,7 @@ final class HookMissReportTest {
 
     byte[] out = transform(statement, classWith(statement, new String[] {"java/sql/Statement"}, "close()V"), null);
 
-    assertNotNull(out);
+    assertNull(out, "no SQL method was instrumented");
     assertEquals(List.of(), lines, "SqlHookModule.matchesClass does not claim it");
   }
 
@@ -293,7 +293,7 @@ final class HookMissReportTest {
 
     for (int i = 0; i < HookMisses.LIMIT + 8; i++) {
       String name = "org/h2/jdbc/Missing" + i;
-      assertNotNull(transform(name, classWith(name, "close()V"), null));
+      assertNull(transform(name, classWith(name, "close()V"), null));
     }
 
     assertEquals(HookMisses.LIMIT + 1, lines.size());

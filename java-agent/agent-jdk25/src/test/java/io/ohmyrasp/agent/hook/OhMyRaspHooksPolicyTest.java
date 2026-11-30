@@ -80,11 +80,87 @@ final class OhMyRaspHooksPolicyTest {
   }
 
   @Test
-  void emptyPolicySuppressesStandaloneDetectorAction() {
+  void emptyPolicyAllowsBuiltinBlockingAndHonorsAllowlistAndOutsideRequest() {
     System.setProperty("ohmyrasp.block", "true");
     OhMyRaspHooks.installPolicy(AgentPolicy.empty(), "agent-one");
     enterSqlRequest();
 
+    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeSql(vulnerableSql()));
+    OhMyRaspHooks.exitHttpRequest();
+
+    AgentPolicy emptyWithConfig =
+        AgentPolicy.parse(
+            """
+            {
+              "version": 0,
+              "status": "empty",
+              "canary_percent": 0,
+              "rules": [],
+              "config": {
+                "allowlist": {
+                  "enabled": true,
+                  "entries": ["/login"]
+                },
+                "hardening": {
+                  "outside_request": "log"
+                }
+              }
+            }
+            """);
+    OhMyRaspHooks.installPolicy(emptyWithConfig, "agent-one");
+
+    // Allowlist still suppresses findings on /login under status="empty".
+    enterSqlRequest();
+    assertDoesNotThrow(() -> OhMyRaspHooks.beforeSql(vulnerableSql()));
+    OhMyRaspHooks.exitHttpRequest();
+
+    // Non-allowlisted requests still block.
+    OhMyRaspHooks.enterHttpRequest(new FakeRequest("/search"), new FakeResponse());
+    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeSql(vulnerableSql()));
+    OhMyRaspHooks.exitHttpRequest();
+
+    // config.hardening.outside_request="log" still downgrades context-dependent outside-request findings.
+    assertDoesNotThrow(() -> OhMyRaspHooks.beforeFileRead("/etc/passwd"));
+    OhMyRaspHooks.enterHttpRequest(new FakeRequest("/files"), new FakeResponse());
+    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeFileRead("/etc/passwd"));
+    OhMyRaspHooks.exitHttpRequest();
+
+    // requiresExplicitRule() detections remain ignored under status="empty".
+    OhMyRaspHooks.enterHttpRequest(new FakeRequest("/plugin/add"), new FakeResponse());
+    assertDoesNotThrow(() -> OhMyRaspHooks.beforeFileUpload("release.jar"));
+  }
+
+  @Test
+  void partialActivePolicyEnforcesUnmatchedBuiltinRulesWhileHonoringIgnoreAndExplicitRules() {
+    System.setProperty("ohmyrasp.block", "true");
+    AgentPolicy partial =
+        AgentPolicy.parse(
+            """
+            {
+              "version": 5,
+              "status": "active",
+              "canary_percent": 100,
+              "rules": [
+                {
+                  "name": "Command only",
+                  "hook": "command",
+                  "algorithm": "command_common",
+                  "action": "log",
+                  "expression": "algorithm == \\"command_common\\""
+                }
+              ]
+            }
+            """);
+    OhMyRaspHooks.installPolicy(partial, "agent-one");
+    enterSqlRequest();
+
+    // Unmatched non-explicit rule still blocks under built-in protection.
+    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeSql(vulnerableSql()));
+    // requiresExplicitRule() still requires an explicit rule.
+    assertDoesNotThrow(() -> OhMyRaspHooks.beforeFileUpload("release.jar"));
+
+    // Explicit ignore rule suppresses the finding.
+    OhMyRaspHooks.installPolicy(policy("ignore"), "agent-one");
     assertDoesNotThrow(() -> OhMyRaspHooks.beforeSql(vulnerableSql()));
   }
 

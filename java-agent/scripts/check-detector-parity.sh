@@ -48,7 +48,7 @@ require_symbol() {
 # The backport decisions, one copy for the three backport lines.
 # Each carve-out must be called, not only defined.
 # ---------------------------------------------------------------------------
-hooks="$ROOT/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java"
+hooks="$ROOT/shared/src/main/java/io/ohmyrasp/agent/backport"
 
 # Symbol 1: Maven .m2 artifact write carve-out. It lives in the shared script-write rule, which the backport
 # decisions call for every write and the primary for the writes made outside an HTTP request.
@@ -82,7 +82,7 @@ require_symbol "$jdk25_detectors" "isKnownLiferayInternalIncludePath"
 if [[ "$fail" -ne 0 ]]; then
   echo "" >&2
   echo "Detector false-positive-suppression parity check FAILED." >&2
-  echo "shared/.../backport/BackportHooks.java holds the backport decisions; port missing carve-outs to the files above." >&2
+  echo "shared/.../backport/*.java holds the backport decisions; port missing carve-outs to the files above." >&2
   exit 1
 fi
 

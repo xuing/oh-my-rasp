@@ -1,0 +1,326 @@
+package io.ohmyrasp.agent.backport;
+
+import io.ohmyrasp.agent.sql.SqlStatement;
+import io.ohmyrasp.agent.sql.MyBatisSqlTrace;
+import java.net.URL;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+import io.ohmyrasp.agent.backport.BackportHooks.Finding;
+import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
+import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
+import static io.ohmyrasp.agent.backport.BackportEventWriter.*;
+import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
+import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
+import static io.ohmyrasp.agent.backport.BackportFileHooks.*;
+import static io.ohmyrasp.agent.backport.BackportProcessNetworkHooks.*;
+import static io.ohmyrasp.agent.backport.BackportDeserExpressionHooks.*;
+import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
+
+/** JDBC URL, SQL identifier, MyBatis, and SQL statement hooks and classifiers for the backport lines. */
+final class BackportSqlHooks {
+  private BackportSqlHooks() {}
+
+  static final Pattern SAFE_SQL_IDENTIFIER =
+      Pattern.compile("(?i)^[a-z0-9_.$-]{1,256}$");
+
+  static final Pattern SQL_IDENTIFIER_KEYWORD_CONTROL =
+      Pattern.compile(
+          "(?is)(?:^|\\s)(?:where|join|union|select|insert|update|delete|drop|alter|create|merge|call|case|when|then|else|sleep|benchmark|order|group|having|limit|and|or)\\b");
+
+  static void beforeJdbcConnection(String url) {
+    if (inactive()) return;
+    inspectJdbcConnection(url, "DriverManager.getConnection");
+  }
+
+  static void beforeH2JdbcConnection(String url) {
+    if (inactive()) return;
+    inspectJdbcConnection(url, "org.h2.jdbc.JdbcConnection.<init>");
+  }
+
+  static void beforeSqlIdentifier(String value) {
+    if (inactive()) return;
+    beforeSqlIdentifier(value, "SkyWalking.H2LogQueryDAO.queryLogs", "metricName");
+  }
+
+  static void beforeSqlIdentifier(String value, String source, String parameter) {
+    if (inactive()) return;
+    Finding finding = classifySqlIdentifier(value, source, parameter);
+    inspectSqlIdentifierFinding(finding, "SQL.identifier");
+  }
+
+  /** Binary compatibility with previously transformed BoundSql constructors. */
+  static void beforeMyBatisBoundSql(String sql, Object ignored) {
+    if (inactive()) return;
+    MyBatisSqlTrace.compiled(null, sql);
+  }
+
+  static void observeMyBatisSubstitution(StringBuilder builder, String value, Object handler, String expression) {
+    if (inactive()) return;
+    if (!RaspRuntime.detectionOff()) MyBatisSqlTrace.substitution(builder, value, handler, expression);
+  }
+
+  static void beforeSqlStatement(String sql) {
+    if (inactive()) return;
+    beforeSqlStatement(null, sql, "Statement.execute");
+  }
+
+  static void beforeSqlStatement(Object receiver, String sql, String hook) {
+    if (inactive()) return;
+    if (RaspRuntime.detectionOff()) return;
+    Finding finding = classifySqlStatement(receiver, sql);
+    if (finding == null) {
+      return;
+    }
+    String action = shouldBlock(finding) ? "block" : "log";
+    if ("mapper_substitution_at_jdbc".equals(finding.decisionBasis)) {
+      if (!"block".equals(action) && MyBatisSqlTrace.repeatedObservation(sql, finding.algorithm)) return;
+    } else if (!"block".equals(action) && io.ohmyrasp.agent.sql.JdbcObservation.repeated(receiver, sql)) {
+      return;
+    }
+    appendEvent(finding, hook, action);
+    if ("block".equals(action)) {
+      throw line().block("OhMyRASP " + line().displayName + " blocked suspicious SQL statement");
+    }
+  }
+
+  static Finding classifySqlStatement(Object receiver, String sql) {
+    if (sql == null || sql.trim().length() == 0) {
+      return null;
+    }
+    SqlStatement statement = SqlStatement.fromJdbc(sql, receiver);
+    String mapperControl = MyBatisSqlTrace.controlAtJdbc(statement);
+    if (mapperControl != null) {
+      return new Finding(rule("sql_identifier_injection"), 95,
+          "A raw mapper substitution introduced SQL control at JDBC",
+          "identifier", "source=MyBatis reason=" + mapperControl, "mapper_substitution_at_jdbc");
+    }
+    RequestSnapshot snapshot = currentRequest();
+    boolean structural = statement.hasTruncatedLiteral()
+        || (statement.hasConstantDisjunction()
+            // The H2 console's exemption reads the request parameters it submits through, not body fields.
+            && (snapshot == null || !anySubmittedConsoleSelect(statement, snapshot.sqlInputs)));
+    if (!structural && !statement.matchesSinkPolicy()
+        && (snapshot == null || !anyStructureFrom(statement, snapshot.sqlInputs()))) {
+      return null;
+    }
+    return new Finding(
+        rule("sql_statement_injection"),
+        structural ? 90 : 85,
+        "Suspicious SQL injection pattern reached a " + line().displayName + " JDBC Statement sink",
+        "query",
+        abbreviate(sql, 1200));
+  }
+
+  // Loops, not streams of method references: a hook must not link an invokedynamic call site.
+  static boolean anySubmittedConsoleSelect(SqlStatement statement, List<String> inputs) {
+    for (String input : inputs) {
+      if (statement.isSubmittedConsoleSelect(input)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static boolean anyStructureFrom(SqlStatement statement, List<String> inputs) {
+    for (String input : inputs) {
+      if (statement.matchesStructureFrom(input)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static void inspectSqlIdentifierFinding(Finding finding, String hook) {
+    if (finding == null) {
+      return;
+    }
+    String action = shouldBlock(finding) ? "block" : "log";
+    String previous = LAST_LOGGED_SQL_IDENTIFIER.get();
+    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+      return;
+    }
+    LAST_LOGGED_SQL_IDENTIFIER.set(finding.detailValue);
+    appendEvent(finding, hook, action);
+    if ("block".equals(action)) {
+      throw line().block("OhMyRASP " + line().displayName + " blocked suspicious SQL identifier");
+    }
+  }
+
+  static void inspectJdbcConnection(String url, String hook) {
+    Finding finding = classifyJdbcUrl(url);
+    if (finding == null) {
+      return;
+    }
+    String action = shouldBlock(finding) ? "block" : "log";
+    String previous = LAST_LOGGED_JDBC.get();
+    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+      return;
+    }
+    LAST_LOGGED_JDBC.set(finding.detailValue);
+    appendEvent(finding, hook, action);
+    if ("block".equals(action)) {
+      throw line().block("OhMyRASP " + line().displayName + " blocked suspicious JDBC URL");
+    }
+  }
+
+  static Finding classifyJdbcUrl(String url) {
+    if (url == null) {
+      return null;
+    }
+    String normalized = url.trim();
+    if (normalized.length() == 0) {
+      return null;
+    }
+    String lower = normalized.toLowerCase(Locale.ROOT);
+    String relaxed = relaxJdbcSyntax(lower);
+    if (relaxed.startsWith("jdbc:h2:") && isDangerousH2JdbcUrl(relaxed)) {
+      return new Finding(
+          rule("jdbc_h2_code_execution"),
+          h2JdbcConfidence(relaxed),
+          "H2 JDBC URL code execution primitive reached a " + line().displayName + " JDBC sink",
+          "jdbc_url",
+          normalized);
+    }
+    if (relaxed.startsWith("jdbc:derby:") && isDangerousDerbyJdbcUrl(relaxed)) {
+      return new Finding(
+          rule("jdbc_derby_code_loading"),
+          90,
+          "Derby JDBC URL Java code loading primitive reached a " + line().displayName + " JDBC sink",
+          "jdbc_url",
+          normalized);
+    }
+    if (io.ohmyrasp.agent.sql.MysqlDeserializationUrl.trigger(normalized) != null) {
+      // The primary's rule too; the event names the driver, host and options, never the URL (it can hold a password).
+      return new Finding(
+          rule("jdbc_mysql_deserialization"),
+          92,
+          "MySQL JDBC deserialization primitive reached a " + line().displayName + " JDBC sink",
+          "jdbc_options",
+          io.ohmyrasp.agent.sql.MysqlDeserializationUrl.evidence(normalized));
+    }
+    return null;
+  }
+
+  static Finding classifySqlIdentifier(String value, String source, String parameter) {
+    if (value == null) {
+      return null;
+    }
+    String trimmed = value.trim();
+    if (trimmed.length() == 0 || SAFE_SQL_IDENTIFIER.matcher(trimmed).matches()) {
+      return null;
+    }
+    String reason = sqlIdentifierControlReason(trimmed);
+    if (reason.length() == 0) {
+      return null;
+    }
+    return new Finding(
+        rule("sql_identifier_injection"),
+        90,
+        "SQL identifier argument contains control syntax before a " + line().displayName + " SQL sink",
+        "identifier",
+        abbreviate(
+            "source="
+                + source
+                + " parameter="
+                + parameter
+                + " reason="
+                + reason
+                + " valueLength="
+                + String.valueOf(trimmed.length()),
+            1200));
+  }
+
+  static String sqlIdentifierControlReason(String value) {
+    String lower = lower(value);
+    if (lower.indexOf("--") >= 0 || lower.indexOf("/*") >= 0 || lower.indexOf("*/") >= 0) {
+      return "sql-comment";
+    }
+    if (lower.indexOf(';') >= 0) {
+      return "statement-separator";
+    }
+    if (lower.indexOf('\'') >= 0 || lower.indexOf('"') >= 0 || lower.indexOf('`') >= 0) {
+      return "quoted-identifier-control";
+    }
+    if (lower.indexOf('(') >= 0 || lower.indexOf(')') >= 0) {
+      return "call-or-expression";
+    }
+    if (lower.indexOf('=') >= 0 || lower.indexOf('<') >= 0 || lower.indexOf('>') >= 0) {
+      return "boolean-or-comparison";
+    }
+    if (lower.indexOf('/') >= 0 || lower.indexOf('\\') >= 0 || lower.indexOf('|') >= 0) {
+      return "operator-or-separator";
+    }
+    if (SQL_IDENTIFIER_KEYWORD_CONTROL.matcher(value).find()) {
+      return "sql-keyword-control";
+    }
+    return "";
+  }
+
+  static boolean isDangerousH2JdbcUrl(String lower) {
+    if (!containsJdbcOption(lower, "init")) {
+      return false;
+    }
+    return lower.indexOf("runscript") >= 0
+        || lower.indexOf("create alias") >= 0
+        || lower.indexOf("create trigger") >= 0
+        || lower.indexOf("scriptengine") >= 0
+        || lower.indexOf("runtime.getruntime") >= 0
+        || lower.indexOf("java.lang.runtime") >= 0
+        || lower.indexOf("processbuilder") >= 0
+        || lower.indexOf("javax.naming.initialcontext") >= 0
+        || lower.indexOf("urlclassloader") >= 0;
+  }
+
+  static int h2JdbcConfidence(String lower) {
+    if (lower.indexOf("runtime.getruntime") >= 0
+        || lower.indexOf("processbuilder") >= 0
+        || lower.indexOf("javax.naming.initialcontext") >= 0) {
+      return 96;
+    }
+    if (lower.indexOf("create alias") >= 0 || lower.indexOf("runscript") >= 0) {
+      return 94;
+    }
+    return 90;
+  }
+
+  static boolean isDangerousDerbyJdbcUrl(String lower) {
+    return lower.indexOf("sqlj.install_jar") >= 0
+        || lower.indexOf("sqlj.replace_jar") >= 0
+        || lower.indexOf("derby.database.classpath") >= 0
+        || lower.indexOf("external name") >= 0
+        || lower.indexOf("parameter style java") >= 0
+        || lower.indexOf("language java") >= 0;
+  }
+
+  static boolean containsJdbcOption(String lower, String option) {
+    return lower.indexOf(";" + option + "=") >= 0
+        || lower.indexOf("&" + option + "=") >= 0
+        || lower.indexOf("?" + option + "=") >= 0;
+  }
+
+  static boolean isJdbcOptionEnabled(String lower, String option) {
+    return lower.indexOf(option + "=true") >= 0
+        || lower.indexOf(option + "=1") >= 0
+        || lower.indexOf(option + "=yes") >= 0;
+  }
+
+  static String relaxJdbcSyntax(String value) {
+    return value
+        .replace('+', ' ')
+        .replace("%20", " ")
+        .replace("%09", " ")
+        .replace("%0a", " ")
+        .replace("%0d", " ")
+        .replace("%22", "\"")
+        .replace("%27", "'")
+        .replace("%26", "&")
+        .replace("%28", "(")
+        .replace("%29", ")")
+        .replace("%2b", "+")
+        .replace("%2c", ",")
+        .replace("%2f", "/")
+        .replace("%3b", ";")
+        .replace("%3d", "=");
+  }
+}
