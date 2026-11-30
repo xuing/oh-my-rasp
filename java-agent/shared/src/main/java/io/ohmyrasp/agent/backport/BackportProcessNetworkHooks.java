@@ -10,6 +10,7 @@ import io.ohmyrasp.agent.process.PosixShellCommand;
 import io.ohmyrasp.agent.process.WindowsShellCommand;
 import io.ohmyrasp.agent.process.ProcessLaunchIndicators;
 import io.ohmyrasp.agent.process.ShellControlSource;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.product.solr.SolrExecutableListener;
 import java.net.URL;
 import java.util.ArrayList;
@@ -32,6 +33,11 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Process launch, JNDI, HTTP/SSRF transport, and Base64 hooks for the backport lines. */
 final class BackportProcessNetworkHooks {
+  private static final int ORD_COMMAND_EXPLOIT =
+      RuleIds.ordinalOf("command_execution_exploit_primitive");
+  private static final int ORD_JNDI_DISABLE_ALL = RuleIds.ordinalOf("jndi_disable_all");
+  private static final int ORD_SSRF_COMMON = RuleIds.ordinalOf("ssrf_common");
+
   private BackportProcessNetworkHooks() {}
 
   static final Pattern SHELL =
@@ -52,12 +58,21 @@ final class BackportProcessNetworkHooks {
 
   static void beforeSpringProcessStart(ProcessBuilder builder) {
     if (inactive()) return;
-    if (RaspRuntime.detectionOff() || !io.ohmyrasp.agent.rules.product.spring.SpringProcessInit.selects(builder)) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
+    if (!io.ohmyrasp.agent.rules.product.spring.SpringProcessInit.selects(builder)) {
+      recordRuleTiming(ORD_COMMAND_EXPLOIT, false, started);
+      return;
+    }
     Finding finding = new Finding(rule("command_execution_exploit_primitive"), 95,
         "Spring dispatched an HTTP-defined initializer to ProcessBuilder.start",
         "method", "ProcessBuilder.start", "remote_bean_init_dispatch");
     Decision decision = decide(finding, false);
-    if (decision.suppressed()) return;
+    if (decision.suppressed()) {
+      recordRuleTiming(finding.algorithm, false, started);
+      return;
+    }
+    recordRuleTiming(finding.algorithm, decision.blocks(), started);
     appendEvent(finding, "Spring.initMethod", decision.action);
     if (decision.blocks()) throw line().block("OhMyRASP blocked a Spring process initializer");
   }
@@ -65,12 +80,23 @@ final class BackportProcessNetworkHooks {
   static void beforeProcessLaunch(String[] argv) {
     if (inactive()) return;
     if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyCommand(argv);
-    if (finding == null) return;
+    if (finding == null) {
+      recordRuleTiming(ORD_COMMAND_EXPLOIT, false, started);
+      return;
+    }
     String api = io.ohmyrasp.agent.process.ProcessLaunch.api();
-    if (api == null) return;
+    if (api == null) {
+      recordRuleTiming(ORD_COMMAND_EXPLOIT, false, started);
+      return;
+    }
     Decision decision = decide(finding, false);
-    if (decision.suppressed()) return;
+    if (decision.suppressed()) {
+      recordRuleTiming(finding.algorithm, false, started);
+      return;
+    }
+    recordRuleTiming(finding.algorithm, decision.blocks(), started);
     appendEvent(finding, api, decision.action, null, argv.length);
     if (decision.blocks()) throw line().block("OhMyRASP blocked a process launch");
   }
@@ -110,9 +136,14 @@ final class BackportProcessNetworkHooks {
   static void onJndiRoute(String url, String operation) {
     if (inactive()) return;
     if (url == null || operation == null || RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyJndiLookup(url, operation);
-    if (finding == null) return;
+    if (finding == null) {
+      recordRuleTiming(ORD_JNDI_DISABLE_ALL, false, started);
+      return;
+    }
     boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, "declared_lookup".equals(operation) ? "InitialContext.lookup" : operation, block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked a remote JNDI lookup");
   }
@@ -160,15 +191,21 @@ final class BackportProcessNetworkHooks {
   }
 
   static void inspectHttpExchange(Object exchange, java.net.URI uri, String peer) {
+    long started = System.nanoTime();
     List<String> origin = HTTP_SUBMISSIONS.origin(exchange);
     Finding finding = classifyUrlOpen(uri, origin, peer, HttpTransportObservation.changedOrigin(exchange, uri));
-    if (finding == null) return;
+    if (finding == null) {
+      recordRuleTiming(ORD_SSRF_COMMON, false, started);
+      return;
+    }
     // An exchange submitted inside a request carries it (origin): inside a request on whatever thread runs it.
     boolean carried = origin instanceof BodyOrigin && CARRIED_BODY.get() == null;
     if (carried) CARRIED_BODY.set(Boolean.TRUE);
     try {
+      boolean block = shouldBlock(finding, origin != null);
+      recordRuleTiming(finding.algorithm, block, started);
       emitHttpDestination(finding, "HTTP.acquireExchange",
-          peer == null ? "http_exchange_acquire" : "http_resolved_route", shouldBlock(finding, origin != null), peer);
+          peer == null ? "http_exchange_acquire" : "http_resolved_route", block, peer);
     } finally {
       if (carried) CARRIED_BODY.remove();
     }
@@ -231,9 +268,14 @@ final class BackportProcessNetworkHooks {
 
   static void inspectHttpTransport(Object connection, URL url, boolean write, String peer, String basis, boolean redirected) {
     if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyUrlOpen(url, requestUrls(), peer, redirected);
-    if (finding == null) return;
+    if (finding == null) {
+      recordRuleTiming(ORD_SSRF_COMMON, false, started);
+      return;
+    }
     boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
     if (!block && HttpTransportObservation.repeated(connection, url, CURRENT_REQUEST.get(), finding.algorithm, write)) return;
     emitHttpDestination(finding, write ? "HTTP.writeRequest" : (peer == null ? "HTTP.acquireTransport" : "HTTP.connect"), basis, block, peer);
   }
@@ -247,18 +289,23 @@ final class BackportProcessNetworkHooks {
 
   static void beforeUrlOpen(Object url) {
     if (inactive()) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyUrlOpen(url);
     if (finding == null) {
+      recordRuleTiming(ORD_SSRF_COMMON, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_URL.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_URL.set(finding.detailValue);
     appendEvent(finding, "URL.openConnection", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious URL access");
     }
   }
@@ -271,6 +318,8 @@ final class BackportProcessNetworkHooks {
     if (!isBase64TailUnderflowCandidate(src, sp, sl, isURL, isMIME)) {
       return;
     }
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     int length = sl - sp;
     int remainder = length & 63;
     int padding = 0;
@@ -292,14 +341,16 @@ final class BackportProcessNetworkHooks {
                 + ",alphabet="
                 + (isURL ? "URL-safe" : "standard")
                 + ",cve=CVE-2026-114938");
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_BASE64.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_BASE64.set(finding.detailValue);
     appendEvent(finding, "Base64.Decoder.decode0", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block(
           "OhMyRASP " + line().displayName + " blocked Base64 x64 tail-underflow candidate");
     }
@@ -338,14 +389,19 @@ final class BackportProcessNetworkHooks {
   }
 
   static void inspectCommand(String[] command, String hook) {
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyCommand(command);
     if (finding == null) {
+      recordRuleTiming(ORD_COMMAND_EXPLOIT, false, started);
       return;
     }
     Decision decision = decide(finding, false);
     if (decision.suppressed()) {
+      recordRuleTiming(finding.algorithm, false, started);
       return;
     }
+    recordRuleTiming(finding.algorithm, decision.blocks(), started);
     String action = decision.action;
     String previous = LAST_LOGGED_COMMAND.get();
     if (!decision.blocks() && repeats(finding.detailValue, previous)) {

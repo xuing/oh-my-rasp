@@ -383,6 +383,23 @@ public final class AgentRuntime {
     return state.mode();
   }
 
+  /**
+   * The detection mode resolved at startup before any control-file override: {@code block},
+   * {@code monitor}, {@code off}, or {@code legacy}.
+   */
+  public String startupModeToken() {
+    DetectionMode resolved = startUpMode;
+    return resolved == null ? "legacy" : resolved.token();
+  }
+
+  /**
+   * The outside-request policy resolved at startup before any control-file override: {@code block}
+   * or {@code log}.
+   */
+  public String startupOutsideRequestToken() {
+    return startUpOutsideRequestBlocks ? "block" : "log";
+  }
+
   public long revision() {
     return state.revision();
   }

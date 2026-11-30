@@ -4,6 +4,8 @@ import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.decision.ControlDocument;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.rules.OutsideRequest;
+import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -380,7 +382,12 @@ public final class RaspRuntime {
       this.sync = sync;
       this.sampleRate = initial.latencySample;
       this.writerEnabled = isFileLogTarget(initial.logPath);
-      this.spool = new EventSpool(FILE_SINK);
+      this.spool =
+          new EventSpool(
+              FILE_SINK,
+              this.writerEnabled && !sync ? RuleTimer.shared() : null,
+              this.writerEnabled && !sync ? initial.logPath.trim() : null,
+              RuleTimer.DEFAULT_WINDOW_MS);
     }
   }
 
@@ -483,7 +490,7 @@ public final class RaspRuntime {
       // the hooks run inside JDK classes, where loading a class can re-enter them. Mode is used by
       // every detectionOff() and is otherwise loaded only once a mode has been read.
       new Event("", "");
-      BackportLine.initialise(Mode.class, Settings.class, OutsideRequest.class);
+      BackportLine.initialise(Mode.class, Settings.class, OutsideRequest.class, RuleIds.class, RuleTimer.class);
       // The hook-miss writer, which the entry class turns on next; its worker writes through this runtime.
       BackportLine.initialise(BackportHookMisses.class);
       if (state.controlPath != null) {
@@ -640,6 +647,32 @@ public final class RaspRuntime {
 
   static Mode mode() {
     return started().control.mode();
+  }
+
+  /**
+   * The detection mode resolved at startup before any control-file override: {@code block},
+   * {@code monitor}, {@code off}, or {@code legacy}.
+   */
+  public static String startupMode() {
+    Mode resolved = started().initial.mode;
+    if (resolved == Mode.BLOCK) {
+      return "block";
+    }
+    if (resolved == Mode.MONITOR) {
+      return "monitor";
+    }
+    if (resolved == Mode.OFF) {
+      return "off";
+    }
+    return "legacy";
+  }
+
+  /**
+   * The outside-request policy resolved at startup before any control-file override: {@code block}
+   * or {@code log}.
+   */
+  public static String startupOutsideRequest() {
+    return started().initial.outsideRequestBlocks ? "block" : "log";
   }
 
   /** Immutable snapshot of the active control state (mode, outside_request, algorithm switches). */
@@ -917,6 +950,11 @@ public final class RaspRuntime {
     private final AtomicLong dropped = new AtomicLong();
     private final List<Event> batch = new ArrayList<Event>(64);
     private final Sink sink;
+    // Rule-timing telemetry aggregator flushed on this existing writer thread every 30s and on
+    // clean shutdown. Null in sync mode or when no file spool writer is active.
+    private final RuleTimer ruleTimer;
+    private final String ruleTimerTarget;
+    private final long ruleTimerFlushIntervalMs;
     // Admission: set when the JVM's exit begins or the start is stopped; from then on no event is queued.
     private volatile boolean closed;
     // Set when the start is stopped: what is queued is dropped and the writer writes nothing more.
@@ -926,7 +964,17 @@ public final class RaspRuntime {
     private volatile Thread writer;
 
     EventSpool(Sink sink) {
+      this(sink, null, null, 0L);
+    }
+
+    EventSpool(Sink sink, RuleTimer ruleTimer, String ruleTimerTarget, long ruleTimerFlushIntervalMs) {
       this.sink = sink;
+      this.ruleTimer = (ruleTimer != null && ruleTimerTarget != null) ? ruleTimer : null;
+      this.ruleTimerTarget = this.ruleTimer != null ? ruleTimerTarget : null;
+      this.ruleTimerFlushIntervalMs =
+          this.ruleTimer != null
+              ? (ruleTimerFlushIntervalMs > 0L ? ruleTimerFlushIntervalMs : RuleTimer.DEFAULT_WINDOW_MS)
+              : 0L;
     }
 
     /** Whether the admission is closed: the JVM's exit began, or the start was stopped. */
@@ -990,18 +1038,51 @@ public final class RaspRuntime {
 
     /** The writer: drains until the start is stopped, or until the admission closed and the queue is empty. */
     public void run() {
+      long lastRuleTimerFlushNanos = System.nanoTime();
+      long ruleTimerIntervalNanos =
+          ruleTimer != null && ruleTimerFlushIntervalMs > 0L
+              ? TimeUnit.MILLISECONDS.toNanos(ruleTimerFlushIntervalMs)
+              : Long.MAX_VALUE;
       try {
         while (!cancelled && !(closed && queue.isEmpty())) {
           try {
             drainOnce(200L);
+            if (ruleTimer != null && !cancelled && !closed) {
+              long now = System.nanoTime();
+              if (now - lastRuleTimerFlushNanos >= ruleTimerIntervalNanos) {
+                long windowMs =
+                    Math.max(1L, TimeUnit.NANOSECONDS.toMillis(now - lastRuleTimerFlushNanos));
+                lastRuleTimerFlushNanos = now;
+                flushRuleTimer(windowMs);
+              }
+            }
           } catch (InterruptedException e) {
             // cancel() interrupts; anything else does not end the writer while events can still come
           } catch (RuntimeException e) {
             System.err.println(started().line.logPrefix + " event writer error: " + e);
           }
         }
+        if (ruleTimer != null && !cancelled) {
+          long elapsedMs =
+              Math.max(1L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastRuleTimerFlushNanos));
+          try {
+            flushRuleTimer(elapsedMs);
+          } catch (RuntimeException e) {
+            System.err.println(started().line.logPrefix + " event writer error: " + e);
+          }
+        }
       } finally {
         writerDone = true;
+      }
+    }
+
+    private void flushRuleTimer(long windowMs) {
+      if (ruleTimer == null || cancelled || ruleTimerTarget == null) {
+        return;
+      }
+      List<String> lines = ruleTimer.drainLines(windowMs, Long.toString(System.currentTimeMillis()));
+      if (!lines.isEmpty()) {
+        sink.append(ruleTimerTarget, lines);
       }
     }
 

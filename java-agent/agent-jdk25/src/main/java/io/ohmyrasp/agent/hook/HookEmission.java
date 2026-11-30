@@ -18,6 +18,7 @@ import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.DetectionMode;
+import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.lang.reflect.Method;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -78,6 +79,45 @@ final class HookEmission {
     return Math.max(0, (System.nanoTime() - startedNanos) / 1_000);
   }
 
+  static void recordRuleTiming(int ordinal, boolean blocked, long startedNanos) {
+    if (ordinal < 0 || Thread.currentThread() instanceof Warmup.Worker) {
+      return;
+    }
+    RuleTimer.record(ordinal, blocked, Math.max(0L, System.nanoTime() - startedNanos));
+  }
+
+  static void recordRuleTiming(String algorithm, boolean blocked, long startedNanos) {
+    if (algorithm == null || Thread.currentThread() instanceof Warmup.Worker) {
+      return;
+    }
+    RuleTimer.record(algorithm, blocked, Math.max(0L, System.nanoTime() - startedNanos));
+  }
+
+  static void emitTimed(Optional<Detection> detection, int fallbackOrdinal, long startedNanos) {
+    emitTimed(detection, null, true, fallbackOrdinal, startedNanos);
+  }
+
+  static void emitTimed(
+      Optional<Detection> detection,
+      Predicate<String> repeatedObservation,
+      int fallbackOrdinal,
+      long startedNanos) {
+    emitTimed(detection, repeatedObservation, true, fallbackOrdinal, startedNanos);
+  }
+
+  static void emitTimed(
+      Optional<Detection> detection,
+      Predicate<String> repeatedObservation,
+      boolean mayRedirect,
+      int fallbackOrdinal,
+      long startedNanos) {
+    if (detection.isEmpty()) {
+      recordRuleTiming(fallbackOrdinal, false, startedNanos);
+      return;
+    }
+    emitInternal(detection.orElseThrow(), repeatedObservation, mayRedirect, startedNanos);
+  }
+
   static void emit(Optional<Detection> detection) {
     emit(detection, null);
   }
@@ -93,12 +133,23 @@ final class HookEmission {
    */
   static void emit(
       Optional<Detection> detection, Predicate<String> repeatedObservation, boolean mayRedirect) {
+    if (detection.isEmpty()) {
+      return;
+    }
+    emitInternal(detection.orElseThrow(), repeatedObservation, mayRedirect, -1L);
+  }
+
+  private static void emitInternal(
+      Detection value,
+      Predicate<String> repeatedObservation,
+      boolean mayRedirect,
+      long hookStartedNanos) {
     // The agent's own event and control I/O is neither reported nor blocked.
-    if (detection.isEmpty() || AgentOwnIo.active()) {
+    if (AgentOwnIo.active()) {
       return;
     }
     long started = System.nanoTime();
-    Detection value = detection.orElseThrow();
+    long timingStart = hookStartedNanos >= 0L ? hookStartedNanos : started;
     // Local runtime controls (mode + per-algorithm switches), hot-reloaded from
     // the daemon/operator control file. Unset mode keeps legacy behavior.
     // One snapshot for the whole decision: mode, switches and policy always belong together.
@@ -136,9 +187,11 @@ final class HookEmission {
                 legacyBlockEnabled(),
                 forceBlockEnabled()));
     if (decision.suppressed()) {
+      recordRuleTiming(event.algorithm(), false, timingStart);
       return;
     }
     boolean willBlock = decision.blocks();
+    recordRuleTiming(event.algorithm(), willBlock, timingStart);
     if (!willBlock && repeatedObservation != null && repeatedObservation.test(event.algorithm())) {
       return;
     }

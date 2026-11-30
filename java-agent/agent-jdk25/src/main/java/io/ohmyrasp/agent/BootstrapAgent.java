@@ -9,8 +9,10 @@ import io.ohmyrasp.agent.hook.Warmup;
 import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.DetectionMode;
+import io.ohmyrasp.agent.telemetry.RuleTimer;
 import io.ohmyrasp.agent.util.Preload;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
@@ -120,6 +122,14 @@ public final class BootstrapAgent {
       // The hooks are on: nothing below may throw out of start, which the launcher would report as a failed start
       // with hooks active.
       try {
+        if (logger != null && runtime != null) {
+          logger.recordLifecycleStart(
+              "jdk25", runtime.startupModeToken(), runtime.startupOutsideRequestToken());
+        }
+      } catch (Throwable ignored) {
+        // An additive lifecycle record never fails a committed start.
+      }
+      try {
         if (hookMisses) {
           HookMisses.release();
         }
@@ -209,6 +219,8 @@ public final class BootstrapAgent {
     // hooks' static state (DetectorEngine and the request scopes, whose initial value is an empty RequestContext)
     // and the DetectionMode every hook compares against. AgentRuntime and the logger were started above.
     initialize(HookActivation.class);
+    initialize(RuleIds.class);
+    initialize(RuleTimer.class);
     initialize(OhMyRaspHooks.class);
     initialize(RequestContext.class);
     initialize(DetectionMode.class);

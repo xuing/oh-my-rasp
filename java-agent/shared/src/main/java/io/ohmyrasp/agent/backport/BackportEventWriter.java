@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.http.ServletContracts;
 import io.ohmyrasp.agent.rules.OutsideRequest;
+import io.ohmyrasp.agent.telemetry.RuleTimer;
 import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
@@ -241,6 +242,18 @@ final class BackportEventWriter {
    */
   static boolean inactive() {
     return HookActivation.inactive();
+  }
+
+  static void recordRuleTiming(String algorithm, boolean blocked, long startedNanos) {
+    if (algorithm != null) {
+      RuleTimer.record(algorithm, blocked, Math.max(0L, System.nanoTime() - startedNanos));
+    }
+  }
+
+  static void recordRuleTiming(int ordinal, boolean blocked, long startedNanos) {
+    if (ordinal >= 0) {
+      RuleTimer.record(ordinal, blocked, Math.max(0L, System.nanoTime() - startedNanos));
+    }
   }
 
   /**

@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.jmx.JmxDispatch;
 import io.ohmyrasp.agent.loading.CodebaseUrls;
 import io.ohmyrasp.agent.loading.ClassDefinitionOrigin;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.product.beanshell.BeanShellTypes;
 import io.ohmyrasp.agent.jmx.JmxWriteScope;
 import io.ohmyrasp.agent.xml.XmlCatalogResolution;
@@ -30,6 +31,23 @@ import static io.ohmyrasp.agent.backport.BackportProcessNetworkHooks.*;
 
 /** Deserialization, ClassLoader/RMI, script/expression/compiler, JMX, JavaBeans, and XXE hooks. */
 final class BackportDeserExpressionHooks {
+  private static final int ORD_DESER_PROTOCOL =
+      RuleIds.ordinalOf("deserialization_protocol_class");
+  private static final int ORD_DESER_GADGET = RuleIds.ordinalOf("deserialization_gadget_class");
+  private static final int ORD_DESER_HESSIAN = RuleIds.ordinalOf("deserialization_hessian_type");
+  private static final int ORD_DESER_FASTJSON =
+      RuleIds.ordinalOf("deserialization_fastjson_resource_url");
+  private static final int ORD_CLASSLOADER_REMOTE = RuleIds.ordinalOf("classloader_remote");
+  private static final int ORD_SCRIPT_RUNTIME = RuleIds.ordinalOf("script_runtime");
+  private static final int ORD_JEXL_RUNTIME = RuleIds.ordinalOf("jexl_runtime");
+  private static final int ORD_EL_RUNTIME = RuleIds.ordinalOf("el_runtime");
+  private static final int ORD_JAVA_COMPILE_RUNTIME = RuleIds.ordinalOf("java_compile_runtime");
+  private static final int ORD_JMX_FILE_WRITE = RuleIds.ordinalOf("jmx_file_write");
+  private static final int ORD_JMX_REMOTE_CONFIG = RuleIds.ordinalOf("jmx_remote_config");
+  private static final int ORD_ARCHIVE_TRAVERSAL = RuleIds.ordinalOf("archive_traversal");
+  private static final int ORD_XML_DECODER_RUNTIME = RuleIds.ordinalOf("xml_decoder_runtime");
+  private static final int ORD_XXE_PROTOCOL = RuleIds.ordinalOf("xxe_protocol");
+
   private BackportDeserExpressionHooks() {}
 
   static final Pattern SCRIPT_LITERAL_EXECUTE =
@@ -37,11 +55,17 @@ final class BackportDeserExpressionHooks {
 
   static void beforeOpenWireThrowable(Class<?> selected) {
     if (inactive()) return;
-    if (RaspRuntime.detectionOff() || selected == null || Throwable.class.isAssignableFrom(selected)) return;
+    if (RaspRuntime.detectionOff() || selected == null) return;
+    long started = System.nanoTime();
+    if (Throwable.class.isAssignableFrom(selected)) {
+      recordRuleTiming(ORD_DESER_PROTOCOL, false, started);
+      return;
+    }
     Finding finding = new Finding(rule("deserialization_protocol_class"), 100,
         "OpenWire selected a non-Throwable constructor for an exception",
         "class", selected.getName(), "non_throwable_constructor");
     boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, "OpenWire.createThrowable", block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked an invalid OpenWire exception type");
   }
@@ -74,11 +98,16 @@ final class BackportDeserExpressionHooks {
 
   static boolean inspectResolvedType(Class<?> selected, String hook, String basis) {
     if (selected == null || RaspRuntime.detectionOff()) return false;
+    long started = System.nanoTime();
     String name = selected.getName();
-    if (!StreamTypeNames.listed(name) || !BeanShellTypes.permitsTypeCheck(selected)) return false;
+    if (!StreamTypeNames.listed(name) || !BeanShellTypes.permitsTypeCheck(selected)) {
+      recordRuleTiming(ORD_DESER_GADGET, false, started);
+      return false;
+    }
     Finding finding = new Finding(rule("deserialization_gadget_class"), deserializationConfidence(name),
         "Stream resolver selected a listed serialization type", "class", name, basis);
     boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, hook, block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked a listed serialization type");
     return true;
@@ -86,10 +115,16 @@ final class BackportDeserExpressionHooks {
 
   static void beforeHessianAllocation(Class<?> selected, String basis) {
     if (inactive()) return;
-    if (RaspRuntime.detectionOff() || !io.ohmyrasp.agent.rules.product.hessian.HessianAllocationTypes.listed(selected)) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
+    if (!io.ohmyrasp.agent.rules.product.hessian.HessianAllocationTypes.listed(selected)) {
+      recordRuleTiming(ORD_DESER_HESSIAN, false, started);
+      return;
+    }
     Finding finding = new Finding(rule("deserialization_hessian_type"), 95,
         "Hessian selected a listed type for allocation", "class", selected.getName(), basis);
     boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, "Hessian.allocate", block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked a listed Hessian allocation");
   }
@@ -97,13 +132,17 @@ final class BackportDeserExpressionHooks {
   static void beforeFastjsonClassResource(String resource) {
     if (inactive()) return;
     if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyFastjsonClassResource(resource);
     if (finding == null) {
+      recordRuleTiming(ORD_DESER_FASTJSON, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     appendEvent(finding, "ParserConfig.checkAutoType.getResourceAsStream", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block(
           "OhMyRASP " + line().displayName + " blocked a Fastjson URL-shaped class resource");
     }
@@ -138,68 +177,87 @@ final class BackportDeserExpressionHooks {
 
   static void beforeScriptEval(String script) {
     if (inactive()) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyScriptEval(script);
     if (finding == null) {
+      recordRuleTiming(ORD_SCRIPT_RUNTIME, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_SCRIPT.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_SCRIPT.set(finding.detailValue);
     appendEvent(finding, "ScriptEngine.eval", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious script evaluation");
     }
   }
 
   static void beforeJexlExpression(Object expression) {
     if (inactive()) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyJexlExpression(jexlSourceText(expression));
     if (finding == null) {
+      recordRuleTiming(ORD_JEXL_RUNTIME, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_JEXL.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_JEXL.set(finding.detailValue);
     appendEvent(finding, "CommonsJEXL.evaluate", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious JEXL evaluation");
     }
   }
 
   static void beforeElExpression(Object expression) {
     if (inactive()) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyElExpression(elSourceText(expression));
     if (finding == null) {
+      recordRuleTiming(ORD_EL_RUNTIME, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_EL.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_EL.set(finding.detailValue);
     appendEvent(finding, "UnifiedEL.evaluate", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious EL evaluation");
     }
   }
 
   static void beforeJavaCompilationSource(String compiler, Object source) {
     if (inactive()) return;
-    emitJavaCompilationFinding(classifyJavaCompilation(compiler, javaSourceText(source)));
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
+    emitJavaCompilationFinding(classifyJavaCompilation(compiler, javaSourceText(source)), started);
   }
 
   static void beforeJavaCompilationUnits(String compiler, Object units) {
     if (inactive()) return;
+    if (RaspRuntime.detectionOff()) return;
     List<String> sources = javaSourceTexts(units);
     for (String source : sources) {
-      emitJavaCompilationFinding(classifyJavaCompilation(compiler, source));
+      long started = System.nanoTime();
+      emitJavaCompilationFinding(classifyJavaCompilation(compiler, source), started);
     }
   }
 
@@ -214,8 +272,11 @@ final class BackportDeserExpressionHooks {
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any application state
     if (!write) return;
     ArchiveEntryContext.ChannelWrite open = ARCHIVE_ENTRY.atChannelOpen(path, directoryFd);
-    if (open != null && !RaspRuntime.detectionOff())
-      emitFileFinding(classifyArchiveWrite(open.member, open.target, open.basis), null, "ArchiveEntry.write");
+    if (open != null && !RaspRuntime.detectionOff()) {
+      long started = System.nanoTime();
+      emitFileFinding(classifyArchiveWrite(open.member, open.target, open.basis), null, "ArchiveEntry.write",
+          ORD_ARCHIVE_TRAVERSAL, started);
+    }
     beforeJmxChannelWrite(path, directoryFd, true);
   }
 
@@ -228,10 +289,16 @@ final class BackportDeserExpressionHooks {
 
   static void inspectJmxFileWrite(String path, String operation) {
     JmxWriteScope scope = JmxWriteScope.current();
-    if (RaspRuntime.detectionOff() || !ScriptFileWrite.isScriptFile(normalizePath(path)) || !scope.selects(path)) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
+    if (!ScriptFileWrite.isScriptFile(normalizePath(path)) || !scope.selects(path)) {
+      recordRuleTiming(ORD_JMX_FILE_WRITE, false, started);
+      return;
+    }
     Finding finding = new Finding(rule("jmx_script_file_write"), 90,
         "A managed operation opens its selected script destination for writing", "path", path, "selected_write_open");
     boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, operation, block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked a managed file write");
   }
@@ -248,24 +315,28 @@ final class BackportDeserExpressionHooks {
 
   static void inspectJmxInvoke(Object mbeanName, String operationName, Object arguments, boolean resolved) {
     if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     List<String> values = JmxDispatch.strings(arguments);
     String bean = JmxDispatch.name(mbeanName);
-    emitJmxInvoke(classifyJmxMBeanInvoke(bean, operationName, values));
+    emitJmxInvoke(classifyJmxMBeanInvoke(bean, operationName, values), started);
     if (resolved) JmxWriteScope.select(bean, operationName, values);
   }
 
-  static void emitJmxInvoke(Finding finding) {
+  static void emitJmxInvoke(Finding finding, long started) {
     if (finding == null) {
+      recordRuleTiming(ORD_JMX_REMOTE_CONFIG, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_JMX.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_JMX.set(finding.detailValue);
     appendEvent(finding, "JmxMBeanServer.invoke", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious JMX MBean invocation");
     }
   }
@@ -289,15 +360,17 @@ final class BackportDeserExpressionHooks {
   static void javaBeansStatement(Object statement, List<String> stackClassNames) {
     try {
       if (RaspRuntime.detectionOff()) return;
+      long started = System.nanoTime();
       Object target = invoke(statement, "getTarget");
       String methodName = invokeString(statement, "getMethodName");
       String targetType = javaBeansTargetType(target);
       if (!xmlDecoderCandidate(targetType, methodName)
           || !isXmlDecoderStack(stackClassNames == null ? stackTraceClassNames() : stackClassNames)) {
+        recordRuleTiming(ORD_XML_DECODER_RUNTIME, false, started);
         return;
       }
       emitXmlDecoderFinding(classifyXmlDecoderOperation(
-          targetType, methodName, javaBeansArguments(target, invoke(statement, "getArguments"))), "statement");
+          targetType, methodName, javaBeansArguments(target, invoke(statement, "getArguments"))), "statement", started);
     } catch (Throwable throwable) {
       javaBeansHookFailed(throwable);
     }
@@ -331,10 +404,14 @@ final class BackportDeserExpressionHooks {
   /** Called inside its entry's protected region: the target and the method decide before the arguments are read. */
   static void xmlDecoderOperation(Object target, String methodName, Object[] arguments, String observedAt) {
     if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     String targetType = javaBeansTargetType(target);
-    if (!xmlDecoderCandidate(targetType, methodName)) return;
+    if (!xmlDecoderCandidate(targetType, methodName)) {
+      recordRuleTiming(ORD_XML_DECODER_RUNTIME, false, started);
+      return;
+    }
     emitXmlDecoderFinding(classifyXmlDecoderOperation(
-        targetType, methodName, javaBeansArguments(target, arguments)), observedAt);
+        targetType, methodName, javaBeansArguments(target, arguments)), observedAt, started);
   }
 
   /** Rethrows the line's block; reports anything else best-effort, and never throws itself. */
@@ -387,18 +464,23 @@ final class BackportDeserExpressionHooks {
   }
 
   static void inspectXmlEntity(String name, String systemId, String basis) {
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyXxeEntity(name, systemId, basis);
     if (finding == null) {
+      recordRuleTiming(ORD_XXE_PROTOCOL, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_XXE.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_XXE.set(finding.detailValue);
     appendEvent(finding, "XMLEntityManager.setupCurrentEntity", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious XML external entity");
     }
   }
@@ -425,9 +507,14 @@ final class BackportDeserExpressionHooks {
   }
 
   static void emitClassLoaderFinding(String value, String mechanism) {
+    long started = System.nanoTime();
     Finding finding = classifyClassLoaderSource(value, mechanism);
-    if (finding == null) return;
+    if (finding == null) {
+      recordRuleTiming(ORD_CLASSLOADER_REMOTE, false, started);
+      return;
+    }
     boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, mechanism, block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked a remote classloader codebase");
   }
@@ -602,18 +689,21 @@ final class BackportDeserExpressionHooks {
         normalizedCompiler + " " + abbreviate(normalized, 1200));
   }
 
-  static void emitJavaCompilationFinding(Finding finding) {
+  static void emitJavaCompilationFinding(Finding finding, long started) {
     if (finding == null) {
+      recordRuleTiming(ORD_JAVA_COMPILE_RUNTIME, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_JAVA_COMPILE.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_JAVA_COMPILE.set(finding.detailValue);
     appendEvent(finding, "JavaCompiler.getTask", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious Java compilation");
     }
   }
@@ -697,20 +787,23 @@ final class BackportDeserExpressionHooks {
    * {@code observedAt} (statement, invoke, new) is part of the repeat key: a finding at an element handler and one at
    * a statement are never one operation, so neither suppresses the other.
    */
-  static void emitXmlDecoderFinding(Finding finding, String observedAt) {
+  static void emitXmlDecoderFinding(Finding finding, String observedAt, long started) {
     if (finding == null) {
+      recordRuleTiming(ORD_XML_DECODER_RUNTIME, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String key = observedAt + " " + finding.detailValue;
-    if (!"block".equals(action) && repeats(key, LAST_LOGGED_XML_DECODER.get())) {
+    if (!block && repeats(key, LAST_LOGGED_XML_DECODER.get())) {
       return;
     }
     LAST_LOGGED_XML_DECODER.set(key);
     // Every observation path keeps the hook label XMLDecoder.Statement: the label is half of the (hook, algorithm)
     // pair that the API's catalogue, stored policies and the console persist, so a new one belongs to the event format.
     appendEvent(finding, "XMLDecoder.Statement", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious XMLDecoder object graph");
     }
   }

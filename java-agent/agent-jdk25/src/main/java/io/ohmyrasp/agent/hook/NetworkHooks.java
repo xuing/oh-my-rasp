@@ -10,6 +10,7 @@ import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.naming.LookupRoute;
 import io.ohmyrasp.agent.net.HttpTransportObservation;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -27,6 +28,14 @@ import java.util.concurrent.CompletableFuture;
  * hook internals delegated from {@link OhMyRaspHooks}.
  */
 final class NetworkHooks {
+  private static final int ORD_SSRF_COMMON = RuleIds.ordinalOf("ssrf_common");
+  private static final int ORD_DNS_BLACKLIST = RuleIds.ordinalOf("dns_blacklist");
+  private static final int ORD_JNDI_DISABLE_ALL = RuleIds.ordinalOf("jndi_disable_all");
+  private static final int ORD_JNDI_JAAS_CONFIG = RuleIds.ordinalOf("jndi_jaas_config");
+  private static final int ORD_CLASSLOADER_REMOTE = RuleIds.ordinalOf("classloader_remote");
+  private static final int ORD_SPRING_REMOTE_CONFIG = RuleIds.ordinalOf("spring_remote_config");
+  private static final int ORD_JMX_REMOTE_CONFIG = RuleIds.ordinalOf("jmx_remote_config");
+
   private static final HttpTransportObservation.Submissions<RequestContext> HTTP_SUBMISSIONS =
       new HttpTransportObservation.Submissions<>();
 
@@ -66,6 +75,7 @@ final class NetworkHooks {
   }
 
   private static void inspectHttpExchange(Object exchange, URI uri, String peer) {
+    long started = System.nanoTime();
     try {
       // The request that submitted the exchange, else the one this thread serves (as on the backports).
       RequestContext current = OhMyRaspHooks.currentRequest();
@@ -73,9 +83,13 @@ final class NetworkHooks {
       RequestContext request = origin == null ? current : origin;
       var finding = NetworkDestinationDetector.classifyHttpTransport(
           uri, request, HookEmission.policy().loaded(), peer, HttpTransportObservation.changedOrigin(exchange, uri));
-      if (finding.isEmpty()) return;
+      if (finding.isEmpty()) {
+        HookEmission.recordRuleTiming(ORD_SSRF_COMMON, false, started);
+        return;
+      }
       var observed = transportEvidence(finding.get(), peer == null ? "http_exchange_acquire" : "http_resolved_route", peer);
-      HookEmission.emit(Optional.of(observed), null, request.active() && request == current);
+      HookEmission.emitTimed(Optional.of(observed), null, request.active() && request == current,
+          ORD_SSRF_COMMON, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable failure) {
@@ -131,14 +145,19 @@ final class NetworkHooks {
   private static void inspectHttpTransport(
       Object connection, URL url, boolean write, String peer, String basis, boolean redirected) {
     if (HookEmission.detectionDisabled() || url == null) return;
+    long started = System.nanoTime();
     try {
       RequestContext request = OhMyRaspHooks.currentRequest();
       var finding = NetworkDestinationDetector.classifyHttpTransport(
           url, request, HookEmission.policy().loaded(), peer, redirected);
-      if (finding.isEmpty()) return;
+      if (finding.isEmpty()) {
+        HookEmission.recordRuleTiming(ORD_SSRF_COMMON, false, started);
+        return;
+      }
       Detection observed = transportEvidence(finding.get(), basis, peer);
-      HookEmission.emit(Optional.of(observed),
-          algorithm -> HttpTransportObservation.repeated(connection, url, request, algorithm, write));
+      HookEmission.emitTimed(Optional.of(observed),
+          algorithm -> HttpTransportObservation.repeated(connection, url, request, algorithm, write),
+          ORD_SSRF_COMMON, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable failure) {
@@ -150,10 +169,11 @@ final class NetworkHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
       String raw = url instanceof URL typed ? typed.toExternalForm() : String.valueOf(url);
-      HookEmission.emit(NetworkDestinationDetector.detectUrl(
-          raw, OhMyRaspHooks.currentRequest(), HookEmission.policy().loaded()));
+      HookEmission.emitTimed(NetworkDestinationDetector.detectUrl(
+          raw, OhMyRaspHooks.currentRequest(), HookEmission.policy().loaded()), ORD_SSRF_COMMON, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -165,8 +185,10 @@ final class NetworkHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(NetworkDestinationDetector.detectDns(host, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(NetworkDestinationDetector.detectDns(host, OhMyRaspHooks.currentRequest()),
+          ORD_DNS_BLACKLIST, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -184,17 +206,20 @@ final class NetworkHooks {
 
   static void onJndiRoute(String url, String operation) {
     if (operation == null || HookEmission.detectionDisabled()) return;
+    long started = System.nanoTime();
     try {
       RequestContext request = OhMyRaspHooks.currentRequest();
       if (LookupRoute.LOGIN_LOOKUP.equals(operation)) {
         if (request.active() && AgentRuntime.get().isAlgorithmEnabled("jndi_jaas_config")) {
-          HookEmission.emit(RemoteResourceDetector.detectJndi(url, request, operation));
+          HookEmission.emitTimed(RemoteResourceDetector.detectJndi(url, request, operation),
+              ORD_JNDI_JAAS_CONFIG, started);
           if (!HookEmission.policy().loaded()) return;
         }
         // A managed policy may enforce the general naming rule independently.
         operation = "InitialContext.lookup";
       }
-      HookEmission.emit(RemoteResourceDetector.detectJndi(url, request, operation));
+      HookEmission.emitTimed(RemoteResourceDetector.detectJndi(url, request, operation),
+          ORD_JNDI_DISABLE_ALL, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable failure) {
@@ -214,8 +239,9 @@ final class NetworkHooks {
 
   static void onClassDefinitionSource(String source) {
     if (!HookEmission.detectionDisabled()) {
-      HookEmission.emit(RemoteResourceDetector.detectClassLoaderUrl(
-          source, "URLClassLoader", OhMyRaspHooks.currentRequest()));
+      long started = System.nanoTime();
+      HookEmission.emitTimed(RemoteResourceDetector.detectClassLoaderUrl(
+          source, "URLClassLoader", OhMyRaspHooks.currentRequest()), ORD_CLASSLOADER_REMOTE, started);
     }
   }
 
@@ -238,10 +264,11 @@ final class NetworkHooks {
   }
 
   private static void beforeSpringConfigLocations(String mechanism, Object locations) {
+    long started = System.nanoTime();
     try {
       for (String location : HookSupport.springConfigLocations(locations)) {
-        HookEmission.emit(RemoteResourceDetector.detectSpringConfigLocation(
-            location, mechanism, OhMyRaspHooks.currentRequest()));
+        HookEmission.emitTimed(RemoteResourceDetector.detectSpringConfigLocation(
+            location, mechanism, OhMyRaspHooks.currentRequest()), ORD_SPRING_REMOTE_CONFIG, started);
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
@@ -251,10 +278,11 @@ final class NetworkHooks {
   }
 
   private static void beforeClassLoaderSources(String mechanism, Object sources) {
+    long started = System.nanoTime();
     try {
       for (String source : CodebaseUrls.elements(sources)) {
-        HookEmission.emit(RemoteResourceDetector.detectClassLoaderUrl(
-            source, mechanism, OhMyRaspHooks.currentRequest()));
+        HookEmission.emitTimed(RemoteResourceDetector.detectClassLoaderUrl(
+            source, mechanism, OhMyRaspHooks.currentRequest()), ORD_CLASSLOADER_REMOTE, started);
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
@@ -276,12 +304,14 @@ final class NetworkHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
       RequestContext request = OhMyRaspHooks.currentRequest();
       if (!request.active()) return;
       String bean = JmxDispatch.name(mbeanName);
       List<String> text = JmxDispatch.strings(arguments);
-      HookEmission.emit(RemoteResourceDetector.detectJmxMBeanInvoke(bean, operationName, text, request));
+      HookEmission.emitTimed(RemoteResourceDetector.detectJmxMBeanInvoke(bean, operationName, text, request),
+          ORD_JMX_REMOTE_CONFIG, started);
       if (resolved) JmxWriteScope.select(bean, operationName, text);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;

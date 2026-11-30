@@ -1,20 +1,27 @@
 package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.detect.CodeExecutionDetector;
+import io.ohmyrasp.agent.rules.RuleIds;
 
 /**
  * Expression-language, Java-compilation, script-eval, and native-library hook internals delegated
  * from {@link OhMyRaspHooks}.
  */
 final class ExpressionHooks {
+  private static final int ORD_OGNL_BLACKLIST = RuleIds.ordinalOf("ognl_blacklist");
+  private static final int ORD_SCRIPT_RUNTIME = RuleIds.ordinalOf("script_runtime");
+  private static final int ORD_JAVA_COMPILE_RUNTIME = RuleIds.ordinalOf("java_compile_runtime");
+
   private ExpressionHooks() {}
 
   static void beforeOgnl(String expression) {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(CodeExecutionDetector.detectOgnl(expression, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(CodeExecutionDetector.detectOgnl(expression, OhMyRaspHooks.currentRequest()),
+          ORD_OGNL_BLACKLIST, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -26,9 +33,11 @@ final class ExpressionHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(CodeExecutionDetector.detectExpression(
-          engine, HookSupport.expressionText(expression), OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(CodeExecutionDetector.detectExpression(
+          engine, HookSupport.expressionText(expression), OhMyRaspHooks.currentRequest()),
+          ORD_SCRIPT_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -40,9 +49,11 @@ final class ExpressionHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(CodeExecutionDetector.detectJavaCompilation(
-          compiler, HookSupport.javaSourceText(source), OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(CodeExecutionDetector.detectJavaCompilation(
+          compiler, HookSupport.javaSourceText(source), OhMyRaspHooks.currentRequest()),
+          ORD_JAVA_COMPILE_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -54,10 +65,11 @@ final class ExpressionHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
       for (String source : HookSupport.javaSourceTexts(units)) {
-        HookEmission.emit(CodeExecutionDetector.detectJavaCompilation(
-            compiler, source, OhMyRaspHooks.currentRequest()));
+        HookEmission.emitTimed(CodeExecutionDetector.detectJavaCompilation(
+            compiler, source, OhMyRaspHooks.currentRequest()), ORD_JAVA_COMPILE_RUNTIME, started);
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
@@ -70,8 +82,10 @@ final class ExpressionHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(CodeExecutionDetector.detectEval(function, code, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(CodeExecutionDetector.detectEval(function, code, OhMyRaspHooks.currentRequest()),
+          ORD_SCRIPT_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -83,9 +97,10 @@ final class ExpressionHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(CodeExecutionDetector.detectLoadLibrary(
-          function, path, windows, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(CodeExecutionDetector.detectLoadLibrary(
+          function, path, windows, OhMyRaspHooks.currentRequest()), ORD_SCRIPT_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -97,8 +112,10 @@ final class ExpressionHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(CodeExecutionDetector.detectWebshellEval(function, code, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(CodeExecutionDetector.detectWebshellEval(function, code, OhMyRaspHooks.currentRequest()),
+          ORD_SCRIPT_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -110,8 +127,10 @@ final class ExpressionHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(CodeExecutionDetector.detectWebshellCallable(function, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(CodeExecutionDetector.detectWebshellCallable(function, OhMyRaspHooks.currentRequest()),
+          ORD_SCRIPT_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {

@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.detect.Base64DecodeDetector;
 import io.ohmyrasp.agent.detect.JdbcDetector;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.sql.MyBatisSqlTrace;
 import java.util.List;
@@ -14,6 +15,11 @@ import java.util.Optional;
  * SQL, JDBC, MyBatis, and Base64 hook internals delegated from {@link OhMyRaspHooks}.
  */
 final class SqlHooks {
+  private static final int ORD_SQL_IDENTIFIER = RuleIds.ordinalOf("sql_identifier_injection");
+  private static final int ORD_SQL_USERINPUT = RuleIds.ordinalOf("sql_userinput");
+  private static final int ORD_BASE64 = RuleIds.ordinalOf("base64_avx512_tail_underflow");
+  private static final int ORD_JDBC_H2_INIT = RuleIds.ordinalOf("jdbc_h2_init");
+
   private SqlHooks() {}
 
   static void observeMyBatisSubstitution(StringBuilder builder, String value, Object handler, String expression) {
@@ -28,6 +34,7 @@ final class SqlHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
       RequestContext request = OhMyRaspHooks.currentRequest();
       String reason = MyBatisSqlTrace.controlAtJdbc(query, jdbcReceiver);
@@ -36,12 +43,13 @@ final class SqlHooks {
         var finding = Detection.log("sql", "sql_identifier_injection", 95,
             "A raw mapper substitution introduced SQL control at JDBC", redacted,
             Map.of("source", "MyBatis", "reason", reason, "decision_basis", "mapper_substitution_at_jdbc"));
-        HookEmission.emit(Optional.of(finding), algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm));
+        HookEmission.emitTimed(Optional.of(finding), algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm),
+            ORD_SQL_IDENTIFIER, started);
         // A managed policy may independently select the existing JDBC classifier.
         if (!HookEmission.policy().loaded()) return;
       }
-      HookEmission.emit(JdbcDetector.detectSql(query, request, jdbcReceiver),
-          algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm));
+      HookEmission.emitTimed(JdbcDetector.detectSql(query, request, jdbcReceiver),
+          algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm), ORD_SQL_USERINPUT, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -58,9 +66,10 @@ final class SqlHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(Base64DecodeDetector.detectBase64Decode(
-          src, sp, sl, isURL, isMIME, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(Base64DecodeDetector.detectBase64Decode(
+          src, sp, sl, isURL, isMIME, OhMyRaspHooks.currentRequest()), ORD_BASE64, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -72,8 +81,10 @@ final class SqlHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(JdbcDetector.detectJdbcUrl(url, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(JdbcDetector.detectJdbcUrl(url, OhMyRaspHooks.currentRequest()),
+          ORD_JDBC_H2_INIT, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -92,9 +103,10 @@ final class SqlHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
       RequestContext context = new RequestContext(method, uri, query, parameters, headers, body);
-      HookEmission.emit(JdbcDetector.detectJdbcUrl(url, context));
+      HookEmission.emitTimed(JdbcDetector.detectJdbcUrl(url, context), ORD_JDBC_H2_INIT, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -107,9 +119,11 @@ final class SqlHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(JdbcDetector.detectSqlException(
-          server, errorCode, errorState, errorMessage, query, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(JdbcDetector.detectSqlException(
+          server, errorCode, errorState, errorMessage, query, OhMyRaspHooks.currentRequest()),
+          ORD_SQL_USERINPUT, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -121,8 +135,10 @@ final class SqlHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(JdbcDetector.detectSqlRegex(query, regex, OhMyRaspHooks.currentRequest()));
+      HookEmission.emitTimed(JdbcDetector.detectSqlRegex(query, regex, OhMyRaspHooks.currentRequest()),
+          ORD_SQL_USERINPUT, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
