@@ -527,8 +527,13 @@ fn render_metrics(status: &CloudStatus, control: &ControlStatus) -> String {
     );
     counter(
         "ohmyrasp_events_dropped_total",
-        "Detection events dropped because the retry buffer was full.",
+        "Detection events dropped because the outbox retention limit was exceeded.",
         status.dropped_total,
+    );
+    counter(
+        "ohmyrasp_events_dead_lettered_total",
+        "Detection events permanently rejected by the control plane and written to deadletter.ndjson.",
+        status.dead_lettered_total,
     );
     out
 }
@@ -665,6 +670,7 @@ mod tests {
             uploaded_total: 12,
             failed_total: 2,
             dropped_total: 7,
+            dead_lettered_total: 3,
             ..Default::default()
         };
         let refused = ControlStatus {
@@ -687,6 +693,8 @@ mod tests {
         );
         assert!(text.contains("# TYPE ohmyrasp_events_dropped_total counter"));
         assert!(text.contains("ohmyrasp_events_dropped_total 7"));
+        assert!(text.contains("# TYPE ohmyrasp_events_dead_lettered_total counter"));
+        assert!(text.contains("ohmyrasp_events_dead_lettered_total 3"));
         assert!(text.contains("ohmyrasp_events_uploaded_total 12"));
         assert!(text.contains("ohmyrasp_events_failed_total 2"));
         assert!(text.contains("ohmyrasp_events_pending 5"));

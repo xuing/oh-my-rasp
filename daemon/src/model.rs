@@ -343,6 +343,22 @@ impl AgentEvent {
         body.insert("attributes".into(), Value::Object(attributes));
         Value::Object(body)
     }
+
+    /// Build the `/events/attack` request body and attach the deterministic
+    /// `client_event_id` inside `attributes` (keeping top-level keys strictly
+    /// within the `SecurityEventInput` OpenAPI schema).
+    pub fn to_cloud_attack_with_id(&self, ident: &CloudIdentity, client_event_id: &str) -> Value {
+        let mut body = self.to_cloud_attack(ident);
+        if !client_event_id.is_empty()
+            && let Some(attrs) = body.get_mut("attributes").and_then(Value::as_object_mut)
+        {
+            attrs.insert(
+                "client_event_id".into(),
+                Value::String(client_event_id.to_string()),
+            );
+        }
+        body
+    }
 }
 
 /// The agent as its last lifecycle (start) line described it, for the local status view.

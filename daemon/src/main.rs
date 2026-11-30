@@ -1,11 +1,17 @@
 //! OhMyRASP host daemon.
 //!
-//! Wiring:
-//!   spool file ──tail──▶ pipeline ──▶ in-memory store (console)
-//!                                  └─▶ uploader ──▶ cloud control plane
-//!                                                   (offline outbox + retry)
-//!   console (axum) ◀── reads store / cloud status / control
-//!   console ──writes──▶ control file ──polled──▶ Java agent
+//! Decoupled 3-task runtime wiring:
+//!
+//! 1. Tailer + WAL Writer (zero network I/O): tails spool -> updates
+//!    `EventStore` -> appends detections to the segmented WAL outbox -> commits
+//!    `spool.cursor.json` -> signals the HTTP Shipper.
+//! 2. HTTP Shipper: wakes on `Notify` or backoff timer -> peeks WAL head ->
+//!    uploads to `/api/v1/events/attack` -> advances `outbox.ack.json`
+//!    (dead-letters 400/413/422; retains 401/403/404; honors 429; backoffs 5xx).
+//! 3. Control / Heartbeat: persists `agent_id` in `agent-identity.json` ->
+//!    heartbeats + pulls policy -> writes `control.json` -> publishes `CloudIdentity`.
+//!
+//! Console (`axum`, TCP and/or UDS): reads store, cloud status, and control.
 
 mod cli;
 mod cloud;
@@ -15,27 +21,37 @@ mod console;
 mod contract_tests;
 mod control;
 mod model;
+mod outbox;
 mod store;
 mod tailer;
 mod uploader;
 mod util;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Notify, mpsc, watch};
 
 use crate::cli::Cli;
 use crate::cloud::CloudClient;
 use crate::config::Config;
 use crate::console::AppState;
 use crate::control::Controller;
-use crate::model::{AgentEvent, EventClass};
+use crate::model::{AgentEvent, EventClass, HookMiss};
+use crate::outbox::{Outbox, WalRecord};
 use crate::store::{DiagnosticOutcome, EventStore};
+use crate::uploader::CloudStatusHandle;
 use crate::util::now_rfc3339;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Off-hot-path diagnostic warning forwarded from Task 1 to the rate-limited logger.
+enum DiagnosticNotice {
+    NewHookMiss(Box<HookMiss>),
+    FirstSuppression,
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -72,9 +88,15 @@ async fn main() -> Result<()> {
         "control file loaded"
     );
 
+    // Durable segmented WAL outbox (never deleted on startup).
+    let outbox = Arc::new(Outbox::open(&config.buffer)?);
+    let wal_notify = Arc::new(Notify::new());
+    let cloud_status = CloudStatusHandle::new(config.cloud.enabled);
+    cloud_status.sync_outbox(outbox.stats());
+
     // Cloud uplink (optional). Standalone when not usable.
     let client = if config.cloud.usable() {
-        Some(CloudClient::new(config.cloud.clone())?)
+        Some(Arc::new(CloudClient::new(config.cloud.clone())?))
     } else {
         if config.cloud.enabled {
             tracing::warn!("cloud enabled but identity incomplete; running standalone");
@@ -83,33 +105,84 @@ async fn main() -> Result<()> {
         }
         None
     };
-    let (uploader, uploader_join) = uploader::spawn(
-        config.cloud.clone(),
-        config.buffer.clone(),
-        client,
-        Some(controller.clone()),
-    );
-    let cloud_status = uploader.status().clone();
 
     // Shutdown fan-out.
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
-    // Ingest pipeline: tail the spool, record to the store, forward detections,
-    // and commit the `(dev, ino, offset)` cursor only after the batch is handled.
+    // Tasks 2 & 3: HTTP Shipper + Control / Heartbeat.
+    let cloud_joins = uploader::spawn_cloud_tasks(
+        config.cloud.clone(),
+        config.buffer.dir.clone(),
+        client,
+        Some(controller.clone()),
+        outbox.clone(),
+        wal_notify.clone(),
+        cloud_status.clone(),
+        shutdown_rx.clone(),
+    );
+
+    // Off-hot-path rate-limited HookMiss warning logger.
+    let (diag_tx, diag_join) = spawn_diagnostic_logger();
+
+    // Task 1: Tailer + WAL Writer (zero network I/O).
+    // Tails the spool, updates EventStore, appends detections to the durable WAL,
+    // commits spool.cursor.json ONLY after WAL append succeeds, and notifies Task 2.
     let store_for_tail = store.clone();
+    let outbox_for_tail = outbox.clone();
+    let status_for_tail = cloud_status.clone();
+    let notify_for_tail = wal_notify.clone();
+    let hostname = config.cloud.hostname.clone();
     let mut next_seq: u64 = 1;
     let spool_cfg = config.spool.clone();
     let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
     let tail_shutdown = shutdown_rx.clone();
     let tailer_join = tokio::spawn(async move {
+        let diag_tx = diag_tx;
         tailer::run(spool_cfg, cursor_path, tail_shutdown, move |lines| {
+            let mut wal_batch = Vec::new();
             for line in lines {
                 if let Some(event) = AgentEvent::parse_line(next_seq, now_rfc3339(), &line.text) {
                     next_seq += 1;
-                    route(event, &store_for_tail, |event| uploader.offer(event));
+                    let dev = line.dev;
+                    let ino = line.ino;
+                    let line_offset = line.line_offset;
+                    route_with_diag(
+                        event,
+                        &store_for_tail,
+                        |ev| {
+                            wal_batch.push(WalRecord {
+                                client_event_id: outbox::client_event_id(
+                                    &hostname,
+                                    dev,
+                                    ino,
+                                    line_offset,
+                                ),
+                                received_at: ev.received_at,
+                                raw: ev.raw,
+                            });
+                        },
+                        Some(&diag_tx),
+                    );
                 }
             }
-            true
+            if wal_batch.is_empty() {
+                return true;
+            }
+            match outbox_for_tail.append_batch(&wal_batch) {
+                Ok(stats) => {
+                    status_for_tail.sync_outbox(stats);
+                    notify_for_tail.notify_one();
+                    true
+                }
+                Err(err) => {
+                    tracing::error!(
+                        %err,
+                        batch_len = wal_batch.len(),
+                        "failed to append detections to WAL outbox; deferring spool cursor commit"
+                    );
+                    false
+                }
+            }
         })
         .await;
     });
@@ -207,10 +280,13 @@ async fn main() -> Result<()> {
         let _ = std::fs::remove_file(sock_path);
     }
 
-    // Server stopped: let the tailer finish (dropping the uploader feed), then
-    // wait for the uploader to drain + persist its outbox.
+    // Server stopped: let Task 1 commit any final WAL batch + cursor, then
+    // let Tasks 2 & 3 and the diagnostic logger finish cleanly.
     let _ = tailer_join.await;
-    let _ = uploader_join.await;
+    for join in cloud_joins {
+        let _ = join.await;
+    }
+    let _ = diag_join.await;
     tracing::info!("ohmyrasp-daemon stopped");
     Ok(())
 }
@@ -223,24 +299,40 @@ async fn wait_for_shutdown(mut rx: watch::Receiver<bool>) {
     }
 }
 
-/// Send one parsed line where its class says: only a detection reaches the attack log, the
-/// detection counters and `offer` (the uploader).
-fn route(event: AgentEvent, store: &EventStore, offer: impl FnOnce(AgentEvent)) {
-    match event.class() {
-        EventClass::Detection => {
-            store.record(&event);
-            offer(event);
-        }
-        // Telemetry: latency panel only, never the attack log or the cloud.
-        EventClass::Telemetry => store.record_latency(&event),
-        // The start line: the agent entry of the status view only.
-        EventClass::Lifecycle => store.record_lifecycle(&event),
-        // A hook that did not apply: the status view and the log only, never the attack log, the
-        // detection counters or the cloud (the cloud has no channel for agent health).
-        EventClass::Diagnostic => {
-            let outcome = store.record_diagnostic(&event);
-            match event.hook_miss() {
-                Some(miss) if outcome == DiagnosticOutcome::NewHookMiss => tracing::warn!(
+/// Spawn a lightweight background task that logs `HookMiss` warnings off the
+/// hot tailing path with rate limiting (burst of 4, then at most 1 per second).
+fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::JoinHandle<()>) {
+    let (tx, mut rx) = mpsc::channel::<DiagnosticNotice>(64);
+    let join = tokio::spawn(async move {
+        const BURST: usize = 4;
+        const MIN_INTERVAL: Duration = Duration::from_secs(1);
+        let mut emitted_in_burst = 0usize;
+        let mut last_logged = Instant::now() - MIN_INTERVAL;
+        let mut suppressed = 0u64;
+
+        while let Some(notice) = rx.recv().await {
+            let now = Instant::now();
+            let allow = if emitted_in_burst < BURST {
+                emitted_in_burst += 1;
+                true
+            } else {
+                now.duration_since(last_logged) >= MIN_INTERVAL
+            };
+
+            if !allow {
+                suppressed += 1;
+                continue;
+            }
+            last_logged = now;
+            if suppressed > 0 {
+                tracing::warn!(
+                    suppressed,
+                    "rate-limited earlier hook-miss warnings (see /api/stats for the full list)"
+                );
+                suppressed = 0;
+            }
+            match notice {
+                DiagnosticNotice::NewHookMiss(miss) => tracing::warn!(
                     unit = ?miss.unit,
                     class = ?miss.class,
                     code_source = ?miss.code_source,
@@ -251,13 +343,52 @@ fn route(event: AgentEvent, store: &EventStore, offer: impl FnOnce(AgentEvent)) 
                     "a hook did not apply to a library class, so its protection is off for it; \
                      report the library and its version"
                 ),
-                // Once, when the flag of the status view turns on: it is daemon-wide, so a second
-                // JVM that reaches its limit adds nothing to say.
-                None if outcome == DiagnosticOutcome::FirstSuppression => tracing::warn!(
+                DiagnosticNotice::FirstSuppression => tracing::warn!(
                     "an agent stopped reporting hooks that did not apply; further ones in its \
                      JVM are not listed (the status view says so from now on)"
                 ),
-                _ => {}
+            }
+        }
+    });
+    (tx, join)
+}
+
+/// Send one parsed line where its class says: only a detection reaches the attack log, the
+/// detection counters and `offer` (the WAL outbox / uploader).
+#[cfg(test)]
+fn route(event: AgentEvent, store: &EventStore, offer: impl FnOnce(AgentEvent)) {
+    route_with_diag(event, store, offer, None);
+}
+
+fn route_with_diag(
+    event: AgentEvent,
+    store: &EventStore,
+    offer: impl FnOnce(AgentEvent),
+    diag_tx: Option<&mpsc::Sender<DiagnosticNotice>>,
+) {
+    match event.class() {
+        EventClass::Detection => {
+            store.record(&event);
+            offer(event);
+        }
+        // Telemetry: latency panel only, never the attack log or the cloud.
+        EventClass::Telemetry => store.record_latency(&event),
+        // The start line: the agent entry of the status view only.
+        EventClass::Lifecycle => store.record_lifecycle(&event),
+        // A hook that did not apply: the status view and the rate-limited background
+        // logger only, never the attack log, detection counters, or the cloud.
+        EventClass::Diagnostic => {
+            let outcome = store.record_diagnostic(&event);
+            if let Some(tx) = diag_tx {
+                match event.hook_miss() {
+                    Some(miss) if outcome == DiagnosticOutcome::NewHookMiss => {
+                        let _ = tx.try_send(DiagnosticNotice::NewHookMiss(Box::new(miss)));
+                    }
+                    None if outcome == DiagnosticOutcome::FirstSuppression => {
+                        let _ = tx.try_send(DiagnosticNotice::FirstSuppression);
+                    }
+                    _ => {}
+                }
             }
         }
         EventClass::Ignored => store.record_ignored(&event),

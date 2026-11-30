@@ -45,18 +45,6 @@ pub fn epoch_millis_rfc3339(millis: i64) -> Option<String> {
         .ok()
 }
 
-/// Restrict a file to owner read/write only (mode `0600`).
-#[cfg(unix)]
-pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(not(unix))]
-pub fn restrict_to_owner(_path: &Path) -> io::Result<()> {
-    Ok(())
-}
-
 /// Return true when `path` lies inside `/tmp` (or the platform temp dir).
 pub fn is_in_tmp(path: &Path) -> bool {
     let temp_dir = std::env::temp_dir();
@@ -383,7 +371,6 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 }
 
 /// Lowercase hex SHA-256 digest of `data`.
-#[allow(dead_code)]
 pub fn sha256_hex(data: &[u8]) -> String {
     hex_encode(&sha256(data))
 }

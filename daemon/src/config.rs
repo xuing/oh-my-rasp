@@ -261,13 +261,18 @@ impl CloudConfig {
     }
 }
 
+/// Default cap on pending WAL outbox bytes (64 MiB).
+pub const DEFAULT_MAX_PENDING_BYTES: u64 = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BufferConfig {
-    /// Working directory for the durable offline outbox + cursor state.
+    /// Working directory for the durable segmented WAL outbox, cursor, and identity state.
     pub dir: PathBuf,
-    /// Max events held in the retry buffer before the oldest are dropped.
+    /// Max events retained in the WAL outbox before the oldest closed segment is evicted.
     pub max_pending: usize,
+    /// Max bytes retained in the WAL outbox before the oldest closed segment is evicted.
+    pub max_pending_bytes: u64,
 }
 
 impl Default for BufferConfig {
@@ -275,6 +280,7 @@ impl Default for BufferConfig {
         Self {
             dir: PathBuf::from("/tmp/ohmyrasp-daemon"),
             max_pending: 10_000,
+            max_pending_bytes: DEFAULT_MAX_PENDING_BYTES,
         }
     }
 }
@@ -393,6 +399,11 @@ impl Config {
             if !trimmed.is_empty() {
                 self.buffer.dir = PathBuf::from(trimmed);
             }
+        }
+        if let Ok(v) = env("OHMYRASP_DAEMON_BUFFER_MAX_PENDING_BYTES")
+            && let Ok(bytes) = v.trim().parse::<u64>()
+        {
+            self.buffer.max_pending_bytes = bytes;
         }
         if let Ok(v) = env("OHMYRASP_DAEMON_CLOUD_ENABLED") {
             self.cloud.enabled = matches!(

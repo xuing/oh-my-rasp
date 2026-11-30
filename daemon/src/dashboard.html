@@ -281,6 +281,7 @@ function renderCloud(cloud, spool, control){
     ['pending → cloud', '<span class="mono">'+fmt(cloud.pending)+'</span>'],
     ['uploaded', '<span class="mono">'+fmt(cloud.uploaded_total)+'</span>'],
     ['dropped', '<span class="mono">'+fmt(cloud.dropped_total)+'</span>'],
+    ['dead-lettered', '<span class="mono">'+fmt(cloud.dead_lettered_total)+'</span>'],
   ];
   if(cloud.last_error) rows.push(['last error', '<span class="mono" style="color:var(--bad)">'+esc(cloud.last_error)+'</span>']);
   kv.innerHTML = rows.map(r => `<div class="kv"><span class="k">${r[0]}</span><span class="v">${r[1]}</span></div>`).join('');

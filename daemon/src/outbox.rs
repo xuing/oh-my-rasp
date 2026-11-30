@@ -1,0 +1,1002 @@
+//! Pure-Rust crash-safe segmented WAL outbox and bounded dead-letter queue.
+//!
+//! Layout under `<buffer_dir>`:
+//! - `outbox/seg-<000001>.ndjson` (`0600`): append-only NDJSON segments, each
+//!   bounded by `4 MiB` or `2000` records.
+//! - `outbox/outbox.ack.json` (`0600`): atomically persisted `{segment, offset}`
+//!   checkpoint. Closed segments are unlinked ONLY after `outbox.ack.json`
+//!   advances past them; the outbox is never deleted on startup.
+//! - `deadletter.ndjson` (`0600`): bounded rotating dead-letter file (`10 MiB`,
+//!   rotating to `deadletter.ndjson.1`) for permanently rejected payloads.
+
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::config::BufferConfig;
+use crate::model::AgentEvent;
+use crate::util::{self, now_rfc3339};
+
+/// Maximum bytes per WAL segment (`4 MiB`).
+pub const DEFAULT_SEGMENT_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// Maximum records per WAL segment.
+pub const DEFAULT_SEGMENT_MAX_RECORDS: usize = 2_000;
+/// Maximum bytes for `deadletter.ndjson` before rotating to `.1` (`10 MiB`).
+pub const DEFAULT_DEADLETTER_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Deterministic event idempotency key: `evt_<sha256(host, dev, ino, line_offset)[:24]>`.
+pub fn client_event_id(host: &str, dev: u64, ino: u64, line_offset: u64) -> String {
+    let material = format!("{host}\0{dev}\0{ino}\0{line_offset}");
+    let hex = util::sha256_hex(material.as_bytes());
+    format!("evt_{}", &hex[..24])
+}
+
+/// One durable WAL record in a segment file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WalRecord {
+    pub client_event_id: String,
+    pub received_at: String,
+    pub raw: Value,
+}
+
+/// Persisted read checkpoint in `outbox/outbox.ack.json`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OutboxAck {
+    pub segment: u64,
+    pub offset: u64,
+}
+
+/// One pending record returned by [`Outbox::peek_batch`].
+#[derive(Debug, Clone)]
+pub struct PendingItem {
+    pub record: WalRecord,
+    pub next_ack: OutboxAck,
+    pub record_bytes: u64,
+}
+
+/// Live outbox counters for status/metrics publication.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OutboxStats {
+    pub pending: usize,
+    pub pending_bytes: u64,
+    pub dropped_total: u64,
+    pub dead_lettered_total: u64,
+}
+
+/// Tuning parameters for [`Outbox::open_with_options`].
+#[derive(Debug, Clone, Copy)]
+pub struct OutboxOptions {
+    pub max_pending: usize,
+    pub max_pending_bytes: u64,
+    pub segment_max_bytes: u64,
+    pub segment_max_records: usize,
+    pub deadletter_max_bytes: u64,
+}
+
+impl OutboxOptions {
+    pub fn from_buffer_config(cfg: &BufferConfig) -> Self {
+        Self {
+            max_pending: cfg.max_pending.max(1),
+            max_pending_bytes: cfg.max_pending_bytes.max(4096),
+            segment_max_bytes: DEFAULT_SEGMENT_MAX_BYTES,
+            segment_max_records: DEFAULT_SEGMENT_MAX_RECORDS,
+            deadletter_max_bytes: DEFAULT_DEADLETTER_MAX_BYTES,
+        }
+    }
+
+    fn effective_segment_max_records(&self) -> usize {
+        self.segment_max_records
+            .min((self.max_pending / 2).max(1))
+            .max(1)
+    }
+
+    fn effective_segment_max_bytes(&self) -> u64 {
+        self.segment_max_bytes
+            .min((self.max_pending_bytes / 2).max(512))
+            .max(512)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct SegmentMeta {
+    bytes: u64,
+    records: usize,
+}
+
+struct Inner {
+    wal_dir: PathBuf,
+    ack_path: PathBuf,
+    deadletter_path: PathBuf,
+    opts: OutboxOptions,
+    segments: BTreeMap<u64, SegmentMeta>,
+    write_seg: u64,
+    write_file: Option<File>,
+    ack: OutboxAck,
+    pending_records: usize,
+    pending_bytes: u64,
+    dropped_total: u64,
+    dead_lettered_total: u64,
+}
+
+/// Thread-safe handle to the segmented WAL outbox.
+///
+/// The internal mutex is only held during local filesystem operations and is
+/// never held across network `.await` points, keeping tailer appends completely
+/// decoupled from slow or unreachable cloud uplinks.
+pub struct Outbox {
+    inner: Mutex<Inner>,
+}
+
+impl Outbox {
+    /// Open (or create) a segmented WAL outbox under `buffer_cfg.dir`.
+    pub fn open(buffer_cfg: &BufferConfig) -> Result<Self> {
+        Self::open_with_options(
+            &buffer_cfg.dir,
+            OutboxOptions::from_buffer_config(buffer_cfg),
+        )
+    }
+
+    /// Open (or create) a segmented WAL outbox with explicit bounds (used in tests).
+    pub fn open_with_options(buffer_dir: &Path, opts: OutboxOptions) -> Result<Self> {
+        util::ensure_private_dir(buffer_dir, 0o700)
+            .with_context(|| format!("preparing buffer directory {}", buffer_dir.display()))?;
+        let wal_dir = buffer_dir.join("outbox");
+        util::ensure_private_dir(&wal_dir, 0o700)
+            .with_context(|| format!("preparing outbox directory {}", wal_dir.display()))?;
+        let ack_path = wal_dir.join("outbox.ack.json");
+        let deadletter_path = buffer_dir.join("deadletter.ndjson");
+
+        let mut on_disk = list_segments(&wal_dir)?;
+        let saved_ack = load_ack(&ack_path)?;
+
+        // Never delete unacked outbox files on startup; only unlink segments
+        // strictly older than an already-persisted ack checkpoint.
+        if let Some(ack) = saved_ack {
+            let stale: Vec<u64> = on_disk
+                .iter()
+                .copied()
+                .filter(|&id| id < ack.segment)
+                .collect();
+            for seg_id in stale {
+                let _ = std::fs::remove_file(segment_path(&wal_dir, seg_id));
+            }
+            on_disk.retain(|&id| id >= ack.segment);
+        }
+
+        // Determine active ack cursor and write segment.
+        let (ack, write_seg) = match (saved_ack, on_disk.first().copied(), on_disk.last().copied())
+        {
+            (Some(saved), _, Some(last)) => (saved, last.max(saved.segment)),
+            (Some(saved), _, None) => (saved, saved.segment),
+            (None, Some(first), Some(last)) => (
+                OutboxAck {
+                    segment: first,
+                    offset: 0,
+                },
+                last,
+            ),
+            (None, Some(first), None) => (
+                OutboxAck {
+                    segment: first,
+                    offset: 0,
+                },
+                first,
+            ),
+            (None, None, Some(last)) => (
+                OutboxAck {
+                    segment: last,
+                    offset: 0,
+                },
+                last,
+            ),
+            (None, None, None) => (
+                OutboxAck {
+                    segment: 1,
+                    offset: 0,
+                },
+                1,
+            ),
+        };
+
+        let mut segments = BTreeMap::new();
+        let mut pending_records = 0usize;
+        let mut pending_bytes = 0u64;
+
+        for (idx, &seg_id) in on_disk.iter().enumerate() {
+            let path = segment_path(&wal_dir, seg_id);
+            let is_last = idx + 1 == on_disk.len();
+            let (total_bytes, total_records) = repair_and_scan_segment(&path, is_last)?;
+            segments.insert(
+                seg_id,
+                SegmentMeta {
+                    bytes: total_bytes,
+                    records: total_records,
+                },
+            );
+            if seg_id == ack.segment {
+                let start = ack.offset.min(total_bytes);
+                let (unacked_recs, unacked_bytes) = count_unacked_from(&path, start)?;
+                pending_records += unacked_recs;
+                pending_bytes += unacked_bytes;
+            } else if seg_id > ack.segment {
+                pending_records += total_records;
+                pending_bytes += total_bytes;
+            }
+        }
+
+        // Normalize ack offset if the head segment was truncated/repaired shorter.
+        let mut normalized_ack = ack;
+        if let Some(head_meta) = segments.get(&normalized_ack.segment)
+            && normalized_ack.offset > head_meta.bytes
+        {
+            normalized_ack.offset = head_meta.bytes;
+        }
+
+        let inner = Inner {
+            wal_dir,
+            ack_path,
+            deadletter_path,
+            opts,
+            segments,
+            write_seg,
+            write_file: None,
+            ack: normalized_ack,
+            pending_records,
+            pending_bytes,
+            dropped_total: 0,
+            dead_lettered_total: 0,
+        };
+
+        let outbox = Self {
+            inner: Mutex::new(inner),
+        };
+
+        // One-time crash-safe migration from legacy `<buffer_dir>/outbox.ndjson`
+        // if an older daemon version left one behind.
+        outbox.migrate_legacy_outbox(buffer_dir)?;
+
+        Ok(outbox)
+    }
+
+    /// Append a batch of detection records durably to the WAL (`0600` + `sync_all`),
+    /// rolling segments at `4 MiB` / `2000` records and evicting the oldest closed
+    /// segment if `max_pending` or `max_pending_bytes` is exceeded.
+    pub fn append_batch(&self, records: &[WalRecord]) -> Result<OutboxStats> {
+        let mut inner = self.inner.lock().expect("outbox mutex");
+        if records.is_empty() {
+            return Ok(inner.stats());
+        }
+        let seg_max_records = inner.opts.effective_segment_max_records();
+        let seg_max_bytes = inner.opts.effective_segment_max_bytes();
+
+        for rec in records {
+            // Roll before appending if the current write segment is already full.
+            let current_meta = inner
+                .segments
+                .get(&inner.write_seg)
+                .copied()
+                .unwrap_or_default();
+            if current_meta.records >= seg_max_records
+                || (current_meta.bytes > 0 && current_meta.bytes >= seg_max_bytes)
+            {
+                inner.roll_write_segment()?;
+            }
+
+            let mut line = serde_json::to_string(rec).context("serializing WAL record")?;
+            line.push('\n');
+            let line_bytes = line.as_bytes();
+            let line_len = line_bytes.len() as u64;
+
+            let file = inner.ensure_write_file()?;
+            file.write_all(line_bytes)
+                .context("appending record to WAL segment")?;
+
+            let write_seg = inner.write_seg;
+            let meta = inner.segments.entry(write_seg).or_default();
+            meta.bytes += line_len;
+            meta.records += 1;
+            inner.pending_records += 1;
+            inner.pending_bytes += line_len;
+
+            // Enforce bounded retention by evicting the oldest closed segment.
+            inner.enforce_bounds()?;
+        }
+
+        if let Some(file) = inner.write_file.as_mut() {
+            file.sync_all().context("syncing WAL segment")?;
+        }
+
+        Ok(inner.stats())
+    }
+
+    /// Peek up to `max_items` pending records starting at `outbox.ack.json`.
+    /// Corrupt lines inside a segment are moved to `deadletter.ndjson` and
+    /// skipped so they can never wedge the outbox.
+    pub fn peek_batch(&self, max_items: usize) -> Result<Vec<PendingItem>> {
+        let mut inner = self.inner.lock().expect("outbox mutex");
+        if max_items == 0 {
+            return Ok(Vec::new());
+        }
+
+        let mut items = Vec::with_capacity(max_items.min(256));
+        let seg_ids: Vec<u64> = inner
+            .segments
+            .keys()
+            .copied()
+            .filter(|&id| id >= inner.ack.segment)
+            .collect();
+
+        for seg_id in seg_ids {
+            if items.len() >= max_items {
+                break;
+            }
+            let start_offset = if seg_id == inner.ack.segment {
+                inner.ack.offset
+            } else {
+                0
+            };
+            let path = segment_path(&inner.wal_dir, seg_id);
+            let mut file = match util::open_read_nofollow(&path) {
+                Ok(f) => f,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("opening WAL segment {}", path.display()));
+                }
+            };
+            file.seek(SeekFrom::Start(start_offset))?;
+            let mut reader = BufReader::new(file);
+            let mut cursor_offset = start_offset;
+            let mut buf = Vec::new();
+
+            while items.len() < max_items {
+                buf.clear();
+                let n = reader.read_until(b'\n', &mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                if !buf.ends_with(b"\n") {
+                    // Incomplete trailing line (should not happen after recovery).
+                    break;
+                }
+                let next_offset = cursor_offset + n as u64;
+                let line = String::from_utf8_lossy(&buf);
+                let trimmed = line.trim();
+                let next_ack = OutboxAck {
+                    segment: seg_id,
+                    offset: next_offset,
+                };
+                match serde_json::from_str::<WalRecord>(trimmed) {
+                    Ok(record) => {
+                        items.push(PendingItem {
+                            record,
+                            next_ack,
+                            record_bytes: n as u64,
+                        });
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            %err,
+                            segment = seg_id,
+                            offset = cursor_offset,
+                            "moving corrupt WAL line to deadletter"
+                        );
+                        let raw_rec = WalRecord {
+                            client_event_id: format!("corrupt_{seg_id}_{cursor_offset}"),
+                            received_at: now_rfc3339(),
+                            raw: json!({ "corrupt_wal_line": trimmed }),
+                        };
+                        let _ = inner.write_deadletter(&raw_rec, &format!("corrupt WAL: {err}"));
+                        // If nothing valid has been returned yet, advance ack directly past it.
+                        if items.is_empty() {
+                            inner.advance_ack_locked(next_ack, 1, n as u64)?;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                cursor_offset = next_offset;
+            }
+        }
+
+        Ok(items)
+    }
+
+    /// Atomically advance `outbox.ack.json` past one or more uploaded records
+    /// and unlink any closed segments now strictly behind the checkpoint.
+    pub fn advance_ack(
+        &self,
+        next_ack: OutboxAck,
+        acked_records: usize,
+        acked_bytes: u64,
+    ) -> Result<OutboxStats> {
+        let mut inner = self.inner.lock().expect("outbox mutex");
+        inner.advance_ack_locked(next_ack, acked_records, acked_bytes)?;
+        Ok(inner.stats())
+    }
+
+    /// Move a permanently rejected record to `deadletter.ndjson` (`0600`,
+    /// bounded at `10 MiB` rotating) and atomically advance `outbox.ack.json`
+    /// past it so head-of-line blocking never occurs.
+    pub fn dead_letter_and_ack(&self, item: &PendingItem, reason: &str) -> Result<OutboxStats> {
+        let mut inner = self.inner.lock().expect("outbox mutex");
+        inner.write_deadletter(&item.record, reason)?;
+        inner.advance_ack_locked(item.next_ack, 1, item.record_bytes)?;
+        Ok(inner.stats())
+    }
+
+    /// Snapshot current outbox counters (`pending`, `pending_bytes`,
+    /// `dropped_total`, `dead_lettered_total`).
+    pub fn stats(&self) -> OutboxStats {
+        self.inner.lock().expect("outbox mutex").stats()
+    }
+
+    fn migrate_legacy_outbox(&self, buffer_dir: &Path) -> Result<()> {
+        let legacy = buffer_dir.join("outbox.ndjson");
+        let text = match util::read_to_string_nofollow(&legacy) {
+            Ok(t) => t,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => {
+                tracing::warn!(%err, path = %legacy.display(), "could not read legacy outbox.ndjson");
+                return Ok(());
+            }
+        };
+        let mut migrated = Vec::new();
+        for (idx, line) in text.lines().enumerate() {
+            if let Some(event) = AgentEvent::parse_line(0, now_rfc3339(), line)
+                && event.is_detection()
+            {
+                migrated.push(WalRecord {
+                    client_event_id: client_event_id("legacy", 0, 0, idx as u64),
+                    received_at: event.received_at,
+                    raw: event.raw,
+                });
+            }
+        }
+        if !migrated.is_empty() {
+            self.append_batch(&migrated)?;
+            tracing::info!(
+                count = migrated.len(),
+                "migrated detections from legacy outbox.ndjson into segmented WAL"
+            );
+        }
+        let _ = std::fs::remove_file(&legacy);
+        Ok(())
+    }
+}
+
+impl Inner {
+    fn stats(&self) -> OutboxStats {
+        OutboxStats {
+            pending: self.pending_records,
+            pending_bytes: self.pending_bytes,
+            dropped_total: self.dropped_total,
+            dead_lettered_total: self.dead_lettered_total,
+        }
+    }
+
+    fn ensure_write_file(&mut self) -> Result<&mut File> {
+        if self.write_file.is_none() {
+            let path = segment_path(&self.wal_dir, self.write_seg);
+            let file = open_append_0600(&path)
+                .with_context(|| format!("opening WAL write segment {}", path.display()))?;
+            self.write_file = Some(file);
+        }
+        Ok(self.write_file.as_mut().expect("write file open"))
+    }
+
+    fn roll_write_segment(&mut self) -> Result<()> {
+        if let Some(file) = self.write_file.take() {
+            file.sync_all().context("syncing closed WAL segment")?;
+        }
+        self.write_seg += 1;
+        Ok(())
+    }
+
+    fn enforce_bounds(&mut self) -> Result<()> {
+        while self.pending_records > self.opts.max_pending
+            || self.pending_bytes > self.opts.max_pending_bytes
+        {
+            let Some(&oldest_id) = self.segments.keys().next() else {
+                break;
+            };
+            // Only evict a closed segment (`oldest_id < write_seg`). If the sole
+            // segment is still the active write segment, roll it first only if
+            // more than one record is in it so we can evict cleanly.
+            if oldest_id >= self.write_seg {
+                if self.segments.get(&oldest_id).is_some_and(|m| {
+                    m.records > 1 || self.pending_bytes > self.opts.max_pending_bytes
+                }) {
+                    self.roll_write_segment()?;
+                } else {
+                    break;
+                }
+            }
+
+            let evict_id = *self.segments.keys().next().expect("segment present");
+            if evict_id >= self.write_seg {
+                break;
+            }
+
+            let evict_path = segment_path(&self.wal_dir, evict_id);
+            let start_offset = if evict_id == self.ack.segment {
+                self.ack.offset
+            } else {
+                0
+            };
+            let (evicted_recs, evicted_bytes) = count_unacked_from(&evict_path, start_offset)
+                .unwrap_or_else(|_| {
+                    let meta = self.segments.get(&evict_id).copied().unwrap_or_default();
+                    (meta.records, meta.bytes.saturating_sub(start_offset))
+                });
+
+            let next_seg = self
+                .segments
+                .keys()
+                .copied()
+                .find(|&id| id > evict_id)
+                .unwrap_or(self.write_seg);
+            let next_ack = OutboxAck {
+                segment: next_seg,
+                offset: 0,
+            };
+
+            // Persist ack advancement BEFORE unlinking the evicted segment.
+            persist_ack(&self.ack_path, next_ack)?;
+            self.ack = next_ack;
+            self.segments.remove(&evict_id);
+            let _ = std::fs::remove_file(&evict_path);
+            let _ = util::sync_parent_dir(&self.wal_dir);
+
+            self.pending_records = self.pending_records.saturating_sub(evicted_recs);
+            self.pending_bytes = self.pending_bytes.saturating_sub(evicted_bytes);
+            self.dropped_total += evicted_recs as u64;
+
+            tracing::warn!(
+                evicted_segment = evict_id,
+                evicted_records = evicted_recs,
+                dropped_total = self.dropped_total,
+                "outbox limit exceeded; evicted oldest closed WAL segment"
+            );
+        }
+        Ok(())
+    }
+
+    fn advance_ack_locked(
+        &mut self,
+        next_ack: OutboxAck,
+        acked_records: usize,
+        acked_bytes: u64,
+    ) -> Result<()> {
+        if next_ack <= self.ack {
+            return Ok(());
+        }
+
+        // If we just acked the final byte of a closed segment (`segment < write_seg`),
+        // normalize the persisted checkpoint to the start of the next segment so the
+        // completed closed segment can be unlinked right after the ack file is durable.
+        let mut target = next_ack;
+        if target.segment < self.write_seg
+            && self
+                .segments
+                .get(&target.segment)
+                .is_some_and(|m| target.offset >= m.bytes)
+        {
+            let next_seg = self
+                .segments
+                .keys()
+                .copied()
+                .find(|&id| id > target.segment)
+                .unwrap_or(self.write_seg);
+            target = OutboxAck {
+                segment: next_seg,
+                offset: 0,
+            };
+        }
+
+        // Durability invariant: persist `outbox.ack.json` BEFORE unlinking any segment.
+        persist_ack(&self.ack_path, target)?;
+        self.ack = target;
+        self.pending_records = self.pending_records.saturating_sub(acked_records);
+        self.pending_bytes = self.pending_bytes.saturating_sub(acked_bytes);
+
+        let completed: Vec<u64> = self
+            .segments
+            .keys()
+            .copied()
+            .filter(|&id| id < self.ack.segment && id < self.write_seg)
+            .collect();
+        if !completed.is_empty() {
+            for seg_id in completed {
+                self.segments.remove(&seg_id);
+                let _ = std::fs::remove_file(segment_path(&self.wal_dir, seg_id));
+            }
+            let _ = util::sync_parent_dir(&self.wal_dir);
+        }
+        Ok(())
+    }
+
+    fn write_deadletter(&mut self, record: &WalRecord, reason: &str) -> Result<()> {
+        let entry = json!({
+            "dead_lettered_at": now_rfc3339(),
+            "reason": reason,
+            "client_event_id": record.client_event_id,
+            "received_at": record.received_at,
+            "event": record.raw,
+        });
+        let mut line = serde_json::to_string(&entry).context("serializing deadletter entry")?;
+        line.push('\n');
+
+        let cur_len = std::fs::symlink_metadata(&self.deadletter_path)
+            .map(|m| {
+                if m.file_type().is_symlink() {
+                    0
+                } else {
+                    m.len()
+                }
+            })
+            .unwrap_or(0);
+        if cur_len > 0 && cur_len + line.len() as u64 > self.opts.deadletter_max_bytes {
+            let rotated = rotated_deadletter_path(&self.deadletter_path);
+            let _ = std::fs::rename(&self.deadletter_path, &rotated);
+            if let Some(parent) = self.deadletter_path.parent() {
+                let _ = util::sync_parent_dir(parent);
+            }
+        }
+
+        let mut file = open_append_0600(&self.deadletter_path).with_context(|| {
+            format!("opening deadletter file {}", self.deadletter_path.display())
+        })?;
+        file.write_all(line.as_bytes())
+            .context("writing deadletter record")?;
+        file.sync_all().context("syncing deadletter file")?;
+        self.dead_lettered_total += 1;
+        Ok(())
+    }
+}
+
+fn segment_path(wal_dir: &Path, id: u64) -> PathBuf {
+    wal_dir.join(format!("seg-{id:06}.ndjson"))
+}
+
+fn rotated_deadletter_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".1");
+    PathBuf::from(os)
+}
+
+fn parse_segment_id(file_name: &str) -> Option<u64> {
+    file_name
+        .strip_prefix("seg-")
+        .and_then(|rest| rest.strip_suffix(".ndjson"))
+        .and_then(|digits| digits.parse::<u64>().ok())
+}
+
+fn list_segments(wal_dir: &Path) -> Result<Vec<u64>> {
+    let mut ids = Vec::new();
+    for entry in std::fs::read_dir(wal_dir)
+        .with_context(|| format!("reading outbox directory {}", wal_dir.display()))?
+    {
+        let entry = entry?;
+        if let Some(name) = entry.file_name().to_str()
+            && let Some(id) = parse_segment_id(name)
+        {
+            ids.push(id);
+        }
+    }
+    ids.sort_unstable();
+    Ok(ids)
+}
+
+fn load_ack(ack_path: &Path) -> Result<Option<OutboxAck>> {
+    match util::read_to_string_nofollow(ack_path) {
+        Ok(text) => match serde_json::from_str::<OutboxAck>(&text) {
+            Ok(ack) => Ok(Some(ack)),
+            Err(err) => {
+                tracing::warn!(%err, path = %ack_path.display(), "ignoring corrupt outbox.ack.json");
+                Ok(None)
+            }
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("reading {}", ack_path.display())),
+    }
+}
+
+fn persist_ack(ack_path: &Path, ack: OutboxAck) -> Result<()> {
+    let bytes = serde_json::to_vec(&ack).context("serializing outbox.ack.json")?;
+    util::atomic_write_file(ack_path, &bytes, 0o600)
+        .with_context(|| format!("persisting {}", ack_path.display()))?;
+    Ok(())
+}
+
+/// Scan a segment file for complete lines. On the last segment, truncate any
+/// torn trailing partial line left by a hard crash (`SIGKILL` / power loss).
+fn repair_and_scan_segment(path: &Path, truncate_partial: bool) -> Result<(u64, usize)> {
+    let file = util::open_read_nofollow(path)
+        .with_context(|| format!("scanning WAL segment {}", path.display()))?;
+    let total_len = file.metadata()?.len();
+    let mut reader = BufReader::new(file);
+    let mut valid_bytes = 0u64;
+    let mut records = 0usize;
+    let mut buf = Vec::new();
+
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if buf.ends_with(b"\n") {
+            valid_bytes += n as u64;
+            records += 1;
+        } else {
+            break;
+        }
+    }
+    drop(reader);
+
+    if truncate_partial && valid_bytes < total_len {
+        tracing::warn!(
+            path = %path.display(),
+            dropped_trailing_bytes = total_len - valid_bytes,
+            "truncating torn trailing partial line in WAL segment after crash"
+        );
+        let mut opts = OpenOptions::new();
+        opts.write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(util::O_NOFOLLOW);
+        }
+        let f = opts.open(path)?;
+        f.set_len(valid_bytes)?;
+        f.sync_all()?;
+    }
+
+    Ok((valid_bytes, records))
+}
+
+fn count_unacked_from(path: &Path, start_offset: u64) -> Result<(usize, u64)> {
+    let mut file = util::open_read_nofollow(path)?;
+    file.seek(SeekFrom::Start(start_offset))?;
+    let mut reader = BufReader::new(file);
+    let mut records = 0usize;
+    let mut bytes = 0u64;
+    let mut buf = Vec::new();
+
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 || !buf.ends_with(b"\n") {
+            break;
+        }
+        records += 1;
+        bytes += n as u64;
+    }
+    Ok((records, bytes))
+}
+
+/// Open (or create) an append-only file with `O_NOFOLLOW` and `0600` (`fchmod`
+/// on the open descriptor to prevent any world-readable TOCTOU window).
+fn open_append_0600(path: &Path) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opts.custom_flags(util::O_NOFOLLOW).mode(0o600);
+        let file = opts.open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        opts.open(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wal_record(seq: u64) -> WalRecord {
+        WalRecord {
+            client_event_id: client_event_id("host-1", 10, 20, seq * 100),
+            received_at: "2026-06-06T00:00:00Z".into(),
+            raw: json!({
+                "hook": "sql",
+                "algorithm": "sqli",
+                "action": "block",
+                "seq": seq,
+            }),
+        }
+    }
+
+    #[test]
+    fn client_event_id_is_deterministic_with_evt_prefix() {
+        let id1 = client_event_id("web-01", 7, 42, 1024);
+        let id2 = client_event_id("web-01", 7, 42, 1024);
+        let id3 = client_event_id("web-01", 7, 42, 2048);
+        assert_eq!(id1, id2);
+        assert_ne!(id1, id3);
+        assert!(id1.starts_with("evt_"));
+        assert_eq!(id1.len(), 28, "evt_ + 24 hex chars: {id1}");
+    }
+
+    #[test]
+    fn wal_survives_restart_never_deletes_on_startup_and_recovers_torn_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+
+        let ob1 = Outbox::open(&cfg).unwrap();
+        let stats = ob1
+            .append_batch(&[wal_record(1), wal_record(2), wal_record(3)])
+            .unwrap();
+        assert_eq!(stats.pending, 3);
+
+        // Ack only the first record, then simulate a hard crash (drop without
+        // graceful flush) + a torn trailing partial write on disk.
+        let batch = ob1.peek_batch(1).unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].record.raw["seq"], 1);
+        let stats = ob1
+            .advance_ack(batch[0].next_ack, 1, batch[0].record_bytes)
+            .unwrap();
+        assert_eq!(stats.pending, 2);
+        drop(ob1);
+
+        let seg1 = dir.path().join("outbox/seg-000001.ndjson");
+        assert!(seg1.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&seg1).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(dir.path().join("outbox/outbox.ack.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+
+        // Inject a torn partial trailing line (no newline).
+        {
+            let mut f = OpenOptions::new().append(true).open(&seg1).unwrap();
+            f.write_all(b"{\"partial\":tru").unwrap();
+        }
+
+        // Reopen: outbox must NOT be deleted on startup; records 2 & 3 remain
+        // pending, and the torn tail is truncated cleanly.
+        let ob2 = Outbox::open(&cfg).unwrap();
+        assert_eq!(ob2.stats().pending, 2);
+        let recovered = ob2.peek_batch(10).unwrap();
+        let seqs: Vec<i64> = recovered
+            .iter()
+            .map(|i| i.record.raw["seq"].as_i64().unwrap())
+            .collect();
+        assert_eq!(seqs, vec![2, 3]);
+    }
+
+    #[test]
+    fn segment_roll_ack_unlinks_closed_segments_and_evicts_oldest_on_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = OutboxOptions {
+            max_pending: 4,
+            max_pending_bytes: 1024 * 1024,
+            segment_max_bytes: 4 * 1024 * 1024,
+            segment_max_records: 2,
+            deadletter_max_bytes: 1024 * 1024,
+        };
+
+        let ob = Outbox::open_with_options(dir.path(), opts).unwrap();
+        // Append 6 records across 3 segments (2 records/segment); max_pending=4
+        // forces eviction of oldest closed segment (seg-000001, 2 records).
+        for seq in 1..=6 {
+            ob.append_batch(&[wal_record(seq)]).unwrap();
+        }
+        let stats = ob.stats();
+        assert_eq!(stats.dropped_total, 2, "oldest closed segment evicted");
+        assert_eq!(stats.pending, 4);
+        assert!(
+            !dir.path().join("outbox/seg-000001.ndjson").exists(),
+            "evicted closed segment unlinked"
+        );
+
+        // Drain all 4 remaining records (seqs 3, 4, 5, 6); seg-000002 must be
+        // unlinked once ack advances past it.
+        let items = ob.peek_batch(10).unwrap();
+        let seqs: Vec<i64> = items
+            .iter()
+            .map(|i| i.record.raw["seq"].as_i64().unwrap())
+            .collect();
+        assert_eq!(seqs, vec![3, 4, 5, 6]);
+
+        for item in &items {
+            ob.advance_ack(item.next_ack, 1, item.record_bytes).unwrap();
+        }
+        assert_eq!(ob.stats().pending, 0);
+        assert!(
+            !dir.path().join("outbox/seg-000002.ndjson").exists(),
+            "drained closed segment unlinked after ack"
+        );
+    }
+
+    #[test]
+    fn deadletter_is_0600_bounded_and_rotates_on_max_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = OutboxOptions {
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+            segment_max_bytes: 1024 * 1024,
+            segment_max_records: 100,
+            deadletter_max_bytes: 300, // small limit to trigger rotation
+        };
+
+        let ob = Outbox::open_with_options(dir.path(), opts).unwrap();
+        ob.append_batch(&[wal_record(1), wal_record(2), wal_record(3)])
+            .unwrap();
+        for _ in 0..3 {
+            let item = ob.peek_batch(1).unwrap().pop().unwrap();
+            ob.dead_letter_and_ack(&item, "http 400: bad payload")
+                .unwrap();
+        }
+
+        assert_eq!(ob.stats().pending, 0);
+        assert_eq!(ob.stats().dead_lettered_total, 3);
+        let dl = dir.path().join("deadletter.ndjson");
+        let dl_rot = dir.path().join("deadletter.ndjson.1");
+        assert!(dl.exists());
+        assert!(dl_rot.exists(), "deadletter rotated when exceeding limit");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&dl).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn migrates_legacy_outbox_ndjson_skipping_non_detections() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("outbox.ndjson");
+        std::fs::write(
+            &legacy,
+            concat!(
+                "{\"event\":\"ohmyrasp-java8-agent-start\",\"java_version\":\"1.8.0_402\"}\n",
+                "{\"event\":\"ohmyrasp-detection\",\"timestamp\":1767225600000,\"hook\":\"h\",\"algorithm\":\"a\",\"action\":\"log\"}\n",
+                "{\"kind\":\"diagnostic\",\"hook\":\"h\"}\n",
+            ),
+        )
+        .unwrap();
+
+        let cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let ob = Outbox::open(&cfg).unwrap();
+        assert!(!legacy.exists(), "legacy file removed after WAL migration");
+        assert_eq!(ob.stats().pending, 1);
+        let items = ob.peek_batch(10).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].record.raw["hook"], "h");
+    }
+}

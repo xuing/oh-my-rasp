@@ -4,7 +4,7 @@
 
 - **Ingests** security and latency events by polling the agent's NDJSON spool file (`JsonEventLogger` output).
 - **Forwards** detections to the control plane, owning registration, heartbeats, policy pulls, and cloud event enrichment.
-- **Buffers offline**: holds pending detections in a bounded queue and persists them to `outbox.ndjson` on graceful shutdown for replay on restart.
+- **Buffers offline**: appends pending detections into a crash-safe, pure-Rust `0600` segmented WAL under `<buffer.dir>/outbox/` with atomic `outbox.ack.json` checkpoints and bounded `deadletter.ndjson` isolation.
 - **Serves a local console** (single embedded HTML page) showing the live attack log, per-algorithm switches, detection mode, and in-hook latency percentiles.
 - **Controls the agent** by atomically writing `control.json`, which the agent polls without restarting the JVM.
 
@@ -72,7 +72,7 @@ Flags defined in `src/cli.rs`:
 
 Configuration precedence (`src/config.rs`): built-in defaults -> TOML file -> environment variables -> CLI flags.
 
-Environment variables read by `Config::apply_env`: `OHMYRASP_DAEMON_LOG`, `OHMYRASP_DAEMON_SPOOL_PATH`, `OHMYRASP_DAEMON_SPOOL_ROTATE`, `OHMYRASP_DAEMON_SPOOL_MAX_BYTES`, `OHMYRASP_DAEMON_CONTROL_PATH`, `OHMYRASP_DAEMON_CONTROL_FILE_MODE`, `OHMYRASP_DAEMON_DEFAULT_MODE`, `OHMYRASP_DAEMON_CONSOLE_BIND`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET_MODE`, `OHMYRASP_DAEMON_CONSOLE_TOKEN`, `OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE`, `OHMYRASP_DAEMON_CONSOLE_ALLOWED_HOSTS`, `OHMYRASP_DAEMON_BUFFER_DIR`, `OHMYRASP_DAEMON_CLOUD_ENABLED` (`1`/`true`/`yes`/`on`), `OHMYRASP_BACKEND_URL`, `OHMYRASP_APP_ID`, `OHMYRASP_APP_SECRET`, `OHMYRASP_ENVIRONMENT_ID`, `OHMYRASP_HOSTNAME`, `OHMYRASP_VERSION`.
+Environment variables read by `Config::apply_env`: `OHMYRASP_DAEMON_LOG`, `OHMYRASP_DAEMON_SPOOL_PATH`, `OHMYRASP_DAEMON_SPOOL_ROTATE`, `OHMYRASP_DAEMON_SPOOL_MAX_BYTES`, `OHMYRASP_DAEMON_CONTROL_PATH`, `OHMYRASP_DAEMON_CONTROL_FILE_MODE`, `OHMYRASP_DAEMON_DEFAULT_MODE`, `OHMYRASP_DAEMON_CONSOLE_BIND`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET`, `OHMYRASP_DAEMON_CONSOLE_UNIX_SOCKET_MODE`, `OHMYRASP_DAEMON_CONSOLE_TOKEN`, `OHMYRASP_DAEMON_CONSOLE_TOKEN_FILE`, `OHMYRASP_DAEMON_CONSOLE_ALLOWED_HOSTS`, `OHMYRASP_DAEMON_BUFFER_DIR`, `OHMYRASP_DAEMON_BUFFER_MAX_PENDING_BYTES`, `OHMYRASP_DAEMON_CLOUD_ENABLED` (`1`/`true`/`yes`/`on`), `OHMYRASP_BACKEND_URL`, `OHMYRASP_APP_ID`, `OHMYRASP_APP_SECRET`, `OHMYRASP_ENVIRONMENT_ID`, `OHMYRASP_HOSTNAME`, `OHMYRASP_VERSION`.
 
 `ControlConfig::mode` validates `default_mode` at startup (`off`, `monitor`, `block`, or recognized aliases in `Mode::parse`) and exits with an error on invalid values rather than silently falling back to `monitor`. See [`ohmyrasp-daemon.example.toml`](./ohmyrasp-daemon.example.toml) for all TOML sections (`[log]`, `[spool]`, `[control]`, `[console]`, `[cloud]`, `[buffer]`, `[store]`) and their defaults (`buffer.dir = "/tmp/ohmyrasp-daemon"`, `buffer.max_pending = 10000`, `store.capacity = 2000`, `spool.poll_interval_ms = 250`, `control.default_mode = "monitor"`).
 
@@ -102,9 +102,9 @@ The stack runs the daemon with `--default-mode=block`, so a fresh volume starts 
 |---|---|
 | `GET /` | Embedded single-page local console |
 | `GET /healthz` | Returns `ok` |
-| `GET /metrics` | Prometheus text exposition (`ohmyrasp_cloud_enabled`, `ohmyrasp_cloud_connected`, `ohmyrasp_cloud_registered`, `ohmyrasp_cloud_policy_version`, `ohmyrasp_control_write_refused`, `ohmyrasp_events_pending`, `ohmyrasp_events_uploaded_total`, `ohmyrasp_events_failed_total`, `ohmyrasp_events_dropped_total`) |
+| `GET /metrics` | Prometheus text exposition (`ohmyrasp_cloud_enabled`, `ohmyrasp_cloud_connected`, `ohmyrasp_cloud_registered`, `ohmyrasp_cloud_policy_version`, `ohmyrasp_control_write_refused`, `ohmyrasp_events_pending`, `ohmyrasp_events_uploaded_total`, `ohmyrasp_events_failed_total`, `ohmyrasp_events_dropped_total`, `ohmyrasp_events_dead_lettered_total`) |
 | `GET /api/events?limit=&hook=&action=` | Recent retained detections, newest first (`limit` clamped to `1..2000`, default `200`), preserving raw JSON in `raw` |
-| `GET /api/stats` | Event counters (`ignored_kinds` counts lines of an unknown kind), the agent's start line (`agent`), the hooks an agent reported as not applied (`diagnostics` counts every diagnostic line; `hook_misses` lists the distinct unit, class and code source pairs with the library's version, what the hook looked for and what the class has instead, when first read and how many lines named it, bounded; `hook_misses_dropped` counts pairs past that bound; `hook_misses_suppressed` is true once an agent stopped writing them), latency percentiles (`p50_us`, `p95_us`, `p99_us`, `max_us`, `avg_us` over up to 2000 samples), cloud status, control state, `control_status` (set when a control write was refused for size, or the file found at start-up was larger than the agents read), paths, and daemon version. The control state and `control_status` come from one snapshot taken under the controller's lock |
+| `GET /api/stats` | Event counters (bounded to 512 distinct keys per map; `ignored_kinds` counts lines of an unknown kind), the agent's latest start line (`agent`) plus up to 32 recent JVM start entries (`agents`), the hooks an agent reported as not applied (`diagnostics` counts every diagnostic line; `hook_misses` lists the distinct unit, class and code source pairs with the library's version, what the hook looked for and what the class has instead, when first read and how many lines named it, bounded; `hook_misses_dropped` counts pairs past that bound; `hook_misses_suppressed` is true once an agent stopped writing them), latency percentiles (`p50_us`, `p95_us`, `p99_us`, `max_us`, `avg_us` over up to 2000 samples), cloud status, control state, `control_status` (set when a control write was refused for size, or the file found at start-up was larger than the agents read), paths, and daemon version. The control state and `control_status` come from one snapshot taken under the controller's lock |
 | `GET /api/control` | Current `ControlState` (`mode`, the host's `outside_request` when it set one, `algorithms`, `policy`, `revision`, `updated_at`) |
 | `POST /api/control` | Update `mode` (`off`, `monitor`, `block`), the host's `outside_request` (`block`, `log`, or `null` to clear it) and/or `algorithms` toggles (`{ "mode": "block", "outside_request": "log", "algorithms": { "sqli": false } }`); an absent member is left as it is; `400` for a value it does not accept, a non-string included, `409` when the resulting document would be larger than the agents read |
 
@@ -137,33 +137,34 @@ Example files for both formats, tested by the agents and by this daemon, are in 
 
 **Atomic zero-TOCTOU file permissions (`0640`/`0600`) and last-good backup**: `util::atomic_write_file` creates a random/PID sibling temp file with `O_CREAT | O_EXCL | O_NOFOLLOW` and the target mode, applies `fchmod` on the open descriptor so umask cannot mask group-read bits, `fsync`s the file, atomically `rename`s it into place, and `fsync`s the parent directory. `Controller` (`src/control.rs`) defaults to `0600` when the control file lives in `/tmp` and `0640` elsewhere (configurable via `[control] file_mode`) so a separate-UID JVM in the shared group can read `control.json` without making it world-readable. Each valid write also preserves a sibling `<control>.bak` last-known-good backup: if `control.json` is corrupted on restart, the daemon recovers from `.bak`, or refuses to clobber a corrupted file when no valid backup exists.
 
-## Cloud Forwarding and Durability Trade-offs
+## Cloud Forwarding and Durability
 
-When `cloud.usable()` is true (`enabled = true` with non-empty `backend_url`, `app_id`, `app_secret`, and `environment_id`), `Uploader` registers at `POST /api/v1/agents/register`, sends periodic heartbeats to `POST /api/v1/agents/{id}/heartbeat`, pulls assigned policies via `GET /api/v1/agents/{id}/policy`, and uploads enriched detection payloads to `POST /api/v1/events/attack`. Pure telemetry lines (`kind = "telemetry"`) remain local for the latency panel.
+When `cloud.usable()` is true (`enabled = true` with non-empty `backend_url`, `app_id`, `app_secret`, and `environment_id`), the daemon splits ingestion and cloud I/O across decoupled tasks:
 
-Current durability boundaries documented in `src/tailer.rs` and `src/uploader.rs`:
+1. **Tailer + WAL Writer (`src/tailer.rs`, `src/outbox.rs`)** — zero network I/O: holds an open file descriptor, reads bounded `64 KiB` chunks (capped at `4 MiB` per poll) in `O(N)`, detects rotation via `(dev, ino)` while draining the old descriptor before switching to the new inode, assigns each detection a deterministic `client_event_id` (`evt_<sha256(host, dev, ino, line_offset)[:24]>`), appends durably to `0600` segmented WAL files (`<buffer.dir>/outbox/seg-<000001>.ndjson`, max `4 MiB` / `2000` records per segment), commits `<buffer.dir>/spool.cursor.json` (`0600`) only after WAL persistence succeeds, and wakes the shipper via `tokio::sync::Notify`. Opt-in rename-drain-unlink spool reclamation is configured via `[spool] rotate = true` and `max_bytes` (default `104857600`).
+2. **HTTP Shipper (`src/uploader.rs`, `src/cloud.rs`)**: peeks pending batches from the WAL head, uploads to `POST /api/v1/events/attack` (carrying `X-Idempotency-Key` and `attributes.client_event_id`), and atomically advances `<buffer.dir>/outbox/outbox.ack.json` (`0600`). Closed segments are unlinked only after `outbox.ack.json` advances past them, and the outbox is never deleted on startup. Retention is bounded by `buffer.max_pending` and `buffer.max_pending_bytes` (default `64 MiB`), evicting the oldest closed segment and incrementing `ohmyrasp_events_dropped_total`. Typed error handling prevents head-of-line stalls: `400`/`413`/`422` payloads move to bounded rotating `<buffer.dir>/deadletter.ndjson` (`0600`, `10 MiB`, `ohmyrasp_events_dead_lettered_total`); `401`/`403` back off and warn without dead-lettering; `404` triggers re-registration; `429` honors `Retry-After` (clamped `1s..300s`); `408`/`5xx`/network failures use full-jitter exponential backoff (`1s..60s`).
+3. **Control / Heartbeat (`src/uploader.rs`)**: persists `agent_id` in `<buffer.dir>/agent-identity.json` (`0600`) so restarts reuse identity without re-registering (automatically re-registering on `404`), sends periodic heartbeats to `POST /api/v1/agents/{id}/heartbeat`, pulls policies via `GET /api/v1/agents/{id}/policy` into `control.json`, and publishes `CloudIdentity` via `tokio::sync::watch`.
 
-- **Graceful-shutdown outbox**: pending detections are held in a bounded in-memory queue (`buffer.max_pending`, evicting oldest entries and incrementing `dropped_total` when full) and flushed to `<buffer.dir>/outbox.ndjson` on `SIGINT`/`SIGTERM`. A hard crash (`SIGKILL` or power loss) loses events still in memory.
-- **Persistent `(dev, ino, offset)` spool cursor**: `tailer.rs` holds an open file descriptor, reads bounded `64 KiB` chunks (capped at `4 MiB` per poll) in `O(N)`, detects rotation via `(dev, ino)` while draining the old descriptor before switching to the new inode, and atomically persists `<buffer.dir>/spool.cursor.json` (`0600`) after downstream ingestion succeeds. Opt-in rename-drain-unlink spool reclamation can be enabled via `[spool] rotate = true` and `max_bytes` (default `104857600`).
+Pure telemetry lines (`kind = "telemetry"`) remain local for the latency panel.
 
 ## Known Limits
 
-- **One daemon per control and outbox path.** Two daemon instances that share the same control file or the same `buffer.dir` are not supported. They write the control file through one temp file (`control.json.tmp`) and can collide on it, and they replay and overwrite the same `outbox.ndjson`.
-- **A replayed outbox can lose events on a kill.** At start-up the uploader reads `outbox.ndjson` into memory and removes the file at once. Events it replayed are held only in memory until they are uploaded, or written back by a graceful shutdown, so a `SIGKILL` or power loss between the removal and the upload loses them (the same boundary as the graceful-shutdown outbox above).
+- **One daemon per control and buffer directory.** Running multiple daemon instances against the same control file or the same `buffer.dir` is not supported: each instance expects sole ownership of its cursor, WAL outbox segments, and persisted agent identity.
 - **The upload schema cannot say "assigned, but refused".** When the daemon refuses a cloud policy that would make the control file larger than the agents read, it reports the version that is installed (in `/api/stats` and in the uploaded events), not the assignment it refused. The refusal is visible locally, in `control_status.write_refused`, and not to the cloud.
 
 ## Module Map
 
 | File | Responsibility |
 |---|---|
-| `src/main.rs` | Runtime wiring, signal handling (`SIGINT`/`SIGTERM`), graceful drain |
+| `src/main.rs` | 3-task runtime wiring, rate-limited off-hot-path diagnostic logging, signal handling (`SIGINT`/`SIGTERM`) |
 | `src/cli.rs` | `clap` CLI flag definitions |
 | `src/config.rs` | Layered config (`Default` -> TOML -> env -> CLI) |
 | `src/tailer.rs` | Chunked `O(N)` NDJSON spool tailer with `(dev, ino, offset)` cursor, rotation draining, and opt-in reclamation |
+| `src/outbox.rs` | Pure-Rust `0600` segmented WAL outbox, atomic `outbox.ack.json`, and rotating `deadletter.ndjson` |
 | `src/model.rs` | Agent NDJSON parsing, severity mapping, `/api/v1/events/attack` enrichment |
-| `src/store.rs` | Bounded in-memory event ring, counters, and latency percentile reservoir |
+| `src/store.rs` | Bounded in-memory event ring, capped (512-key) counters, 32-entry JVM lifecycle list, latency reservoir |
 | `src/control.rs` | `ControlState` controller, atomic `0640`/`0600` writes, and `.bak` last-good recovery |
-| `src/cloud.rs` | `reqwest` HTTP client for `/api/v1` registration, heartbeat, policy pull, and attack upload |
-| `src/uploader.rs` | Background uploader task, retry loop, policy refresh, and `0600` `outbox.ndjson` persistence |
+| `src/cloud.rs` | `reqwest` HTTP client for `/api/v1` with typed `UploadError` classification and `Retry-After` handling |
+| `src/uploader.rs` | Decoupled HTTP Shipper and Control/Heartbeat tasks, jittered backoff, and persisted `agent-identity.json` |
 | `src/console.rs` + `src/dashboard.html` | Hardened `axum` router (TCP + UDS, Bearer auth, Host/CSRF guard) and embedded console HTML |
 | `src/util.rs` | Timestamps, pure-Rust SHA-256, constant-time compare, CSPRNG, and zero-TOCTOU `atomic_write_file` |
