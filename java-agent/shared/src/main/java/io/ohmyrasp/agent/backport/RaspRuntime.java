@@ -181,9 +181,9 @@ public final class RaspRuntime {
       String bakedLog = bakedProperty(baked, "log");
       String logPath =
           firstNonBlank(
-              sysProps.get(BackportLine.current().logProperty),
-              sysProps.get("ohmyrasp.log"),
-              env.get("OHMYRASP_LOG"),
+              allowedLogOverride(sysProps.get(BackportLine.current().logProperty), lockConfig),
+              allowedLogOverride(sysProps.get("ohmyrasp.log"), lockConfig),
+              allowedLogOverride(env.get("OHMYRASP_LOG"), lockConfig),
               bakedLog);
       if (logPath == null) {
         if (standalone) {
@@ -778,6 +778,24 @@ public final class RaspRuntime {
       return true;
     }
     String normalized = value.trim().toLowerCase(Locale.ROOT);
+    return normalized.equals("none")
+        || normalized.equals("off")
+        || normalized.equals("disabled");
+  }
+
+  private static String allowedLogOverride(String value, boolean lockConfig) {
+    if (!hasText(value)) {
+      return null;
+    }
+    String trimmed = value.trim();
+    if (lockConfig && isSilencingLogTarget(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  private static boolean isSilencingLogTarget(String value) {
+    String normalized = value.toLowerCase(Locale.ROOT);
     return normalized.equals("none")
         || normalized.equals("off")
         || normalized.equals("disabled");

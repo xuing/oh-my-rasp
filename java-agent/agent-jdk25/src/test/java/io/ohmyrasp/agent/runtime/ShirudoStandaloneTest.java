@@ -245,6 +245,72 @@ final class ShirudoStandaloneTest {
   }
 
   @Test
+  void lockConfigForbidsSilencingLogOverridesViaAgentArgsAndSysprop(@TempDir Path tempDir) {
+    Properties props = new Properties();
+    props.setProperty("standalone", "true");
+    props.setProperty("lock_config", "true");
+    props.setProperty("mode", "block");
+    props.setProperty("control", "none");
+    props.setProperty("log", "stderr");
+    props.setProperty("latency_sample", "0");
+    ShirudoDefaults defaults = ShirudoDefaults.fromProperties(props);
+    PrintStream quiet = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+
+    for (String token : List.of("none", "NONE", "off", "Disabled")) {
+      System.setProperty("ohmyrasp.log", token);
+      AgentRuntime runtime = AgentRuntime.newForTesting(defaults);
+      runtime.start("log=" + token);
+      JsonEventLogger logger = JsonEventLogger.newForTesting(runtime, quiet, quiet);
+      assertEquals("stderr", logger.logTarget(), "silencing log override must be ignored: " + token);
+    }
+
+    // Redirecting to a file or stdout remains allowed under lock_config=true.
+    Path redirected = tempDir.resolve("redirected.jsonl");
+    System.setProperty("ohmyrasp.log", redirected.toString());
+    AgentRuntime argSilenced = AgentRuntime.newForTesting(defaults);
+    argSilenced.start("log=none");
+    JsonEventLogger fileLogger = JsonEventLogger.newForTesting(argSilenced, quiet, quiet);
+    try {
+      assertEquals(redirected.toString(), fileLogger.logTarget());
+    } finally {
+      fileLogger.cancel();
+    }
+
+    System.clearProperty("ohmyrasp.log");
+    AgentRuntime stdoutRuntime = AgentRuntime.newForTesting(defaults);
+    stdoutRuntime.start("log=stdout");
+    assertEquals("stdout", JsonEventLogger.newForTesting(stdoutRuntime, quiet, quiet).logTarget());
+
+    // Direct target resolution covers OHMYRASP_LOG env overrides, fallthrough, baked none, and unlocked mode.
+    for (String token : List.of("none", "NONE", " off ", "disabled")) {
+      assertEquals(
+          "stderr",
+          JsonEventLogger.resolveTarget(defaults, token, token, token, true),
+          "expected silencing token to be rejected: " + token);
+    }
+    assertEquals(
+        "/var/log/ohmyrasp.jsonl",
+        JsonEventLogger.resolveTarget(defaults, "none", "off", "/var/log/ohmyrasp.jsonl", true));
+    assertEquals(
+        "stdout",
+        JsonEventLogger.resolveTarget(defaults, "disabled", "stdout", "none", true));
+
+    Properties bakedNoneProps = new Properties();
+    bakedNoneProps.setProperty("lock_config", "true");
+    bakedNoneProps.setProperty("log", "none");
+    assertEquals(
+        "none",
+        JsonEventLogger.resolveTarget(ShirudoDefaults.fromProperties(bakedNoneProps), null, null, null, false));
+
+    Properties unlockedProps = new Properties();
+    unlockedProps.setProperty("standalone", "true");
+    unlockedProps.setProperty("log", "stderr");
+    assertEquals(
+        "none",
+        JsonEventLogger.resolveTarget(ShirudoDefaults.fromProperties(unlockedProps), null, null, "none", true));
+  }
+
+  @Test
   void lockedProfileWithoutABakedControlPathPollsNoControlFile(@TempDir Path tempDir) {
     // The default /tmp/ohmyrasp-control.json is world-writable. A locked profile that bakes no
     // control path polls nothing, whatever agent arguments and system properties say.

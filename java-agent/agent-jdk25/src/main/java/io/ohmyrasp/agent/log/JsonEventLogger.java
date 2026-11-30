@@ -640,24 +640,55 @@ public final class JsonEventLogger {
     if (targetOverride != null && !targetOverride.isBlank()) {
       return targetOverride;
     }
-    if (runtime != null) {
-      String argLog = runtime.agentArgLogTarget();
-      if (argLog != null && !argLog.isBlank()) {
-        return argLog;
-      }
-    }
-    String configured = System.getProperty("ohmyrasp.log");
-    if (configured != null && !configured.isBlank()) {
+    return resolveTarget(
+        defaults,
+        runtime == null ? null : runtime.agentArgLogTarget(),
+        System.getProperty("ohmyrasp.log"),
+        System.getenv("OHMYRASP_LOG"),
+        standalone);
+  }
+
+  public static String resolveTarget(
+      ShirudoDefaults defaults,
+      String argLog,
+      String sysLog,
+      String envLog,
+      boolean standalone) {
+    boolean lockConfig = defaults != null && defaults.lockConfig();
+    String configured = allowedLogOverride(argLog, lockConfig);
+    if (configured != null) {
       return configured;
     }
-    configured = System.getenv("OHMYRASP_LOG");
-    if (configured != null && !configured.isBlank()) {
+    configured = allowedLogOverride(sysLog, lockConfig);
+    if (configured != null) {
       return configured;
     }
-    if (defaults.log() != null && !defaults.log().isBlank()) {
-      return defaults.log();
+    configured = allowedLogOverride(envLog, lockConfig);
+    if (configured != null) {
+      return configured;
+    }
+    if (defaults != null && defaults.log() != null && !defaults.log().isBlank()) {
+      return defaults.log().trim();
     }
     return standalone ? "stderr" : "/tmp/ohmyrasp-events.jsonl";
+  }
+
+  private static String allowedLogOverride(String value, boolean lockConfig) {
+    if (value == null || value.isBlank()) {
+      return null;
+    }
+    String trimmed = value.trim();
+    if (lockConfig && isSilencingLogTarget(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  private static boolean isSilencingLogTarget(String value) {
+    String normalized = value.toLowerCase(Locale.ROOT);
+    return normalized.equals("none")
+        || normalized.equals("off")
+        || normalized.equals("disabled");
   }
 
   /**

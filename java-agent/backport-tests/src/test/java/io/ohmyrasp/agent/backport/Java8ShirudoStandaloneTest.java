@@ -234,6 +234,52 @@ final class Java8ShirudoStandaloneTest {
   }
 
   @Test
+  void lockConfigForbidsSilencingLogOverridesWhileAllowingRedirection() {
+    Properties baked = new Properties();
+    baked.setProperty("standalone", "true");
+    baked.setProperty("lock_config", "true");
+    baked.setProperty("mode", "block");
+    baked.setProperty("control", "none");
+    baked.setProperty("log", "stderr");
+    baked.setProperty("latency_sample", "0");
+
+    String[] silencingTokens = new String[] {"none", "NONE", " off ", "Disabled"};
+    for (int i = 0; i < silencingTokens.length; i++) {
+      String token = silencingTokens[i];
+      Properties sysProps = new Properties();
+      sysProps.setProperty("ohmyrasp.java8.log", token);
+      sysProps.setProperty("ohmyrasp.log", token);
+      Map<String, String> env = new HashMap<String, String>();
+      env.put("OHMYRASP_LOG", token);
+
+      RaspRuntime.Config resolved = RaspRuntime.Config.resolve(baked, sysProps, env);
+      assertEquals("stderr", resolved.logPath, "silencing override must be ignored: " + token);
+    }
+
+    // A rejected higher-priority silencing token falls through to a valid lower-priority override.
+    Properties sysProps = new Properties();
+    sysProps.setProperty("ohmyrasp.java8.log", "none");
+    sysProps.setProperty("ohmyrasp.log", "off");
+    Map<String, String> env = new HashMap<String, String>();
+    env.put("OHMYRASP_LOG", "/tmp/allowed-redirect.jsonl");
+    assertEquals("/tmp/allowed-redirect.jsonl", RaspRuntime.Config.resolve(baked, sysProps, env).logPath);
+
+    // Explicitly baked log=none in a signed JAR still takes effect.
+    Properties bakedNone = new Properties();
+    bakedNone.setProperty("lock_config", "true");
+    bakedNone.setProperty("log", "none");
+    assertEquals("none", RaspRuntime.Config.resolve(bakedNone, new Properties(), Collections.<String, String>emptyMap()).logPath);
+
+    // Without lock_config, external log=none remains allowed.
+    Properties unlocked = new Properties();
+    unlocked.setProperty("standalone", "true");
+    unlocked.setProperty("log", "stderr");
+    Properties unlockedSys = new Properties();
+    unlockedSys.setProperty("ohmyrasp.log", "none");
+    assertEquals("none", RaspRuntime.Config.resolve(unlocked, unlockedSys, Collections.<String, String>emptyMap()).logPath);
+  }
+
+  @Test
   void lockConfigCannotBeEnabledViaSyspropOrEnv() {
     Properties baked = new Properties();
     baked.setProperty("standalone", "true");
@@ -726,6 +772,23 @@ final class Java8ShirudoStandaloneTest {
     String content = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
     assertTrue(content.contains("\"event\":\"ohmyrasp-java8-agent-start\""), content);
     assertTrue(content.contains("\"event\":\"ohmyrasp-detection\""), content);
+  }
+
+  @Test
+  void agentStartupLineNeverEchoesSecretsFromAgentArgs() throws Exception {
+    Path tempDir = Files.createTempDirectory("ohmyrasp-java8-args-scrub-test");
+    Path logFile = tempDir.resolve("events.jsonl");
+    System.setProperty("ohmyrasp.java8.log", logFile.toString());
+
+    OhMyRaspJava8Agent.premain("mode=block,app_secret=s3cr3t-value-xyz,token=tok-999,password=pw-123", null);
+
+    String content = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
+    assertTrue(content.contains("\"event\":\"ohmyrasp-java8-agent-start\""), content);
+    assertTrue(content.contains("\"agent_args\":\"\""), content);
+    assertFalse(content.contains("app_secret"), content);
+    assertFalse(content.contains("s3cr3t-value-xyz"), content);
+    assertFalse(content.contains("tok-999"), content);
+    assertFalse(content.contains("pw-123"), content);
   }
 
   @Test

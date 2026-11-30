@@ -149,10 +149,11 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
 
 ### 挂载到目标应用
 
-独立运行（无需控制平面）：
+独立运行（无需控制平面；适用于 JDK 8/11/17/21/25）：
 
 ```bash
-java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar=mode=monitor \
+java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+     -Dohmyrasp.mode=monitor \
      -Dohmyrasp.log=/var/log/ohmyrasp/events.jsonl \
      -jar your-app.jar
 ```
@@ -172,10 +173,18 @@ docker compose --env-file .env -f docker-compose.yml up -d --build
 | Grafana / Prometheus / Alertmanager | `:13000` / `:19090` / `:19093` |
 | ClickHouse HTTP | `http://<host>:18123` |
 
-使用 `admin@ohmyrasp.local` 与 `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` 登录控制台创建应用获取 `app_id` 与 `app_secret`，然后启动目标 JVM：
+使用 `admin@ohmyrasp.local` 与 `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` 登录控制台创建应用获取 `app_id`、`app_secret` 与 `environment_id`，然后启动[宿主机守护进程](daemon/README.md)并挂载 Agent 到目标 JVM（双方默认使用 `/tmp/ohmyrasp-events.jsonl` 与 `/tmp/ohmyrasp-control.json`）：
 
 ```bash
-java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar=backend_url=http://<host>:18090,app_id=<app-id>,app_secret=<secret>,environment_id=<env-id>,mode=block \
+# 1. 启动宿主机守护进程（负责注册、策略同步、离线缓存与事件上报）
+OHMYRASP_APP_ID=<app-id> \
+OHMYRASP_APP_SECRET=<secret> \
+OHMYRASP_ENVIRONMENT_ID=<env-id> \
+ohmyrasp-daemon --backend-url http://<host>:18090 --default-mode block
+
+# 2. 启动目标 JVM（适用于 JDK 8/11/17/21/25）
+java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+     -Dohmyrasp.log=/tmp/ohmyrasp-events.jsonl \
      -jar your-app.jar
 ```
 

@@ -149,10 +149,11 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
 
 ### Attach to an application
 
-Standalone (no control plane):
+Standalone (no control plane; works on JDK 8/11/17/21/25):
 
 ```bash
-java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar=mode=monitor \
+java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+     -Dohmyrasp.mode=monitor \
      -Dohmyrasp.log=/var/log/ohmyrasp/events.jsonl \
      -jar your-app.jar
 ```
@@ -172,10 +173,18 @@ docker compose --env-file .env -f docker-compose.yml up -d --build
 | Grafana / Prometheus / Alertmanager | `:13000` / `:19090` / `:19093` |
 | ClickHouse HTTP | `http://<host>:18123` |
 
-Sign in as `admin@ohmyrasp.local` with `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`, create an application to obtain `app_id` and `app_secret`, then start your JVM:
+Sign in as `admin@ohmyrasp.local` with `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`, create an application to obtain `app_id`, `app_secret`, and `environment_id`, then start the [host daemon](daemon/README.md) alongside your JVM (both default to `/tmp/ohmyrasp-events.jsonl` and `/tmp/ohmyrasp-control.json`):
 
 ```bash
-java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar=backend_url=http://<host>:18090,app_id=<app-id>,app_secret=<secret>,environment_id=<env-id>,mode=block \
+# 1. Start the host daemon (handles registration, policy sync, offline buffering, and event upload)
+OHMYRASP_APP_ID=<app-id> \
+OHMYRASP_APP_SECRET=<secret> \
+OHMYRASP_ENVIRONMENT_ID=<env-id> \
+ohmyrasp-daemon --backend-url http://<host>:18090 --default-mode block
+
+# 2. Start your JVM (works on JDK 8/11/17/21/25)
+java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
+     -Dohmyrasp.log=/tmp/ohmyrasp-events.jsonl \
      -jar your-app.jar
 ```
 
