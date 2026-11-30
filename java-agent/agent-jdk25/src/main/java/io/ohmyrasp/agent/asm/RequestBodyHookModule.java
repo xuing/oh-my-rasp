@@ -22,6 +22,11 @@ final class RequestBodyHookModule implements HookModule {
     return RequestBodyVisitor.matches(className, superName);
   }
 
+  @Override
+  public boolean matchesMethod(MethodMatchContext context) {
+    return context.bodyHooks() && matchesClass(context.className(), context.superName());
+  }
+
   /**
    * Every servlet input stream the table names: the module selects them by their direct superclass, which a
    * release can change without the hook being right any more, so the report checks them by name, as the backport
@@ -30,6 +35,11 @@ final class RequestBodyHookModule implements HookModule {
   @Override
   public boolean expectedFor(String className) {
     return true;
+  }
+
+  @Override
+  public boolean expectedFor(String className, boolean bodyHooks) {
+    return bodyHooks && expectedFor(className);
   }
 
   @Override

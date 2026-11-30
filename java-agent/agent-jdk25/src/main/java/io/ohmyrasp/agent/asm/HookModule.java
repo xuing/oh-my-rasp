@@ -11,12 +11,35 @@ interface HookModule {
   }
 
   /**
+   * Whether this module should be consulted for the method described by {@code context}. By default this checks
+   * {@link #matchesClass(String)}; modules that match by superclass/loader visibility, JDBC implementation
+   * interfaces, or specific multipart getter signatures override this method.
+   */
+  default boolean matchesMethod(MethodMatchContext context) {
+    return matchesClass(context.className());
+  }
+
+  /**
    * Whether the hook-miss report expects this module to instrument the class when the table names it for the module:
    * by default, when it selects the class by name. A module that selects classes by something the name does not
    * show (a superclass) says here which of the table's classes it means.
    */
   default boolean expectedFor(String className) {
     return matchesClass(className);
+  }
+
+  /** Whether the hook-miss report expects this module given whether the class's loader can see the agent. */
+  default boolean expectedFor(String className, boolean bodyHooks) {
+    return expectedFor(className);
+  }
+
+  default MethodVisitor visitMethod(MethodMatchContext context, MethodVisitor methodVisitor) {
+    return visitMethod(
+        context.className(),
+        methodVisitor,
+        context.access(),
+        context.methodName(),
+        context.descriptor());
   }
 
   MethodVisitor visitMethod(

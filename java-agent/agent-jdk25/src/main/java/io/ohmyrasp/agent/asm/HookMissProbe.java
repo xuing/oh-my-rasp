@@ -50,8 +50,7 @@ final class HookMissProbe {
       int watched = 0;
       for (HookExpectation candidate : candidates) {
         HookModule module = registry.module(candidate.unit);
-        if (module != null && module.expectedFor(className)
-            && (bodyHooks || !(module instanceof RequestBodyHookModule))) {
+        if (module != null && module.expectedFor(className, bodyHooks)) {
           found[watched++] = candidate;
         }
       }

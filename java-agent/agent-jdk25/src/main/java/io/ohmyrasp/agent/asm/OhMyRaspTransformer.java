@@ -47,13 +47,21 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
         System.err.println("[OHMYRASP] transforming hook target " + className);
       }
       ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+      TransformState state = new TransformState();
       ClassVisitor visitor = new HookClassVisitor(className, registry, writer, jdbc,
-          io.ohmyrasp.agent.http.RequestBodyVisitor.loaderSeesAgent(loader));
-      if (multipartCaller) visitor = new io.ohmyrasp.agent.http.MultipartCollectionVisitor(visitor,
-          org.objectweb.asm.Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks"));
-      visitor = new SqlCallsiteClassVisitor(reader, visitor);
+          io.ohmyrasp.agent.http.RequestBodyVisitor.loaderSeesAgent(loader), state);
+      io.ohmyrasp.agent.http.MultipartCollectionVisitor multipartVisitor = null;
+      if (multipartCaller) {
+        multipartVisitor = new io.ohmyrasp.agent.http.MultipartCollectionVisitor(visitor,
+            org.objectweb.asm.Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks"));
+        visitor = multipartVisitor;
+      }
+      visitor = new SqlCallsiteClassVisitor(reader, visitor, state);
       reader.accept(visitor, ClassReader.EXPAND_FRAMES);
-      transformed = writer.toByteArray();
+      if (multipartVisitor != null && multipartVisitor.changed()) {
+        state.markModified();
+      }
+      transformed = state.isModified() ? writer.toByteArray() : null;
     } catch (Throwable throwable) {
       if (probe != null) probe.failed(classfileBuffer, protectionDomain, throwable);
       if (Boolean.getBoolean("ohmyrasp.debug")) {
@@ -61,7 +69,7 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
       }
       return null;
     }
-    if (probe != null) probe.finish(classfileBuffer, transformed, protectionDomain);
+    if (probe != null) probe.finish(classfileBuffer, transformed != null ? transformed : classfileBuffer, protectionDomain);
     return transformed;
   }
 

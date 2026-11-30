@@ -11,11 +11,17 @@ import org.objectweb.asm.Type;
 
 final class SqlCallsiteClassVisitor extends ClassVisitor {
   private final ClassReader original;
+  private final TransformState state;
   private Map<String, Integer> localLimits;
 
   SqlCallsiteClassVisitor(ClassReader original, ClassVisitor delegate) {
+    this(original, delegate, null);
+  }
+
+  SqlCallsiteClassVisitor(ClassReader original, ClassVisitor delegate, TransformState state) {
     super(OhMyRaspTransformer.api(), delegate);
     this.original = original;
+    this.state = state;
   }
 
   // Only classes calling a multi-argument JDBC overload need scratch space.
@@ -50,6 +56,9 @@ final class SqlCallsiteClassVisitor extends ClassVisitor {
       public void visitMethodInsn(
           int opcode, String owner, String methodName, String methodDescriptor, boolean isInterface) {
         if (isJavaCompilerGetTaskCall(opcode, owner, methodName, methodDescriptor)) {
+          if (state != null) {
+            state.markModified();
+          }
           super.visitInsn(Opcodes.DUP);
           super.visitMethodInsn(
               Opcodes.INVOKESTATIC,
@@ -64,6 +73,9 @@ final class SqlCallsiteClassVisitor extends ClassVisitor {
           if (base + args.length - 1 > 65535) {
             super.visitMethodInsn(opcode, owner, methodName, methodDescriptor, isInterface);
             return;
+          }
+          if (state != null) {
+            state.markModified();
           }
           for (int i = args.length - 1; i > 0; i--) {
             mv.visitVarInsn(args[i].getOpcode(Opcodes.ISTORE), base + i - 1);
