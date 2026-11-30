@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.backport;
 
 import io.ohmyrasp.agent.http.ServletContracts;
 import io.ohmyrasp.agent.file.ArchiveEntryContext;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.product.spark.SparkSubmitRole;
 import io.ohmyrasp.agent.http.ServletSubmitRole;
 import io.ohmyrasp.agent.http.RequestBody;
@@ -32,6 +33,13 @@ import static io.ohmyrasp.agent.backport.BackportDeserExpressionHooks.*;
 
 /** HTTP request admission, dispatch scope, request-body tracking, and Spark/YARN/DataEase hooks. */
 final class BackportRequestHooks {
+  private static final int ORD_REQUEST_PATH_CONFUSION =
+      RuleIds.ordinalOf("request_path_confusion");
+  private static final int ORD_REQUEST_REMOTE_JOB =
+      RuleIds.ordinalOf("request_remote_job_submission");
+  private static final int ORD_REQUEST_JWT_FAILURE =
+      RuleIds.ordinalOf("request_jwt_verification_failure");
+
   private BackportRequestHooks() {}
 
   static final ThreadLocal<List<String>> CURRENT_REQUEST_URLS =
@@ -217,21 +225,29 @@ final class BackportRequestHooks {
     // In progress: a hook that this evaluation reaches does not start it again.
     request.bodyDecided = snapshot.version();
     if (!body.evaluate()) return;
+    long started = System.nanoTime();
     try {
       Object servletRequest = DISPATCH.servletRequest() != null ? DISPATCH.servletRequest() : body.servletRequest();
       BodyState state = BodyState.of(body);
       Map<Object, Object> merged = BackportRequestBody.withParameters(request.entryParameters, snapshot.values());
       Map<Object, Object> bodyOnly = BackportRequestBody.withParameters(null, snapshot.values());
-      for (Finding finding : bodyFindings(servletRequest, merged, bodyOnly, request.admitted)) {
+      List<Finding> findings = bodyFindings(servletRequest, merged, bodyOnly, request.admitted);
+      if (findings.isEmpty()) {
+        recordRuleTiming(ORD_REQUEST_PATH_CONFUSION, false, started);
+        return;
+      }
+      for (Finding finding : findings) {
         String once = finding.algorithm + '\0' + finding.detailValue + '\0' + System.identityHashCode(request);
         if (state.reported.contains(once)) continue;
-        String action = shouldBlock(finding) ? "block" : "log";
+        boolean block = shouldBlock(finding);
+        recordRuleTiming(finding.algorithm, block, started);
+        String action = block ? "block" : "log";
         appendEvent(finding, "HttpServlet.requestBody", action);
         state.reported.add(once);
-        if ("block".equals(action)) {
-          RuntimeException block = line().block("OhMyRASP " + line().displayName + " blocked a suspicious request body");
-          RequestBodyCapture.deny(block);
-          throw block;
+        if (block) {
+          RuntimeException blockEx = line().block("OhMyRASP " + line().displayName + " blocked a suspicious request body");
+          RequestBodyCapture.deny(blockEx);
+          throw blockEx;
         }
       }
     } catch (RuntimeException failure) {
@@ -307,19 +323,26 @@ final class BackportRequestHooks {
         && parsedFromBody(parameters, requestQuery(request));
     CURRENT_REQUEST.set(snapshot);
     captureRequestControlledUrls(parameters);
-    Finding finding = classifyHttpRequest(request, parameters);
-    if (finding == null) {
+    if (RaspRuntime.detectionOff()) {
       return;
     }
-    String action = shouldBlock(finding, request != null) ? "block" : "log";
+    long started = System.nanoTime();
+    Finding finding = classifyHttpRequest(request, parameters);
+    if (finding == null) {
+      recordRuleTiming(ORD_REQUEST_PATH_CONFUSION, false, started);
+      return;
+    }
+    boolean block = shouldBlock(finding, request != null);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_REQUEST.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_REQUEST.set(finding.detailValue);
     snapshot.admitted = finding;
     appendEvent(finding, "HttpServlet.service", action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious request path");
     }
   }
@@ -353,23 +376,34 @@ final class BackportRequestHooks {
 
   static void beforeSparkSubmitDispatch(boolean creation, Object request, Class<?> requestApi) {
     if (inactive()) return;
-    if (RaspRuntime.detectionOff() || !SparkSubmitRole.denied(creation, request, requestApi)) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
+    if (!SparkSubmitRole.denied(creation, request, requestApi)) {
+      recordRuleTiming(ORD_REQUEST_REMOTE_JOB, false, started);
+      return;
+    }
     Finding finding = new Finding(rule("request_remote_job_submission"), 95,
         "Spark job submission lacks the deployment's required role", "operation", "handleSubmit", "required_submit_role_denied");
     // The handler holds the HTTP request: inside a request with or without a servlet frame, as on the primary.
     boolean block = shouldBlock(finding, request != null);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, "SparkRest.handleSubmit", block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked unauthorized Spark submission");
   }
 
   static void afterYarnSubmitPrepared(Object prepared, Object request, Class<?> requestApi) {
     if (inactive()) return;
-    if (prepared == null || RaspRuntime.detectionOff()
-        || !ServletSubmitRole.denied("ohmyrasp.yarn.submitRole", request, requestApi)) return;
+    if (prepared == null || RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
+    if (!ServletSubmitRole.denied("ohmyrasp.yarn.submitRole", request, requestApi)) {
+      recordRuleTiming(ORD_REQUEST_REMOTE_JOB, false, started);
+      return;
+    }
     Finding finding = new Finding(rule("request_remote_job_submission"), 95,
         "YARN job submission lacks the deployment's required role", "operation", "SubmitApplicationRequest.newInstance",
         "required_submit_role_denied");
     boolean block = shouldBlock(finding, request != null);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, "RMWebServices.submitApplication", block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked unauthorized YARN submission");
   }
@@ -377,10 +411,12 @@ final class BackportRequestHooks {
   static void beforeDataEaseFilterContinuation(String rejection, Object request) {
     if (inactive()) return;
     if (rejection == null || RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = new Finding(rule("request_jwt_verification_failure"), 95,
         "Authentication filter continued the request after rejecting its credential",
         "exception", rejection, "rejected_token_dispatch");
     boolean block = shouldBlock(finding, request != null);
+    recordRuleTiming(finding.algorithm, block, started);
     appendEvent(finding, "FilterChain.doFilter", block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked continuation after credential rejection");
   }

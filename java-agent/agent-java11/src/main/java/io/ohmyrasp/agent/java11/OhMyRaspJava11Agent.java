@@ -227,6 +227,8 @@ public final class OhMyRaspJava11Agent {
         + "\"java_vendor\":\"" + json(System.getProperty("java.vendor", "unknown")) + "\","
         // Backports ignore -javaagent arguments; never echo raw agentArgs into the startup log.
         + "\"agent_args\":\"\","
+        + "\"startup_mode\":\"" + json(RaspRuntime.startupMode()) + "\","
+        + "\"startup_outside_request\":\"" + json(RaspRuntime.startupOutsideRequest()) + "\","
         + "\"startup_probe\":\"installed\","
         + "\"request_hook\":\"installed\","
         + "\"remote_job_hook\":\"installed\","

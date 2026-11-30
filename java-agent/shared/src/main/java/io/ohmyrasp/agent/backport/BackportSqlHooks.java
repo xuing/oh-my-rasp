@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
 import io.ohmyrasp.agent.redact.EventRedactor;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.sql.SqlStatement;
 import io.ohmyrasp.agent.sql.MyBatisSqlTrace;
 import java.net.URL;
@@ -20,6 +21,10 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** JDBC URL, SQL identifier, MyBatis, and SQL statement hooks and classifiers for the backport lines. */
 final class BackportSqlHooks {
+  private static final int ORD_SQL_STATEMENT = RuleIds.ordinalOf("sql_statement_injection");
+  private static final int ORD_SQL_IDENTIFIER = RuleIds.ordinalOf("sql_identifier_injection");
+  private static final int ORD_JDBC_H2_INIT = RuleIds.ordinalOf("jdbc_h2_init");
+
   private BackportSqlHooks() {}
 
   static final Pattern SAFE_SQL_IDENTIFIER =
@@ -46,8 +51,14 @@ final class BackportSqlHooks {
 
   static void beforeSqlIdentifier(String value, String source, String parameter) {
     if (inactive()) return;
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifySqlIdentifier(value, source, parameter);
-    inspectSqlIdentifierFinding(finding, "SQL.identifier");
+    if (finding == null) {
+      recordRuleTiming(ORD_SQL_IDENTIFIER, false, started);
+      return;
+    }
+    inspectSqlIdentifierFinding(finding, "SQL.identifier", started);
   }
 
   /** Binary compatibility with previously transformed BoundSql constructors. */
@@ -69,18 +80,22 @@ final class BackportSqlHooks {
   static void beforeSqlStatement(Object receiver, String sql, String hook) {
     if (inactive()) return;
     if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifySqlStatement(receiver, sql);
     if (finding == null) {
+      recordRuleTiming(ORD_SQL_STATEMENT, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     if ("mapper_substitution_at_jdbc".equals(finding.decisionBasis)) {
-      if (!"block".equals(action) && MyBatisSqlTrace.repeatedObservation(sql, finding.algorithm)) return;
-    } else if (!"block".equals(action) && io.ohmyrasp.agent.sql.JdbcObservation.repeated(receiver, sql)) {
+      if (!block && MyBatisSqlTrace.repeatedObservation(sql, finding.algorithm)) return;
+    } else if (!block && io.ohmyrasp.agent.sql.JdbcObservation.repeated(receiver, sql)) {
       return;
     }
     appendEvent(finding, hook, action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious SQL statement");
     }
   }
@@ -132,35 +147,42 @@ final class BackportSqlHooks {
     return false;
   }
 
-  static void inspectSqlIdentifierFinding(Finding finding, String hook) {
+  static void inspectSqlIdentifierFinding(Finding finding, String hook, long started) {
     if (finding == null) {
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_SQL_IDENTIFIER.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_SQL_IDENTIFIER.set(finding.detailValue);
     appendEvent(finding, hook, action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious SQL identifier");
     }
   }
 
   static void inspectJdbcConnection(String url, String hook) {
+    if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     Finding finding = classifyJdbcUrl(url);
     if (finding == null) {
+      recordRuleTiming(ORD_JDBC_H2_INIT, false, started);
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     String previous = LAST_LOGGED_JDBC.get();
-    if (!"block".equals(action) && repeats(finding.detailValue, previous)) {
+    if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_JDBC.set(finding.detailValue);
     appendEvent(finding, hook, action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious JDBC URL");
     }
   }

@@ -71,6 +71,7 @@ GENERATORS = {
     "java-agent/scripts/gen-hook-targets.py": ["python3", "java-agent/scripts/gen-hook-targets.py", "--check"],
     "deploy/shirudo/gen-readmes.py": ["python3", "deploy/shirudo/gen-readmes.py", "--check"],
     "java-agent/scripts/gen-rule-cases.py": ["python3", "java-agent/scripts/gen-rule-cases.py", "--check"],
+    "java-agent/scripts/gen-rule-registry.py": ["python3", "java-agent/scripts/gen-rule-registry.py", "--check"],
 }
 GENERATED_FILES = {
     "java-agent/docs/DETECTION-COVERAGE.md",  # gen-detection-coverage.py

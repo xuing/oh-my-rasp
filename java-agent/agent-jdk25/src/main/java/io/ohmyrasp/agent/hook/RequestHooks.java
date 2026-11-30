@@ -16,6 +16,7 @@ import io.ohmyrasp.agent.http.ServletSubmitRole;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.policy.AgentPolicy;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.product.spark.SparkSubmitRole;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.lang.reflect.InvocationTargetException;
@@ -40,6 +41,17 @@ import java.util.function.Predicate;
  * {@link OhMyRaspHooks}.
  */
 final class RequestHooks {
+  private static final int ORD_REQUEST_PATH_CONFUSION =
+      RuleIds.ordinalOf("request_path_confusion");
+  private static final int ORD_XSS_USERINPUT = RuleIds.ordinalOf("xss_userinput");
+  private static final int ORD_REQUEST_SCANNER = RuleIds.ordinalOf("request_scanner");
+  private static final int ORD_REQUEST_FORGED_INCLUDE =
+      RuleIds.ordinalOf("request_forged_include_attribute");
+  private static final int ORD_REQUEST_JWT_FAILURE =
+      RuleIds.ordinalOf("request_jwt_verification_failure");
+  private static final int ORD_REQUEST_REMOTE_JOB =
+      RuleIds.ordinalOf("request_remote_job_submission");
+
   private static final DetectorEngine DETECTORS = new DetectorEngine();
   private static final ThreadLocal<RequestContext> REQUEST =
       ThreadLocal.withInitial(RequestContext::empty);
@@ -100,9 +112,11 @@ final class RequestHooks {
       REQUEST.set(context);
       RESPONSE.set(response);
       inspectRequest(context);
-      HookEmission.emit(
+      long includeStarted = System.nanoTime();
+      HookEmission.emitTimed(
           FileAccessDetector.detectServletIncludeAttributes(
-              readServletIncludeAttributes(request), context, HookSupport.stackTraceClassNames()));
+              readServletIncludeAttributes(request), context, HookSupport.stackTraceClassNames()),
+          ORD_REQUEST_FORGED_INCLUDE, includeStarted);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -112,17 +126,21 @@ final class RequestHooks {
   }
 
   private static void inspectRequest(RequestContext request) {
-    HookEmission.emit(DETECTORS.detectRequest(request));
+    long reqStarted = System.nanoTime();
+    HookEmission.emitTimed(DETECTORS.detectRequest(request), ORD_REQUEST_PATH_CONFUSION, reqStarted);
     AgentPolicy policy = HookEmission.policy();
     if (policy.selectsAlgorithm("xss_userinput")) {
-      HookEmission.emit(ResponseContentDetector.detectMarkupParameter(request));
+      long xssStarted = System.nanoTime();
+      HookEmission.emitTimed(ResponseContentDetector.detectMarkupParameter(request), ORD_XSS_USERINPUT, xssStarted);
     }
     if (policy.selectsAlgorithm("request_scanner")) {
-      HookEmission.emit(DETECTORS.detectScannerUserAgent(request));
+      long scannerStarted = System.nanoTime();
+      HookEmission.emitTimed(DETECTORS.detectScannerUserAgent(request), ORD_REQUEST_SCANNER, scannerStarted);
     }
     if (policy.loaded() && !request.body().isBlank()) {
+      long sqlReqStarted = System.nanoTime();
       for (Detection candidate : SqlRequestIndicators.sqlRequestMetadata(request, policy::selectsAlgorithm)) {
-        HookEmission.emit(Optional.of(candidate));
+        HookEmission.emitTimed(Optional.of(candidate), ORD_REQUEST_PATH_CONFUSION, sqlReqStarted);
       }
     }
   }
@@ -178,9 +196,11 @@ final class RequestHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
       RequestContext context = new RequestContext(method, uri, query, parameters, headers);
-      HookEmission.emit(CredentialDetector.detectJwtVerificationFailure(mechanism, exceptionClass, message, context));
+      HookEmission.emitTimed(CredentialDetector.detectJwtVerificationFailure(mechanism, exceptionClass, message, context),
+          ORD_REQUEST_JWT_FAILURE, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -192,9 +212,10 @@ final class RequestHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(FileAccessDetector.detectServletIncludeAttributes(
-          attributes, OhMyRaspHooks.currentRequest(), stackClassNames));
+      HookEmission.emitTimed(FileAccessDetector.detectServletIncludeAttributes(
+          attributes, OhMyRaspHooks.currentRequest(), stackClassNames), ORD_REQUEST_FORGED_INCLUDE, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -213,9 +234,11 @@ final class RequestHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
       RequestContext context = new RequestContext(method, uri, query, parameters, headers);
-      HookEmission.emit(FileAccessDetector.detectServletIncludeAttributes(attributes, context, stackClassNames));
+      HookEmission.emitTimed(FileAccessDetector.detectServletIncludeAttributes(attributes, context, stackClassNames),
+          ORD_REQUEST_FORGED_INCLUDE, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -224,23 +247,33 @@ final class RequestHooks {
   }
 
   static void beforeSparkSubmitDispatch(boolean creation, Object request, Class<?> requestApi) {
-    if (HookEmission.detectionDisabled() || !SparkSubmitRole.denied(creation, request, requestApi)) return;
-    emitSubmitRoleDenial(request, "Spark", "SparkRest.handleSubmit");
+    if (HookEmission.detectionDisabled()) return;
+    long started = System.nanoTime();
+    if (!SparkSubmitRole.denied(creation, request, requestApi)) {
+      HookEmission.recordRuleTiming(ORD_REQUEST_REMOTE_JOB, false, started);
+      return;
+    }
+    emitSubmitRoleDenial(request, "Spark", "SparkRest.handleSubmit", started);
   }
 
   static void afterYarnSubmitPrepared(Object prepared, Object request, Class<?> requestApi) {
-    if (prepared == null || HookEmission.detectionDisabled()
-        || !ServletSubmitRole.denied("ohmyrasp.yarn.submitRole", request, requestApi)) return;
-    emitSubmitRoleDenial(request, "YARN", "RMWebServices.submitApplication");
+    if (prepared == null || HookEmission.detectionDisabled()) return;
+    long started = System.nanoTime();
+    if (!ServletSubmitRole.denied("ohmyrasp.yarn.submitRole", request, requestApi)) {
+      HookEmission.recordRuleTiming(ORD_REQUEST_REMOTE_JOB, false, started);
+      return;
+    }
+    emitSubmitRoleDenial(request, "YARN", "RMWebServices.submitApplication", started);
   }
 
-  private static void emitSubmitRoleDenial(Object request, String service, String operation) {
+  private static void emitSubmitRoleDenial(Object request, String service, String operation, long started) {
     try {
       RequestContext context = new RequestContext("POST", HookSupport.invokeString(request, "getRequestURI").orElse(""),
           "", Map.of(), Map.of());
-      HookEmission.emit(Optional.of(Detection.log("request", "request_remote_job_submission", 95,
+      HookEmission.emitTimed(Optional.of(Detection.log("request", "request_remote_job_submission", 95,
           service + " job submission lacks the deployment's required role", context,
-          Map.of("decision_basis", "required_submit_role_denied", "operation", operation))));
+          Map.of("decision_basis", "required_submit_role_denied", "operation", operation))),
+          ORD_REQUEST_REMOTE_JOB, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable failure) {
@@ -252,9 +285,10 @@ final class RequestHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
+    long started = System.nanoTime();
     try {
-      HookEmission.emit(RemoteJobDetector.detect(mechanism, descriptor, OhMyRaspHooks.currentRequest(),
-          HookEmission.policy().selectsAlgorithm("request_remote_job_submission")));
+      HookEmission.emitTimed(RemoteJobDetector.detect(mechanism, descriptor, OhMyRaspHooks.currentRequest(),
+          HookEmission.policy().selectsAlgorithm("request_remote_job_submission")), ORD_REQUEST_REMOTE_JOB, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -264,13 +298,14 @@ final class RequestHooks {
 
   static void beforeDataEaseFilterContinuation(String rejection, Object request) {
     if (rejection == null || HookEmission.detectionDisabled()) return;
+    long started = System.nanoTime();
     try {
       RequestContext context = new RequestContext(HookSupport.invokeString(request, "getMethod").orElse(""),
           HookSupport.invokeString(request, "getRequestURI").orElse(""), "", Map.of(), Map.of());
-      HookEmission.emit(Optional.of(Detection.log("request", "request_jwt_verification_failure", 95,
+      HookEmission.emitTimed(Optional.of(Detection.log("request", "request_jwt_verification_failure", 95,
           "Authentication filter continued the request after rejecting its credential", context,
           Map.of("exception", rejection, "decision_basis", "rejected_token_dispatch",
-              "operation", "FilterChain.doFilter"))));
+              "operation", "FilterChain.doFilter"))), ORD_REQUEST_JWT_FAILURE, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable failure) {

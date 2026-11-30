@@ -1,7 +1,9 @@
 package io.ohmyrasp.agent.backport;
 
 import io.ohmyrasp.agent.hook.HookActivation;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
+import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.util.List;
@@ -570,6 +572,8 @@ public final class BackportHooks {
    */
   public static void initialise() {
     BackportLine.initialise(
+        RuleIds.class,
+        RuleTimer.class,
         Finding.class,
         BackportEventWriter.class,
         BackportRequestHooks.class,

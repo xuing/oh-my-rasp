@@ -169,14 +169,14 @@ func (a *Analytics) IngestEvents(ctx context.Context, events []control.SecurityE
 	if err := a.execBatch(insertCtx, `
 		INSERT INTO security_events (
 			id, type, application_id, environment_id, agent_id, policy_id, policy_version,
-			hook, algorithm, severity, message, attributes_json, occurred_at, ingested_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			hook, algorithm, algorithm_canonical, severity, message, attributes_json, occurred_at, ingested_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, len(prepared), func(stmt *sql.Stmt, idx int) error {
 		item := prepared[idx]
 		e := item.event
 		_, err := stmt.ExecContext(insertCtx,
 			e.ID, e.Type, e.ApplicationID, e.EnvironmentID, e.AgentID, e.PolicyID, e.PolicyVersion,
-			e.Hook, e.Algorithm, e.Severity, e.Message, item.attributes, e.OccurredAt.UTC(), ingestedAt,
+			e.Hook, e.Algorithm, control.CanonicalAlgorithm(e.Algorithm), e.Severity, e.Message, item.attributes, e.OccurredAt.UTC(), ingestedAt,
 		)
 		return err
 	}); err != nil {

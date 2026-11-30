@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.file.EscapingPath;
 import io.ohmyrasp.agent.file.HostReadPath;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
 import io.ohmyrasp.agent.file.HostDirectory;
+import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
 import io.ohmyrasp.agent.file.HostDelete;
 import io.ohmyrasp.agent.http.ArchiveUploadPolicy;
@@ -27,6 +28,14 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** File read/write/list/delete, NIO, archive, and multipart upload hooks for the backport lines. */
 final class BackportFileHooks {
+  private static final int ORD_FILEUPLOAD_SCRIPT = RuleIds.ordinalOf("fileUpload_multipart_script");
+  private static final int ORD_FILEUPLOAD_ARCHIVE = RuleIds.ordinalOf("fileUpload_java_archive");
+  private static final int ORD_FILE_SENSITIVE_READ = RuleIds.ordinalOf("file_sensitive_read");
+  private static final int ORD_DIRECTORY_USERINPUT = RuleIds.ordinalOf("directory_userinput");
+  private static final int ORD_DELETEFILE_USERINPUT = RuleIds.ordinalOf("deleteFile_userinput");
+  private static final int ORD_WRITEFILE_SCRIPT = RuleIds.ordinalOf("writeFile_script");
+  private static final int ORD_ARCHIVE_TRAVERSAL = RuleIds.ordinalOf("archive_traversal");
+
   private BackportFileHooks() {}
 
   static final Pattern MULTIPART_SCRIPT_UPLOAD_FILE =
@@ -70,29 +79,37 @@ final class BackportFileHooks {
 
   static void inspectFileUpload(String filename, boolean archiveOnly) {
     if (RaspRuntime.detectionOff() || DISPATCH.inspectingRequest()) return;
+    long started = System.nanoTime();
     Finding finding = archiveOnly ? classifyArchiveUpload(filename) : classifyFileUpload(filename);
-    if (finding == null) return;
-    String action = shouldBlock(finding) ? "block" : "log";
+    if (finding == null) {
+      recordRuleTiming(archiveOnly ? ORD_FILEUPLOAD_ARCHIVE : ORD_FILEUPLOAD_SCRIPT, false, started);
+      return;
+    }
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
     if (MultipartFilename.eligible()) {
-      if (!"block".equals(action) && MultipartFilename.repeated(DISPATCH.servletRequest(), filename,
+      if (!block && MultipartFilename.repeated(DISPATCH.servletRequest(), filename,
           finding.algorithm, finding.decisionBasis == null ? "" : finding.decisionBasis, finding.policyDigest)) return;
     } else {
       RequestSnapshot request = CURRENT_REQUEST.get();
       String previous = request == null ? LAST_LOGGED_FILE_UPLOAD.get() : request.lastUpload;
-      if (!"block".equals(action) && repeats(finding.detailValue, previous)) return;
+      if (!block && repeats(finding.detailValue, previous)) return;
       if (request == null) LAST_LOGGED_FILE_UPLOAD.set(finding.detailValue);
       else request.lastUpload = finding.detailValue;
     }
     appendEvent(finding, "MultipartUpload.filename", action);
-    if ("block".equals(action)) throw line().block("OhMyRASP " + line().displayName + " blocked suspicious file upload");
+    if (block) throw line().block("OhMyRASP " + line().displayName + " blocked suspicious file upload");
   }
 
   static void beforeFileRead(Object path) {
     if (inactive()) return;
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O (the hook-miss worker reads a manifest): before any classification
+    if (RaspRuntime.detectionOff()) return;
     if (!HostReadPath.isHostPath(path)) return;
+    long started = System.nanoTime();
     Finding finding = classifyFileRead(pathValue(path), HostReadPath.OpenPolicy.PATH_ONLY);
-    emitFileFinding(finding, LAST_LOGGED_FILE_READ, "FileInputStream.open");
+    emitFileFinding(finding, LAST_LOGGED_FILE_READ, "FileInputStream.open", ORD_FILE_SENSITIVE_READ, started);
   }
 
   static void captureDirectoryWalk(Object walker, java.nio.file.Path path) {
@@ -125,16 +142,24 @@ final class BackportFileHooks {
 
   static void inspectListedDirectory(String path, java.nio.file.DirectoryStream<?> opened, boolean relative, HostDirectory.Walk walk) {
     if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     RequestSnapshot request = currentRequest();
     List<String> inputs = walk != null ? (List<String>) walk.origin : request != null ? request.inputValues() : null;
     boolean direct = HostDirectory.selected(path, inputs, relative);
-    if (!direct && (walk == null || !walk.selected)) return;
+    if (!direct && (walk == null || !walk.selected)) {
+      recordRuleTiming(ORD_DIRECTORY_USERINPUT, false, started);
+      return;
+    }
     String root = HostDirectory.protectedRoot(path, opened, relative);
-    if (root.isEmpty()) return;
+    if (root.isEmpty()) {
+      recordRuleTiming(ORD_DIRECTORY_USERINPUT, false, started);
+      return;
+    }
     Finding finding = new Finding(rule("directory_userinput"), 90, "Request selected a protected directory listing",
         "path", root, direct ? "selected_directory" : "selected_directory_walk");
     // A walk created inside a request carries that request (its origin) onto the thread that consumes it.
     boolean block = shouldBlock(finding, walk != null && walk.origin != null);
+    recordRuleTiming(finding.algorithm, block, started);
     String operation = opened == null ? "FileSystem.list" : relative ? "SecureDirectoryStream.open" : "DirectoryStream.open";
     appendEvent(finding, operation, block ? "block" : "log");
     if (block) throw line().block("OhMyRASP blocked a directory listing");
@@ -154,24 +179,34 @@ final class BackportFileHooks {
   static void inspectDelete(java.nio.file.Path path, java.nio.file.SecureDirectoryStream<java.nio.file.Path> directory,
       int directoryFd, boolean removeDirectory) {
     if (RaspRuntime.detectionOff()) return;
+    long started = System.nanoTime();
     RequestSnapshot request = currentRequest();
     if (request == null || request.inputValues() == null) return;
     HostDelete entry = new HostDelete(path, directoryFd, directory != null, true);
     for (String input : request.inputValues()) {
       if (entry.match(input) != HostDelete.Basis.ESCAPING_ENTRY) continue;
-      if (directory != null && !HostDelete.hasEntry(directory, path, removeDirectory)) return;
+      if (directory != null && !HostDelete.hasEntry(directory, path, removeDirectory)) {
+        recordRuleTiming(ORD_DELETEFILE_USERINPUT, false, started);
+        return;
+      }
       Finding finding = new Finding("deleteFile_userinput", 85, "Request selected an entry outside the base directory",
           "path", entry.path(), "escaping_entry");
       boolean block = shouldBlock(finding);
+      recordRuleTiming(finding.algorithm, block, started);
       appendEvent(finding, directory == null ? "host_entry_removal" : "descriptor_relative_unlink", block ? "block" : "log");
       if (block) throw line().block("OhMyRASP blocked a file removal");
       return;
     }
+    recordRuleTiming(ORD_DELETEFILE_USERINPUT, false, started);
   }
 
   static void beforeStreamFileRead(String path, String hook) {
     if (inactive()) return;
-    if (!RaspRuntime.detectionOff()) emitFileFinding(classifyFileRead(path, HostReadPath.OpenPolicy.FOLLOW), null, hook);
+    if (!RaspRuntime.detectionOff()) {
+      long started = System.nanoTime();
+      emitFileFinding(classifyFileRead(path, HostReadPath.OpenPolicy.FOLLOW), null, hook,
+          ORD_FILE_SENSITIVE_READ, started);
+    }
   }
 
   static void beforeRandomFileWrite(String path, int writable) {
@@ -182,15 +217,19 @@ final class BackportFileHooks {
   static void beforeFileWrite(Object path) {
     if (inactive()) return;
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any application state
+    if (RaspRuntime.detectionOff()) return;
     if (!ARCHIVE_ENTRY.hostDestination(path)) return;
     String rawPath = pathValue(path);
     String normalizedPath = normalizePath(rawPath);
     String entry = ARCHIVE_ENTRY.take();
     if (entry != null) {
-      emitFileFinding(classifyArchiveWrite(entry, rawPath, null), LAST_LOGGED_ARCHIVE, "ArchiveEntry.write");
+      long archiveStarted = System.nanoTime();
+      emitFileFinding(classifyArchiveWrite(entry, rawPath, null), LAST_LOGGED_ARCHIVE, "ArchiveEntry.write",
+          ORD_ARCHIVE_TRAVERSAL, archiveStarted);
     }
+    long started = System.nanoTime();
     Finding finding = classifyFileWrite(normalizedPath);
-    emitFileFinding(finding, LAST_LOGGED_FILE_WRITE, "FileOutputStream.open");
+    emitFileFinding(finding, LAST_LOGGED_FILE_WRITE, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
   }
 
   static void inspectPlotWrite(PlotWrite attempt) {
@@ -199,9 +238,11 @@ final class BackportFileHooks {
     if (attempt == null) return;
     try {
       if (!attempt.hasDirective() || RaspRuntime.detectionOff()) return;
+      long started = System.nanoTime();
       Finding finding = new Finding(rule("file_generated_plot_script_command"), 91,
           "A plot directive reached its open output stream", "path", attempt.path(), "plot_stream_write");
       boolean block = shouldBlock(finding);
+      recordRuleTiming(finding.algorithm, block, started);
       appendEvent(finding, "FileOutputStream.write", block ? "block" : "log");
       if (block) throw line().block("OhMyRASP blocked a plot directive");
     } catch (RuntimeException | Error failure) {
@@ -229,8 +270,10 @@ final class BackportFileHooks {
     if (inactive()) return;
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any application state
     if (HostReadPath.nativeRead(path, read && !creatingNew, directoryFd) && !RaspRuntime.detectionOff()) {
+      long started = System.nanoTime();
       HostReadPath.OpenPolicy links = noFollowFinal ? HostReadPath.OpenPolicy.NOFOLLOW_FINAL : HostReadPath.OpenPolicy.FOLLOW;
-      emitFileFinding(classifyFileRead(path.toString(), links), null, "UnixChannelFactory.open");
+      emitFileFinding(classifyFileRead(path.toString(), links), null, "UnixChannelFactory.open",
+          ORD_FILE_SENSITIVE_READ, started);
     }
   }
 
@@ -255,8 +298,11 @@ final class BackportFileHooks {
   static void beforeNioFileRead(Object path) {
     if (inactive()) return;
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any application state
+    if (RaspRuntime.detectionOff()) return;
     if (HostReadPath.needsFacadeRead(path)) {
-      emitFileFinding(classifyFileRead(pathValue(path), HostReadPath.OpenPolicy.PATH_ONLY), LAST_LOGGED_FILE_READ, "FileInputStream.open");
+      long started = System.nanoTime();
+      emitFileFinding(classifyFileRead(pathValue(path), HostReadPath.OpenPolicy.PATH_ONLY),
+          LAST_LOGGED_FILE_READ, "FileInputStream.open", ORD_FILE_SENSITIVE_READ, started);
     }
   }
 
@@ -445,21 +491,37 @@ final class BackportFileHooks {
 
   static void emitFileFinding(
       Finding finding, ThreadLocal<String> lastLoggedPath, String hook) {
+    emitFileFinding(finding, lastLoggedPath, hook, -1, -1L);
+  }
+
+  static void emitFileFinding(
+      Finding finding,
+      ThreadLocal<String> lastLoggedPath,
+      String hook,
+      int fallbackOrdinal,
+      long startedNanos) {
     if (finding == null) {
+      if (startedNanos >= 0L) {
+        recordRuleTiming(fallbackOrdinal, false, startedNanos);
+      }
       return;
     }
-    String action = shouldBlock(finding) ? "block" : "log";
+    boolean block = shouldBlock(finding);
+    if (startedNanos >= 0L) {
+      recordRuleTiming(finding.algorithm, block, startedNanos);
+    }
+    String action = block ? "block" : "log";
     if ("attachment_file_open".equals(finding.decisionBasis)) {
-      if (!"block".equals(action) && io.ohmyrasp.agent.xml.AttachmentFileRead.repeated()) return;
+      if (!block && io.ohmyrasp.agent.xml.AttachmentFileRead.repeated()) return;
     } else if ((lastLoggedPath == LAST_LOGGED_FILE_READ || lastLoggedPath == null)
-        && !"block".equals(action) && HostReadPath.repeated(finding.detailValue, finding.algorithm)) {
+        && !block && HostReadPath.repeated(finding.detailValue, finding.algorithm)) {
       return;
     } else if (lastLoggedPath != null) {
-      if (!"block".equals(action) && repeats(finding.detailValue, lastLoggedPath.get())) return;
+      if (!block && repeats(finding.detailValue, lastLoggedPath.get())) return;
       lastLoggedPath.set(finding.detailValue);
     }
     appendEvent(finding, hook, action);
-    if ("block".equals(action)) {
+    if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious file access");
     }
   }

@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.ShirudoDefaults;
+import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.ByteBuffer;
@@ -90,6 +91,11 @@ public final class JsonEventLogger {
   private final int latencySampleRate;
   private final PrintStream customOut;
   private final PrintStream customErr;
+  // Rule-timing telemetry aggregator flushed periodically (every 30s) and on clean shutdown by the
+  // existing file writer thread. Always null for console/none targets and sync mode so Shirudo
+  // standalone keeps zero background threads and sync tests stay deterministic.
+  private final RuleTimer ruleTimer;
+  private final long ruleTimerFlushIntervalMs;
   // Guards the start against the shutdown hook and cancel: writer, shutdownHook and shutdownBegan.
   private final Object lifecycle = new Object();
   // The writer thread and the JVM shutdown hook that flushes the queue, once start ran; null before, and
@@ -120,7 +126,9 @@ public final class JsonEventLogger {
         null,
         flag("ohmyrasp.log.sync", "OHMYRASP_LOG_SYNC"),
         null,
-        null);
+        null,
+        RuleTimer.shared(),
+        RuleTimer.DEFAULT_WINDOW_MS);
   }
 
   private JsonEventLogger(
@@ -131,6 +139,28 @@ public final class JsonEventLogger {
       boolean syncWrites,
       PrintStream customOut,
       PrintStream customErr) {
+    this(
+        defaults,
+        runtime,
+        targetOverride,
+        latencySampleOverride,
+        syncWrites,
+        customOut,
+        customErr,
+        null,
+        0L);
+  }
+
+  private JsonEventLogger(
+      ShirudoDefaults defaults,
+      AgentRuntime runtime,
+      String targetOverride,
+      Integer latencySampleOverride,
+      boolean syncWrites,
+      PrintStream customOut,
+      PrintStream customErr,
+      RuleTimer ruleTimer,
+      long ruleTimerFlushIntervalMs) {
     ShirudoDefaults activeDefaults = defaults == null ? ShirudoDefaults.load() : defaults;
     // AgentRuntime owns the standalone decision (lock_config, then the first valid source); a
     // logger without a runtime, which only tests create, takes the baked value.
@@ -184,6 +214,11 @@ public final class JsonEventLogger {
     // Construction starts no thread and registers no shutdown hook (start does), so creating the logger, which
     // the shared one does in its class initialiser, cannot fail half-way or leave a thread behind.
     this.queue = this.target == LogTarget.FILE ? new ArrayBlockingQueue<>(queueCapacity()) : null;
+    this.ruleTimer = (this.target == LogTarget.FILE && !syncWrites) ? ruleTimer : null;
+    this.ruleTimerFlushIntervalMs =
+        this.ruleTimer != null
+            ? (ruleTimerFlushIntervalMs > 0L ? ruleTimerFlushIntervalMs : RuleTimer.DEFAULT_WINDOW_MS)
+            : 0L;
   }
 
   /**
@@ -279,6 +314,29 @@ public final class JsonEventLogger {
     return new JsonEventLogger(ShirudoDefaults.absent(), null, targetOverride, 0, false, out, err);
   }
 
+  /** Creates an isolated, started file logger with an explicit {@link RuleTimer} and flush interval for tests. */
+  public static JsonEventLogger newForTestingWithRuleTimer(
+      String targetOverride,
+      boolean syncWrites,
+      RuleTimer timer,
+      long flushIntervalMs,
+      PrintStream out,
+      PrintStream err) {
+    JsonEventLogger logger =
+        new JsonEventLogger(
+            ShirudoDefaults.absent(),
+            null,
+            targetOverride,
+            0,
+            syncWrites,
+            out,
+            err,
+            timer,
+            flushIntervalMs);
+    logger.start();
+    return logger;
+  }
+
   public String logTarget() {
     return targetName;
   }
@@ -335,6 +393,51 @@ public final class JsonEventLogger {
       return;
     }
     submit(new Sample(null, hook == null ? "" : hook, latencyUs, -1));
+  }
+
+  /**
+   * Writes one additive {@code kind: "lifecycle"} startup record to the file spool only (never to
+   * stdout/stderr, keeping Shirudo standalone console output and silent warm-up clean).
+   */
+  public void recordLifecycleStart(
+      String agentLine, String startupMode, String startupOutsideRequest) {
+    if (!started || cancelled || closed || target != LogTarget.FILE || logPath == null) {
+      return;
+    }
+    String lineToken = (agentLine == null || agentLine.isBlank()) ? "jdk25" : agentLine.trim();
+    String modeToken = (startupMode == null || startupMode.isBlank()) ? "legacy" : startupMode.trim();
+    String outsideToken =
+        (startupOutsideRequest == null || startupOutsideRequest.isBlank())
+            ? "block"
+            : startupOutsideRequest.trim();
+    String json =
+        lifecycleStartJson(
+            lineToken,
+            System.getProperty("java.version", "unknown"),
+            System.getProperty("java.vendor", "unknown"),
+            modeToken,
+            outsideToken);
+    writeFileOnlyLines(List.of(json));
+  }
+
+  static String lifecycleStartJson(
+      String agentLine,
+      String javaVersion,
+      String javaVendor,
+      String startupMode,
+      String startupOutsideRequest) {
+    var builder = new StringBuilder(224);
+    builder.append('{');
+    field(builder, "timestamp", java.time.Instant.now().toString()).append(',');
+    field(builder, "kind", "lifecycle").append(',');
+    builder.append("\"event\":\"ohmyrasp-").append(escape(agentLine)).append("-agent-start\",");
+    field(builder, "agent_line", agentLine).append(',');
+    field(builder, "java_version", javaVersion).append(',');
+    field(builder, "java_vendor", javaVendor).append(',');
+    field(builder, "startup_mode", startupMode).append(',');
+    field(builder, "startup_outside_request", startupOutsideRequest);
+    builder.append('}');
+    return builder.toString();
   }
 
   /**
@@ -479,20 +582,33 @@ public final class JsonEventLogger {
    */
   private void drainLoop() {
     List<Sample> batch = new ArrayList<>(64);
+    long lastRuleTimerFlushNanos = System.nanoTime();
+    long ruleTimerIntervalNanos =
+        ruleTimer != null && ruleTimerFlushIntervalMs > 0L
+            ? TimeUnit.MILLISECONDS.toNanos(ruleTimerFlushIntervalMs)
+            : Long.MAX_VALUE;
     try {
       while (!cancelled && (running || !queue.isEmpty())) {
         try {
           Sample first = queue.poll(200, TimeUnit.MILLISECONDS);
-          if (first == null) {
-            continue;
+          if (first != null) {
+            batch.clear();
+            batch.add(first);
+            queue.drainTo(batch, 511);
+            if (cancelled) {
+              return; // a failed start: what was queued is dropped, nothing is written
+            }
+            flush(batch);
           }
-          batch.clear();
-          batch.add(first);
-          queue.drainTo(batch, 511);
-          if (cancelled) {
-            return; // a failed start: what was queued is dropped, nothing is written
+          if (ruleTimer != null && !cancelled && running) {
+            long now = System.nanoTime();
+            if (now - lastRuleTimerFlushNanos >= ruleTimerIntervalNanos) {
+              long windowMs =
+                  Math.max(1L, TimeUnit.NANOSECONDS.toMillis(now - lastRuleTimerFlushNanos));
+              lastRuleTimerFlushNanos = now;
+              flushRuleTimer(windowMs);
+            }
           }
-          flush(batch);
         } catch (InterruptedException e) {
           // cancel() interrupts, and the loop condition ends the writer; nothing else ends it while events can come.
         } catch (RuntimeException e) {
@@ -500,8 +616,63 @@ public final class JsonEventLogger {
           errStream().println("[OHMYRASP] event writer error: " + e);
         }
       }
+      if (ruleTimer != null && !cancelled) {
+        long elapsedMs =
+            Math.max(1L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastRuleTimerFlushNanos));
+        try {
+          flushRuleTimer(elapsedMs);
+        } catch (RuntimeException e) {
+          errStream().println("[OHMYRASP] event writer error: " + e);
+        }
+      }
     } finally {
       writerDone = true;
+    }
+  }
+
+  private void flushRuleTimer(long windowMs) {
+    if (ruleTimer == null || cancelled || target != LogTarget.FILE || logPath == null) {
+      return;
+    }
+    List<String> lines = ruleTimer.drainLines(windowMs, java.time.Instant.now().toString());
+    if (!lines.isEmpty()) {
+      writeFileOnlyLines(lines);
+    }
+  }
+
+  /** Appends pre-formatted JSON lines directly to the file spool under own-I/O and writeLock (never console). */
+  private void writeFileOnlyLines(List<String> lines) {
+    if (target != LogTarget.FILE || logPath == null || lines == null || lines.isEmpty()) {
+      return;
+    }
+    String separator = System.lineSeparator();
+    var fileBuffer = new StringBuilder(lines.size() * 256);
+    for (String line : lines) {
+      fileBuffer.append(line).append(separator);
+    }
+    byte[] bytes = fileBuffer.toString().getBytes(StandardCharsets.UTF_8);
+    boolean ownIo = AgentOwnIo.enter();
+    try {
+      if (lockWrites()) {
+        try {
+          if (cancelled) {
+            return;
+          }
+          Path parent = logPath.getParent();
+          if (parent != null) {
+            Files.createDirectories(parent);
+          }
+          appendBytes(logPath, bytes);
+        } catch (IOException e) {
+          if (!cancelled) {
+            errStream().println("[OHMYRASP] failed to write event log: " + e);
+          }
+        } finally {
+          writeLock.unlock();
+        }
+      }
+    } finally {
+      AgentOwnIo.exit(ownIo);
     }
   }
 
