@@ -40,7 +40,12 @@ final class SqlHooks {
     try {
       RequestContext request = OhMyRaspHooks.currentRequest();
       String reason = MyBatisSqlTrace.controlAtJdbc(query, jdbcReceiver);
-      if (reason != null && AgentRuntime.get().isAlgorithmEnabled("sql_identifier_injection")) {
+      var policy = HookEmission.policy();
+      boolean policySelectsGeneralSql =
+          policy.loaded() && (policy.selectsAlgorithm("sql_userinput") || policy.selectsAlgorithm("sql_policy"));
+      boolean deferToGeneralSqlPolicy =
+          policySelectsGeneralSql && !policy.selectsAlgorithm("sql_identifier_injection");
+      if (!deferToGeneralSqlPolicy && reason != null && AgentRuntime.get().isAlgorithmEnabled("sql_identifier_injection")) {
         var redacted = new RequestContext(request.method(), request.uri(), "", Map.of(), Map.of());
         var finding = Detection.log("sql", "sql_identifier_injection", 95,
             "A raw mapper substitution introduced SQL control at JDBC", redacted,
@@ -48,7 +53,7 @@ final class SqlHooks {
         HookEmission.emitTimed(Optional.of(finding), algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm),
             ORD_SQL_IDENTIFIER, started);
         // A managed policy may independently select the existing JDBC classifier.
-        if (!HookEmission.policy().loaded()) return;
+        if (!policySelectsGeneralSql) return;
       }
       HookEmission.emitTimed(JdbcDetector.detectSql(query, request, jdbcReceiver),
           algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm), ORD_SQL_USERINPUT, started);

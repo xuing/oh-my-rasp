@@ -210,10 +210,13 @@ final class NetworkHooks {
     try {
       RequestContext request = OhMyRaspHooks.currentRequest();
       if (LookupRoute.LOGIN_LOOKUP.equals(operation)) {
-        if (request.active() && AgentRuntime.get().isAlgorithmEnabled("jndi_jaas_config")) {
+        var policy = HookEmission.policy();
+        boolean policySelectsGeneral = policy.loaded() && policy.selectsAlgorithm("jndi_disable_all");
+        boolean deferToGeneralPolicy = policySelectsGeneral && !policy.selectsAlgorithm("jndi_jaas_config");
+        if (!deferToGeneralPolicy && request.active() && AgentRuntime.get().isAlgorithmEnabled("jndi_jaas_config")) {
           HookEmission.emitTimed(RemoteResourceDetector.detectJndi(url, request, operation),
               ORD_JNDI_JAAS_CONFIG, started);
-          if (!HookEmission.policy().loaded()) return;
+          if (!policySelectsGeneral) return;
         }
         // A managed policy may enforce the general naming rule independently.
         operation = "InitialContext.lookup";
