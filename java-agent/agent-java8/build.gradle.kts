@@ -22,7 +22,7 @@ dependencies {
     testImplementation("com.alibaba:fastjson:1.2.83")
     testImplementation("org.eclipse.jetty.ee10:jetty-ee10-servlet:12.1.15") { isTransitive = false }
     testImplementation("org.eclipse.jetty.ee9:jetty-ee9-nested:12.1.15") { isTransitive = false }
-    testImplementation("org.apache.skywalking:storage-jdbc-hikaricp-plugin:9.7.0") { isTransitive = false }
+    testImplementation("org.apache.skywalking:storage-jdbc-hikaricp-plugin:10.1.0") { isTransitive = false }
     testImplementation("org.codehaus.janino:commons-compiler:3.1.12") { isTransitive = false }
     testImplementation("org.codehaus.janino:janino:3.1.12") { isTransitive = false }
     testImplementation("com.github.pagehelper:pagehelper:4.2.1") { isTransitive = false }
