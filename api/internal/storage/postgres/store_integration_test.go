@@ -841,3 +841,125 @@ func containsAlertDelivery(deliveries []control.AlertDelivery, ruleID string) bo
 	}
 	return false
 }
+
+func TestStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
+	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open postgres: %v", err)
+	}
+	defer db.Close()
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatalf("ping postgres: %v", err)
+	}
+	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+
+	now := func() time.Time { return time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC) }
+	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin")
+	if err := store.EnsureSeedData(ctx); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	_, admin, err := store.Login(ctx, "admin@ohmyrasp.local", "postgres-test-admin-password")
+	if err != nil {
+		t.Fatalf("login admin: %v", err)
+	}
+
+	appA, err := store.CreateApplication(ctx, admin.ID, control.Application{Name: fmt.Sprintf("Rollback Scope A %d", time.Now().UnixNano())})
+	if err != nil {
+		t.Fatalf("create app A: %v", err)
+	}
+	appB, err := store.CreateApplication(ctx, admin.ID, control.Application{Name: fmt.Sprintf("Rollback Scope B %d", time.Now().UnixNano())})
+	if err != nil {
+		t.Fatalf("create app B: %v", err)
+	}
+	envA, err := store.CreateEnvironment(ctx, admin.ID, appA.ID, control.Environment{Name: "prod-a", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create env A: %v", err)
+	}
+	envB, err := store.CreateEnvironment(ctx, admin.ID, appB.ID, control.Environment{Name: "prod-b", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create env B: %v", err)
+	}
+
+	sqlRule := []control.Rule{{
+		Name:       "SQL",
+		Hook:       "sql",
+		Algorithm:  "sql_userinput",
+		Action:     "block",
+		Severity:   "high",
+		Expression: `algorithm == "sql_userinput"`,
+	}}
+
+	policyA, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: "Rollback Scope Policy A"})
+	if err != nil {
+		t.Fatalf("create policy A: %v", err)
+	}
+	policyA, err = store.AddPolicyVersion(ctx, admin.ID, policyA.ID, sqlRule)
+	if err != nil {
+		t.Fatalf("add policy A v1: %v", err)
+	}
+	policyA, err = store.AddPolicyVersion(ctx, admin.ID, policyA.ID, sqlRule)
+	if err != nil {
+		t.Fatalf("add policy A v2: %v", err)
+	}
+	if _, err := store.RolloutPolicy(ctx, admin.ID, policyA.ID, control.PolicyRollout{Version: 2, CanaryPercent: 100, ApplicationID: appA.ID}); err != nil {
+		t.Fatalf("rollout policy A v2: %v", err)
+	}
+
+	policyB, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: "Rollback Scope Policy B"})
+	if err != nil {
+		t.Fatalf("create policy B: %v", err)
+	}
+	policyB, err = store.AddPolicyVersion(ctx, admin.ID, policyB.ID, sqlRule)
+	if err != nil {
+		t.Fatalf("add policy B v1: %v", err)
+	}
+	if _, err := store.RolloutPolicy(ctx, admin.ID, policyB.ID, control.PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: appB.ID}); err != nil {
+		t.Fatalf("rollout policy B v1: %v", err)
+	}
+
+	agentA, err := store.RegisterAgent(ctx, appA.ID, appA.Secret, control.Agent{EnvironmentID: envA.ID, Hostname: "rollback-a", Runtime: "java", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register agent A: %v", err)
+	}
+	agentB, err := store.RegisterAgent(ctx, appB.ID, appB.Secret, control.Agent{EnvironmentID: envB.ID, Hostname: "rollback-b", Runtime: "java", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register agent B: %v", err)
+	}
+
+	if _, err := store.RollbackPolicy(ctx, admin.ID, policyA.ID); err != nil {
+		t.Fatalf("rollback policy A: %v", err)
+	}
+
+	agents, err := store.ListAgents(ctx)
+	if err != nil {
+		t.Fatalf("list agents: %v", err)
+	}
+	byID := map[string]control.Agent{}
+	for _, agent := range agents {
+		byID[agent.ID] = agent
+	}
+	gotA, ok := byID[agentA.ID]
+	if !ok {
+		t.Fatalf("agent A not found in %#v", agents)
+	}
+	if gotA.PolicyID != policyA.ID || gotA.PolicyVersion != 1 {
+		t.Fatalf("expected agent A on policy A v1, got policy=%s v%d", gotA.PolicyID, gotA.PolicyVersion)
+	}
+
+	gotB, ok := byID[agentB.ID]
+	if !ok {
+		t.Fatalf("agent B not found in %#v", agents)
+	}
+	if gotB.PolicyID != policyB.ID || gotB.PolicyVersion != 1 {
+		t.Fatalf("expected agent B untouched on policy B v1, got policy=%s v%d", gotB.PolicyID, gotB.PolicyVersion)
+	}
+}

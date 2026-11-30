@@ -1,0 +1,122 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type rollbackCaptureDriver struct {
+	mu       sync.Mutex
+	executed []string
+}
+
+func (d *rollbackCaptureDriver) Open(_ string) (driver.Conn, error) {
+	return &rollbackCaptureConn{drv: d}, nil
+}
+
+type rollbackCaptureConn struct {
+	drv        *rollbackCaptureDriver
+	queryCount int
+}
+
+func (c *rollbackCaptureConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("not implemented")
+}
+func (c *rollbackCaptureConn) Close() error              { return nil }
+func (c *rollbackCaptureConn) Begin() (driver.Tx, error) { return &rollbackCaptureTx{}, nil }
+func (c *rollbackCaptureConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return &rollbackCaptureTx{}, nil
+}
+
+func (c *rollbackCaptureConn) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+	c.queryCount++
+	switch c.queryCount {
+	case 1:
+		return &singleIntRows{val: 2}, nil
+	case 2:
+		return &singleIntRows{val: 1}, nil
+	default:
+		return nil, errors.New("stop after updates")
+	}
+}
+
+func (c *rollbackCaptureConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.drv.mu.Lock()
+	c.drv.executed = append(c.drv.executed, query)
+	c.drv.mu.Unlock()
+	if strings.Contains(query, "UPDATE applications") {
+		return nil, errStopRollbackCapture
+	}
+	return driver.RowsAffected(1), nil
+}
+
+type rollbackCaptureTx struct{}
+
+func (rollbackCaptureTx) Commit() error   { return nil }
+func (rollbackCaptureTx) Rollback() error { return nil }
+
+type singleIntRows struct {
+	val  int64
+	done bool
+}
+
+func (r *singleIntRows) Columns() []string { return []string{"version"} }
+func (r *singleIntRows) Close() error      { return nil }
+func (r *singleIntRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	dest[0] = r.val
+	return nil
+}
+
+var (
+	errStopRollbackCapture = errors.New("stop capture")
+	registerRollbackDriver sync.Once
+	capturedRollbackDriver = &rollbackCaptureDriver{}
+)
+
+func TestStoreRollbackPolicyScopesAgentUpdateQuery(t *testing.T) {
+	registerRollbackDriver.Do(func() {
+		sql.Register("rollback-capture-test", capturedRollbackDriver)
+	})
+	capturedRollbackDriver.mu.Lock()
+	capturedRollbackDriver.executed = nil
+	capturedRollbackDriver.mu.Unlock()
+
+	db, err := sql.Open("rollback-capture-test", "")
+	if err != nil {
+		t.Fatalf("open fake db: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db, func() time.Time { return time.Unix(1700000000, 0).UTC() })
+	_, err = store.RollbackPolicy(context.Background(), "usr_admin", "pol_a")
+	if !errors.Is(err, errStopRollbackCapture) {
+		t.Fatalf("expected stop sentinel error, got %v", err)
+	}
+
+	capturedRollbackDriver.mu.Lock()
+	defer capturedRollbackDriver.mu.Unlock()
+	var foundAgentUpdate bool
+	for _, query := range capturedRollbackDriver.executed {
+		normalized := strings.Join(strings.Fields(strings.ToLower(query)), " ")
+		if strings.HasPrefix(normalized, "update agents ") {
+			foundAgentUpdate = true
+			if !strings.Contains(normalized, "where policy_id = $1") {
+				t.Fatalf("UPDATE agents must be scoped by policy_id: %s", normalized)
+			}
+		}
+	}
+	if !foundAgentUpdate {
+		t.Fatalf("expected UPDATE agents statement, captured: %v", capturedRollbackDriver.executed)
+	}
+}

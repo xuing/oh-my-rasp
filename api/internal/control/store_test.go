@@ -377,3 +377,100 @@ func TestMemoryStoreHardeningMarksInheritedMembers(t *testing.T) {
 	put("env_default", map[string]any{"mode": "enforce", "outside_request": nil})
 	assertEnvironment("null after explicit", "block", true)
 }
+
+func TestMemoryStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
+	ctx := context.Background()
+	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
+	store := NewMemoryStoreWithSeed(now, MemorySeed{})
+
+	appA, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "App A"})
+	if err != nil {
+		t.Fatalf("create app A: %v", err)
+	}
+	appB, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "App B"})
+	if err != nil {
+		t.Fatalf("create app B: %v", err)
+	}
+	envA, err := store.CreateEnvironment(ctx, "usr_admin", appA.ID, Environment{Name: "prod-a", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create env A: %v", err)
+	}
+	envB, err := store.CreateEnvironment(ctx, "usr_admin", appB.ID, Environment{Name: "prod-b", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create env B: %v", err)
+	}
+
+	sqlRule := []Rule{{
+		Name:       "SQL",
+		Hook:       "sql",
+		Algorithm:  "sql_userinput",
+		Action:     "block",
+		Severity:   "high",
+		Expression: `algorithm == "sql_userinput"`,
+	}}
+
+	policyA, err := store.CreatePolicy(ctx, "usr_admin", PolicySet{Name: "Policy A"})
+	if err != nil {
+		t.Fatalf("create policy A: %v", err)
+	}
+	policyA, err = store.AddPolicyVersion(ctx, "usr_admin", policyA.ID, sqlRule)
+	if err != nil {
+		t.Fatalf("add policy A v1: %v", err)
+	}
+	policyA, err = store.AddPolicyVersion(ctx, "usr_admin", policyA.ID, sqlRule)
+	if err != nil {
+		t.Fatalf("add policy A v2: %v", err)
+	}
+	if _, err := store.RolloutPolicy(ctx, "usr_admin", policyA.ID, PolicyRollout{Version: 2, CanaryPercent: 100, ApplicationID: appA.ID}); err != nil {
+		t.Fatalf("rollout policy A v2: %v", err)
+	}
+
+	policyB, err := store.CreatePolicy(ctx, "usr_admin", PolicySet{Name: "Policy B"})
+	if err != nil {
+		t.Fatalf("create policy B: %v", err)
+	}
+	policyB, err = store.AddPolicyVersion(ctx, "usr_admin", policyB.ID, sqlRule)
+	if err != nil {
+		t.Fatalf("add policy B v1: %v", err)
+	}
+	if _, err := store.RolloutPolicy(ctx, "usr_admin", policyB.ID, PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: appB.ID}); err != nil {
+		t.Fatalf("rollout policy B v1: %v", err)
+	}
+
+	agentA, err := store.RegisterAgent(ctx, appA.ID, appA.Secret, Agent{EnvironmentID: envA.ID, Hostname: "host-a", Runtime: "java", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register agent A: %v", err)
+	}
+	agentB, err := store.RegisterAgent(ctx, appB.ID, appB.Secret, Agent{EnvironmentID: envB.ID, Hostname: "host-b", Runtime: "java", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register agent B: %v", err)
+	}
+
+	if _, err := store.RollbackPolicy(ctx, "usr_admin", policyA.ID); err != nil {
+		t.Fatalf("rollback policy A: %v", err)
+	}
+
+	agents, err := store.ListAgents(ctx)
+	if err != nil {
+		t.Fatalf("list agents: %v", err)
+	}
+	byID := map[string]Agent{}
+	for _, agent := range agents {
+		byID[agent.ID] = agent
+	}
+	gotA, ok := byID[agentA.ID]
+	if !ok {
+		t.Fatalf("agent A not found in %#v", agents)
+	}
+	if gotA.PolicyID != policyA.ID || gotA.PolicyVersion != 1 {
+		t.Fatalf("expected agent A on policy A v1, got policy=%s v%d", gotA.PolicyID, gotA.PolicyVersion)
+	}
+
+	gotB, ok := byID[agentB.ID]
+	if !ok {
+		t.Fatalf("agent B not found in %#v", agents)
+	}
+	if gotB.PolicyID != policyB.ID || gotB.PolicyVersion != 1 {
+		t.Fatalf("expected agent B untouched on policy B v1, got policy=%s v%d", gotB.PolicyID, gotB.PolicyVersion)
+	}
+}

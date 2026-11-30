@@ -1753,7 +1753,9 @@ func (s *Store) RollbackPolicy(ctx context.Context, actorID string, policyID str
 		return control.PolicySet{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE agents SET policy_id = $1, policy_version = $2, updated_at = $3
+		UPDATE agents
+		SET policy_id = $1, policy_version = $2, updated_at = $3
+		WHERE policy_id = $1
 	`, policyID, targetVersion, s.now().UTC()); err != nil {
 		return control.PolicySet{}, err
 	}

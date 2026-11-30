@@ -1393,7 +1393,9 @@ func (s *MemoryStore) RollbackPolicy(_ context.Context, actorID string, policyID
 		s.organization.PolicyVersion = active.Version
 	}
 	for id, agent := range s.agents {
-		agent.PolicyID = policyID
+		if agent.PolicyID != policyID {
+			continue
+		}
 		agent.PolicyVersion = active.Version
 		s.agents[id] = agent
 	}
