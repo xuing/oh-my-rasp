@@ -15,20 +15,23 @@ public final class SqlStatement {
   private static final Pattern STRUCTURE_KEYWORD =
       Pattern.compile("(?i)\\b(?:union|information_schema)\\b|\\b(?:and|or)\\s+(?:\\d+\\s*=|')");
   // A fixed AND predicate cannot widen the result set. For an untainted OR,
-  // require identical operands and the end of the comparison, not a numeric prefix.
-  private static final Pattern CONSTANT_DISJUNCTION = Pattern.compile(
-      "(?i:\\bor)\\s+(?:(\\d+)\\s*=\\s*\\1|(['\"])([^'\"]{1,32})\\2\\s*=\\s*\\2\\3\\2)"
-          + "(?=\\s*(?:$|[);'\"]|(?i:and|or|order|group|limit|offset|fetch|having|union)\\b))");
+  // check true constant comparisons (including parenthesized inequalities such as
+  // OR (2 > 1) and single-quoted literal equalities) without matching double-quoted
+  // SQL column identifiers ("label" = "label") or arithmetic prefixes.
+  private static final Pattern OR_KEYWORD = Pattern.compile("(?i)\\bor\\b");
+  private static final Pattern DISJUNCTION_BOUNDARY = Pattern.compile(
+      "(?i)(?:and|or|order|group|limit|offset|fetch|having|union)\\b");
   private static final Pattern QUERY_START = Pattern.compile("(?i)^\\s*(select|with)\\b");
   private static final Pattern SELECT_TOKEN = Pattern.compile("(?i)\\bselect\\b");
   private static final Pattern MUTATION_TOKEN = Pattern.compile("(?i)\\b(?:insert|delete|update|merge|call)\\b");
   private static final Pattern SINK_POLICY = Pattern.compile(
-      "(?i)(?:\\binto\\s+(?:out|dump)file\\b|/\\*!|\\b(?:load_file|sleep|benchmark)\\s*\\()");
+      "(?i)(?:\\binto\\s+(?:out|dump)file\\b|/\\*!|\\b(?:load_file|sleep)\\s*\\(|(\\bbenchmark\\s*\\())");
 
   private enum Dialect { UNSPECIFIED, WRAPPER, H2_1, H2_CURRENT, POSTGRESQL, DERBY, MYSQL, SQLITE, SQL_SERVER, OTHER }
 
   private static final Pattern SOURCE_CLAUSE = Pattern.compile("(?i)\\b(?:as|for|call)\\b");
   private final String original;
+  private final Dialect dialect;
   private final CharSequence text;
   private final BitSet comments = new BitSet();
   private final SqlStatement mysqlView;
@@ -61,6 +64,7 @@ public final class SqlStatement {
 
   private SqlStatement(String sql, boolean mysql, Dialect dialect) {
     original = sql;
+    this.dialect = dialect;
     bracketIdentifiers = dialect == Dialect.SQLITE || dialect == Dialect.SQL_SERVER;
     boolean ambiguous = false;
     boolean uncertainDialect = dialect == Dialect.WRAPPER || dialect == Dialect.UNSPECIFIED;
@@ -357,7 +361,176 @@ public final class SqlStatement {
   }
 
   public boolean hasConstantDisjunction() {
-    return matches(CONSTANT_DISJUNCTION);
+    Matcher matcher = OR_KEYWORD.matcher(text);
+    while (matcher.find()) {
+      if (!quoted.get(matcher.start()) && isConstantDisjunctionAt(matcher.end())) {
+        return true;
+      }
+    }
+    return mysqlView != null && mysqlView.hasConstantDisjunction();
+  }
+
+  private boolean isConstantDisjunctionAt(int pos) {
+    int len = text.length();
+    int i = skipWs(pos, len);
+    int openParens = 0;
+    while (i < len && text.charAt(i) == '(' && openParens < 8) {
+      openParens++;
+      i = skipWs(i + 1, len);
+    }
+    if (i >= len) {
+      return false;
+    }
+    char first = text.charAt(i);
+    if (first == '\'') {
+      int close1 = i + 1;
+      while (close1 < len && text.charAt(close1) != '\'' && close1 - (i + 1) <= 32) {
+        close1++;
+      }
+      int leftLen = close1 - (i + 1);
+      if (close1 >= len || text.charAt(close1) != '\'' || leftLen == 0 || leftLen > 32) {
+        return false;
+      }
+      int leftStart = i + 1;
+      i = skipWs(close1 + 1, len);
+      if (i >= len || text.charAt(i) != '=') {
+        return false;
+      }
+      if (i + 1 < len && (text.charAt(i + 1) == '=' || text.charAt(i + 1) == '>')) {
+        return false;
+      }
+      i = skipWs(i + 1, len);
+      if (i >= len || text.charAt(i) != '\'') {
+        return false;
+      }
+      int close2 = i + 1;
+      while (close2 < len && text.charAt(close2) != '\'' && close2 - (i + 1) <= 32) {
+        close2++;
+      }
+      if (close2 >= len || text.charAt(close2) != '\'' || close2 - (i + 1) != leftLen) {
+        return false;
+      }
+      for (int k = 0; k < leftLen; k++) {
+        if (text.charAt(leftStart + k) != text.charAt(i + 1 + k)) {
+          return false;
+        }
+      }
+      i = close2 + 1;
+    } else if (isAsciiDigit(first)) {
+      int n1Start = i;
+      while (i < len && isAsciiDigit(text.charAt(i))) {
+        i++;
+      }
+      int n1Len = i - n1Start;
+      if (n1Len == 0 || n1Len > 18) {
+        return false;
+      }
+      if (i < len && (text.charAt(i) == '.' || isWordChar(text.charAt(i)))) {
+        return false;
+      }
+      long lhs = parseUnsignedLong(text, n1Start, i);
+      i = skipWs(i, len);
+      if (i >= len) {
+        return false;
+      }
+      int op;
+      char c = text.charAt(i);
+      if (c == '=') {
+        if (i + 1 < len && (text.charAt(i + 1) == '=' || text.charAt(i + 1) == '>')) {
+          return false;
+        }
+        op = 1;
+        i++;
+      } else if (c == '>') {
+        if (i + 1 < len && text.charAt(i + 1) == '=') {
+          op = 4;
+          i += 2;
+        } else {
+          op = 2;
+          i++;
+        }
+      } else if (c == '<') {
+        if (i + 1 < len && text.charAt(i + 1) == '=') {
+          op = 5;
+          i += 2;
+        } else if (i + 1 < len && text.charAt(i + 1) == '>') {
+          op = 6;
+          i += 2;
+        } else {
+          op = 3;
+          i++;
+        }
+      } else if (c == '!' && i + 1 < len && text.charAt(i + 1) == '=') {
+        op = 6;
+        i += 2;
+      } else {
+        return false;
+      }
+      i = skipWs(i, len);
+      int n2Start = i;
+      while (i < len && isAsciiDigit(text.charAt(i))) {
+        i++;
+      }
+      int n2Len = i - n2Start;
+      if (n2Len == 0 || n2Len > 18) {
+        return false;
+      }
+      if (i < len && (text.charAt(i) == '.' || isWordChar(text.charAt(i)))) {
+        return false;
+      }
+      long rhs = parseUnsignedLong(text, n2Start, i);
+      boolean tautology;
+      if (op == 1) tautology = lhs == rhs;
+      else if (op == 2) tautology = lhs > rhs;
+      else if (op == 3) tautology = lhs < rhs;
+      else if (op == 4) tautology = lhs >= rhs;
+      else if (op == 5) tautology = lhs <= rhs;
+      else tautology = lhs != rhs;
+      if (!tautology) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+    for (int p = 0; p < openParens; p++) {
+      i = skipWs(i, len);
+      if (i >= len || text.charAt(i) != ')') {
+        return false;
+      }
+      i++;
+    }
+    i = skipWs(i, len);
+    if (i >= len) {
+      return true;
+    }
+    char next = text.charAt(i);
+    if (next == ')' || next == ';' || next == '\'' || next == '"') {
+      return true;
+    }
+    return DISJUNCTION_BOUNDARY.matcher(text).region(i, len).lookingAt();
+  }
+
+  private int skipWs(int i, int len) {
+    while (i < len && Character.isWhitespace(text.charAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  private static boolean isAsciiDigit(char ch) {
+    return ch >= '0' && ch <= '9';
+  }
+
+  private static boolean isWordChar(char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
+  }
+
+  private static long parseUnsignedLong(CharSequence seq, int start, int end) {
+    long value = 0L;
+    for (int i = start; i < end; i++) {
+      value = value * 10L + (seq.charAt(i) - '0');
+    }
+    return value;
   }
 
   public static boolean mayControlStructure(String input) {
@@ -365,7 +538,29 @@ public final class SqlStatement {
   }
 
   public boolean matchesSinkPolicy() {
-    return matches(SINK_POLICY);
+    Matcher matcher = SINK_POLICY.matcher(text);
+    while (matcher.find()) {
+      int start = matcher.start();
+      if (quoted.get(start)) {
+        continue;
+      }
+      if (matcher.group(1) != null && isBenignBenchmarkCall(start)) {
+        continue;
+      }
+      return true;
+    }
+    return mysqlView != null && mysqlView.matchesSinkPolicy();
+  }
+
+  private boolean isBenignBenchmarkCall(int start) {
+    if (dialect == Dialect.POSTGRESQL) {
+      return true;
+    }
+    int i = start - 1;
+    while (i >= 0 && Character.isWhitespace(text.charAt(i))) {
+      i--;
+    }
+    return i >= 0 && text.charAt(i) == '.';
   }
 
   public boolean matchesStructureFrom(String input) {

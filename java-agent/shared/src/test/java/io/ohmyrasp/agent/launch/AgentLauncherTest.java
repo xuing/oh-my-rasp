@@ -221,7 +221,7 @@ class AgentLauncherTest {
   }
 
   @Test
-  void aLineThatThrowsIsReportedAndNoLaterLaunchStartsALine() throws IOException {
+  void aLineThatThrowsIsReportedAndLaterHealthyLaunchCanProceed() throws IOException {
     assertNull(launch(Throwing.class.getName()));
     String failed = output();
     assertTrue(failed.startsWith("{\"event\":\"ohmyrasp-agent-start-failed\",\"line\":\"primary\","
@@ -232,18 +232,30 @@ class AgentLauncherTest {
     assertNull(System.getProperty(AgentLauncher.LINE_PROPERTY));
 
     captured.reset();
-    // A later JAR or attach, even with a line that would start, must not install over a partial start.
+    // The earlier attempt failed before committing, so a subsequent healthy load is not poisoned.
+    assertEquals("primary", launch(Starting.class.getName()));
+    assertEquals(1, Starting.calls);
+    assertEquals("", output());
+    assertEquals("installed:primary", System.getProperty(AgentLauncher.STATE_PROPERTY));
+    assertEquals("primary", System.getProperty(AgentLauncher.LINE_PROPERTY));
+
+    // Once a healthy start commits, any further load is skipped as already-active.
     assertNull(launch(Starting.class.getName()));
-    assertEquals(0, Starting.calls);
-    assertEquals("{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"earlier-start-failed\",\"java_version\":\""
-        + javaVersion() + "\",\"state\":\"failed:primary\"}", output());
+    assertEquals(1, Starting.calls);
+    assertEquals("{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"already-active\",\"java_version\":\""
+        + javaVersion() + "\",\"state\":\"installed:primary\"}", output());
   }
 
   @Test
-  void anEntryWithoutTheMethodIsReportedAsAStartFailure() throws IOException {
+  void anEntryWithoutTheMethodIsReportedAsAStartFailureAndDoesNotPoisonLaterLaunch() throws IOException {
     assertNull(launch(NoEntryMethod.class.getName()));
     assertTrue(output().contains("\"exception\":\"java.lang.NoSuchMethodException\""), output());
     assertEquals("failed:primary", System.getProperty(AgentLauncher.STATE_PROPERTY));
+
+    captured.reset();
+    assertEquals("primary", launch(Starting.class.getName()));
+    assertEquals(1, Starting.calls);
+    assertEquals("installed:primary", System.getProperty(AgentLauncher.STATE_PROPERTY));
   }
 
   @Test

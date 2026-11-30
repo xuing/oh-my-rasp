@@ -6,7 +6,6 @@ import java.lang.reflect.Method;
 import java.net.URL;
 import java.util.List;
 import java.util.regex.Pattern;
-import static io.ohmyrasp.agent.backport.BackportEventWriter.inactive;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.repairEnabled;
 
 /**
@@ -18,7 +17,9 @@ import static io.ohmyrasp.agent.backport.BackportEventWriter.repairEnabled;
  */
 public final class BackportHooks {
   static final Pattern REMOTE_JNDI_LOOKUP =
-      Pattern.compile("(?is)^(ldap|ldaps|rmi|iiop|corbaname|corbaloc)://[^\\s\\u0000]{1,2048}");
+      Pattern.compile(
+          "(?is)^(?:(ldap|ldaps|rmi|iiop|iiopname|corbaname|corbaloc|dns|nis)://[^\\s\\u0000]{1,2048}"
+              + "|(dns|iiopname):[^/\\s\\u0000][^\\s\\u0000]{0,2047})");
 
   // When this thread last logged a finding (System.nanoTime), in slot 0: outside a request a repeat is
   // suppressed only within REPEAT_WINDOW_NANOS of it. One array per thread, so the hot path allocates nothing.
@@ -53,42 +54,52 @@ public final class BackportHooks {
   }
 
   public static void abortBodyRead() {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.abortBodyRead();
   }
 
   public static void exitBodyRead(int result, Object token) {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.exitBodyRead(result, token);
   }
 
   public static void exitBodyRead(int result, Object token, byte[] buffer, int offset) {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.exitBodyRead(result, token, buffer, offset);
   }
 
   public static void exitBodyRead(int result, Object token, java.nio.ByteBuffer buffer) {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.exitBodyRead(result, token, buffer);
   }
 
   public static void exitBodyRead(byte[] result, Object token, boolean toEnd) {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.exitBodyRead(result, token, toEnd);
   }
 
   public static void exitBodyChars(int result, Object token) {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.exitBodyChars(result, token);
   }
 
   public static void exitBodyChars(int result, Object token, char[] buffer, int offset) {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.exitBodyChars(result, token, buffer, offset);
   }
 
   public static void exitBodyChars(int result, Object token, java.nio.CharBuffer buffer) {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.exitBodyChars(result, token, buffer);
   }
 
   public static void exitBodyLine(String result, Object token) {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.exitBodyLine(result, token);
   }
 
   public static void afterHttpRequest() {
+    if (HookActivation.inactive()) return;
     BackportRequestHooks.afterHttpRequest();
   }
 
@@ -186,6 +197,11 @@ public final class BackportHooks {
   public static void afterObjectStreamProxyResolve(Class<?> selected) {
     if (HookActivation.inactive()) return;
     BackportDeserExpressionHooks.afterObjectStreamProxyResolve(selected);
+  }
+
+  public static void afterObjectStreamObjectReplace(Object replacement) {
+    if (HookActivation.inactive()) return;
+    BackportDeserExpressionHooks.afterObjectStreamObjectReplace(replacement);
   }
 
   public static void beforeHessianType(String type) {}
@@ -539,12 +555,12 @@ public final class BackportHooks {
   }
 
   public static Object jmxAttributeDisplayReceiver(Object value) {
-    if (inactive()) return value;
+    if (HookActivation.inactive()) return value;
     return io.ohmyrasp.agent.jmx.JmxAttributeDisplay.receiver(value, repairEnabled());
   }
 
   public static boolean enforceElasticLz4Bounds() {
-    if (inactive()) return false;
+    if (HookActivation.inactive()) return false;
     return repairEnabled();
   }
 

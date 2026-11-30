@@ -149,6 +149,27 @@ final class JdbcDetectorTest {
   }
 
   @Test
+  void detectsParenthesizedTautologyWithoutFalsePositivesOnQuotedColumnsOrPostgresBenchmark() {
+    assertAlgorithm(
+        JdbcDetector.detectSql("SELECT * FROM users WHERE id = 1 OR (2 > 1)", RequestContext.empty()),
+        "sql_policy");
+    assertAlgorithm(
+        JdbcDetector.detectSql("SELECT * FROM users WHERE id = 1 OR ('a' = 'a')", RequestContext.empty()),
+        "sql_policy");
+    assertTrue(
+        JdbcDetector.detectSql(
+                "SELECT * FROM users WHERE status = 'active' OR \"label\" = \"label\"",
+                RequestContext.empty())
+            .isEmpty());
+    assertTrue(
+        JdbcDetector.detectSql("SELECT * FROM users WHERE id = 1 OR (1 > 2)", RequestContext.empty())
+            .isEmpty());
+    assertTrue(
+        JdbcDetector.detectSql("SELECT reporting.benchmark(42) FROM reports", RequestContext.empty())
+            .isEmpty());
+  }
+
+  @Test
   void detectsDerbyJavaCodeLoadingSqlDuringRequest() {
     String query =
         """

@@ -565,7 +565,8 @@ final class BackportProcessNetworkHooks {
     if (!matcher.find()) {
       return null;
     }
-    String scheme = matcher.group(1).toLowerCase(Locale.ROOT);
+    String matchedScheme = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+    String scheme = matchedScheme.toLowerCase(Locale.ROOT);
     int confidence = "ldap".equals(scheme) || "rmi".equals(scheme) ? 92 : 88;
     if (LookupRoute.LOGIN_LOOKUP.equals(operation)) {
       return new Finding(rule("jaas_jndi_remote_provider"), confidence,

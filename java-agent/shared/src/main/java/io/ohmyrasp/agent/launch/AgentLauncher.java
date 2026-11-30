@@ -37,13 +37,15 @@ public final class AgentLauncher {
   static final String LINE_PROPERTY = "ohmyrasp.agent.line";
 
   /**
-   * One start per JVM, across premain and agentmain and across our JARs: null, then {@code starting},
-   * then {@code installed:<line>} or {@code failed:<line>}. This is the state of this definition of the
-   * class. A JVM can hold more than one: a line appends its JAR to the bootstrap search while it starts,
-   * and the entry of a JAR attached later resolves AgentLauncher through the system class loader, whose
-   * parent then finds a second definition on that search. So the launcher decides from every loaded
-   * definition's state ({@link #recorded}), read under {@link #lock()}, and never from anything the
-   * command line can set.
+   * One committed start per JVM, across premain and agentmain and across our JARs: null, then
+   * {@code starting}, then {@code installed:<line>}. If a start attempt fails before committing,
+   * the in-memory claim is released back to null (while {@link #STATE_PROPERTY} records
+   * {@code failed:<line>} for operators) so a subsequent healthy load can proceed. This is the
+   * state of this definition of the class. A JVM can hold more than one: a line appends its JAR
+   * to the bootstrap search while it starts, and the entry of a JAR attached later resolves
+   * AgentLauncher through the system class loader, whose parent then finds a second definition on
+   * that search. So the launcher decides from every loaded definition's state ({@link #recorded}),
+   * read under {@link #lock()}, and never from anything the command line can set.
    */
   private static String state;
 
@@ -127,7 +129,7 @@ public final class AgentLauncher {
       if (failure instanceof InvocationTargetException && failure.getCause() != null) {
         cause = failure.getCause();
       }
-      settle("failed:" + line);
+      releaseFailure(line);
       report(err, "{\"event\":\"ohmyrasp-agent-start-failed\",\"line\":\"" + json(line) + "\","
           + "\"protection\":\"inactive or incomplete\","
           + "\"java_version\":\"" + javaVersion + "\"," + failureFields(cause) + "}");
@@ -205,6 +207,19 @@ public final class AgentLauncher {
       state = outcome;
     }
     publish(STATE_PROPERTY, outcome);
+  }
+
+  /**
+   * Releases the in-memory one-start claim when an attempt failed before committing, while still
+   * publishing {@code failed:<line>} for diagnostics, so a later healthy load is not poisoned.
+   */
+  private static void releaseFailure(String line) {
+    synchronized (lock()) {
+      if ("starting".equals(state)) {
+        state = null;
+      }
+    }
+    publish(STATE_PROPERTY, "failed:" + line);
   }
 
   /** Writes a published copy; a failure to write it changes nothing the launcher decided. */

@@ -195,6 +195,23 @@ final class RemoteResourceDetectorTest {
   }
 
   @Test
+  void detectsDnsIiopnameAndNisJndiSchemes() {
+    for (String target :
+        List.of(
+            "dns://8.8.8.8/attacker.example",
+            "dns:attacker.example/Exploit",
+            "iiopname://attacker.example:1050/Exploit",
+            "iiopname:1.2@attacker.example:1050/Exploit",
+            "nis://attacker.example/domain/map")) {
+      var result = RemoteResourceDetector.detectJndi(target, request());
+      assertAlgorithm(result, "jndi_disable_all");
+    }
+    assertTrue(RemoteResourceDetector.JNDI_LOOKUP_PROTOCOLS.contains("dns"));
+    assertTrue(RemoteResourceDetector.JNDI_LOOKUP_PROTOCOLS.contains("iiopname"));
+    assertTrue(RemoteResourceDetector.JNDI_LOOKUP_PROTOCOLS.contains("nis"));
+  }
+
+  @Test
   void ignoresLocalContainerJndiNames() {
     // Legitimate Java EE / container-managed lookups must not trip the detector
     // (closes the documented 100% JNDI false-positive precision gap).

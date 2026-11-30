@@ -64,9 +64,18 @@ public final class LookupRoute {
     if (HookActivation.inactive()) return null;
     LookupRoute frame = CURRENT.get();
     if (frame == null || frame.initial != initial || frame.name != name || scheme == null
-        || !url.regionMatches(scheme.length(), "://", 0, 3)) return null;
+        || !hasRemoteDelimiter(url, scheme)) return null;
     frame.url = url;
     return frame.operation;
+  }
+
+  private static boolean hasRemoteDelimiter(String url, String scheme) {
+    int offset = scheme.length();
+    if (url.regionMatches(offset, "://", 0, 3)) return true;
+    return ("dns".equalsIgnoreCase(scheme) || "iiopname".equalsIgnoreCase(scheme))
+        && url.length() > offset + 1
+        && url.charAt(offset) == ':'
+        && url.charAt(offset + 1) != '/';
   }
 
   public static void dispatch(Object provider, Object name) {
