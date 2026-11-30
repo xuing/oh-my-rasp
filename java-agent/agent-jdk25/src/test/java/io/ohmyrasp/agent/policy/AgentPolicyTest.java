@@ -128,7 +128,7 @@ final class AgentPolicyTest {
   }
 
   @Test
-  void ignoresUnmatchedDetectionWhenPolicyIsLoaded() {
+  void leavesUnmatchedNonExplicitDetectionUncontrolledWhenPartialActivePolicyIsLoaded() {
     AgentPolicy policy =
         AgentPolicy.parse(
             """
@@ -150,8 +150,50 @@ final class AgentPolicyTest {
 
     PolicyEvaluation evaluation = policy.evaluate(sqlDetection(), "agent-one");
 
-    assertTrue(evaluation.controlled());
-    assertTrue(evaluation.ignored());
+    assertFalse(evaluation.controlled());
+    assertFalse(evaluation.ignored());
+    assertEquals("log", evaluation.detection().action());
+  }
+
+  @Test
+  void emptyPolicyLeavesBuiltinDetectionsUncontrolledWhileHonoringConfigAndExplicitOnlyRules() {
+    AgentPolicy policy =
+        AgentPolicy.parse(
+            """
+            {
+              "version": 0,
+              "status": "empty",
+              "rules": [],
+              "config": {
+                "allowlist": {
+                  "enabled": true,
+                  "entries": ["/health/*"]
+                },
+                "hardening": {
+                  "outside_request": "log"
+                }
+              }
+            }
+            """);
+
+    assertFalse(policy.permitsOutsideRequestBlock());
+
+    PolicyEvaluation normal = policy.evaluate(sqlDetection("/login"), "agent-one");
+    assertFalse(normal.controlled());
+    assertFalse(normal.ignored());
+    assertEquals("log", normal.detection().action());
+
+    assertTrue(policy.evaluate(sqlDetection("/health/live"), "agent-one").ignored());
+
+    Detection explicitOnly =
+        Detection.log(
+            "fileUpload",
+            "fileUpload_java_archive",
+            90,
+            "archive",
+            RequestContext.empty(),
+            Map.of("decision_basis", "deployment_context"));
+    assertTrue(policy.evaluate(explicitOnly, "agent-one").ignored());
   }
 
   @Test

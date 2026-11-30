@@ -66,6 +66,9 @@ public final class AgentPolicy {
   }
 
   public boolean selectsAlgorithm(String algorithm) {
+    if ("empty".equalsIgnoreCase(status)) {
+      return false;
+    }
     return rules.stream().anyMatch(rule -> rule.selectsAlgorithm(algorithm));
   }
 
@@ -114,35 +117,37 @@ public final class AgentPolicy {
       return PolicyEvaluation.ignore();
     }
 
-    Detection logMatch = null;
-    for (PolicyRule rule : rules) {
-      if (!rule.matches(detection)) {
-        continue;
+    if (!"empty".equalsIgnoreCase(status)) {
+      Detection logMatch = null;
+      for (PolicyRule rule : rules) {
+        if (!rule.matches(detection)) {
+          continue;
+        }
+        String action = rule.action();
+        if ("ignore".equals(action)) {
+          return PolicyEvaluation.ignore();
+        }
+        if (detection.requiresExplicitRule() && !rule.selectsAlgorithm(detection.algorithm())) {
+          continue;
+        }
+        Detection candidate = detection.withAction(action);
+        if ("block".equals(action)) {
+          return PolicyEvaluation.emit(candidate);
+        }
+        if (logMatch == null) {
+          logMatch = candidate;
+        }
       }
-      String action = rule.action();
-      if ("ignore".equals(action)) {
-        return PolicyEvaluation.ignore();
+      if (logMatch != null) {
+        return PolicyEvaluation.emit(logMatch);
       }
-      if (detection.requiresExplicitRule() && !rule.selectsAlgorithm(detection.algorithm())) {
-        continue;
-      }
-      Detection candidate = detection.withAction(action);
-      if ("block".equals(action)) {
-        return PolicyEvaluation.emit(candidate);
-      }
-      if (logMatch == null) {
-        logMatch = candidate;
-      }
-    }
-    if (logMatch != null) {
-      return PolicyEvaluation.emit(logMatch);
     }
     if (detection.requiresExplicitRule()) return PolicyEvaluation.ignore();
     Detection hardening = config.hardeningDetection(detection);
     if (hardening != null) {
       return PolicyEvaluation.emit(hardening);
     }
-    return PolicyEvaluation.ignore();
+    return PolicyEvaluation.notControlled(detection);
   }
 
   private boolean activeStatus() {
