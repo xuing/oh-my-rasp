@@ -1332,8 +1332,22 @@ func (s *Store) updatePolicyAssignmentScope(ctx context.Context, tx *sql.Tx, pol
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `
-		UPDATE agents SET policy_id = $1, policy_version = $2, updated_at = $3
-	`, policyID, rollout.Version, now)
+		UPDATE agents AS ag
+		SET policy_id = $1, policy_version = $2, updated_at = $3
+		FROM applications AS app
+		WHERE ag.application_id = app.id
+			AND app.organization_id = $4
+			AND app.deleted_at IS NULL
+			AND (app.policy_id IS NULL OR app.policy_id = '' OR COALESCE(app.policy_version, 0) <= 0)
+			AND NOT EXISTS (
+				SELECT 1
+				FROM environments AS env
+				WHERE env.id = ag.environment_id
+					AND env.policy_id IS NOT NULL
+					AND env.policy_id <> ''
+					AND COALESCE(env.policy_version, 0) > 0
+			)
+	`, policyID, rollout.Version, now, s.organizationID)
 	return err
 }
 

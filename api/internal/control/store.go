@@ -1056,7 +1056,7 @@ func (s *MemoryStore) RolloutPolicy(_ context.Context, actorID string, policyID 
 			s.policies[policyID] = policy
 			s.setPolicyAssignmentDefault(policyID, rollout)
 			for id, agent := range s.agents {
-				if !policyRolloutMatchesAgent(agent, rollout) {
+				if !s.policyRolloutMatchesAgent(agent, rollout) {
 					continue
 				}
 				agent.PolicyID = policyID
@@ -1108,12 +1108,24 @@ func (s *MemoryStore) setPolicyAssignmentDefault(policyID string, rollout Policy
 	s.organization.PolicyVersion = rollout.Version
 }
 
-func policyRolloutMatchesAgent(agent Agent, rollout PolicyRollout) bool {
+func (s *MemoryStore) policyRolloutMatchesAgent(agent Agent, rollout PolicyRollout) bool {
 	if rollout.EnvironmentID != "" {
 		return agent.EnvironmentID == rollout.EnvironmentID
 	}
 	if rollout.ApplicationID != "" {
 		return agent.ApplicationID == rollout.ApplicationID
+	}
+	// Organization-wide rollout only updates agents in this organization that do
+	// not have a more specific application- or environment-level policy override.
+	app, ok := s.applications[agent.ApplicationID]
+	if !ok {
+		return false
+	}
+	if app.PolicyID != "" && app.PolicyVersion > 0 {
+		return false
+	}
+	if env, ok := s.environments[agent.EnvironmentID]; ok && env.PolicyID != "" && env.PolicyVersion > 0 {
+		return false
 	}
 	return true
 }

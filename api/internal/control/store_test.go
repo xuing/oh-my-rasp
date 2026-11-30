@@ -474,3 +474,101 @@ func TestMemoryStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
 		t.Fatalf("expected agent B untouched on policy B v1, got policy=%s v%d", gotB.PolicyID, gotB.PolicyVersion)
 	}
 }
+
+func TestMemoryStoreOrgWideRolloutRespectsAppAndEnvOverrides(t *testing.T) {
+	ctx := context.Background()
+	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
+	store := NewMemoryStoreWithSeed(now, MemorySeed{})
+
+	appDefault, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "Org Inheriting App"})
+	if err != nil {
+		t.Fatalf("create inheriting app: %v", err)
+	}
+	envInherit, err := store.CreateEnvironment(ctx, "usr_admin", appDefault.ID, Environment{Name: "prod", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create inheriting env: %v", err)
+	}
+	envPinned, err := store.CreateEnvironment(ctx, "usr_admin", appDefault.ID, Environment{Name: "canary", Kind: "staging"})
+	if err != nil {
+		t.Fatalf("create pinned env: %v", err)
+	}
+
+	appPinned, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "App Override App"})
+	if err != nil {
+		t.Fatalf("create pinned app: %v", err)
+	}
+	envUnderPinnedApp, err := store.CreateEnvironment(ctx, "usr_admin", appPinned.ID, Environment{Name: "prod", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create env under pinned app: %v", err)
+	}
+
+	sqlRule := []Rule{{
+		Name:       "SQL",
+		Hook:       "sql",
+		Algorithm:  "sql_userinput",
+		Action:     "block",
+		Severity:   "high",
+		Expression: `algorithm == "sql_userinput"`,
+	}}
+
+	makePolicy := func(name string) PolicySet {
+		t.Helper()
+		p, err := store.CreatePolicy(ctx, "usr_admin", PolicySet{Name: name})
+		if err != nil {
+			t.Fatalf("create policy %s: %v", name, err)
+		}
+		p, err = store.AddPolicyVersion(ctx, "usr_admin", p.ID, sqlRule)
+		if err != nil {
+			t.Fatalf("add version to %s: %v", name, err)
+		}
+		return p
+	}
+
+	orgPolicy := makePolicy("Org Default")
+	appPolicy := makePolicy("App Override")
+	envPolicy := makePolicy("Env Override")
+
+	// Pin appPinned to appPolicy and envPinned to envPolicy.
+	if _, err := store.RolloutPolicy(ctx, "usr_admin", appPolicy.ID, PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: appPinned.ID}); err != nil {
+		t.Fatalf("rollout app override: %v", err)
+	}
+	if _, err := store.RolloutPolicy(ctx, "usr_admin", envPolicy.ID, PolicyRollout{Version: 1, CanaryPercent: 100, EnvironmentID: envPinned.ID}); err != nil {
+		t.Fatalf("rollout env override: %v", err)
+	}
+
+	agentInherit, err := store.RegisterAgent(ctx, appDefault.ID, appDefault.Secret, Agent{EnvironmentID: envInherit.ID, Hostname: "inherit", Runtime: "java", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register inheriting agent: %v", err)
+	}
+	agentEnvPinned, err := store.RegisterAgent(ctx, appDefault.ID, appDefault.Secret, Agent{EnvironmentID: envPinned.ID, Hostname: "env-pinned", Runtime: "java", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register env-pinned agent: %v", err)
+	}
+	agentAppPinned, err := store.RegisterAgent(ctx, appPinned.ID, appPinned.Secret, Agent{EnvironmentID: envUnderPinnedApp.ID, Hostname: "app-pinned", Runtime: "java", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register app-pinned agent: %v", err)
+	}
+
+	// Org-wide rollout must update agentInherit, while leaving app- and env-overridden agents untouched.
+	if _, err := store.RolloutPolicy(ctx, "usr_admin", orgPolicy.ID, PolicyRollout{Version: 1, CanaryPercent: 100}); err != nil {
+		t.Fatalf("rollout org policy: %v", err)
+	}
+
+	agents, err := store.ListAgents(ctx)
+	if err != nil {
+		t.Fatalf("list agents: %v", err)
+	}
+	byID := map[string]Agent{}
+	for _, a := range agents {
+		byID[a.ID] = a
+	}
+	if got := byID[agentInherit.ID]; got.PolicyID != orgPolicy.ID || got.PolicyVersion != 1 {
+		t.Fatalf("expected inheriting agent on org policy v1, got %s v%d", got.PolicyID, got.PolicyVersion)
+	}
+	if got := byID[agentAppPinned.ID]; got.PolicyID != appPolicy.ID || got.PolicyVersion != 1 {
+		t.Fatalf("expected app-overridden agent untouched on app policy v1, got %s v%d", got.PolicyID, got.PolicyVersion)
+	}
+	if got := byID[agentEnvPinned.ID]; got.PolicyID != envPolicy.ID || got.PolicyVersion != 1 {
+		t.Fatalf("expected env-overridden agent untouched on env policy v1, got %s v%d", got.PolicyID, got.PolicyVersion)
+	}
+}

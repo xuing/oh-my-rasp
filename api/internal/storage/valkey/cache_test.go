@@ -121,8 +121,8 @@ func TestCacheRecordLoginFailureExecutesAtomicLuaScript(t *testing.T) {
 		t.Fatal("expected RecordLoginFailure to execute loginThrottleFailureScript")
 	}
 	wantKeys := []string{
-		"ohmyrasp:login-throttle:fail:ip:1.2.3.4|acct:a@b",
-		"ohmyrasp:login-throttle:lock:ip:1.2.3.4|acct:a@b",
+		"ohmyrasp:login-throttle:{ip:1.2.3.4|acct:a@b}:fail",
+		"ohmyrasp:login-throttle:{ip:1.2.3.4|acct:a@b}:lock",
 	}
 	if !reflect.DeepEqual(gotKeys, wantKeys) {
 		t.Fatalf("unexpected Lua KEYS: %#v, want %#v", gotKeys, wantKeys)
@@ -140,5 +140,13 @@ func TestCacheRecordLoginFailureExecutesAtomicLuaScript(t *testing.T) {
 	}
 	if !locked {
 		t.Fatal("expected third failure to lock")
+	}
+
+	// Braces in caller keys must be sanitized so fail and lock stay in one Cluster hash slot.
+	failKey, lockKey := cache.loginThrottleKeys("ip:1.2.3.4|acct:a}b{c@example.test")
+	wantFail := "ohmyrasp:login-throttle:{ip:1.2.3.4|acct:a_b_c@example.test}:fail"
+	wantLock := "ohmyrasp:login-throttle:{ip:1.2.3.4|acct:a_b_c@example.test}:lock"
+	if failKey != wantFail || lockKey != wantLock {
+		t.Fatalf("unexpected sanitized cluster keys: fail=%q lock=%q", failKey, lockKey)
 	}
 }

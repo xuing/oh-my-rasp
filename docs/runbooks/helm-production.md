@@ -1,6 +1,6 @@
 # Helm Production Install Runbook
 
-This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api`, `ohmyrasp-web`, the `ohmyrasp-web-nginx` ConfigMap, the `ohmyrasp-migrate` pre-install/pre-upgrade hook Job, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
+This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api` (with an optional `migrate` initContainer), `ohmyrasp-web`, the `ohmyrasp-web-nginx` ConfigMap, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
 
 ## Backing Service Secret
 
@@ -41,18 +41,23 @@ OHMYRASP_METRICS_TOKEN
 
 When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only); `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` still references `ohmyrasp-control-env` unless `api.env.bootstrapAdminPassword` is explicitly set.
 
-Background worker tuning (`api.env.alertDelivery*`, `api.env.eventOutboxDrain*`) and `api.env.metricsCacheTtl` are exposed in `values.yaml`. `api.replicas` defaults to `1` so alert delivery and outbox drain workers do not duplicate work across replicas.
+Background worker tuning (`api.env.alertDelivery*`, `api.env.eventOutboxDrain*`), `api.env.metricsCacheTtl`, and `api.env.trustedProxies` (`OHMYRASP_TRUSTED_PROXIES`, comma-separated proxy/ingress IPs or CIDRs; empty by default so forwarded headers are ignored unless explicitly trusted) are exposed in `values.yaml`. `api.replicas` defaults to `1` so alert delivery and outbox drain workers do not duplicate work across replicas.
 
 ## Ingress and TLS
 
-Enable ingress for `ohmyrasp-web`. The web nginx container proxies `/api/` to `ohmyrasp-api`, so one host serves both the console and API:
+Enable ingress for `ohmyrasp-web`. The web nginx container proxies `/api/` to `ohmyrasp-api`, so one host serves both the console and API. Set `api.env.trustedProxies` to your cluster pod/ingress CIDR if you want API rate limiting and login throttling to honor `X-Forwarded-For` from the reverse proxy:
 
 ```yaml
+api:
+  env:
+    trustedProxies: "10.0.0.0/8"
+
 ingress:
   enabled: true
   className: nginx
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
   hosts:
     - host: rasp.example.com
       paths:
@@ -227,7 +232,7 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   --wait
 ```
 
-Verify rollout (`ohmyrasp-migrate` uses `before-hook-creation,hook-succeeded`, so Helm deletes the Job after it succeeds):
+Verify rollout (when `migrations.enabled=true`, the `migrate` initContainer in `ohmyrasp-api` runs `/ohmyrasp-migrate` after the release ServiceAccount and Secret exist, before the API container starts):
 
 ```bash
 kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api

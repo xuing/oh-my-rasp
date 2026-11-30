@@ -176,8 +176,16 @@ func (c *Cache) Allow(ctx context.Context, key string, limit int64, window time.
 	}, nil
 }
 
+func (c *Cache) loginThrottleKeys(key string) (failKey string, lockKey string) {
+	// Place the normalized key inside a Valkey Cluster hash tag so both keys
+	// map to the same hash slot for multi-key Lua scripts and DEL commands.
+	tag := strings.NewReplacer("{", "_", "}", "_").Replace(key)
+	prefix := c.key(loginThrottlePrefix)
+	return prefix + "{" + tag + "}:fail", prefix + "{" + tag + "}:lock"
+}
+
 func (c *Cache) CheckLoginLockout(ctx context.Context, key string) (time.Duration, bool, error) {
-	lockKey := c.key(loginThrottlePrefix + "lock:" + key)
+	_, lockKey := c.loginThrottleKeys(key)
 	pttl, err := c.client.Do(ctx, c.client.B().Pttl().Key(lockKey).Build()).ToInt64()
 	if err != nil {
 		return 0, true, err
@@ -192,8 +200,7 @@ func (c *Cache) RecordLoginFailure(ctx context.Context, key string, maxFailures 
 	if maxFailures <= 0 || lockout <= 0 {
 		return false, nil
 	}
-	failKey := c.key(loginThrottlePrefix + "fail:" + key)
-	lockKey := c.key(loginThrottlePrefix + "lock:" + key)
+	failKey, lockKey := c.loginThrottleKeys(key)
 	lockoutMs := maxInt64(1, lockout.Milliseconds())
 	values, err := c.execLuaInts(
 		ctx,
@@ -211,8 +218,7 @@ func (c *Cache) RecordLoginFailure(ctx context.Context, key string, maxFailures 
 }
 
 func (c *Cache) ResetLoginFailures(ctx context.Context, key string) error {
-	failKey := c.key(loginThrottlePrefix + "fail:" + key)
-	lockKey := c.key(loginThrottlePrefix + "lock:" + key)
+	failKey, lockKey := c.loginThrottleKeys(key)
 	return c.client.Do(ctx, c.client.B().Del().Key(failKey, lockKey).Build()).Error()
 }
 

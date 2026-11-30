@@ -45,6 +45,7 @@ render "$tmp_dir/production.yaml" \
   --set secrets.data.valkeyAddr='valkey.example:6379' \
   --set secrets.data.bootstrapAdminPassword='example-admin-password' \
   --set secrets.data.metricsToken='example-metrics-token' \
+  --set api.env.trustedProxies='10.0.0.0/8' \
   --set monitoring.alertmanagerExamples.enabled=true \
   --set ingress.enabled=true \
   --set ingress.className=nginx \

@@ -564,7 +564,7 @@ func TestOpenAPIStrictContractRoutes(t *testing.T) {
 		t.Fatalf("expected strict alert rule decode error body, got %#v", errorBody)
 	}
 
-	malformedEvent := client.rawBody(t, http.MethodPost, "/api/v1/events/attack", "", nil, `{"application_id":`)
+	malformedEvent := client.rawBody(t, http.MethodPost, "/api/v1/events/attack", "", defaultAppHeaders(), `{"application_id":`)
 	if malformedEvent.Code != http.StatusBadRequest {
 		t.Fatalf("expected generated strict request decoder to reject malformed event JSON, got %d: %s", malformedEvent.Code, malformedEvent.Body.String())
 	}
@@ -575,7 +575,7 @@ func TestOpenAPIStrictContractRoutes(t *testing.T) {
 		t.Fatalf("expected strict event decode error body, got %#v", errorBody)
 	}
 
-	malformedDependency := client.rawBody(t, http.MethodPost, "/api/v1/dependencies", "", nil, `{"application_id":`)
+	malformedDependency := client.rawBody(t, http.MethodPost, "/api/v1/dependencies", "", defaultAppHeaders(), `{"application_id":`)
 	if malformedDependency.Code != http.StatusBadRequest {
 		t.Fatalf("expected generated strict request decoder to reject malformed dependency JSON, got %d: %s", malformedDependency.Code, malformedDependency.Body.String())
 	}
@@ -585,7 +585,7 @@ func TestOpenAPIStrictContractRoutes(t *testing.T) {
 	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
 		t.Fatalf("expected strict dependency decode error body, got %#v", errorBody)
 	}
-	malformedBaseline := client.rawBody(t, http.MethodPost, "/api/v1/baseline-findings", "", nil, `{"application_id":`)
+	malformedBaseline := client.rawBody(t, http.MethodPost, "/api/v1/baseline-findings", "", defaultAppHeaders(), `{"application_id":`)
 	if malformedBaseline.Code != http.StatusBadRequest {
 		t.Fatalf("expected generated strict request decoder to reject malformed baseline JSON, got %d: %s", malformedBaseline.Code, malformedBaseline.Body.String())
 	}

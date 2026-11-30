@@ -2,9 +2,7 @@ package httpapi
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -419,17 +417,18 @@ func (s *Server) Routes() http.Handler {
 	router.Get("/readyz", s.handleReadyz)
 
 	router.Group(func(limited chi.Router) {
-		limited.Use(s.limitRequests)
+		limited.Use(s.limitByClientIP)
 		limited.Get("/v1/version", strict.GetV1Version)
 		limited.Get("/metrics", s.handleMetrics)
 	})
 
 	router.Route("/api/v1", func(api chi.Router) {
-		api.With(s.limitRequests).Post("/auth/login", s.throttleLogin(strict.PostApiV1AuthLogin))
+		api.With(s.limitByClientIP).Post("/auth/login", s.throttleLogin(strict.PostApiV1AuthLogin))
 
 		api.Group(func(private chi.Router) {
-			private.Use(s.limitRequests)
+			private.Use(s.limitByClientIP)
 			private.Use(s.requireAuthenticatedUser)
+			private.Use(s.limitAuthenticatedUser)
 			private.With(s.requirePermission(permissionReadProfile)).Get("/me", strict.GetApiV1Me)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications", strict.GetApiV1Applications)
 			private.With(s.requirePermission(permissionReadApplications)).Get("/applications/export", strict.GetApiV1ApplicationsExport)
@@ -609,26 +608,28 @@ func (s *Server) Routes() http.Handler {
 			})
 		})
 
-		api.With(s.limitRequests).Post("/agents/register", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitByClientIP, s.requireAuthenticatedApp, s.limitAuthenticatedApp).Post("/agents/register", func(w http.ResponseWriter, r *http.Request) {
 			strict.PostApiV1AgentsRegister(w, r, generated.PostApiV1AgentsRegisterParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
-		api.With(s.limitRequests).Post("/agents/{agentID}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitByClientIP, s.requireAuthenticatedAgent, s.limitAuthenticatedAgent).Post("/agents/{agentID}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
 			strict.PostApiV1AgentsAgentIDHeartbeat(w, r, chi.URLParam(r, "agentID"), generated.PostApiV1AgentsAgentIDHeartbeatParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
-		api.With(s.limitRequests).Get("/agents/{agentID}/policy", func(w http.ResponseWriter, r *http.Request) {
+		api.With(s.limitByClientIP, s.requireAuthenticatedAgent, s.limitAuthenticatedAgent).Get("/agents/{agentID}/policy", func(w http.ResponseWriter, r *http.Request) {
 			strict.GetApiV1AgentsAgentIDPolicy(w, r, chi.URLParam(r, "agentID"), generated.GetApiV1AgentsAgentIDPolicyParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
 		api.Group(func(ingest chi.Router) {
-			ingest.Use(s.limitRequests)
+			ingest.Use(s.limitByClientIP)
+			ingest.Use(s.requireAuthenticatedApp)
+			ingest.Use(s.limitAuthenticatedApp)
 			ingest.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
 				strict.PostApiV1EventsAttack(w, r, generated.PostApiV1EventsAttackParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
@@ -677,40 +678,83 @@ func (s *Server) Routes() http.Handler {
 	return router
 }
 
-func (s *Server) limitRequests(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.rateLimiter == nil || s.rateLimit <= 0 || !shouldRateLimit(r.URL.Path) {
-			next.ServeHTTP(w, r)
-			return
+func (s *Server) limitByClientIP(next http.Handler) http.Handler {
+	return s.limitByKey(func(r *http.Request) string {
+		return "ip:" + s.clientIP(r)
+	})(next)
+}
+
+func (s *Server) limitAuthenticatedUser(next http.Handler) http.Handler {
+	return s.limitByKey(func(r *http.Request) string {
+		userID := userFromContext(r.Context()).ID
+		if userID == "" {
+			return ""
 		}
-		decision, err := s.rateLimiter.Allow(r.Context(), s.rateLimitKey(r), s.rateLimit, s.rateLimitWindow)
-		if err != nil {
-			// The limiter backend is unavailable. Fail OPEN for ordinary traffic
-			// to preserve availability, but fail CLOSED for the login endpoint so
-			// a backend outage cannot be used to bypass brute-force protection.
-			if isLoginRequest(r) {
-				s.logger.Warn("rate limiter unavailable, refusing login", "error", err)
-				writeErrorResponse(w, http.StatusServiceUnavailable, "rate_limiter_unavailable", "login temporarily unavailable")
+		return "user:" + userID
+	})(next)
+}
+
+func (s *Server) limitAuthenticatedAgent(next http.Handler) http.Handler {
+	return s.limitByKey(func(r *http.Request) string {
+		agentID := chi.URLParam(r, "agentID")
+		if agentID == "" {
+			return ""
+		}
+		return "agent:" + agentID
+	})(next)
+}
+
+func (s *Server) limitAuthenticatedApp(next http.Handler) http.Handler {
+	return s.limitByKey(func(r *http.Request) string {
+		appID := r.Header.Get("X-OhMyRasp-App-ID")
+		if appID == "" {
+			return ""
+		}
+		return "app:" + appID
+	})(next)
+}
+
+func (s *Server) limitByKey(keyFn func(*http.Request) string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if s.rateLimiter == nil || s.rateLimit <= 0 || !shouldRateLimit(r.URL.Path) {
+				next.ServeHTTP(w, r)
 				return
 			}
-			s.logger.Warn("rate limiter failed open", "error", err)
+			key := keyFn(r)
+			if key == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			decision, err := s.rateLimiter.Allow(r.Context(), key, s.rateLimit, s.rateLimitWindow)
+			if err != nil {
+				// The limiter backend is unavailable. Fail OPEN for ordinary traffic
+				// to preserve availability, but fail CLOSED for the login endpoint so
+				// a backend outage cannot be used to bypass brute-force protection.
+				if isLoginRequest(r) {
+					s.logger.Warn("rate limiter unavailable, refusing login", "error", err)
+					writeErrorResponse(w, http.StatusServiceUnavailable, "rate_limiter_unavailable", "login temporarily unavailable")
+					return
+				}
+				s.logger.Warn("rate limiter failed open", "error", err)
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("X-RateLimit-Limit", strconv.FormatInt(decision.Limit, 10))
+			w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(decision.Remaining, 10))
+			if !decision.Allowed {
+				w.Header().Set("Retry-After", strconv.FormatInt(maxInt64(1, int64(decision.RetryAfter/time.Second)), 10))
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{
+					"error":       "rate_limited",
+					"message":     "too many requests",
+					"retry_after": decision.RetryAfter.String(),
+					"status":      strconv.Itoa(http.StatusTooManyRequests),
+				})
+				return
+			}
 			next.ServeHTTP(w, r)
-			return
-		}
-		w.Header().Set("X-RateLimit-Limit", strconv.FormatInt(decision.Limit, 10))
-		w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(decision.Remaining, 10))
-		if !decision.Allowed {
-			w.Header().Set("Retry-After", strconv.FormatInt(maxInt64(1, int64(decision.RetryAfter/time.Second)), 10))
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{
-				"error":       "rate_limited",
-				"message":     "too many requests",
-				"retry_after": decision.RetryAfter.String(),
-				"status":      strconv.Itoa(http.StatusTooManyRequests),
-			})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+		})
+	}
 }
 
 // shouldRateLimit reports whether a path is subject to request rate limiting.
@@ -840,21 +884,37 @@ func hasAnyRole(user control.User, roles []control.Role) bool {
 	return false
 }
 
-func (s *Server) rateLimitKey(r *http.Request) string {
-	auth := r.Header.Get("Authorization")
-	token := strings.TrimPrefix(auth, "Bearer ")
-	if token != "" && token != auth {
-		return "user:" + shortHash(token)
-	}
-	agentID := chi.URLParam(r, "agentID")
-	if agentID != "" {
-		return "agent:" + agentID
-	}
-	appID := r.Header.Get("X-OhMyRasp-App-ID")
-	if appID != "" {
-		return "app:" + appID
-	}
-	return "ip:" + s.clientIP(r)
+func (s *Server) requireAuthenticatedAgent(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agentID := chi.URLParam(r, "agentID")
+		appID := r.Header.Get("X-OhMyRasp-App-ID")
+		appSecret := r.Header.Get("X-OhMyRasp-App-Secret")
+		if appID == "" || appSecret == "" || agentID == "" {
+			s.writeError(w, control.ErrUnauthorized)
+			return
+		}
+		if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", agentID); err != nil {
+			s.writeError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withAuthenticatedAgent(r.Context(), appID, agentID)))
+	})
+}
+
+func (s *Server) requireAuthenticatedApp(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		appID := r.Header.Get("X-OhMyRasp-App-ID")
+		appSecret := r.Header.Get("X-OhMyRasp-App-Secret")
+		if appID == "" || appSecret == "" {
+			s.writeError(w, control.ErrUnauthorized)
+			return
+		}
+		if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", ""); err != nil {
+			s.writeError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) isTrustedProxy(addr netip.Addr) bool {
@@ -876,11 +936,14 @@ func (s *Server) clientIP(r *http.Request) string {
 	if len(s.trustedProxies) == 0 || !s.isTrustedProxy(peerAddr) {
 		return peerAddr.String()
 	}
-	if forwardedFor := r.Header.Get("X-Forwarded-For"); forwardedFor != "" {
-		if ip, ok := s.extractForwardedForIP(forwardedFor); ok {
-			return ip
+	if forwardedValues := r.Header.Values("X-Forwarded-For"); len(forwardedValues) > 0 {
+		joined := strings.Join(forwardedValues, ",")
+		if strings.TrimSpace(joined) != "" {
+			if ip, ok := s.extractForwardedForIP(joined); ok {
+				return ip
+			}
+			return peerAddr.String()
 		}
-		return peerAddr.String()
 	}
 	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
 		if addr, err := parseIP(extractHost(realIP)); err == nil {
@@ -927,11 +990,6 @@ func parseIP(host string) (netip.Addr, error) {
 		return netip.Addr{}, err
 	}
 	return addr.Unmap(), nil
-}
-
-func shortHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:8])
 }
 
 func maxInt64(left int64, right int64) int64 {

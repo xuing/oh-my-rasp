@@ -8,6 +8,13 @@ import (
 
 type userContextKey struct{}
 
+type authenticatedAgentKey struct{}
+
+type authenticatedAgent struct {
+	appID   string
+	agentID string
+}
+
 func withUser(ctx context.Context, user control.User) context.Context {
 	return context.WithValue(ctx, userContextKey{}, user)
 }
@@ -15,4 +22,13 @@ func withUser(ctx context.Context, user control.User) context.Context {
 func userFromContext(ctx context.Context) control.User {
 	user, _ := ctx.Value(userContextKey{}).(control.User)
 	return user
+}
+
+func withAuthenticatedAgent(ctx context.Context, appID string, agentID string) context.Context {
+	return context.WithValue(ctx, authenticatedAgentKey{}, authenticatedAgent{appID: appID, agentID: agentID})
+}
+
+func isAuthenticatedAgent(ctx context.Context, appID string, agentID string) bool {
+	auth, ok := ctx.Value(authenticatedAgentKey{}).(authenticatedAgent)
+	return ok && auth.appID == appID && auth.agentID == agentID
 }

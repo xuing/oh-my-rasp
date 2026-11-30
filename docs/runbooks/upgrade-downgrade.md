@@ -155,7 +155,10 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   --wait
 ```
 
-When `migrations.enabled=true`, Helm runs `ohmyrasp-migrate` as a `pre-install,pre-upgrade` hook Job with `before-hook-creation,hook-succeeded` deletion policy.
+When `migrations.enabled=true`, `deploy/ohmyrasp-api` runs `/ohmyrasp-migrate` in a `migrate` initContainer before starting the API container (so the release ServiceAccount and Secret are already present on fresh installs).
+
+> [!WARNING]
+> PostgreSQL migration `035_drop_legacy_daemon_and_plaintext_secret.sql` drops the legacy `daemon_workloads` and `daemon_settings` tables and removes the plaintext `applications.agent_secret_value` column. Older API revisions reference `agent_secret_value` on application creation and secret rotation. When upgrading across migration `035`, either take a brief maintenance window (stop old API replicas before running migrations) or roll out the new API image with `migrations.enabled=false` first and run `/ohmyrasp-migrate` only after all old API replicas have terminated.
 
 Verify rollout and health:
 
@@ -203,7 +206,7 @@ Watch these signals for 30 minutes after an upgrade or downgrade:
 
 - API error rate and `/metrics` (`ohmyrasp_api_up`, `ohmyrasp_metrics_scrape_error`).
 - PostgreSQL and ClickHouse connection errors and `ohmyrasp_event_outbox_undelivered`.
-- Migration job logs (`kubectl -n ohmyrasp logs job/ohmyrasp-migrate` if retained or failed).
+- Migration initContainer logs (`kubectl -n ohmyrasp logs deploy/ohmyrasp-api -c migrate`).
 - Login success and audit-log entries.
 - Agent heartbeat freshness and policy-pull latency (`ohmyrasp_policy_pull_latency_seconds`).
 - Event ingest lag (`ohmyrasp_event_ingest_lag_seconds`) and alert delivery status.

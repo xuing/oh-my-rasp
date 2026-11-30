@@ -17,7 +17,7 @@ Operator RBAC roles defined in [rbac.go](../api/internal/httpapi/rbac.go):
 
 ## Rate Limiting and Login Protection
 
-- **API rate limit**: Valkey-backed atomic fixed-window limit configured by `OHMYRASP_RATE_LIMIT` (default `600` requests) and `OHMYRASP_RATE_LIMIT_WINDOW` (default `1m`). Keys resolve in priority order: `user:<sha256-prefix>`, `agent:<agentID>`, `app:<appID>`, or `ip:<clientIP>`. Forwarded client IP headers (`X-Forwarded-For`, `X-Real-IP`) are honored only when the direct peer matches `OHMYRASP_TRUSTED_PROXIES` (comma-separated IPs/CIDRs; empty by default). Applies to all routes except `/healthz` and `/readyz`. Fails open on Valkey errors, except `POST /api/v1/auth/login` which fails closed (`503 rate_limiter_unavailable`).
+- **API rate limit**: Valkey-backed atomic fixed-window limit configured by `OHMYRASP_RATE_LIMIT` (default `600` requests) and `OHMYRASP_RATE_LIMIT_WINDOW` (default `1m`). Every non-health route enforces a pre-auth `ip:<clientIP>` bucket, and authenticated routes additionally enforce post-auth identity buckets (`user:<userID>`, `agent:<agentID>`, or `app:<appID>`) only after credentials verify. Forwarded client IP headers (`X-Forwarded-For`, `X-Real-IP`) are honored only when the direct peer matches `OHMYRASP_TRUSTED_PROXIES` (comma-separated IPs/CIDRs; empty by default). Applies to all routes except `/healthz` and `/readyz`. Fails open on Valkey errors, except `POST /api/v1/auth/login` which fails closed (`503 rate_limiter_unavailable`).
 - **Login throttle**: Per-IP+email backoff (`loginThrottle`) backed by Valkey when configured (with a bounded in-memory fallback) locks out `POST /api/v1/auth/login` for `15m` after `5` failed (`401`) attempts (`429 login_locked`).
 
 ## REST API Endpoints

@@ -187,6 +187,52 @@ func TestLoginThrottleUsesDistributedStoreAndFallsBackOnError(t *testing.T) {
 	if _, ok := throttle.check(ctx, key, now); ok {
 		t.Fatal("expected in-memory fallback to lock out when store errors")
 	}
+
+	// Even after Valkey recovers (with no lockout recorded there), the active
+	// local fallback lockout must still be honored until it expires or succeeds.
+	store.failErr = nil
+	if retry, ok := throttle.check(ctx, key, now.Add(time.Minute)); ok || retry <= 0 {
+		t.Fatalf("expected active local lockout to remain enforced after store recovery, ok=%v retry=%v", ok, retry)
+	}
+	// Once both expire (or succeed resets both), access is restored.
+	throttle.succeed(ctx, key)
+	if _, ok := throttle.check(ctx, key, now.Add(time.Minute)); !ok {
+		t.Fatal("expected succeed to clear both local and distributed lockouts")
+	}
+}
+
+func TestLoginThrottleNormalizesRFC5322EmailAddresses(t *testing.T) {
+	if got := normalizeLoginEmail(`"Admin User" <ADMIN@ohmyrasp.local>`); got != "admin@ohmyrasp.local" {
+		t.Fatalf("unexpected normalized email: %q", got)
+	}
+
+	now := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	server := NewServer(testMemoryStore(func() time.Time { return now }), discardLogger())
+	server.now = func() time.Time { return now }
+	server.loginThrottle = newLoginThrottle(2, 15*time.Minute)
+	handler := server.Routes()
+
+	attempt := func(email string) int {
+		body := fmt.Sprintf(`{"email":%q,"password":"wrong"}`, email)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "198.51.100.77:51234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// Varying RFC 5322 display names resolve to the same mailbox in OpenAPI email
+	// decoding and must hit the same throttle bucket.
+	if code := attempt("One <admin@ohmyrasp.local>"); code != http.StatusUnauthorized {
+		t.Fatalf("attempt 1: expected 401, got %d", code)
+	}
+	if code := attempt("Two <ADMIN@ohmyrasp.local>"); code != http.StatusUnauthorized {
+		t.Fatalf("attempt 2: expected 401, got %d", code)
+	}
+	if code := attempt("Three <admin@ohmyrasp.local>"); code != http.StatusTooManyRequests {
+		t.Fatalf("attempt 3 with new RFC 5322 display name: expected 429 lockout, got %d", code)
+	}
 }
 
 func TestLoginThrottleIgnoresUntrustedXFFSpoofing(t *testing.T) {

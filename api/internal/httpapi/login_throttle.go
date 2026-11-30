@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,13 +74,27 @@ func newLoginThrottleWithLimit(maxFailures int, lockout time.Duration, maxEntrie
 }
 
 func (t *loginThrottle) check(ctx context.Context, key string, now time.Time) (time.Duration, bool) {
-	if t.store != nil {
-		retry, allowed, err := t.store.CheckLoginLockout(ctx, key)
-		if err == nil {
-			return retry, allowed
-		}
+	localRetry, localAllowed := t.retryAfter(key, now)
+	if t.store == nil {
+		return localRetry, localAllowed
 	}
-	return t.retryAfter(key, now)
+	storeRetry, storeAllowed, err := t.store.CheckLoginLockout(ctx, key)
+	if err != nil {
+		return localRetry, localAllowed
+	}
+	if !storeAllowed && !localAllowed {
+		if storeRetry >= localRetry {
+			return storeRetry, false
+		}
+		return localRetry, false
+	}
+	if !storeAllowed {
+		return storeRetry, false
+	}
+	if !localAllowed {
+		return localRetry, false
+	}
+	return 0, true
 }
 
 func (t *loginThrottle) fail(ctx context.Context, key string, now time.Time) {
@@ -247,7 +262,18 @@ func peekLoginEmail(r *http.Request) string {
 		Email string `json:"email"`
 	}
 	_ = json.Unmarshal(body, &payload)
-	return strings.ToLower(strings.TrimSpace(payload.Email))
+	return normalizeLoginEmail(payload.Email)
+}
+
+func normalizeLoginEmail(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if addr, err := mail.ParseAddress(trimmed); err == nil && addr != nil && strings.TrimSpace(addr.Address) != "" {
+		return strings.ToLower(strings.TrimSpace(addr.Address))
+	}
+	return strings.ToLower(trimmed)
 }
 
 func isLoginRequest(r *http.Request) bool {

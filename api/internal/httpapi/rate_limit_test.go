@@ -94,6 +94,13 @@ func TestTrustedProxyHonorsForwardedHeadersRightToLeft(t *testing.T) {
 	req1.Header.Set("X-Forwarded-For", "6.6.6.6, 203.0.113.42, 10.0.0.9")
 	handler.ServeHTTP(httptest.NewRecorder(), req1)
 
+	// Trusted proxy sending multiple X-Forwarded-For header lines in wire order.
+	reqMulti := httptest.NewRequest(http.MethodGet, "/v1/version", nil)
+	reqMulti.RemoteAddr = "10.0.0.2:50003"
+	reqMulti.Header.Add("X-Forwarded-For", "6.6.6.6")
+	reqMulti.Header.Add("X-Forwarded-For", "203.0.113.77, 10.0.0.8")
+	handler.ServeHTTP(httptest.NewRecorder(), reqMulti)
+
 	// Trusted proxy with X-Real-IP only.
 	req2 := httptest.NewRequest(http.MethodGet, "/v1/version", nil)
 	req2.RemoteAddr = "127.0.0.1:50001"
@@ -107,7 +114,7 @@ func TestTrustedProxyHonorsForwardedHeadersRightToLeft(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), req3)
 
 	got := limiter.seenKeys()
-	want := []string{"ip:203.0.113.42", "ip:203.0.113.55", "ip:198.51.100.88"}
+	want := []string{"ip:203.0.113.42", "ip:203.0.113.77", "ip:203.0.113.55", "ip:198.51.100.88"}
 	if len(got) != len(want) {
 		t.Fatalf("unexpected recorded keys: got %v want %v", got, want)
 	}
@@ -156,8 +163,9 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 		WithRateLimiter(limiter, 1, time.Minute).
 		Routes()
 
-	callHeartbeat := func(agentID string) int {
+	callHeartbeat := func(agentID string, remoteAddr string) int {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+agentID+"/heartbeat", strings.NewReader(`{"status":"online"}`))
+		req.RemoteAddr = remoteAddr
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-OhMyRasp-App-ID", app.ID)
 		req.Header.Set("X-OhMyRasp-App-Secret", app.Secret)
@@ -165,8 +173,9 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	callPolicy := func(agentID string) int {
+	callPolicy := func(agentID string, remoteAddr string) int {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/"+agentID+"/policy", nil)
+		req.RemoteAddr = remoteAddr
 		req.Header.Set("X-OhMyRasp-App-ID", app.ID)
 		req.Header.Set("X-OhMyRasp-App-Secret", app.Secret)
 		rec := httptest.NewRecorder()
@@ -174,26 +183,31 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 		return rec.Code
 	}
 
-	// Exhaust agent A's quota (limit=1).
-	if code := callHeartbeat(agentA.ID); code != http.StatusOK {
+	// Exhaust agent A's quota (limit=1); use a fresh IP on the second call so
+	// the identity bucket (agent:A) is what rejects, not the IP bucket.
+	if code := callHeartbeat(agentA.ID, "198.51.100.10:40001"); code != http.StatusOK {
 		t.Fatalf("agent A first heartbeat: expected 200, got %d", code)
 	}
-	if code := callHeartbeat(agentA.ID); code != http.StatusTooManyRequests {
+	if code := callHeartbeat(agentA.ID, "198.51.100.11:40002"); code != http.StatusTooManyRequests {
 		t.Fatalf("agent A second heartbeat: expected 429, got %d", code)
 	}
 	// Agent B shares the same app credentials, but must have its own bucket.
-	if code := callPolicy(agentB.ID); code != http.StatusOK {
+	if code := callPolicy(agentB.ID, "198.51.100.20:40003"); code != http.StatusOK {
 		t.Fatalf("agent B first policy pull: expected 200 despite agent A exhaustion, got %d", code)
 	}
-	if code := callPolicy(agentB.ID); code != http.StatusTooManyRequests {
+	if code := callPolicy(agentB.ID, "198.51.100.21:40004"); code != http.StatusTooManyRequests {
 		t.Fatalf("agent B second policy pull: expected 429, got %d", code)
 	}
 
 	keys := limiter.seenKeys()
 	wantKeys := []string{
+		"ip:198.51.100.10",
 		"agent:" + agentA.ID,
+		"ip:198.51.100.11",
 		"agent:" + agentA.ID,
+		"ip:198.51.100.20",
 		"agent:" + agentB.ID,
+		"ip:198.51.100.21",
 		"agent:" + agentB.ID,
 	}
 	if len(keys) != len(wantKeys) {
@@ -203,6 +217,65 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 		if keys[i] != wantKeys[i] {
 			t.Fatalf("limiter key[%d]: got %q want %q", i, keys[i], wantKeys[i])
 		}
+	}
+}
+
+func TestUnauthenticatedAgentRequestsCannotExhaustAgentQuota(t *testing.T) {
+	store := testMemoryStore(time.Now)
+	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Auth Scope App"})
+	if err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	env, err := store.CreateEnvironment(context.Background(), "usr_admin", app.ID, control.Environment{Name: "prod", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create env: %v", err)
+	}
+	agent, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+		EnvironmentID: env.ID,
+		Hostname:      "node-victim",
+		Runtime:       "java",
+		Version:       "1.0.0",
+	})
+	if err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+
+	limiter := newRecordingLimiter(1)
+	handler := NewServer(store, discardLogger()).
+		WithRateLimiter(limiter, 1, time.Minute).
+		Routes()
+
+	// Attacker hammers agent's heartbeat with invalid/missing secret from different IPs.
+	for i, remote := range []string{"203.0.113.10:1234", "203.0.113.11:1234", "203.0.113.12:1234"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+agent.ID+"/heartbeat", strings.NewReader(`{"status":"online"}`))
+		req.RemoteAddr = remote
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-OhMyRasp-App-ID", app.ID)
+		req.Header.Set("X-OhMyRasp-App-Secret", "wrong-secret")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated probe %d: expected 401, got %d", i, rec.Code)
+		}
+	}
+
+	// None of the unauthenticated attempts may have charged agent:<id>.
+	for _, key := range limiter.seenKeys() {
+		if key == "agent:"+agent.ID {
+			t.Fatalf("unauthenticated request charged agent bucket %q (keys=%v)", key, limiter.seenKeys())
+		}
+	}
+
+	// Legitimate agent heartbeat must still succeed with its full quota intact.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+agent.ID+"/heartbeat", strings.NewReader(`{"status":"online"}`))
+	req.RemoteAddr = "198.51.100.50:4321"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-OhMyRasp-App-ID", app.ID)
+	req.Header.Set("X-OhMyRasp-App-Secret", app.Secret)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("legitimate agent heartbeat: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

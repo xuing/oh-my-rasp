@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
 type rollbackCaptureDriver struct {
@@ -113,6 +115,59 @@ func TestStoreRollbackPolicyScopesAgentUpdateQuery(t *testing.T) {
 			foundAgentUpdate = true
 			if !strings.Contains(normalized, "where policy_id = $1") {
 				t.Fatalf("UPDATE agents must be scoped by policy_id: %s", normalized)
+			}
+		}
+	}
+	if !foundAgentUpdate {
+		t.Fatalf("expected UPDATE agents statement, captured: %v", capturedRollbackDriver.executed)
+	}
+}
+
+func TestStoreOrgWideRolloutScopesAgentUpdateToOrganizationAndOverrides(t *testing.T) {
+	registerRollbackDriver.Do(func() {
+		sql.Register("rollback-capture-test", capturedRollbackDriver)
+	})
+	capturedRollbackDriver.mu.Lock()
+	capturedRollbackDriver.executed = nil
+	capturedRollbackDriver.mu.Unlock()
+
+	db, err := sql.Open("rollback-capture-test", "")
+	if err != nil {
+		t.Fatalf("open fake db: %v", err)
+	}
+	defer db.Close()
+
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback()
+
+	store := NewStore(db, func() time.Time { return time.Unix(1700000000, 0).UTC() })
+	if err := store.updatePolicyAssignmentScope(context.Background(), tx, "pol_org", control.PolicyRollout{
+		Version:       2,
+		CanaryPercent: 100,
+	}); err != nil {
+		t.Fatalf("updatePolicyAssignmentScope: %v", err)
+	}
+
+	capturedRollbackDriver.mu.Lock()
+	defer capturedRollbackDriver.mu.Unlock()
+	var foundAgentUpdate bool
+	for _, query := range capturedRollbackDriver.executed {
+		normalized := strings.Join(strings.Fields(strings.ToLower(query)), " ")
+		if strings.HasPrefix(normalized, "update agents ") {
+			foundAgentUpdate = true
+			for _, want := range []string{
+				"from applications as app",
+				"app.organization_id = $4",
+				"app.policy_id is null",
+				"from environments as env",
+				"env.id = ag.environment_id",
+			} {
+				if !strings.Contains(normalized, want) {
+					t.Fatalf("org-wide UPDATE agents missing %q: %s", want, normalized)
+				}
 			}
 		}
 	}

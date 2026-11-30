@@ -635,6 +635,9 @@ func (s *strictServer) authorizeAgent(ctx context.Context, appID string, appSecr
 	if appID == "" || appSecret == "" || agentID == "" {
 		return control.ErrUnauthorized
 	}
+	if environmentID == "" && isAuthenticatedAgent(ctx, appID, agentID) {
+		return nil
+	}
 	return s.server.store.AuthorizeAgent(ctx, appID, appSecret, environmentID, agentID)
 }
 
