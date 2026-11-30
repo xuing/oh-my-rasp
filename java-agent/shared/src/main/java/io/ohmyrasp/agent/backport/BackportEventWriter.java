@@ -1,5 +1,8 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.decision.ControlSnapshot;
+import io.ohmyrasp.agent.decision.Decision;
+import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.http.ServletContracts;
 import io.ohmyrasp.agent.rules.OutsideRequest;
@@ -248,18 +251,30 @@ final class BackportEventWriter {
   }
 
   /**
-   * Whether {@code finding} blocks: blocking is allowed, and its block scope allows it, by the one definition both
-   * engines use ({@link OutsideRequest}). It has request evidence when the thread serves an HTTP request or
-   * {@code heldRequest}: the hook carries the request that started the operation onto this thread (an HTTP client
-   * exchange, a walk a request selected) or holds the HTTP request itself (Spark, YARN, DataEase, servlet entry).
-   * Outside a request its class decides ({@link OutsideRequest#scopeHere}): intrinsic blocks, request-only logs,
-   * context-dependent follows {@code outside_request}.
+   * Computes the unified enforcement decision for {@code finding} via {@link DecisionCore},
+   * combining mode, per-algorithm switches (canonical ID or alias), own I/O, and
+   * {@link OutsideRequest} scope in one read of the active control snapshot.
+   */
+  static Decision decide(Finding finding, boolean heldRequest) {
+    if (finding == null) {
+      return Decision.suppress("", OutsideRequest.CONTEXT);
+    }
+    ControlSnapshot control = RaspRuntime.controlSnapshot();
+    boolean requestEvidence = heldRequest || DISPATCH.inRequest();
+    return DecisionCore.decide(
+        DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
+        control,
+        DecisionCore.RequestEvidence.forBackport(
+            requestEvidence, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
+  }
+
+  /**
+   * Whether {@code finding} blocks: blocking is allowed, the algorithm is enabled, and its block
+   * scope allows it, by the one definition both engines use ({@link DecisionCore} /
+   * {@link OutsideRequest}).
    */
   static boolean shouldBlock(Finding finding, boolean heldRequest) {
-    boolean requestEvidence = heldRequest || DISPATCH.inRequest();
-    int scope = finding == null ? OutsideRequest.CONTEXT
-        : OutsideRequest.scopeHere(OutsideRequest.family(finding.algorithm), finding.decisionBasis, requestEvidence);
-    return RaspRuntime.findingBlocks(RaspRuntime.legacyBlockFlag(), requestEvidence, scope);
+    return decide(finding, heldRequest).blocks();
   }
 
   /**
@@ -283,6 +298,9 @@ final class BackportEventWriter {
    * so a caller that has decided to block always reaches its throw; only the event is lost.
    */
   static void appendEvent(Finding finding, String hook, String action, String resolvedAddress, int argc) {
+    if (finding == null || !RaspRuntime.isAlgorithmEnabled(finding.algorithm)) {
+      return;
+    }
     LAST_LOGGED_AT.get()[0] = System.nanoTime();
     try {
       writeDetection(finding, hook, action, resolvedAddress, argc);
@@ -292,7 +310,7 @@ final class BackportEventWriter {
   }
 
   static void writeDetection(Finding finding, String hook, String action, String resolvedAddress, int argc) {
-    if (RaspRuntime.detectionOff()) {
+    if (RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled(finding.algorithm)) {
       return;
     }
     // The public finding first, then the URL credentials in its detail (a JDBC URL a pool configured). Without a

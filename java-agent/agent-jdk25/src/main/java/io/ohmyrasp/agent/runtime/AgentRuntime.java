@@ -1,13 +1,12 @@
 package io.ohmyrasp.agent.runtime;
 
 import io.ohmyrasp.agent.config.StartupSettings;
+import io.ohmyrasp.agent.decision.ControlDocument;
+import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.policy.AgentPolicy;
-import io.ohmyrasp.agent.policy.SimpleJson;
 import io.ohmyrasp.agent.rules.OutsideRequest;
-import io.ohmyrasp.agent.util.ControlDocument;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -67,6 +66,7 @@ public final class AgentRuntime {
     // file last carried, so an unchanged policy is not parsed and installed again.
     private final String appliedContent;
     private final String controlPolicyJson;
+    private final ControlSnapshot snapshot;
 
     private ControlState(
         DetectionMode mode,
@@ -87,11 +87,25 @@ public final class AgentRuntime {
       this.policySource = policySource;
       this.appliedContent = appliedContent;
       this.controlPolicyJson = controlPolicyJson;
+      this.snapshot =
+          new ControlSnapshot(
+              fromDetectionMode(mode),
+              false,
+              outsideRequestBlocks,
+              policy.permitsOutsideRequestBlock(),
+              algorithms,
+              revision,
+              controlPolicyJson,
+              policyAgentKey);
     }
 
     static ControlState startUp(DetectionMode mode) {
       return new ControlState(
           mode, OutsideRequest.DEFAULT_BLOCKS, Map.of(), 0, AgentPolicy.absent(), "", PolicySource.NONE, null, null);
+    }
+
+    public ControlSnapshot snapshot() {
+      return snapshot;
     }
 
     public DetectionMode mode() {
@@ -100,7 +114,7 @@ public final class AgentRuntime {
 
     /** False only when detection is explicitly turned OFF. */
     public boolean detectionEnabled() {
-      return mode != DetectionMode.OFF;
+      return snapshot.detectionEnabled();
     }
 
     /** Whether blocking is permitted. Unset (legacy) and BLOCK permit it; MONITOR/OFF do not. */
@@ -115,7 +129,7 @@ public final class AgentRuntime {
      * the top-level mode or the policy's hardening mode stops a hardening finding from blocking.
      */
     public boolean outsideRequestBlocks() {
-      return outsideRequestBlocks && policy.permitsOutsideRequestBlock();
+      return snapshot.outsideRequestBlocks;
     }
 
     /** The host's {@code outside_request}: the control document's top-level member, or the start-up value. */
@@ -123,13 +137,9 @@ public final class AgentRuntime {
       return outsideRequestBlocks;
     }
 
-    /** An algorithm is enabled unless the control file explicitly disables it. */
+    /** An algorithm (canonical ID or alias) is enabled unless the control file explicitly disables it. */
     public boolean isAlgorithmEnabled(String algorithm) {
-      if (algorithm == null || algorithm.isEmpty()) {
-        return true;
-      }
-      Boolean enabled = algorithms.get(algorithm);
-      return enabled == null || enabled;
+      return snapshot.isAlgorithmEnabled(algorithm);
     }
 
     public long revision() {
@@ -297,6 +307,17 @@ public final class AgentRuntime {
       case OFF -> DetectionMode.OFF;
       case MONITOR -> DetectionMode.MONITOR;
       case BLOCK -> DetectionMode.BLOCK;
+    };
+  }
+
+  private static StartupSettings.Mode fromDetectionMode(DetectionMode mode) {
+    if (mode == null) {
+      return null;
+    }
+    return switch (mode) {
+      case OFF -> StartupSettings.Mode.OFF;
+      case MONITOR -> StartupSettings.Mode.MONITOR;
+      case BLOCK -> StartupSettings.Mode.BLOCK;
     };
   }
 
@@ -511,80 +532,59 @@ public final class AgentRuntime {
   }
 
   /**
-   * Applies a control document; false, changing nothing, when it is not exactly one well-formed
-   * JSON object, or is one that SimpleJson cannot read (an integer outside long, for example).
+   * Applies a control document parsed via the shared strict {@link ControlDocument}; false,
+   * changing nothing, when it is not exactly one well-formed JSON object or has an invalid
+   * revision number.
    */
   boolean apply(String json) {
-    Object parsed;
+    ControlDocument.Parsed parsed;
     try {
-      // The strict scanner decides what is well-formed; SimpleJson is lenient about some input.
-      ControlDocument.requireObject(json);
-      parsed = SimpleJson.parse(json);
-    } catch (RuntimeException e) {
+      parsed = ControlDocument.parse(json);
+    } catch (IllegalArgumentException e) {
       return false; // ignore malformed control documents
-    }
-    if (!(parsed instanceof Map<?, ?> object)) {
-      return false;
     }
     synchronized (stateLock) {
       if (stopped) {
         return false;
       }
       ControlState current = state;
-      DetectionMode nextMode = current.mode;
-      if (object.get("mode") instanceof String token) {
-        DetectionMode parsedMode = DetectionMode.parse(token);
-        if (parsedMode != null) {
-          nextMode = parsedMode;
-        }
-      }
+      DetectionMode nextMode = parsed.mode != null ? toDetectionMode(parsed.mode) : current.mode;
       // outside_request: absent or null returns the start-up value; a value nobody accepts changes
       // nothing, as an unrecognised mode does.
-      boolean nextOutside = current.outsideRequestBlocks;
-      Object outsideValue = object.get(OutsideRequest.CONTROL_KEY);
-      if (outsideValue == null) {
+      boolean nextOutside;
+      if (parsed.outsideRequestState == ControlDocument.OUTSIDE_ABSENT) {
         nextOutside = startUpOutsideRequestBlocks;
-      } else if (outsideValue instanceof String token && OutsideRequest.parse(token) != null) {
-        nextOutside = OutsideRequest.parse(token);
+      } else if (parsed.outsideRequestState == ControlDocument.OUTSIDE_BLOCK) {
+        nextOutside = true;
+      } else if (parsed.outsideRequestState == ControlDocument.OUTSIDE_LOG) {
+        nextOutside = false;
+      } else {
+        nextOutside = current.outsideRequestBlocks;
       }
-      Map<String, Boolean> nextAlgorithms = current.algorithms;
-      if (object.get("algorithms") instanceof Map<?, ?> map) {
-        Map<String, Boolean> next = new HashMap<>();
-        for (Map.Entry<?, ?> entry : map.entrySet()) {
-          if (entry.getValue() instanceof Boolean enabled) {
-            next.put(String.valueOf(entry.getKey()), enabled);
-          }
-        }
-        nextAlgorithms = Map.copyOf(next);
-      }
-      long nextRevision = current.revision;
-      if (object.get("revision") instanceof Number number) {
-        nextRevision = number.longValue();
-      }
+      Map<String, Boolean> nextAlgorithms = parsed.hasAlgorithms ? parsed.algorithms : current.algorithms;
+      long nextRevision = parsed.revision != null ? parsed.revision.longValue() : current.revision;
       AgentPolicy nextPolicy = current.policy;
       String nextKey = current.policyAgentKey;
       PolicySource nextSource = current.policySource;
       String nextPolicyJson = current.controlPolicyJson;
-      String controlAgentId =
-          object.get("agent_id") instanceof String id && !id.isBlank() ? id.trim() : null;
+      String controlAgentId = parsed.agentId;
       // A cloud policy distributed through the control file, installed once per change. The daemon
       // withdraws it by writing the file without one: a document with no policy (absent, null or
       // blank) drops the policy the control file installed. A programmatically installed policy stays.
-      Object policyValue = object.get("policy");
-      if (policyValue == null || policyValue instanceof String blank && blank.isBlank()) {
+      if (parsed.policyState == ControlDocument.POLICY_ABSENT) {
         if (current.policySource == PolicySource.CONTROL_FILE) {
           nextPolicy = AgentPolicy.absent();
           nextKey = "";
           nextSource = PolicySource.NONE;
         }
         nextPolicyJson = null;
-      } else if (policyValue instanceof String policyJson
-          && !policyJson.equals(current.controlPolicyJson)) {
+      } else if (parsed.policyState == ControlDocument.POLICY_PRESENT
+          && !parsed.rawPolicyJson.equals(current.controlPolicyJson)) {
         // Recorded only once it parses: text that fails changes nothing, so it cannot make the
         // policy text last applied look new and reinstall it over a later programmatic policy.
-        AgentPolicy installed = parsePolicy(policyJson);
+        AgentPolicy installed = parsePolicy(parsed.rawPolicyJson);
         if (installed != null) {
-          nextPolicyJson = policyJson;
+          nextPolicyJson = parsed.rawPolicyJson;
           nextPolicy = installed;
           nextKey = controlAgentId != null ? controlAgentId : AgentPolicy.defaultStableHostKey();
           nextSource = PolicySource.CONTROL_FILE;

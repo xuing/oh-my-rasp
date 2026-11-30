@@ -1,8 +1,9 @@
 package io.ohmyrasp.agent.backport;
 
 import io.ohmyrasp.agent.config.StartupSettings;
+import io.ohmyrasp.agent.decision.ControlDocument;
+import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.rules.OutsideRequest;
-import io.ohmyrasp.agent.util.ControlDocument;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -129,6 +130,19 @@ public final class RaspRuntime {
     return Mode.BLOCK;
   }
 
+  private static StartupSettings.Mode toStartupMode(Mode mode) {
+    if (mode == null) {
+      return null;
+    }
+    if (mode == Mode.OFF) {
+      return StartupSettings.Mode.OFF;
+    }
+    if (mode == Mode.MONITOR) {
+      return StartupSettings.Mode.MONITOR;
+    }
+    return StartupSettings.Mode.BLOCK;
+  }
+
   private RaspRuntime() {}
 
   // ---- the agent's own I/O -------------------------------------------------
@@ -170,25 +184,38 @@ public final class RaspRuntime {
     final boolean policyPermitsOutsideBlock;
     // Whether a context-dependent finding outside a request blocks: both the host and the policy say so.
     final boolean outsideRequestBlocks;
+    final ControlSnapshot snapshot;
+
+    Settings(ControlSnapshot snapshot) {
+      this.snapshot = snapshot;
+      this.mode = fromStartupMode(snapshot.mode);
+      this.hostOutsideRequestBlocks = snapshot.hostOutsideRequestBlocks;
+      this.policyPermitsOutsideBlock = snapshot.policyPermitsOutsideBlock;
+      this.outsideRequestBlocks = snapshot.outsideRequestBlocks;
+    }
 
     Settings(Mode mode, boolean hostOutsideRequestBlocks) {
-      this(mode, hostOutsideRequestBlocks, true);
+      this(ControlSnapshot.startup(toStartupMode(mode), false, hostOutsideRequestBlocks));
     }
 
     Settings(Mode mode, boolean hostOutsideRequestBlocks, boolean policyPermitsOutsideBlock) {
-      this.mode = mode;
-      this.hostOutsideRequestBlocks = hostOutsideRequestBlocks;
-      this.policyPermitsOutsideBlock = policyPermitsOutsideBlock;
-      this.outsideRequestBlocks = hostOutsideRequestBlocks && policyPermitsOutsideBlock;
+      this(
+          new ControlSnapshot(
+              toStartupMode(mode),
+              false,
+              hostOutsideRequestBlocks,
+              policyPermitsOutsideBlock,
+              Collections.<String, Boolean>emptyMap(),
+              0L,
+              null,
+              null));
     }
   }
 
-  private static final String[] CONTROL_KEYS = {"mode", OutsideRequest.CONTROL_KEY, "policy"};
-
   /**
-   * The detection mode, whether a finding outside a request blocks, and the control file that
-   * steers them. {@link #poll} is one polling step: the poller thread calls it, and so can a test,
-   * without the thread.
+   * The detection mode, whether a finding outside a request blocks, per-algorithm switches, and
+   * the control file that steers them. {@link #poll} is one polling step: the poller thread calls
+   * it, and so can a test, without the thread.
    */
   static final class ControlState {
     private final Settings startup;
@@ -199,11 +226,16 @@ public final class RaspRuntime {
     private volatile String applied;
 
     ControlState(Mode startup) {
-      this(startup, OutsideRequest.DEFAULT_BLOCKS);
+      this(startup, OutsideRequest.DEFAULT_BLOCKS, false);
     }
 
     ControlState(Mode startup, boolean outsideRequestBlocks) {
-      this.startup = new Settings(startup, outsideRequestBlocks);
+      this(startup, outsideRequestBlocks, false);
+    }
+
+    ControlState(Mode startup, boolean outsideRequestBlocks, boolean standalone) {
+      this.startup =
+          new Settings(ControlSnapshot.startup(toStartupMode(startup), standalone, outsideRequestBlocks));
       this.current = this.startup;
     }
 
@@ -213,6 +245,14 @@ public final class RaspRuntime {
 
     Settings settings() {
       return current;
+    }
+
+    ControlSnapshot snapshot() {
+      return current.snapshot;
+    }
+
+    boolean isAlgorithmEnabled(String algorithm) {
+      return current.snapshot.isAlgorithmEnabled(algorithm);
     }
 
     /**
@@ -257,32 +297,15 @@ public final class RaspRuntime {
       if (text.equals(applied)) {
         return;
       }
-      Object[] values;
+      ControlDocument.Parsed parsed;
       try {
-        // Only one complete JSON object counts, and only its top-level members.
-        values = ControlDocument.topLevelValues(text, CONTROL_KEYS);
+        // Only one complete RFC 8259 JSON object counts, and only its top-level members.
+        parsed = ControlDocument.parse(text);
       } catch (IllegalArgumentException malformed) {
         return; // keep the last good state and record nothing
       }
       applied = text;
-      Settings now = current;
-      // An unrecognised mode changes nothing.
-      Mode parsed = values[0] instanceof String ? parseMode((String) values[0]) : null;
-      // The cloud's outside_request travels in the policy and leaves with it; a document without a policy has none.
-      boolean policyPermits = OutsideRequest.policyPermitsBlocking(values[2] instanceof String ? (String) values[2] : null);
-      current = new Settings(parsed != null ? parsed : now.mode, outsideRequest(values[1], now), policyPermits);
-    }
-
-    /**
-     * The host's {@code outside_request} a document sets: absent or null returns the start-up value,
-     * a value nobody accepts changes nothing, as an unrecognised mode does.
-     */
-    private boolean outsideRequest(Object value, Settings now) {
-      if (value == null) {
-        return startup.hostOutsideRequestBlocks;
-      }
-      Boolean parsed = value instanceof String ? OutsideRequest.parse((String) value) : null;
-      return parsed != null ? parsed.booleanValue() : now.hostOutsideRequestBlocks;
+      current = new Settings(current.snapshot.apply(parsed, startup.snapshot));
     }
 
     private void restoreStartup() {
@@ -353,7 +376,7 @@ public final class RaspRuntime {
       this.baked = baked;
       this.initial = initial;
       this.controlPath = initial.controlPath;
-      this.control = new ControlState(initial.mode, initial.outsideRequestBlocks);
+      this.control = new ControlState(initial.mode, initial.outsideRequestBlocks, initial.standalone);
       this.sync = sync;
       this.sampleRate = initial.latencySample;
       this.writerEnabled = isFileLogTarget(initial.logPath);
@@ -618,6 +641,16 @@ public final class RaspRuntime {
 
   static Mode mode() {
     return started().control.mode();
+  }
+
+  /** Immutable snapshot of the active control state (mode, outside_request, algorithm switches). */
+  static ControlSnapshot controlSnapshot() {
+    return started().control.snapshot();
+  }
+
+  /** True unless the control file explicitly disables {@code algorithm} (by canonical ID or alias). */
+  static boolean isAlgorithmEnabled(String algorithm) {
+    return started().control.isAlgorithmEnabled(algorithm);
   }
 
   /** One polling step of the started runtime against {@code path}, as the poller makes it. Tests only. */

@@ -1,5 +1,8 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.decision.ControlSnapshot;
+import io.ohmyrasp.agent.decision.Decision;
+import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.http.ServletContracts;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.file.HostReadPath;
@@ -2695,31 +2698,43 @@ public final class OhMyRaspHooks {
     // the daemon/operator control file. Unset mode keeps legacy behavior.
     // One snapshot for the whole decision: mode, switches and policy always belong together.
     AgentRuntime.ControlState runtime = AgentRuntime.get().state();
-    if (!runtime.detectionEnabled() || !runtime.isAlgorithmEnabled(value.algorithm())) {
+    ControlSnapshot control = runtime.snapshot();
+    if (!control.detectionEnabled() || !control.isAlgorithmEnabled(value.algorithm())) {
       return;
     }
     long ruleEvaluationStarted = System.nanoTime();
     PolicyEvaluation policyEvaluation = runtime.policy().evaluate(value, runtime.policyAgentKey());
     long ruleEvaluationUs = elapsedMicros(ruleEvaluationStarted);
+    DecisionCore.PolicyAction policyAction;
     if (policyEvaluation.ignored()) {
+      policyAction = DecisionCore.PolicyAction.IGNORE;
+    } else if (!policyEvaluation.controlled()) {
+      policyAction = DecisionCore.PolicyAction.UNCONTROLLED;
+    } else if ("block".equalsIgnoreCase(policyEvaluation.detection().action())) {
+      policyAction = DecisionCore.PolicyAction.BLOCK;
+    } else {
+      policyAction = DecisionCore.PolicyAction.LOG;
+    }
+    Detection event = policyEvaluation.ignored() ? value : policyEvaluation.detection();
+    Decision decision =
+        DecisionCore.decide(
+            new DecisionCore.Finding(
+                event.algorithm(),
+                event.details().get("decision_basis"),
+                event.requiresExplicitRule(),
+                policyAction),
+            control,
+            DecisionCore.RequestEvidence.forPrimary(
+                activeRequest(event),
+                AgentOwnIo.active(),
+                legacyBlockEnabled(),
+                forceBlockEnabled()));
+    if (decision.suppressed()) {
       return;
     }
-    Detection event = policyEvaluation.detection();
-    boolean blockScope = blockScope(value, runtime.outsideRequestBlocks());
-    if (!policyEvaluation.controlled()
-        && (legacyBlockEnabled() || runtime.mode() == DetectionMode.BLOCK)
-        && blockScope) {
-      event = value.withAction("block");
-    }
-    if (forceBlockEnabled() && blockScope && !value.requiresExplicitRule()) {
-      event = event.withAction("block");
-    }
-    boolean willBlock = runtime.blockingAllowed() && "block".equalsIgnoreCase(event.action()) && blockScope;
+    boolean willBlock = decision.blocks();
     if (!willBlock && repeatedObservation != null && repeatedObservation.test(event.algorithm())) return;
-    Detection recorded = event;
-    if (!willBlock && "block".equalsIgnoreCase(event.action())) {
-      recorded = event.withAction(runtime.mode() == DetectionMode.MONITOR ? "monitor" : "log");
-    }
+    Detection recorded = decision.action.equals(event.action()) ? event : event.withAction(decision.action);
     if (!willBlock && "request".equals(recorded.hook()) && DISPATCH.inspectingRequest()) {
       RequestContext r = recorded.request();
       if (DISPATCH.repeatedAdmission(List.of(recorded.algorithm(), recorded.action(), recorded.details(),
