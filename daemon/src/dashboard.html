@@ -171,6 +171,20 @@
       </div>
     </div>
   </div>
+
+  <div class="row" style="margin-top:14px;">
+    <div class="card span12">
+      <h3>Per-rule timing telemetry <span class="pill muted" id="rule-timing-count">0 rules</span></h3>
+      <div style="max-height: 360px; overflow:auto; border:1px solid var(--line); border-radius:10px;">
+        <table>
+          <thead><tr>
+            <th>Hook</th><th>Algorithm</th><th>Executions</th><th>Blocked</th><th>Avg µs</th><th>Max µs</th><th>Total ms</th>
+          </tr></thead>
+          <tbody id="ruleTimingRows"><tr><td colspan="7" class="empty">No per-rule timing telemetry yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
 </main>
 
 <script>
@@ -409,6 +423,45 @@ function renderRows(events){
   }
 }
 
+function renderRuleTimings(ruleTimings){
+  const tb = $('ruleTimingRows');
+  tb.textContent = '';
+  const list = Array.isArray(ruleTimings) ? ruleTimings : [];
+  $('rule-timing-count').textContent = fmt(list.length) + ' rules';
+  if(list.length === 0){
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 7;
+    td.className = 'empty';
+    td.textContent = 'No per-rule timing telemetry yet.';
+    tr.appendChild(td);
+    tb.appendChild(tr);
+    return;
+  }
+  for(const item of list){
+    const tr = document.createElement('tr');
+    const avgUs = Number(item.avg_us ?? 0);
+    const maxUs = Number(item.max_ns ?? 0) / 1000;
+    const totalMs = Number(item.total_ns ?? 0) / 1000000;
+    const cells = [
+      String(item.hook ?? ''),
+      String(item.algorithm ?? ''),
+      fmt(item.executions),
+      fmt(item.blocked),
+      Number.isFinite(avgUs) ? avgUs.toFixed(2) : '0.00',
+      Number.isFinite(maxUs) ? maxUs.toFixed(2) : '0.00',
+      Number.isFinite(totalMs) ? totalMs.toFixed(3) : '0.000',
+    ];
+    for(const val of cells){
+      const td = document.createElement('td');
+      td.className = 'mono';
+      td.textContent = val;
+      tr.appendChild(td);
+    }
+    tb.appendChild(tr);
+  }
+}
+
 async function tick(force){
   if(paused && !force) return;
   try {
@@ -439,6 +492,7 @@ async function tick(force){
           : '. The agent is not applying the daemon state shown here.')
       : (replaced ? 'Note: ' + replaced.message + '.' : '');
     renderAlgos(st.by_algorithm);
+    renderRuleTimings(st.rule_timings);
 
     const hook = $('fHook').value.trim();
     const action = $('fAction').value.trim();

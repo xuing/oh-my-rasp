@@ -33,6 +33,17 @@ pub fn now_rfc3339() -> String {
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".into())
 }
 
+/// Current UTC time truncated to the start of the minute as RFC3339 (e.g. `2026-06-06T12:00:00Z`),
+/// matching ClickHouse `rule_overhead_rollups_v2` minute buckets.
+pub fn now_minute_rfc3339() -> String {
+    OffsetDateTime::now_utc()
+        .replace_second(0)
+        .and_then(|t| t.replace_nanosecond(0))
+        .ok()
+        .and_then(|t| t.format(&Rfc3339).ok())
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
+}
+
 /// Epoch milliseconds as an RFC3339 UTC string (`2026-01-01T00:00:00Z`, with a fraction only when
 /// the milliseconds are not zero). `None` for a negative value or one beyond year 9999.
 pub fn epoch_millis_rfc3339(millis: i64) -> Option<String> {

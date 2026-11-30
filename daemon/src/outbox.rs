@@ -9,7 +9,7 @@
 //! - `deadletter.ndjson` (`0600`): bounded rotating dead-letter file (`10 MiB`,
 //!   rotating to `deadletter.ndjson.1`) for permanently rejected payloads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -46,7 +46,7 @@ pub struct WalRecord {
 }
 
 /// Persisted read checkpoint in `outbox/outbox.ack.json`.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OutboxAck {
     pub segment: u64,
     pub offset: u64,
@@ -56,6 +56,14 @@ pub struct OutboxAck {
 #[derive(Debug, Clone)]
 pub struct PendingItem {
     pub record: WalRecord,
+    pub next_ack: OutboxAck,
+    pub record_bytes: u64,
+}
+
+/// Per-item WAL span `(next_ack, record_bytes)` used to compute the exact
+/// un-evicted delta under the outbox lock during batch acknowledgment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AckItemMeta {
     pub next_ack: OutboxAck,
     pub record_bytes: u64,
 }
@@ -123,6 +131,14 @@ struct Inner {
     pending_bytes: u64,
     dropped_total: u64,
     dead_lettered_total: u64,
+    /// `(segment, offset)` coordinates already written to `deadletter.ndjson`
+    /// while awaiting `outbox.ack.json` advancement, preventing duplicate
+    /// dead-letter entries if an ack write fails and retries.
+    dead_lettered_acks: HashSet<OutboxAck>,
+    #[cfg(test)]
+    fail_append_after_records: Option<usize>,
+    #[cfg(test)]
+    fail_ack_once: bool,
 }
 
 /// Thread-safe handle to the segmented WAL outbox.
@@ -253,6 +269,11 @@ impl Outbox {
             pending_bytes,
             dropped_total: 0,
             dead_lettered_total: 0,
+            dead_lettered_acks: HashSet::new(),
+            #[cfg(test)]
+            fail_append_after_records: None,
+            #[cfg(test)]
+            fail_ack_once: false,
         };
 
         let outbox = Self {
@@ -266,58 +287,122 @@ impl Outbox {
         Ok(outbox)
     }
 
-    /// Append a batch of detection records durably to the WAL (`0600` + `sync_all`),
+    /// Append a batch of records durably to the WAL (`0600` + `sync_all`),
     /// rolling segments at `4 MiB` / `2000` records and evicting the oldest closed
     /// segment if `max_pending` or `max_pending_bytes` is exceeded.
+    ///
+    /// On any write or sync failure, any partially appended bytes/segments from
+    /// this batch are rolled back (`set_len` / unlink) before returning `Err` so
+    /// the shipper never observes a prefix that the tailer will replay.
     pub fn append_batch(&self, records: &[WalRecord]) -> Result<OutboxStats> {
         let mut inner = self.inner.lock().expect("outbox mutex");
         if records.is_empty() {
             return Ok(inner.stats());
         }
+        // Pre-serialize every record before touching any file or in-memory state.
+        let mut serialized: Vec<Vec<u8>> = Vec::with_capacity(records.len());
+        for rec in records {
+            let mut line = serde_json::to_string(rec).context("serializing WAL record")?;
+            line.push('\n');
+            serialized.push(line.into_bytes());
+        }
+
         let seg_max_records = inner.opts.effective_segment_max_records();
         let seg_max_bytes = inner.opts.effective_segment_max_bytes();
 
-        for rec in records {
-            // Roll before appending if the current write segment is already full.
-            let current_meta = inner
-                .segments
-                .get(&inner.write_seg)
-                .copied()
-                .unwrap_or_default();
-            if current_meta.records >= seg_max_records
-                || (current_meta.bytes > 0 && current_meta.bytes >= seg_max_bytes)
-            {
-                inner.roll_write_segment()?;
+        // Snapshot pre-batch state for atomic rollback on mid-batch write/sync failure.
+        let start_write_seg = inner.write_seg;
+        let start_seg_existed = inner.segments.contains_key(&start_write_seg);
+        let start_seg_meta = inner
+            .segments
+            .get(&start_write_seg)
+            .copied()
+            .unwrap_or_default();
+        let start_pending_records = inner.pending_records;
+        let start_pending_bytes = inner.pending_bytes;
+        let start_wal_dir_needs_sync = inner.wal_dir_needs_sync;
+        let mut created_segs: Vec<u64> = Vec::new();
+
+        let write_result: Result<()> = (|| {
+            for line_bytes in &serialized {
+                #[cfg(test)]
+                if let Some(remaining) = inner.fail_append_after_records {
+                    if remaining == 0 {
+                        inner.fail_append_after_records = None;
+                        anyhow::bail!("injected WAL append failure");
+                    }
+                    inner.fail_append_after_records = Some(remaining - 1);
+                }
+                // Roll before appending if the current write segment is already full.
+                let current_meta = inner
+                    .segments
+                    .get(&inner.write_seg)
+                    .copied()
+                    .unwrap_or_default();
+                if current_meta.records >= seg_max_records
+                    || (current_meta.bytes > 0 && current_meta.bytes >= seg_max_bytes)
+                {
+                    inner.roll_write_segment()?;
+                }
+
+                let line_len = line_bytes.len() as u64;
+                let write_seg = inner.write_seg;
+                let is_new_seg = !inner.segments.contains_key(&write_seg);
+                let pre_len = inner.segments.get(&write_seg).map_or(0, |m| m.bytes);
+                let file = inner.ensure_write_file()?;
+                if is_new_seg && !created_segs.contains(&write_seg) {
+                    created_segs.push(write_seg);
+                }
+                write_record_or_truncate(file, pre_len, line_bytes)
+                    .context("appending record to WAL segment")?;
+
+                let meta = inner.segments.entry(write_seg).or_default();
+                meta.bytes += line_len;
+                meta.records += 1;
+                inner.pending_records += 1;
+                inner.pending_bytes += line_len;
             }
 
-            let mut line = serde_json::to_string(rec).context("serializing WAL record")?;
-            line.push('\n');
-            let line_bytes = line.as_bytes();
-            let line_len = line_bytes.len() as u64;
+            #[cfg(test)]
+            if inner.fail_append_after_records == Some(0) {
+                inner.fail_append_after_records = None;
+                anyhow::bail!("injected WAL sync failure after batch");
+            }
 
-            let write_seg = inner.write_seg;
-            let pre_len = inner.segments.get(&write_seg).map_or(0, |m| m.bytes);
-            let file = inner.ensure_write_file()?;
-            write_record_or_truncate(file, pre_len, line_bytes)
-                .context("appending record to WAL segment")?;
+            if let Some(file) = inner.write_file.as_mut() {
+                file.sync_all().context("syncing WAL segment")?;
+            }
+            if inner.wal_dir_needs_sync {
+                util::sync_parent_dir(&inner.wal_dir).context("syncing WAL directory")?;
+                inner.wal_dir_needs_sync = false;
+            }
+            Ok(())
+        })();
 
-            let meta = inner.segments.entry(write_seg).or_default();
-            meta.bytes += line_len;
-            meta.records += 1;
-            inner.pending_records += 1;
-            inner.pending_bytes += line_len;
-
-            // Enforce bounded retention by evicting the oldest closed segment.
-            inner.enforce_bounds()?;
+        if let Err(err) = write_result {
+            // Roll back partially written records/segments so the shipper never
+            // observes a prefix that the tailer will replay on retry.
+            inner.write_file.take();
+            for seg_id in created_segs {
+                inner.segments.remove(&seg_id);
+                let _ = std::fs::remove_file(segment_path(&inner.wal_dir, seg_id));
+            }
+            if start_seg_existed {
+                let start_path = segment_path(&inner.wal_dir, start_write_seg);
+                let _ = truncate_segment_nofollow(&start_path, start_seg_meta.bytes);
+                inner.segments.insert(start_write_seg, start_seg_meta);
+            } else {
+                inner.segments.remove(&start_write_seg);
+            }
+            inner.write_seg = start_write_seg;
+            inner.pending_records = start_pending_records;
+            inner.pending_bytes = start_pending_bytes;
+            inner.wal_dir_needs_sync = start_wal_dir_needs_sync;
+            return Err(err);
         }
 
-        if let Some(file) = inner.write_file.as_mut() {
-            file.sync_all().context("syncing WAL segment")?;
-        }
-        if inner.wal_dir_needs_sync {
-            util::sync_parent_dir(&inner.wal_dir).context("syncing WAL directory")?;
-            inner.wal_dir_needs_sync = false;
-        }
+        // Enforce bounded retention only after the full batch is durable on disk.
+        inner.enforce_bounds()?;
 
         Ok(inner.stats())
     }
@@ -405,7 +490,13 @@ impl Outbox {
                             received_at: now_rfc3339(),
                             raw: json!({ "corrupt_wal_line": trimmed }),
                         };
-                        let _ = inner.write_deadletter(&raw_rec, &format!("corrupt WAL: {err}"));
+                        if !inner.dead_lettered_acks.contains(&next_ack)
+                            && inner
+                                .write_deadletter(&raw_rec, &format!("corrupt WAL: {err}"))
+                                .is_ok()
+                        {
+                            inner.dead_lettered_acks.insert(next_ack);
+                        }
                         inner.advance_ack_locked(next_ack, 1, n as u64)?;
                     }
                 }
@@ -431,11 +522,52 @@ impl Outbox {
 
     /// Move a permanently rejected record to `deadletter.ndjson` (`0600`,
     /// bounded at `10 MiB` rotating) and atomically advance `outbox.ack.json`
-    /// past it so head-of-line blocking never occurs.
+    /// past it so head-of-line blocking never occurs. Idempotent across ack retries.
     pub fn dead_letter_and_ack(&self, item: &PendingItem, reason: &str) -> Result<OutboxStats> {
         let mut inner = self.inner.lock().expect("outbox mutex");
-        inner.write_deadletter(&item.record, reason)?;
+        if item.next_ack <= inner.ack {
+            return Ok(inner.stats());
+        }
+        if !inner.dead_lettered_acks.contains(&item.next_ack) {
+            inner.write_deadletter(&item.record, reason)?;
+            inner.dead_lettered_acks.insert(item.next_ack);
+        }
         inner.advance_ack_locked(item.next_ack, 1, item.record_bytes)?;
+        Ok(inner.stats())
+    }
+
+    /// Write any rejected records from a batch upload durably to `deadletter.ndjson`
+    /// first (skipping records already evicted or dead-lettered on an earlier failed
+    /// ack), then atomically advance `outbox.ack.json` subtracting ONLY batch items
+    /// strictly beyond the current `ack` cursor.
+    pub fn ack_batch_with_deadletters(
+        &self,
+        items: &[AckItemMeta],
+        dead_letters: &[(&WalRecord, OutboxAck, String)],
+    ) -> Result<OutboxStats> {
+        let mut inner = self.inner.lock().expect("outbox mutex");
+        for (record, item_ack, reason) in dead_letters {
+            if *item_ack <= inner.ack || inner.dead_lettered_acks.contains(item_ack) {
+                continue;
+            }
+            inner.write_deadletter(record, reason)?;
+            inner.dead_lettered_acks.insert(*item_ack);
+        }
+        let mut acked_records = 0usize;
+        let mut acked_bytes = 0u64;
+        let mut max_ack = inner.ack;
+        for meta in items {
+            if meta.next_ack > inner.ack {
+                acked_records += 1;
+                acked_bytes = acked_bytes.saturating_add(meta.record_bytes);
+                if meta.next_ack > max_ack {
+                    max_ack = meta.next_ack;
+                }
+            }
+        }
+        if acked_records > 0 {
+            inner.advance_ack_locked(max_ack, acked_records, acked_bytes)?;
+        }
         Ok(inner.stats())
     }
 
@@ -565,6 +697,7 @@ impl Inner {
             // Persist ack advancement BEFORE unlinking the evicted segment.
             persist_ack(&self.ack_path, next_ack)?;
             self.ack = next_ack;
+            self.dead_lettered_acks.retain(|&a| a > self.ack);
             self.segments.remove(&evict_id);
             let _ = std::fs::remove_file(&evict_path);
             let _ = util::sync_parent_dir(&self.wal_dir);
@@ -616,8 +749,14 @@ impl Inner {
         }
 
         // Durability invariant: persist `outbox.ack.json` BEFORE unlinking any segment.
+        #[cfg(test)]
+        if self.fail_ack_once {
+            self.fail_ack_once = false;
+            anyhow::bail!("injected outbox.ack.json persist failure");
+        }
         persist_ack(&self.ack_path, target)?;
         self.ack = target;
+        self.dead_lettered_acks.retain(|&a| a > self.ack);
         self.pending_records = self.pending_records.saturating_sub(acked_records);
         self.pending_bytes = self.pending_bytes.saturating_sub(acked_bytes);
 
@@ -683,6 +822,20 @@ impl Inner {
 
 fn segment_path(wal_dir: &Path, id: u64) -> PathBuf {
     wal_dir.join(format!("seg-{id:06}.ndjson"))
+}
+
+fn truncate_segment_nofollow(path: &Path, len: u64) -> io::Result<()> {
+    let mut opts = OpenOptions::new();
+    opts.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(util::O_NOFOLLOW);
+    }
+    let file = opts.open(path)?;
+    file.set_len(len)?;
+    file.sync_all()?;
+    Ok(())
 }
 
 fn rotated_deadletter_path(path: &Path) -> PathBuf {
@@ -1135,5 +1288,194 @@ mod tests {
             b"{\"seq\":1}\n",
             "partial bytes must be truncated back to pre_len"
         );
+    }
+
+    #[test]
+    fn mid_flight_segment_eviction_does_not_underflow_batch_ack_pending_counters() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = OutboxOptions {
+            max_pending: 6,
+            max_pending_bytes: 1024 * 1024,
+            segment_max_bytes: 1024 * 1024,
+            segment_max_records: 2,
+            deadletter_max_bytes: 1024 * 1024,
+        };
+        let ob = Outbox::open_with_options(dir.path(), opts).unwrap();
+
+        // Seg 1: [1, 2], Seg 2: [3, 4].
+        ob.append_batch(&[wal_record(1), wal_record(2), wal_record(3), wal_record(4)])
+            .unwrap();
+        let peeked = ob.peek_batch(4).unwrap();
+        assert_eq!(peeked.len(), 4);
+
+        // While the 4-item cross-segment batch is in flight, 4 more records arrive:
+        // Seg 3: [5, 6], Seg 4: [7, 8]. Retention evicts Seg 1 ([1, 2]), advancing ack
+        // to (seg 2, 0) with 6 live pending records ([3, 4, 5, 6, 7, 8]).
+        let after_append = ob
+            .append_batch(&[wal_record(5), wal_record(6), wal_record(7), wal_record(8)])
+            .unwrap();
+        assert_eq!(after_append.dropped_total, 2);
+        assert_eq!(after_append.pending, 6);
+
+        // Now ack all 4 peeked items (2 already evicted in Seg 1, 2 still live in Seg 2),
+        // with one evicted item (0) and one live item (2) marked rejected.
+        let metas: Vec<AckItemMeta> = peeked
+            .iter()
+            .map(|p| AckItemMeta {
+                next_ack: p.next_ack,
+                record_bytes: p.record_bytes,
+            })
+            .collect();
+        let dead_letters = vec![
+            (
+                &peeked[0].record,
+                peeked[0].next_ack,
+                "evicted reject".to_string(),
+            ),
+            (
+                &peeked[2].record,
+                peeked[2].next_ack,
+                "live reject".to_string(),
+            ),
+        ];
+        let after_ack = ob
+            .ack_batch_with_deadletters(&metas, &dead_letters)
+            .unwrap();
+        assert_eq!(
+            after_ack.pending, 4,
+            "only the 2 un-evicted items in Seg 2 must be subtracted from 6"
+        );
+        assert_eq!(
+            after_ack.dead_lettered_total, 1,
+            "evicted item must not be dead-lettered after retention already dropped it"
+        );
+
+        let remaining = ob.peek_batch(10).unwrap();
+        let seqs: Vec<i64> = remaining
+            .iter()
+            .map(|p| p.record.raw["seq"].as_i64().unwrap())
+            .collect();
+        assert_eq!(seqs, vec![5, 6, 7, 8]);
+        let expected_bytes: u64 = remaining.iter().map(|p| p.record_bytes).sum();
+        assert_eq!(after_ack.pending_bytes, expected_bytes);
+    }
+
+    #[test]
+    fn append_batch_failure_rolls_back_active_segment_and_newly_created_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = OutboxOptions {
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+            segment_max_bytes: 1024 * 1024,
+            segment_max_records: 2,
+            deadletter_max_bytes: 1024 * 1024,
+        };
+        let ob = Outbox::open_with_options(dir.path(), opts).unwrap();
+
+        // Seed Seg 1 with 1 record.
+        let initial = ob.append_batch(&[wal_record(1)]).unwrap();
+        let seg1_path = dir.path().join("outbox/seg-000001.ndjson");
+        let seg2_path = dir.path().join("outbox/seg-000002.ndjson");
+        let pre_len = std::fs::metadata(&seg1_path).unwrap().len();
+        assert_eq!(initial.pending, 1);
+
+        // Inject failure after 2 records written (record 0 goes to Seg 1, rolls to new Seg 2,
+        // record 1 goes to Seg 2, then fails before record 2).
+        ob.inner.lock().unwrap().fail_append_after_records = Some(2);
+        let err = ob
+            .append_batch(&[wal_record(2), wal_record(3), wal_record(4)])
+            .unwrap_err();
+        assert!(err.to_string().contains("injected WAL append failure"));
+
+        assert!(
+            !seg2_path.exists(),
+            "newly created segment must be unlinked on batch rollback"
+        );
+        assert_eq!(
+            std::fs::metadata(&seg1_path).unwrap().len(),
+            pre_len,
+            "active segment must be truncated back to pre-batch length"
+        );
+        assert_eq!(ob.stats().pending, 1);
+        assert_eq!(ob.stats().pending_bytes, initial.pending_bytes);
+        let peeked = ob.peek_batch(10).unwrap();
+        assert_eq!(peeked.len(), 1);
+        assert_eq!(peeked[0].record.raw["seq"], 1);
+
+        // Also test sync failure right after writing the full batch.
+        ob.inner.lock().unwrap().fail_append_after_records = Some(2);
+        let err2 = ob
+            .append_batch(&[wal_record(2), wal_record(3)])
+            .unwrap_err();
+        assert!(err2.to_string().contains("injected WAL sync failure"));
+        assert!(!seg2_path.exists());
+        assert_eq!(std::fs::metadata(&seg1_path).unwrap().len(), pre_len);
+        assert_eq!(ob.stats().pending, 1);
+
+        // Clean retry commits the full batch cleanly with zero duplicate prefix.
+        ob.append_batch(&[wal_record(2), wal_record(3), wal_record(4)])
+            .unwrap();
+        let seqs: Vec<i64> = ob
+            .peek_batch(10)
+            .unwrap()
+            .iter()
+            .map(|p| p.record.raw["seq"].as_i64().unwrap())
+            .collect();
+        assert_eq!(seqs, vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn dead_letter_ack_retry_is_idempotent_without_duplicate_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let ob = Outbox::open(&BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        })
+        .unwrap();
+
+        ob.append_batch(&[wal_record(1), wal_record(2), wal_record(3)])
+            .unwrap();
+        let peeked = ob.peek_batch(3).unwrap();
+        let metas: Vec<AckItemMeta> = peeked
+            .iter()
+            .map(|p| AckItemMeta {
+                next_ack: p.next_ack,
+                record_bytes: p.record_bytes,
+            })
+            .collect();
+        let dead_letters = vec![
+            (&peeked[0].record, peeked[0].next_ack, "bad 0".to_string()),
+            (&peeked[2].record, peeked[2].next_ack, "bad 2".to_string()),
+        ];
+
+        // First attempt writes deadletters then fails while persisting outbox.ack.json.
+        ob.inner.lock().unwrap().fail_ack_once = true;
+        let err = ob
+            .ack_batch_with_deadletters(&metas, &dead_letters)
+            .unwrap_err();
+        assert!(err.to_string().contains("injected outbox.ack.json"));
+        assert_eq!(ob.stats().pending, 3);
+        assert_eq!(ob.stats().dead_lettered_total, 2);
+
+        // Retry succeeds WITHOUT duplicating the two deadletter entries!
+        let stats = ob
+            .ack_batch_with_deadletters(&metas, &dead_letters)
+            .unwrap();
+        assert_eq!(stats.pending, 0);
+        assert_eq!(stats.dead_lettered_total, 2);
+        let dl_text = std::fs::read_to_string(dir.path().join("deadletter.ndjson")).unwrap();
+        assert_eq!(dl_text.lines().count(), 2);
+
+        // Single-item dead_letter_and_ack is likewise idempotent across an ack retry.
+        ob.append_batch(&[wal_record(4)]).unwrap();
+        let single = ob.peek_batch(1).unwrap().pop().unwrap();
+        ob.inner.lock().unwrap().fail_ack_once = true;
+        assert!(ob.dead_letter_and_ack(&single, "poison").is_err());
+        let after_single = ob.dead_letter_and_ack(&single, "poison").unwrap();
+        assert_eq!(after_single.pending, 0);
+        assert_eq!(after_single.dead_lettered_total, 3);
+        let dl_text2 = std::fs::read_to_string(dir.path().join("deadletter.ndjson")).unwrap();
+        assert_eq!(dl_text2.lines().count(), 3);
     }
 }

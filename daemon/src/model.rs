@@ -67,6 +67,28 @@ pub enum EventClass {
 pub const MAX_DIAGNOSTIC_CHARS: usize = 512;
 /// The most entries of a list member (`looked_for`, `found`) the typed view of a diagnostic keeps.
 pub const MAX_DIAGNOSTIC_LIST: usize = 16;
+/// Maximum number of per-rule timing entries accepted from one `rule_timing` telemetry line.
+pub const MAX_RULE_TIMING_ENTRIES_PER_LINE: usize = 512;
+/// Maximum character length of `hook` or `algorithm` labels inside `rule_timing` telemetry.
+pub const MAX_RULE_TIMING_LABEL_CHARS: usize = 128;
+
+/// One per-rule timing entry from an agent's `rule_timing` telemetry window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleTimingSample {
+    pub hook: String,
+    pub algorithm: String,
+    pub executions: u64,
+    pub blocked: u64,
+    pub total_ns: u64,
+    pub max_ns: u64,
+}
+
+/// Parsed `kind: "telemetry", telemetry: "rule_timing"` spool record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleTimingBatch {
+    pub window_ms: u64,
+    pub rules: Vec<RuleTimingSample>,
+}
 
 /// Which writer produced a diagnostic line: the primary agent names it in a `diagnostic` member
 /// next to `"kind":"diagnostic"`; a backport agent has no `kind` and names it in `event`.
@@ -236,6 +258,54 @@ impl AgentEvent {
         matches!(self.diagnostic_name(), Some((_, "hook_miss_suppressed")))
     }
 
+    /// Parse a 5.1 per-rule timing telemetry line (`kind: "telemetry"`,
+    /// `telemetry: "rule_timing"`). Returns `None` for `hook_latency` telemetry
+    /// lines and for all non-telemetry classes.
+    pub fn rule_timing(&self) -> Option<RuleTimingBatch> {
+        if self.class() != EventClass::Telemetry {
+            return None;
+        }
+        if self.raw.get("telemetry").and_then(Value::as_str) != Some("rule_timing") {
+            return None;
+        }
+        let window_ms = u64_field(&self.raw, "window_ms").unwrap_or(0);
+        let mut rules = Vec::new();
+        if let Some(items) = self.raw.get("rules").and_then(Value::as_array) {
+            for item in items.iter().take(MAX_RULE_TIMING_ENTRIES_PER_LINE) {
+                if !item.is_object() {
+                    continue;
+                }
+                let Some(hook) = str_field(item, "hook")
+                    .map(|s| truncate_to(s.trim(), MAX_RULE_TIMING_LABEL_CHARS))
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let Some(algorithm) = str_field(item, "algorithm")
+                    .map(|s| truncate_to(s.trim(), MAX_RULE_TIMING_LABEL_CHARS))
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let Some(executions) = u64_field(item, "executions") else {
+                    continue;
+                };
+                let blocked = u64_field(item, "blocked").unwrap_or(0);
+                let total_ns = u64_field(item, "total_ns").unwrap_or(0);
+                let max_ns = u64_field(item, "max_ns").unwrap_or(0);
+                rules.push(RuleTimingSample {
+                    hook,
+                    algorithm,
+                    executions,
+                    blocked,
+                    total_ns,
+                    max_ns,
+                });
+            }
+        }
+        Some(RuleTimingBatch { window_ms, rules })
+    }
+
     /// True when this event is a security detection: not telemetry, not a lifecycle line and
     /// not a kind the daemon does not know.
     pub fn is_detection(&self) -> bool {
@@ -347,6 +417,7 @@ impl AgentEvent {
     /// Build the `/events/attack` request body and attach the deterministic
     /// `client_event_id` inside `attributes` (keeping top-level keys strictly
     /// within the `SecurityEventInput` OpenAPI schema).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn to_cloud_attack_with_id(&self, ident: &CloudIdentity, client_event_id: &str) -> Value {
         let mut body = self.to_cloud_attack(ident);
         if !client_event_id.is_empty()
@@ -358,6 +429,214 @@ impl AgentEvent {
             );
         }
         body
+    }
+
+    /// Build a `SecurityEventBatchItem` for `POST /api/v1/events/batch`.
+    ///
+    /// - Security detections become `type: "attack"`.
+    /// - Deduplicated `HookMiss` diagnostics become `type: "error"`, `hook: "diagnostic"`,
+    ///   `algorithm: "hook_miss"` (never `type: "attack"`).
+    /// - All other event classes (`Telemetry`, `Lifecycle`, `Ignored`, and
+    ///   `hook_miss_suppressed`) return `None` and are never uploaded via `/events/batch`.
+    pub fn to_cloud_batch_item(
+        &self,
+        ident: &CloudIdentity,
+        client_event_id: &str,
+    ) -> Option<BatchEventItem> {
+        let trimmed_id = client_event_id.trim();
+        let client_event_id =
+            (!trimmed_id.is_empty()).then(|| truncate_to(trimmed_id, MAX_CLIENT_EVENT_ID_CHARS));
+        let (policy_id, policy_version) = match &ident.policy_id {
+            Some(pid) if !pid.is_empty() => (
+                Some(pid.clone()),
+                (ident.policy_version > 0).then_some(ident.policy_version),
+            ),
+            _ => (None, None),
+        };
+        let occurred_at = if self.timestamp.is_empty() {
+            self.received_at.clone()
+        } else {
+            self.timestamp.clone()
+        };
+
+        match self.class() {
+            EventClass::Detection => {
+                let mut attributes = Map::new();
+                attributes.insert("action".into(), Value::String(self.action.clone()));
+                attributes.insert("confidence".into(), json!(self.confidence));
+                if let Some(latency) = self.latency_us {
+                    attributes.insert("latency_us".into(), json!(latency));
+                }
+                if let Some(details) = self.raw.get("details").and_then(Value::as_object) {
+                    for (k, v) in details {
+                        attributes.insert(format!("detail.{k}"), v.clone());
+                    }
+                }
+                if let Some(request) = self.raw.get("request").and_then(Value::as_object) {
+                    for key in ["method", "uri", "query"] {
+                        if let Some(v) = request.get(key) {
+                            attributes.insert(format!("request.{key}"), v.clone());
+                        }
+                    }
+                }
+                Some(BatchEventItem {
+                    client_event_id,
+                    event_type: "attack".into(),
+                    policy_id,
+                    policy_version,
+                    hook: self.hook.clone(),
+                    algorithm: self.algorithm.clone(),
+                    severity: self.severity().into(),
+                    message: if self.message.is_empty() {
+                        "agent event".into()
+                    } else {
+                        self.message.clone()
+                    },
+                    occurred_at,
+                    attributes,
+                })
+            }
+            EventClass::Diagnostic => {
+                let miss = self.hook_miss()?;
+                let mut attributes = Map::new();
+                attributes.insert("diagnostic".into(), Value::String("hook_miss".into()));
+                attributes.insert(
+                    "format".into(),
+                    Value::String(match miss.format {
+                        DiagnosticFormat::Primary => "primary".into(),
+                        DiagnosticFormat::Backport => "backport".into(),
+                    }),
+                );
+                attributes.insert("unit".into(), Value::String(miss.unit.clone()));
+                attributes.insert("class".into(), Value::String(miss.class.clone()));
+                attributes.insert("reason".into(), Value::String(miss.reason.clone()));
+                if let Some(exception) = &miss.exception {
+                    attributes.insert("exception".into(), Value::String(exception.clone()));
+                }
+                if !miss.looked_for.is_empty() {
+                    attributes.insert("looked_for".into(), json!(miss.looked_for));
+                }
+                if let Some(omitted) = miss.looked_for_omitted {
+                    attributes.insert("looked_for_omitted".into(), json!(omitted));
+                }
+                if !miss.found.is_empty() {
+                    attributes.insert("found".into(), json!(miss.found));
+                }
+                if let Some(omitted) = miss.found_omitted {
+                    attributes.insert("found_omitted".into(), json!(omitted));
+                }
+                if let Some(code_source) = &miss.code_source {
+                    attributes.insert("code_source".into(), Value::String(code_source.clone()));
+                }
+                if let Some(code_source_path) = &miss.code_source_path {
+                    attributes.insert(
+                        "code_source_path".into(),
+                        Value::String(code_source_path.clone()),
+                    );
+                }
+                if let Some(version) = &miss.implementation_version {
+                    attributes.insert(
+                        "implementation_version".into(),
+                        Value::String(version.clone()),
+                    );
+                }
+                let message = if !self.message.is_empty() {
+                    truncate_chars(&self.message)
+                } else {
+                    format!(
+                        "Hook {} did not apply to {} ({})",
+                        if miss.unit.is_empty() {
+                            "unknown"
+                        } else {
+                            miss.unit.as_str()
+                        },
+                        if miss.class.is_empty() {
+                            "unknown"
+                        } else {
+                            miss.class.as_str()
+                        },
+                        if miss.reason.is_empty() {
+                            "hook_miss"
+                        } else {
+                            miss.reason.as_str()
+                        }
+                    )
+                };
+                Some(BatchEventItem {
+                    client_event_id,
+                    event_type: "error".into(),
+                    policy_id,
+                    policy_version,
+                    hook: "diagnostic".into(),
+                    algorithm: "hook_miss".into(),
+                    severity: "medium".into(),
+                    message,
+                    occurred_at,
+                    attributes,
+                })
+            }
+            EventClass::Telemetry | EventClass::Lifecycle | EventClass::Ignored => None,
+        }
+    }
+}
+
+/// Maximum `client_event_id` length accepted by the control plane `/api/v1/events/batch`.
+pub const MAX_CLIENT_EVENT_ID_CHARS: usize = 128;
+
+/// One item inside `POST /api/v1/events/batch` (`SecurityEventBatchItem` in `api/api/openapi.yaml`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BatchEventItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_event_id: Option<String>,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_version: Option<i64>,
+    pub hook: String,
+    pub algorithm: String,
+    pub severity: String,
+    pub message: String,
+    pub occurred_at: String,
+    pub attributes: Map<String, Value>,
+}
+
+impl BatchEventItem {
+    /// Convert this batch item into the legacy single-event `SecurityEventInput` body for
+    /// `POST /api/v1/events/{type}`, carrying `client_event_id` inside `attributes`.
+    pub fn to_single_event_body(&self, ident: &CloudIdentity) -> Value {
+        let mut attributes = self.attributes.clone();
+        if let Some(id) = &self.client_event_id
+            && !id.is_empty()
+        {
+            attributes.insert("client_event_id".into(), Value::String(id.clone()));
+        }
+        let mut body = Map::new();
+        body.insert("application_id".into(), Value::String(ident.app_id.clone()));
+        body.insert(
+            "environment_id".into(),
+            Value::String(ident.environment_id.clone()),
+        );
+        body.insert("agent_id".into(), Value::String(ident.agent_id.clone()));
+        if let Some(policy_id) = &self.policy_id {
+            body.insert("policy_id".into(), Value::String(policy_id.clone()));
+            if let Some(version) = self.policy_version
+                && version > 0
+            {
+                body.insert("policy_version".into(), json!(version));
+            }
+        }
+        body.insert("hook".into(), Value::String(self.hook.clone()));
+        body.insert("algorithm".into(), Value::String(self.algorithm.clone()));
+        body.insert("severity".into(), Value::String(self.severity.clone()));
+        body.insert("message".into(), Value::String(self.message.clone()));
+        body.insert(
+            "occurred_at".into(),
+            Value::String(self.occurred_at.clone()),
+        );
+        body.insert("attributes".into(), Value::Object(attributes));
+        Value::Object(body)
     }
 }
 
@@ -389,7 +668,12 @@ const HOOK_MISS_SUPPRESSED_EVENT: &str = "ohmyrasp-hook-miss-suppressed";
 
 /// `text` cut to [`MAX_DIAGNOSTIC_CHARS`] characters, on a character boundary.
 fn truncate_chars(text: &str) -> String {
-    match text.char_indices().nth(MAX_DIAGNOSTIC_CHARS) {
+    truncate_to(text, MAX_DIAGNOSTIC_CHARS)
+}
+
+/// `text` cut to `max_chars` characters, on a character boundary.
+fn truncate_to(text: &str, max_chars: usize) -> String {
+    match text.char_indices().nth(max_chars) {
         Some((end, _)) => text[..end].to_string(),
         None => text.to_string(),
     }
@@ -474,6 +758,17 @@ fn str_field(value: &Value, key: &str) -> Option<String> {
 fn int_field(value: &Value, key: &str) -> Option<i64> {
     let v = value.get(key)?;
     v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))
+}
+
+fn u64_field(value: &Value, key: &str) -> Option<u64> {
+    let v = value.get(key)?;
+    v.as_u64()
+        .or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok()))
+        .or_else(|| {
+            v.as_f64()
+                .filter(|f| f.is_finite() && *f >= 0.0 && *f <= u64::MAX as f64)
+                .map(|f| f as u64)
+        })
 }
 
 #[cfg(test)]
@@ -768,5 +1063,132 @@ mod tests {
         assert_eq!(body["occurred_at"], "2026-06-06T12:00:01Z");
         let body = at("1767225600000").to_cloud_attack(&ident);
         assert_eq!(body["occurred_at"], "2026-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn batch_item_matches_single_event_attack_and_maps_hook_miss_to_error() {
+        let ident = CloudIdentity {
+            app_id: "app1".into(),
+            environment_id: "env1".into(),
+            agent_id: "agent1".into(),
+            policy_id: Some("pol1".into()),
+            policy_version: 3,
+        };
+
+        // 1. Detection -> type "attack", and single-event conversion matches to_cloud_attack_with_id.
+        let det = parse(
+            r#"{"timestamp":"2026-06-06T12:00:00Z","hook":"sql","algorithm":"sqli","action":"block","confidence":92,"message":"sqli","latency_us":17,"details":{"q":"1=1"},"request":{"method":"GET","uri":"/x","query":"a=1"}}"#,
+        );
+        let item = det
+            .to_cloud_batch_item(&ident, "evt_123")
+            .expect("detection batch item");
+        assert_eq!(item.event_type, "attack");
+        assert_eq!(item.client_event_id.as_deref(), Some("evt_123"));
+        assert_eq!(item.hook, "sql");
+        assert_eq!(item.algorithm, "sqli");
+        assert_eq!(item.severity, "critical");
+        assert_eq!(
+            item.to_single_event_body(&ident),
+            det.to_cloud_attack_with_id(&ident, "evt_123")
+        );
+
+        // 2. HookMiss (primary and backport) -> type "error", hook "diagnostic", algorithm "hook_miss", NEVER "attack".
+        for line in [
+            r#"{"timestamp":"2026-06-06T12:00:00Z","kind":"diagnostic","diagnostic":"hook_miss","unit":"SqlHookModule","class":"org.example.Foo","reason":"no_agent_call","code_source":"foo.jar","implementation_version":"1.2.3","looked_for":["m()V"],"found":["n()V"]}"#,
+            r#"{"timestamp":1767225600000,"event":"ohmyrasp-hook-miss","unit":"JavaNJdbcTransformer","class":"org.example.Bar","reason":"transform_failed","exception":"boom"}"#,
+        ] {
+            let ev = parse(line);
+            let item = ev
+                .to_cloud_batch_item(&ident, "evt_hm")
+                .expect("hook_miss batch item");
+            assert_eq!(item.event_type, "error");
+            assert_ne!(item.event_type, "attack");
+            assert_eq!(item.hook, "diagnostic");
+            assert_eq!(item.algorithm, "hook_miss");
+            assert_eq!(item.severity, "medium");
+            assert!(!item.message.is_empty());
+            assert_eq!(item.attributes["diagnostic"], json!("hook_miss"));
+        }
+
+        // 3. Suppressed diagnostic, telemetry, lifecycle, and ignored never become batch items.
+        for non_batch in [
+            r#"{"kind":"diagnostic","diagnostic":"hook_miss_suppressed","limit":32}"#,
+            r#"{"kind":"telemetry","hook":"http_request","algorithm":"hook_latency","latency_us":10}"#,
+            r#"{"event":"ohmyrasp-java17-agent-start","java_version":"17.0.1","agent_args":"secret=hunter2"}"#,
+            r#"{"kind":"unknown_future_kind"}"#,
+        ] {
+            let ev = parse(non_batch);
+            assert!(
+                ev.to_cloud_batch_item(&ident, "evt_skip").is_none(),
+                "{non_batch} must not produce a batch item"
+            );
+        }
+    }
+
+    #[test]
+    fn agent_info_never_retains_agent_args() {
+        let ev = parse(
+            r#"{"event":"ohmyrasp-java17-agent-start","java_version":"17.0.10","java_vendor":"Temurin","agent_args":"token=hunter2,cloud_secret=topsecret"}"#,
+        );
+        let info = ev.agent_info();
+        assert_eq!(info.line, "java17");
+        assert_eq!(info.java_version, "17.0.10");
+        let serialized = serde_json::to_string(&info).unwrap();
+        assert!(!serialized.contains("agent_args"));
+        assert!(!serialized.contains("hunter2"));
+        assert!(!serialized.contains("topsecret"));
+    }
+
+    #[test]
+    fn parses_rule_timing_telemetry_without_interfering_with_hook_latency_or_detections() {
+        let rt_line = r#"{"timestamp":"2026-06-06T12:00:30Z","kind":"telemetry","telemetry":"rule_timing","window_ms":30000,"rules":[{"hook":"sql","algorithm":"sql_regex","executions":1500,"blocked":4,"total_ns":75000000,"max_ns":850000},{"hook":"command","algorithm":"command_userinput","executions":200,"blocked":0,"total_ns":4000000,"max_ns":120000},{"hook":"","algorithm":"skip_empty_hook","executions":10},{"hook":"sql","algorithm":"skip_neg","executions":-1}]}"#;
+        let ev = parse(rt_line);
+        assert_eq!(ev.class(), EventClass::Telemetry);
+        assert!(!ev.is_detection());
+        assert!(
+            ev.to_cloud_batch_item(&CloudIdentity::default(), "evt_rt")
+                .is_none()
+        );
+
+        let batch = ev.rule_timing().expect("parsed rule_timing batch");
+        assert_eq!(batch.window_ms, 30_000);
+        assert_eq!(batch.rules.len(), 2);
+        assert_eq!(
+            batch.rules[0],
+            RuleTimingSample {
+                hook: "sql".into(),
+                algorithm: "sql_regex".into(),
+                executions: 1500,
+                blocked: 4,
+                total_ns: 75_000_000,
+                max_ns: 850_000,
+            }
+        );
+        assert_eq!(
+            batch.rules[1],
+            RuleTimingSample {
+                hook: "command".into(),
+                algorithm: "command_userinput".into(),
+                executions: 200,
+                blocked: 0,
+                total_ns: 4_000_000,
+                max_ns: 120_000,
+            }
+        );
+
+        // Existing hook_latency telemetry remains untouched and does NOT parse as rule_timing.
+        let hl = parse(
+            r#"{"timestamp":"2026-01-01T00:00:00Z","kind":"telemetry","hook":"http_request","algorithm":"hook_latency","action":"observe","confidence":0,"latency_us":1234}"#,
+        );
+        assert_eq!(hl.class(), EventClass::Telemetry);
+        assert_eq!(hl.latency_us, Some(1234));
+        assert!(hl.rule_timing().is_none());
+
+        // Detection lines never parse as rule_timing even if carrying a telemetry property.
+        let det = parse(
+            r#"{"kind":"detection","telemetry":"rule_timing","hook":"sql","algorithm":"sqli","action":"block","rules":[{"hook":"sql","algorithm":"sqli","executions":1}]}"#,
+        );
+        assert_eq!(det.class(), EventClass::Detection);
+        assert!(det.rule_timing().is_none());
     }
 }

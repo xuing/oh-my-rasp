@@ -2,14 +2,17 @@
 //! rolling counters and a latency reservoir for the "business impact" panel.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::model::{AgentEvent, AgentInfo, HookMiss};
-use crate::util::now_rfc3339;
+use crate::model::{AgentEvent, AgentInfo, HookMiss, RuleTimingBatch, RuleTimingSample};
+use crate::util::{self, now_rfc3339};
 
 const LATENCY_SAMPLES: usize = 2000;
+/// Maximum distinct `(hook, algorithm)` pairs tracked in per-rule timing aggregation.
+pub const MAX_RULE_TIMING_KEYS: usize = 512;
 /// The most distinct labels `ignored_kinds` keeps; a line of any further kind is counted under
 /// [`OTHER_IGNORED`]. A spool producer that writes a new kind on every line cannot grow the map.
 const MAX_IGNORED_LABELS: usize = 32;
@@ -46,6 +49,39 @@ pub struct EventStore {
     inner: Mutex<Inner>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct RuleTimingAccum {
+    executions: u64,
+    blocked: u64,
+    total_ns: u64,
+    max_ns: u64,
+}
+
+/// Persistent dedup identity for a forwarded `HookMiss` (capped at [`MAX_HOOK_MISSES`] = 64).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookMissKey {
+    pub unit: String,
+    pub class: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_source_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implementation_version: Option<String>,
+}
+
+impl HookMissKey {
+    pub fn from_miss(miss: &HookMiss) -> Self {
+        Self {
+            unit: miss.unit.clone(),
+            class: miss.class.clone(),
+            code_source: miss.code_source.clone(),
+            code_source_path: miss.code_source_path.clone(),
+            implementation_version: miss.implementation_version.clone(),
+        }
+    }
+}
+
 struct Inner {
     events: VecDeque<AgentEvent>,
     total: u64,
@@ -58,10 +94,15 @@ struct Inner {
     ignored_kinds: HashMap<String, u64>,
     diagnostics: u64,
     hook_misses: Vec<HookMissEntry>,
+    forwarded_hook_misses: Vec<HookMissKey>,
+    forwarded_hook_misses_path: Option<PathBuf>,
     hook_misses_dropped: u64,
     hook_misses_suppressed: bool,
+    hook_misses_suppressed_events: u64,
     agents: VecDeque<AgentInfo>,
     latencies: VecDeque<i64>,
+    rule_timings: HashMap<(String, String), RuleTimingAccum>,
+    pending_rule_rollups: HashMap<(String, String), RuleTimingAccum>,
     started_at: String,
     last_event_at: Option<String>,
 }
@@ -95,6 +136,28 @@ pub struct HookMissEntry {
     pub count: u64,
 }
 
+/// Compact diagnostic & JVM summary extracted for heartbeat `runtime_state`
+/// without cloning the full console snapshot. Explicitly excludes `agent_args`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuntimeStateSummary {
+    pub hook_misses_count: u64,
+    pub hook_misses_suppressed: u64,
+    pub agent_line: String,
+    pub java_version: String,
+}
+
+/// Cumulative per-rule timing entry exposed in `/api/stats` (`rule_timings`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RuleTimingStat {
+    pub hook: String,
+    pub algorithm: String,
+    pub executions: u64,
+    pub blocked: u64,
+    pub total_ns: u64,
+    pub max_ns: u64,
+    pub avg_us: f64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct StatsSnapshot {
     pub total: u64,
@@ -105,6 +168,8 @@ pub struct StatsSnapshot {
     pub started_at: String,
     pub last_event_at: Option<String>,
     pub latency: LatencyStats,
+    /// Aggregated per-rule timing telemetry (capped at 512 `(hook, algorithm)` keys).
+    pub rule_timings: Vec<RuleTimingStat>,
     pub by_hook: Vec<Counter>,
     pub by_algorithm: Vec<Counter>,
     pub by_action: Vec<Counter>,
@@ -129,7 +194,25 @@ pub struct StatsSnapshot {
 }
 
 impl EventStore {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(capacity: usize) -> Self {
+        Self::build(capacity, Vec::new(), None)
+    }
+
+    /// Create an [`EventStore`] backed by a persistent `0600` forwarded-`HookMiss`
+    /// dedup cache at `hook_miss_cache_path` (e.g. `<buffer_dir>/hook-misses.json`),
+    /// restoring up to [`MAX_HOOK_MISSES`] (64) previously forwarded keys on startup
+    /// so daemon restarts do not flood duplicate `HookMiss` error events.
+    pub fn with_hook_miss_cache(capacity: usize, hook_miss_cache_path: PathBuf) -> Self {
+        let restored = load_forwarded_hook_misses(&hook_miss_cache_path);
+        Self::build(capacity, restored, Some(hook_miss_cache_path))
+    }
+
+    fn build(
+        capacity: usize,
+        forwarded_hook_misses: Vec<HookMissKey>,
+        forwarded_hook_misses_path: Option<PathBuf>,
+    ) -> Self {
         Self {
             capacity: capacity.max(1),
             inner: Mutex::new(Inner {
@@ -144,10 +227,15 @@ impl EventStore {
                 ignored_kinds: HashMap::new(),
                 diagnostics: 0,
                 hook_misses: Vec::new(),
+                forwarded_hook_misses,
+                forwarded_hook_misses_path,
                 hook_misses_dropped: 0,
                 hook_misses_suppressed: false,
+                hook_misses_suppressed_events: 0,
                 agents: VecDeque::new(),
                 latencies: VecDeque::new(),
+                rule_timings: HashMap::new(),
+                pending_rule_rollups: HashMap::new(),
                 started_at: now_rfc3339(),
                 last_event_at: None,
             }),
@@ -198,6 +286,46 @@ impl EventStore {
         }
     }
 
+    /// Aggregate a 5.1 per-rule timing telemetry window into cumulative stats
+    /// (for `/api/stats` and the local console) and into the pending rollup
+    /// bucket (for periodic cloud flush to `/api/v1/telemetry/rule-overhead`).
+    /// Both maps share the exact same [`MAX_RULE_TIMING_KEYS`] (512) key budget
+    /// so draining `pending_rule_rollups` can never widen the tracked key set.
+    pub fn record_rule_timing(&self, batch: &RuleTimingBatch) {
+        let mut inner = self.inner.lock().expect("store mutex");
+        inner.telemetry += 1;
+        for sample in &batch.rules {
+            if merge_rule_timing(&mut inner.rule_timings, sample) {
+                merge_rule_timing(&mut inner.pending_rule_rollups, sample);
+            }
+        }
+    }
+
+    /// Drain the pending per-rule timing rollup bucket for periodic upload to
+    /// `POST /api/v1/telemetry/rule-overhead`. Returns entries sorted
+    /// deterministically by `(hook, algorithm)`.
+    pub fn take_pending_rule_rollups(&self) -> Vec<RuleTimingSample> {
+        let mut inner = self.inner.lock().expect("store mutex");
+        let drained = std::mem::take(&mut inner.pending_rule_rollups);
+        let mut out: Vec<RuleTimingSample> = drained
+            .into_iter()
+            .map(|((hook, algorithm), acc)| RuleTimingSample {
+                hook,
+                algorithm,
+                executions: acc.executions,
+                blocked: acc.blocked,
+                total_ns: acc.total_ns,
+                max_ns: acc.max_ns,
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.hook
+                .cmp(&b.hook)
+                .then_with(|| a.algorithm.cmp(&b.algorithm))
+        });
+        out
+    }
+
     /// Record an agent lifecycle (start) line: appends to the bounded 32-entry
     /// `agents` list (and keeps `stats.agent` pointing to the latest entry).
     /// It is not a detection, so it counts nowhere else.
@@ -224,12 +352,99 @@ impl EventStore {
         *inner.ignored_kinds.entry(key).or_default() += 1;
     }
 
-    /// Count an agent diagnostic line. It is not retained in the attack log, not counted as a
-    /// detection and not uploaded. A hook miss is kept per unit, class and code identity (file name,
-    /// path and version, so two JARs of one file name, or two versions, are two entries) and the
-    /// outcome says when that miss is new and kept, so the caller logs it once; the first line that
-    /// says further misses are suppressed sets `hook_misses_suppressed` and says so, so the caller
-    /// warns once. Any other diagnostic is only counted in the total.
+    /// Return true when `miss` has not yet been forwarded (across restarts via
+    /// `hook-misses.json`, in this run's `hook_misses`, or in `pending_in_batch`)
+    /// and fits within [`MAX_HOOK_MISSES`] (64).
+    ///
+    /// This read-only check lets the tailer decide which new deduplicated
+    /// `HookMiss` lines to append to the durable WAL *before* mutating
+    /// [`EventStore`], so a failed WAL append that retries the batch does not
+    /// lose the forwarding decision.
+    pub fn is_new_hook_miss(&self, miss: &HookMiss, pending_in_batch: &[HookMiss]) -> bool {
+        let key = HookMissKey::from_miss(miss);
+        let inner = self.inner.lock().expect("store mutex");
+        if inner.forwarded_hook_misses.len() + pending_in_batch.len() >= MAX_HOOK_MISSES
+            || inner.hook_misses.len() + pending_in_batch.len() >= MAX_HOOK_MISSES
+        {
+            return false;
+        }
+        if inner.forwarded_hook_misses.contains(&key) {
+            return false;
+        }
+        if inner
+            .hook_misses
+            .iter()
+            .any(|kept| same_hook_miss(&kept.miss, miss))
+        {
+            return false;
+        }
+        !pending_in_batch
+            .iter()
+            .any(|queued| same_hook_miss(queued, miss))
+    }
+
+    /// Record `misses` as durably enqueued for cloud forwarding and atomically
+    /// persist the bounded 64-entry dedup key set (`0600`) to `hook-misses.json`
+    /// when a cache path is configured.
+    pub fn mark_hook_misses_forwarded(&self, misses: &[HookMiss]) {
+        if misses.is_empty() {
+            return;
+        }
+        let persist_snapshot = {
+            let mut inner = self.inner.lock().expect("store mutex");
+            let mut changed = false;
+            for miss in misses {
+                if inner.forwarded_hook_misses.len() >= MAX_HOOK_MISSES {
+                    break;
+                }
+                let key = HookMissKey::from_miss(miss);
+                if !inner.forwarded_hook_misses.contains(&key) {
+                    inner.forwarded_hook_misses.push(key);
+                    changed = true;
+                }
+            }
+            if changed {
+                inner
+                    .forwarded_hook_misses_path
+                    .clone()
+                    .map(|path| (path, inner.forwarded_hook_misses.clone()))
+            } else {
+                None
+            }
+        };
+        if let Some((path, keys)) = persist_snapshot
+            && let Err(err) = save_forwarded_hook_misses(&path, &keys)
+        {
+            tracing::warn!(
+                %err,
+                path = %path.display(),
+                "failed to persist forwarded hook-miss dedup cache"
+            );
+        }
+    }
+
+    /// Compact summary of hook-miss counts and latest JVM runtime metadata for
+    /// heartbeat `runtime_state`. Never includes `agent_args`.
+    pub fn runtime_state_summary(&self) -> RuntimeStateSummary {
+        let inner = self.inner.lock().expect("store mutex");
+        let latest = inner.agents.back();
+        RuntimeStateSummary {
+            hook_misses_count: inner.hook_misses.len() as u64,
+            hook_misses_suppressed: inner
+                .hook_misses_dropped
+                .saturating_add(inner.hook_misses_suppressed_events),
+            agent_line: latest.map(|a| a.line.clone()).unwrap_or_default(),
+            java_version: latest.map(|a| a.java_version.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Count an agent diagnostic line. It is not retained in the attack log and
+    /// never counted as a detection. A hook miss is kept per unit, class and code
+    /// identity (file name, path and version, so two JARs of one file name, or
+    /// two versions, are two entries) and the outcome says when that miss is new
+    /// and kept, so the caller logs it once; the first line that says further
+    /// misses are suppressed sets `hook_misses_suppressed` and says so, so the
+    /// caller warns once. Any other diagnostic is only counted in the total.
     pub fn record_diagnostic(&self, event: &AgentEvent) -> DiagnosticOutcome {
         let miss = event.hook_miss();
         let mut inner = self.inner.lock().expect("store mutex");
@@ -237,6 +452,8 @@ impl EventStore {
         if event.is_hook_miss_suppressed() {
             let first = !inner.hook_misses_suppressed;
             inner.hook_misses_suppressed = true;
+            inner.hook_misses_suppressed_events =
+                inner.hook_misses_suppressed_events.saturating_add(1);
             return if first {
                 DiagnosticOutcome::FirstSuppression
             } else {
@@ -246,14 +463,11 @@ impl EventStore {
         let Some(miss) = miss else {
             return DiagnosticOutcome::Counted;
         };
-        let same = |kept: &HookMissEntry| {
-            kept.miss.unit == miss.unit
-                && kept.miss.class == miss.class
-                && kept.miss.code_source == miss.code_source
-                && kept.miss.code_source_path == miss.code_source_path
-                && kept.miss.implementation_version == miss.implementation_version
-        };
-        if let Some(kept) = inner.hook_misses.iter_mut().find(|kept| same(kept)) {
+        if let Some(kept) = inner
+            .hook_misses
+            .iter_mut()
+            .find(|kept| same_hook_miss(&kept.miss, &miss))
+        {
             kept.count += 1;
             return DiagnosticOutcome::Counted;
         }
@@ -300,6 +514,7 @@ impl EventStore {
             started_at: inner.started_at.clone(),
             last_event_at: inner.last_event_at.clone(),
             latency: latency_stats(&inner.latencies),
+            rule_timings: rule_timing_stats(&inner.rule_timings),
             by_hook: top_counters(&inner.by_hook, 20),
             by_algorithm: top_counters(&inner.by_algorithm, 20),
             by_action: top_counters(&inner.by_action, 20),
@@ -312,6 +527,114 @@ impl EventStore {
             agents: inner.agents.iter().cloned().collect(),
         }
     }
+}
+
+fn merge_rule_timing(
+    map: &mut HashMap<(String, String), RuleTimingAccum>,
+    sample: &RuleTimingSample,
+) -> bool {
+    if sample.hook.is_empty() || sample.algorithm.is_empty() {
+        return false;
+    }
+    let key = (sample.hook.clone(), sample.algorithm.clone());
+    if let Some(acc) = map.get_mut(&key) {
+        acc.executions = acc.executions.saturating_add(sample.executions);
+        acc.blocked = acc.blocked.saturating_add(sample.blocked);
+        acc.total_ns = acc.total_ns.saturating_add(sample.total_ns);
+        acc.max_ns = acc.max_ns.max(sample.max_ns);
+        return true;
+    }
+    if map.len() < MAX_RULE_TIMING_KEYS {
+        map.insert(
+            key,
+            RuleTimingAccum {
+                executions: sample.executions,
+                blocked: sample.blocked,
+                total_ns: sample.total_ns,
+                max_ns: sample.max_ns,
+            },
+        );
+        true
+    } else {
+        false
+    }
+}
+
+fn load_forwarded_hook_misses(path: &Path) -> Vec<HookMissKey> {
+    let text = match util::read_to_string_nofollow(path) {
+        Ok(t) => t,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(err) => {
+            tracing::warn!(%err, path = %path.display(), "could not read hook-misses dedup cache");
+            return Vec::new();
+        }
+    };
+    let parsed: Vec<HookMissKey> = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(err) => {
+            tracing::warn!(%err, path = %path.display(), "ignoring corrupt hook-misses dedup cache");
+            return Vec::new();
+        }
+    };
+    let mut deduped = Vec::with_capacity(parsed.len().min(MAX_HOOK_MISSES));
+    for key in parsed {
+        if deduped.len() >= MAX_HOOK_MISSES {
+            break;
+        }
+        if !deduped.contains(&key) {
+            deduped.push(key);
+        }
+    }
+    deduped
+}
+
+fn save_forwarded_hook_misses(path: &Path, keys: &[HookMissKey]) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        util::ensure_private_dir(parent, 0o700)?;
+    }
+    let bytes = serde_json::to_vec_pretty(keys)?;
+    util::atomic_write_file(path, &bytes, 0o600)?;
+    Ok(())
+}
+
+fn rule_timing_stats(map: &HashMap<(String, String), RuleTimingAccum>) -> Vec<RuleTimingStat> {
+    let mut stats: Vec<RuleTimingStat> = map
+        .iter()
+        .map(|((hook, algorithm), acc)| {
+            let avg_us = if acc.executions > 0 {
+                (acc.total_ns as f64) / (acc.executions as f64) / 1_000.0
+            } else {
+                0.0
+            };
+            RuleTimingStat {
+                hook: hook.clone(),
+                algorithm: algorithm.clone(),
+                executions: acc.executions,
+                blocked: acc.blocked,
+                total_ns: acc.total_ns,
+                max_ns: acc.max_ns,
+                avg_us,
+            }
+        })
+        .collect();
+    stats.sort_by(|a, b| {
+        b.total_ns
+            .cmp(&a.total_ns)
+            .then_with(|| b.executions.cmp(&a.executions))
+            .then_with(|| a.hook.cmp(&b.hook))
+            .then_with(|| a.algorithm.cmp(&b.algorithm))
+    });
+    stats
+}
+
+fn same_hook_miss(a: &HookMiss, b: &HookMiss) -> bool {
+    a.unit == b.unit
+        && a.class == b.class
+        && a.code_source == b.code_source
+        && a.code_source_path == b.code_source_path
+        && a.implementation_version == b.implementation_version
 }
 
 fn bump_bounded_counter(map: &mut HashMap<String, u64>, key: &str, cap: usize) {
@@ -685,5 +1008,203 @@ mod tests {
         assert_eq!(stats.agents.first().unwrap().java_version, "17.0.9");
         assert_eq!(stats.agents.last().unwrap().java_version, "17.0.40");
         assert_eq!(stats.agent.as_ref().unwrap().java_version, "17.0.40");
+    }
+
+    #[test]
+    fn rule_timings_aggregate_additively_compute_avg_us_and_bound_to_512_keys() {
+        let store = EventStore::new(10);
+
+        // Two windows for the same rule add executions/blocked/total_ns and take max(max_ns).
+        store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: vec![
+                RuleTimingSample {
+                    hook: "sql".into(),
+                    algorithm: "sql_regex".into(),
+                    executions: 1000,
+                    blocked: 3,
+                    total_ns: 40_000_000,
+                    max_ns: 500_000,
+                },
+                RuleTimingSample {
+                    hook: "command".into(),
+                    algorithm: "cmd_exec".into(),
+                    executions: 100,
+                    blocked: 1,
+                    total_ns: 2_000_000,
+                    max_ns: 80_000,
+                },
+            ],
+        });
+        store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: vec![RuleTimingSample {
+                hook: "sql".into(),
+                algorithm: "sql_regex".into(),
+                executions: 500,
+                blocked: 2,
+                total_ns: 35_000_000,
+                max_ns: 900_000,
+            }],
+        });
+
+        let stats = store.stats();
+        assert_eq!(stats.telemetry, 2);
+        assert_eq!(stats.detections, 0);
+        assert_eq!(stats.retained, 0);
+        assert_eq!(stats.latency.samples, 0);
+        assert_eq!(stats.rule_timings.len(), 2);
+        // Sorted by total_ns desc: sql_regex (75_000_000) first.
+        let sql = &stats.rule_timings[0];
+        assert_eq!(sql.hook, "sql");
+        assert_eq!(sql.algorithm, "sql_regex");
+        assert_eq!(sql.executions, 1500);
+        assert_eq!(sql.blocked, 5);
+        assert_eq!(sql.total_ns, 75_000_000);
+        assert_eq!(sql.max_ns, 900_000);
+        assert!((sql.avg_us - 50.0).abs() < 1e-6, "got {}", sql.avg_us);
+
+        // Draining pending rollups clears delta bucket while keeping cumulative /api/stats intact.
+        let rollups = store.take_pending_rule_rollups();
+        assert_eq!(rollups.len(), 2);
+        assert!(store.take_pending_rule_rollups().is_empty());
+        assert_eq!(store.stats().rule_timings[0].executions, 1500);
+
+        // Bound check: 700 distinct (hook, algorithm) keys cap strictly at 512.
+        let overflow_store = EventStore::new(10);
+        let many: Vec<RuleTimingSample> = (0..700u64)
+            .map(|i| RuleTimingSample {
+                hook: format!("hook_{}", i % 10),
+                algorithm: format!("algo_{i}"),
+                executions: 10,
+                blocked: 0,
+                total_ns: 10_000,
+                max_ns: 2_000,
+            })
+            .collect();
+        overflow_store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: many,
+        });
+        assert_eq!(
+            overflow_store.stats().rule_timings.len(),
+            MAX_RULE_TIMING_KEYS
+        );
+        assert_eq!(
+            overflow_store.take_pending_rule_rollups().len(),
+            MAX_RULE_TIMING_KEYS
+        );
+
+        // After draining pending rollups, a 513th distinct key is STILL rejected
+        // against the shared 512-key budget (pending_rule_rollups cannot leak past it).
+        overflow_store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: vec![RuleTimingSample {
+                hook: "hook_overflow".into(),
+                algorithm: "algo_never_admitted".into(),
+                executions: 99,
+                blocked: 1,
+                total_ns: 99_000,
+                max_ns: 9_000,
+            }],
+        });
+        assert_eq!(
+            overflow_store.stats().rule_timings.len(),
+            MAX_RULE_TIMING_KEYS
+        );
+        assert!(
+            overflow_store.take_pending_rule_rollups().is_empty(),
+            "overflow key must not be admitted to pending_rule_rollups once 512-key cap is full"
+        );
+
+        // An already-tracked key keeps accumulating even when at the 512-key cap.
+        overflow_store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: vec![RuleTimingSample {
+                hook: "hook_0".into(),
+                algorithm: "algo_0".into(),
+                executions: 5,
+                blocked: 1,
+                total_ns: 5_000,
+                max_ns: 3_000,
+            }],
+        });
+        let updated = overflow_store
+            .stats()
+            .rule_timings
+            .into_iter()
+            .find(|r| r.algorithm == "algo_0")
+            .expect("existing key tracked");
+        assert_eq!(updated.executions, 15);
+        assert_eq!(updated.blocked, 1);
+        assert_eq!(updated.max_ns, 3_000);
+    }
+
+    #[test]
+    fn hook_miss_forward_cache_persists_0600_and_deduplicates_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache_path = dir.path().join("hook-misses.json");
+
+        let mk_miss = |cls: &str| {
+            let line = format!(
+                r#"{{"kind":"diagnostic","diagnostic":"hook_miss","unit":"SqlHookModule","class":"{cls}","reason":"no_agent_call","code_source":"mybatis.jar"}}"#
+            );
+            AgentEvent::parse_line(1, "2026-06-06T00:00:00Z".into(), &line)
+                .unwrap()
+                .hook_miss()
+                .unwrap()
+        };
+        let miss_a = mk_miss("a.One");
+        let miss_b = mk_miss("a.Two");
+        let miss_c = mk_miss("a.Three");
+
+        {
+            let store = EventStore::with_hook_miss_cache(10, cache_path.clone());
+            assert!(store.is_new_hook_miss(&miss_a, &[]));
+            assert!(store.is_new_hook_miss(&miss_b, std::slice::from_ref(&miss_a)));
+            store.mark_hook_misses_forwarded(&[miss_a.clone(), miss_b.clone()]);
+        }
+
+        assert!(cache_path.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&cache_path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        // Simulated restart: restored cache suppresses A & B while allowing new C.
+        {
+            let restarted = EventStore::with_hook_miss_cache(10, cache_path.clone());
+            assert!(!restarted.is_new_hook_miss(&miss_a, &[]));
+            assert!(!restarted.is_new_hook_miss(&miss_b, &[]));
+            assert!(restarted.is_new_hook_miss(&miss_c, &[]));
+            restarted.mark_hook_misses_forwarded(std::slice::from_ref(&miss_c));
+        }
+
+        // Second restart: honors total 64-key cap across restarts.
+        {
+            let restarted2 = EventStore::with_hook_miss_cache(10, cache_path.clone());
+            assert!(!restarted2.is_new_hook_miss(&miss_c, &[]));
+            let mut accepted = Vec::new();
+            for i in 0..80 {
+                let m = mk_miss(&format!("a.Bulk{i}"));
+                if restarted2.is_new_hook_miss(&m, &accepted) {
+                    accepted.push(m);
+                }
+            }
+            assert_eq!(
+                accepted.len(),
+                MAX_HOOK_MISSES - 3,
+                "only remaining capacity out of 64 should be admitted across restarts"
+            );
+            restarted2.mark_hook_misses_forwarded(&accepted);
+        }
+
+        let persisted: Vec<HookMissKey> =
+            serde_json::from_str(&std::fs::read_to_string(&cache_path).unwrap()).unwrap();
+        assert_eq!(persisted.len(), MAX_HOOK_MISSES);
     }
 }
