@@ -78,6 +78,13 @@ func TestDrainEventOutboxUsesBatchAnalyticsWhenAvailable(t *testing.T) {
 		return &sliceRows{cols: []string{"ok"}}, nil
 	}
 
+	capturedLeaseDriver.execHandler = func(query string, _ []driver.NamedValue) (driver.Result, error) {
+		if strings.Contains(strings.ToLower(query), "delivered_to_clickhouse_at") {
+			return driver.RowsAffected(2), nil
+		}
+		return driver.RowsAffected(1), nil
+	}
+
 	analytics := &batchCapturingAnalytics{}
 	store := NewStore(db, func() time.Time { return now }).WithEventAnalytics(analytics)
 	drained, err := store.DrainEventOutboxWithLease(context.Background(), "worker-batch", 50, 30*time.Second)
@@ -183,6 +190,64 @@ func TestListEventsSoftDeletePaginationFillsExactLimit(t *testing.T) {
 		}
 		if len(analytics.listCalls) != 2 || analytics.listCalls[1].CursorID != "evt_5" {
 			t.Fatalf("expected 2 keyset-paginated ClickHouse calls, got %#v", analytics.listCalls)
+		}
+	})
+
+	t.Run("falls back to PostgreSQL when hop loop finishes short of limit", func(t *testing.T) {
+		db := openLeaseCaptureDB(t)
+		// Build 50 soft-deleted events in ClickHouse so all 10 hops return deleted rows.
+		manyDeleted := make([]control.SecurityEvent, 50)
+		manyDeletedSet := map[string]bool{}
+		for i := range manyDeleted {
+			id := "evt_del_" + string(rune('a'+(i%26))) + "_" + time.Duration(i).String()
+			manyDeleted[i] = control.SecurityEvent{ID: id, Type: "attack", OccurredAt: now.Add(-time.Duration(i+1) * time.Second)}
+			manyDeletedSet[id] = true
+		}
+
+		var sawPostgresFallback bool
+		capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
+			if strings.Contains(lower, "select id from event_ingest_outbox where deleted_at is not null") && !strings.Contains(lower, "id in (") {
+				return &sliceRows{cols: []string{"id"}, rows: [][]driver.Value{{"evt_del_0"}}}, nil
+			}
+			if strings.Contains(lower, "id in (") {
+				var rows [][]driver.Value
+				for _, a := range args {
+					if id, ok := a.Value.(string); ok && manyDeletedSet[id] {
+						rows = append(rows, []driver.Value{id})
+					}
+				}
+				return &sliceRows{cols: []string{"id"}, rows: rows}, nil
+			}
+			if strings.Contains(lower, "from event_ingest_outbox") && strings.Contains(lower, "deleted_at is null") {
+				sawPostgresFallback = true
+				return &sliceRows{
+					cols: []string{
+						"id", "type", "application_id", "environment_id", "agent_id",
+						"policy_id", "policy_version", "hook", "algorithm", "severity",
+						"message", "attributes", "occurred_at", "deleted_at", "deleted_by",
+					},
+					rows: [][]driver.Value{
+						{"evt_pg_1", "attack", "app_default", "env_default", "agt_1", "", int64(0), "sql", "sql_regex", "high", "pg1", `{}`, now.Add(-time.Hour), nil, ""},
+						{"evt_pg_2", "attack", "app_default", "env_default", "agt_1", "", int64(0), "sql", "sql_regex", "high", "pg2", `{}`, now.Add(-2 * time.Hour), nil, ""},
+					},
+				}, nil
+			}
+			return &sliceRows{cols: []string{"id"}}, nil
+		}
+
+		analytics := &batchCapturingAnalytics{allEvents: manyDeleted, honorExcl: false}
+		store := NewStore(db, func() time.Time { return now }).WithEventAnalytics(analytics)
+
+		page, err := store.ListEvents(context.Background(), control.SecurityEventQuery{Type: "attack", Limit: 2})
+		if err != nil {
+			t.Fatalf("ListEvents fallback: %v", err)
+		}
+		if !sawPostgresFallback {
+			t.Fatal("expected ListEvents to fall back to PostgreSQL when ClickHouse hop loop underfills limit")
+		}
+		if len(page) != 2 || page[0].ID != "evt_pg_1" || page[1].ID != "evt_pg_2" {
+			t.Fatalf("expected 2 fallback PostgreSQL events, got %#v", page)
 		}
 	})
 }

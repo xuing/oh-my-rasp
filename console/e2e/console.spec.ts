@@ -540,3 +540,42 @@ test("api error surfaces server message and sign-out calls server logout", async
   await expect(page).toHaveURL(/\/login$/);
   expect(requests.some((r) => r.method === "POST" && r.path === "/auth/logout")).toBeTruthy();
 });
+
+test("delayed logout does not wipe a newer login session", async ({ page }) => {
+  await setupConsole(page);
+  let releaseLogout!: () => void;
+  const logoutStarted = new Promise<void>((resolve) => {
+    void page.route("**/api/v1/auth/logout", async (route) => {
+      resolve();
+      await new Promise<void>((done) => {
+        releaseLogout = done;
+      });
+      await route.fulfill({ status: 204 });
+    });
+  });
+
+  await page.goto("/policies");
+  await page.getByRole("button", { name: /Admin/ }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await logoutStarted;
+
+  // Simulate a newer login updating localStorage while the old logout is still in flight.
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "ohmyrasp.console.session",
+      JSON.stringify({
+        token: "newer-session-token",
+        user: { id: "user_1", email: "admin@example.test", name: "Admin", roles: ["admin"] }
+      })
+    );
+  });
+  releaseLogout();
+  await page.waitForTimeout(200);
+
+  await expect(page).toHaveURL(/\/policies$/);
+  const storedToken = await page.evaluate(() => {
+    const raw = localStorage.getItem("ohmyrasp.console.session");
+    return raw ? (JSON.parse(raw) as { token?: string }).token : null;
+  });
+  expect(storedToken).toBe("newer-session-token");
+});

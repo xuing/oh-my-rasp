@@ -23,7 +23,17 @@ type Dialect string
 const (
 	Postgres   Dialect = "postgres"
 	ClickHouse Dialect = "clickhouse"
+
+	// PostgresMigrationLockID is a deterministic advisory lock key ("ohmyrasp")
+	// used to serialize concurrent migration runners (such as multi-replica
+	// Kubernetes initContainers) across PostgreSQL and ClickHouse migrations.
+	PostgresMigrationLockID int64 = 0x6f686d7972617370
 )
+
+type sqlExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
 
 type Migration struct {
 	Version int
@@ -88,14 +98,73 @@ func Apply(ctx context.Context, db *sql.DB, dialect Dialect) error {
 	if db == nil {
 		return errors.New("database is required")
 	}
+	if dialect == Postgres {
+		return withPostgresAdvisoryLock(ctx, db, func(conn *sql.Conn) error {
+			return applyOnExecutor(ctx, conn, Postgres)
+		})
+	}
+	return applyOnExecutor(ctx, db, dialect)
+}
+
+// ApplyAll coordinates PostgreSQL and ClickHouse migrations under a single
+// PostgreSQL session advisory lock whenever postgresDB is non-nil, serializing
+// concurrent initContainers across both databases.
+func ApplyAll(ctx context.Context, postgresDB *sql.DB, applyPostgres bool, clickhouseDB *sql.DB, applyClickHouse bool) error {
+	if applyPostgres && postgresDB == nil {
+		return errors.New("postgres database is required")
+	}
+	if applyClickHouse && clickhouseDB == nil {
+		return errors.New("clickhouse database is required")
+	}
+	if postgresDB != nil {
+		return withPostgresAdvisoryLock(ctx, postgresDB, func(conn *sql.Conn) error {
+			if applyPostgres {
+				if err := applyOnExecutor(ctx, conn, Postgres); err != nil {
+					return fmt.Errorf("apply %s migrations: %w", Postgres, err)
+				}
+			}
+			if applyClickHouse {
+				if err := applyOnExecutor(ctx, clickhouseDB, ClickHouse); err != nil {
+					return fmt.Errorf("apply %s migrations: %w", ClickHouse, err)
+				}
+			}
+			return nil
+		})
+	}
+	if applyClickHouse {
+		if err := applyOnExecutor(ctx, clickhouseDB, ClickHouse); err != nil {
+			return fmt.Errorf("apply %s migrations: %w", ClickHouse, err)
+		}
+	}
+	return nil
+}
+
+func withPostgresAdvisoryLock(ctx context.Context, db *sql.DB, fn func(conn *sql.Conn) error) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire postgres connection for migration lock: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, PostgresMigrationLockID); err != nil {
+		return fmt.Errorf("acquire postgres migration advisory lock: %w", err)
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = conn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock($1)`, PostgresMigrationLockID)
+	}()
+	return fn(conn)
+}
+
+func applyOnExecutor(ctx context.Context, exec sqlExecutor, dialect Dialect) error {
 	migrations, err := List(dialect)
 	if err != nil {
 		return err
 	}
-	if err := ensureMigrationTable(ctx, db, dialect); err != nil {
+	if err := ensureMigrationTable(ctx, exec, dialect); err != nil {
 		return err
 	}
-	applied, err := appliedVersions(ctx, db)
+	applied, err := appliedVersions(ctx, exec)
 	if err != nil {
 		return err
 	}
@@ -104,10 +173,10 @@ func Apply(ctx context.Context, db *sql.DB, dialect Dialect) error {
 			continue
 		}
 		started := time.Now().UTC()
-		if _, err := db.ExecContext(ctx, migration.SQL); err != nil {
+		if _, err := exec.ExecContext(ctx, migration.SQL); err != nil {
 			return fmt.Errorf("apply %s: %w", migration.Path, err)
 		}
-		if _, err := db.ExecContext(ctx, recordMigrationStatement(dialect), migration.Version, migration.Name, time.Now().UTC(), time.Since(started).Milliseconds()); err != nil {
+		if _, err := exec.ExecContext(ctx, recordMigrationStatement(dialect), migration.Version, migration.Name, time.Now().UTC(), time.Since(started).Milliseconds()); err != nil {
 			return fmt.Errorf("record %s: %w", migration.Path, err)
 		}
 	}
@@ -125,7 +194,7 @@ func directory(dialect Dialect) (string, error) {
 	}
 }
 
-func ensureMigrationTable(ctx context.Context, db *sql.DB, dialect Dialect) error {
+func ensureMigrationTable(ctx context.Context, db sqlExecutor, dialect Dialect) error {
 	statement := `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
 		name TEXT NOT NULL,
@@ -145,7 +214,7 @@ func ensureMigrationTable(ctx context.Context, db *sql.DB, dialect Dialect) erro
 	return err
 }
 
-func appliedVersions(ctx context.Context, db *sql.DB) (map[int]bool, error) {
+func appliedVersions(ctx context.Context, db sqlExecutor) (map[int]bool, error) {
 	rows, err := db.QueryContext(ctx, `SELECT version FROM schema_migrations`)
 	if err != nil {
 		return nil, err

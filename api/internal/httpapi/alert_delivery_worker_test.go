@@ -682,3 +682,137 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		t.Fatalf("expected worker B's delivered status preserved, got %#v", delivery)
 	}
 }
+
+func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+
+	defaultWorker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{})
+	if defaultWorker.opts.BatchSize != defaultAlertDeliveryBatchSize {
+		t.Fatalf("expected default BatchSize=%d, got %d", defaultAlertDeliveryBatchSize, defaultWorker.opts.BatchSize)
+	}
+	if time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout >= defaultWorker.opts.LeaseTTL {
+		t.Fatalf("default BatchSize*RequestTimeout (%v) must stay < LeaseTTL (%v)",
+			time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout, defaultWorker.opts.LeaseTTL)
+	}
+
+	cappedWorker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		BatchSize:      50,
+		RequestTimeout: 5 * time.Second,
+		LeaseTTL:       60 * time.Second,
+	})
+	if time.Duration(cappedWorker.opts.BatchSize)*cappedWorker.opts.RequestTimeout >= cappedWorker.opts.LeaseTTL {
+		t.Fatalf("expected oversized BatchSize capped so BatchSize*RequestTimeout < LeaseTTL, got batch=%d timeout=%v lease=%v",
+			cappedWorker.opts.BatchSize, cappedWorker.opts.RequestTimeout, cappedWorker.opts.LeaseTTL)
+	}
+}
+
+func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+	var hits atomic.Int32
+	malformedRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Location", "http://[::1")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer malformedRedirect.Close()
+
+	ctx := context.Background()
+	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Malformed redirect rule",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    malformedRedirect.URL,
+	})
+	if err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "malformed 302 test",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	worker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
+		AllowPrivateTargets: true,
+		MaxAttempts:         5,
+	})
+	worker.now = now
+	processed, err := worker.ProcessOnce(ctx)
+	if err != nil || processed != 1 {
+		t.Fatalf("process once: processed=%d err=%v", processed, err)
+	}
+	deliveries, err := store.ListAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("list deliveries: %v", err)
+	}
+	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
+	if delivery.Status != "failed" || delivery.Attempts != 1 || delivery.NextAttemptAt != nil || !strings.Contains(delivery.LastError, "redirect") {
+		t.Fatalf("expected malformed 3xx Location to fail permanently on attempt 1 without retry, got %#v", delivery)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected exactly 1 HTTP attempt, got %d", hits.Load())
+	}
+}
+
+func TestCompleteAlertDeliveryRejectsExpiredLeaseEvenBeforeReclaim(t *testing.T) {
+	current := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	store := control.NewMemoryStoreWithSeed(func() time.Time { return current }, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: "app-secret",
+		EnvironmentName:   "production",
+		EnvironmentKind:   "production",
+	})
+	ctx := context.Background()
+	if _, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+		Name:      "Lease live check",
+		Enabled:   true,
+		EventType: "attack",
+		Severity:  "high",
+		Condition: "severity == high",
+		Target:    "https://hooks.example.com/live",
+	}); err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		Type:          "attack",
+		ApplicationID: "app_default",
+		EnvironmentID: "env_default",
+		AgentID:       "agt_live",
+		Severity:      "high",
+		Message:       "live lease check",
+	}); err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+
+	claimed, err := store.ClaimAlertDeliveries(ctx, "worker-a:clm1", 5, 10*time.Second)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim deliveries: %d err=%v", len(claimed), err)
+	}
+	current = current.Add(15 * time.Second)
+	deliveredAt := current
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a:clm1", claimed[0].ID, "delivered", "", &deliveredAt, nil); err != control.ErrLeaseLost {
+		t.Fatalf("expected ErrLeaseLost on expired lease before any reclaim, got %v", err)
+	}
+}

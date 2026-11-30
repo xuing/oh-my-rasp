@@ -7,23 +7,32 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	clickhousego "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
+const maxTrackedSecondaryWrites = 10000
+
 type Analytics struct {
-	db          *sql.DB
-	now         func() time.Time
-	asyncInsert bool
+	db               *sql.DB
+	now              func() time.Time
+	asyncInsert      bool
+	secondaryMu      sync.Mutex
+	writtenSecondary map[string]struct{}
 }
 
 func NewAnalytics(db *sql.DB, now func() time.Time) *Analytics {
 	if now == nil {
 		now = time.Now
 	}
-	return &Analytics{db: db, now: now}
+	return &Analytics{
+		db:               db,
+		now:              now,
+		writtenSecondary: map[string]struct{}{},
+	}
 }
 
 // WithAsyncInsert toggles ClickHouse server-side async_insert coalescing on
@@ -83,6 +92,80 @@ func (a *Analytics) IngestEvents(ctx context.Context, events []control.SecurityE
 		}
 	}
 
+	// Insert secondary detail tables BEFORE security_events so any failure in a
+	// detail table never leaves duplicate rows in security_events on retry. Track
+	// completed secondary IDs across partial retries and clear them once the
+	// primary security_events batch commits.
+	pendingHooks := a.filterPendingSecondary("hook_events", hookEvents)
+	if len(pendingHooks) > 0 {
+		if err := a.execBatch(insertCtx, `
+			INSERT INTO hook_events (
+				id, application_id, environment_id, agent_id, policy_id, policy_version,
+				hook, class_name, method_name, action, latency_us, attributes_json, occurred_at, ingested_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, len(pendingHooks), func(stmt *sql.Stmt, idx int) error {
+			item := pendingHooks[idx]
+			e := item.event
+			_, err := stmt.ExecContext(insertCtx,
+				e.ID, e.ApplicationID, e.EnvironmentID, e.AgentID, e.PolicyID, e.PolicyVersion,
+				e.Hook, attrString(e.Attributes, "class_name"), attrString(e.Attributes, "method_name"),
+				attrString(e.Attributes, "action"), attrUInt64(e.Attributes, "latency_us"),
+				item.attributes, e.OccurredAt.UTC(), ingestedAt,
+			)
+			return err
+		}); err != nil {
+			return err
+		}
+		a.markSecondaryWritten("hook_events", pendingHooks)
+	}
+
+	pendingPerfs := a.filterPendingSecondary("performance_events", perfEvents)
+	if len(pendingPerfs) > 0 {
+		if err := a.execBatch(insertCtx, `
+			INSERT INTO performance_events (
+				id, application_id, environment_id, agent_id, policy_id, policy_version,
+				cpu_overhead_pct, memory_overhead_bytes, hook_latency_p50_us, hook_latency_p95_us,
+				rule_eval_p95_us, attributes_json, occurred_at, ingested_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, len(pendingPerfs), func(stmt *sql.Stmt, idx int) error {
+			item := pendingPerfs[idx]
+			e := item.event
+			_, err := stmt.ExecContext(insertCtx,
+				e.ID, e.ApplicationID, e.EnvironmentID, e.AgentID, e.PolicyID, e.PolicyVersion,
+				attrFloat64(e.Attributes, "cpu_overhead_pct"), attrInt64(e.Attributes, "memory_overhead_bytes"),
+				attrUInt64(e.Attributes, "hook_latency_p50_us"), attrUInt64(e.Attributes, "hook_latency_p95_us"),
+				attrUInt64(e.Attributes, "rule_eval_p95_us"), item.attributes, e.OccurredAt.UTC(), ingestedAt,
+			)
+			return err
+		}); err != nil {
+			return err
+		}
+		a.markSecondaryWritten("performance_events", pendingPerfs)
+	}
+
+	pendingCrashes := a.filterPendingSecondary("crash_events", crashEvents)
+	if len(pendingCrashes) > 0 {
+		if err := a.execBatch(insertCtx, `
+			INSERT INTO crash_events (
+				id, application_id, environment_id, agent_id, runtime, agent_version,
+				error_class, message, stack_trace, attributes_json, occurred_at, ingested_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, len(pendingCrashes), func(stmt *sql.Stmt, idx int) error {
+			item := pendingCrashes[idx]
+			e := item.event
+			_, err := stmt.ExecContext(insertCtx,
+				e.ID, e.ApplicationID, e.EnvironmentID, e.AgentID,
+				attrString(e.Attributes, "runtime"), attrString(e.Attributes, "agent_version"),
+				attrString(e.Attributes, "error_class"), e.Message, attrString(e.Attributes, "stack_trace"),
+				item.attributes, e.OccurredAt.UTC(), ingestedAt,
+			)
+			return err
+		}); err != nil {
+			return err
+		}
+		a.markSecondaryWritten("crash_events", pendingCrashes)
+	}
+
 	if err := a.execBatch(insertCtx, `
 		INSERT INTO security_events (
 			id, type, application_id, environment_id, agent_id, policy_id, policy_version,
@@ -100,70 +183,56 @@ func (a *Analytics) IngestEvents(ctx context.Context, events []control.SecurityE
 		return err
 	}
 
-	if len(hookEvents) > 0 {
-		if err := a.execBatch(insertCtx, `
-			INSERT INTO hook_events (
-				id, application_id, environment_id, agent_id, policy_id, policy_version,
-				hook, class_name, method_name, action, latency_us, attributes_json, occurred_at, ingested_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, len(hookEvents), func(stmt *sql.Stmt, idx int) error {
-			item := hookEvents[idx]
-			e := item.event
-			_, err := stmt.ExecContext(insertCtx,
-				e.ID, e.ApplicationID, e.EnvironmentID, e.AgentID, e.PolicyID, e.PolicyVersion,
-				e.Hook, attrString(e.Attributes, "class_name"), attrString(e.Attributes, "method_name"),
-				attrString(e.Attributes, "action"), attrUInt64(e.Attributes, "latency_us"),
-				item.attributes, e.OccurredAt.UTC(), ingestedAt,
-			)
-			return err
-		}); err != nil {
-			return err
-		}
-	}
-
-	if len(perfEvents) > 0 {
-		if err := a.execBatch(insertCtx, `
-			INSERT INTO performance_events (
-				id, application_id, environment_id, agent_id, policy_id, policy_version,
-				cpu_overhead_pct, memory_overhead_bytes, hook_latency_p50_us, hook_latency_p95_us,
-				rule_eval_p95_us, attributes_json, occurred_at, ingested_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, len(perfEvents), func(stmt *sql.Stmt, idx int) error {
-			item := perfEvents[idx]
-			e := item.event
-			_, err := stmt.ExecContext(insertCtx,
-				e.ID, e.ApplicationID, e.EnvironmentID, e.AgentID, e.PolicyID, e.PolicyVersion,
-				attrFloat64(e.Attributes, "cpu_overhead_pct"), attrInt64(e.Attributes, "memory_overhead_bytes"),
-				attrUInt64(e.Attributes, "hook_latency_p50_us"), attrUInt64(e.Attributes, "hook_latency_p95_us"),
-				attrUInt64(e.Attributes, "rule_eval_p95_us"), item.attributes, e.OccurredAt.UTC(), ingestedAt,
-			)
-			return err
-		}); err != nil {
-			return err
-		}
-	}
-
-	if len(crashEvents) > 0 {
-		if err := a.execBatch(insertCtx, `
-			INSERT INTO crash_events (
-				id, application_id, environment_id, agent_id, runtime, agent_version,
-				error_class, message, stack_trace, attributes_json, occurred_at, ingested_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, len(crashEvents), func(stmt *sql.Stmt, idx int) error {
-			item := crashEvents[idx]
-			e := item.event
-			_, err := stmt.ExecContext(insertCtx,
-				e.ID, e.ApplicationID, e.EnvironmentID, e.AgentID,
-				attrString(e.Attributes, "runtime"), attrString(e.Attributes, "agent_version"),
-				attrString(e.Attributes, "error_class"), e.Message, attrString(e.Attributes, "stack_trace"),
-				item.attributes, e.OccurredAt.UTC(), ingestedAt,
-			)
-			return err
-		}); err != nil {
-			return err
-		}
-	}
+	a.clearSecondaryWritten("hook_events", hookEvents)
+	a.clearSecondaryWritten("performance_events", perfEvents)
+	a.clearSecondaryWritten("crash_events", crashEvents)
 	return nil
+}
+
+func (a *Analytics) filterPendingSecondary(table string, items []preparedEvent) []preparedEvent {
+	if len(items) == 0 {
+		return nil
+	}
+	a.secondaryMu.Lock()
+	defer a.secondaryMu.Unlock()
+	if len(a.writtenSecondary) == 0 {
+		return items
+	}
+	pending := make([]preparedEvent, 0, len(items))
+	for _, item := range items {
+		if _, done := a.writtenSecondary[table+":"+item.event.ID]; !done {
+			pending = append(pending, item)
+		}
+	}
+	return pending
+}
+
+func (a *Analytics) markSecondaryWritten(table string, items []preparedEvent) {
+	if len(items) == 0 {
+		return
+	}
+	a.secondaryMu.Lock()
+	defer a.secondaryMu.Unlock()
+	if a.writtenSecondary == nil {
+		a.writtenSecondary = map[string]struct{}{}
+	}
+	if len(a.writtenSecondary)+len(items) > maxTrackedSecondaryWrites {
+		a.writtenSecondary = map[string]struct{}{}
+	}
+	for _, item := range items {
+		a.writtenSecondary[table+":"+item.event.ID] = struct{}{}
+	}
+}
+
+func (a *Analytics) clearSecondaryWritten(table string, items []preparedEvent) {
+	if len(items) == 0 {
+		return
+	}
+	a.secondaryMu.Lock()
+	defer a.secondaryMu.Unlock()
+	for _, item := range items {
+		delete(a.writtenSecondary, table+":"+item.event.ID)
+	}
 }
 
 func (a *Analytics) execBatch(ctx context.Context, query string, count int, appendRow func(stmt *sql.Stmt, idx int) error) error {
@@ -254,12 +323,12 @@ func (a *Analytics) ListEvents(ctx context.Context, query control.SecurityEventQ
 		addFilter("hook", query.Hook)
 	}
 	if !query.OccurredAfter.IsZero() {
-		args = append(args, query.OccurredAfter.UTC())
-		where = append(where, "occurred_at >= ?")
+		args = append(args, query.OccurredAfter.UTC().UnixMilli())
+		where = append(where, "occurred_at >= fromUnixTimestamp64Milli(?)")
 	}
 	if !query.OccurredBefore.IsZero() {
-		args = append(args, query.OccurredBefore.UTC())
-		where = append(where, "occurred_at <= ?")
+		args = append(args, query.OccurredBefore.UTC().UnixMilli())
+		where = append(where, "occurred_at <= fromUnixTimestamp64Milli(?)")
 	}
 	if len(query.ExcludeIDs) > 0 {
 		placeholders, excludeArgs := clickHouseIDPlaceholders(query.ExcludeIDs)
@@ -267,13 +336,13 @@ func (a *Analytics) ListEvents(ctx context.Context, query control.SecurityEventQ
 		where = append(where, fmt.Sprintf("id NOT IN (%s)", placeholders))
 	}
 	if !query.CursorOccurredAt.IsZero() {
-		cursorAt := query.CursorOccurredAt.UTC()
+		cursorMS := query.CursorOccurredAt.UTC().UnixMilli()
 		if query.CursorID != "" {
-			args = append(args, cursorAt, cursorAt, query.CursorID)
-			where = append(where, "(occurred_at < ? OR (occurred_at = ? AND id < ?))")
+			args = append(args, cursorMS, cursorMS, query.CursorID)
+			where = append(where, "(occurred_at < fromUnixTimestamp64Milli(?) OR (occurred_at = fromUnixTimestamp64Milli(?) AND id < ?))")
 		} else {
-			args = append(args, cursorAt)
-			where = append(where, "occurred_at < ?")
+			args = append(args, cursorMS)
+			where = append(where, "occurred_at < fromUnixTimestamp64Milli(?)")
 		}
 	}
 	if len(where) > 0 {
@@ -375,11 +444,13 @@ func (a *Analytics) CleanupOperationalData(ctx context.Context, request control.
 			}
 			report.Counts["clickhouse_event_details"] += count
 		}
-		rollups, err := a.countCleanupRows(ctx, "rule_overhead_rollups", "bucket_start", request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
+		for _, table := range []string{"rule_overhead_rollups_v2", "rule_overhead_rollups"} {
+			rollups, err := a.countCleanupRows(ctx, table, "bucket_start", request)
+			if err != nil {
+				return control.MaintenanceCleanupReport{}, err
+			}
+			report.Counts["clickhouse_rollups"] += rollups
 		}
-		report.Counts["clickhouse_rollups"] = rollups
 		if !request.DryRun {
 			for _, table := range []struct {
 				name       string
@@ -389,6 +460,7 @@ func (a *Analytics) CleanupOperationalData(ctx context.Context, request control.
 				{"hook_events", "occurred_at"},
 				{"performance_events", "occurred_at"},
 				{"crash_events", "occurred_at"},
+				{"rule_overhead_rollups_v2", "bucket_start"},
 				{"rule_overhead_rollups", "bucket_start"},
 			} {
 				if err := a.deleteCleanupRows(ctx, table.name, table.timeColumn, request); err != nil {
@@ -425,35 +497,50 @@ func (a *Analytics) Observability(ctx context.Context, query control.Observabili
 	if err != nil {
 		return control.ObservabilityReport{}, err
 	}
+	maxAgentCPU, err := a.maxAgentCPUOverhead(ctx, query)
+	if err != nil {
+		return control.ObservabilityReport{}, err
+	}
 	policyPerformance, err := a.policyPerformance(ctx, query)
 	if err != nil {
 		return control.ObservabilityReport{}, err
 	}
 	return control.ObservabilityReport{
-		RuleOverhead:      ruleOverhead,
-		HookLatency:       hookLatency,
-		AgentOverhead:     agentOverhead,
-		PolicyPerformance: policyPerformance,
+		RuleOverhead:           ruleOverhead,
+		HookLatency:            hookLatency,
+		AgentOverhead:          agentOverhead,
+		PolicyPerformance:      policyPerformance,
+		MaxAgentCPUOverheadPCT: maxAgentCPU,
 	}, nil
 }
 
 func (a *Analytics) RuleOverhead(ctx context.Context, applicationID string, policyID string) ([]RuleOverhead, error) {
-	query := `
-		SELECT policy_id, policy_version, rule_id, hook,
-			sum(executions) AS executions,
-			sum(blocked) AS blocked,
-			if(sum(executions) > 0, toFloat64(sum(total_ns)) / toFloat64(sum(executions)) / 1000.0, 0.0) AS avg_latency_us,
-			toUInt64(0) AS p95_latency_us,
-			toUInt64(max(max_ns) / 1000.0) AS max_latency_us
-		FROM rule_overhead_rollups
-		WHERE application_id = ?
-	`
+	innerWhere := `WHERE application_id = ?`
 	args := []any{applicationID}
 	if policyID != "" {
-		query += ` AND policy_id = ?`
+		innerWhere += ` AND policy_id = ?`
 		args = append(args, policyID)
 	}
-	query += ` GROUP BY policy_id, policy_version, rule_id, hook ORDER BY avg_latency_us DESC, max_latency_us DESC LIMIT 100`
+	query := `
+		SELECT policy_id, policy_version, rule_id, hook,
+			total_executions,
+			total_blocked,
+			if(total_executions > 0, toFloat64(sum_total_ns) / toFloat64(total_executions) / 1000.0, 0.0) AS avg_latency_us,
+			toUInt64(0) AS p95_latency_us,
+			toUInt64(max_rule_ns / 1000.0) AS max_latency_us
+		FROM (
+			SELECT policy_id, policy_version, rule_id, hook,
+				sum(executions) AS total_executions,
+				sum(blocked) AS total_blocked,
+				sum(total_ns) AS sum_total_ns,
+				max(max_ns) AS max_rule_ns
+			FROM rule_overhead_rollups_v2
+			` + innerWhere + `
+			GROUP BY policy_id, policy_version, rule_id, hook
+		)
+		ORDER BY avg_latency_us DESC, max_latency_us DESC
+		LIMIT 100
+	`
 	rows, err := a.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -471,18 +558,26 @@ func (a *Analytics) RuleOverhead(ctx context.Context, applicationID string, poli
 }
 
 func (a *Analytics) ruleOverhead(ctx context.Context, query control.ObservabilityQuery) ([]control.RuleOverhead, error) {
+	where, args := observabilityWhere(query)
 	sqlText := `
 		SELECT policy_id, policy_version, rule_id, hook,
-			sum(executions) AS executions,
-			sum(blocked) AS blocked,
-			if(sum(executions) > 0, toFloat64(sum(total_ns)) / toFloat64(sum(executions)) / 1000.0, 0.0) AS avg_latency_us,
+			total_executions,
+			total_blocked,
+			if(total_executions > 0, toFloat64(sum_total_ns) / toFloat64(total_executions) / 1000.0, 0.0) AS avg_latency_us,
 			toUInt64(0) AS p95_latency_us,
-			toUInt64(max(max_ns) / 1000.0) AS max_latency_us
-		FROM rule_overhead_rollups
+			toUInt64(max_rule_ns / 1000.0) AS max_latency_us
+		FROM (
+			SELECT policy_id, policy_version, rule_id, hook,
+				sum(executions) AS total_executions,
+				sum(blocked) AS total_blocked,
+				sum(total_ns) AS sum_total_ns,
+				max(max_ns) AS max_rule_ns
+			FROM rule_overhead_rollups_v2` + where + `
+			GROUP BY policy_id, policy_version, rule_id, hook
+		)
+		ORDER BY avg_latency_us DESC, max_latency_us DESC
+		LIMIT 100
 	`
-	where, args := observabilityWhere(query)
-	sqlText += where
-	sqlText += ` GROUP BY policy_id, policy_version, rule_id, hook ORDER BY avg_latency_us DESC, max_latency_us DESC LIMIT 100`
 	rows, err := a.db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
@@ -572,6 +667,30 @@ func (a *Analytics) agentOverhead(ctx context.Context, query control.Observabili
 	return items, rows.Err()
 }
 
+func (a *Analytics) maxAgentCPUOverhead(ctx context.Context, query control.ObservabilityQuery) (*float64, error) {
+	where, args := observabilityWhere(query)
+	sqlText := `
+		SELECT count(), max(agent_avg_cpu)
+		FROM (
+			SELECT avg(cpu_overhead_pct) AS agent_avg_cpu
+			FROM performance_events` + where + `
+			GROUP BY agent_id
+		)
+	`
+	var agentCount uint64
+	var maxCPU float64
+	if err := a.db.QueryRowContext(ctx, sqlText, args...).Scan(&agentCount, &maxCPU); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if agentCount == 0 {
+		return nil, nil
+	}
+	return &maxCPU, nil
+}
+
 func (a *Analytics) policyPerformance(ctx context.Context, query control.ObservabilityQuery) ([]control.PolicyPerformance, error) {
 	sqlText := `
 		SELECT policy_id, policy_version, count(), avg(cpu_overhead_pct),
@@ -636,7 +755,7 @@ func (a *Analytics) RecordRuleOverheads(ctx context.Context, samples []control.R
 	defaultBucket := a.now().UTC().Truncate(time.Minute)
 	insertCtx := a.insertContext(ctx)
 	return a.execBatch(insertCtx, `
-		INSERT INTO rule_overhead_rollups (
+		INSERT INTO rule_overhead_rollups_v2 (
 			bucket_start, application_id, environment_id, policy_id, policy_version, rule_id, hook,
 			executions, blocked, total_ns, max_ns
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

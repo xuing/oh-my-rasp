@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -193,6 +194,67 @@ func TestPostgresUpdateUserRoleChangeRevokesValkeySessions(t *testing.T) {
 		}
 		if _, found, _ := cache.GetSessionUser(context.Background(), activeHash); !found {
 			t.Fatal("expected cached Valkey session to remain when roles and status did not change")
+		}
+	})
+}
+
+func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
+	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
+
+	t.Run("revoked session in PG fails closed even when Valkey retains stale entry", func(t *testing.T) {
+		db := openLeaseCaptureDB(t)
+		cache := newMemorySessionCache()
+		token := "ses_stale_valkey_revoked"
+		tokenHash := hashSecret(token)
+		_ = cache.SetSessionUser(context.Background(), tokenHash, control.User{
+			ID:    "usr_ops",
+			Email: "ops@example.test",
+			Roles: []control.Role{control.RoleAdmin},
+		}, time.Hour)
+
+		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
+			// PG returns 0 rows (session revoked or logged out).
+			return &sliceRows{
+				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "expires_at"},
+			}, nil
+		}
+
+		store := NewStore(db, func() time.Time { return now }).WithSessionCache(cache)
+		if _, err := store.UserForToken(context.Background(), token); !errors.Is(err, control.ErrUnauthorized) {
+			t.Fatalf("expected ErrUnauthorized when PG rejects session despite stale Valkey entry, got %v", err)
+		}
+		if _, found, _ := cache.GetSessionUser(context.Background(), tokenHash); found {
+			t.Fatal("expected stale Valkey cache entry to be evicted after PG rejection")
+		}
+	})
+
+	t.Run("role change in PG overrides stale Valkey cached admin role", func(t *testing.T) {
+		db := openLeaseCaptureDB(t)
+		cache := newMemorySessionCache()
+		token := "ses_stale_valkey_role"
+		tokenHash := hashSecret(token)
+		_ = cache.SetSessionUser(context.Background(), tokenHash, control.User{
+			ID:    "usr_ops",
+			Email: "ops@example.test",
+			Roles: []control.Role{control.RoleAdmin},
+		}, time.Hour)
+
+		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
+			return &sliceRows{
+				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "expires_at"},
+				rows: [][]driver.Value{{
+					"usr_ops", "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, now.Add(time.Hour),
+				}},
+			}, nil
+		}
+
+		store := NewStore(db, func() time.Time { return now }).WithSessionCache(cache)
+		user, err := store.UserForToken(context.Background(), token)
+		if err != nil {
+			t.Fatalf("UserForToken: %v", err)
+		}
+		if len(user.Roles) != 1 || user.Roles[0] != control.RoleViewer {
+			t.Fatalf("expected authoritative PG role viewer (not stale Valkey admin), got %+v", user.Roles)
 		}
 	})
 }

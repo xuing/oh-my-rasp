@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	defaultAlertDeliveryBatchSize      = 5
 	defaultAlertDeliveryMaxAttempts    = 5
 	defaultAlertDeliveryRetryBaseDelay = 10 * time.Second
 	defaultAlertDeliveryMaxRetryDelay  = 5 * time.Minute
@@ -98,7 +99,7 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 		opts.RequestTimeout = 5 * time.Second
 	}
 	if opts.BatchSize <= 0 {
-		opts.BatchSize = 50
+		opts.BatchSize = defaultAlertDeliveryBatchSize
 	}
 	if strings.TrimSpace(opts.WorkerID) == "" {
 		opts.WorkerID = defaultWorkerID("alert")
@@ -108,6 +109,13 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 		if minLease := opts.RequestTimeout * 2; minLease > opts.LeaseTTL {
 			opts.LeaseTTL = minLease
 		}
+	}
+	// Guarantee serial worst-case execution (BatchSize * RequestTimeout) stays
+	// strictly below LeaseTTL so leases never expire mid-batch under slow targets.
+	if maxSafeBatch := int((opts.LeaseTTL - opts.RequestTimeout) / opts.RequestTimeout); maxSafeBatch < 1 {
+		opts.BatchSize = 1
+	} else if opts.BatchSize > maxSafeBatch {
+		opts.BatchSize = maxSafeBatch
 	}
 	if opts.MaxAttempts <= 0 {
 		opts.MaxAttempts = defaultAlertDeliveryMaxAttempts
@@ -148,12 +156,31 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 	}
 	worker.client = &http.Client{
 		Timeout:   opts.RequestTimeout,
-		Transport: transport,
+		Transport: noRedirectRoundTripper{base: transport},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 	return worker
+}
+
+// noRedirectRoundTripper intercepts 3xx responses before net/http's Client
+// attempts to parse the Location header, ensuring even malformed Location
+// headers on 3xx responses fail immediately as permanent redirect blocks.
+type noRedirectRoundTripper struct {
+	base http.RoundTripper
+}
+
+func (rt noRedirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := rt.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode <= 399 {
+		_ = resp.Body.Close()
+		return nil, &permanentDeliveryError{err: fmt.Errorf("webhook redirect blocked (HTTP %d)", resp.StatusCode)}
+	}
+	return resp, nil
 }
 
 func (w *AlertDeliveryWorker) safeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -240,14 +267,15 @@ func (w *AlertDeliveryWorker) Run(ctx context.Context) {
 }
 
 func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
-	deliveries, err := w.store.ClaimAlertDeliveries(ctx, w.opts.WorkerID, w.opts.BatchSize, w.opts.LeaseTTL)
+	claimToken := fmt.Sprintf("%s:%s", w.opts.WorkerID, control.NewID("clm"))
+	deliveries, err := w.store.ClaimAlertDeliveries(ctx, claimToken, w.opts.BatchSize, w.opts.LeaseTTL)
 	if err != nil {
 		return 0, err
 	}
 	processed := 0
 	for _, delivery := range deliveries {
 		status, lastError, deliveredAt, nextAttemptAt := w.deliver(ctx, delivery)
-		if _, err := w.store.CompleteAlertDelivery(ctx, w.opts.WorkerID, delivery.ID, status, lastError, deliveredAt, nextAttemptAt); err != nil {
+		if _, err := w.store.CompleteAlertDelivery(ctx, claimToken, delivery.ID, status, lastError, deliveredAt, nextAttemptAt); err != nil {
 			if errors.Is(err, control.ErrLeaseLost) {
 				w.logger.Warn("alert delivery lease lost before completion", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
 				continue

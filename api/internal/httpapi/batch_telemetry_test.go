@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -325,5 +326,170 @@ func TestTelemetryRuleOverheadEndpoint(t *testing.T) {
 	events := client.request(t, http.MethodGet, "/api/v1/events/performance", token, nil)
 	if len(arrayValue(t, events, "items")) != 0 {
 		t.Fatalf("expected rule-overhead telemetry to bypass events outbox, got %#v", events)
+	}
+}
+
+func TestEventsBatchDeduplicationIsScopedPerAgent(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+
+	agentA := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
+		"environment_id": "env_default",
+		"hostname":       "agent-a",
+		"runtime":        "java",
+		"version":        "1.0.0",
+	})
+	agentB := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
+		"environment_id": "env_default",
+		"hostname":       "agent-b",
+		"runtime":        "java",
+		"version":        "1.0.0",
+	})
+	agentAID := stringValue(t, agentA, "id")
+	agentBID := stringValue(t, agentB, "id")
+
+	rule := client.request(t, http.MethodPost, "/api/v1/alert-rules", token, map[string]any{
+		"application_id": "app_default",
+		"name":           "Agent-scoped dedup alert",
+		"enabled":        true,
+		"event_type":     "attack",
+		"severity":       "critical",
+		"condition":      "severity == critical",
+		"target":         "https://hooks.example.com/scoped",
+	})
+	ruleID := stringValue(t, rule, "id")
+
+	send := func(agentID string) map[string]any {
+		t.Helper()
+		resp := client.raw(t, http.MethodPost, "/api/v1/events/batch", "", defaultAppHeaders(), map[string]any{
+			"application_id": "app_default",
+			"environment_id": "env_default",
+			"agent_id":       agentID,
+			"events": []map[string]any{{
+				"client_event_id": "same_client_seq_1",
+				"type":            "attack",
+				"severity":        "critical",
+				"message":         "SQLi from " + agentID,
+			}},
+		})
+		if resp.Code != http.StatusAccepted {
+			t.Fatalf("batch for %s: got %d: %s", agentID, resp.Code, resp.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode batch response: %v", err)
+		}
+		return out
+	}
+
+	resA1 := send(agentAID)
+	resB1 := send(agentBID)
+	resA2 := send(agentAID)
+
+	if resA1["accepted"] != float64(1) || resA1["deduplicated"] != float64(0) {
+		t.Fatalf("expected agentA first send accepted=1 deduplicated=0, got %#v", resA1)
+	}
+	if resB1["accepted"] != float64(1) || resB1["deduplicated"] != float64(0) {
+		t.Fatalf("expected agentB reusing same client_event_id NOT to collide: got %#v", resB1)
+	}
+	if resA2["accepted"] != float64(0) || resA2["deduplicated"] != float64(1) {
+		t.Fatalf("expected agentA retry deduplicated=1, got %#v", resA2)
+	}
+
+	deliveries := client.request(t, http.MethodGet, "/api/v1/alert-deliveries?application_id=app_default", token, nil)
+	matched := 0
+	for _, raw := range arrayValue(t, deliveries, "items") {
+		if raw.(map[string]any)["alert_rule_id"] == ruleID {
+			matched++
+		}
+	}
+	if matched != 2 {
+		t.Fatalf("expected 2 independent alert deliveries (1 per distinct agent), got %d", matched)
+	}
+}
+
+func TestMaxBodyBytesRejectsOversizedTrailingWhitespaceAndGarbage(t *testing.T) {
+	client := newTestClient(t)
+	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
+		"environment_id": "env_default",
+		"hostname":       "body-limit-agent",
+		"runtime":        "java",
+		"version":        "1.0.0",
+	})
+	agentID := stringValue(t, agent, "id")
+
+	validBatch := `{"application_id":"app_default","environment_id":"env_default","agent_id":"` + agentID + `","events":[{"type":"attack","severity":"low","message":"ok"}]}`
+	validTelemetry := `{"application_id":"app_default","environment_id":"env_default","agent_id":"` + agentID + `","samples":[{"rule_id":"sql_regex","hook":"sql","executions":1}]}`
+
+	sendRaw := func(path string, body string, contentLength int64) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range defaultAppHeaders() {
+			req.Header.Set(k, v)
+		}
+		if contentLength != 0 {
+			req.ContentLength = contentLength
+		}
+		rec := httptest.NewRecorder()
+		client.handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, tc := range []struct {
+		name      string
+		path      string
+		body      string
+		cl        int64
+		wantError string
+	}{
+		{
+			name:      "batch Content-Length over 2 MiB rejected before decode",
+			path:      "/api/v1/events/batch",
+			body:      validBatch,
+			cl:        (2 << 20) + 1,
+			wantError: "batch_too_large",
+		},
+		{
+			name:      "batch chunked valid JSON plus >2 MiB trailing spaces rejected",
+			path:      "/api/v1/events/batch",
+			body:      validBatch + strings.Repeat(" ", (2<<20)+64),
+			cl:        -1,
+			wantError: "batch_too_large",
+		},
+		{
+			name:      "batch trailing garbage after valid JSON rejected",
+			path:      "/api/v1/events/batch",
+			body:      validBatch + ` {"extra":true}`,
+			cl:        0,
+			wantError: "invalid_json",
+		},
+		{
+			name:      "telemetry chunked valid JSON plus >2 MiB trailing spaces rejected",
+			path:      "/api/v1/telemetry/rule-overhead",
+			body:      validTelemetry + strings.Repeat(" ", (2<<20)+64),
+			cl:        -1,
+			wantError: "batch_too_large",
+		},
+		{
+			name:      "telemetry trailing garbage rejected",
+			path:      "/api/v1/telemetry/rule-overhead",
+			body:      validTelemetry + ` trailing`,
+			cl:        0,
+			wantError: "invalid_json",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := sendRaw(tc.path, tc.body, tc.cl)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode error body: %v", err)
+			}
+			if payload["error"] != tc.wantError {
+				t.Fatalf("expected error=%q, got %#v", tc.wantError, payload)
+			}
+		})
 	}
 }

@@ -54,15 +54,20 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 	res, err := store.IngestEventsBatch(context.Background(), []control.SecurityEvent{
 		{ID: "evt_dup_1", Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", AgentID: "agt_1", Severity: "critical", Message: "first"},
 		{ID: "evt_dup_1", Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", AgentID: "agt_1", Severity: "critical", Message: "duplicate"},
+		// Distinct agent reusing the same client_event_id must NOT collide!
+		{ID: "evt_dup_1", Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", AgentID: "agt_2", Severity: "critical", Message: "other agent"},
 	})
 	if err != nil {
 		t.Fatalf("IngestEventsBatch: %v", err)
 	}
-	if res.Accepted != 1 || res.Deduplicated != 1 {
-		t.Fatalf("expected accepted=1 deduplicated=1, got %+v", res)
+	if res.Accepted != 2 || res.Deduplicated != 1 {
+		t.Fatalf("expected accepted=2 (agt_1 + agt_2) deduplicated=1 (agt_1 dup), got %+v", res)
 	}
-	if len(analytics.batchCalls) != 1 || len(analytics.batchCalls[0]) != 1 {
-		t.Fatalf("expected ClickHouse batch insert ONLY for newly inserted event, got %#v", analytics.batchCalls)
+	if len(analytics.batchCalls) != 1 || len(analytics.batchCalls[0]) != 2 {
+		t.Fatalf("expected ClickHouse batch insert for both distinct agents' newly inserted events, got %#v", analytics.batchCalls)
+	}
+	if analytics.batchCalls[0][0].ID == analytics.batchCalls[0][1].ID {
+		t.Fatalf("expected agent-scoped storage IDs to differ across agt_1 and agt_2, both got %q", analytics.batchCalls[0][0].ID)
 	}
 
 	var alertInserts, auditInserts int
@@ -74,8 +79,8 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 			auditInserts++
 		}
 	}
-	if alertInserts != 1 {
-		t.Fatalf("expected exactly 1 alert_deliveries insert (never for duplicate), got %d", alertInserts)
+	if alertInserts != 2 {
+		t.Fatalf("expected exactly 2 alert_deliveries inserts (1 per distinct agent, 0 for duplicate), got %d", alertInserts)
 	}
 	if auditInserts != 0 {
 		t.Fatalf("expected 0 audit_logs inserts during batch ingest, got %d", auditInserts)
@@ -86,6 +91,7 @@ func TestPostgresHeartbeatRuntimeStateAndUnknownAgent404(t *testing.T) {
 	db := openLeaseCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 
+	var capturedHeartbeatStatus string
 	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
 		lower := strings.ToLower(query)
 		if strings.Contains(lower, "select secret_hash") {
@@ -99,10 +105,11 @@ func TestPostgresHeartbeatRuntimeStateAndUnknownAgent404(t *testing.T) {
 			return &sliceRows{cols: []string{"application_id", "environment_id"}}, nil
 		}
 		if strings.Contains(lower, "update agents") && strings.Contains(lower, "jsonb_build_object('runtime_state'") {
+			capturedHeartbeatStatus = args[1].Value.(string)
 			return &sliceRows{
 				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "policy_id", "policy_version", "ignored_at", "runtime_state"},
 				rows: [][]driver.Value{{
-					"agt_1", "app_default", "env_default", "host-1", "", "java", "1.0", "online", now, "pol_1", int64(2), nil, args[3].Value.(string),
+					"agt_1", "app_default", "env_default", "host-1", "", "java", "1.0", capturedHeartbeatStatus, now, "pol_1", int64(2), nil, args[3].Value.(string),
 				}},
 			}, nil
 		}
@@ -124,7 +131,7 @@ func TestPostgresHeartbeatRuntimeStateAndUnknownAgent404(t *testing.T) {
 
 	refused := true
 	misses := 2
-	agent, err := store.HeartbeatAgent(context.Background(), "agt_1", "online", &control.AgentRuntimeState{
+	agent, err := store.HeartbeatAgent(context.Background(), "agt_1", "  ONLINE ", &control.AgentRuntimeState{
 		Mode:                "block",
 		OutsideRequest:      "log",
 		ControlWriteRefused: &refused,
@@ -133,6 +140,9 @@ func TestPostgresHeartbeatRuntimeStateAndUnknownAgent404(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("HeartbeatAgent: %v", err)
+	}
+	if capturedHeartbeatStatus != "online" || agent.Status != "online" {
+		t.Fatalf("expected heartbeat status lowercased on write to \"online\", got db=%q agent=%q", capturedHeartbeatStatus, agent.Status)
 	}
 	if agent.RuntimeState == nil || agent.RuntimeState.OutsideRequest != "log" || agent.RuntimeState.ControlWriteRefused == nil || !*agent.RuntimeState.ControlWriteRefused || *agent.RuntimeState.HookMissesCount != 2 {
 		t.Fatalf("expected runtime_state parsed from JSONB labels, got %#v", agent.RuntimeState)

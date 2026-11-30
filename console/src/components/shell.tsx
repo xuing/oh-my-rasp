@@ -301,8 +301,10 @@ function UserMenu() {
           <button
             onClick={async () => {
               setOpen(false);
-              await api.logout();
-              void navigate({ to: "/login" });
+              const signedOut = await api.logout();
+              if (signedOut) {
+                void navigate({ to: "/login" });
+              }
             }}
             className={cn(
               "flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[13px] text-muted transition-colors hover:bg-raised hover:text-critical"

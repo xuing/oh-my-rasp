@@ -180,10 +180,7 @@ func renderAgentMetrics(b *strings.Builder, agents []control.Agent) {
 	online := 0
 	groups := make(map[agentMetricGroupKey]*agentMetricGroup)
 	for _, agent := range agents {
-		status := strings.ToLower(strings.TrimSpace(agent.Status))
-		if status == "" {
-			status = "offline"
-		}
+		status := canonicalMetricAgentStatus(agent.Status)
 		if status == "online" {
 			online++
 		}
@@ -232,6 +229,23 @@ func renderAgentMetrics(b *strings.Builder, agents []control.Agent) {
 	writeMetric(b, "ohmyrasp_agents_online", nil, float64(online))
 }
 
+func canonicalMetricAgentStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "offline"
+	case "online":
+		return "online"
+	case "offline":
+		return "offline"
+	case "degraded":
+		return "degraded"
+	case "draining":
+		return "draining"
+	default:
+		return "unknown"
+	}
+}
+
 func renderOverviewMetrics(b *strings.Builder, overview control.Overview) {
 	writeMetricHeader(b, "ohmyrasp_applications_total", "Application count", "gauge")
 	writeMetricHeader(b, "ohmyrasp_events_total", "Security events accepted by type and severity", "counter")
@@ -274,7 +288,9 @@ func renderObservabilityMetrics(b *strings.Builder, report control.Observability
 			"policy_version": strconv.Itoa(item.PolicyVersion),
 		}, microsecondsToSeconds(item.RuleEvalP95US))
 	}
-	if len(report.AgentOverhead) > 0 {
+	if report.MaxAgentCPUOverheadPCT != nil {
+		writeMetric(b, "ohmyrasp_agent_cpu_overhead_percent", nil, *report.MaxAgentCPUOverheadPCT)
+	} else if len(report.AgentOverhead) > 0 {
 		maxCPU := report.AgentOverhead[0].CPUOverheadPCT
 		for _, item := range report.AgentOverhead[1:] {
 			if item.CPUOverheadPCT > maxCPU {

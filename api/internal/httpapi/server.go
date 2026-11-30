@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -1022,7 +1024,36 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 func maxBodyBytes(limit int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			if r.ContentLength > limit {
+				writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "request body exceeds maximum size")
+				return
+			}
+			limited := http.MaxBytesReader(w, r.Body, limit)
+			raw, err := io.ReadAll(limited)
+			if err != nil {
+				var maxBytesErr *http.MaxBytesError
+				if errors.As(err, &maxBytesErr) {
+					writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "request body exceeds maximum size")
+					return
+				}
+				writeErrorResponse(w, http.StatusBadRequest, "invalid_json", err.Error())
+				return
+			}
+			if len(bytes.TrimSpace(raw)) > 0 {
+				dec := json.NewDecoder(bytes.NewReader(raw))
+				var first json.RawMessage
+				if err := dec.Decode(&first); err != nil {
+					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", err.Error())
+					return
+				}
+				var trailing any
+				if err := dec.Decode(&trailing); err != io.EOF {
+					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "unexpected trailing data after JSON body")
+					return
+				}
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
 			next.ServeHTTP(w, r)
 		})
 	}

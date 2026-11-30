@@ -302,12 +302,9 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 
 func (s *Store) UserForToken(ctx context.Context, token string) (control.User, error) {
 	tokenHash := hashSecret(token)
-	if s.sessionCache != nil {
-		user, found, err := s.sessionCache.GetSessionUser(ctx, tokenHash)
-		if err == nil && found {
-			return user, nil
-		}
-	}
+	// PostgreSQL is strictly authoritative for session validity, revocation,
+	// user disablement, and current roles so transient Valkey delete failures
+	// or concurrent logout/role-downgrade races can never grant stale access.
 	row := s.db.QueryRowContext(ctx, `
 		SELECT u.id, u.email, u.name, u.password_hash, to_json(u.roles)::text, u.created_at, u.updated_at, u.disabled_at, s.expires_at
 		FROM sessions s
@@ -317,12 +314,12 @@ func (s *Store) UserForToken(ctx context.Context, token string) (control.User, e
 			AND s.expires_at > $2
 			AND u.disabled_at IS NULL
 	`, tokenHash, s.now().UTC())
-	user, expiresAt, err := scanSessionUser(row)
+	user, _, err := scanSessionUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if s.sessionCache != nil {
+			_ = s.sessionCache.DeleteSession(ctx, tokenHash)
+		}
 		return control.User{}, control.ErrUnauthorized
-	}
-	if err == nil && s.sessionCache != nil {
-		_ = s.sessionCache.SetSessionUser(ctx, tokenHash, publicUser(user), expiresAt.Sub(s.now()))
 	}
 	return user, err
 }
@@ -972,6 +969,7 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 }
 
 func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status string, runtimeState ...*control.AgentRuntimeState) (control.Agent, error) {
+	status = strings.ToLower(strings.TrimSpace(status))
 	if status == "" {
 		status = "online"
 	}
@@ -1540,13 +1538,22 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 	if event.Type == "" {
 		return control.SecurityEvent{}, fmt.Errorf("%w: event type is required", control.ErrInvalid)
 	}
+	now := s.now().UTC()
 	event.ID = control.NewID("evt")
 	if event.OccurredAt.IsZero() {
-		event.OccurredAt = s.now().UTC()
+		event.OccurredAt = now
 	}
 	attrs, err := json.Marshal(emptyMap(event.Attributes))
 	if err != nil {
 		return control.SecurityEvent{}, err
+	}
+	var inlineClaimToken string
+	var claimedBy any
+	var leaseUntil any
+	if s.analytics != nil {
+		inlineClaimToken = control.NewID("inline")
+		claimedBy = inlineClaimToken
+		leaseUntil = now.Add(60 * time.Second)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1556,10 +1563,10 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO event_ingest_outbox (
 			id, type, application_id, environment_id, agent_id, policy_id, policy_version,
-			hook, algorithm, severity, message, attributes, occurred_at, ingested_at
+			hook, algorithm, severity, message, attributes, occurred_at, ingested_at, claimed_by, lease_until
 		)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12::jsonb, $13, $14)
-	`, event.ID, event.Type, event.ApplicationID, event.EnvironmentID, event.AgentID, event.PolicyID, event.PolicyVersion, event.Hook, event.Algorithm, event.Severity, event.Message, string(attrs), event.OccurredAt.UTC(), s.now().UTC()); err != nil {
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16)
+	`, event.ID, event.Type, event.ApplicationID, event.EnvironmentID, event.AgentID, event.PolicyID, event.PolicyVersion, event.Hook, event.Algorithm, event.Severity, event.Message, string(attrs), event.OccurredAt.UTC(), now, claimedBy, leaseUntil); err != nil {
 		return control.SecurityEvent{}, mapConstraintError(err)
 	}
 	rules, err := s.listEnabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID)
@@ -1570,7 +1577,7 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 		if !control.MatchAlertRule(rule, event) {
 			continue
 		}
-		delivery := control.NewAlertDelivery(rule, event, s.now().UTC())
+		delivery := control.NewAlertDelivery(rule, event, now)
 		delivery.ID = control.NewID("adl")
 		var deliveredAt any
 		if delivery.DeliveredAt != nil {
@@ -1592,11 +1599,9 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 	}
 	if s.analytics != nil {
 		if err := s.analytics.IngestEvent(ctx, event); err == nil {
-			_, _ = s.db.ExecContext(ctx, `
-				UPDATE event_ingest_outbox
-				SET delivered_to_clickhouse_at = $2
-				WHERE id = $1
-			`, event.ID, s.now().UTC())
+			_ = s.CompleteEventOutboxDelivery(ctx, inlineClaimToken, []string{event.ID})
+		} else {
+			_ = s.ReleaseEventOutboxLease(ctx, inlineClaimToken, []string{event.ID})
 		}
 	}
 	return event, nil
@@ -1617,10 +1622,18 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 	defer rollback(tx)
 
 	now := s.now().UTC()
+	var inlineClaimToken string
+	var claimedBy any
+	var leaseUntil any
+	if s.analytics != nil {
+		inlineClaimToken = control.NewID("inline")
+		claimedBy = inlineClaimToken
+		leaseUntil = now.Add(60 * time.Second)
+	}
 	var result control.EventBatchIngestResult
 	inserted := make([]control.SecurityEvent, 0, len(events))
 	for _, event := range events {
-		event.ID = strings.TrimSpace(event.ID)
+		event.ID = control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
 		if event.ID == "" {
 			event.ID = control.NewID("evt")
 		}
@@ -1635,12 +1648,12 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO event_ingest_outbox (
 				id, type, application_id, environment_id, agent_id, policy_id, policy_version,
-				hook, algorithm, severity, message, attributes, occurred_at, ingested_at
+				hook, algorithm, severity, message, attributes, occurred_at, ingested_at, claimed_by, lease_until
 			)
-			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12::jsonb, $13, $14)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16)
 			ON CONFLICT (id) DO NOTHING
 			RETURNING id
-		`, event.ID, event.Type, event.ApplicationID, event.EnvironmentID, event.AgentID, event.PolicyID, event.PolicyVersion, event.Hook, event.Algorithm, event.Severity, event.Message, string(attrs), event.OccurredAt.UTC(), now).Scan(&insertedID)
+		`, event.ID, event.Type, event.ApplicationID, event.EnvironmentID, event.AgentID, event.PolicyID, event.PolicyVersion, event.Hook, event.Algorithm, event.Severity, event.Message, string(attrs), event.OccurredAt.UTC(), now, claimedBy, leaseUntil).Scan(&insertedID)
 		if errors.Is(err, sql.ErrNoRows) {
 			result.Deduplicated++
 			continue
@@ -1702,40 +1715,29 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 		}
 		if batcher, ok := s.analytics.(BatchEventAnalytics); ok {
 			if err := batcher.IngestEvents(ctx, inserted); err == nil {
-				_ = s.markOutboxDelivered(ctx, insertedIDs)
+				_ = s.CompleteEventOutboxDelivery(ctx, inlineClaimToken, insertedIDs)
+			} else {
+				_ = s.ReleaseEventOutboxLease(ctx, inlineClaimToken, insertedIDs)
 			}
 		} else {
 			deliveredIDs := make([]string, 0, len(inserted))
-			for _, ev := range inserted {
+			var failedIDs []string
+			for i, ev := range inserted {
 				if err := s.analytics.IngestEvent(ctx, ev); err != nil {
+					failedIDs = insertedIDs[i:]
 					break
 				}
 				deliveredIDs = append(deliveredIDs, ev.ID)
 			}
 			if len(deliveredIDs) > 0 {
-				_ = s.markOutboxDelivered(ctx, deliveredIDs)
+				_ = s.CompleteEventOutboxDelivery(ctx, inlineClaimToken, deliveredIDs)
+			}
+			if len(failedIDs) > 0 {
+				_ = s.ReleaseEventOutboxLease(ctx, inlineClaimToken, failedIDs)
 			}
 		}
 	}
 	return result, nil
-}
-
-func (s *Store) markOutboxDelivered(ctx context.Context, ids []string) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	args := make([]any, 0, len(ids)+1)
-	args = append(args, s.now().UTC())
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	query := fmt.Sprintf(`
-		UPDATE event_ingest_outbox
-		SET delivered_to_clickhouse_at = $1
-		WHERE id IN (%s) AND delivered_to_clickhouse_at IS NULL
-	`, sqlPlaceholders(2, len(ids)))
-	_, err := s.db.ExecContext(ctx, query, args...)
-	return err
 }
 
 // RecordRuleOverhead writes per-rule timing rollups directly to ClickHouse
@@ -1876,10 +1878,15 @@ func (s *Store) ClaimEventOutbox(ctx context.Context, workerID string, limit int
 }
 
 // CompleteEventOutboxDelivery runs TX 2 of outbox draining: marks claimed events
-// delivered to ClickHouse and clears their worker lease.
+// delivered to ClickHouse and clears their worker lease only when workerID
+// still owns every row in eventIDs; otherwise returns control.ErrLeaseLost.
 func (s *Store) CompleteEventOutboxDelivery(ctx context.Context, workerID string, eventIDs []string) error {
 	if len(eventIDs) == 0 {
 		return nil
+	}
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return fmt.Errorf("%w: worker_id is required", control.ErrInvalid)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1887,7 +1894,7 @@ func (s *Store) CompleteEventOutboxDelivery(ctx context.Context, workerID string
 	}
 	defer rollback(tx)
 	args := make([]any, 0, len(eventIDs)+2)
-	args = append(args, s.now().UTC(), strings.TrimSpace(workerID))
+	args = append(args, s.now().UTC(), workerID)
 	for _, id := range eventIDs {
 		args = append(args, id)
 	}
@@ -1898,10 +1905,18 @@ func (s *Store) CompleteEventOutboxDelivery(ctx context.Context, workerID string
 			lease_until = NULL
 		WHERE id IN (%s)
 			AND delivered_to_clickhouse_at IS NULL
-			AND (claimed_by = $2 OR claimed_by IS NULL)
+			AND claimed_by = $2
 	`, sqlPlaceholders(3, len(eventIDs)))
-	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
 		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != int64(len(eventIDs)) {
+		return control.ErrLeaseLost
 	}
 	return tx.Commit()
 }
@@ -2143,6 +2158,7 @@ func (s *Store) listEventsFromAnalytics(ctx context.Context, query control.Secur
 	}
 
 	collected := make([]control.SecurityEvent, 0, targetLimit)
+	exhausted := false
 	for hop := 0; hop < maxSoftDeletePaginationHops; hop++ {
 		remaining := targetLimit - len(collected)
 		if remaining <= 0 {
@@ -2154,6 +2170,7 @@ func (s *Store) listEventsFromAnalytics(ctx context.Context, query control.Secur
 			return nil, err
 		}
 		if len(page) == 0 {
+			exhausted = true
 			break
 		}
 		filtered := page
@@ -2164,12 +2181,19 @@ func (s *Store) listEventsFromAnalytics(ctx context.Context, query control.Secur
 			}
 		}
 		collected = append(collected, filtered...)
-		if len(collected) >= targetLimit || len(page) < remaining {
+		if len(collected) >= targetLimit {
+			break
+		}
+		if len(page) < remaining {
+			exhausted = true
 			break
 		}
 		last := page[len(page)-1]
 		pageQuery.CursorOccurredAt = last.OccurredAt
 		pageQuery.CursorID = last.ID
+	}
+	if len(collected) < targetLimit && !exhausted {
+		return s.listEventsFromPostgres(ctx, query)
 	}
 	if len(collected) > targetLimit {
 		collected = collected[:targetLimit]
@@ -2636,7 +2660,7 @@ func (s *Store) Overview(ctx context.Context, queries ...control.OverviewQuery) 
 	}
 	onlineCutoff := s.now().UTC().Add(-s.offlineTTL())
 	onlineArgs := append(append([]any(nil), agentArgs...), onlineCutoff)
-	onlineCondition := fmt.Sprintf("status = 'online' AND last_seen_at >= $%d", len(onlineArgs))
+	onlineCondition := fmt.Sprintf("LOWER(status) = 'online' AND last_seen_at >= $%d", len(onlineArgs))
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+whereClauseWith(agentWhere, onlineCondition), onlineArgs...).Scan(&overview.OnlineAgents); err != nil {
 		return control.Overview{}, err
 	}
@@ -3319,6 +3343,7 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 	if status == "queued" && nextAttemptAt != nil {
 		nextAttemptValue = nextAttemptAt.UTC()
 	}
+	now := s.now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.AlertDelivery{}, err
@@ -3338,10 +3363,11 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 			AND organization_id = $2
 			AND status = 'queued'
 			AND claimed_by = $3
+			AND lease_until > $8
 		RETURNING id, COALESCE(application_id, ''), alert_rule_id, alert_rule_name, event_id, event_type, severity,
 			target, status, GREATEST(attempts, attempt_count), last_error, created_at, delivered_at,
 			COALESCE(claimed_by, ''), lease_until, next_attempt_at
-	`, deliveryID, s.organizationID, workerID, status, strings.TrimSpace(lastError), deliveredValue, nextAttemptValue)
+	`, deliveryID, s.organizationID, workerID, status, strings.TrimSpace(lastError), deliveredValue, nextAttemptValue, now)
 	delivery, err := scanAlertDeliveryWithLease(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		var exists int

@@ -52,6 +52,20 @@ export function clearSession(): void {
   emit();
 }
 
+export function clearSessionIfTokenMatches(expectedToken: string | null): boolean {
+  if (!expectedToken) return false;
+  const stored = read();
+  if (stored.token !== expectedToken) {
+    if (stored.token !== current.token) {
+      current = stored;
+      emit();
+    }
+    return false;
+  }
+  clearSession();
+  return true;
+}
+
 export function authToken(): string | null {
   return current.token;
 }

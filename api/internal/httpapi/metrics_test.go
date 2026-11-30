@@ -217,3 +217,68 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 		}
 	}
 }
+
+type fleetCPUMetricsStore struct {
+	*control.MemoryStore
+	fleetMaxCPU float64
+}
+
+func (s *fleetCPUMetricsStore) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
+	report, err := s.MemoryStore.Observability(ctx, query)
+	if err != nil {
+		return report, err
+	}
+	// Simulate top-100 hook-latency truncation omitting the highest-CPU agent.
+	report.AgentOverhead = []control.AgentOverhead{{AgentID: "agt_low_cpu", Samples: 10, CPUOverheadPCT: 1.5}}
+	maxCPU := s.fleetMaxCPU
+	report.MaxAgentCPUOverheadPCT = &maxCPU
+	return report, nil
+}
+
+func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
+	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	mem := testMemoryStore(clock)
+	ctx := context.Background()
+
+	a1, err := mem.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+		EnvironmentID: "env_default",
+		Hostname:      "host-upper",
+		Runtime:       "java",
+		Version:       "1.0.0",
+	})
+	if err != nil {
+		t.Fatalf("register a1: %v", err)
+	}
+	a2, err := mem.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+		EnvironmentID: "env_default",
+		Hostname:      "host-weird",
+		Runtime:       "java",
+		Version:       "1.0.0",
+	})
+	if err != nil {
+		t.Fatalf("register a2: %v", err)
+	}
+	if updated, err := mem.HeartbeatAgent(ctx, a1.ID, "  ONLINE  "); err != nil || updated.Status != "online" {
+		t.Fatalf("expected lowercased heartbeat status \"online\", got %q err=%v", updated.Status, err)
+	}
+	if _, err := mem.HeartbeatAgent(ctx, a2.ID, "custom_unbounded_label_999"); err != nil {
+		t.Fatalf("heartbeat a2: %v", err)
+	}
+
+	store := &fleetCPUMetricsStore{MemoryStore: mem, fleetMaxCPU: 37.25}
+	body := newMetricsRecorder().render(ctx, store, clock)
+
+	if strings.Contains(body, "custom_unbounded_label_999") {
+		t.Fatalf("unknown agent status must be canonicalized to \"unknown\", got:\n%s", body)
+	}
+	for _, want := range []string{
+		`ohmyrasp_agents_by_status{application_id="app_default",environment_id="env_default",status="online"} 1`,
+		`ohmyrasp_agents_by_status{application_id="app_default",environment_id="env_default",status="unknown"} 1`,
+		"ohmyrasp_agent_cpu_overhead_percent 37.25",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected metric %q, got:\n%s", want, body)
+		}
+	}
+}

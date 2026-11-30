@@ -266,6 +266,7 @@ func TestClaimAndCompleteAlertDeliveriesLeaseSQL(t *testing.T) {
 		}
 		if op.kind == "query" && strings.Contains(op.query, "update alert_deliveries") &&
 			strings.Contains(op.query, "claimed_by = $3") &&
+			strings.Contains(op.query, "lease_until > $8") &&
 			strings.Contains(op.query, "attempt_count = greatest(attempts, attempt_count) + 1") {
 			sawOwnerGuard = true
 		}
@@ -274,6 +275,99 @@ func TestClaimAndCompleteAlertDeliveriesLeaseSQL(t *testing.T) {
 		t.Fatalf("expected ClaimAlertDeliveries FOR UPDATE SKIP LOCKED query, got %+v", capturedLeaseDriver.ops)
 	}
 	if !sawOwnerGuard {
-		t.Fatalf("expected CompleteAlertDelivery claimed_by guard and attempt_count update, got %+v", capturedLeaseDriver.ops)
+		t.Fatalf("expected CompleteAlertDelivery live lease_until + claimed_by guard and attempt_count update, got %+v", capturedLeaseDriver.ops)
 	}
+}
+
+func TestInlineIngestClaimsLeaseAndCompleteRequiresExactOwnerCount(t *testing.T) {
+	now := time.Date(2026, 6, 2, 10, 0, 0, 0, time.UTC)
+
+	t.Run("inline IngestEvent assigns lease inside TX and completes with exact token", func(t *testing.T) {
+		db := openLeaseCaptureDB(t)
+		var insertedClaim string
+		var completedClaim string
+		capturedLeaseDriver.execHandler = func(query string, args []driver.NamedValue) (driver.Result, error) {
+			lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
+			if strings.Contains(lower, "insert into event_ingest_outbox") {
+				if v, ok := args[14].Value.(string); ok {
+					insertedClaim = v
+				}
+				if _, ok := args[15].Value.(time.Time); !ok {
+					t.Fatalf("expected inline lease_until timestamp arg, got %#v", args[15].Value)
+				}
+			}
+			if strings.Contains(lower, "update event_ingest_outbox set delivered_to_clickhouse_at = $1") {
+				if strings.Contains(lower, "or claimed_by is null") {
+					t.Fatalf("CompleteEventOutboxDelivery must strictly require claimed_by = $2, got: %s", lower)
+				}
+				if v, ok := args[1].Value.(string); ok {
+					completedClaim = v
+				}
+			}
+			return driver.RowsAffected(1), nil
+		}
+		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
+			return &sliceRows{cols: []string{"id"}}, nil
+		}
+
+		analytics := &captureAnalytics{}
+		store := NewStore(db, func() time.Time { return now }).WithEventAnalytics(analytics)
+		if _, err := store.IngestEvent(context.Background(), control.SecurityEvent{
+			Type:          "attack",
+			ApplicationID: "app_default",
+			EnvironmentID: "env_default",
+			AgentID:       "agt_1",
+			Severity:      "high",
+			Message:       "inline lease",
+		}); err != nil {
+			t.Fatalf("IngestEvent: %v", err)
+		}
+		if insertedClaim == "" || completedClaim != insertedClaim {
+			t.Fatalf("expected inline ingest claim %q to match completion claim %q", insertedClaim, completedClaim)
+		}
+	})
+
+	t.Run("inline IngestEvent releases lease when ClickHouse fails", func(t *testing.T) {
+		db := openLeaseCaptureDB(t)
+		var released bool
+		capturedLeaseDriver.execHandler = func(query string, _ []driver.NamedValue) (driver.Result, error) {
+			lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
+			if strings.Contains(lower, "update event_ingest_outbox set claimed_by = null, lease_until = null") {
+				released = true
+			}
+			return driver.RowsAffected(1), nil
+		}
+		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
+			return &sliceRows{cols: []string{"id"}}, nil
+		}
+
+		analytics := &captureAnalytics{err: errors.New("clickhouse down")}
+		store := NewStore(db, func() time.Time { return now }).WithEventAnalytics(analytics)
+		if _, err := store.IngestEvent(context.Background(), control.SecurityEvent{
+			Type:          "attack",
+			ApplicationID: "app_default",
+			EnvironmentID: "env_default",
+			AgentID:       "agt_1",
+			Severity:      "high",
+			Message:       "inline fail",
+		}); err != nil {
+			t.Fatalf("IngestEvent should still persist outbox on analytics error: %v", err)
+		}
+		if !released {
+			t.Fatal("expected inline ingest to release lease promptly when ClickHouse fails")
+		}
+	})
+
+	t.Run("CompleteEventOutboxDelivery returns ErrLeaseLost when affected count mismatches", func(t *testing.T) {
+		db := openLeaseCaptureDB(t)
+		capturedLeaseDriver.execHandler = func(string, []driver.NamedValue) (driver.Result, error) {
+			// Only 1 of 2 claimed rows still owned by worker.
+			return driver.RowsAffected(1), nil
+		}
+		store := NewStore(db, func() time.Time { return now })
+		err := store.CompleteEventOutboxDelivery(context.Background(), "worker-1", []string{"evt_1", "evt_2"})
+		if !errors.Is(err, control.ErrLeaseLost) {
+			t.Fatalf("expected ErrLeaseLost when affected rows (1) != requested (2), got %v", err)
+		}
+	})
 }

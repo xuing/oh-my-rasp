@@ -1,4 +1,4 @@
-import { authToken, clearSession, saveSession, type SessionUser } from "./session";
+import { authToken, clearSessionIfTokenMatches, saveSession, type SessionUser } from "./session";
 import type { components, paths } from "./api-types.gen";
 
 const BASE = "/api/v1";
@@ -43,7 +43,7 @@ async function request<T>(
   });
 
   if (res.status === 401) {
-    clearSession();
+    clearSessionIfTokenMatches(token);
     throw new ApiError(401, "Session expired. Please sign in again.");
   }
 
@@ -150,14 +150,16 @@ export const api = {
     saveSession({ token: res.session.token, user: res.user as SessionUser });
     return res;
   },
-  async logout() {
+  async logout(): Promise<boolean> {
+    const token = authToken();
     try {
       await request<void>("POST", "/auth/logout");
     } catch {
-      // Best-effort server-side revocation; always clear local session even on 401/network errors.
+      // Best-effort server-side revocation; clear local session only if it still matches this logout's token.
     } finally {
-      clearSession();
+      clearSessionIfTokenMatches(token);
     }
+    return authToken() === null;
   },
   me: () => request<Schemas["MeResponse"]>("GET", "/me"),
 

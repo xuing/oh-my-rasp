@@ -1,4 +1,4 @@
-CREATE OR REPLACE TABLE rule_overhead_rollups (
+CREATE TABLE IF NOT EXISTS rule_overhead_rollups_v2 (
 	bucket_start DateTime64(3, 'UTC'),
 	application_id String,
 	environment_id String,

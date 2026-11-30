@@ -421,10 +421,11 @@ type ObservabilityQuery struct {
 }
 
 type ObservabilityReport struct {
-	RuleOverhead      []RuleOverhead      `json:"rule_overhead"`
-	HookLatency       []HookLatency       `json:"hook_latency"`
-	AgentOverhead     []AgentOverhead     `json:"agent_overhead"`
-	PolicyPerformance []PolicyPerformance `json:"policy_performance"`
+	RuleOverhead           []RuleOverhead      `json:"rule_overhead"`
+	HookLatency            []HookLatency       `json:"hook_latency"`
+	AgentOverhead          []AgentOverhead     `json:"agent_overhead"`
+	PolicyPerformance      []PolicyPerformance `json:"policy_performance"`
+	MaxAgentCPUOverheadPCT *float64            `json:"-"`
 }
 
 type EventBatchIngestResult struct {

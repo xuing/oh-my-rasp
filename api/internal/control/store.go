@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -628,6 +629,7 @@ func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status s
 	if !ok {
 		return Agent{}, ErrAgentNotFound
 	}
+	status = strings.ToLower(strings.TrimSpace(status))
 	if status == "" {
 		status = "online"
 	}
@@ -1278,13 +1280,30 @@ func (s *MemoryStore) IngestEvent(_ context.Context, event SecurityEvent) (Secur
 	return event, nil
 }
 
+// ScopedBatchEventID derives a deterministic storage ID scoped to
+// (application_id, environment_id, agent_id, client_event_id) so distinct
+// agents or scopes reusing the same client_event_id never collide.
+func ScopedBatchEventID(applicationID string, environmentID string, agentID string, clientEventID string) string {
+	clientEventID = strings.TrimSpace(clientEventID)
+	if clientEventID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(
+		strings.TrimSpace(applicationID) + "\x00" +
+			strings.TrimSpace(environmentID) + "\x00" +
+			strings.TrimSpace(agentID) + "\x00" +
+			clientEventID,
+	))
+	return "evt_" + hex.EncodeToString(sum[:16])
+}
+
 func (s *MemoryStore) IngestEventsBatch(_ context.Context, events []SecurityEvent) (EventBatchIngestResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var result EventBatchIngestResult
 	now := s.now().UTC()
 	for _, event := range events {
-		id := strings.TrimSpace(event.ID)
+		id := ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
 		if id == "" {
 			id = newID("evt")
 		}
@@ -2005,15 +2024,25 @@ func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery)
 			MaxLatencyUS:     acc.max,
 		})
 	}
+	var maxAgentCPU float64
+	hasAgentCPU := false
 	for agentID, acc := range agents {
+		avgCPU := acc.averageCPU()
+		if !hasAgentCPU || avgCPU > maxAgentCPU {
+			maxAgentCPU = avgCPU
+			hasAgentCPU = true
+		}
 		report.AgentOverhead = append(report.AgentOverhead, AgentOverhead{
 			AgentID:             agentID,
 			Samples:             acc.samples,
-			CPUOverheadPCT:      acc.averageCPU(),
+			CPUOverheadPCT:      avgCPU,
 			MemoryOverheadBytes: acc.averageMemory(),
 			HookLatencyP95US:    acc.hookLatency.p95(),
 			RuleEvalP95US:       acc.ruleEval.p95(),
 		})
+	}
+	if hasAgentCPU {
+		report.MaxAgentCPUOverheadPCT = &maxAgentCPU
 	}
 	for _, acc := range policies {
 		report.PolicyPerformance = append(report.PolicyPerformance, PolicyPerformance{
@@ -2547,7 +2576,8 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 	if !ok {
 		return AlertDelivery{}, ErrNotFound
 	}
-	if delivery.Status != "queued" || delivery.ClaimedBy != workerID {
+	now := s.now().UTC()
+	if delivery.Status != "queued" || delivery.ClaimedBy != workerID || delivery.LeaseUntil == nil || !delivery.LeaseUntil.After(now) {
 		return AlertDelivery{}, ErrLeaseLost
 	}
 	delivery.Status = status
