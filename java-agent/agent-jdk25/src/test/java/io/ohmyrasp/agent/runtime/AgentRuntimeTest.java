@@ -322,7 +322,7 @@ final class AgentRuntimeTest {
   }
 
   @Test
-  void aDirectCloudPolicyIsNotTheControlFilesToRemove(@TempDir Path dir) throws Exception {
+  void aProgrammaticPolicyIsNotTheControlFilesToRemove(@TempDir Path dir) throws Exception {
     Path file = dir.resolve("control.json");
     AgentRuntime runtime = AgentRuntime.newForTesting();
     runtime.start("control=" + file + ",control_poll_ms=86400000,mode=block");
@@ -331,12 +331,12 @@ final class AgentRuntimeTest {
     runtime.reloadIfChanged();
     assertEquals(4, runtime.policy().version());
 
-    // The direct-cloud client installs later and owns the policy from then on.
-    runtime.installDirectPolicy(AgentPolicy.parse("{\"version\":9}"), "agent-key");
-    assertEquals(AgentRuntime.PolicySource.DIRECT_CLOUD, runtime.state().policySource());
+    // A programmatic policy installed later owns the policy from then on.
+    runtime.installPolicy(AgentPolicy.parse("{\"version\":9}"), "agent-key");
+    assertEquals(AgentRuntime.PolicySource.DIRECT, runtime.state().policySource());
     Files.delete(file);
     runtime.reloadIfChanged();
-    assertEquals(9, runtime.policy().version(), "removing the control file keeps the cloud policy");
+    assertEquals(9, runtime.policy().version(), "removing the control file keeps the programmatic policy");
     assertEquals("agent-key", runtime.state().policyAgentKey());
 
     // A control file that comes back installs its policy again: the last source to install wins.
@@ -348,7 +348,7 @@ final class AgentRuntimeTest {
 
   /**
    * The daemon withdraws a policy by rewriting the control file without {@code policy}. A file
-   * with no policy (absent, null or blank) drops the one the file installed, not a direct-cloud one.
+   * with no policy (absent, null or blank) drops the one the file installed, not a programmatic one.
    */
   @Test
   void aPolicyTheControlFileNoLongerCarriesStopsSuppressingDetections(@TempDir Path dir) throws Exception {
@@ -376,19 +376,19 @@ final class AgentRuntimeTest {
       assertEquals(DetectionMode.MONITOR, runtime.mode(), "the rest of the document applies");
     }
 
-    // A direct-cloud policy is not the control file's to withdraw.
+    // A programmatic policy is not the control file's to withdraw.
     Files.writeString(file, "{\"revision\":5," + ignoreSql + "}");
     runtime.reloadIfChanged();
-    runtime.installDirectPolicy(AgentPolicy.parse("{\"version\":9}"), "agent-key");
+    runtime.installPolicy(AgentPolicy.parse("{\"version\":9}"), "agent-key");
     Files.writeString(file, "{\"revision\":6}");
     runtime.reloadIfChanged();
     assertEquals(9, runtime.policy().version());
-    assertEquals(AgentRuntime.PolicySource.DIRECT_CLOUD, runtime.state().policySource());
+    assertEquals(AgentRuntime.PolicySource.DIRECT, runtime.state().policySource());
   }
 
   /**
    * Policy text that fails to parse is not recorded as applied. Sequence: control-file policy P,
-   * direct-cloud policy Q, control file with policy text that does not parse, control file with P
+   * programmatic policy Q, control file with policy text that does not parse, control file with P
    * again. The malformed step keeps Q. The last step changes nothing either: P is still the
    * control-file policy last applied, so the file's policy has not changed since Q was installed,
    * and Q, the last policy successfully installed, stays.
@@ -399,17 +399,17 @@ final class AgentRuntimeTest {
     String p = "{\"policy\":\"{\\\"version\\\":4}\"}";
     runtime.apply(p);
     assertEquals(4, runtime.policy().version());
-    runtime.installDirectPolicy(AgentPolicy.parse("{\"version\":9}"), "agent-key");
+    runtime.installPolicy(AgentPolicy.parse("{\"version\":9}"), "agent-key");
 
     runtime.apply("{\"revision\":2,\"policy\":\"[1]\"}");
-    assertEquals(9, runtime.policy().version(), "a policy that does not parse displaced the cloud policy");
-    assertEquals(AgentRuntime.PolicySource.DIRECT_CLOUD, runtime.state().policySource());
+    assertEquals(9, runtime.policy().version(), "a policy that does not parse displaced the programmatic policy");
+    assertEquals(AgentRuntime.PolicySource.DIRECT, runtime.state().policySource());
 
     runtime.apply(p);
     assertEquals(9, runtime.policy().version(), "a failed parse made the unchanged file policy look new");
     assertEquals("agent-key", runtime.state().policyAgentKey());
 
-    // A policy the file has not carried before still replaces the cloud policy.
+    // A policy the file has not carried before still replaces the programmatic policy.
     runtime.apply("{\"policy\":\"{\\\"version\\\":5}\"}");
     assertEquals(5, runtime.policy().version());
     assertEquals(AgentRuntime.PolicySource.CONTROL_FILE, runtime.state().policySource());
@@ -471,16 +471,16 @@ final class AgentRuntimeTest {
     assertEquals(DetectionMode.BLOCK, runtime.mode(), "a poll after stop changed the state");
   }
 
-  /** The direct-cloud client's install into a runtime whose start was undone is refused. */
+  /** Programmatic policy install into a runtime whose start was undone is refused. */
   @Test
   void aStoppedRuntimeInstallsNoDirectPolicy() {
     AgentRuntime runtime = AgentRuntime.newForTesting();
-    runtime.installDirectPolicy(AgentPolicy.parse("{\"version\":3}"), "before");
+    runtime.installPolicy(AgentPolicy.parse("{\"version\":3}"), "before");
     runtime.stop();
 
-    runtime.installDirectPolicy(AgentPolicy.parse("{\"version\":9}"), "after");
+    runtime.installPolicy(AgentPolicy.parse("{\"version\":9}"), "after");
 
-    assertEquals(3, runtime.policy().version(), "a stopped runtime published a cloud policy");
+    assertEquals(3, runtime.policy().version(), "a stopped runtime published a policy");
     assertEquals("before", runtime.state().policyAgentKey());
   }
 
@@ -510,8 +510,8 @@ final class AgentRuntimeTest {
 
     runtime.apply("{\"mode\":\"block\",\"policy\":\"{\\\"version\\\":4}\"}");
     assertEquals(4, runtime.policy().version());
-    // A cloud policy installed in between is not replaced by the same control-file policy again.
-    runtime.installDirectPolicy(AgentPolicy.parse("{\"version\":9}"), "");
+    // A programmatic policy installed in between is not replaced by the same control-file policy again.
+    runtime.installPolicy(AgentPolicy.parse("{\"version\":9}"), "");
     runtime.apply("{\"mode\":\"monitor\",\"policy\":\"{\\\"version\\\":4}\"}"); // unchanged policy
     assertEquals(9, runtime.policy().version());
     runtime.apply("{\"mode\":\"monitor\",\"policy\":\"{\\\"version\\\":5}\"}"); // changed policy

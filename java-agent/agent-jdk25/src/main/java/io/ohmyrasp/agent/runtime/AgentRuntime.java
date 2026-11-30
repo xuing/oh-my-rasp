@@ -49,8 +49,8 @@ public final class AgentRuntime {
     NONE,
     /** The {@code policy} member of the control file. */
     CONTROL_FILE,
-    /** The direct-cloud {@code ControlPlaneClient} (cloud_direct=true). */
-    DIRECT_CLOUD
+    /** Programmatically installed in-process via {@link #installPolicy}. */
+    DIRECT
   }
 
   /**
@@ -158,13 +158,12 @@ public final class AgentRuntime {
   private volatile DetectionMode startUpMode;
   // The outside_request setting resolved by start, before any control file. Written once, before polling starts.
   private volatile boolean startUpOutsideRequestBlocks = OutsideRequest.DEFAULT_BLOCKS;
-  // Serialises the writers of {@link #state}: the poller, start-up and the direct-cloud client.
+  // Serialises the writers of {@link #state}: the poller, start-up and programmatic policy updates.
   private final Object stateLock = new Object();
 
   private volatile ShirudoDefaults defaults;
   private volatile boolean standalone;
   private volatile boolean controlPollingDisabled;
-  private volatile boolean directCloudDisabled;
   private volatile String argLogTarget;
   private volatile Integer argLatencySample;
 
@@ -184,7 +183,6 @@ public final class AgentRuntime {
     ShirudoDefaults active = defaults == null ? ShirudoDefaults.absent() : defaults;
     this.defaults = active;
     this.standalone = active.standalone();
-    this.directCloudDisabled = active.standalone() || active.lockConfig();
     this.controlPollingDisabled =
         active.standalone() || isControlDisabledToken(active.control());
   }
@@ -204,12 +202,12 @@ public final class AgentRuntime {
   }
 
   /**
-   * Installs a policy from the direct-cloud client. The last source to install a policy owns it:
+   * Installs a policy programmatically. The last source to install a policy owns it:
    * a later control-file policy replaces this one, and removing the control file leaves it in
    * place, because the control file did not install it. A stopped runtime installs nothing: the start that owned
    * it failed and was undone.
    */
-  public void installDirectPolicy(AgentPolicy policy, String agentKey) {
+  public void installPolicy(AgentPolicy policy, String agentKey) {
     synchronized (stateLock) {
       if (stopped) {
         return;
@@ -223,7 +221,7 @@ public final class AgentRuntime {
               current.revision,
               policy == null ? AgentPolicy.empty() : policy,
               agentKey == null ? "" : agentKey,
-              PolicySource.DIRECT_CLOUD,
+              PolicySource.DIRECT,
               current.appliedContent,
               current.controlPolicyJson);
     }
@@ -256,7 +254,6 @@ public final class AgentRuntime {
       resolvedStandalone = explicitStandalone != null ? explicitStandalone : activeDefaults.standalone();
     }
     this.standalone = resolvedStandalone;
-    this.directCloudDisabled = resolvedStandalone || lockConfig;
 
     String rawLog = argValue(agentArgs, "log");
     if (notBlank(rawLog)) {
@@ -342,10 +339,6 @@ public final class AgentRuntime {
 
   public boolean isControlPollingDisabled() {
     return controlPollingDisabled;
-  }
-
-  public boolean isDirectCloudDisabled() {
-    return directCloudDisabled;
   }
 
   public ShirudoDefaults shirudoDefaults() {
@@ -556,7 +549,7 @@ public final class AgentRuntime {
   /**
    * Returns everything the control file set to its start-up value in one step: the mode, the
    * per-algorithm switches, the revision and, when the control file installed the current policy,
-   * the policy (start-up has none). A policy the direct-cloud client installed stays: the control
+   * the policy (start-up has none). A programmatically installed policy stays: the control
    * file did not install it.
    */
   private void restoreStartUpSettings() {
@@ -637,7 +630,7 @@ public final class AgentRuntime {
       String nextPolicyJson = current.controlPolicyJson;
       // A cloud policy distributed through the control file, installed once per change. The daemon
       // withdraws it by writing the file without one: a document with no policy (absent, null or
-      // blank) drops the policy the control file installed. A direct-cloud policy stays.
+      // blank) drops the policy the control file installed. A programmatically installed policy stays.
       Object policyValue = object.get("policy");
       if (policyValue == null || policyValue instanceof String blank && blank.isBlank()) {
         if (current.policySource == PolicySource.CONTROL_FILE) {
@@ -649,7 +642,7 @@ public final class AgentRuntime {
       } else if (policyValue instanceof String policyJson
           && !policyJson.equals(current.controlPolicyJson)) {
         // Recorded only once it parses: text that fails changes nothing, so it cannot make the
-        // policy text last applied look new and reinstall it over a later direct-cloud policy.
+        // policy text last applied look new and reinstall it over a later programmatic policy.
         AgentPolicy installed = parsePolicy(policyJson);
         if (installed != null) {
           nextPolicyJson = policyJson;

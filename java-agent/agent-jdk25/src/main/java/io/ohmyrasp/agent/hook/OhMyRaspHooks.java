@@ -109,9 +109,9 @@ public final class OhMyRaspHooks {
     return replaced != null ? replaced : JsonEventLogger.get();
   }
 
-  /** Installs a policy from the direct-cloud client; see {@link AgentRuntime#installDirectPolicy}. */
+  /** Installs a policy programmatically; see {@link AgentRuntime#installPolicy}. */
   public static void installPolicy(AgentPolicy policy, String agentKey) {
-    AgentRuntime.get().installDirectPolicy(policy, agentKey);
+    AgentRuntime.get().installPolicy(policy, agentKey);
   }
 
   /** The installed policy, part of the runtime's control state. */
@@ -2907,9 +2907,8 @@ public final class OhMyRaspHooks {
         return; // the warm-up's logger: nothing is reported anywhere
       }
       // A failure on a request with a body may quote it (a sink's exception message): its class alone.
-      Throwable shown = requestBodyMayBeIn() ? new IllegalStateException(throwable.getClass().getName()) : throwable;
-      events.reportError(hook, shown);
       if (Boolean.getBoolean("ohmyrasp.debug")) {
+        Throwable shown = requestBodyMayBeIn() ? new IllegalStateException(throwable.getClass().getName()) : throwable;
         System.err.println("[OHMYRASP] hook failure in " + hook + ": " + shown);
       }
     } catch (Throwable unreportable) {

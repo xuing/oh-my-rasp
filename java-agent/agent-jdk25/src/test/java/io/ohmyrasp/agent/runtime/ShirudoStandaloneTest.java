@@ -203,7 +203,6 @@ final class ShirudoStandaloneTest {
     runtime.start("lock_config=true,mode=monitor,standalone=false");
 
     assertFalse(runtime.shirudoDefaults().lockConfig());
-    assertFalse(runtime.isDirectCloudDisabled());
     assertEquals(DetectionMode.MONITOR, runtime.mode());
   }
 
@@ -230,13 +229,12 @@ final class ShirudoStandaloneTest {
 
     long beforeThreads = countThreadsNamed("ohmyrasp-control-poller");
     runtime.start(
-        "mode=off,standalone=false,cloud_direct=true,control="
+        "mode=off,standalone=false,control="
             + hostileControl
             + ",log=stdout,latency_sample=5");
 
     assertTrue(runtime.isStandalone());
     assertTrue(runtime.isControlPollingDisabled());
-    assertTrue(runtime.isDirectCloudDisabled());
     assertEquals(DetectionMode.BLOCK, runtime.mode());
     assertTrue(runtime.blockingAllowed());
     assertEquals("stdout", runtime.agentArgLogTarget());
@@ -377,7 +375,6 @@ final class ShirudoStandaloneTest {
     defaulted.start(null);
     assertTrue(defaulted.isStandalone());
     assertTrue(defaulted.isControlPollingDisabled());
-    assertTrue(defaulted.isDirectCloudDisabled());
     assertEquals(DetectionMode.BLOCK, defaulted.mode());
 
     AgentRuntime overridden = AgentRuntime.newForTesting(ShirudoDefaults.fromProperties(props));

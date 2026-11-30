@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent.log;
 
-import io.ohmyrasp.agent.control.ControlPlaneClient;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.util.Redaction;
@@ -114,7 +113,6 @@ public final class JsonEventLogger {
   // Set by start, for every target (a console or none target has no writer to show it): a diagnostic is written
   // only by a logger that started and was not cancelled. Written under lifecycle.
   private volatile boolean started;
-  private volatile ControlPlaneClient controlPlaneClient;
 
   private JsonEventLogger() {
     this(
@@ -234,14 +232,14 @@ public final class JsonEventLogger {
     }
   }
 
-  /** A logger that writes nothing anywhere and reports nothing to a cloud client: the warm-up's. */
+  /** A logger that writes nothing anywhere: the warm-up's. */
   public static JsonEventLogger discarding() {
     return new JsonEventLogger(ShirudoDefaults.absent(), null, "none", 0, true, null, null);
   }
 
   /** Whether this logger drops every event and error report. */
   public boolean discards() {
-    return target == LogTarget.NONE && controlPlaneClient == null;
+    return target == LogTarget.NONE;
   }
 
   public static JsonEventLogger get() {
@@ -284,10 +282,6 @@ public final class JsonEventLogger {
 
   public int latencySampleRate() {
     return latencySampleRate;
-  }
-
-  public void setControlPlaneClient(ControlPlaneClient controlPlaneClient) {
-    this.controlPlaneClient = controlPlaneClient;
   }
 
   /** Number of events dropped because the async queue was saturated. */
@@ -448,7 +442,7 @@ public final class JsonEventLogger {
       return;
     }
     if (target != LogTarget.FILE) {
-      if (target == LogTarget.NONE && controlPlaneClient == null) {
+      if (target == LogTarget.NONE) {
         return;
       }
       flush(List.of(sample));
@@ -469,21 +463,6 @@ public final class JsonEventLogger {
     if (closed && writerDone && queue.remove(sample)) {
       // The admission closed while this event was queued, and the writer has already ended.
       dropped.incrementAndGet();
-    }
-  }
-
-  /** Retained for backward compatibility; latency now travels with {@link #record}. */
-  public void recordHookTelemetry(Detection detection, long latencyUs, long ruleEvaluationUs) {
-    ControlPlaneClient client = controlPlaneClient;
-    if (client != null) {
-      client.submitHookTelemetry(detection, latencyUs, ruleEvaluationUs);
-    }
-  }
-
-  public void reportError(String hook, Throwable throwable) {
-    ControlPlaneClient client = controlPlaneClient;
-    if (client != null) {
-      client.submitError(hook, "Agent hook failure", throwable);
     }
   }
 
@@ -581,50 +560,6 @@ public final class JsonEventLogger {
         writeLock.unlock();
       }
     }
-
-    ControlPlaneClient client = controlPlaneClient;
-    if (client != null) {
-      for (Sample sample : batch) {
-        if (sample.detection() == null) {
-          continue; // telemetry stays local
-        }
-        Detection upload = withRedactedQuery(sample.detection());
-        client.submit(upload);
-        if (sample.latencyUs() >= 0) {
-          client.submitHookTelemetry(upload, sample.latencyUs(), sample.ruleEvaluationUs());
-        }
-      }
-    }
-  }
-
-  /**
-   * The detection as the direct-cloud client uploads it: its {@code request.query} attribute is
-   * the query string, so it gets the redaction the spool line gets.
-   */
-  private static Detection withRedactedQuery(Detection detection) {
-    RequestContext request = detection.request();
-    if (request == null) {
-      return detection;
-    }
-    String redacted = redactedQuery(request.query());
-    if (redacted == null || redacted.equals(request.query())) {
-      return detection;
-    }
-    return new Detection(
-        detection.timestamp(),
-        detection.hook(),
-        detection.algorithm(),
-        detection.action(),
-        detection.confidence(),
-        detection.message(),
-        new RequestContext(
-            request.method(),
-            request.uri(),
-            redacted,
-            request.parameters(),
-            request.headers(),
-            request.body()),
-        detection.details());
   }
 
   private PrintStream outStream() {
