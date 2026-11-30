@@ -24,13 +24,15 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 use tokio::time::{MissedTickBehavior, interval, sleep};
 
-use crate::cloud::{AgentRuntimeState, BatchUploadResponse, CloudClient, UploadError};
+use crate::cloud::{
+    AgentRuntimeState, BatchUploadResponse, CloudClient, RuleOverheadSamplePayload, UploadError,
+};
 use crate::config::CloudConfig;
 use crate::control::Controller;
 use crate::model::{AgentEvent, BatchEventItem, CloudIdentity};
 use crate::outbox::{Outbox, PendingItem};
 use crate::store::EventStore;
-use crate::util::{self, now_rfc3339};
+use crate::util::{self, now_minute_rfc3339, now_rfc3339};
 
 /// Maximum overall time spent draining pending WAL events during graceful shutdown.
 const DEFAULT_FINAL_FLUSH_DEADLINE: Duration = Duration::from_secs(5);
@@ -38,6 +40,11 @@ const DEFAULT_FINAL_FLUSH_DEADLINE: Duration = Duration::from_secs(5);
 pub const MAX_BATCH_EVENTS: usize = 200;
 /// Maximum serialized JSON payload bytes per batch request (strictly `< 2 MiB`).
 pub const MAX_BATCH_PAYLOAD_BYTES: usize = (2 * 1024 * 1024) - 4096;
+/// Periodic interval for flushing aggregated per-rule timing rollups to
+/// `POST /api/v1/telemetry/rule-overhead`.
+pub const DEFAULT_TELEMETRY_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
+/// Maximum samples per `POST /api/v1/telemetry/rule-overhead` request (matching API limit).
+pub const MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST: usize = 500;
 const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Persisted agent identity + installed policy metadata written atomically
@@ -209,7 +216,7 @@ pub fn spawn_cloud_tasks(
         buffer_dir.join("agent-identity.json"),
         client.clone(),
         controller,
-        store,
+        store.clone(),
         identity_tx,
         reregister_notify.clone(),
         status.clone(),
@@ -218,19 +225,30 @@ pub fn spawn_cloud_tasks(
 
     let shipper_task = HttpShipperTask::new(
         cloud_cfg,
-        client,
+        client.clone(),
         outbox,
         wal_notify,
-        identity_rx,
-        reregister_notify,
+        identity_rx.clone(),
+        reregister_notify.clone(),
         status,
-        shutdown,
+        shutdown.clone(),
     );
 
-    vec![
+    let mut handles = vec![
         tokio::spawn(control_task.run()),
         tokio::spawn(shipper_task.run()),
-    ]
+    ];
+
+    // Independent Task 4: periodic (60s) per-rule timing telemetry rollup flusher.
+    // Runs decoupled from HttpShipperTask so telemetry errors never block attack
+    // uploads and rollups never enter the WAL / PG outbox.
+    if let Some(store) = store {
+        let telemetry_task =
+            TelemetryFlusherTask::new(client, store, identity_rx, reregister_notify, shutdown);
+        handles.push(tokio::spawn(telemetry_task.run()));
+    }
+
+    handles
 }
 
 /// A policy assignment as the cloud reports it.
@@ -1325,6 +1343,224 @@ fn batch_envelope_overhead(ident: &CloudIdentity) -> usize {
     })
     .to_string()
     .len()
+}
+
+// ---------------------------------------------------------------------------
+// Task 4: Periodic (60s) Rule-Overhead Telemetry Rollup Flusher
+// ---------------------------------------------------------------------------
+
+struct TelemetryFlusherTask {
+    client: Arc<CloudClient>,
+    store: Arc<EventStore>,
+    identity_rx: watch::Receiver<Option<CloudIdentity>>,
+    reregister_notify: Arc<Notify>,
+    flush_interval: Duration,
+    backoff: BackoffPolicy,
+    retry_until: Option<Instant>,
+    endpoint_supported: bool,
+    shutdown: watch::Receiver<bool>,
+}
+
+impl TelemetryFlusherTask {
+    fn new(
+        client: Arc<CloudClient>,
+        store: Arc<EventStore>,
+        identity_rx: watch::Receiver<Option<CloudIdentity>>,
+        reregister_notify: Arc<Notify>,
+        shutdown: watch::Receiver<bool>,
+    ) -> Self {
+        Self {
+            client,
+            store,
+            identity_rx,
+            reregister_notify,
+            flush_interval: DEFAULT_TELEMETRY_FLUSH_INTERVAL,
+            backoff: BackoffPolicy::default(),
+            retry_until: None,
+            endpoint_supported: true,
+            shutdown,
+        }
+    }
+
+    async fn run(mut self) {
+        let mut tick = interval(self.flush_interval.max(Duration::from_millis(50)));
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        tick.tick().await; // wait one full window before first periodic flush
+
+        let mut last_agent_id = self
+            .identity_rx
+            .borrow()
+            .as_ref()
+            .map(|i| i.agent_id.clone());
+
+        loop {
+            if *self.shutdown.borrow() {
+                break;
+            }
+
+            if let Some(until) = self.retry_until {
+                if Instant::now() < until {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(until)) => {
+                            self.retry_until = None;
+                        }
+                        changed = self.identity_rx.changed() => {
+                            if changed.is_ok() {
+                                let new_agent_id = self
+                                    .identity_rx
+                                    .borrow()
+                                    .as_ref()
+                                    .filter(|i| !i.agent_id.is_empty())
+                                    .map(|i| i.agent_id.clone());
+                                if new_agent_id.is_some() && new_agent_id != last_agent_id {
+                                    last_agent_id = new_agent_id;
+                                    self.retry_until = None;
+                                    self.backoff.reset();
+                                    self.endpoint_supported = true;
+                                }
+                            }
+                        }
+                        _ = self.shutdown.changed() => {
+                            if *self.shutdown.borrow() { break; }
+                        }
+                    }
+                    continue;
+                }
+                self.retry_until = None;
+            }
+
+            tokio::select! {
+                _ = tick.tick() => {
+                    let ident = self.identity_rx.borrow().clone();
+                    if let Some(ident) = ident
+                        && !ident.agent_id.is_empty()
+                    {
+                        last_agent_id = Some(ident.agent_id.clone());
+                        if let FlushOutcome::Backoff(delay) = self.flush_once(&ident).await {
+                            self.retry_until = Some(Instant::now() + delay);
+                        }
+                    }
+                }
+                changed = self.identity_rx.changed() => {
+                    if changed.is_ok() {
+                        let new_agent_id = self
+                            .identity_rx
+                            .borrow()
+                            .as_ref()
+                            .filter(|i| !i.agent_id.is_empty())
+                            .map(|i| i.agent_id.clone());
+                        if new_agent_id.is_some() && new_agent_id != last_agent_id {
+                            last_agent_id = new_agent_id;
+                            self.endpoint_supported = true;
+                        }
+                    }
+                }
+                _ = self.shutdown.changed() => {
+                    if *self.shutdown.borrow() { break; }
+                }
+            }
+        }
+        tracing::info!("rule-overhead telemetry flusher task stopped");
+    }
+
+    async fn flush_once(&mut self, ident: &CloudIdentity) -> FlushOutcome {
+        let drained = self.store.take_pending_rule_rollups();
+        if drained.is_empty() {
+            return FlushOutcome::Empty;
+        }
+        if !self.endpoint_supported {
+            // Legacy control plane without /api/v1/telemetry/rule-overhead: clean no-op.
+            return FlushOutcome::Empty;
+        }
+
+        let bucket_start = Some(now_minute_rfc3339());
+        let policy_id = ident.policy_id.as_ref().filter(|p| !p.is_empty()).cloned();
+        let policy_version =
+            (policy_id.is_some() && ident.policy_version > 0).then_some(ident.policy_version);
+
+        let payloads: Vec<RuleOverheadSamplePayload> = drained
+            .iter()
+            .map(|s| RuleOverheadSamplePayload {
+                bucket_start: bucket_start.clone(),
+                policy_id: policy_id.clone(),
+                policy_version,
+                rule_id: s.algorithm.clone(),
+                hook: s.hook.clone(),
+                executions: s.executions,
+                blocked: s.blocked,
+                total_ns: s.total_ns,
+                max_ns: s.max_ns,
+            })
+            .collect();
+
+        for (chunk_idx, chunk) in payloads
+            .chunks(MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST)
+            .enumerate()
+        {
+            let unsent_start = chunk_idx * MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST;
+            match self.client.upload_rule_overhead(ident, chunk).await {
+                Ok(_) => {
+                    self.backoff.reset();
+                }
+                Err(UploadError::EndpointUnsupported { status, .. }) => {
+                    tracing::debug!(
+                        status,
+                        "control plane does not support /api/v1/telemetry/rule-overhead; skipping rule overhead rollups"
+                    );
+                    self.endpoint_supported = false;
+                    return FlushOutcome::Empty;
+                }
+                Err(UploadError::PermanentReject { status, body }) => {
+                    tracing::warn!(
+                        status,
+                        %body,
+                        "rule-overhead telemetry payload rejected; dropping rollup chunk and backing off"
+                    );
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+                Err(UploadError::AgentNotFound { .. }) => {
+                    tracing::warn!(
+                        agent_id = %ident.agent_id,
+                        "rule-overhead telemetry returned 404 agent_not_found; triggering identity re-registration"
+                    );
+                    self.store.requeue_rule_rollups(&drained[unsent_start..]);
+                    self.reregister_notify.notify_one();
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+                Err(UploadError::AuthRejected { status, body }) => {
+                    tracing::warn!(
+                        status,
+                        %body,
+                        "rule-overhead telemetry authentication rejected; backing off"
+                    );
+                    self.store.requeue_rule_rollups(&drained[unsent_start..]);
+                    return FlushOutcome::Backoff(self.backoff.next_delay());
+                }
+                Err(UploadError::RateLimited { retry_after, body }) => {
+                    let delay = retry_after.unwrap_or_else(|| self.backoff.next_delay());
+                    tracing::debug!(
+                        retry_after_s = delay.as_secs(),
+                        %body,
+                        "rule-overhead telemetry rate limited (HTTP 429); backing off"
+                    );
+                    self.store.requeue_rule_rollups(&drained[unsent_start..]);
+                    return FlushOutcome::Backoff(delay);
+                }
+                Err(UploadError::Transient { status, message }) => {
+                    let delay = self.backoff.next_delay();
+                    tracing::debug!(
+                        ?status,
+                        %message,
+                        backoff_ms = delay.as_millis(),
+                        "transient rule-overhead telemetry error; backing off"
+                    );
+                    self.store.requeue_rule_rollups(&drained[unsent_start..]);
+                    return FlushOutcome::Backoff(delay);
+                }
+            }
+        }
+        FlushOutcome::Empty
+    }
 }
 
 pub fn load_persisted_identity(
@@ -2452,6 +2688,7 @@ mod tests {
     enum ScriptedBatch {
         Respond(StatusCode, Value),
         RawStatus(StatusCode, String),
+        DelayMs(u64),
     }
 
     struct BatchMock {
@@ -2462,6 +2699,8 @@ mod tests {
         policy_script: VecDeque<(StatusCode, String)>,
         batch_requests: Vec<Value>,
         batch_script: VecDeque<ScriptedBatch>,
+        telemetry_requests: Vec<Value>,
+        telemetry_script: VecDeque<ScriptedBatch>,
         single_attacks: Vec<(Option<String>, Value)>,
         single_errors: Vec<(Option<String>, Value)>,
         single_script: VecDeque<StatusCode>,
@@ -2477,6 +2716,8 @@ mod tests {
                 policy_script: VecDeque::new(),
                 batch_requests: Vec::new(),
                 batch_script: VecDeque::new(),
+                telemetry_requests: Vec::new(),
+                telemetry_script: VecDeque::new(),
                 single_attacks: Vec::new(),
                 single_errors: Vec::new(),
                 single_script: VecDeque::new(),
@@ -2551,7 +2792,7 @@ mod tests {
                             (status, payload.to_string())
                         }
                         Some(ScriptedBatch::RawStatus(status, text)) => (status, text),
-                        None => (
+                        Some(ScriptedBatch::DelayMs(_)) | None => (
                             StatusCode::ACCEPTED,
                             json!({
                                 "accepted": count,
@@ -2559,6 +2800,34 @@ mod tests {
                                 "rejected": [],
                             })
                             .to_string(),
+                        ),
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/telemetry/rule-overhead",
+                post(|State(state): Shared, Json(body): Json<Value>| async move {
+                    let count = body["samples"].as_array().map_or(0, Vec::len);
+                    let action = {
+                        let mut m = state.lock().unwrap();
+                        m.telemetry_requests.push(body);
+                        m.telemetry_script.pop_front()
+                    };
+                    match action {
+                        Some(ScriptedBatch::Respond(status, payload)) => {
+                            (status, payload.to_string())
+                        }
+                        Some(ScriptedBatch::RawStatus(status, text)) => (status, text),
+                        Some(ScriptedBatch::DelayMs(ms)) => {
+                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                            (
+                                StatusCode::ACCEPTED,
+                                json!({ "accepted": count }).to_string(),
+                            )
+                        }
+                        None => (
+                            StatusCode::ACCEPTED,
+                            json!({ "accepted": count }).to_string(),
                         ),
                     }
                 }),
@@ -3162,5 +3431,305 @@ mod tests {
         let hb_text = hb.to_string();
         assert!(!hb_text.contains("agent_args"));
         assert!(!hb_text.contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn rule_overhead_telemetry_flushes_matching_openapi_chunks_and_handles_errors() {
+        use crate::model::{RuleTimingBatch, RuleTimingSample};
+
+        let mock = Arc::new(Mutex::new(BatchMock::default()));
+        let addr = mock_batch_control_plane(mock.clone()).await;
+        let store = Arc::new(EventStore::new(50));
+
+        // Record two windows for sql_regex + one for cmd_exec -> additive rollup.
+        store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: vec![
+                RuleTimingSample {
+                    hook: "sql".into(),
+                    algorithm: "sql_regex".into(),
+                    executions: 1000,
+                    blocked: 3,
+                    total_ns: 40_000_000,
+                    max_ns: 500_000,
+                },
+                RuleTimingSample {
+                    hook: "command".into(),
+                    algorithm: "cmd_exec".into(),
+                    executions: 200,
+                    blocked: 0,
+                    total_ns: 4_000_000,
+                    max_ns: 120_000,
+                },
+            ],
+        });
+        store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: vec![RuleTimingSample {
+                hook: "sql".into(),
+                algorithm: "sql_regex".into(),
+                executions: 500,
+                blocked: 1,
+                total_ns: 35_000_000,
+                max_ns: 850_000,
+            }],
+        });
+
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app_1".into(),
+            app_secret: "secret".into(),
+            environment_id: "env_1".into(),
+            ..CloudConfig::default()
+        };
+        let client = Arc::new(CloudClient::new(cfg).unwrap());
+        let ident = CloudIdentity {
+            app_id: "app_1".into(),
+            environment_id: "env_1".into(),
+            agent_id: "ag_1".into(),
+            policy_id: Some("pol_1".into()),
+            policy_version: 2,
+        };
+        let (_id_tx, id_rx) = watch::channel(Some(ident.clone()));
+        let (_sd_tx, sd_rx) = watch::channel(false);
+        let rereg = Arc::new(Notify::new());
+        let mut flusher =
+            TelemetryFlusherTask::new(client, store.clone(), id_rx, rereg.clone(), sd_rx);
+        flusher.backoff = BackoffPolicy::new(Duration::from_millis(5), Duration::from_millis(20));
+
+        // 1. Transient 503 requeues rollups and backs off; retry succeeds cleanly.
+        mock.lock()
+            .unwrap()
+            .telemetry_script
+            .push_back(ScriptedBatch::RawStatus(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ch down".into(),
+            ));
+        assert!(matches!(
+            flusher.flush_once(&ident).await,
+            FlushOutcome::Backoff(_)
+        ));
+        assert!(matches!(
+            flusher.flush_once(&ident).await,
+            FlushOutcome::Empty
+        ));
+
+        let reqs = mock.lock().unwrap().telemetry_requests.clone();
+        assert_eq!(reqs.len(), 2);
+        assert!(
+            mock.lock().unwrap().batch_requests.is_empty(),
+            "rule-overhead rollups must never go through /events/batch or PG outbox"
+        );
+        let payload = &reqs[1];
+
+        // Validate request envelope & sample fields strictly against api/api/openapi.yaml!
+        let (req_props, req_req) = openapi_schema_fields("RuleOverheadTelemetryRequest");
+        let req_keys: std::collections::BTreeSet<String> =
+            payload.as_object().unwrap().keys().cloned().collect();
+        assert!(
+            req_keys.is_subset(&req_props),
+            "{req_keys:?} vs {req_props:?}"
+        );
+        assert!(req_req.is_subset(&req_keys), "{req_req:?} vs {req_keys:?}");
+
+        let (sample_props, sample_req) = openapi_schema_fields("RuleOverheadTelemetrySample");
+        let samples = payload["samples"].as_array().unwrap();
+        assert_eq!(samples.len(), 2);
+        for s in samples {
+            let keys: std::collections::BTreeSet<String> =
+                s.as_object().unwrap().keys().cloned().collect();
+            assert!(
+                keys.is_subset(&sample_props),
+                "{keys:?} vs {sample_props:?}"
+            );
+            assert!(sample_req.is_subset(&keys), "{sample_req:?} vs {keys:?}");
+            assert_eq!(s["policy_id"], json!("pol_1"));
+            assert_eq!(s["policy_version"], json!(2));
+            assert!(s["bucket_start"].as_str().unwrap().ends_with('Z'));
+        }
+        // Sorted by (hook, algorithm): ("command","cmd_exec") then ("sql","sql_regex").
+        assert_eq!(samples[0]["hook"], json!("command"));
+        assert_eq!(samples[0]["rule_id"], json!("cmd_exec"));
+        assert_eq!(samples[0]["executions"], json!(200));
+        assert_eq!(samples[1]["hook"], json!("sql"));
+        assert_eq!(samples[1]["rule_id"], json!("sql_regex"));
+        assert_eq!(samples[1]["executions"], json!(1500));
+        assert_eq!(samples[1]["blocked"], json!(4));
+        assert_eq!(samples[1]["total_ns"], json!(75_000_000));
+        assert_eq!(samples[1]["max_ns"], json!(850_000));
+
+        // 2. Chunking: 512 distinct rules split into 500 + 12 (respecting server 500-item cap).
+        mock.lock().unwrap().telemetry_requests.clear();
+        let all_512: Vec<RuleTimingSample> = (0..512u64)
+            .map(|i| RuleTimingSample {
+                hook: format!("h{}", i % 8),
+                algorithm: format!("rule_{i:03}"),
+                executions: 10,
+                blocked: 0,
+                total_ns: 10_000,
+                max_ns: 2_000,
+            })
+            .collect();
+        store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: all_512,
+        });
+        assert!(matches!(
+            flusher.flush_once(&ident).await,
+            FlushOutcome::Empty
+        ));
+        {
+            let m = mock.lock().unwrap();
+            assert_eq!(m.telemetry_requests.len(), 2);
+            assert_eq!(
+                m.telemetry_requests[0]["samples"].as_array().unwrap().len(),
+                500
+            );
+            assert_eq!(
+                m.telemetry_requests[1]["samples"].as_array().unwrap().len(),
+                12
+            );
+        }
+
+        // 3. 404 agent_not_found notifies reregister and requeues rollups.
+        store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: vec![RuleTimingSample {
+                hook: "sql".into(),
+                algorithm: "sql_regex".into(),
+                executions: 10,
+                blocked: 0,
+                total_ns: 1_000,
+                max_ns: 500,
+            }],
+        });
+        mock.lock()
+            .unwrap()
+            .telemetry_script
+            .push_back(ScriptedBatch::Respond(
+                StatusCode::NOT_FOUND,
+                json!({ "error": "agent_not_found", "message": "agent not found" }),
+            ));
+        assert!(matches!(
+            flusher.flush_once(&ident).await,
+            FlushOutcome::Backoff(_)
+        ));
+        rereg.notified().await;
+        assert!(flusher.endpoint_supported);
+
+        // 4. Plain 404 (legacy server without /telemetry/rule-overhead) becomes a clean no-op.
+        mock.lock()
+            .unwrap()
+            .telemetry_script
+            .push_back(ScriptedBatch::RawStatus(
+                StatusCode::NOT_FOUND,
+                "404 page not found".into(),
+            ));
+        assert!(matches!(
+            flusher.flush_once(&ident).await,
+            FlushOutcome::Empty
+        ));
+        assert!(!flusher.endpoint_supported);
+    }
+
+    #[tokio::test]
+    async fn slow_rule_overhead_telemetry_never_blocks_attack_batch_uploads() {
+        use crate::model::{RuleTimingBatch, RuleTimingSample};
+
+        let mock = Arc::new(Mutex::new(BatchMock::default()));
+        // Stall /telemetry/rule-overhead for 500ms while attack batch runs concurrently.
+        mock.lock()
+            .unwrap()
+            .telemetry_script
+            .push_back(ScriptedBatch::DelayMs(500));
+        let addr = mock_batch_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = Arc::new(
+            Outbox::open(&BufferConfig {
+                dir: dir.path().to_path_buf(),
+                max_pending: 100,
+                max_pending_bytes: 1024 * 1024,
+            })
+            .unwrap(),
+        );
+        let store = Arc::new(EventStore::new(50));
+        store.record_rule_timing(&RuleTimingBatch {
+            window_ms: 30_000,
+            rules: vec![RuleTimingSample {
+                hook: "sql".into(),
+                algorithm: "sql_regex".into(),
+                executions: 50,
+                blocked: 1,
+                total_ns: 2_000_000,
+                max_ns: 100_000,
+            }],
+        });
+
+        let cfg = CloudConfig {
+            enabled: true,
+            backend_url: format!("http://{addr}"),
+            app_id: "app".into(),
+            app_secret: "secret".into(),
+            environment_id: "env".into(),
+            upload_interval_ms: 50,
+            ..CloudConfig::default()
+        };
+        let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+        let wal_notify = Arc::new(Notify::new());
+        let status = CloudStatusHandle::with_outbox(true, outbox.clone());
+        let (sd_tx, sd_rx) = watch::channel(false);
+
+        let ident = CloudIdentity {
+            app_id: "app".into(),
+            environment_id: "env".into(),
+            agent_id: "ag_1".into(),
+            ..Default::default()
+        };
+        let (_id_tx, id_rx) = watch::channel(Some(ident));
+        let rereg = Arc::new(Notify::new());
+
+        let mut telemetry = TelemetryFlusherTask::new(
+            client.clone(),
+            store,
+            id_rx.clone(),
+            rereg.clone(),
+            sd_rx.clone(),
+        );
+        telemetry.flush_interval = Duration::from_millis(50);
+        let shipper = HttpShipperTask::new(
+            cfg,
+            client,
+            outbox.clone(),
+            wal_notify.clone(),
+            id_rx,
+            rereg,
+            status.clone(),
+            sd_rx,
+        );
+        let tel_join = tokio::spawn(telemetry.run());
+        let ship_join = tokio::spawn(shipper.run());
+
+        // Let telemetry task start its 500ms stalled HTTP call.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        // Enqueue an attack detection while telemetry is stalled — must upload quickly (< 250ms)!
+        let start = Instant::now();
+        outbox
+            .append_batch(&[wal_event(1, "urgent-attack")])
+            .unwrap();
+        wal_notify.notify_one();
+        while status.snapshot().uploaded_total < 1 && start.elapsed() < Duration::from_secs(2) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let elapsed = start.elapsed();
+        assert_eq!(status.snapshot().uploaded_total, 1);
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "attack upload was blocked by stalled telemetry (took {elapsed:?})"
+        );
+
+        let _ = sd_tx.send(true);
+        let _ = tokio::join!(tel_join, ship_join);
     }
 }

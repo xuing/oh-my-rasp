@@ -1337,5 +1337,51 @@ mod tests {
         );
         assert!(DASHBOARD_HTML.contains("function actClass("));
         assert!(DASHBOARD_HTML.contains("a.key === '(other)'"));
+        // Verify rule_timings panel renders via DOM createElement/textContent with zero innerHTML.
+        let rt_fn_start = DASHBOARD_HTML
+            .find("function renderRuleTimings(")
+            .expect("renderRuleTimings present in dashboard.html");
+        let rt_fn_end = DASHBOARD_HTML[rt_fn_start..]
+            .find("async function tick(")
+            .expect("tick follows renderRuleTimings");
+        let rt_fn = &DASHBOARD_HTML[rt_fn_start..rt_fn_start + rt_fn_end];
+        assert!(rt_fn.contains("document.createElement("));
+        assert!(rt_fn.contains(".textContent"));
+        assert!(
+            !rt_fn.contains("innerHTML"),
+            "renderRuleTimings must never interpolate untrusted rule strings into innerHTML"
+        );
+    }
+
+    #[tokio::test]
+    async fn api_stats_exposes_aggregated_rule_timings() {
+        let (_dir, state) = test_state();
+        state
+            .store
+            .record_rule_timing(&crate::model::RuleTimingBatch {
+                window_ms: 30_000,
+                rules: vec![crate::model::RuleTimingSample {
+                    hook: "sql".into(),
+                    algorithm: "<script>alert(1)</script>".into(),
+                    executions: 250,
+                    blocked: 2,
+                    total_ns: 12_500_000,
+                    max_ns: 300_000,
+                }],
+            });
+
+        let app = router(state);
+        let body = get_json(app, "/api/stats").await;
+        let timings = body["stats"]["rule_timings"]
+            .as_array()
+            .expect("stats.rule_timings array");
+        assert_eq!(timings.len(), 1);
+        assert_eq!(timings[0]["hook"], json!("sql"));
+        assert_eq!(timings[0]["algorithm"], json!("<script>alert(1)</script>"));
+        assert_eq!(timings[0]["executions"], json!(250));
+        assert_eq!(timings[0]["blocked"], json!(2));
+        assert_eq!(timings[0]["total_ns"], json!(12_500_000));
+        assert_eq!(timings[0]["max_ns"], json!(300_000));
+        assert!((timings[0]["avg_us"].as_f64().unwrap() - 50.0).abs() < 1e-6);
     }
 }

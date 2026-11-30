@@ -425,8 +425,15 @@ fn route_with_diag(
             store.record(&event);
             offer(event);
         }
-        // Telemetry: latency panel only, never the attack log or the cloud.
-        EventClass::Telemetry => store.record_latency(&event),
+        // Telemetry: per-rule timing rollups or hook-latency samples; never the
+        // attack log, detection counters, or the WAL / PG outbox.
+        EventClass::Telemetry => {
+            if let Some(batch) = event.rule_timing() {
+                store.record_rule_timing(&batch);
+            } else {
+                store.record_latency(&event);
+            }
+        }
         // The start line: the agent entry of the status view only.
         EventClass::Lifecycle => store.record_lifecycle(&event),
         // A hook that did not apply: the status view and the rate-limited background
@@ -838,5 +845,62 @@ mod tests {
             65,
             "1 detection + 64 capped HookMiss"
         );
+    }
+
+    #[test]
+    fn rule_timing_telemetry_routes_to_store_only_never_wal_or_detections() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(50);
+        let outbox = Outbox::open(&crate::config::BufferConfig {
+            dir: dir.path().join("buf"),
+            max_pending: 1000,
+            max_pending_bytes: 1024 * 1024,
+        })
+        .unwrap();
+        let notify = Notify::new();
+        let mut next_seq = 1u64;
+
+        let mk_line = |offset: u64, text: String| tailer::TailLine {
+            dev: 1,
+            ino: 2,
+            line_offset: offset,
+            text,
+        };
+        let batch = vec![
+            mk_line(
+                0,
+                r#"{"timestamp":"2026-06-06T12:00:30Z","kind":"telemetry","telemetry":"rule_timing","window_ms":30000,"rules":[{"hook":"sql","algorithm":"sql_regex","executions":100,"blocked":2,"total_ns":5000000,"max_ns":100000},{"hook":"file","algorithm":"readFile_traversal","executions":50,"blocked":0,"total_ns":1000000,"max_ns":40000}]}"#.into(),
+            ),
+            mk_line(
+                400,
+                r#"{"timestamp":"2026-06-06T12:00:31Z","kind":"telemetry","hook":"http_request","algorithm":"hook_latency","action":"observe","confidence":0,"latency_us":42}"#.into(),
+            ),
+            mk_line(
+                600,
+                r#"{"hook":"sql","algorithm":"sqli","action":"block","confidence":95,"message":"sqli"}"#.into(),
+            ),
+        ];
+
+        assert!(ingest_tail_lines(
+            &batch,
+            "host-1",
+            &mut next_seq,
+            &store,
+            &outbox,
+            &notify,
+            None,
+        ));
+
+        // Only the 1 detection enters the WAL outbox (never rule_timing or hook_latency).
+        assert_eq!(outbox.stats().pending, 1);
+        let stats = store.stats();
+        assert_eq!(stats.detections, 1);
+        assert_eq!(stats.retained, 1);
+        assert_eq!(stats.telemetry, 2);
+        assert_eq!(stats.latency.samples, 1);
+        assert_eq!(stats.latency.max_us, 42);
+        assert_eq!(stats.rule_timings.len(), 2);
+        assert_eq!(stats.rule_timings[0].algorithm, "sql_regex");
+        assert_eq!(store.take_pending_rule_rollups().len(), 2);
     }
 }

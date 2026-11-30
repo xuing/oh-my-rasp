@@ -194,6 +194,42 @@ pub struct BatchUploadResponse {
     pub rejected: Vec<BatchRejection>,
 }
 
+/// One aggregated sample for `POST /api/v1/telemetry/rule-overhead`
+/// (`RuleOverheadTelemetrySample` in `api/api/openapi.yaml`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RuleOverheadSamplePayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bucket_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_version: Option<i64>,
+    pub rule_id: String,
+    pub hook: String,
+    pub executions: u64,
+    pub blocked: u64,
+    pub total_ns: u64,
+    pub max_ns: u64,
+}
+
+/// Envelope for `POST /api/v1/telemetry/rule-overhead`
+/// (`RuleOverheadTelemetryRequest` in `api/api/openapi.yaml`).
+#[derive(Debug, Serialize)]
+pub struct RuleOverheadTelemetryRequest<'a> {
+    pub application_id: &'a str,
+    pub environment_id: &'a str,
+    pub agent_id: &'a str,
+    pub samples: &'a [RuleOverheadSamplePayload],
+}
+
+/// `202` response from `POST /api/v1/telemetry/rule-overhead`
+/// (`RuleOverheadTelemetryResponse` in `api/api/openapi.yaml`).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct RuleOverheadTelemetryResponse {
+    #[serde(default)]
+    pub accepted: usize,
+}
+
 /// Result of a registration or heartbeat: the assigned identity slice.
 #[derive(Debug, Clone, Default)]
 pub struct Assignment {
@@ -436,6 +472,50 @@ impl CloudClient {
             ));
         }
         Ok(())
+    }
+
+    /// Upload aggregated per-rule timing rollups to `POST /api/v1/telemetry/rule-overhead`
+    /// (bypassing security event / PG outbox pipelines).
+    pub async fn upload_rule_overhead(
+        &self,
+        ident: &CloudIdentity,
+        samples: &[RuleOverheadSamplePayload],
+    ) -> std::result::Result<RuleOverheadTelemetryResponse, UploadError> {
+        let body = RuleOverheadTelemetryRequest {
+            application_id: &ident.app_id,
+            environment_id: &ident.environment_id,
+            agent_id: &ident.agent_id,
+            samples,
+        };
+        let resp = self
+            .http
+            .post(self.url("/telemetry/rule-overhead"))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|err| UploadError::Transient {
+                status: None,
+                message: format!("upload rule-overhead telemetry request: {err}"),
+            })?;
+        let status = resp.status();
+        let retry_after = resp
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(classify_http_status(
+                status.as_u16(),
+                retry_after.as_deref(),
+                text,
+            ));
+        }
+        let parsed: RuleOverheadTelemetryResponse =
+            serde_json::from_str(&text).unwrap_or(RuleOverheadTelemetryResponse {
+                accepted: samples.len(),
+            });
+        Ok(parsed)
     }
 }
 

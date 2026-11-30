@@ -67,6 +67,28 @@ pub enum EventClass {
 pub const MAX_DIAGNOSTIC_CHARS: usize = 512;
 /// The most entries of a list member (`looked_for`, `found`) the typed view of a diagnostic keeps.
 pub const MAX_DIAGNOSTIC_LIST: usize = 16;
+/// Maximum number of per-rule timing entries accepted from one `rule_timing` telemetry line.
+pub const MAX_RULE_TIMING_ENTRIES_PER_LINE: usize = 512;
+/// Maximum character length of `hook` or `algorithm` labels inside `rule_timing` telemetry.
+pub const MAX_RULE_TIMING_LABEL_CHARS: usize = 128;
+
+/// One per-rule timing entry from an agent's `rule_timing` telemetry window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleTimingSample {
+    pub hook: String,
+    pub algorithm: String,
+    pub executions: u64,
+    pub blocked: u64,
+    pub total_ns: u64,
+    pub max_ns: u64,
+}
+
+/// Parsed `kind: "telemetry", telemetry: "rule_timing"` spool record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleTimingBatch {
+    pub window_ms: u64,
+    pub rules: Vec<RuleTimingSample>,
+}
 
 /// Which writer produced a diagnostic line: the primary agent names it in a `diagnostic` member
 /// next to `"kind":"diagnostic"`; a backport agent has no `kind` and names it in `event`.
@@ -234,6 +256,54 @@ impl AgentEvent {
     /// that further ones are not written.
     pub fn is_hook_miss_suppressed(&self) -> bool {
         matches!(self.diagnostic_name(), Some((_, "hook_miss_suppressed")))
+    }
+
+    /// Parse a 5.1 per-rule timing telemetry line (`kind: "telemetry"`,
+    /// `telemetry: "rule_timing"`). Returns `None` for `hook_latency` telemetry
+    /// lines and for all non-telemetry classes.
+    pub fn rule_timing(&self) -> Option<RuleTimingBatch> {
+        if self.class() != EventClass::Telemetry {
+            return None;
+        }
+        if self.raw.get("telemetry").and_then(Value::as_str) != Some("rule_timing") {
+            return None;
+        }
+        let window_ms = u64_field(&self.raw, "window_ms").unwrap_or(0);
+        let mut rules = Vec::new();
+        if let Some(items) = self.raw.get("rules").and_then(Value::as_array) {
+            for item in items.iter().take(MAX_RULE_TIMING_ENTRIES_PER_LINE) {
+                if !item.is_object() {
+                    continue;
+                }
+                let Some(hook) = str_field(item, "hook")
+                    .map(|s| truncate_to(s.trim(), MAX_RULE_TIMING_LABEL_CHARS))
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let Some(algorithm) = str_field(item, "algorithm")
+                    .map(|s| truncate_to(s.trim(), MAX_RULE_TIMING_LABEL_CHARS))
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let Some(executions) = u64_field(item, "executions") else {
+                    continue;
+                };
+                let blocked = u64_field(item, "blocked").unwrap_or(0);
+                let total_ns = u64_field(item, "total_ns").unwrap_or(0);
+                let max_ns = u64_field(item, "max_ns").unwrap_or(0);
+                rules.push(RuleTimingSample {
+                    hook,
+                    algorithm,
+                    executions,
+                    blocked,
+                    total_ns,
+                    max_ns,
+                });
+            }
+        }
+        Some(RuleTimingBatch { window_ms, rules })
     }
 
     /// True when this event is a security detection: not telemetry, not a lifecycle line and
@@ -690,6 +760,17 @@ fn int_field(value: &Value, key: &str) -> Option<i64> {
     v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))
 }
 
+fn u64_field(value: &Value, key: &str) -> Option<u64> {
+    let v = value.get(key)?;
+    v.as_u64()
+        .or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok()))
+        .or_else(|| {
+            v.as_f64()
+                .filter(|f| f.is_finite() && *f >= 0.0 && *f <= u64::MAX as f64)
+                .map(|f| f as u64)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1056,5 +1137,58 @@ mod tests {
         assert!(!serialized.contains("agent_args"));
         assert!(!serialized.contains("hunter2"));
         assert!(!serialized.contains("topsecret"));
+    }
+
+    #[test]
+    fn parses_rule_timing_telemetry_without_interfering_with_hook_latency_or_detections() {
+        let rt_line = r#"{"timestamp":"2026-06-06T12:00:30Z","kind":"telemetry","telemetry":"rule_timing","window_ms":30000,"rules":[{"hook":"sql","algorithm":"sql_regex","executions":1500,"blocked":4,"total_ns":75000000,"max_ns":850000},{"hook":"command","algorithm":"command_userinput","executions":200,"blocked":0,"total_ns":4000000,"max_ns":120000},{"hook":"","algorithm":"skip_empty_hook","executions":10},{"hook":"sql","algorithm":"skip_neg","executions":-1}]}"#;
+        let ev = parse(rt_line);
+        assert_eq!(ev.class(), EventClass::Telemetry);
+        assert!(!ev.is_detection());
+        assert!(
+            ev.to_cloud_batch_item(&CloudIdentity::default(), "evt_rt")
+                .is_none()
+        );
+
+        let batch = ev.rule_timing().expect("parsed rule_timing batch");
+        assert_eq!(batch.window_ms, 30_000);
+        assert_eq!(batch.rules.len(), 2);
+        assert_eq!(
+            batch.rules[0],
+            RuleTimingSample {
+                hook: "sql".into(),
+                algorithm: "sql_regex".into(),
+                executions: 1500,
+                blocked: 4,
+                total_ns: 75_000_000,
+                max_ns: 850_000,
+            }
+        );
+        assert_eq!(
+            batch.rules[1],
+            RuleTimingSample {
+                hook: "command".into(),
+                algorithm: "command_userinput".into(),
+                executions: 200,
+                blocked: 0,
+                total_ns: 4_000_000,
+                max_ns: 120_000,
+            }
+        );
+
+        // Existing hook_latency telemetry remains untouched and does NOT parse as rule_timing.
+        let hl = parse(
+            r#"{"timestamp":"2026-01-01T00:00:00Z","kind":"telemetry","hook":"http_request","algorithm":"hook_latency","action":"observe","confidence":0,"latency_us":1234}"#,
+        );
+        assert_eq!(hl.class(), EventClass::Telemetry);
+        assert_eq!(hl.latency_us, Some(1234));
+        assert!(hl.rule_timing().is_none());
+
+        // Detection lines never parse as rule_timing even if carrying a telemetry property.
+        let det = parse(
+            r#"{"kind":"detection","telemetry":"rule_timing","hook":"sql","algorithm":"sqli","action":"block","rules":[{"hook":"sql","algorithm":"sqli","executions":1}]}"#,
+        );
+        assert_eq!(det.class(), EventClass::Detection);
+        assert!(det.rule_timing().is_none());
     }
 }
