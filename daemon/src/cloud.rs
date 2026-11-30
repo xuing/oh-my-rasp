@@ -5,6 +5,7 @@
 //! is the only process that talks to the Go control plane. The agent no longer
 //! phones home directly.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::time::Duration;
 
@@ -184,18 +185,58 @@ pub struct BatchRejection {
 }
 
 /// `202` response from `POST /api/v1/events/batch` (`SecurityEventBatchResponse`).
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+/// All three fields are required per `api/api/openapi.yaml` so truncated or
+/// malformed responses never pass as full acceptance.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct BatchUploadResponse {
-    #[serde(default)]
     pub accepted: usize,
-    #[serde(default)]
     pub deduplicated: usize,
-    #[serde(default)]
     pub rejected: Vec<BatchRejection>,
+}
+
+/// Validate a parsed `SecurityEventBatchResponse` against the number of events
+/// sent: `accepted + deduplicated + rejected.len() == sent_count` and every
+/// `rejected[i].index < sent_count` is unique.
+pub fn validate_batch_response(
+    resp: &BatchUploadResponse,
+    sent_count: usize,
+) -> std::result::Result<(), String> {
+    let mut seen = HashSet::with_capacity(resp.rejected.len());
+    for rej in &resp.rejected {
+        if rej.index >= sent_count {
+            return Err(format!(
+                "batch rejection index {} out of bounds for sent_count {sent_count}",
+                rej.index
+            ));
+        }
+        if !seen.insert(rej.index) {
+            return Err(format!("duplicate batch rejection index {}", rej.index));
+        }
+    }
+    let total = resp
+        .accepted
+        .checked_add(resp.deduplicated)
+        .and_then(|n| n.checked_add(resp.rejected.len()));
+    if total != Some(sent_count) {
+        return Err(format!(
+            "batch response accounting mismatch: accepted({}) + deduplicated({}) + rejected({}) != sent({sent_count})",
+            resp.accepted,
+            resp.deduplicated,
+            resp.rejected.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Clamp a non-negative `u64` telemetry counter into signed `int64` (`0..=i64::MAX`)
+/// to match OpenAPI `integer` / `int64` bounds.
+pub fn clamp_nonneg_i64(value: u64) -> i64 {
+    value.min(i64::MAX as u64) as i64
 }
 
 /// One aggregated sample for `POST /api/v1/telemetry/rule-overhead`
 /// (`RuleOverheadTelemetrySample` in `api/api/openapi.yaml`).
+/// Counters are clamped to `0..=i64::MAX` to match OpenAPI signed `int64`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RuleOverheadSamplePayload {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,10 +247,10 @@ pub struct RuleOverheadSamplePayload {
     pub policy_version: Option<i64>,
     pub rule_id: String,
     pub hook: String,
-    pub executions: u64,
-    pub blocked: u64,
-    pub total_ns: u64,
-    pub max_ns: u64,
+    pub executions: i64,
+    pub blocked: i64,
+    pub total_ns: i64,
+    pub max_ns: i64,
 }
 
 /// Envelope for `POST /api/v1/telemetry/rule-overhead`
@@ -419,20 +460,29 @@ impl CloudClient {
             .get(RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
             return Err(classify_http_status(
                 status.as_u16(),
                 retry_after.as_deref(),
                 text,
             ));
         }
+        let text = resp.text().await.map_err(|err| UploadError::Transient {
+            status: Some(status.as_u16()),
+            message: format!("reading batch response body: {err}"),
+        })?;
         let parsed: BatchUploadResponse =
-            serde_json::from_str(&text).unwrap_or_else(|_| BatchUploadResponse {
-                accepted: events.len(),
-                deduplicated: 0,
-                rejected: Vec::new(),
+            serde_json::from_str(&text).map_err(|err| UploadError::Transient {
+                status: Some(status.as_u16()),
+                message: format!("invalid batch response JSON: {err}"),
+            })?;
+        if let Err(reason) = validate_batch_response(&parsed, events.len()) {
+            return Err(UploadError::Transient {
+                status: Some(status.as_u16()),
+                message: reason,
             });
+        }
         Ok(parsed)
     }
 
@@ -642,5 +692,77 @@ mod tests {
                 UploadError::Transient { status: Some(s), .. } if s == code
             ));
         }
+    }
+
+    #[test]
+    fn validate_batch_response_enforces_accounting_and_unique_in_bounds_indices() {
+        // Exact match passes.
+        let ok = BatchUploadResponse {
+            accepted: 2,
+            deduplicated: 1,
+            rejected: vec![BatchRejection {
+                index: 1,
+                client_event_id: Some("evt_1".into()),
+                code: "invalid".into(),
+                message: "bad".into(),
+            }],
+        };
+        assert!(validate_batch_response(&ok, 4).is_ok());
+
+        // Mismatched total fails.
+        let mismatch = BatchUploadResponse {
+            accepted: 1,
+            deduplicated: 0,
+            rejected: vec![],
+        };
+        assert!(validate_batch_response(&mismatch, 2).is_err());
+
+        // Out-of-bounds rejection index fails.
+        let oob = BatchUploadResponse {
+            accepted: 1,
+            deduplicated: 0,
+            rejected: vec![BatchRejection {
+                index: 2,
+                client_event_id: None,
+                code: "invalid".into(),
+                message: "oob".into(),
+            }],
+        };
+        assert!(validate_batch_response(&oob, 2).is_err());
+
+        // Duplicate rejection index fails.
+        let dup = BatchUploadResponse {
+            accepted: 0,
+            deduplicated: 0,
+            rejected: vec![
+                BatchRejection {
+                    index: 0,
+                    client_event_id: None,
+                    code: "a".into(),
+                    message: "a".into(),
+                },
+                BatchRejection {
+                    index: 0,
+                    client_event_id: None,
+                    code: "b".into(),
+                    message: "b".into(),
+                },
+            ],
+        };
+        assert!(validate_batch_response(&dup, 2).is_err());
+
+        // Missing required fields fail JSON deserialization.
+        assert!(serde_json::from_str::<BatchUploadResponse>("{}").is_err());
+        assert!(serde_json::from_str::<BatchUploadResponse>(r#"{"accepted":1}"#).is_err());
+        assert!(
+            serde_json::from_str::<BatchUploadResponse>(r#"{"accepted":1,"deduplicated":0"#)
+                .is_err()
+        );
+
+        // Signed int64 counter clamping matches OpenAPI bounds.
+        assert_eq!(clamp_nonneg_i64(0), 0);
+        assert_eq!(clamp_nonneg_i64(42), 42);
+        assert_eq!(clamp_nonneg_i64(i64::MAX as u64), i64::MAX);
+        assert_eq!(clamp_nonneg_i64(u64::MAX), i64::MAX);
     }
 }

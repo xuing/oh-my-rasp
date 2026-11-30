@@ -70,8 +70,11 @@ async fn main() -> Result<()> {
         None => None,
     };
 
-    // Shared state.
-    let store = Arc::new(EventStore::new(config.store.capacity));
+    // Shared state (persist bounded 64-entry forwarded HookMiss dedup keys across restarts).
+    let store = Arc::new(EventStore::with_hook_miss_cache(
+        config.store.capacity,
+        config.buffer.dir.join("hook-misses.json"),
+    ));
     let default_mode = config.control.mode()?;
     let control_file_mode = config.control.effective_file_mode()?;
     let controller = Arc::new(Controller::load_or_init_with_mode(
@@ -398,6 +401,7 @@ fn ingest_tail_lines(
         return false;
     }
     *next_seq = tentative_seq;
+    store.mark_hook_misses_forwarded(&batch_new_misses);
     for event in parsed {
         route_with_diag(event, store, |_| {}, diag_tx);
     }
@@ -902,5 +906,86 @@ mod tests {
         assert_eq!(stats.rule_timings.len(), 2);
         assert_eq!(stats.rule_timings[0].algorithm, "sql_regex");
         assert_eq!(store.take_pending_rule_rollups().len(), 2);
+    }
+
+    #[test]
+    fn hook_miss_forwarding_dedup_survives_daemon_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let buf_dir = dir.path().join("buf");
+        let cache_path = buf_dir.join("hook-misses.json");
+        let outbox_cfg = crate::config::BufferConfig {
+            dir: buf_dir.clone(),
+            max_pending: 1000,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let mk_line = |offset: u64, cls: &str| tailer::TailLine {
+            dev: 1,
+            ino: 2,
+            line_offset: offset,
+            text: format!(
+                r#"{{"kind":"diagnostic","diagnostic":"hook_miss","unit":"SqlHookModule","class":"{cls}","reason":"no_agent_call","code_source":"mybatis.jar"}}"#
+            ),
+        };
+
+        // Run 1: two distinct HookMiss lines enter WAL and persist to hook-misses.json.
+        {
+            let store = EventStore::with_hook_miss_cache(50, cache_path.clone());
+            let outbox = Outbox::open(&outbox_cfg).unwrap();
+            let notify = Notify::new();
+            let mut next_seq = 1u64;
+            let batch = vec![mk_line(0, "a.One"), mk_line(200, "a.Two")];
+            assert!(ingest_tail_lines(
+                &batch,
+                "host-1",
+                &mut next_seq,
+                &store,
+                &outbox,
+                &notify,
+                None,
+            ));
+            assert_eq!(outbox.stats().pending, 2);
+            // Simulate uploading & acking both before restart.
+            let peeked = outbox.peek_batch(10).unwrap();
+            let metas: Vec<outbox::AckItemMeta> = peeked
+                .iter()
+                .map(|p| outbox::AckItemMeta {
+                    next_ack: p.next_ack,
+                    record_bytes: p.record_bytes,
+                })
+                .collect();
+            outbox.ack_batch_with_deadletters(&metas, &[]).unwrap();
+            assert_eq!(outbox.stats().pending, 0);
+        }
+
+        // Run 2 (simulated restart): same two misses + one new miss arrive.
+        // Only the new miss enters WAL, while local stats still record all 3.
+        {
+            let store = EventStore::with_hook_miss_cache(50, cache_path);
+            let outbox = Outbox::open(&outbox_cfg).unwrap();
+            let notify = Notify::new();
+            let mut next_seq = 1u64;
+            let batch = vec![
+                mk_line(400, "a.One"),
+                mk_line(600, "a.Two"),
+                mk_line(800, "a.Three"),
+            ];
+            assert!(ingest_tail_lines(
+                &batch,
+                "host-1",
+                &mut next_seq,
+                &store,
+                &outbox,
+                &notify,
+                None,
+            ));
+            assert_eq!(
+                outbox.stats().pending,
+                1,
+                "already-forwarded HookMiss keys must not be re-enqueued after restart"
+            );
+            let pending = outbox.peek_batch(10).unwrap();
+            assert_eq!(pending[0].record.raw["class"], "a.Three");
+            assert_eq!(store.stats().hook_misses.len(), 3);
+        }
     }
 }
