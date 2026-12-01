@@ -5,6 +5,8 @@ import java.security.ProtectionDomain;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import io.ohmyrasp.agent.hookmiss.HookMissScope;
+import io.ohmyrasp.agent.http.RequestBodyVisitor;
 import io.ohmyrasp.agent.sql.JdbcSqlMethod;
 import io.ohmyrasp.agent.sql.MyBatisSqlVisitor;
 import org.objectweb.asm.MethodVisitor;
@@ -13,7 +15,7 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.AdviceAdapter;
 import org.objectweb.asm.commons.Method;
 
-public final class Java8JdbcTransformer implements ClassFileTransformer, io.ohmyrasp.agent.hookmiss.NamedTargets {
+public final class Java8JdbcTransformer implements ClassFileTransformer, io.ohmyrasp.agent.hookmiss.NamedTargets, HookMissScope {
   private static final Type HOOKS = Type.getType(Java8RaspHooks.class);
   private static final Method BEFORE_JDBC_CONNECTION =
       Method.getMethod("void beforeJdbcConnection(java.lang.String)");
@@ -34,13 +36,19 @@ public final class Java8JdbcTransformer implements ClassFileTransformer, io.ohmy
       Method.getMethod("void beforeSqlStatement(java.lang.Object, java.lang.String, java.lang.String)");
 
   @Override
+  public boolean inScope(ClassLoader loader, String className) {
+    return !RequestBodyVisitor.isOsgiLoader(loader);
+  }
+
+  @Override
   public byte[] transform(
       ClassLoader loader,
       String className,
       Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain,
       byte[] classfileBuffer) {
-    if (className == null || classfileBuffer == null || className.startsWith("io/ohmyrasp/agent/")) {
+    if (className == null || classfileBuffer == null || className.startsWith("io/ohmyrasp/agent/")
+        || RequestBodyVisitor.isOsgiLoader(loader)) {
       return null;
     }
     try {

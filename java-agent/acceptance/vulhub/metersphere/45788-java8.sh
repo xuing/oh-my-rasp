@@ -307,9 +307,9 @@ if [[ "$sqli_status" != "500" ]]; then
   echo "protected MeterSphere SQLi request was not blocked" >&2
   exit 1
 fi
-if ! grep -q '"hook":"MyBatis.BoundSql".*"algorithm":"java8_sql_identifier_injection".*"action":"block"' "$protected_log"; then
+if ! grep -q '"hook":"Connection.prepareStatement".*"algorithm":"java8_sql_identifier_injection".*"action":"block".*"decision_basis":"mapper_substitution_at_jdbc"' "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing java8_sql_identifier_injection block event for MeterSphere CVE-2021-45788" >&2
+  echo "missing JDBC-origin java8_sql_identifier_injection block event for MeterSphere CVE-2021-45788" >&2
   exit 1
 fi
 if grep -Fq "$case_id" "${protected_dir}/sqli.response"; then

@@ -91,13 +91,7 @@ public final class Java11ServletTransformer implements ClassFileTransformer {
   }
 
   private static boolean requiresReflectiveHook(ClassLoader loader) {
-    if (loader == null) {
-      return false;
-    }
-    String name = loader.getClass().getName();
-    return name.startsWith("org.apache.felix.framework.")
-        || name.startsWith("org.eclipse.osgi.")
-        || name.startsWith("org.knopflerfish.");
+    return io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader);
   }
 
   private static ClassWriter newClassWriter(ClassReader reader, boolean reflectiveHook) {

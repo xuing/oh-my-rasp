@@ -2305,8 +2305,11 @@ coverage, separate from the Java 25 behavioral replay suite:
 - [ ] Continue expanding Java 17 Vulhub-era acceptance beyond the current real
   ActiveMQ 6.x, GeoServer, Struts2, JimuReport, Spring Boot/Jetty, and
   Openfire evidence before claiming complete Java 17 vulnerability coverage.
-- [ ] Decide and document the legacy track for Java 7/Tomcat 6/7 environments
-  without weakening the Java 25 production agent for backward compatibility.
+- [x] Decide and document the legacy track for Java 7/Tomcat 6/7 environments
+  without weakening the Java 25 production agent for backward compatibility:
+  keep Java 8+ as the runtime floor, cover the Java 6/7 vulnerability classes
+  through generic sink rules on Java 8/11/17/21/25, and retain the real Java
+  6/7 baseline + `unsupported-java` safe-skip boundary scripts.
 
 ## Source Path Coverage Matrix
 
@@ -2342,7 +2345,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] `elasticsearch/WooYun-2015-110216/README.md`
 - [x] `fastjson/1.2.24-rce/README.md`
 - [x] `fastjson/1.2.47-rce/README.md`
-- [ ] `fastjson/1.2.83-rce/README.md` ([candidate](#candidates))
+- [x] `fastjson/1.2.83-rce/README.md`
 - [x] `fastjson/vuln/README.md`
 - [x] `flink/CVE-2020-17518/README.md`
 - [x] `flink/CVE-2020-17519/README.md`
@@ -2585,7 +2588,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 ### GeoServer / GlassFish / Jetty / Openfire
 
-- [x] GeoServer - CVE-2021-40822 TestWfsPost SSRF (`ssrf_geoserver_cve_2021_40822_testwfspost`; historical real Java17 acceptance: `acceptance/vulhub/geoserver/40822-java17.sh` recorded `java17_ssrf_request_parameter_url`; current boundary: transport-level application outcome awaits verification)
+- [x] GeoServer - CVE-2021-40822 TestWfsPost SSRF (`ssrf_geoserver_cve_2021_40822_testwfspost`; real Java17 acceptance: `acceptance/vulhub/geoserver/40822-java17.sh` blocks `java17_ssrf_request_parameter_url` at `HTTP.connect` (`http_direct_connect`) before any relay request reaches the listener)
 - [x] GeoServer - CVE-2022-24816 / CVE-2023-35042 Jiffle WPS runtime script (`jiffle_runtime_geoserver_cve_2022_24816_wms`, `jiffle_runtime_geoserver_cve_2023_35042_jai_ext_wms`; real Java17 acceptance: `acceptance/vulhub/geoserver/24816-java17.sh` blocks `java17_command_execution_exploit_primitive` at `Runtime.exec(String)` from the JAI-EXT Jiffle runtime stack)
 - [x] GeoServer - CVE-2022-41852 WFS valueReference XPath reference (`request_geoserver_cve_2022_41852_wfs_valuereference_get`; covered by the same real Java17 acceptance as CVE-2024-36401 because `acceptance/vulhub/geoserver/java17.sh` proves the shared WFS `GetPropertyValue` `valueReference=exec(...)` XPath expression reaches `Runtime.exec` and blocks `java17_command_execution_exploit_primitive` before command-output evidence is returned)
 - [x] GeoServer - CVE-2023-25157 CQL filter SQL injection (`request_geoserver_cve_2023_25157_cql_filter_sqli`; real Java17 acceptance: `acceptance/vulhub/geoserver/25157-java17.sh` blocks `java17_request_ogc_filter_sql_injection`)
@@ -2600,7 +2603,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 - [x] Apache HugeGraph - CVE-2024-27348 Gremlin Groovy execution (`request_hugegraph_cve_2024_27348_gremlin_rce`; real Java11 acceptance: `acceptance/vulhub/hugegraph/java11.sh` blocks `java11_command_execution_exploit_primitive`)
 - [x] Apache HugeGraph - CVE-2024-43441 default JWT secret (`request_hugegraph_cve_2024_43441_default_jwt_secret`; real Java11 acceptance: `acceptance/vulhub/hugegraph/43441-java11.sh` blocks `java11_request_default_jwt_secret`)
-- [x] Liferay Portal - CVE-2020-7961 JSONWS typed parameter (`request_liferay_jsonws_typed_parameter`; historical Java8 acceptance: `acceptance/vulhub/liferay-portal/7961-java8.sh` recorded `java8_classloader_remote_codebase` during classpath configuration). Verification at the current class-definition boundary is pending.
+- [x] Liferay Portal - CVE-2020-7961 JSONWS typed parameter (`request_liferay_jsonws_typed_parameter`; real Java8 acceptance: `acceptance/vulhub/liferay-portal/7961-java8.sh` blocks `java8_classloader_remote_codebase` at `URLClassLoader` class-definition (`url_class_definition`) after skipping OSGi bundle classloaders cleanly with zero startup detections)
 - [x] Nacos - CVE-2021-29441 `Nacos-Server` identity bypass (`request_nacos_cve_2021_29441_list_users`, `request_nacos_cve_2021_29441_create_user`; real Java8 acceptance: `acceptance/vulhub/nacos/29441-java8.sh` blocks `java8_request_internal_identity`)
 - [x] Nacos - CVE-2021-29442 Derby ops SQL execution (`sql_nacos_cve_2021_29442_derby_ops_code_execution`; real Java8 acceptance: `acceptance/vulhub/nacos/java8.sh` blocks `java8_command_execution_exploit_primitive`)
 - [x] Nexus Repository - CVE-2019-7238 ExtDirect JEXL filter (`request_nexus_cve_2019_7238_extdirect_jexl_filter`; real Java8 acceptance: `acceptance/vulhub/nexus/7238-java8.sh` blocks `java8_jexl_runtime_execution`)
@@ -2629,8 +2632,8 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 ### MeterSphere / OFBiz / OpenTSDB / RocketMQ
 
-- [x] MeterSphere - CVE-2021-45788 case-list sort SQL injection (`request_metersphere_cve_2021_45788_case_sort_sqli`; historical real Java8 acceptance: `acceptance/vulhub/metersphere/45788-java8.sh` blocked at `MyBatis.BoundSql`; current boundary: JDBC origin evidence requires fresh runtime verification)
-- [x] MeterSphere - plugin add Java archive upload (`fileUpload_metersphere_plugin_add_jar_upload`; historical real Java8 acceptance: `acceptance/vulhub/metersphere/plugin-java8.sh` blocked at `MultipartUpload.filename`; current boundary: enforcement requires a deployment policy and fresh runtime evidence)
+- [x] MeterSphere - CVE-2021-45788 case-list sort SQL injection (`request_metersphere_cve_2021_45788_case_sort_sqli`; real Java8 acceptance: `acceptance/vulhub/metersphere/45788-java8.sh` blocks `java8_sql_identifier_injection` at `Connection.prepareStatement` (`mapper_substitution_at_jdbc`) across PageHelper `CountSqlParser` while keeping normal `asc` sorting quiet)
+- [x] MeterSphere - plugin add Java archive upload (`fileUpload_metersphere_plugin_add_jar_upload`; real Java8 acceptance: `acceptance/vulhub/metersphere/plugin-java8.sh` blocks `fileUpload_java_archive` at `MultipartUpload.filename` under explicit deployment policy `ohmyrasp.archiveUpload.POST/plugin/add=deny` (`archive_upload_denied`) before disk write)
 - [x] OFBiz - CVE-2020-9496 XML-RPC serialized payload (`deserialization_ofbiz_cve_2020_9496_xmlrpc_serialized`; real Java8 acceptance: `acceptance/vulhub/ofbiz/9496-java8.sh` blocks `java8_deserialization_gadget_class`)
 - [x] OFBiz - CVE-2023-49070 XML-RPC serialized payload (`deserialization_ofbiz_cve_2023_49070_xmlrpc_serialized`; real Java8 acceptance: `acceptance/vulhub/ofbiz/49070-java8.sh` blocks `java8_deserialization_gadget_class`)
 - [x] OFBiz - CVE-2023-51467 ProgramExport Groovy expression (`request_ofbiz_cve_2023_51467_programexport`; real Java8 acceptance: `acceptance/vulhub/ofbiz/51467-java8.sh` blocks `java8_command_execution_exploit_primitive`)
@@ -2664,6 +2667,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 - [x] Fastjson - 1.2.24 / CVE-2017-18349 autoType `JdbcRowSetImpl` (`deserialization_fastjson_cve_2017_18349_1224_autotype`; real Java8 acceptance: `acceptance/vulhub/fastjson/java8.sh` blocks `java8_jndi_remote_lookup`)
 - [x] Fastjson - 1.2.47 autoType bypass (`deserialization_fastjson_1247_autotype_bypass`; real Java8 acceptance: `acceptance/vulhub/fastjson/java8.sh` blocks `java8_jndi_remote_lookup`)
+- [x] Fastjson - 1.2.83 `jar:` protocol class-resource lookup (`deserialization_fastjson_resource_url`; real Java8 acceptance: `acceptance/vulhub/fastjson/1283-java8.sh` blocks `java8_deserialization_fastjson_resource_url` at `ParserConfig.checkAutoType.getResourceAsStream` for both remote `jar:http://` and cached `/proc/self/fd` / `/dev/fd` probes while keeping benign JSON GET/POST traffic quiet)
 - [x] Jackson - CVE-2017-7525 `TemplatesImpl` polymorphic JSON (`deserialization_jackson_cve_2017_7525_templatesimpl`; real Java7 legacy boundary: `acceptance/vulhub/jackson/java7-legacy.sh`)
 - [x] Jackson - CVE-2017-17485 Spring XML polymorphic JSON bypass (`deserialization_jackson_cve_2017_17485_spring_xml`; real Java7 legacy boundary: `acceptance/vulhub/jackson/java7-legacy.sh`)
 - [x] SnakeYAML - H2 `JdbcConnection` type (`deserialization_snakeyaml_h2_type`; real Java11 acceptance: `acceptance/vulhub/hertzbeat/java11.sh` blocks `java11_jdbc_h2_code_execution`)
@@ -2672,10 +2676,4 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 ## Candidates
 
-- [ ] `fastjson/1.2.83-rce` has a
-  [Fastjson resource lookup rule](../detection.md#deserialization-defenses). End-to-end interception in this environment is pending.
-  - The compatibility check used the packaged application JAR from the Linux amd64 image (manifest `sha256:165820bfe57651483530bf9601598a738c9f18bb5ab40ec360da141d03bb274d`) on Temurin 8, with loopback HTTP.
-    Baseline, block and monitor returned Bob aged 25 for the default GET and weekly aged 20 for a normal JSON POST. Neither agent mode emitted a detection.
-  - A passive transformer captured the parser class as the application loaded it. Both class-resource calls in `checkAutoType` had the Java 8 agent hook immediately before them in block mode. The baseline class contained neither hook.
-    The [primary agent regression](../../java-agent/agent-jdk25/src/test/java/io/ohmyrasp/agent/asm/FastjsonResourceHookTest.java) checks the same instruction placement in the library. [Upstream catalogue](https://github.com/vulhub/vulhub/blob/9b90d4276f84feed6333286afeb7e1250379a1da/environments.toml)
 - [ ] _Add the next Java Vulhub candidate here before probing it._

@@ -27,30 +27,41 @@ public final class HookMissWatch implements ClassFileTransformer {
   private final Map<String, HookExpectation> expected;
   private final NamedTargets named;
   private final HookMissScope scope;
+  private final boolean skipOsgi;
 
   private HookMissWatch(ClassFileTransformer delegate, String unit, Map<String, HookExpectation> expected,
-      NamedTargets named, HookMissScope scope) {
+      NamedTargets named, HookMissScope scope, boolean skipOsgi) {
     this.delegate = delegate;
     this.unit = unit;
     this.expected = expected;
     this.named = named;
     this.scope = scope;
+    this.skipOsgi = skipOsgi;
+  }
+
+  private static boolean supportsOsgiReflectiveHook(String simpleName) {
+    return simpleName.endsWith("ServletTransformer")
+        || simpleName.endsWith("JexlTransformer")
+        || simpleName.endsWith("ElTransformer");
   }
 
   /**
-   * The transformer to register in place of {@code transformer}: itself when the report is off or the table
-   * expects it to instrument no library class (a transformer of JDK classes), else a watch around it.
+   * The transformer to register in place of {@code transformer}: skips OSGi bundle loaders for
+   * direct-call backport transformers (keeping bootstrap and ordinary application loaders active),
+   * and wraps with the hook-miss watch when the table expects library targets.
    */
   public static ClassFileTransformer wrap(ClassFileTransformer transformer) {
     HookExpectations table = HookMisses.table();
     String simpleName = transformer.getClass().getSimpleName();
+    boolean skipOsgi = !supportsOsgiReflectiveHook(simpleName);
     Map<String, HookExpectation> mine = table == null ? null : table.forUnit(HookExpectations.unitName(simpleName));
     if (mine == null || mine.isEmpty()) {
       return transformer;
     }
     return new HookMissWatch(transformer, simpleName, mine,
         transformer instanceof NamedTargets ? (NamedTargets) transformer : null,
-        transformer instanceof HookMissScope ? (HookMissScope) transformer : null);
+        transformer instanceof HookMissScope ? (HookMissScope) transformer : null,
+        skipOsgi);
   }
 
   /** The transformer this watch wraps. */
@@ -61,6 +72,9 @@ public final class HookMissWatch implements ClassFileTransformer {
   @Override
   public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain, byte[] classfileBuffer) throws IllegalClassFormatException {
+    if (skipOsgi && io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) {
+      return null;
+    }
     byte[] result;
     try {
       result = delegate.transform(loader, className, classBeingRedefined, protectionDomain, classfileBuffer);

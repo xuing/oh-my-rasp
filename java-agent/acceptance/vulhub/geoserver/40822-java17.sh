@@ -142,9 +142,9 @@ if ! grep -q 'Java17RaspBlockException' "${protected_dir}/ssrf.response"; then
   echo "protected GeoServer CVE-2021-40822 response lacked block exception evidence; status=${protected_status}" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java17_ssrf_request_parameter_url".*"action":"block"' "$protected_log"; then
+if ! grep -q '"hook":"HTTP.connect".*"algorithm":"java17_ssrf_request_parameter_url".*"action":"block".*"decision_basis":"http_direct_connect"' "$protected_log"; then
   cat "$protected_log" >&2
-  echo "missing java17_ssrf_request_parameter_url block event for GeoServer CVE-2021-40822" >&2
+  echo "missing HTTP.connect transport-level java17_ssrf_request_parameter_url block event for GeoServer CVE-2021-40822" >&2
   exit 1
 fi
 docker logs "$protected_target" > "${protected_dir}/listener.log" 2>&1 || true

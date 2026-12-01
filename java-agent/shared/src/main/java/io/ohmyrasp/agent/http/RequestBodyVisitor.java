@@ -81,12 +81,42 @@ public final class RequestBodyVisitor {
     return isStream(superName) || isReader(className);
   }
 
+  /**
+   * Whether a classloader belongs to an OSGi framework whose bundles cannot resolve agent classes directly.
+   * Walks the loader's superclass and interface names without triggering application class loading.
+   */
+  public static boolean isOsgiLoader(ClassLoader loader) {
+    if (loader == null) return false;
+    for (Class<?> type = loader.getClass(); type != null && type != ClassLoader.class && type != Object.class;
+        type = type.getSuperclass()) {
+      String name = type.getName();
+      if (name.startsWith("org.apache.felix.framework.") || name.startsWith("org.eclipse.osgi.")
+          || name.startsWith("org.knopflerfish.")) {
+        return true;
+      }
+      Class<?>[] interfaces = type.getInterfaces();
+      for (int i = 0; i < interfaces.length; i++) {
+        if (isOsgiInterface(interfaces[i])) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean isOsgiInterface(Class<?> iface) {
+    if (iface == null) return false;
+    if ("org.osgi.framework.BundleReference".equals(iface.getName())) return true;
+    Class<?>[] parents = iface.getInterfaces();
+    for (int i = 0; i < parents.length; i++) {
+      if (isOsgiInterface(parents[i])) return true;
+    }
+    return false;
+  }
+
   /** Whether a class this loader defines can call the agent: not the bootstrap loader, not an OSGi framework's. */
   public static boolean loaderSeesAgent(ClassLoader loader) {
-    if (loader == null) return false;
-    String name = loader.getClass().getName();
-    return !name.startsWith("org.apache.felix.framework.") && !name.startsWith("org.eclipse.osgi.")
-        && !name.startsWith("org.knopflerfish.");
+    return loader != null && !isOsgiLoader(loader);
   }
 
   /** An already-loaded class the hook applies to, for retransformation on a late attach. */

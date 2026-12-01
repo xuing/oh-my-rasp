@@ -180,9 +180,9 @@ if docker exec "$protected_name" test -e "$marker"; then
   echo "protected Liferay CVE-2020-7961 created ${marker} despite Java8 RASP" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_classloader_remote_codebase".*"action":"block"' "$protected_log"; then
+if ! grep -q '"hook":"URLClassLoader".*"algorithm":"java8_classloader_remote_codebase".*"action":"block".*"decision_basis":"url_class_definition"' "$protected_log"; then
   cat "$protected_log" >&2
-  echo "missing java8_classloader_remote_codebase block event for Liferay CVE-2020-7961" >&2
+  echo "missing URLClassLoader class-definition java8_classloader_remote_codebase block event for Liferay CVE-2020-7961" >&2
   exit 1
 fi
 

@@ -5,7 +5,7 @@
 
 ## Method
 
-A curated corpus of **206** benign-but-plausible inputs across **27** detector categories is run through the engine. Each input is presented with a realistic request context; where a value would be user-supplied it is placed in a request parameter so taint-aware detectors evaluate it as in production. A *false positive* is any detector returning a detection for legitimate input. This is a detector-precision probe on benign traffic, **not** a production-traffic false-positive rate.
+A curated corpus of **216** benign-but-plausible inputs across **28** detector categories is run through the engine. Each input is presented with a realistic request context; where a value would be user-supplied it is placed in a request parameter so taint-aware detectors evaluate it as in production. A *false positive* is any detector returning a detection for legitimate input. This is a detector-precision probe on benign traffic, **not** a production-traffic false-positive rate.
 
 ## Result
 
@@ -13,7 +13,7 @@ A curated corpus of **206** benign-but-plausible inputs across **27** detector c
 |----------|--------------:|----------------:|--------:|
 | Internationalized report routes | 6 | 0 | 0.0% |
 | Report field metadata | 2 | 0 | 0.0% |
-| SQL queries | 27 | 0 | 0.0% |
+| SQL queries | 29 | 0 | 0.0% |
 | OS commands | 18 | 0 | 0.0% |
 | Inline shell reports | 3 | 0 | 0.0% |
 | Process dispatch | 4 | 0 | 0.0% |
@@ -27,6 +27,7 @@ A curated corpus of **206** benign-but-plausible inputs across **27** detector c
 | File deletes | 4 | 0 | 0.0% |
 | Archive writes | 5 | 0 | 0.0% |
 | Deserialization classes | 18 | 0 | 0.0% |
+| Fastjson class resource probes | 8 | 0 | 0.0% |
 | Expressions | 5 | 0 | 0.0% |
 | OGNL expressions | 7 | 0 | 0.0% |
 | JNDI names | 3 | 0 | 0.0% |
@@ -38,7 +39,7 @@ A curated corpus of **206** benign-but-plausible inputs across **27** detector c
 | Request parameters | 8 | 0 | 0.0% |
 | Request bodies | 12 | 0 | 0.0% |
 | Base64 decoding | 8 | 0 | 0.0% |
-| **Overall** | **206** | **0** | **0.0%** |
+| **Overall** | **216** | **0** | **0.0%** |
 
 No false positives observed across the corpus.
 
@@ -89,6 +90,8 @@ No false positives observed across the corpus.
 - `select * from catalog where title = 'The Lord of the Rings'` (user input: `The Lord of the Rings`)
 - `select count(*) from orders where created_at > now() - interval '1 day'`
 - `select * from cities where name = 'Côte d''Or'` (user input: `Côte d'Or`)
+- `select id, name from test_case where project_id = 'p1' order by name asc` (user input: `asc`)
+- `select id, name from test_case where project_id = 'p1' order by update_time desc` (user input: `desc`)
 
 **OS commands**
 
@@ -234,6 +237,17 @@ No false positives observed across the corpus.
 - `org.apache.commons.beanutils.BasicDynaBean`
 - `org.apache.commons.beanutils.BasicDynaClass`
 - `org.apache.commons.beanutils.DynaProperty`
+
+**Fastjson class resource probes**
+
+- `com/example/orders/Order.class`
+- `com/example/http/HttpClientConfig.class`
+- `org/example/jar/JarArchiveReader.class`
+- `org/example/proc/ProcMetrics$Snapshot.class`
+- `jar:file:/opt/app/lib/models.jar!/Order.class`
+- `jar:file:/DEV/FD/7!/Order.class`
+- `jar:file://dev/fd/7!/Order.class`
+- `jar:file:/dev/fd/report.jar!/Order.class`
 
 **Expressions**
 

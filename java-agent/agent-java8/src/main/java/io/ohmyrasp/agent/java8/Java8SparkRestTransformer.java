@@ -19,7 +19,8 @@ public final class Java8SparkRestTransformer implements ClassFileTransformer {
       Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain,
       byte[] classfileBuffer) {
-    if (className == null || classfileBuffer == null || !SparkSubmitVisitor.OWNER.equals(className)) {
+    if (className == null || classfileBuffer == null || !SparkSubmitVisitor.OWNER.equals(className)
+        || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) {
       return null;
     }
     try {

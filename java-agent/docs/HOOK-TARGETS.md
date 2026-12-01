@@ -51,8 +51,10 @@ not hook unless [`hook-miss.toml`](../probes/hook-targets/hook-miss.toml) explai
 |---|---|---|---|
 | `ExpressionHookModule` | `org/apache/velocity/runtime/RuntimeInstance` | absent | RuntimeInstance.evaluate came with Velocity 1.6; on 1.5 the Velocity and VelocityEngine evaluate methods, which the module hooks there, do the work. |
 | `Java{N}FastjsonTransformer` | `com/alibaba/fastjson/parser/ParserConfig` | never | The hook guards the class-resource read that checkAutoType gained in fastjson 1.2.68; 1.2.24 has no checkAutoType and 1.2.47 has one without that read, and fastjson 1.x ended with 1.2.83. |
+| `Java{N}JdbcTransformer` | `com/github/pagehelper/parser/CountSqlParser` | absent | PageHelper 6.x extracted CountSqlParser into an interface and moved getSimpleCountSql to DefaultCountSqlParser, which Java{N}JdbcTransformer hooks. |
 | `Java{N}JdbcTransformer` | `org/apache/ibatis/builder/SqlSourceBuilder` | absent | SqlSourceBuilder.removeExtraWhitespaces came with MyBatis 3.5.0 (shrinkWhitespacesInSql); before it nothing compacts the SQL text. |
 | `PolymorphicDeserializationHookModule` | `com/alibaba/fastjson/parser/ParserConfig` | absent | ParserConfig.checkAutoType came with fastjson 1.2.25; on 1.2.24 TypeUtils.loadClass, which the module hooks there, resolves the type. |
+| `SqlHookModule` | `com/github/pagehelper/parser/CountSqlParser` | absent | PageHelper 6.x extracted CountSqlParser into an interface and moved getSimpleCountSql to DefaultCountSqlParser, which SqlHookModule hooks. |
 | `SqlHookModule` | `org/apache/ibatis/builder/SqlSourceBuilder` | absent | SqlSourceBuilder.removeExtraWhitespaces came with MyBatis 3.5.0 (shrinkWhitespacesInSql); before it nothing compacts the SQL text. |
 
 `absent`: not reported when the class declares no method of a name the unit looks for (a release from
@@ -195,10 +197,10 @@ before the hooked code existed). `never`: not reported.
 | `org.mybatis:mybatis` | 3.5.6 | 15 | 15 |
 | `org.mybatis:mybatis` | 3.5.19 | 18 | 18 |
 | `org.mybatis:mybatis` | 3.6.0 | 18 | 18 |
-| `com.github.pagehelper:pagehelper` | 4.2.1 | 6 | 6 |
-| `com.github.pagehelper:pagehelper` | 5.1.11 | 14 | 14 |
-| `com.github.pagehelper:pagehelper` | 5.3.3 | 21 | 21 |
-| `com.github.pagehelper:pagehelper` | 6.1.1 | 23 | 23 |
+| `com.github.pagehelper:pagehelper` | 4.2.1 | 7 | 7 |
+| `com.github.pagehelper:pagehelper` | 5.1.11 | 15 | 15 |
+| `com.github.pagehelper:pagehelper` | 5.3.3 | 22 | 22 |
+| `com.github.pagehelper:pagehelper` | 6.1.1 | 24 | 24 |
 | `org.apache.xmlrpc:xmlrpc-common` | 3.0 | 1 | 0 |
 | `org.apache.xmlrpc:xmlrpc-common` | 3.1.3 | 1 | 0 |
 | `org.apache.activemq:activemq-client` | 5.15.16 | 5 | 5 |
@@ -346,9 +348,10 @@ signature); each is a place to check that the hook still covers what it did.
 |---|---|---|---|
 | `com.alibaba:fastjson` | 1.2.47 1.2.68 1.2.83 | 1.2.24 | `com/alibaba/fastjson/parser/ParserConfig.checkAutoType` |
 | `com.github.pagehelper:pagehelper` | 4.2.1 | 5.1.11 5.3.3 6.1.1 | `com/github/pagehelper/dialect/Db2Dialect.getPageSql`<br>`com/github/pagehelper/dialect/HsqldbDialect.getPageSql`<br>`com/github/pagehelper/dialect/InformixDialect.getPageSql`<br>`com/github/pagehelper/dialect/MySqlDialect.getPageSql`<br>and 2 more |
+| `com.github.pagehelper:pagehelper` | 4.2.1 5.1.11 5.3.3 | 6.1.1 | `com/github/pagehelper/parser/CountSqlParser.getSimpleCountSql` |
 | `com.github.pagehelper:pagehelper` | 5.1.11 5.3.3 6.1.1 | 4.2.1 | `com/github/pagehelper/dialect/helper/Db2Dialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/HerdDBDialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/HsqldbDialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/InformixDialect.getPageSql`<br>and 10 more |
 | `com.github.pagehelper:pagehelper` | 5.3.3 6.1.1 | 4.2.1 5.1.11 | `com/github/pagehelper/dialect/helper/AS400Dialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/CirroDataDialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/FirebirdDialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/Oracle9iDialect.getPageSql`<br>and 3 more |
-| `com.github.pagehelper:pagehelper` | 6.1.1 | 4.2.1 5.1.11 5.3.3 | `com/github/pagehelper/dialect/helper/XuguDialect.getPageSql`<br>`com/github/pagehelper/dialect/rowbounds/XuguRowBoundsDialect.getPageSql` |
+| `com.github.pagehelper:pagehelper` | 6.1.1 | 4.2.1 5.1.11 5.3.3 | `com/github/pagehelper/dialect/helper/XuguDialect.getPageSql`<br>`com/github/pagehelper/dialect/rowbounds/XuguRowBoundsDialect.getPageSql`<br>`com/github/pagehelper/parser/defaults/DefaultCountSqlParser.getSimpleCountSql` |
 | `com.h2database:h2` | 1.4.197 1.4.200 | 2.1.214 2.3.232 | `org/h2/jdbc/JdbcPreparedStatement.execute`<br>`org/h2/jdbc/JdbcPreparedStatement.executeLargeUpdate`<br>`org/h2/jdbc/JdbcPreparedStatement.executeUpdate` |
 | `com.h2database:h2` | 2.1.214 2.3.232 | 1.4.197 1.4.200 | `org/h2/jdbc/meta/DatabaseMetaLegacy.executeQuery` |
 | `com.thoughtworks.xstream:xstream` | 1.4.10 1.4.17 1.4.21 | 1.4.5 | `com/thoughtworks/xstream/mapper/SecurityMapper.realClass` |
@@ -397,9 +400,10 @@ signature); each is a place to check that the hook still covers what it did.
 |---|---|---|---|
 | `com.alibaba:fastjson` | 1.2.68 1.2.83 | 1.2.24 1.2.47 | `com/alibaba/fastjson/parser/ParserConfig.checkAutoType` |
 | `com.github.pagehelper:pagehelper` | 4.2.1 | 5.1.11 5.3.3 6.1.1 | `com/github/pagehelper/dialect/Db2Dialect.getPageSql`<br>`com/github/pagehelper/dialect/HsqldbDialect.getPageSql`<br>`com/github/pagehelper/dialect/InformixDialect.getPageSql`<br>`com/github/pagehelper/dialect/MySqlDialect.getPageSql`<br>and 2 more |
+| `com.github.pagehelper:pagehelper` | 4.2.1 5.1.11 5.3.3 | 6.1.1 | `com/github/pagehelper/parser/CountSqlParser.getSimpleCountSql` |
 | `com.github.pagehelper:pagehelper` | 5.1.11 5.3.3 6.1.1 | 4.2.1 | `com/github/pagehelper/dialect/helper/Db2Dialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/HerdDBDialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/HsqldbDialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/InformixDialect.getPageSql`<br>and 10 more |
 | `com.github.pagehelper:pagehelper` | 5.3.3 6.1.1 | 4.2.1 5.1.11 | `com/github/pagehelper/dialect/helper/AS400Dialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/CirroDataDialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/FirebirdDialect.getPageSql`<br>`com/github/pagehelper/dialect/helper/Oracle9iDialect.getPageSql`<br>and 3 more |
-| `com.github.pagehelper:pagehelper` | 6.1.1 | 4.2.1 5.1.11 5.3.3 | `com/github/pagehelper/dialect/helper/XuguDialect.getPageSql`<br>`com/github/pagehelper/dialect/rowbounds/XuguRowBoundsDialect.getPageSql` |
+| `com.github.pagehelper:pagehelper` | 6.1.1 | 4.2.1 5.1.11 5.3.3 | `com/github/pagehelper/dialect/helper/XuguDialect.getPageSql`<br>`com/github/pagehelper/dialect/rowbounds/XuguRowBoundsDialect.getPageSql`<br>`com/github/pagehelper/parser/defaults/DefaultCountSqlParser.getSimpleCountSql` |
 | `com.h2database:h2` | 1.4.197 1.4.200 | 2.1.214 2.3.232 | `org/h2/jdbc/JdbcPreparedStatement.execute`<br>`org/h2/jdbc/JdbcPreparedStatement.executeLargeUpdate`<br>`org/h2/jdbc/JdbcPreparedStatement.executeUpdate` |
 | `com.h2database:h2` | 2.1.214 2.3.232 | 1.4.197 1.4.200 | `org/h2/jdbc/meta/DatabaseMetaLegacy.executeQuery` |
 | `io.undertow:undertow-servlet` | 2.0.42.Final 2.2.39.Final 2.3.27.Final | 1.4.28.Final | `io/undertow/servlet/spec/HttpServletRequestImpl.getTrailerFields` |

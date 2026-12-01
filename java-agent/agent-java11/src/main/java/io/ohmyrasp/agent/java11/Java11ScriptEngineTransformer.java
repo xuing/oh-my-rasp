@@ -23,7 +23,8 @@ public final class Java11ScriptEngineTransformer implements ClassFileTransformer
       Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain,
       byte[] classfileBuffer) {
-    if (className == null || classfileBuffer == null || !isTarget(className)) {
+    if (className == null || classfileBuffer == null || !isTarget(className)
+        || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) {
       return null;
     }
     try {

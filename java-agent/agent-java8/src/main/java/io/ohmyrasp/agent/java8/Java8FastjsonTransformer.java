@@ -20,7 +20,8 @@ public final class Java8FastjsonTransformer implements ClassFileTransformer {
       Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain,
       byte[] classfileBuffer) {
-    if (className == null || classfileBuffer == null || !TARGET.equals(className)) {
+    if (className == null || classfileBuffer == null || !TARGET.equals(className)
+        || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) {
       return null;
     }
     try {

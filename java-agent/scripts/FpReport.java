@@ -116,6 +116,16 @@ public final class FpReport {
             Case.tainted("/srv/orders/drafts/../report.csv.bak", "../report.csv")),
             (c, r) -> HostFileMutationDetector.detectArchiveExtraction(c.userParam(), c.payload(), r)),
         new Category("Deserialization classes", deserializationCorpus(), (c, r) -> DeserializationDetector.detectDeserialization(c.payload(), r)),
+        new Category("Fastjson class resource probes", List.of(
+            Case.of("com/example/orders/Order.class"),
+            Case.of("com/example/http/HttpClientConfig.class"),
+            Case.of("org/example/jar/JarArchiveReader.class"),
+            Case.of("org/example/proc/ProcMetrics$Snapshot.class"),
+            Case.of("jar:file:/opt/app/lib/models.jar!/Order.class"),
+            Case.of("jar:file:/DEV/FD/7!/Order.class"),
+            Case.of("jar:file://dev/fd/7!/Order.class"),
+            Case.of("jar:file:/dev/fd/report.jar!/Order.class")),
+            (c, r) -> DeserializationDetector.detectFastjsonClassResource(c.payload(), r)),
         new Category("Expressions", expressionCorpus(), (c, r) -> CodeExecutionDetector.detectExpression("spel", c.payload(), r)),
         new Category("OGNL expressions", ognlCorpus(), (c, r) -> CodeExecutionDetector.detectOgnl(c.payload(), r)),
         new Category("JNDI names", jndiCorpus(), (c, r) -> RemoteResourceDetector.detectJndi(c.payload(), r)),
@@ -265,7 +275,9 @@ public final class FpReport {
         Case.tainted("insert into audit(action, actor) values('login', 'alice')", "alice"),
         Case.tainted("select * from catalog where title = 'The Lord of the Rings'", "The Lord of the Rings"),
         Case.of("select count(*) from orders where created_at > now() - interval '1 day'"),
-        Case.tainted("select * from cities where name = 'Côte d''Or'", "Côte d'Or"));
+        Case.tainted("select * from cities where name = 'Côte d''Or'", "Côte d'Or"),
+        Case.tainted("select id, name from test_case where project_id = 'p1' order by name asc", "asc"),
+        Case.tainted("select id, name from test_case where project_id = 'p1' order by update_time desc", "desc"));
   }
 
   private static List<Case> commandCorpus() {

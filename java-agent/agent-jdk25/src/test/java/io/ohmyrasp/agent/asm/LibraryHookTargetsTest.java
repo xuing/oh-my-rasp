@@ -103,6 +103,39 @@ final class LibraryHookTargetsTest {
     assertTrue(after.contains("built"), after.toString());
   }
 
+  @Test
+  void pageHelperCountSqlParserTracesSimpleCountFallback() throws Exception {
+    // PageHelper falls back to getSimpleCountSql(sql[, name]) when JSqlParser cannot parse
+    // a query containing raw mapper SQL control (e.g. MeterSphere CVE-2021-45788).
+    String name = "com/github/pagehelper/parser/CountSqlParser";
+    String desc = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
+    org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(org.objectweb.asm.ClassWriter.COMPUTE_FRAMES);
+    cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+    MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "getSimpleCountSql", desc, null, null);
+    mv.visitCode();
+    mv.visitTypeInsn(Opcodes.NEW, "java/lang/StringBuilder");
+    mv.visitInsn(Opcodes.DUP);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "()V", false);
+    mv.visitLdcInsn("select count(0) from (");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+    mv.visitVarInsn(Opcodes.ALOAD, 1);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+    mv.visitLdcInsn(") tmp_count");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;", false);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+    cw.visitEnd();
+
+    byte[] raw = cw.toByteArray();
+    byte[] transformed = new OhMyRaspTransformer().transform(null, null, name, null, null, raw);
+    assertNotNull(transformed);
+    List<String> after = calls(transformed, "getSimpleCountSql", desc, TRACE);
+    assertTrue(after.contains("appendPiece"), after.toString());
+    assertTrue(after.contains("built"), after.toString());
+  }
+
   /** Runs the primary agent's transformer over the class as the library ships it. */
   private static byte[] transform(String internalName) throws IOException {
     byte[] transformed = transformOrNull(internalName);

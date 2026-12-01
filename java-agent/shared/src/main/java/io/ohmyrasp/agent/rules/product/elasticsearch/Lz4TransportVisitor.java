@@ -53,7 +53,7 @@ public final class Lz4TransportVisitor {
     private final String hooks;
     protected Transformer(Class<?> hooks) { this.hooks = Type.getInternalName(hooks); }
     @Override public byte[] transform(ClassLoader loader, String name, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
-      if (!OWNER.equals(name)) return null;
+      if (!OWNER.equals(name) || bytes == null || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) return null;
       ClassReader reader = new ClassReader(bytes);
       ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
       reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {

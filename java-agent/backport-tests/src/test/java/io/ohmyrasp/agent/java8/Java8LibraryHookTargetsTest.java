@@ -281,6 +281,105 @@ final class Java8LibraryHookTargetsTest {
     return calls;
   }
 
+  @Test
+  void multipartJdbcAndWrappedDirectTransformersSkipOsgiBundleClassLoaders() throws Exception {
+    // Equinox/Felix OSGi bundle loaders (including out-of-package subclasses and BundleReference
+    // implementations) do not delegate io.ohmyrasp.* to the bootstrap classloader; injecting direct
+    // INVOKESTATIC hooks into bundle classes causes NoClassDefFoundError at runtime.
+    ClassLoader osgiLoader = defineOsgiBundleClassLoader("org/eclipse/osgi/internal/loader/FakeEquinoxLoader", "java/lang/ClassLoader", null);
+    ClassLoader osgiSubclass = defineSubclassLoader("com/example/custom/CustomBundleLoader", osgiLoader.getClass());
+    assertTrue(io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(osgiLoader));
+    assertTrue(io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(osgiSubclass));
+
+    byte[] multipartLike = syntheticMultipartMentioningClass("com/example/osgi/BundleBridge");
+    Java8MultipartUploadTransformer multipart = new Java8MultipartUploadTransformer();
+    assertFalse(multipart.inScope(osgiLoader, "com/example/osgi/BundleBridge"));
+    assertNull(multipart.transform(osgiLoader, "com/example/osgi/BundleBridge", null, null, multipartLike));
+    assertNull(multipart.transform(osgiSubclass, "com/example/osgi/BundleBridge", null, null, multipartLike));
+    assertNotNull(
+        multipart.transform(
+            Java8LibraryHookTargetsTest.class.getClassLoader(),
+            "com/example/osgi/BundleBridge",
+            null,
+            null,
+            multipartLike));
+
+    byte[] jdbcLike = syntheticJdbcClass("com/example/osgi/BundleStatement");
+    Java8JdbcTransformer jdbc = new Java8JdbcTransformer();
+    assertFalse(jdbc.inScope(osgiLoader, "com/example/osgi/BundleStatement"));
+    assertNull(jdbc.transform(osgiLoader, "com/example/osgi/BundleStatement", null, null, jdbcLike));
+
+    Java8FastjsonTransformer fastjson = new Java8FastjsonTransformer();
+    assertNull(fastjson.transform(osgiSubclass, "com/alibaba/fastjson/parser/ParserConfig", null, null, multipartLike));
+  }
+
+  private static ClassLoader defineOsgiBundleClassLoader(String internalName, String superName, String[] interfaces) throws Exception {
+    org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(0);
+    cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, internalName, null, superName, interfaces);
+    MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+    init.visitCode();
+    init.visitVarInsn(Opcodes.ALOAD, 0);
+    init.visitMethodInsn(Opcodes.INVOKESPECIAL, superName, "<init>", "()V", false);
+    init.visitInsn(Opcodes.RETURN);
+    init.visitMaxs(1, 1);
+    init.visitEnd();
+    cw.visitEnd();
+    final byte[] bytes = cw.toByteArray();
+    Class<?> loaderClass = new ClassLoader(Java8LibraryHookTargetsTest.class.getClassLoader()) {
+      Class<?> loadGenerated() {
+        return defineClass(internalName.replace('/', '.'), bytes, 0, bytes.length);
+      }
+    }.loadGenerated();
+    return (ClassLoader) loaderClass.getDeclaredConstructor().newInstance();
+  }
+
+  private static ClassLoader defineSubclassLoader(String internalName, Class<?> superClass) throws Exception {
+    String superInternal = superClass.getName().replace('.', '/');
+    org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(0);
+    cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, internalName, null, superInternal, null);
+    MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+    init.visitCode();
+    init.visitVarInsn(Opcodes.ALOAD, 0);
+    init.visitMethodInsn(Opcodes.INVOKESPECIAL, superInternal, "<init>", "()V", false);
+    init.visitInsn(Opcodes.RETURN);
+    init.visitMaxs(1, 1);
+    init.visitEnd();
+    cw.visitEnd();
+    final byte[] bytes = cw.toByteArray();
+    Class<?> subClass = new ClassLoader(superClass.getClassLoader()) {
+      Class<?> loadGenerated() {
+        return defineClass(internalName.replace('/', '.'), bytes, 0, bytes.length);
+      }
+    }.loadGenerated();
+    return (ClassLoader) subClass.getDeclaredConstructor().newInstance();
+  }
+
+  private static byte[] syntheticMultipartMentioningClass(String internalName) {
+    org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(0);
+    cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null);
+    MethodVisitor getter = cw.visitMethod(Opcodes.ACC_PUBLIC, "getSubmittedFileName", "()Ljava/lang/String;", null, null);
+    getter.visitCode();
+    getter.visitLdcInsn("example.txt");
+    getter.visitInsn(Opcodes.ARETURN);
+    getter.visitMaxs(1, 1);
+    getter.visitEnd();
+    cw.visitEnd();
+    return cw.toByteArray();
+  }
+
+  private static byte[] syntheticJdbcClass(String internalName) {
+    org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(0);
+    cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", new String[] {"java/sql/Statement"});
+    MethodVisitor exec = cw.visitMethod(Opcodes.ACC_PUBLIC, "execute", "(Ljava/lang/String;)Z", null, null);
+    exec.visitCode();
+    exec.visitInsn(Opcodes.ICONST_0);
+    exec.visitInsn(Opcodes.IRETURN);
+    exec.visitMaxs(1, 2);
+    exec.visitEnd();
+    cw.visitEnd();
+    return cw.toByteArray();
+  }
+
   private static byte[] classBytes(String internalName) throws IOException {
     try (InputStream input = Java8LibraryHookTargetsTest.class.getClassLoader().getResourceAsStream(internalName + ".class")) {
       if (input == null) {

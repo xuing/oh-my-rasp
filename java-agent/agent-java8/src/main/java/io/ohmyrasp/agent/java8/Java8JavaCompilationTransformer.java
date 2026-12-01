@@ -25,7 +25,8 @@ public final class Java8JavaCompilationTransformer implements ClassFileTransform
       Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain,
       byte[] classfileBuffer) {
-    if (className == null || classfileBuffer == null || !isTarget(className)) {
+    if (className == null || classfileBuffer == null || !isTarget(className)
+        || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) {
       return null;
     }
     try {

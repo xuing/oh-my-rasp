@@ -244,6 +244,8 @@ SqlHookModule com/github/pagehelper/dialect/rowbounds/OracleRowBoundsDialect rep
 SqlHookModule com/github/pagehelper/dialect/rowbounds/PostgreSqlRowBoundsDialect report getPageSql(Ljava/lang/String;Lorg/apache/ibatis/session/RowBounds;Lorg/apache/ibatis/cache/CacheKey;)Ljava/lang/String;=appendPiece,built
 SqlHookModule com/github/pagehelper/dialect/rowbounds/SqlServer2012RowBoundsDialect report getPageSql(Ljava/lang/String;Lorg/apache/ibatis/session/RowBounds;Lorg/apache/ibatis/cache/CacheKey;)Ljava/lang/String;=appendPiece,built
 SqlHookModule com/github/pagehelper/dialect/rowbounds/XuguRowBoundsDialect report getPageSql(Ljava/lang/String;Lorg/apache/ibatis/session/RowBounds;Lorg/apache/ibatis/cache/CacheKey;)Ljava/lang/String;=appendPiece,built
+SqlHookModule com/github/pagehelper/parser/CountSqlParser absent getSimpleCountSql(Ljava/lang/String;)Ljava/lang/String;=appendPiece,built getSimpleCountSql(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;=appendPiece,built
+SqlHookModule com/github/pagehelper/parser/defaults/DefaultCountSqlParser report getSimpleCountSql(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;=appendPiece,built
 SqlHookModule org/apache/ibatis/builder/SqlSourceBuilder absent removeExtraWhitespaces(Ljava/lang/String;)Ljava/lang/String;=compacted
 SqlHookModule org/apache/ibatis/executor/statement/BaseStatementHandler report prepare(Ljava/sql/Connection;)Ljava/sql/Statement;=enterStatement,exitStatement prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;=enterStatement,exitStatement
 SqlHookModule org/apache/ibatis/executor/statement/SimpleStatementHandler report batch(Ljava/sql/Statement;)V=enterStatement,exitStatement query(Ljava/sql/Statement;Lorg/apache/ibatis/session/ResultHandler;)Ljava/util/List;=enterStatement,exitStatement queryCursor(Ljava/sql/Statement;)Lorg/apache/ibatis/cursor/Cursor;=enterStatement,exitStatement update(Ljava/sql/Statement;)I=enterStatement,exitStatement
@@ -263,4 +265,4 @@ XxeHookModule org/apache/xerces/impl/XMLEntityManager report endEntity()V=enter 
 XxeHookModule org/apache/xerces/util/EntityResolver2Wrapper report resolveEntity(Lorg/apache/xerces/xni/XMLResourceIdentifier;)Lorg/apache/xerces/xni/parser/XMLInputSource;=resolved
 XxeHookModule org/apache/xerces/util/EntityResolverWrapper report resolveEntity(Lorg/apache/xerces/xni/XMLResourceIdentifier;)Lorg/apache/xerces/xni/parser/XMLInputSource;=resolved
 YarnSubmitHookModule org/apache/hadoop/yarn/server/resourcemanager/webapp/RMWebServices report submitApplication(Lorg/apache/hadoop/yarn/server/resourcemanager/webapp/dao/ApplicationSubmissionContextInfo;Ljavax/servlet/http/HttpServletRequest;)Ljavax/ws/rs/core/Response;=afterYarnSubmitPrepared
-#! end rows=260 sha256=eaf101197477249ed259b0012f5d51016b76b33f65cfde0ada2e393608483e5d
+#! end rows=262 sha256=e8947ee665be8e2293bda22d3dce7984d7e1b851148868e43a7e9e38d611b642

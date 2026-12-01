@@ -90,7 +90,7 @@ public final class HessianAllocationVisitor {
     private final String hooks;
     protected Transformer(Class<?> hooks) { this.hooks = Type.getInternalName(hooks); }
     @Override public byte[] transform(ClassLoader loader, final String owner, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
-      if (!matches(owner) || bytes == null) return null;
+      if (!matches(owner) || bytes == null || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) return null;
       try {
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);

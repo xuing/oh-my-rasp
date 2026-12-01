@@ -43,3 +43,15 @@ unit = "Java{N}JdbcTransformer"
 class = "org/apache/ibatis/builder/SqlSourceBuilder"
 check = "absent"
 why = "SqlSourceBuilder.removeExtraWhitespaces came with MyBatis 3.5.0 (shrinkWhitespacesInSql); before it nothing compacts the SQL text."
+
+[[pair]]
+unit = "SqlHookModule"
+class = "com/github/pagehelper/parser/CountSqlParser"
+check = "absent"
+why = "PageHelper 6.x extracted CountSqlParser into an interface and moved getSimpleCountSql to DefaultCountSqlParser, which SqlHookModule hooks."
+
+[[pair]]
+unit = "Java{N}JdbcTransformer"
+class = "com/github/pagehelper/parser/CountSqlParser"
+check = "absent"
+why = "PageHelper 6.x extracted CountSqlParser into an interface and moved getSimpleCountSql to DefaultCountSqlParser, which Java{N}JdbcTransformer hooks."

@@ -23,6 +23,7 @@ public final class Java8XxeTransformer implements ClassFileTransformer {
       byte[] classfileBuffer) {
     if (className == null
         || classfileBuffer == null
+        || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)
         || (!XmlEntityOpenVisitor.matches(className) && !AttachmentFileVisitor.matches(className))) {
       return null;
     }

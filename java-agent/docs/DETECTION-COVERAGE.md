@@ -10,8 +10,8 @@
 |--------|------:|
 | Hook families (instrumentation points) | 32 |
 | Detector capabilities (public `detect*` entry points) | 43 |
-| Algorithm signatures asserted in acceptance scripts | 176 |
-| End-to-end vulnerability acceptance scenarios | 136 |
+| Algorithm signatures asserted in acceptance scripts | 177 |
+| End-to-end vulnerability acceptance scenarios | 137 |
 | JDK lines exercised | 6 |
 | Primary rule ids defined, not wired (in none of the counts above) | 18 |
 
@@ -411,6 +411,7 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `java8_classloader_remote_codebase`
 - `java8_command_execution_exploit_primitive`
 - `java8_command_execution_shell_meta`
+- `java8_deserialization_fastjson_resource_url`
 - `java8_deserialization_gadget_class`
 - `java8_el_runtime_execution`
 - `java8_file_generated_plot_script_command`
@@ -659,15 +660,15 @@ the agent. Counts by JDK line:
 | JDK | Scenarios |
 |-----|----------:|
 | java7-legacy | 9 |
-| java8 | 96 |
+| java8 | 97 |
 | java11 | 10 |
 | java17 | 12 |
 | java21 | 3 |
 | java6-legacy | 5 |
 | unknown | 1 |
-| **total** | **136** |
+| **total** | **137** |
 
-120 of the 136 scripts run the exploit against a JVM an agent line supports.
+121 of the 137 scripts run the exploit against a JVM an agent line supports.
 The other 16 show a boundary and no block: the 14 `java6-legacy` and `java7-legacy`
 scripts show an agent line skipping on an old JVM, which then runs unprotected, and the setup or licence
 scripts show a payload held behind a setup state.
@@ -693,9 +694,9 @@ Top application families by scenario count:
 | jenkins | 3 |
 | rmi | 3 |
 | druid | 2 |
+| fastjson | 2 |
 | flink | 2 |
 | hugegraph | 2 |
-| log4j | 2 |
 
 <details><summary>Full scenario list</summary>
 
@@ -711,7 +712,7 @@ Top application families by scenario count:
 - spring-webflow
 - tomcat8-manager
 
-### java8 (96)
+### java8 (97)
 
 - aj-report
 - apereo-cas-415
@@ -726,6 +727,7 @@ Top application families by scenario count:
 - elasticsearch-3337
 - elasticsearch-5531
 - fastjson
+- fastjson-1283
 - flink
 - flink-17519
 - glassfish-1000028

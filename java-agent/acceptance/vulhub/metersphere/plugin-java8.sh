@@ -230,7 +230,7 @@ docker rm -f -v "$baseline_name" >/dev/null 2>&1 || true
 start_metersphere "$protected_name" "$protected_port" \
   -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true"
+  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true -Dserver.servlet.context-parameters.[ohmyrasp.archiveUpload.POST/plugin/add]=deny"
 wait_for_plugin_api "$protected_name" "$protected_port" "$protected_dir"
 
 if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
@@ -252,9 +252,9 @@ if [[ "$protected_upload_status" =~ ^2 ]]; then
   echo "protected MeterSphere plugin upload unexpectedly returned ${protected_upload_status}" >&2
   exit 1
 fi
-if ! grep -q '"hook":"MultipartUpload.filename".*"algorithm":"fileUpload_java_archive".*"action":"block"' "$protected_log"; then
+if ! grep -q '"hook":"MultipartUpload.filename".*"algorithm":"fileUpload_java_archive".*"action":"block".*"decision_basis":"archive_upload_denied"' "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing fileUpload_java_archive block event for MeterSphere plugin upload" >&2
+  echo "missing policy-backed fileUpload_java_archive block event for MeterSphere plugin upload" >&2
   exit 1
 fi
 assert_no_protected_plugin_file

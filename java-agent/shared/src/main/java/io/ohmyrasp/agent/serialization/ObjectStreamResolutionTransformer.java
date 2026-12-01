@@ -21,7 +21,8 @@ public abstract class ObjectStreamResolutionTransformer implements ClassFileTran
       ProtectionDomain domain, byte[] bytes) {
     boolean openWire = OpenWireThrowableVisitor.matches(name);
     boolean jmxAttribute = JmxAttributeReadVisitor.OWNER.equals(name);
-    if (bytes == null || (!STREAM.equals(name) && !openWire && !jmxAttribute)) return null;
+    if (bytes == null || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)
+        || (!STREAM.equals(name) && !openWire && !jmxAttribute)) return null;
     try {
       return weave(bytes, openWire, jmxAttribute);
     } catch (RuntimeException error) {

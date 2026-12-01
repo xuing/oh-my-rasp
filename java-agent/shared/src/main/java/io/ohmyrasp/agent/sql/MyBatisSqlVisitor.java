@@ -19,6 +19,8 @@ public final class MyBatisSqlVisitor {
   private static final String CONTEXT = "org/apache/ibatis/scripting/xmltags/DynamicContext";
   private static final String TRIM = "org/apache/ibatis/scripting/xmltags/TrimSqlNode$FilteredDynamicContext";
   private static final String PAGE_DIALECT = "com/github/pagehelper/dialect/";
+  private static final String COUNT_PARSER = "com/github/pagehelper/parser/CountSqlParser";
+  private static final String DEFAULT_COUNT_PARSER = "com/github/pagehelper/parser/defaults/DefaultCountSqlParser";
   private static final String SQL_SOURCE = "org/apache/ibatis/builder/SqlSourceBuilder";
   private static final String BASE_HANDLER = "org/apache/ibatis/executor/statement/BaseStatementHandler";
   private static final String SIMPLE_HANDLER = "org/apache/ibatis/executor/statement/SimpleStatementHandler";
@@ -31,7 +33,7 @@ public final class MyBatisSqlVisitor {
   public static boolean matches(String owner) {
     return PARSER.equals(owner) || CONTEXT.equals(owner) || TRIM.equals(owner) || BOUND.equals(owner)
         || SQL_SOURCE.equals(owner) || BASE_HANDLER.equals(owner) || SIMPLE_HANDLER.equals(owner)
-        || owner.startsWith(PAGE_DIALECT);
+        || owner.startsWith(PAGE_DIALECT) || COUNT_PARSER.equals(owner) || DEFAULT_COUNT_PARSER.equals(owner);
   }
 
   public static MethodVisitor wrap(final String owner, MethodVisitor delegate, int access,
@@ -64,11 +66,15 @@ public final class MyBatisSqlVisitor {
             || desc.equals("(Ljava/lang/String;Lorg/apache/ibatis/session/RowBounds;Lorg/apache/ibatis/cache/CacheKey;)Ljava/lang/String;")
             // PageHelper 4.2.x: the dialects are com.github.pagehelper.dialect.*Dialect and take both.
             || desc.equals("(Ljava/lang/String;Lcom/github/pagehelper/Page;Lorg/apache/ibatis/session/RowBounds;Lorg/apache/ibatis/cache/CacheKey;)Ljava/lang/String;"));
+    final boolean count = (COUNT_PARSER.equals(owner) || DEFAULT_COUNT_PARSER.equals(owner))
+        && name.equals("getSimpleCountSql")
+        && (desc.equals("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;")
+            || desc.equals("(Ljava/lang/String;)Ljava/lang/String;"));
     final boolean trim = TRIM.equals(owner) && !name.equals("<init>");
     final boolean returned = BOUND.equals(owner) && name.equals("getSql") && desc.equals("()Ljava/lang/String;");
     final boolean compiled = BOUND.equals(owner) && name.equals("<init>") && desc.equals(
         "(Lorg/apache/ibatis/session/Configuration;Ljava/lang/String;Ljava/util/List;Ljava/lang/Object;)V");
-    if (!parse && !append && !sql && !compiled && !trim && !returned && !compact && !page) return delegate;
+    if (!parse && !append && !sql && !compiled && !trim && !returned && !compact && !page && !count) return delegate;
     MethodVisitor copies = new AdviceAdapter(Opcodes.ASM9, delegate, access, name, desc) {
       @Override
       public void visitMethodInsn(int opcode, String target, String method, String descriptor, boolean itf) {
@@ -78,7 +84,7 @@ public final class MyBatisSqlVisitor {
               "(Ljava/lang/StringBuilder;[CII)Ljava/lang/StringBuilder;", false);
           return;
         }
-        if ((append || trim || page) && opcode == INVOKEVIRTUAL && BUILDER.equals(target) && method.equals("append")
+        if ((append || trim || page || count) && opcode == INVOKEVIRTUAL && BUILDER.equals(target) && method.equals("append")
             && descriptor.equals("(Ljava/lang/String;)Ljava/lang/StringBuilder;")) {
           mv.visitMethodInsn(INVOKESTATIC, TRACE, "appendPiece",
               "(Ljava/lang/StringBuilder;Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
@@ -98,7 +104,7 @@ public final class MyBatisSqlVisitor {
           mv.visitMethodInsn(INVOKESTATIC, TRACE, "characters", "(Ljava/lang/String;[C)V", false);
           return;
         }
-        if ((trim || page) && BUILDER.equals(target)) {
+        if ((trim || page || count) && BUILDER.equals(target)) {
           if (opcode == INVOKESPECIAL && method.equals("<init>") && descriptor.equals("(Ljava/lang/String;)V")) {
             int builder = newLocalMapping(Type.getObjectType(BUILDER));
             int text = newLocalMapping(Type.getType(String.class));
@@ -120,7 +126,7 @@ public final class MyBatisSqlVisitor {
             return;
           }
         }
-        boolean built = (parse || sql || trim || page) && (BUILDER.equals(target) || "java/util/StringJoiner".equals(target))
+        boolean built = (parse || sql || trim || page || count) && (BUILDER.equals(target) || "java/util/StringJoiner".equals(target))
             && method.equals("toString");
         boolean trimmed = (sql || trim) && target.equals("java/lang/String") && method.equals("trim");
         if ((built || trimmed) && opcode == INVOKEVIRTUAL && descriptor.equals("()Ljava/lang/String;")) {

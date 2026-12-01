@@ -435,14 +435,29 @@ final class DeserializationDetectorTest {
     var remote =
         DeserializationDetector.detectFastjsonClassResource(
             "jar:http://192.168.65.254:19090/probe!/foo/Exception.class", request());
+    var ftp =
+        DeserializationDetector.detectFastjsonClassResource(
+            "jar:ftp://192.168.65.254:2121/probe!/foo/Exception.class", request());
     var procFd =
         DeserializationDetector.detectFastjsonClassResource(
             "jar:file:/proc/self/fd/3!/fd3/Exception.class", request());
+    var procPidFd =
+        DeserializationDetector.detectFastjsonClassResource(
+            "jar:file:///proc/1/fd/12!/fd12/Exception.class", request());
+    var devFd =
+        DeserializationDetector.detectFastjsonClassResource(
+            "jar:file:/dev/fd/7!/fd7/Exception.class", request());
 
     assertAlgorithm(remote, "deserialization_fastjson_resource_url");
     assertEquals("jar:http", remote.orElseThrow().details().get("mechanism"));
+    assertAlgorithm(ftp, "deserialization_fastjson_resource_url");
+    assertEquals("jar:ftp", ftp.orElseThrow().details().get("mechanism"));
     assertAlgorithm(procFd, "deserialization_fastjson_resource_url");
     assertEquals("jar:file:proc-fd", procFd.orElseThrow().details().get("mechanism"));
+    assertAlgorithm(procPidFd, "deserialization_fastjson_resource_url");
+    assertEquals("jar:file:proc-fd", procPidFd.orElseThrow().details().get("mechanism"));
+    assertAlgorithm(devFd, "deserialization_fastjson_resource_url");
+    assertEquals("jar:file:proc-fd", devFd.orElseThrow().details().get("mechanism"));
   }
 
   @Test
@@ -454,6 +469,18 @@ final class DeserializationDetectorTest {
     assertTrue(
         DeserializationDetector
             .detectFastjsonClassResource("jar:file:/opt/app/lib/models.jar!/Order.class", request())
+            .isEmpty());
+    assertTrue(
+        DeserializationDetector
+            .detectFastjsonClassResource("jar:file:/DEV/FD/7!/Order.class", request())
+            .isEmpty());
+    assertTrue(
+        DeserializationDetector
+            .detectFastjsonClassResource("jar:file://dev/fd/7!/Order.class", request())
+            .isEmpty());
+    assertTrue(
+        DeserializationDetector
+            .detectFastjsonClassResource("jar:file:/dev/fd/report.jar!/Order.class", request())
             .isEmpty());
     assertTrue(DeserializationDetector.detectFastjsonClassResource(null, request()).isEmpty());
   }

@@ -1,13 +1,19 @@
 package io.ohmyrasp.agent.java17;
 
+import io.ohmyrasp.agent.hookmiss.HookMissScope;
 import io.ohmyrasp.agent.http.MultipartFilenameVisitor;
 import io.ohmyrasp.agent.http.MultipartCollectionVisitor;
+import io.ohmyrasp.agent.http.RequestBodyVisitor;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 import org.objectweb.asm.*;
 
-public final class Java17MultipartUploadTransformer implements ClassFileTransformer, io.ohmyrasp.agent.hookmiss.NamedTargets {
+public final class Java17MultipartUploadTransformer implements ClassFileTransformer, io.ohmyrasp.agent.hookmiss.NamedTargets, HookMissScope {
   private static final Type HOOKS = Type.getType(Java17RaspHooks.class);
+
+  @Override public boolean inScope(ClassLoader loader, String className) {
+    return !RequestBodyVisitor.isOsgiLoader(loader);
+  }
 
   /** The hook-miss report checks the known part and request types; other classes are chosen by the getters they declare or call. */
   @Override public boolean selectsByName(String className) {
@@ -16,7 +22,8 @@ public final class Java17MultipartUploadTransformer implements ClassFileTransfor
 
   @Override public byte[] transform(ClassLoader loader, final String owner, Class<?> loaded,
       ProtectionDomain domain, byte[] bytes) {
-    if (owner == null || bytes == null || owner.startsWith("io/ohmyrasp/agent/")) return null;
+    if (owner == null || bytes == null || owner.startsWith("io/ohmyrasp/agent/")
+        || RequestBodyVisitor.isOsgiLoader(loader)) return null;
     try {
       boolean known = MultipartFilenameVisitor.known(owner, true);
       if (loader == null && !known) return null;
