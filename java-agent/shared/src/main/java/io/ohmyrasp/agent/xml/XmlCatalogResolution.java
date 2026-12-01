@@ -9,13 +9,29 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Parser-observed origins for packaged DTDs; no XML content is retained. */
+/** Parser-observed origins for packaged and local catalog DTDs; no XML content is retained. */
 public final class XmlCatalogResolution {
-  private static final ThreadLocal<WeakReference<Object>> REMAPPED = new ThreadLocal<WeakReference<Object>>();
+  private static final ThreadLocal<Remap> REMAPPED = new ThreadLocal<Remap>();
   private static final ReferenceQueue<Object> COLLECTED = new ReferenceQueue<Object>();
-  private static final ConcurrentHashMap<ManagerKey, Entry> DOCUMENTS = new ConcurrentHashMap<ManagerKey, Entry>();
+  private static final ConcurrentHashMap<ManagerKey, DocumentOrigin> DOCUMENTS =
+      new ConcurrentHashMap<ManagerKey, DocumentOrigin>();
+  private static final ConcurrentHashMap<ManagerKey, Entry> ACTIVE_PACKAGED_DTDS =
+      new ConcurrentHashMap<ManagerKey, Entry>();
 
   private XmlCatalogResolution() {}
+
+  private interface DocumentOrigin {}
+
+  private static final class Remap {
+    final WeakReference<Object> input;
+    final boolean remote;
+    final String requestedId;
+    Remap(Object input, boolean remote, String requestedId) {
+      this.input = new WeakReference<Object>(input);
+      this.remote = remote;
+      this.requestedId = requestedId;
+    }
+  }
 
   private static final class ManagerKey extends WeakReference<Object> {
     final int hash;
@@ -31,33 +47,77 @@ public final class XmlCatalogResolution {
     }
   }
 
-  // Only the next external subset can use a root observation. A new document,
-  // entity closure, parser reuse, or collection invalidates it.
+  // Only the next external subset (or a parameter entity inside a proven packaged classpath DTD)
+  // can use a parser-observed origin. A new document, reset, or collection invalidates it.
   public static Object enter(Object manager, String name) {
     if (HookActivation.inactive()) return null;
-    if (DOCUMENTS.isEmpty()) return null;
+    if (DOCUMENTS.isEmpty() && ACTIVE_PACKAGED_DTDS.isEmpty()) return null;
     ManagerKey key;
-    while ((key = (ManagerKey) COLLECTED.poll()) != null) DOCUMENTS.remove(key);
-    Entry root = DOCUMENTS.remove(new ManagerKey(manager, null));
-    return "[dtd]".equals(name) ? root : null;
+    while ((key = (ManagerKey) COLLECTED.poll()) != null) {
+      DOCUMENTS.remove(key);
+      ACTIVE_PACKAGED_DTDS.remove(key);
+    }
+    ManagerKey lookup = new ManagerKey(manager, null);
+    DocumentOrigin root = DOCUMENTS.remove(lookup);
+    if ("[xml]".equals(name)) {
+      ACTIVE_PACKAGED_DTDS.remove(lookup);
+      return null;
+    }
+    if (name == null) {
+      if (parserCaller("reset")) {
+        ACTIVE_PACKAGED_DTDS.remove(lookup);
+      }
+      return null;
+    }
+    if ("[dtd]".equals(name)) return root;
+    if (name.startsWith("%")) {
+      return ACTIVE_PACKAGED_DTDS.get(lookup);
+    }
+    return null;
   }
 
   public static void opened(Object manager, String name, URL target) {
     if (HookActivation.inactive()) return;
-    if (!"[xml]".equals(name)) return;
-    Entry root = entry(target);
-    if (root != null && parserCaller("setupCurrentEntity")) {
-      DOCUMENTS.put(new ManagerKey(manager, COLLECTED), root);
+    if ("[xml]".equals(name)) {
+      DocumentOrigin root = origin(target);
+      if (root != null && parserCaller("setupCurrentEntity")) {
+        DOCUMENTS.put(new ManagerKey(manager, COLLECTED), root);
+      }
+      return;
+    }
+    // A proven packaged classpath .dtd (e.g. W3C XMLSchema.dtd) may expand internal parameter
+    // entities before loading sibling parameter-entity .dtd modules (e.g. datatypes.dtd) inside
+    // the exact same classpath archive.
+    if ("[dtd]".equals(name)) {
+      Entry dtd = entry(target);
+      if (dtd != null && dtd.isDtd() && archiveOnClasspath(dtd) && parserCaller("setupCurrentEntity")) {
+        ACTIVE_PACKAGED_DTDS.put(new ManagerKey(manager, COLLECTED), dtd);
+      }
     }
   }
 
   public static void resolved(Object parserInput, String requestedId, String baseId) {
     if (HookActivation.inactive()) return;
-    if (parserInput != null && remoteIdentifier(requestedId, baseId) && parserCaller("resolveEntity")) {
-      REMAPPED.set(new WeakReference<Object>(parserInput));
-    } else {
-      REMAPPED.remove();
+    if (parserInput != null && parserCaller("resolveEntity")) {
+      boolean remote = remoteIdentifier(requestedId, baseId);
+      if (remote || relativeOrPackagedIdentifier(requestedId, baseId)) {
+        REMAPPED.set(new Remap(parserInput, remote, requestedId));
+        return;
+      }
     }
+    REMAPPED.remove();
+  }
+
+  private static boolean relativeOrPackagedIdentifier(String requestedId, String baseId) {
+    if (requestedId == null || requestedId.isEmpty()) return false;
+    if (requestedId.startsWith("jar:file:")) return true;
+    try {
+      URI id = new URI(requestedId);
+      if (relativePath(id)) return true;
+    } catch (URISyntaxException invalid) {
+      return false;
+    }
+    return baseId != null && baseId.startsWith("jar:file:");
   }
 
   private static boolean remoteIdentifier(String requestedId, String baseId) {
@@ -87,22 +147,126 @@ public final class XmlCatalogResolution {
   }
 
   public static boolean consumesPackagedDtd(String name, URL target, Object input, Object root, String literal) {
-    WeakReference<Object> selected = REMAPPED.get();
-    boolean remapped = selected != null && input != null && selected.get() == input;
-    if (remapped) REMAPPED.remove();
-    if (!"[dtd]".equals(name) || (!remapped && !(root instanceof Entry))) return false;
+    Remap selected = REMAPPED.get();
+    boolean hasRemap = selected != null && input != null && selected.input.get() == input;
+    if (hasRemap) REMAPPED.remove();
+    boolean remappedRemote = hasRemap && selected.remote;
+    boolean nestedParamEntity = name != null && name.startsWith("%");
+    if (!"[dtd]".equals(name) && !nestedParamEntity) return false;
+
     Entry dest = entry(target);
-    if (dest == null || !dest.path.getPath().endsWith(".dtd")) return false;
-    if (!remapped && !((Entry) root).containsReference(literal, dest)) return false;
+    if (dest != null) {
+      if (!dest.isDtd()) return false;
+      if (nestedParamEntity) {
+        if (!(root instanceof Entry) || !((Entry) root).isDtd()) return false;
+        Entry parent = (Entry) root;
+        boolean matches = parent.containsReference(literal, dest)
+            || (hasRemap && (parent.containsReference(selected.requestedId, dest) || parent.sameDirectory(dest)));
+        return matches && archiveOnClasspath(dest);
+      }
+      if (!remappedRemote) {
+        if (!(root instanceof Entry)) return false;
+        Entry parent = (Entry) root;
+        boolean matches = parent.containsReference(literal, dest)
+            || (hasRemap && (parent.containsReference(selected.requestedId, dest) || parent.sameDirectory(dest)));
+        if (!matches) return false;
+      }
+      return archiveOnClasspath(dest);
+    }
+
+    if (nestedParamEntity) return false;
+    LocalFileEntry localDest = localFile(target);
+    if (localDest == null || !localDest.path.endsWith(".dtd")) return false;
+    if (remappedRemote) {
+      if (root instanceof LocalFileEntry && localDest.isUnderDir(((LocalFileEntry) root).parentDir)) {
+        return true;
+      }
+      return localFileOnClasspath(localDest.path);
+    }
+    return root instanceof LocalFileEntry && ((LocalFileEntry) root).containsReference(literal, localDest);
+  }
+
+  private static boolean archiveOnClasspath(Entry dest) {
+    URI archive = dest.archive;
+    String entryPath = dest.path.getPath();
     try {
-      for (ClassLoader loader = Thread.currentThread().getContextClassLoader(); loader != null; loader = loader.getParent()) {
+      ClassLoader tccl = Thread.currentThread().getContextClassLoader();
+      ClassLoader start = tccl != null ? tccl : ClassLoader.getSystemClassLoader();
+      for (ClassLoader loader = start; loader != null; loader = loader.getParent()) {
         if (loader instanceof URLClassLoader) {
           for (URL location : ((URLClassLoader) loader).getURLs()) {
-            if ("file".equals(location.getProtocol()) && dest.archive.equals(location.toURI())) return true;
+            if ("file".equals(location.getProtocol()) && archive.equals(location.toURI())) return true;
           }
-        } else if (SystemArchiveOrigins.contains(loader, dest.archive)) {
+        }
+        if (SystemArchiveOrigins.contains(loader, archive)) {
           return true;
         }
+        if (localResourceMatches(loader, archive, entryPath)) {
+          return true;
+        }
+      }
+      ClassLoader sys = ClassLoader.getSystemClassLoader();
+      if (tccl != null && sys != null) {
+        if (SystemArchiveOrigins.contains(sys, archive) || localResourceMatches(sys, archive, entryPath)) {
+          return true;
+        }
+      }
+    } catch (URISyntaxException | RuntimeException unavailable) {
+      // An unrecognised location or inaccessible loader cannot establish provenance.
+    }
+    return false;
+  }
+
+  /**
+   * Verifies resource-only or shadowed JARs on a local classloader (such as {@code java -jar}
+   * {@code MANIFEST.MF Class-Path} entries whose classes are shadowed by an earlier JAR) without
+   * ever consulting remote classloader URLs or mutable system properties.
+   */
+  private static boolean localResourceMatches(ClassLoader loader, URI archive, String entryPath) {
+    if (loader == null || entryPath == null || entryPath.isEmpty()) return false;
+    if (loader instanceof URLClassLoader) {
+      for (URL location : ((URLClassLoader) loader).getURLs()) {
+        if (!"file".equals(location.getProtocol())) return false;
+      }
+    } else if (loader != ClassLoader.getSystemClassLoader() || loader.getClass().getClassLoader() != null) {
+      return false;
+    }
+    try {
+      java.util.Enumeration<URL> resources = loader.getResources(entryPath);
+      while (resources != null && resources.hasMoreElements()) {
+        Entry resolved = entry(resources.nextElement());
+        if (resolved != null && archive.equals(resolved.archive) && entryPath.equals(resolved.path.getPath())) {
+          return true;
+        }
+      }
+    } catch (java.io.IOException | RuntimeException unavailable) {
+      // Ignore unreadable loaders.
+    }
+    return false;
+  }
+
+  private static boolean localFileOnClasspath(String destPath) {
+    try {
+      ClassLoader tccl = Thread.currentThread().getContextClassLoader();
+      ClassLoader start = tccl != null ? tccl : ClassLoader.getSystemClassLoader();
+      for (ClassLoader loader = start; loader != null; loader = loader.getParent()) {
+        if (loader instanceof URLClassLoader) {
+          for (URL location : ((URLClassLoader) loader).getURLs()) {
+            if (!"file".equals(location.getProtocol())) continue;
+            URI dirUri = location.toURI().normalize();
+            String dirPath = dirUri.getPath();
+            if (dirPath != null && dirPath.length() > 1 && dirPath.endsWith("/")
+                && destPath.startsWith(dirPath) && destPath.length() > dirPath.length()) {
+              return true;
+            }
+          }
+        }
+        if (SystemArchiveOrigins.containsDirectoryPrefix(loader, destPath)) {
+          return true;
+        }
+      }
+      if (tccl != null && SystemArchiveOrigins.containsDirectoryPrefix(ClassLoader.getSystemClassLoader(), destPath)) {
+        return true;
       }
     } catch (URISyntaxException | RuntimeException unavailable) {
       // An unrecognised location or inaccessible loader cannot establish provenance.
@@ -127,6 +291,13 @@ public final class XmlCatalogResolution {
     return id.toString();
   }
 
+  static DocumentOrigin origin(URL target) {
+    if (target == null) return null;
+    if ("jar".equals(target.getProtocol())) return entry(target);
+    if ("file".equals(target.getProtocol())) return localFile(target);
+    return null;
+  }
+
   private static Entry entry(URL target) {
     if (target == null || !"jar".equals(target.getProtocol()) || target.getQuery() != null || target.getRef() != null) return null;
     String path = target.getPath();
@@ -145,6 +316,31 @@ public final class XmlCatalogResolution {
     }
   }
 
+  static LocalFileEntry localFile(URL target) {
+    if (target == null || !"file".equals(target.getProtocol()) || target.getQuery() != null || target.getRef() != null) {
+      return null;
+    }
+    try {
+      URI uri = target.toURI();
+      if (!"file".equalsIgnoreCase(uri.getScheme()) || uri.isOpaque()
+          || (uri.getRawAuthority() != null && !uri.getRawAuthority().isEmpty())
+          || uri.getQuery() != null || uri.getFragment() != null) {
+        return null;
+      }
+      String path = uri.getPath();
+      if (path == null || !path.startsWith("/") || path.startsWith("//")
+          || path.indexOf('\\') >= 0 || path.indexOf('\0') >= 0
+          || !uri.equals(uri.normalize())) {
+        return null;
+      }
+      int slash = path.lastIndexOf('/');
+      if (slash <= 0 || slash == path.length() - 1) return null;
+      return new LocalFileEntry(uri, path, path.substring(0, slash + 1));
+    } catch (URISyntaxException invalid) {
+      return null;
+    }
+  }
+
   private static boolean relativePath(URI uri) {
     if (uri.isAbsolute() || uri.getRawAuthority() != null || uri.getPath().startsWith("/")
         || uri.getQuery() != null || uri.getFragment() != null) return false;
@@ -155,18 +351,53 @@ public final class XmlCatalogResolution {
     return true;
   }
 
-  private static final class Entry {
+  private static final class Entry implements DocumentOrigin {
     final URI archive;
     final URI path;
     Entry(URI archive, URI path) {
       this.archive = archive;
       this.path = path;
     }
+    boolean isDtd() {
+      return path.getPath().endsWith(".dtd");
+    }
+    boolean sameDirectory(Entry dest) {
+      if (!archive.equals(dest.archive)) return false;
+      String p = path.getPath();
+      String d = dest.path.getPath();
+      int slash = p.lastIndexOf('/');
+      String dir = slash < 0 ? "" : p.substring(0, slash + 1);
+      return d.startsWith(dir) && d.indexOf('/', dir.length()) < 0;
+    }
     boolean containsReference(String literal, Entry dest) {
       if (literal == null || !archive.equals(dest.archive)) return false;
       try {
         URI relative = new URI(literal);
         return relativePath(relative) && path.resolve(relative).normalize().equals(dest.path);
+      } catch (URISyntaxException invalid) {
+        return false;
+      }
+    }
+  }
+
+  static final class LocalFileEntry implements DocumentOrigin {
+    final URI uri;
+    final String path;
+    final String parentDir;
+    LocalFileEntry(URI uri, String path, String parentDir) {
+      this.uri = uri;
+      this.path = path;
+      this.parentDir = parentDir;
+    }
+    boolean isUnderDir(String dir) {
+      return dir != null && dir.length() > 1 && dir.endsWith("/")
+          && path.startsWith(dir) && path.length() > dir.length();
+    }
+    boolean containsReference(String literal, LocalFileEntry dest) {
+      if (literal == null || !dest.isUnderDir(parentDir)) return false;
+      try {
+        URI relative = new URI(literal);
+        return relativePath(relative) && uri.resolve(relative).normalize().getPath().equals(dest.path);
       } catch (URISyntaxException invalid) {
         return false;
       }

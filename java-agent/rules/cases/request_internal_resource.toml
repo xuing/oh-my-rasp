@@ -32,8 +32,8 @@ effect = "block"
 rule = "request_internal_resource"
 
 [case.backport]
-effect = "none"
-why = "the backports' path-confusion check reads the request path, not a resource named in the query string"
+effect = "block"
+rule = "request_path_confusion"
 
 [[case]]
 name = "benign-double-encoded-asset"

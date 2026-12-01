@@ -93,6 +93,101 @@ class VulhubRunnerTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vulhub_runner.parse_shard(bad)
 
+    def test_image_clustering_keeps_shared_image_scripts_adjacent_in_same_shard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, img in (
+                ("a/one-java8.sh", "vulhub/shared:1.0"),
+                ("b/two-java8.sh", "vulhub/other:2.0"),
+                ("c/three-java8.sh", "vulhub/shared:1.0"),
+                ("d/four-java8.sh", "vulhub/third:3.0"),
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(f'image="{img}"\ndocker run -d "$image"\n', encoding="utf-8")
+            items = ["a/one-java8.sh", "b/two-java8.sh", "c/three-java8.sh", "d/four-java8.sh"]
+            ordered = vulhub_runner.cluster_scripts_by_image(items, scripts_root=root)
+            self.assertEqual(ordered[:2], ["a/one-java8.sh", "c/three-java8.sh"])
+            shard1 = vulhub_runner.apply_shard(items, "1/2", scripts_root=root)
+            shard2 = vulhub_runner.apply_shard(items, "2/2", scripts_root=root)
+            self.assertEqual(sorted(shard1 + shard2), sorted(items))
+            # Shared-image scripts land together in the same shard and adjacent.
+            containing = shard1 if "a/one-java8.sh" in shard1 else shard2
+            self.assertIn("c/three-java8.sh", containing)
+            idx1 = containing.index("a/one-java8.sh")
+            idx2 = containing.index("c/three-java8.sh")
+            self.assertEqual(abs(idx1 - idx2), 1)
+
+    def test_compute_future_image_needs_lookahead(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, imgs in (
+                ("s1.sh", ["vulhub/a:1", "mysql:5.7"]),
+                ("s2.sh", ["vulhub/a:1"]),
+                ("s3.sh", ["mysql:5.7", "vulhub/b:1"]),
+            ):
+                body = "\n".join(f'image="{i}"' for i in imgs) + "\n"
+                (root / rel).write_text(body, encoding="utf-8")
+            future = vulhub_runner.compute_future_image_needs(["s1.sh", "s2.sh", "s3.sh"], scripts_root=root)
+            self.assertEqual(future[0], {"vulhub/a:1", "mysql:5.7", "vulhub/b:1"})
+            self.assertEqual(future[1], {"mysql:5.7", "vulhub/b:1"})
+            self.assertEqual(future[2], set())
+
+    def test_verified_state_tracks_freshness_and_staleness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            res = vulhub_runner.TargetResult(
+                script="fastjson/java8.sh",
+                status="passed",
+                exit_code=0,
+                duration_sec=12.5,
+                images_loaded=[],
+                images_archived=[],
+                images_removed=[],
+                root_free_gb_after=30.0,
+                log_file="",
+                fingerprint="abc",
+            )
+            state: dict[str, dict] = {}
+            vulhub_runner.record_verified_result(state, res, "run-1", "deadbeef")
+            vulhub_runner.save_verified_state(cache, state)
+            reloaded = vulhub_runner.load_verified_state(cache)
+            self.assertEqual(vulhub_runner.target_freshness("fastjson/java8.sh", reloaded), "fresh_passed")
+            self.assertEqual(vulhub_runner.target_freshness("spring/java11.sh", reloaded), "never_run")
+            # Simulate agent source drift -> stale!
+            reloaded["fastjson/java8.sh"]["agent_source_sha256"] = "outdated"
+            self.assertEqual(vulhub_runner.target_freshness("fastjson/java8.sh", reloaded), "stale")
+            # Simulate failed run -> failed!
+            reloaded["fastjson/java8.sh"]["status"] = "failed"
+            self.assertEqual(vulhub_runner.target_freshness("fastjson/java8.sh", reloaded), "failed")
+
+    def test_impacted_scripts_maps_xml_and_naming_changes(self):
+        all_scripts = vulhub_runner.discover_scripts(skip_legacy=True)
+        xml_impacted = vulhub_runner.impacted_scripts_from_paths(
+            ["java-agent/shared/src/main/java/io/ohmyrasp/agent/xml/XmlCatalogResolution.java"],
+            all_scripts,
+        )
+        self.assertGreater(len(xml_impacted), 0)
+        self.assertLess(len(xml_impacted), len(all_scripts))
+
+        jndi_impacted = vulhub_runner.impacted_scripts_from_paths(
+            ["java-agent/shared/src/main/java/io/ohmyrasp/agent/naming/LookupRoute.java"],
+            all_scripts,
+        )
+        self.assertIn("weblogic/21839-java8.sh", jndi_impacted)
+        self.assertLess(len(jndi_impacted), len(all_scripts))
+
+        direct_only = vulhub_runner.impacted_scripts_from_paths(
+            ["java-agent/acceptance/vulhub/geoserver/24816-java17.sh"],
+            all_scripts,
+        )
+        self.assertEqual(direct_only, ["geoserver/24816-java17.sh"])
+
+    def test_status_cli_and_tag_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(vulhub_runner.main(["--cache-dir", tmp, "--status", "--skip-legacy"]), 0)
+            self.assertEqual(vulhub_runner.main(["--cache-dir", tmp, "--tag", "jndi", "--list"]), 0)
+
 
 class TestSuiteDryRunTest(unittest.TestCase):
     def test_dry_run_all_tiers(self):

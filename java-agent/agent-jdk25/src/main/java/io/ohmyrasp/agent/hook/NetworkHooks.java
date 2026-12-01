@@ -212,7 +212,9 @@ final class NetworkHooks {
   }
 
   static void beforeJndiProviderLookup(String url, Object provider, String operation) {
-    if (!LookupRoute.observedAtSelection(provider, url)) onJndiRoute(url, operation);
+    if (LookupRoute.observedAtSelection(provider, url)) return;
+    if (LookupRoute.isLoopbackRegistryContextInit(url, operation, OhMyRaspHooks.currentRequest().active())) return;
+    onJndiRoute(url, operation);
   }
 
   static void onJndiRoute(String url, String operation) {
@@ -220,6 +222,7 @@ final class NetworkHooks {
     long started = System.nanoTime();
     try {
       RequestContext request = OhMyRaspHooks.currentRequest();
+      if (LookupRoute.isStartupLocalJavaNamespaceFallback(url, operation, request.active())) return;
       if (LookupRoute.LOGIN_LOOKUP.equals(operation)) {
         var policy = HookEmission.policy();
         boolean policySelectsGeneral =

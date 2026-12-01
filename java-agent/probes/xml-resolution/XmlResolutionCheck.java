@@ -62,8 +62,14 @@ public final class XmlResolutionCheck {
         contents.putNextEntry(new JarEntry("catalog/order.dtd"));
         contents.write(DTD.getBytes(StandardCharsets.UTF_8));
         contents.closeEntry();
+        contents.putNextEntry(new JarEntry("catalog/order-parent.dtd"));
+        contents.write("<!ENTITY % prefix 'x'><!ENTITY % unused '%prefix;'><!ENTITY % sub SYSTEM 'order.dtd'>%sub;".getBytes(StandardCharsets.UTF_8));
+        contents.closeEntry();
         contents.putNextEntry(new JarEntry("catalog/order.xml"));
         contents.write("<!DOCTYPE order SYSTEM './order.dtd'><order/>".getBytes(StandardCharsets.UTF_8));
+        contents.closeEntry();
+        contents.putNextEntry(new JarEntry("catalog/schema.xml"));
+        contents.write("<!DOCTYPE order SYSTEM 'order-parent.dtd'><order/>".getBytes(StandardCharsets.UTF_8));
         contents.closeEntry();
       }
       Thread thread = Thread.currentThread();
@@ -84,6 +90,44 @@ public final class XmlResolutionCheck {
         URL root = application.getResource("catalog/order.xml");
         DocumentBuilder directParser = factory.newDocumentBuilder();
         expectBoxes(directParser.parse(root.toExternalForm()));
+        // Tomcat LocalResolver pattern: packaged JAR XML -> EntityResolver2 maps relative DTD
+        // to packaged JAR DTD, which itself includes a sibling parameter-entity DTD.
+        DocumentBuilder localResolverParser = factory.newDocumentBuilder();
+        localResolverParser.setEntityResolver(new org.xml.sax.ext.DefaultHandler2() {
+          @Override
+          public InputSource resolveEntity(String name, String publicId, String base, String systemId) {
+            if ("order-parent.dtd".equals(systemId)) {
+              return new InputSource(application.getResource("catalog/order-parent.dtd").toExternalForm());
+            }
+            if ("order.dtd".equals(systemId)) {
+              return new InputSource(application.getResource("catalog/order.dtd").toExternalForm());
+            }
+            return null;
+          }
+        });
+        expectBoxes(localResolverParser.parse(application.getResource("catalog/schema.xml").toExternalForm()));
+        // ColdFusion/Jetty local config XML pattern: local file XML -> relative sibling .dtd.
+        Path localDir = Files.createTempDirectory("local-xml-catalog-");
+        try {
+          Path subDir = Files.createDirectories(localDir.resolve("etc"));
+          Files.write(localDir.resolve("outside.dtd"), DTD.getBytes(StandardCharsets.UTF_8));
+          Files.write(subDir.resolve("configure_9_0.dtd"), DTD.getBytes(StandardCharsets.UTF_8));
+          Path localXml = subDir.resolve("jetty.xml");
+          Files.write(localXml, "<!DOCTYPE order SYSTEM 'configure_9_0.dtd'><order/>".getBytes(StandardCharsets.UTF_8));
+          expectBoxes(factory.newDocumentBuilder().parse(localXml.toFile()));
+          if (args.length == 1 && "observe".equals(args[0])) {
+            Path traversalXml = subDir.resolve("traversal.xml");
+            Files.write(traversalXml, "<!DOCTYPE order SYSTEM '../outside.dtd'><order/>".getBytes(StandardCharsets.UTF_8));
+            expectBoxes(factory.newDocumentBuilder().parse(traversalXml.toFile()));
+          }
+        } finally {
+          Files.deleteIfExists(localDir.resolve("etc/traversal.xml"));
+          Files.deleteIfExists(localDir.resolve("etc/jetty.xml"));
+          Files.deleteIfExists(localDir.resolve("etc/configure_9_0.dtd"));
+          Files.deleteIfExists(localDir.resolve("etc"));
+          Files.deleteIfExists(localDir.resolve("outside.dtd"));
+          Files.deleteIfExists(localDir);
+        }
         if (args.length == 1 && "observe".equals(args[0])) {
           // A reader can supply an identical base name. Only a parser-opened root
           // archive establishes the sibling resource relationship.

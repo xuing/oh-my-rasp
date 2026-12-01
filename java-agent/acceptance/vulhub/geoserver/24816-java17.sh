@@ -81,6 +81,7 @@ start_geoserver() {
   shift 2
   docker run -d --name "$name" \
     -p "${port}:8080" \
+    -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport" \
     "$@" \
     "$image" >/dev/null
 }
@@ -131,7 +132,7 @@ detection_count() {
 }
 
 jiffle_block_count() {
-  grep -Ec '"algorithm":"java17_command_execution_exploit_primitive".*"action":"block".*"message":"Jiffle runtime reached a Java 17 process sink"' \
+  grep -Ec '("algorithm":"java17_java_compile_runtime_execution".*"action":"block"|"algorithm":"java17_command_execution_exploit_primitive".*"action":"block".*"message":"Jiffle runtime reached a Java 17 process sink")' \
     "$protected_log" 2>/dev/null || true
 }
 

@@ -50,9 +50,9 @@ def main():
                 if decisions:
                     raise SystemExit(f"{len(decisions)} detections on ordinary XML inputs")
             else:
-                if len(decisions) != 3:
-                    raise SystemExit(f"expected three transport decisions, observed {len(decisions)}")
-                for e, destination in zip(decisions, ("!/catalog/order.dtd", "!/catalog/order.dtd", "http://catalog.example.invalid/forms/order.dtd")):
+                if len(decisions) != 4:
+                    raise SystemExit(f"expected four transport decisions, observed {len(decisions)}")
+                for e, destination in zip(decisions, ("/outside.dtd", "!/catalog/order.dtd", "!/catalog/order.dtd", "http://catalog.example.invalid/forms/order.dtd")):
                     details = e["details"]
                     identifier = details.get("systemId", details.get("entity", ""))
                     if not (e["algorithm"] in {"xxe_protocol", "java8_xxe_external_entity_protocol",

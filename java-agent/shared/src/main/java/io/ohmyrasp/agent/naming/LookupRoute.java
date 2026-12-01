@@ -141,4 +141,114 @@ public final class LookupRoute {
     frame.provider = null;
     return true;
   }
+
+  /**
+   * Constructing {@code new InitialContext()} (or probing a local {@code java:comp/...} binding
+   * when no {@code java:} URL factory is registered) with a loopback {@code rmi://}
+   * {@code PROVIDER_URL} delegates through {@code RegistryContextFactory.getInitialContext ->
+   * GenericURLContext.lookup} with a bare registry root URL (no entry path) solely to obtain the
+   * {@code RegistryContext} handle; no remote object is looked up or deserialized. Allow only
+   * outside HTTP requests, for bare loopback {@code rmi://} roots.
+   */
+  public static boolean isLoopbackRegistryContextInit(String url, String operation, boolean inRequest) {
+    if (inRequest || !"URLContext.lookup".equals(operation) || !isBareLoopbackRmiUrl(url)) {
+      return false;
+    }
+    LookupRoute frame = CURRENT.get();
+    if (frame == null) {
+      return isInitialContextRegistryFactoryStack(Thread.currentThread().getStackTrace(), false);
+    }
+    return isLocalJavaNamespaceName(frame.name)
+        && isInitialContextRegistryFactoryStack(Thread.currentThread().getStackTrace(), true);
+  }
+
+  /**
+   * Standard Java EE startup probes (e.g. {@code SolrResourceLoader.locateSolrHome}) look up
+   * {@code java:comp/env/...}. When no {@code java:} URL context factory is registered,
+   * {@code InitialContext.getURLOrDefaultInitCtx} falls through to {@code getDefaultInitCtx()}
+   * with the container's startup {@code PROVIDER_URL}. Skip only outside HTTP requests, only for
+   * standard local {@code java:} namespace names, and only for bare loopback {@code rmi://} roots.
+   */
+  public static boolean isStartupLocalJavaNamespaceFallback(String url, String operation, boolean inRequest) {
+    if (inRequest
+        || (!"InitialContext.lookup".equals(operation) && !"InitialContext.lookupLink".equals(operation))) {
+      return false;
+    }
+    LookupRoute frame = CURRENT.get();
+    if (frame == null || !isLocalJavaNamespaceName(frame.name)) {
+      return false;
+    }
+    return isBareLoopbackRmiUrl(url);
+  }
+
+  static boolean isLocalJavaNamespaceName(Object name) {
+    if (!(name instanceof String)) return false;
+    String value = (String) name;
+    return value.startsWith("java:comp/")
+        || value.startsWith("java:global/")
+        || value.startsWith("java:app/")
+        || value.startsWith("java:module/")
+        || "java:comp".equals(value);
+  }
+
+  static boolean isBareLoopbackRmiUrl(String url) {
+    if (url == null || url.length() < 7 || !url.regionMatches(true, 0, "rmi://", 0, 6)) {
+      return false;
+    }
+    try {
+      java.net.URI uri = new java.net.URI(url);
+      if (uri.isOpaque()
+          || uri.getRawUserInfo() != null
+          || uri.getRawQuery() != null
+          || uri.getRawFragment() != null) {
+        return false;
+      }
+      String path = uri.getRawPath();
+      if (path != null && !path.isEmpty() && !"/".equals(path)) {
+        return false;
+      }
+      String host = uri.getHost();
+      if (host == null) {
+        return false;
+      }
+      if (host.startsWith("[") && host.endsWith("]")) {
+        host = host.substring(1, host.length() - 1);
+      }
+      host = host.toLowerCase(java.util.Locale.ROOT);
+      return "127.0.0.1".equals(host)
+          || "localhost".equals(host)
+          || "::1".equals(host)
+          || "0:0:0:0:0:0:0:1".equals(host);
+    } catch (java.net.URISyntaxException invalid) {
+      return false;
+    }
+  }
+
+  static boolean isInitialContextRegistryFactoryStack(StackTraceElement[] stack) {
+    return isInitialContextRegistryFactoryStack(stack, false);
+  }
+
+  static boolean isInitialContextRegistryFactoryStack(StackTraceElement[] stack, boolean allowDefaultInitCtx) {
+    if (stack == null) return false;
+    boolean sawRegistryFactory = false;
+    for (StackTraceElement frame : stack) {
+      String owner = frame.getClassName();
+      String method = frame.getMethodName();
+      if ("com.sun.jndi.rmi.registry.RegistryContextFactory".equals(owner)
+          && "getInitialContext".equals(method)) {
+        sawRegistryFactory = true;
+      } else if (sawRegistryFactory && "javax.naming.InitialContext".equals(owner)) {
+        if ("<init>".equals(method)) {
+          return true;
+        }
+        if (allowDefaultInitCtx && "getDefaultInitCtx".equals(method)) {
+          return true;
+        }
+        if ("lookup".equals(method) || "lookupLink".equals(method)) {
+          return false;
+        }
+      }
+    }
+    return false;
+  }
 }

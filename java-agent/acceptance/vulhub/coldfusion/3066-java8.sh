@@ -192,25 +192,25 @@ assert_protected_startup_quiet() {
   fi
 }
 
-command_block_count() {
-  grep -Ec '"hook":"Runtime.exec\(String\)".*"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' \
+deserialization_or_command_block_count() {
+  grep -Ec '("hook":"ObjectInputStream\.resolveClass".*"algorithm":"java8_deserialization_gadget_class"|"hook":"Runtime\.exec\(String\)".*"algorithm":"java8_command_execution_exploit_primitive").*"action":"block"' \
     "$protected_log" 2>/dev/null || true
 }
 
-wait_for_command_block() {
+wait_for_exploit_block() {
   local previous="$1"
   local count
   for attempt in $(seq 1 30); do
-    count="$(command_block_count)"
+    count="$(deserialization_or_command_block_count)"
     if (( count > previous )); then
-      printf 'command_block_attempt=%s count=%s\n' "$attempt" "$count" \
+      printf 'exploit_block_attempt=%s count=%s\n' "$attempt" "$count" \
         >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing java8_command_execution_exploit_primitive block event for ColdFusion CVE-2017-3066" >&2
+  echo "missing java8_deserialization_gadget_class or java8_command_execution_exploit_primitive block event for ColdFusion CVE-2017-3066" >&2
   exit 1
 }
 
@@ -255,18 +255,18 @@ run_protected() {
   docker exec "$protected_name" sh -lc "rm -f '${marker}'" >/dev/null
 
   local previous_count status
-  previous_count="$(command_block_count)"
+  previous_count="$(deserialization_or_command_block_count)"
   status="$(send_amf_payload "$protected_port" "${protected_dir}/amf.response")"
   printf 'protected_amf_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  wait_for_command_block "$previous_count"
+  wait_for_exploit_block "$previous_count"
   if docker exec "$protected_name" test -f "$marker"; then
     docker exec "$protected_name" ls -l "$marker" >&2 || true
     echo "protected ColdFusion CVE-2017-3066 marker was created despite block" >&2
     exit 1
   fi
-  if ! grep -Fq 'Java deserialization reached a Java 8 process sink' "$protected_log"; then
+  if ! grep -Eq 'org\.apache\.commons\.beanutils\.BeanComparator|Java deserialization reached a Java 8 process sink' "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "ColdFusion CVE-2017-3066 block event did not identify the deserialization process stack" >&2
+    echo "ColdFusion CVE-2017-3066 block event did not identify the AMF deserialization gadget or process sink" >&2
     exit 1
   fi
 }

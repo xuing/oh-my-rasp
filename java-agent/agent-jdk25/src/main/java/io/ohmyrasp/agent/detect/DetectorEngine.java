@@ -5,15 +5,12 @@ import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
 import static io.ohmyrasp.agent.detect.DetectorStrings.percentDecode;
 import static io.ohmyrasp.agent.detect.FilePaths.WINDOWS_ABSOLUTE_PATH;
 import static io.ohmyrasp.agent.detect.FilePaths.containsParentSegment;
-import static io.ohmyrasp.agent.detect.RequestDecoding.PROTECTED_WEBAPP_RESOURCE;
 import static io.ohmyrasp.agent.detect.RequestDecoding.addLowByteVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.collapsePathDotSegments;
-import static io.ohmyrasp.agent.detect.RequestDecoding.decodeUnicodeEscapes;
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodedPathVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodedVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.hasConfusingDotSegment;
 import static io.ohmyrasp.agent.detect.RequestDecoding.pathVariants;
-import static io.ohmyrasp.agent.detect.RequestDecoding.protectedWebappResource;
 import static io.ohmyrasp.agent.detect.RequestDecoding.stripServletPathParameters;
 
 import io.ohmyrasp.agent.model.Detection;
@@ -627,129 +624,26 @@ public final class DetectorEngine {
     return Optional.empty();
   }
 
+  private static final io.ohmyrasp.agent.http.InternalResourcePathRules.VariantExpander INTERNAL_RESOURCE_EXPANDER =
+      new io.ohmyrasp.agent.http.InternalResourcePathRules.VariantExpander() {
+        @Override
+        public List<String> expand(String value) {
+          return pathVariants(value);
+        }
+      };
+
   private static Optional<InternalResourceMatch> protectedInternalResourceRequest(
       RequestContext request) {
     if (request == null || !request.active()) {
       return Optional.empty();
     }
-    var candidates = new ArrayList<Map.Entry<String, String>>();
-    addCandidate(candidates, "uri", request.uri());
-    if (looksLikeQueryResourceSpec(request.query())) {
-      addCandidate(candidates, "query", request.query());
-      String[] segments = request.query().split("&");
-      if (segments.length > 1) {
-        for (String segment : segments) {
-          addCandidate(candidates, "query", segment);
-        }
-      }
-      addCandidate(candidates, "target", request.uri() + "?" + request.query());
-    }
-    for (Map.Entry<String, String> candidate : candidates) {
-      String raw = normalizeRequestTarget(candidate.getValue());
-      if (raw.isBlank()) {
-        continue;
-      }
-      Optional<InternalResourceMatch> ambiguous =
-          ambiguousProtectedInternalResource(candidate.getKey(), candidate.getValue(), raw);
-      if (ambiguous.isPresent()) {
-        return ambiguous;
-      }
-      if (protectedWebappResource(raw).isPresent()) {
-        continue;
-      }
-      for (String variant : pathVariants(candidate.getValue())) {
-        String normalized = normalizeRequestTarget(variant);
-        if (normalized.equals(raw)) {
-          continue;
-        }
-        Optional<String> resource = protectedWebappResource(normalized);
-        if (resource.isPresent()) {
-          return Optional.of(
-              new InternalResourceMatch(
-                  candidate.getKey(), resource.orElseThrow(), decodingVariant(candidate.getValue(), variant)));
-        }
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static Optional<InternalResourceMatch> ambiguousProtectedInternalResource(
-      String component, String value, String raw) {
-    var matcher = PROTECTED_WEBAPP_RESOURCE.matcher(raw);
-    if (!matcher.find()) {
+    io.ohmyrasp.agent.http.InternalResourcePathRules.Match match =
+        io.ohmyrasp.agent.http.InternalResourcePathRules.findMatch(
+            request.uri(), request.query(), INTERNAL_RESOURCE_EXPANDER);
+    if (match == null) {
       return Optional.empty();
     }
-    String prefix = raw.substring(0, matcher.start(1));
-    if (!ambiguousProtectedResourcePrefix(prefix)) {
-      return Optional.empty();
-    }
-    return Optional.of(
-        new InternalResourceMatch(
-            component,
-            matcher.group(1).toUpperCase(Locale.ROOT),
-            protectedResourceAmbiguityVariant(value, prefix)));
-  }
-
-  private static boolean ambiguousProtectedResourcePrefix(String prefix) {
-    String normalized = lower(prefix);
-    if (normalized.contains("%2e") || normalized.contains("%252e") || normalized.contains("%u002e")) {
-      return true;
-    }
-    String decoded = percentDecode(normalized);
-    return (normalized.contains("%00") || decoded.indexOf('\0') >= 0)
-        && (normalized.contains(".") || decoded.contains("."));
-  }
-
-  private static String protectedResourceAmbiguityVariant(String value, String prefix) {
-    String normalized = lower(prefix);
-    if (normalized.contains("%u002e")) {
-      return "unicode-decoded";
-    }
-    if (normalized.contains("%252e")) {
-      return "double-decoded";
-    }
-    if (normalized.contains("%2e")) {
-      return "decoded";
-    }
-    if (normalized.contains("%00") || percentDecode(value).indexOf('\0') >= 0) {
-      return "nul-segment";
-    }
-    return "ambiguous-path";
-  }
-
-  private static void addCandidate(
-      List<Map.Entry<String, String>> candidates, String component, String value) {
-    if (value != null && !value.isBlank()) {
-      candidates.add(Map.entry(component, value));
-    }
-  }
-
-  private static String normalizeRequestTarget(String value) {
-    return value == null ? "" : value.replace('\\', '/').toLowerCase(Locale.ROOT);
-  }
-
-  private static boolean looksLikeQueryResourceSpec(String query) {
-    if (query == null || query.isBlank() || query.contains("=")) {
-      return false;
-    }
-    String trimmed = query.trim();
-    return trimmed.startsWith("/") || percentDecode(trimmed).startsWith("/");
-  }
-
-  private static String decodingVariant(String raw, String variant) {
-    String once = percentDecode(raw);
-    if (normalizeRequestTarget(variant).equals(normalizeRequestTarget(once))) {
-      return "decoded";
-    }
-    String twice = percentDecode(once);
-    if (normalizeRequestTarget(variant).equals(normalizeRequestTarget(twice))) {
-      return "double-decoded";
-    }
-    String unicode = decodeUnicodeEscapes(once);
-    if (normalizeRequestTarget(variant).equals(normalizeRequestTarget(unicode))) {
-      return "unicode-decoded";
-    }
-    return "decoded";
+    return Optional.of(new InternalResourceMatch(match.component, match.resource, match.variant));
   }
 
   private static Optional<String> confusingRequestPath(String uri) {

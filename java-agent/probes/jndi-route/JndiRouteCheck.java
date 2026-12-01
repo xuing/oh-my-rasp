@@ -41,6 +41,20 @@ public final class JndiRouteCheck {
 
   public static void main(String[] args) throws Exception {
     String mode = args[1];
+    // Startup loopback RMI RegistryContext initialization (e.g. OFBiz CatalinaContainer)
+    // and java:comp/env/... fallback probes (e.g. SolrResourceLoader) obtain only a bare
+    // loopback RegistryContext outside any HTTP request and must stay quiet.
+    Hashtable<String,Object> rmiStartupEnv = new Hashtable<>();
+    rmiStartupEnv.put(Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.rmi.registry.RegistryContextFactory");
+    rmiStartupEnv.put(Context.PROVIDER_URL, "rmi://127.0.0.1:1099");
+    InitialContext rmiStartupCtx = new InitialContext(rmiStartupEnv);
+    try {
+      rmiStartupCtx.lookup("java:comp/env/solr/home");
+    } catch (NamingException ignored) {
+      // Unbound local registry is expected; must not throw RaspBlockException.
+    } finally {
+      rmiStartupCtx.close();
+    }
     Hashtable<String,Object> env = new Hashtable<>();
     env.put(Context.INITIAL_CONTEXT_FACTORY, ldapURLContextFactory.class.getName());
     env.put(Context.URL_PKG_PREFIXES, "fixture");

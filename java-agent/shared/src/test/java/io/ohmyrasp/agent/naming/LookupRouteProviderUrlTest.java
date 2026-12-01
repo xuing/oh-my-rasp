@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.naming;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -135,5 +136,62 @@ final class LookupRouteProviderUrlTest {
     assertTrue(
         injectedIn.contains("getURLOrDefaultInitCtx(Ljavax/naming/Name;)Ljavax/naming/Context;"),
         "expected providerUrl hook in Name overload: " + injectedIn);
+  }
+
+  @Test
+  void loopbackRegistryContextInitMatchesOnlyBareStartupInit() {
+    assertTrue(LookupRoute.isBareLoopbackRmiUrl("rmi://127.0.0.1:1099"));
+    assertTrue(LookupRoute.isBareLoopbackRmiUrl("rmi://localhost:1099/"));
+    assertTrue(LookupRoute.isBareLoopbackRmiUrl("rmi://[::1]:1099"));
+    assertFalse(LookupRoute.isBareLoopbackRmiUrl("rmi://127.0.0.1:1099/Object"));
+    assertFalse(LookupRoute.isBareLoopbackRmiUrl("rmi://remote.example:1099"));
+    assertFalse(LookupRoute.isBareLoopbackRmiUrl("ldap://127.0.0.1:1389"));
+    assertFalse(LookupRoute.isBareLoopbackRmiUrl("rmi://user@127.0.0.1:1099"));
+
+    StackTraceElement[] initStack =
+        new StackTraceElement[] {
+          new StackTraceElement(
+              "com.sun.jndi.toolkit.url.GenericURLContext", "lookup", "GenericURLContext.java", 215),
+          new StackTraceElement(
+              "com.sun.jndi.rmi.registry.RegistryContextFactory",
+              "getInitialContext",
+              "RegistryContextFactory.java",
+              69),
+          new StackTraceElement("javax.naming.InitialContext", "<init>", "InitialContext.java", 192),
+        };
+    assertTrue(LookupRoute.isInitialContextRegistryFactoryStack(initStack));
+
+    StackTraceElement[] lookupStack =
+        new StackTraceElement[] {
+          new StackTraceElement(
+              "com.sun.jndi.rmi.registry.RegistryContextFactory",
+              "getInitialContext",
+              "RegistryContextFactory.java",
+              69),
+          new StackTraceElement("javax.naming.InitialContext", "lookup", "InitialContext.java", 417),
+        };
+    assertFalse(LookupRoute.isInitialContextRegistryFactoryStack(lookupStack));
+
+    // Inside HTTP requests or active lookup frames, never exempt.
+    assertFalse(LookupRoute.isLoopbackRegistryContextInit("rmi://127.0.0.1:1099", "URLContext.lookup", true));
+    assertFalse(LookupRoute.isLoopbackRegistryContextInit("rmi://127.0.0.1:1099", "InitialContext.lookup", false));
+
+    // Startup java:comp/... fallback to bare loopback rmi:// provider is allowed only outside requests.
+    Object ctx = new Object();
+    Object token = LookupRoute.enter(ctx, "java:comp/env/solr/home", "InitialContext.lookup");
+    try {
+      assertTrue(LookupRoute.isStartupLocalJavaNamespaceFallback("rmi://127.0.0.1:1099", "InitialContext.lookup", false));
+      assertFalse(LookupRoute.isStartupLocalJavaNamespaceFallback("rmi://127.0.0.1:1099", "InitialContext.lookup", true));
+      assertFalse(LookupRoute.isStartupLocalJavaNamespaceFallback("ldap://attacker.example:1389", "InitialContext.lookup", false));
+      assertFalse(LookupRoute.isStartupLocalJavaNamespaceFallback("rmi://127.0.0.1:1099/Exploit", "InitialContext.lookup", false));
+    } finally {
+      LookupRoute.exit(token);
+    }
+    token = LookupRoute.enter(ctx, "Exploit", "InitialContext.lookup");
+    try {
+      assertFalse(LookupRoute.isStartupLocalJavaNamespaceFallback("rmi://127.0.0.1:1099", "InitialContext.lookup", false));
+    } finally {
+      LookupRoute.exit(token);
+    }
   }
 }

@@ -50,7 +50,7 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [request_forged_include_attribute](../rules/cases/request_forged_include_attribute.toml) | 1 | 1 | block 1 | `request_forged_include_attribute` | block 1 | `request_forged_include_attribute` |
 | [request_internal_forward](../rules/cases/request_internal_forward.toml) | 1 | 1 | block 1 | `request_internal_forward` | block 1 | `request_internal_forward` |
 | [request_internal_identity](../rules/cases/request_internal_identity.toml) | 1 | 1 | block 1 | `request_internal_identity` | block 1 | `request_internal_identity` |
-| [request_internal_resource](../rules/cases/request_internal_resource.toml) | 2 | 1 | block 2 | `request_internal_resource` | block 1, none 1 | `request_path_confusion` |
+| [request_internal_resource](../rules/cases/request_internal_resource.toml) | 2 | 1 | block 2 | `request_internal_resource` | block 2 | `request_path_confusion` |
 | [request_java_bean_pollution](../rules/cases/request_java_bean_pollution.toml) | 1 | 1 | block 1 | `request_java_bean_pollution` | unreachable 1 | - |
 | [request_jndi_lookup](../rules/cases/request_jndi_lookup.toml) | 2 | 1 | block 2 | `request_jndi_lookup` | unreachable 2 | - |
 | [request_json_patch_expression](../rules/cases/request_json_patch_expression.toml) | 4 | 2 | block 3, none 1 | `request_json_patch_expression` | unreachable 4 | - |
@@ -233,7 +233,7 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `request_internal_forward` | 1 | 1 | block 1 | [request_internal_forward](../rules/cases/request_internal_forward.toml) |
 | `request_internal_identity` | 1 | 1 | block 1 | [request_internal_identity](../rules/cases/request_internal_identity.toml) |
 | `request_ogc_filter_sql_injection` | 1 | 1 | block 1 | [request_ogc_filter_sql_injection](../rules/cases/request_ogc_filter_sql_injection.toml) |
-| `request_path_confusion` | 3 | 2 | block 3 | [request_internal_resource](../rules/cases/request_internal_resource.toml), [request_path_confusion](../rules/cases/request_path_confusion.toml) |
+| `request_path_confusion` | 4 | 2 | block 4 | [request_internal_resource](../rules/cases/request_internal_resource.toml), [request_path_confusion](../rules/cases/request_path_confusion.toml) |
 | `request_session_file_deserialization` | 1 | 1 | block 1 | [request_session_file_deserialization](../rules/cases/request_session_file_deserialization.toml) |
 | `request_template_source` | 1 | 1 | block 1 | [request_template_source](../rules/cases/request_template_source.toml) |
 | `request_typed_payload_deserialization` | 2 | 1 | block 2 | [request_typed_payload_deserialization](../rules/cases/request_typed_payload_deserialization.toml) |
@@ -263,7 +263,6 @@ Attack cases whose effect differs between the primary and the backports, grouped
 
 | Case | Path | Input | Primary | Backports | Why |
 |---|---|---|---|---|---|
-| [request_internal_resource](../rules/cases/request_internal_resource.toml) `double-encoded-web-inf-query` | request | `GET /static?/%2557EB-INF/web.xml` | block `request_internal_resource` | none | backport: the backports' path-confusion check reads the request path, not a resource named in the query string |
 | [request_template_source](../rules/cases/request_template_source.toml) `locale-traversal` | request | `GET /CFIDE/administrator/enter.cfm?locale=../../../../../../../../../../etc/passwd%00en` | block `request_template_source` | none | backport: the backports accept only a remote URL as a template source, not a path traversal |
 | [writeFile_generated_script](../rules/cases/writeFile_generated_script.toml) `request-plot-system-call` | request-sink | `GET /q?yrange=%5B0%3Asystem%28%27id%27%29%5D; file.write (Files.write) {tmp}/charts/chart.plot, set yrange [0:system('id')] ` | block `writeFile_generated_script` | none | backport: the backports watch plot directives written through FileOutputStream only, not through Files.write |
 

@@ -24,9 +24,24 @@ public final class SystemArchiveOrigins {
   }
 
   static synchronized boolean contains(ClassLoader loader, URI archive) {
+    if (!scan(loader)) return false;
+    return origins.contains(archive);
+  }
+
+  static synchronized boolean containsDirectoryPrefix(ClassLoader loader, String filePath) {
+    if (filePath == null || !scan(loader)) return false;
+    for (URI origin : origins) {
+      String dir = origin.getPath();
+      if (dir != null && dir.length() > 1 && dir.endsWith("/") && filePath.startsWith(dir) && filePath.length() > dir.length()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean scan(ClassLoader loader) {
     if (instrumentation == null || loader != ClassLoader.getSystemClassLoader()
         || loader.getClass().getClassLoader() != null) return false;
-    if (origins.contains(archive)) return true;
     try {
       long loaded = ManagementFactory.getClassLoadingMXBean().getTotalLoadedClassCount();
       if (loaded != scannedAt) {
@@ -41,7 +56,7 @@ public final class SystemArchiveOrigins {
         }
         scannedAt = loaded;
       }
-      return origins.contains(archive);
+      return true;
     } catch (LinkageError | RuntimeException unavailable) {
       return false;
     }

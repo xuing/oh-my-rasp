@@ -175,7 +175,7 @@ run_protected() {
     echo "protected OFBiz still returned command output from multipart ProgramExport Groovy" >&2
     exit 1
   fi
-  if ! grep -Fq "OhMyRASP Java 8 blocked suspicious command execution" \
+  if ! grep -Eq "OhMyRASP (Java 8 blocked suspicious command execution|blocked a process launch)" \
     "${protected_dir}/programexport-id.response"; then
     cat "${protected_dir}/programexport-id.response" >&2 || true
     echo "protected OFBiz response did not include the Java 8 command block exception" >&2

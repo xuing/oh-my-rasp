@@ -149,12 +149,15 @@ final class BackportProcessNetworkHooks {
 
   static void beforeJndiProviderLookup(String url, Object provider, String operation) {
     if (inactive()) return;
-    if (!LookupRoute.observedAtSelection(provider, url)) onJndiRoute(url, operation);
+    if (LookupRoute.observedAtSelection(provider, url)) return;
+    if (LookupRoute.isLoopbackRegistryContextInit(url, operation, DISPATCH.inRequest())) return;
+    onJndiRoute(url, operation);
   }
 
   static void onJndiRoute(String url, String operation) {
     if (inactive()) return;
     if (url == null || operation == null || RaspRuntime.detectionOff()) return;
+    if (LookupRoute.isStartupLocalJavaNamespaceFallback(url, operation, DISPATCH.inRequest())) return;
     long started = System.nanoTime();
     Finding finding = classifyJndiLookup(url, operation);
     if (finding == null) {

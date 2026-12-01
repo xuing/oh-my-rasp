@@ -181,6 +181,91 @@ def discover_scripts(
     return selected
 
 
+SCRIPT_FAMILY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("xxe", ("xxe", "xmldocument", "xmlentity", "external_entity", "external entity")),
+    ("jndi", ("jndi", "ldap://", "rmi://", "iiop", "lookup")),
+    ("deserialization", ("deserialization", "objectinputstream", "ysoserial", "gadget", "xstream", "fastjson", "jackson")),
+    ("hessian", ("hessian",)),
+    ("command", ("command_execution", "processbuilder", "runtime.exec", "shell_meta")),
+    ("expression", ("ognl", "spel", "mvel", "jexl", "expression", "el_", "velocity", "freemarker", "ssti")),
+    ("ssrf", ("ssrf", "url_open", "url.openconnection", "metadata")),
+    ("sql", ("sql_", "sqli", "mybatis", "sql_injection", "sql_identifier")),
+    ("jdbc", ("jdbc", "h2database", "derby", "mysql", "postgresql")),
+    ("file", ("readfile", "writefile", "file_sensitive", "directory_userinput", "path_traversal", "traversal")),
+    ("upload", ("upload", "multipart", "attachment")),
+    ("request", ("request_path_confusion", "request_internal_resource", "request_header", "request_setup", "request_parameter")),
+    ("classloader", ("classloader", "codebase", "urlclassloader", "rmiclassloader")),
+    ("script", ("script_engine", "groovy", "nashorn", "jiffle", "bsh", "beanshell")),
+    ("jmx", ("jmx", "mbean", "jolokia")),
+    ("jwt", ("jwt",)),
+    ("archive", ("archive", "zip_slip", "zipslip")),
+    ("beans", ("xmldecoder", "java_beans", "beans.decode")),
+)
+
+SOURCE_PATH_TAG_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("xml/", "xxe"), ("xxe",)),
+    (("naming/", "jndi"), ("jndi",)),
+    (("deser", "fastjson", "jackson", "xstream", "gadget"), ("deserialization",)),
+    (("hessian",), ("hessian", "deserialization")),
+    (("process/", "shell", "command"), ("command",)),
+    (("expression", "ognl", "spel", "mvel", "jexl", "template"), ("expression",)),
+    (("net/", "ssrf", "http"), ("ssrf", "request")),
+    (("sql", "mybatis", "jdbc"), ("sql", "jdbc")),
+    (("file/", "upload", "multipart", "attachment"), ("file", "upload")),
+    (("requestclassifier", "request_internal", "request_path", "http/"), ("request",)),
+    (("loading/", "classloader", "codebase"), ("classloader",)),
+    (("script", "groovy", "jiffle"), ("script", "command")),
+    (("jmx/", "jolokia"), ("jmx",)),
+    (("jwt",), ("jwt",)),
+    (("archive", "zip"), ("archive", "file")),
+    (("beans", "xmldecoder"), ("beans",)),
+)
+
+
+def infer_script_line(rel_script: str, script_text: str = "") -> str:
+    low = rel_script.lower()
+    if "-legacy.sh" in low:
+        return "legacy"
+    text_low = script_text.lower()
+    for line in ("agent-jdk25", "agent-java17", "agent-java11", "agent-java8"):
+        if line in text_low:
+            return line.split("-", 1)[1]
+    for line in ("jdk25", "java17", "java11", "java8"):
+        if line in low:
+            return line
+    return "all"
+
+
+def infer_script_tags(rel_script: str, script_text: str) -> list[str]:
+    tags: set[str] = {infer_script_line(rel_script, script_text)}
+    low = (rel_script + "\n" + script_text).lower()
+    for family, keywords in SCRIPT_FAMILY_KEYWORDS:
+        if any(k in low for k in keywords):
+            tags.add(family)
+    return sorted(tags)
+
+
+def primary_image_key(rel_script: str, scripts_root: Path = VULHUB_SCRIPTS_DIR) -> str:
+    script_path = scripts_root / rel_script
+    if script_path.is_file():
+        refs = extract_referenced_images(script_path.read_text(encoding="utf-8", errors="ignore"))
+        if refs:
+            return refs[0]
+    return f"__solo__/{rel_script}"
+
+
+def cluster_scripts_by_image(items: list[str], scripts_root: Path = VULHUB_SCRIPTS_DIR) -> list[str]:
+    """Order scripts so targets sharing the same primary Docker image run back-to-back."""
+    clusters: dict[str, list[str]] = {}
+    for s in items:
+        key = primary_image_key(s, scripts_root)
+        clusters.setdefault(key, []).append(s)
+    ordered: list[str] = []
+    for key in sorted(clusters, key=lambda k: (-len(clusters[k]), clusters[k][0])):
+        ordered.extend(sorted(clusters[key]))
+    return ordered
+
+
 def parse_shard(spec: str) -> tuple[int, int]:
     parts = spec.split("/")
     if len(parts) != 2:
@@ -191,12 +276,241 @@ def parse_shard(spec: str) -> tuple[int, int]:
     return idx, total
 
 
-def apply_shard(items: list[str], shard_spec: str | None) -> list[str]:
+def apply_shard(
+    items: list[str],
+    shard_spec: str | None,
+    scripts_root: Path = VULHUB_SCRIPTS_DIR,
+    durations: dict[str, float] | None = None,
+) -> list[str]:
     if not shard_spec:
-        return items
+        return cluster_scripts_by_image(items, scripts_root)
     idx, total = parse_shard(shard_spec)
-    # Round-robin assignment balances heavy directories (e.g. struts2/, spring/, weblogic/) evenly.
-    return [item for pos, item in enumerate(items) if (pos % total) == (idx - 1)]
+    # Bin-pack image clusters into shards so same-image targets stay adjacent in the same shard
+    # while shard workloads stay balanced (weighted by recorded duration_sec when available).
+    clusters_map: dict[str, list[str]] = {}
+    for s in items:
+        clusters_map.setdefault(primary_image_key(s, scripts_root), []).append(s)
+    weights = durations or {}
+    default_weight = 60.0
+
+    def cluster_weight(cluster: list[str]) -> float:
+        return sum(float(weights.get(s, default_weight)) for s in cluster)
+
+    clusters = sorted(
+        (sorted(v) for v in clusters_map.values()),
+        key=lambda c: (-cluster_weight(c), -len(c), c[0]),
+    )
+    buckets: list[list[str]] = [[] for _ in range(total)]
+    bucket_loads: list[float] = [0.0 for _ in range(total)]
+    for cluster in clusters:
+        target_bucket = min(range(total), key=lambda i: (bucket_loads[i], len(buckets[i]), i))
+        buckets[target_bucket].extend(cluster)
+        bucket_loads[target_bucket] += cluster_weight(cluster)
+    return buckets[idx - 1]
+
+
+_SOURCE_SHA_CACHE: dict[str, str] = {}
+
+
+def agent_source_sha256(line: str, repo_root: Path = ROOT) -> str:
+    """Deterministic SHA-256 of tracked/present Java agent source files relevant to `line`."""
+    cache_key = f"{repo_root}:{line}"
+    if cache_key in _SOURCE_SHA_CACHE:
+        return _SOURCE_SHA_CACHE[cache_key]
+    dirs: list[Path] = [
+        repo_root / "java-agent" / "shared" / "src" / "main",
+        repo_root / "java-agent" / "rules",
+    ]
+    if line in ("java8", "java11", "java17", "jdk25"):
+        dirs.append(repo_root / "java-agent" / f"agent-{line}" / "src" / "main")
+    else:
+        for sub in ("agent-java8", "agent-java11", "agent-java17", "agent-jdk25"):
+            dirs.append(repo_root / "java-agent" / sub / "src" / "main")
+    h = hashlib.sha256()
+    for base in dirs:
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if p.is_file():
+                rel = p.relative_to(repo_root).as_posix()
+                h.update(rel.encode("utf-8"))
+                h.update(b"\0")
+                h.update(p.read_bytes())
+                h.update(b"\0")
+    digest = h.hexdigest()[:24]
+    _SOURCE_SHA_CACHE[cache_key] = digest
+    return digest
+
+
+def current_git_head(repo_root: Path = ROOT) -> str:
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+def verified_state_path(cache_dir: Path) -> Path:
+    return cache_dir / "runs" / "verified-state.json"
+
+
+def load_verified_state(cache_dir: Path) -> dict[str, dict]:
+    path = verified_state_path(cache_dir)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        targets = data.get("targets", {})
+        return targets if isinstance(targets, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_verified_state(cache_dir: Path, targets: dict[str, dict]) -> Path:
+    path = verified_state_path(cache_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"schema_version": 1, "targets": dict(sorted(targets.items()))}
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def target_freshness(
+    rel_script: str,
+    verified_targets: dict[str, dict],
+    scripts_root: Path = VULHUB_SCRIPTS_DIR,
+    repo_root: Path = ROOT,
+) -> str:
+    """Return one of: 'fresh_passed', 'stale', 'failed', 'never_run'."""
+    row = verified_targets.get(rel_script)
+    if not row:
+        return "never_run"
+    if row.get("status") != "passed":
+        return "failed"
+    script_path = scripts_root / rel_script
+    if not script_path.is_file():
+        return "stale"
+    script_text = script_path.read_text(encoding="utf-8", errors="ignore")
+    cur_script_sha = hashlib.sha256(script_path.read_bytes()).hexdigest()[:24]
+    cur_agent_sha = agent_source_sha256(infer_script_line(rel_script, script_text), repo_root)
+    if row.get("script_sha256") == cur_script_sha and row.get("agent_source_sha256") == cur_agent_sha:
+        return "fresh_passed"
+    return "stale"
+
+
+def record_verified_result(
+    verified_targets: dict[str, dict],
+    res: TargetResult,
+    run_id: str,
+    git_head: str,
+    scripts_root: Path = VULHUB_SCRIPTS_DIR,
+    repo_root: Path = ROOT,
+) -> None:
+    if res.status == "skipped":
+        return
+    script_path = scripts_root / res.script
+    script_bytes = script_path.read_bytes() if script_path.is_file() else b""
+    script_text = script_bytes.decode("utf-8", errors="ignore")
+    line = infer_script_line(res.script, script_text)
+    verified_targets[res.script] = {
+        "status": res.status,
+        "script_sha256": hashlib.sha256(script_bytes).hexdigest()[:24],
+        "agent_source_sha256": agent_source_sha256(line, repo_root),
+        "fingerprint": res.fingerprint,
+        "git_head": git_head,
+        "duration_sec": res.duration_sec,
+        "verified_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_id": run_id,
+        "line": line,
+        "tags": infer_script_tags(res.script, script_text),
+    }
+
+
+def impacted_scripts_from_paths(
+    changed_paths: list[str],
+    all_scripts: list[str],
+    scripts_root: Path = VULHUB_SCRIPTS_DIR,
+) -> list[str]:
+    """Map changed repo paths to the minimal impacted subset of Vulhub acceptance scripts."""
+    direct: set[str] = set()
+    wanted_tags: set[str] = set()
+    affected_lines: set[str] = set()
+    broad_agent_change = False
+
+    for raw in changed_paths:
+        p = raw.strip().replace("\\", "/")
+        if not p:
+            continue
+        prefix = "java-agent/acceptance/vulhub/"
+        if p.startswith(prefix):
+            rel = p[len(prefix):]
+            if rel in all_scripts:
+                direct.add(rel)
+            continue
+        if not p.startswith("java-agent/"):
+            continue
+        low = p.lower()
+        if "/src/test/" in low or low.endswith(".md"):
+            continue
+        if p.startswith("java-agent/agent-java8/"):
+            affected_lines.add("java8")
+        elif p.startswith("java-agent/agent-java11/"):
+            affected_lines.add("java11")
+        elif p.startswith("java-agent/agent-java17/"):
+            affected_lines.add("java17")
+        elif p.startswith("java-agent/agent-jdk25/"):
+            affected_lines.add("jdk25")
+        else:
+            affected_lines.update(("java8", "java11", "java17", "jdk25"))
+
+        matched_family = False
+        for needles, tags in SOURCE_PATH_TAG_RULES:
+            if any(n in low for n in needles):
+                wanted_tags.update(tags)
+                matched_family = True
+        if not matched_family:
+            broad_agent_change = True
+
+    if not direct and not wanted_tags and not broad_agent_change:
+        return []
+
+    selected: list[str] = []
+    for rel in all_scripts:
+        if rel in direct:
+            selected.append(rel)
+            continue
+        script_path = scripts_root / rel
+        text = script_path.read_text(encoding="utf-8", errors="ignore") if script_path.is_file() else ""
+        line = infer_script_line(rel, text)
+        if affected_lines and line not in affected_lines and line != "all":
+            continue
+        if broad_agent_change:
+            selected.append(rel)
+            continue
+        tags = set(infer_script_tags(rel, text))
+        if tags & wanted_tags:
+            selected.append(rel)
+    return selected
+
+
+def git_changed_paths(since_ref: str, repo_root: Path = ROOT) -> list[str]:
+    paths: set[str] = set()
+    for cmd in (
+        ["git", "diff", "--name-only", since_ref],
+        ["git", "diff", "--name-only", "--cached"],
+        ["git", "ls-files", "--others", "--exclude-standard"],
+    ):
+        proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
+        if proc.returncode == 0:
+            paths.update(line.strip() for line in proc.stdout.splitlines() if line.strip())
+    return sorted(paths)
 
 
 AGENT_JAR_PATHS = (
@@ -394,6 +708,37 @@ def is_owned_target_image(tag: str, referenced: set[str], loaded: set[str]) -> b
     return tag in referenced or tag in loaded or tag.lower().startswith("vulhub/")
 
 
+def compute_future_image_needs(
+    scripts: list[str],
+    scripts_root: Path = VULHUB_SCRIPTS_DIR,
+) -> list[set[str]]:
+    """For each index i in `scripts`, return the set of images referenced by scripts[i+1:]."""
+    per_script = [
+        set(extract_referenced_images((scripts_root / s).read_text(encoding="utf-8", errors="ignore")))
+        if (scripts_root / s).is_file()
+        else set()
+        for s in scripts
+    ]
+    future: list[set[str]] = [set() for _ in scripts]
+    acc: set[str] = set()
+    for i in range(len(scripts) - 1, -1, -1):
+        future[i] = set(acc)
+        acc |= per_script[i]
+    return future
+
+
+def remove_docker_images(tags: list[str], *, force: bool = False) -> list[str]:
+    removed: list[str] = []
+    for tag in sorted(set(tags)):
+        if is_protected_image(tag):
+            continue
+        rmi_cmd = ["docker", "rmi", "-f", tag] if force else ["docker", "rmi", tag]
+        rm = subprocess.run(rmi_cmd, capture_output=True, text=True)
+        if rm.returncode == 0:
+            removed.append(tag)
+    return removed
+
+
 def run_single_target(
     rel_script: str,
     *,
@@ -406,10 +751,14 @@ def run_single_target(
     force_cleanup: bool = False,
     prune_dangling: bool = False,
     fingerprint: str = "",
+    future_needed_images: set[str] | None = None,
+    retained_images: set[str] | None = None,
 ) -> TargetResult:
     script_path = VULHUB_SCRIPTS_DIR / rel_script
     log_file = run_dir / "logs" / (rel_script.replace("/", "__") + ".log")
     log_file.parent.mkdir(parents=True, exist_ok=True)
+    future_needed = future_needed_images or set()
+    retained = retained_images if retained_images is not None else set()
 
     free_before = root_free_gb("/")
     if free_before < min_root_free_gb:
@@ -499,7 +848,8 @@ def run_single_target(
         signal.signal(signal.SIGTERM, prev_sigterm)
         if proc is not None and proc.poll() is None:
             _terminate_process_group(proc)
-        # Archive newly introduced target-owned images to external storage and reclaim root `/`.
+        # Archive newly introduced target-owned images to external storage and reclaim root `/`
+        # unless an upcoming target in this same run needs the image and disk headroom is healthy.
         try:
             after_tags = docker_image_tags()
             loaded_set = set(loaded)
@@ -514,10 +864,24 @@ def run_single_target(
                         archived.append(tag)
                         cache_dir_free = root_free_gb(str(cache_dir))
                 if not keep_images:
+                    if not interrupted and tag in future_needed and root_free_gb("/") >= (min_root_free_gb + 4.0):
+                        retained.add(tag)
+                    else:
+                        rmi_cmd = ["docker", "rmi", "-f", tag] if force_cleanup else ["docker", "rmi", tag]
+                        rm = subprocess.run(rmi_cmd, capture_output=True, text=True)
+                        if rm.returncode == 0:
+                            removed.append(tag)
+                            retained.discard(tag)
+            # Evict any previously retained images no longer needed by upcoming targets (or if disk gets tight).
+            if not keep_images and retained:
+                tight_disk = root_free_gb("/") < (min_root_free_gb + 4.0)
+                to_evict = sorted(t for t in retained if interrupted or tight_disk or t not in future_needed)
+                for tag in to_evict:
                     rmi_cmd = ["docker", "rmi", "-f", tag] if force_cleanup else ["docker", "rmi", tag]
                     rm = subprocess.run(rmi_cmd, capture_output=True, text=True)
                     if rm.returncode == 0:
                         removed.append(tag)
+                    retained.discard(tag)
             if not keep_images and prune_dangling:
                 after_dangling = docker_dangling_ids()
                 new_dangling = sorted(after_dangling - before_dangling)
@@ -587,8 +951,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Disk-safe OhMyRASP Vulhub Java acceptance runner.")
     parser.add_argument("--smoke", action="store_true", help="Run the 5 curated representative Vulhub targets (~3-5 min).")
     parser.add_argument("--filter", action="append", default=[], help="Filter scripts by substring or glob (repeatable).")
+    parser.add_argument("--tag", action="append", default=[], help="Filter scripts by inferred rule/line tag (e.g. xxe, jndi, java8; repeatable).")
+    parser.add_argument("--impacted", nargs="?", const="HEAD", default=None, help="Select only scripts impacted by changes since GIT_REF (default: HEAD / working tree).")
     parser.add_argument("--shard", default=None, help="Run shard INDEX/TOTAL (e.g. 1/8) for parallel CI matrix jobs.")
     parser.add_argument("--resume", default=None, help="Skip targets already marked passed in a previous summary.json.")
+    parser.add_argument("--stale-only", action="store_true", help="Skip targets already freshly passed in verified-state.json for current script + agent sources.")
+    parser.add_argument("--status", action="store_true", help="Print machine-verified freshness summary from verified-state.json and exit.")
     parser.add_argument("--skip-legacy", action="store_true", help="Skip Java 6/7 *-legacy.sh boundary scripts.")
     parser.add_argument("--only-legacy", action="store_true", help="Run only Java 6/7 *-legacy.sh boundary scripts.")
     parser.add_argument("--cache-dir", default=None, help="External cache directory (default: /mnt/s2510082/oh-my-rasp if writable).")
@@ -611,29 +979,80 @@ def main(argv: list[str] | None = None) -> int:
     if args.filter and not globally_selected:
         print(f"[vulhub] error: --filter {args.filter!r} matched 0 acceptance scripts", file=sys.stderr)
         return 2
-    selected = apply_shard(globally_selected, args.shard)
+
+    if args.tag:
+        wanted = {t.strip().lower() for t in args.tag if t.strip()}
+        tagged: list[str] = []
+        for s in globally_selected:
+            text = (VULHUB_SCRIPTS_DIR / s).read_text(encoding="utf-8", errors="ignore")
+            if set(infer_script_tags(s, text)) & wanted:
+                tagged.append(s)
+        globally_selected = tagged
+        if not globally_selected:
+            print(f"[vulhub] error: --tag {args.tag!r} matched 0 acceptance scripts", file=sys.stderr)
+            return 2
+
+    if args.impacted is not None:
+        changed = git_changed_paths(args.impacted)
+        globally_selected = impacted_scripts_from_paths(changed, globally_selected)
+
+    cache_dir = resolve_cache_dir(args.cache_dir)
+    verified_targets = load_verified_state(cache_dir)
+    recorded_durations = {
+        k: float(v["duration_sec"])
+        for k, v in verified_targets.items()
+        if isinstance(v, dict) and isinstance(v.get("duration_sec"), (int, float)) and v["duration_sec"] > 0
+    }
+    selected = apply_shard(globally_selected, args.shard, durations=recorded_durations)
     already_passed = load_passed_from_resume(Path(args.resume)) if args.resume else {}
+
+    if args.status:
+        buckets = {"fresh_passed": [], "stale": [], "failed": [], "never_run": []}
+        for s in selected:
+            buckets[target_freshness(s, verified_targets)].append(s)
+        print(
+            f"Verified state ({verified_state_path(cache_dir)}): "
+            f"fresh_passed={len(buckets['fresh_passed'])}, stale={len(buckets['stale'])}, "
+            f"failed={len(buckets['failed'])}, never_run={len(buckets['never_run'])}, total={len(selected)}"
+        )
+        for label in ("failed", "stale", "never_run"):
+            if buckets[label]:
+                preview = ", ".join(buckets[label][:10])
+                more = f" (+{len(buckets[label]) - 10} more)" if len(buckets[label]) > 10 else ""
+                print(f"  {label}: {preview}{more}")
+        return 0
+
+    if args.stale_only:
+        selected = [s for s in selected if target_freshness(s, verified_targets) != "fresh_passed"]
 
     if args.list:
         for s in selected:
-            mark = " [resumed-skip]" if is_resumable_pass(s, already_passed) else ""
+            mark = ""
+            if is_resumable_pass(s, already_passed):
+                mark = " [resumed-skip]"
+            elif target_freshness(s, verified_targets) == "fresh_passed":
+                mark = " [fresh]"
             print(f"{s}{mark}")
         print(f"Total selected: {len(selected)}")
         return 0
 
-    cache_dir = resolve_cache_dir(args.cache_dir)
     run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_dir = cache_dir / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / "images").mkdir(parents=True, exist_ok=True)
     (cache_dir / "gradle-home").mkdir(parents=True, exist_ok=True)
+    git_head = current_git_head()
 
     meta = {
         "run_id": run_id,
+        "git_head": git_head,
         "cache_dir": str(cache_dir),
         "shard": args.shard,
         "smoke": args.smoke,
         "filters": args.filter,
+        "tags": args.tag,
+        "impacted": args.impacted,
+        "stale_only": args.stale_only,
         "min_root_free_gb": args.min_root_free_gb,
         "archive_images": not args.no_image_archive,
         "keep_images": args.keep_images,
@@ -650,51 +1069,64 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_build and selected:
         prebuild_agent_jars(gradle_home)
 
-    results: list[TargetResult] = []
-    for idx, rel_script in enumerate(selected, 1):
-        fp = target_fingerprint(rel_script)
-        if is_resumable_pass(rel_script, already_passed):
-            results.append(
-                TargetResult(
-                    script=rel_script,
-                    status="skipped",
-                    exit_code=0,
-                    duration_sec=0.0,
-                    images_loaded=[],
-                    images_archived=[],
-                    images_removed=[],
-                    root_free_gb_after=root_free_gb("/"),
-                    log_file="",
-                    error="resumed (already passed with matching fingerprint)",
-                    fingerprint=fp,
-                )
-            )
-            continue
+    runnable_queue = [s for s in selected if not is_resumable_pass(s, already_passed)]
+    future_by_script = dict(zip(runnable_queue, compute_future_image_needs(runnable_queue)))
+    retained_images: set[str] = set()
 
-        print(f"[{idx}/{len(selected)}] running {rel_script} (root free={root_free_gb('/')} GB)...", flush=True)
-        res = run_single_target(
-            rel_script,
-            cache_dir=cache_dir,
-            run_dir=run_dir,
-            min_root_free_gb=args.min_root_free_gb,
-            timeout_sec=args.timeout,
-            archive_images=not args.no_image_archive,
-            keep_images=args.keep_images,
-            force_cleanup=args.force_cleanup,
-            prune_dangling=args.prune_dangling,
-            fingerprint=fp,
-        )
-        results.append(res)
-        print(
-            f"[{idx}/{len(selected)}] {res.status.upper()} {rel_script} in {res.duration_sec:.1f}s "
-            f"(loaded={len(res.images_loaded)}, archived={len(res.images_archived)}, removed={len(res.images_removed)}, "
-            f"root_free={res.root_free_gb_after:.1f}GB)",
-            flush=True,
-        )
-        write_reports(run_dir, meta, results)
-        if res.status == "disk_abort":
-            print(f"[vulhub] ABORT: {res.error}", file=sys.stderr)
-            break
+    results: list[TargetResult] = []
+    try:
+        for idx, rel_script in enumerate(selected, 1):
+            fp = target_fingerprint(rel_script)
+            if is_resumable_pass(rel_script, already_passed):
+                results.append(
+                    TargetResult(
+                        script=rel_script,
+                        status="skipped",
+                        exit_code=0,
+                        duration_sec=0.0,
+                        images_loaded=[],
+                        images_archived=[],
+                        images_removed=[],
+                        root_free_gb_after=root_free_gb("/"),
+                        log_file="",
+                        error="resumed (already passed with matching fingerprint)",
+                        fingerprint=fp,
+                    )
+                )
+                continue
+
+            print(f"[{idx}/{len(selected)}] running {rel_script} (root free={root_free_gb('/')} GB)...", flush=True)
+            res = run_single_target(
+                rel_script,
+                cache_dir=cache_dir,
+                run_dir=run_dir,
+                min_root_free_gb=args.min_root_free_gb,
+                timeout_sec=args.timeout,
+                archive_images=not args.no_image_archive,
+                keep_images=args.keep_images,
+                force_cleanup=args.force_cleanup,
+                prune_dangling=args.prune_dangling,
+                fingerprint=fp,
+                future_needed_images=future_by_script.get(rel_script, set()),
+                retained_images=retained_images,
+            )
+            results.append(res)
+            record_verified_result(verified_targets, res, run_id, git_head)
+            save_verified_state(cache_dir, verified_targets)
+            print(
+                f"[{idx}/{len(selected)}] {res.status.upper()} {rel_script} in {res.duration_sec:.1f}s "
+                f"(loaded={len(res.images_loaded)}, archived={len(res.images_archived)}, removed={len(res.images_removed)}, "
+                f"retained={len(retained_images)}, root_free={res.root_free_gb_after:.1f}GB)",
+                flush=True,
+            )
+            write_reports(run_dir, meta, results)
+            if res.status == "disk_abort":
+                print(f"[vulhub] ABORT: {res.error}", file=sys.stderr)
+                break
+    finally:
+        if not args.keep_images and retained_images:
+            remove_docker_images(list(retained_images), force=args.force_cleanup)
+            retained_images.clear()
 
     summary_json, summary_md = write_reports(run_dir, meta, results)
     latest_link = cache_dir / "runs" / "latest"

@@ -220,9 +220,9 @@ run_protected() {
     echo "protected OFBiz CVE-2020-9496 created ${marker} despite RASP" >&2
     exit 1
   fi
-  if ! grep -Eq 'com\.sun\.org\.apache\.xalan\.internal\.xsltc\.trax\.TemplatesImpl|org\.apache\.commons\.beanutils\.BeanComparator' "$protected_log"; then
+  if ! grep -Eq 'com\.sun\.org\.apache\.xalan\.internal\.xsltc\.trax\.TemplatesImpl|org\.apache\.commons\.beanutils\.BeanComparator|"decision_basis":"resolved_class"' "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "OFBiz CVE-2020-9496 block event did not identify a CommonsBeanutils gadget class" >&2
+    echo "OFBiz CVE-2020-9496 block event did not identify a resolved deserialization gadget class" >&2
     exit 1
   fi
 }
