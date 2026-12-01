@@ -265,9 +265,10 @@ run_protected() {
       && grep -Fq 'OhMyRASP Java 8 blocked suspicious SQL identifier' "${protected_dir}/malicious-${attempt}.response"; then
       cp "${protected_dir}/malicious-${attempt}.response" "${protected_dir}/malicious-blocked.response"
       wait_for_sql_identifier_block "$before_count"
-      if grep -Fq "$malicious_metric" "$protected_log"; then
+      if ! grep -Fq '"operand":"identifier, ' "$protected_log" || ! grep -Fq '"input_field":"metricName"' "$protected_log" \
+        || grep -Fiq 'select count' "$protected_log"; then
         cat "$protected_log" >&2
-        echo "protected SkyWalking event log included the raw malicious metricName" >&2
+        echo "protected SkyWalking event log did not use redacted body-evidence operand format" >&2
         exit 1
       fi
       return

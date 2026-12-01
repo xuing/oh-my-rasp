@@ -220,9 +220,9 @@ run_protected() {
     echo "protected ColdFusion CVE-2023-29300 still connected to LDAP listener" >&2
     exit 1
   fi
-  if grep -Fq 'host.docker.internal' "$protected_log"; then
+  if ! grep -Fq '"operand":"payload, ' "$protected_log" || ! grep -Fq '"input_field":"argumentCollection"' "$protected_log"; then
     cat "$protected_log" >&2 || true
-    echo "ColdFusion CVE-2023-29300 block event leaked the LDAP endpoint" >&2
+    echo "ColdFusion CVE-2023-29300 block event did not use redacted body-evidence operand format" >&2
     exit 1
   fi
 }

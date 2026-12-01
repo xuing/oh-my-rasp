@@ -208,19 +208,26 @@ public final class XmlCatalogResolution {
       for (ClassLoader loader = start; loader != null; loader = loader.getParent()) {
         if (loader instanceof URLClassLoader) {
           for (URL location : ((URLClassLoader) loader).getURLs()) {
-            if ("file".equals(location.getProtocol()) && archive.equals(location.toURI())) return true;
+            if (dest.nested == null) {
+              if ("file".equals(location.getProtocol()) && archive.equals(location.toURI())) return true;
+            } else if (nestedJarLocationMatches(location, dest)) {
+              return true;
+            }
           }
         }
-        if (SystemArchiveOrigins.contains(loader, archive)) {
+        if ((dest.nested == null || isStandardNestedArchive(dest.nested))
+            && SystemArchiveOrigins.contains(loader, archive)) {
           return true;
         }
-        if (localResourceMatches(loader, archive, entryPath)) {
+        if (localResourceMatches(loader, dest, entryPath)) {
           return true;
         }
       }
       ClassLoader sys = ClassLoader.getSystemClassLoader();
       if (tccl != null && sys != null) {
-        if (SystemArchiveOrigins.contains(sys, archive) || localResourceMatches(sys, archive, entryPath)) {
+        if (((dest.nested == null || isStandardNestedArchive(dest.nested))
+                && SystemArchiveOrigins.contains(sys, archive))
+            || localResourceMatches(sys, dest, entryPath)) {
           return true;
         }
       }
@@ -230,16 +237,58 @@ public final class XmlCatalogResolution {
     return false;
   }
 
+  private static boolean isStandardNestedArchive(URI nested) {
+    if (nested == null) return false;
+    String p = nested.getPath();
+    return p != null && (p.startsWith("BOOT-INF/lib/") || p.equals("BOOT-INF/classes")
+        || p.startsWith("WEB-INF/lib/") || p.equals("WEB-INF/classes")
+        || p.startsWith("LIB-INF/"));
+  }
+
+  private static boolean nestedJarLocationMatches(URL location, Entry dest) {
+    if (location == null || dest.nested == null || !"jar".equals(location.getProtocol())
+        || location.getQuery() != null || location.getRef() != null) {
+      return false;
+    }
+    String raw = location.getPath();
+    if (raw == null || !raw.endsWith("!/")) return false;
+    String trimmed = raw.substring(0, raw.length() - 2);
+    int split = trimmed.indexOf("!/");
+    if (split < 0 || trimmed.indexOf("!/", split + 2) >= 0) return false;
+    try {
+      URI outer = parseLocalArchiveUri(trimmed.substring(0, split));
+      URI nested = new URI(trimmed.substring(split + 2));
+      return outer != null && relativePath(nested) && dest.archive.equals(outer) && dest.nested.equals(nested);
+    } catch (URISyntaxException invalid) {
+      return false;
+    }
+  }
+
+  private static boolean isLocalClassLoaderUrl(URL location) {
+    if (location == null) return false;
+    String protocol = location.getProtocol();
+    if ("file".equals(protocol)) return true;
+    if (!"jar".equals(protocol) || location.getQuery() != null || location.getRef() != null) return false;
+    String raw = location.getPath();
+    int split = raw == null ? -1 : raw.indexOf("!/");
+    if (split < 0) return false;
+    try {
+      return parseLocalArchiveUri(raw.substring(0, split)) != null;
+    } catch (URISyntaxException invalid) {
+      return false;
+    }
+  }
+
   /**
    * Verifies resource-only or shadowed JARs on a local classloader (such as {@code java -jar}
    * {@code MANIFEST.MF Class-Path} entries whose classes are shadowed by an earlier JAR) without
    * ever consulting remote classloader URLs or mutable system properties.
    */
-  private static boolean localResourceMatches(ClassLoader loader, URI archive, String entryPath) {
+  private static boolean localResourceMatches(ClassLoader loader, Entry dest, String entryPath) {
     if (loader == null || entryPath == null || entryPath.isEmpty()) return false;
     if (loader instanceof URLClassLoader) {
       for (URL location : ((URLClassLoader) loader).getURLs()) {
-        if (!"file".equals(location.getProtocol())) return false;
+        if (!isLocalClassLoaderUrl(location)) return false;
       }
     } else if (loader != ClassLoader.getSystemClassLoader() || loader.getClass().getClassLoader() != null) {
       return false;
@@ -248,7 +297,7 @@ public final class XmlCatalogResolution {
       java.util.Enumeration<URL> resources = loader.getResources(entryPath);
       while (resources != null && resources.hasMoreElements()) {
         Entry resolved = entry(resources.nextElement());
-        if (resolved != null && archive.equals(resolved.archive) && entryPath.equals(resolved.path.getPath())) {
+        if (resolved != null && dest.sameArchive(resolved) && entryPath.equals(resolved.path.getPath())) {
           return true;
         }
       }
@@ -292,7 +341,10 @@ public final class XmlCatalogResolution {
     String scheme = target.getProtocol();
     if ("jar".equals(scheme)) {
       Entry local = entry(target);
-      return local == null ? "jar:" : "jar:" + local.archive + "!/" + local.path;
+      if (local == null) return "jar:";
+      return local.nested == null
+          ? "jar:" + local.archive + "!/" + local.path
+          : "jar:" + local.archive + "!/" + local.nested + "!/" + local.path;
     }
     String host = target.getHost();
     StringBuilder id = new StringBuilder(scheme).append(':');
@@ -311,19 +363,36 @@ public final class XmlCatalogResolution {
     return null;
   }
 
+  private static URI parseLocalArchiveUri(String text) throws URISyntaxException {
+    URI archive = new URI(text);
+    if (!"file".equalsIgnoreCase(archive.getScheme()) || archive.isOpaque()
+        || archive.getRawAuthority() != null || archive.getQuery() != null || archive.getFragment() != null
+        || !archive.getPath().startsWith("/") || archive.getPath().startsWith("//")
+        || !archive.equals(archive.normalize())) {
+      return null;
+    }
+    return archive;
+  }
+
   private static Entry entry(URL target) {
     if (target == null || !"jar".equals(target.getProtocol()) || target.getQuery() != null || target.getRef() != null) return null;
     String path = target.getPath();
     int split = path == null ? -1 : path.indexOf("!/");
-    if (split < 0 || path.indexOf("!/", split + 2) >= 0) return null;
+    if (split < 0) return null;
+    int split2 = path.indexOf("!/", split + 2);
+    if (split2 >= 0 && path.indexOf("!/", split2 + 2) >= 0) return null;
     try {
-      URI entryPath = new URI(path.substring(split + 2));
-      URI archive = new URI(path.substring(0, split));
-      if (!relativePath(entryPath) || !"file".equalsIgnoreCase(archive.getScheme()) || archive.isOpaque()
-          || archive.getRawAuthority() != null || archive.getQuery() != null || archive.getFragment() != null
-          || !archive.getPath().startsWith("/") || archive.getPath().startsWith("//")
-          || !archive.equals(archive.normalize())) return null;
-      return new Entry(archive, entryPath);
+      URI archive = parseLocalArchiveUri(path.substring(0, split));
+      if (archive == null) return null;
+      if (split2 < 0) {
+        URI entryPath = new URI(path.substring(split + 2));
+        if (!relativePath(entryPath)) return null;
+        return new Entry(archive, null, entryPath);
+      }
+      URI nested = new URI(path.substring(split + 2, split2));
+      URI entryPath = new URI(path.substring(split2 + 2));
+      if (!relativePath(nested) || !relativePath(entryPath)) return null;
+      return new Entry(archive, nested, entryPath);
     } catch (URISyntaxException invalid) {
       return null;
     }
@@ -366,16 +435,22 @@ public final class XmlCatalogResolution {
 
   private static final class Entry implements DocumentOrigin {
     final URI archive;
+    final URI nested;
     final URI path;
-    Entry(URI archive, URI path) {
+    Entry(URI archive, URI nested, URI path) {
       this.archive = archive;
+      this.nested = nested;
       this.path = path;
+    }
+    boolean sameArchive(Entry other) {
+      return other != null && archive.equals(other.archive)
+          && (nested == null ? other.nested == null : nested.equals(other.nested));
     }
     boolean isDtd() {
       return path.getPath().endsWith(".dtd");
     }
     boolean sameDirectory(Entry dest) {
-      if (!archive.equals(dest.archive)) return false;
+      if (!sameArchive(dest)) return false;
       String p = path.getPath();
       String d = dest.path.getPath();
       int slash = p.lastIndexOf('/');
@@ -383,7 +458,7 @@ public final class XmlCatalogResolution {
       return d.startsWith(dir) && d.indexOf('/', dir.length()) < 0;
     }
     boolean containsReference(String literal, Entry dest) {
-      if (literal == null || !archive.equals(dest.archive)) return false;
+      if (literal == null || !sameArchive(dest)) return false;
       try {
         URI relative = new URI(literal);
         return relativePath(relative) && path.resolve(relative).normalize().equals(dest.path);
