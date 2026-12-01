@@ -309,7 +309,7 @@ fn the_daemon_reloads_its_own_golden_documents_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.json");
         let golden = fs::read_to_string(contracts().join(format!("control/{name}.json"))).unwrap();
-        fs::write(&path, &golden).unwrap();
+        crate::util::atomic_write_file(&path, golden.as_bytes(), 0o600).unwrap();
 
         let ctrl = Controller::load_or_init(&path, Mode::Off).unwrap();
 
@@ -397,7 +397,8 @@ fn the_daemon_reads_the_hand_edited_control_documents_and_writes_the_canonical_m
     for name in &documents {
         let work = tempfile::tempdir().unwrap();
         let path = work.path().join("control.json");
-        fs::copy(dir.join(format!("{name}.json")), &path).unwrap();
+        let raw = fs::read(dir.join(format!("{name}.json"))).unwrap();
+        crate::util::atomic_write_file(&path, &raw, 0o600).unwrap();
         let original: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
 
         // A reinitialised file would hold the default mode and revision 1; every document here

@@ -40,6 +40,22 @@ final class BackportProcessNetworkHooks {
 
   private BackportProcessNetworkHooks() {}
 
+  private static String joinArgs(String[] args) {
+    if (args == null || args.length == 0) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < args.length; i++) {
+      if (i > 0) {
+        sb.append(' ');
+      }
+      if (args[i] != null) {
+        sb.append(args[i]);
+      }
+    }
+    return sb.toString();
+  }
+
   static final Pattern SHELL =
       Pattern.compile(
           "(?i)(?:^|[/\\\\])(?:sh|bash|dash|ash|zsh|ksh|cmd(?:\\.exe)?|powershell(?:\\.exe)?|pwsh(?:\\.exe)?)$");
@@ -84,6 +100,9 @@ final class BackportProcessNetworkHooks {
     Finding finding = classifyCommand(argv);
     if (finding == null) {
       recordRuleTiming(ORD_COMMAND_EXPLOIT, false, started);
+      if (BackportSemanticHooks.isActive()) {
+        BackportSemanticHooks.probeCommand("ProcessImpl.start", joinArgs(argv));
+      }
       return;
     }
     String api = io.ohmyrasp.agent.process.ProcessLaunch.api();
@@ -140,6 +159,7 @@ final class BackportProcessNetworkHooks {
     Finding finding = classifyJndiLookup(url, operation);
     if (finding == null) {
       recordRuleTiming(ORD_JNDI_DISABLE_ALL, false, started);
+      BackportSemanticHooks.probeJndi(operation, url);
       return;
     }
     boolean block = shouldBlock(finding);
@@ -196,6 +216,12 @@ final class BackportProcessNetworkHooks {
     Finding finding = classifyUrlOpen(uri, origin, peer, HttpTransportObservation.changedOrigin(exchange, uri));
     if (finding == null) {
       recordRuleTiming(ORD_SSRF_COMMON, false, started);
+      if (BackportSemanticHooks.isActive()) {
+        // When `origin != null`, this exchange was submitted asynchronously by a request whose
+        // servlet object may not match this worker thread; never read the worker's request.
+        BackportSemanticHooks.probeSsrf(
+            "HTTP.acquireExchange", uri == null ? "" : uri.toString(), origin == null);
+      }
       return;
     }
     // An exchange submitted inside a request carries it (origin): inside a request on whatever thread runs it.
@@ -272,6 +298,10 @@ final class BackportProcessNetworkHooks {
     Finding finding = classifyUrlOpen(url, requestUrls(), peer, redirected);
     if (finding == null) {
       recordRuleTiming(ORD_SSRF_COMMON, false, started);
+      if (BackportSemanticHooks.isActive()) {
+        BackportSemanticHooks.probeSsrf(
+            write ? "HTTP.writeRequest" : "HTTP.connect", url == null ? "" : url.toExternalForm());
+      }
       return;
     }
     boolean block = shouldBlock(finding);
@@ -294,6 +324,9 @@ final class BackportProcessNetworkHooks {
     Finding finding = classifyUrlOpen(url);
     if (finding == null) {
       recordRuleTiming(ORD_SSRF_COMMON, false, started);
+      if (BackportSemanticHooks.isActive()) {
+        BackportSemanticHooks.probeSsrf("URL.openConnection", url == null ? "" : String.valueOf(url));
+      }
       return;
     }
     boolean block = shouldBlock(finding);
@@ -394,6 +427,9 @@ final class BackportProcessNetworkHooks {
     Finding finding = classifyCommand(command);
     if (finding == null) {
       recordRuleTiming(ORD_COMMAND_EXPLOIT, false, started);
+      if (BackportSemanticHooks.isActive()) {
+        BackportSemanticHooks.probeCommand(hook, joinArgs(command));
+      }
       return;
     }
     Decision decision = decide(finding, false);

@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.decision;
 import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.semantic.SemanticConfig;
 import java.util.Collections;
 import java.util.Map;
 
@@ -23,6 +24,9 @@ public final class ControlSnapshot {
   public final long revision;
   public final String rawPolicyJson;
   public final String agentId;
+  public final SemanticConfig decisionModel;
+  /** Monotonic state generation embedded atomically in every published snapshot. */
+  public final long generation;
 
   public ControlSnapshot(
       StartupSettings.Mode mode,
@@ -33,6 +37,53 @@ public final class ControlSnapshot {
       long revision,
       String rawPolicyJson,
       String agentId) {
+    this(
+        mode,
+        standalone,
+        hostOutsideRequestBlocks,
+        policyPermitsOutsideBlock,
+        algorithms,
+        revision,
+        rawPolicyJson,
+        agentId,
+        SemanticConfig.DISABLED,
+        1L);
+  }
+
+  public ControlSnapshot(
+      StartupSettings.Mode mode,
+      boolean standalone,
+      boolean hostOutsideRequestBlocks,
+      boolean policyPermitsOutsideBlock,
+      Map<String, Boolean> algorithms,
+      long revision,
+      String rawPolicyJson,
+      String agentId,
+      SemanticConfig decisionModel) {
+    this(
+        mode,
+        standalone,
+        hostOutsideRequestBlocks,
+        policyPermitsOutsideBlock,
+        algorithms,
+        revision,
+        rawPolicyJson,
+        agentId,
+        decisionModel,
+        1L);
+  }
+
+  public ControlSnapshot(
+      StartupSettings.Mode mode,
+      boolean standalone,
+      boolean hostOutsideRequestBlocks,
+      boolean policyPermitsOutsideBlock,
+      Map<String, Boolean> algorithms,
+      long revision,
+      String rawPolicyJson,
+      String agentId,
+      SemanticConfig decisionModel,
+      long generation) {
     this.mode = mode;
     this.standalone = standalone;
     this.hostOutsideRequestBlocks = hostOutsideRequestBlocks;
@@ -42,10 +93,20 @@ public final class ControlSnapshot {
     this.revision = revision;
     this.rawPolicyJson = rawPolicyJson;
     this.agentId = agentId;
+    this.decisionModel = decisionModel == null ? SemanticConfig.DISABLED : decisionModel;
+    this.generation = generation;
   }
 
   public static ControlSnapshot startup(
       StartupSettings.Mode mode, boolean standalone, boolean hostOutsideRequestBlocks) {
+    return startup(mode, standalone, hostOutsideRequestBlocks, SemanticConfig.DISABLED);
+  }
+
+  public static ControlSnapshot startup(
+      StartupSettings.Mode mode,
+      boolean standalone,
+      boolean hostOutsideRequestBlocks,
+      SemanticConfig decisionModel) {
     return new ControlSnapshot(
         mode,
         standalone,
@@ -54,7 +115,8 @@ public final class ControlSnapshot {
         Collections.<String, Boolean>emptyMap(),
         0L,
         null,
-        null);
+        null,
+        decisionModel);
   }
 
   public static ControlSnapshot startup(StartupSettings.Mode mode) {
@@ -98,6 +160,42 @@ public final class ControlSnapshot {
    * onto this snapshot, using {@code startup} for fields whose absence reverts to startup defaults.
    */
   public ControlSnapshot apply(ControlDocument.Parsed parsed, ControlSnapshot startup) {
+    return apply(parsed, startup, true);
+  }
+
+  /**
+   * Produces the next immutable snapshot by applying a strictly parsed {@link ControlDocument.Parsed}
+   * onto this snapshot, using {@code startup} for fields whose absence reverts to startup defaults.
+   * When {@code trustedControlFile} is {@code false}, the entire untrusted update is rejected and
+   * this snapshot is returned unchanged.
+   */
+  public ControlSnapshot apply(
+      ControlDocument.Parsed parsed, ControlSnapshot startup, boolean trustedControlFile) {
+    SemanticConfig.BootstrapInfo fallback =
+        (startup != null
+                && (startup.decisionModel.endpoint != null || startup.decisionModel.unixSocket != null)
+                && startup.decisionModel.token != null)
+            ? new SemanticConfig.BootstrapInfo(
+                startup.decisionModel.endpoint,
+                startup.decisionModel.unixSocket,
+                startup.decisionModel.token)
+            : null;
+    return apply(parsed, startup, trustedControlFile, fallback);
+  }
+
+  /**
+   * Produces the next immutable snapshot with an atomically bumped {@link #generation} whenever
+   * mode, outside-request policy, per-algorithm switches, cloud policy, or semantic config changes.
+   * Rejects the entire update when {@code !trustedControlFile}.
+   */
+  public ControlSnapshot apply(
+      ControlDocument.Parsed parsed,
+      ControlSnapshot startup,
+      boolean trustedControlFile,
+      SemanticConfig.BootstrapInfo liveBootstrap) {
+    if (!trustedControlFile || parsed == null) {
+      return this;
+    }
     StartupSettings.Mode nextMode = parsed.mode != null ? parsed.mode : this.mode;
 
     boolean nextHostOutside;
@@ -128,6 +226,17 @@ public final class ControlSnapshot {
     }
 
     String nextAgentId = parsed.agentId != null ? parsed.agentId : this.agentId;
+    SemanticConfig nextDecision =
+        SemanticConfig.resolveManaged(
+            parsed.decisionModel, startup.decisionModel, true, liveBootstrap);
+    boolean changed =
+        nextMode != this.mode
+            || nextHostOutside != this.hostOutsideRequestBlocks
+            || nextPolicyPermitsOutside != this.policyPermitsOutsideBlock
+            || !nextAlgorithms.equals(this.algorithms)
+            || (nextPolicyJson == null ? this.rawPolicyJson != null : !nextPolicyJson.equals(this.rawPolicyJson))
+            || !this.decisionModel.samePolicy(nextDecision);
+    long nextGen = changed ? this.generation + 1L : this.generation;
     return new ControlSnapshot(
         nextMode,
         this.standalone,
@@ -136,6 +245,40 @@ public final class ControlSnapshot {
         nextAlgorithms,
         nextRevision,
         nextPolicyJson,
-        nextAgentId);
+        nextAgentId,
+        nextDecision,
+        nextGen);
+  }
+
+  /** Returns a copy with updated {@link #decisionModel} and atomically bumped {@link #generation}. */
+  public ControlSnapshot withDecisionModel(SemanticConfig nextDecision) {
+    SemanticConfig resolved = nextDecision == null ? SemanticConfig.DISABLED : nextDecision;
+    boolean changed = !this.decisionModel.samePolicy(resolved);
+    return new ControlSnapshot(
+        this.mode,
+        this.standalone,
+        this.hostOutsideRequestBlocks,
+        this.policyPermitsOutsideBlock,
+        this.algorithms,
+        this.revision,
+        this.rawPolicyJson,
+        this.agentId,
+        resolved,
+        changed ? this.generation + 1L : this.generation);
+  }
+
+  /** Returns a copy carrying an explicit monotonic {@link #generation}. */
+  public ControlSnapshot withGeneration(long nextGeneration) {
+    return new ControlSnapshot(
+        this.mode,
+        this.standalone,
+        this.hostOutsideRequestBlocks,
+        this.policyPermitsOutsideBlock,
+        this.algorithms,
+        this.revision,
+        this.rawPolicyJson,
+        this.agentId,
+        this.decisionModel,
+        nextGeneration);
   }
 }

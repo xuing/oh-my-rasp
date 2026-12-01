@@ -235,15 +235,15 @@ public final class EventRedactor {
         }
         decoded = next;
       }
-      if (decoded.indexOf("://") >= 0) {
+      if (decoded.indexOf("://") >= 0 || decoded.indexOf('?') >= 0) {
         String scrubbedDecoded = redactRequestUri(decoded);
         if (!scrubbedDecoded.equals(decoded)) {
           return scrubbedDecoded;
         }
       }
     }
-    if (val.indexOf("://") >= 0) {
-      return Redaction.redactedUrls(val);
+    if (val.indexOf("://") >= 0 || val.indexOf('?') >= 0) {
+      return redactRequestUri(val);
     }
     return val;
   }
@@ -280,7 +280,7 @@ public final class EventRedactor {
    */
   public static String redactHeaderValue(String name, String value) {
     String normalized = name == null ? "" : RuleIds.asciiLowerTrim(name);
-    if (contains(SENSITIVE_HEADERS, normalized)) {
+    if (contains(SENSITIVE_HEADERS, normalized) || Redaction.namesCredential(name)) {
       if (value == null || isBlank(value)) {
         return "";
       }
@@ -293,11 +293,14 @@ public final class EventRedactor {
       }
       return MARKER;
     }
-    if (value == null || value.isEmpty() || (value.indexOf("://") < 0 && value.indexOf('%') < 0)) {
+    if (value == null || value.isEmpty()) {
       return value;
     }
     if (value.indexOf('?') >= 0) {
       return redactRequestUri(value);
+    }
+    if (value.indexOf("://") < 0 && value.indexOf('%') < 0) {
+      return value;
     }
     return redactPossiblyEncodedUrlValue(value);
   }
@@ -307,14 +310,14 @@ public final class EventRedactor {
     if (value == null || isBlank(value)) {
       return value;
     }
-    if (Redaction.isRedactedParameterName(name)) {
+    if (Redaction.isRedactedParameterName(name) || Redaction.namesCredential(name)) {
       return MARKER;
+    }
+    if (value.indexOf('?') >= 0) {
+      return redactRequestUri(value);
     }
     if (value.indexOf("://") < 0 && value.indexOf('%') < 0) {
       return value;
-    }
-    if (value.indexOf('?') >= 0 && value.indexOf("://") >= 0) {
-      return redactRequestUri(value);
     }
     return redactPossiblyEncodedUrlValue(value);
   }

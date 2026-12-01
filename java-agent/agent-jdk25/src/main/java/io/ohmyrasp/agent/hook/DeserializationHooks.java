@@ -104,6 +104,10 @@ final class DeserializationHooks {
         className, OhMyRaspHooks.currentRequest(), HookSupport.stackTraceClassNames());
     if (finding.isEmpty()) {
       HookEmission.recordRuleTiming(ORD_DESER_BLACKLIST, false, started);
+      if (SemanticHooks.isActive()) {
+        SemanticHooks.probeDeserialization(
+            "ObjectInputStream.serialFilter", className, OhMyRaspHooks.currentRequest());
+      }
       return;
     }
     boolean xmlRpc = XmlRpcReadScope.reads(stream);

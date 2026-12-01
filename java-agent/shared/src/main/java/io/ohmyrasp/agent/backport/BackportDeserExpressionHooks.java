@@ -102,6 +102,7 @@ final class BackportDeserExpressionHooks {
     String name = selected.getName();
     if (!StreamTypeNames.listed(name) || !BeanShellTypes.permitsTypeCheck(selected)) {
       recordRuleTiming(ORD_DESER_GADGET, false, started);
+      BackportSemanticHooks.probeDeserialization(hook, name);
       return false;
     }
     Finding finding = new Finding(rule("deserialization_gadget_class"), deserializationConfidence(name),
@@ -182,6 +183,7 @@ final class BackportDeserExpressionHooks {
     Finding finding = classifyScriptEval(script);
     if (finding == null) {
       recordRuleTiming(ORD_SCRIPT_RUNTIME, false, started);
+      BackportSemanticHooks.probeExpression("ScriptEngine.eval", script);
       return;
     }
     boolean block = shouldBlock(finding);
@@ -202,9 +204,11 @@ final class BackportDeserExpressionHooks {
     if (inactive()) return;
     if (RaspRuntime.detectionOff()) return;
     long started = System.nanoTime();
-    Finding finding = classifyJexlExpression(jexlSourceText(expression));
+    String source = jexlSourceText(expression);
+    Finding finding = classifyJexlExpression(source);
     if (finding == null) {
       recordRuleTiming(ORD_JEXL_RUNTIME, false, started);
+      BackportSemanticHooks.probeExpression("CommonsJEXL.evaluate", source);
       return;
     }
     boolean block = shouldBlock(finding);
@@ -225,9 +229,11 @@ final class BackportDeserExpressionHooks {
     if (inactive()) return;
     if (RaspRuntime.detectionOff()) return;
     long started = System.nanoTime();
-    Finding finding = classifyElExpression(elSourceText(expression));
+    String source = elSourceText(expression);
+    Finding finding = classifyElExpression(source);
     if (finding == null) {
       recordRuleTiming(ORD_EL_RUNTIME, false, started);
+      BackportSemanticHooks.probeExpression("UnifiedEL.evaluate", source);
       return;
     }
     boolean block = shouldBlock(finding);
@@ -469,6 +475,7 @@ final class BackportDeserExpressionHooks {
     Finding finding = classifyXxeEntity(name, systemId, basis);
     if (finding == null) {
       recordRuleTiming(ORD_XXE_PROTOCOL, false, started);
+      BackportSemanticHooks.probeXxe("XMLEntityManager.setupCurrentEntity", systemId);
       return;
     }
     boolean block = shouldBlock(finding);

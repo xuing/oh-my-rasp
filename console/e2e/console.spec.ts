@@ -189,6 +189,14 @@ async function setupConsole(page: Page, roles: string[] = ["admin"]) {
       state.applications.push(app as (typeof state.applications)[number]);
       return reply(app);
     }
+    if (request.method() === "DELETE" && path.includes("/settings/")) {
+      const idx = path.lastIndexOf("/settings/");
+      const scopePath = path.slice(0, idx + "/settings".length);
+      const key = decodeURIComponent(path.slice(idx + "/settings/".length));
+      delete savedSettings[`${scopePath}::${key}`];
+      record.status = 204;
+      return route.fulfill({ status: 204 });
+    }
     if (request.method() === "DELETE" && path.startsWith("/applications/")) return reply({});
     if (request.method() === "POST" && path.endsWith("/secret/rotate")) return reply({ ...state.applications[0], secret: "rotated-secret" });
     if (request.method() === "POST" && path.includes("/environments")) {
@@ -201,20 +209,82 @@ async function setupConsole(page: Page, roles: string[] = ["admin"]) {
     const applicationPath = "/applications/app_main/settings";
     const environmentPath = "/applications/app_main/environments/env_prod/settings";
     if (request.method() === "GET" && path === applicationPath) {
-      return reply({ items: [{ application_id: "app_main", key: "protection.hardening", value: { outside_request: "block", ...(savedSettings[path] ?? { mode: "monitor" }) } }] });
+      const dmSaved = savedSettings[`${path}::protection.decision_model`];
+      const dm = dmSaved ?? {
+        enabled: false,
+        provider: "jev",
+        endpoint: "https://api.typesafe.ai/v1/systemone",
+        model: "jev-latest",
+        api_key_configured: false,
+        block_threshold: 0.85,
+        log_threshold: 0.5,
+        timeout_ms: 1500,
+        fail_mode: "open",
+        trigger_mode: "suspicious_miss",
+        require_suspicious: true,
+        enabled_hooks: ["command", "deserialization", "expression", "fileupload", "jndi", "readfile", "request", "sql", "ssrf", "writefile", "xxe"],
+        uri_allowlist: [],
+        uri_excludelist: []
+      };
+      return reply({
+        items: [
+          { application_id: "app_main", key: "protection.hardening", value: { outside_request: "block", ...(savedSettings[`${path}::protection.hardening`] ?? { mode: "monitor" }) } },
+          {
+            application_id: "app_main",
+            key: "protection.decision_model",
+            value: dm,
+            updated_by: dmSaved ? "user_1" : "system"
+          }
+        ]
+      });
     }
     if (request.method() === "GET" && path === environmentPath) {
-      const row = savedSettings[path] ?? { mode: "monitor" };
+      const row = savedSettings[`${path}::protection.hardening`] ?? { mode: "monitor" };
       const inherited = !("outside_request" in row);
-      const applicationValue = savedSettings[applicationPath]?.outside_request ?? "block";
+      const applicationValue = savedSettings[`${applicationPath}::protection.hardening`]?.outside_request ?? "block";
+      const dmEnvSaved = savedSettings[`${path}::protection.decision_model`];
+      const dmAppSaved = savedSettings[`${applicationPath}::protection.decision_model`];
+      const dm = dmEnvSaved ?? dmAppSaved ?? {
+        enabled: false,
+        provider: "jev",
+        endpoint: "https://api.typesafe.ai/v1/systemone",
+        model: "jev-latest",
+        api_key_configured: false,
+        block_threshold: 0.85,
+        log_threshold: 0.5,
+        timeout_ms: 1500,
+        fail_mode: "open",
+        trigger_mode: "suspicious_miss",
+        require_suspicious: true,
+        enabled_hooks: ["command", "deserialization", "expression", "fileupload", "jndi", "readfile", "request", "sql", "ssrf", "writefile", "xxe"],
+        uri_allowlist: [],
+        uri_excludelist: []
+      };
       return reply({
-        items: [{ application_id: "app_main", environment_id: "env_prod", key: "protection.hardening", value: inherited ? { ...row, outside_request: applicationValue } : row, ...(inherited ? { inherited: ["outside_request"] } : {}) }]
+        items: [
+          { application_id: "app_main", environment_id: "env_prod", key: "protection.hardening", value: inherited ? { ...row, outside_request: applicationValue } : row, ...(inherited ? { inherited: ["outside_request"] } : {}) },
+          {
+            application_id: "app_main",
+            environment_id: "env_prod",
+            key: "protection.decision_model",
+            value: dm,
+            ...(dmEnvSaved ? {} : { inherited: [dmAppSaved ? "application" : "host_default"] })
+          }
+        ]
       });
     }
     if (request.method() === "PUT" && path.includes("/settings")) {
+      const reqKey = (body as { key?: string }).key ?? "protection.hardening";
       const stored = Object.fromEntries(Object.entries((body as { value?: Record<string, unknown> }).value ?? {}).filter(([, member]) => member !== null));
-      savedSettings[path] = stored;
-      return reply({ application_id: "app_main", key: (body as { key?: string }).key, value: stored });
+      if (reqKey === "protection.decision_model") {
+        const hadKey = Boolean(savedSettings[`${path}::${reqKey}`]?.api_key_configured);
+        const configured = stored.clear_api_key ? false : Boolean(stored.api_key) || hadKey;
+        delete stored.api_key;
+        delete stored.clear_api_key;
+        stored.api_key_configured = configured;
+      }
+      savedSettings[`${path}::${reqKey}`] = stored;
+      return reply({ application_id: "app_main", key: reqKey, value: stored, updated_by: "user_1" });
     }
     if (request.method() === "GET" && path === "/agents") return reply({ items: state.agents });
     if (request.method() === "POST" && path === "/agents/register") {
@@ -578,4 +648,69 @@ test("delayed logout does not wipe a newer login session", async ({ page }) => {
     return raw ? (JSON.parse(raw) as { token?: string }).token : null;
   });
   expect(storedToken).toBe("newer-session-token");
+});
+
+test("semantic decision model settings configure Jev thresholds, HTTPS validation, and hook whitelist", async ({ page }) => {
+  const { requests } = await setupConsole(page);
+  await page.goto("/protection");
+
+  const card = page.locator("section[data-section='decision-model']");
+  await expect(card.getByText("Disabled by default")).toBeVisible();
+
+  await card.getByRole("switch", { name: "Enable semantic decision model" }).click();
+
+  // Plain http://, embedded userinfo, query params, and .local hosts are rejected client-side before submit.
+  await card.getByLabel("Upstream endpoint").fill("http://127.0.0.1:8080/score");
+  await expect(
+    card.getByText("Cloud endpoints must use a public https:// URL without embedded credentials, query parameters, or fragments.")
+  ).toBeVisible();
+  await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  await card.getByLabel("Upstream endpoint").fill("https://user:pass@api.typesafe.ai/v1/systemone");
+  await expect(
+    card.getByText("Cloud endpoints must use a public https:// URL without embedded credentials, query parameters, or fragments.")
+  ).toBeVisible();
+  await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  await card.getByLabel("Upstream endpoint").fill("https://api.typesafe.ai/v1/systemone?api_key=leak");
+  await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  await card.getByLabel("Upstream endpoint").fill("https://scorer.local/v1");
+  await expect(card.getByText("Cloud endpoints cannot target loopback, local, or private hosts.")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  // Clearing all hooks shows inactive warning.
+  await card.getByLabel("Upstream endpoint").fill("https://api.typesafe.ai/v1/systemone");
+  await card.getByRole("button", { name: "Clear" }).click();
+  await expect(
+    card.getByText("No hooks selected — semantic probing stays inactive until at least one hook entry point is enabled.")
+  ).toBeVisible();
+
+  await card.getByRole("button", { name: "Select all" }).click();
+  await card.getByLabel("Block threshold").fill("0.90");
+  await card.getByLabel("Advisory log threshold").fill("0.55");
+  await card.getByRole("button", { name: "xxe", exact: true }).click();
+  await card.getByRole("button", { name: "Save" }).click();
+
+  await expect(card.getByText("Semantic probing enabled")).toBeVisible();
+  await expect(card.getByText("Host-daemon credentials")).toBeVisible();
+
+  const savedPut = requests.find(
+    (r) => r.method === "PUT" && (r.body as { key?: string })?.key === "protection.decision_model"
+  );
+  expect(savedPut).toBeTruthy();
+  const val = (savedPut!.body as { value: Record<string, unknown> }).value;
+  expect(val.enabled).toBe(true);
+  expect(val.provider).toBe("jev");
+  expect(val.block_threshold).toBe(0.9);
+  expect(val.log_threshold).toBe(0.55);
+  expect(val.api_key).toBeUndefined();
+  expect(val.enabled_hooks).not.toContain("xxe");
+
+  // Resetting withdraws the cloud override back to host-daemon defaults.
+  await card.getByRole("button", { name: "Use host configuration" }).click();
+  await expect(card.getByText("Using host daemon defaults")).toBeVisible();
+  expect(
+    requests.some((r) => r.method === "DELETE" && r.path === "/applications/app_main/settings/protection.decision_model")
+  ).toBe(true);
 });

@@ -127,7 +127,11 @@ final class RequestHooks {
 
   private static void inspectRequest(RequestContext request) {
     long reqStarted = System.nanoTime();
-    HookEmission.emitTimed(DETECTORS.detectRequest(request), ORD_REQUEST_PATH_CONFUSION, reqStarted);
+    var reqFinding = DETECTORS.detectRequest(request);
+    HookEmission.emitTimed(reqFinding, ORD_REQUEST_PATH_CONFUSION, reqStarted);
+    if (reqFinding.isEmpty() && SemanticHooks.isActive()) {
+      SemanticHooks.probeRequest("HttpServlet.service", request);
+    }
     AgentPolicy policy = HookEmission.policy();
     if (policy.selectsAlgorithm("xss_userinput")) {
       long xssStarted = System.nanoTime();

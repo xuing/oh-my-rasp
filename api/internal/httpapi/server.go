@@ -598,8 +598,14 @@ func (s *Server) Routes() http.Handler {
 			private.With(s.requirePermission(permissionManageSettings)).Put("/applications/{appID}/settings", func(w http.ResponseWriter, r *http.Request) {
 				strict.PutApiV1ApplicationsAppIDSettings(w, r, chi.URLParam(r, "appID"))
 			})
+			private.With(s.requirePermission(permissionManageSettings)).Delete("/applications/{appID}/settings/{key}", func(w http.ResponseWriter, r *http.Request) {
+				strict.DeleteApiV1ApplicationsAppIDSettingsKey(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "key"))
+			})
 			private.With(s.requirePermission(permissionManageSettings)).Put("/applications/{appID}/environments/{envID}/settings", func(w http.ResponseWriter, r *http.Request) {
 				strict.PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"))
+			})
+			private.With(s.requirePermission(permissionManageSettings)).Delete("/applications/{appID}/environments/{envID}/settings/{key}", func(w http.ResponseWriter, r *http.Request) {
+				strict.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"), chi.URLParam(r, "key"))
 			})
 			private.With(s.requirePermission(permissionManageSettings)).Post("/maintenance/cleanup", strict.PostApiV1MaintenanceCleanup)
 			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/delete", strict.PostApiV1EventsRecycleBinDelete)

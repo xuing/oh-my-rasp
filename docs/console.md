@@ -37,7 +37,7 @@ Routes defined in `console/src/router.tsx` and linked from `console/src/componen
 | Applications | `/applications` | `src/routes/applications.tsx` | Application and environment inventory, registration details, and application secret rotation. |
 | Instances | `/instances` | `src/routes/instances.tsx` | Live agent fleet, agent onboarding/registration, version drift visibility, and alias/ignore/delete lifecycle controls. |
 | Policies | `/policies` | `src/routes/policies.tsx` | Policy-set creation, rule validation, rule simulation against recorded events, draft editing, version publishing, canary rollout, and rollback. |
-| Protection Config | `/protection` | `src/routes/protection.tsx` | Per-application allowlists, hardening mode, dependency vulnerability thresholds, retention controls, and maintenance cleanup. |
+| Protection Config | `/protection` | `src/routes/protection.tsx` | Per-application allowlists, hardening mode, optional Semantic Decision Model (`protection.decision_model`), dependency vulnerability thresholds, retention controls, and maintenance cleanup. |
 | Software & Posture | `/software` | `src/routes/software.tsx` | Agent-reported dependency inventory (package paths, licenses, CVEs) and configuration baseline findings. |
 | Observability | `/observability` | `src/routes/observability.tsx` | Hook latency percentiles, per-agent overhead, and policy-version performance reports. |
 | Access & Audit | `/access` | `src/routes/access.tsx` | Restricted to `admin` and `security_engineer` roles: user administration, RBAC roles, alert rules, alert delivery history, audit logs, system settings, and edition status. |

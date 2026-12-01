@@ -35,6 +35,20 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Shared event formatting, dedup state, redaction, and tiny utilities for the backport hooks. */
 final class BackportEventWriter {
+  static {
+    BackportLine.initialise(
+        BackportSemanticHooks.class,
+        io.ohmyrasp.agent.semantic.SemanticConfig.class,
+        io.ohmyrasp.agent.semantic.SuspiciousPrefilter.class,
+        io.ohmyrasp.agent.semantic.SemanticContext.class,
+        io.ohmyrasp.agent.semantic.SemanticContext.RequestInfo.class,
+        io.ohmyrasp.agent.semantic.SemanticContext.FindingInfo.class,
+        io.ohmyrasp.agent.semantic.SemanticBrokerClient.class,
+        io.ohmyrasp.agent.semantic.SemanticBrokerClient.BrokerResponse.class,
+        io.ohmyrasp.agent.semantic.SemanticDecisionEngine.class,
+        io.ohmyrasp.agent.semantic.SemanticDecisionEngine.Outcome.class);
+  }
+
   private BackportEventWriter() {}
 
   static final ThreadLocal<String> LAST_LOGGED_REQUEST = new ThreadLocal<String>();
@@ -275,11 +289,13 @@ final class BackportEventWriter {
     }
     ControlSnapshot control = RaspRuntime.controlSnapshot();
     boolean requestEvidence = heldRequest || DISPATCH.inRequest();
-    return DecisionCore.decide(
-        DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
-        control,
-        DecisionCore.RequestEvidence.forBackport(
-            requestEvidence, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
+    Decision decision =
+        DecisionCore.decide(
+            DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
+            control,
+            DecisionCore.RequestEvidence.forBackport(
+                requestEvidence, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
+    return BackportSemanticHooks.adjudicate(finding, decision);
   }
 
   /**

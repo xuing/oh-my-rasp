@@ -70,3 +70,38 @@ max_pending_bytes = 67108864
 [store]
 # Recent events kept in memory for the console.
 capacity = 2000
+
+[decision_model]
+# Optional daemon-brokered semantic decision model (default OFF).
+# The host daemon owns external HTTP/TLS I/O and API keys; the Java agent only queries
+# the evaluate-only loopback listener below using a separate scoped decision_token.
+enabled = false
+# Evaluate-only loopback bind address ("none" disables; non-loopback is rejected).
+bind = "127.0.0.1:19801"
+# Optional permission-restricted Unix Domain Socket for local Java 17/21/25 agents (recommended on Linux).
+# unix_socket = "/run/ohmyrasp/decision-broker.sock"
+# unix_socket_mode = "0600"
+# Optional daemon-owned bootstrap file separating immutable broker transport/token from control.json.
+# bootstrap_path = "/run/ohmyrasp/decision-broker.json"
+# Provider: "jev" | "openai_decisions" | "generic_http" | "openai_compatible"
+provider = "jev"
+endpoint = "https://api.typesafe.ai/v1/systemone"
+model = "jev-latest"
+# Upstream Bearer API key (prefer OHMYRASP_DECISION_MODEL_API_KEY env; NEVER written to control.json).
+# api_key = ""
+# Calibrated probability thresholds: block when p >= block_threshold, advisory log when p >= log_threshold.
+block_threshold = 0.85
+log_threshold = 0.50
+timeout_ms = 1500
+# "open" (allow on upstream timeout/error) or "closed" (block on timeout/error).
+fail_mode = "open"
+# "suspicious_miss" | "adjudicate_findings" | "both"
+trigger_mode = "suspicious_miss"
+require_suspicious = true
+# Hook families allowed to call semantic evaluation (empty list disables all hooks).
+enabled_hooks = ["command", "deserialization", "expression", "fileupload", "jndi", "readfile", "request", "sql", "ssrf", "writefile", "xxe"]
+uri_allowlist = []
+uri_excludelist = []
+cache_ttl_secs = 60
+cache_max_entries = 256
+max_in_flight = 32

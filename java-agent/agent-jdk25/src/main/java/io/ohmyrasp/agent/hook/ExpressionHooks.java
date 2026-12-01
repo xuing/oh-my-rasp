@@ -20,8 +20,11 @@ final class ExpressionHooks {
     }
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(CodeExecutionDetector.detectOgnl(expression, OhMyRaspHooks.currentRequest()),
-          ORD_OGNL_BLACKLIST, started);
+      var finding = CodeExecutionDetector.detectOgnl(expression, OhMyRaspHooks.currentRequest());
+      HookEmission.emitTimed(finding, ORD_OGNL_BLACKLIST, started);
+      if (finding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeExpression("OGNL.evaluate", expression, OhMyRaspHooks.currentRequest());
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -35,9 +38,12 @@ final class ExpressionHooks {
     }
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(CodeExecutionDetector.detectExpression(
-          engine, HookSupport.expressionText(expression), OhMyRaspHooks.currentRequest()),
-          ORD_SCRIPT_RUNTIME, started);
+      String text = HookSupport.expressionText(expression);
+      var finding = CodeExecutionDetector.detectExpression(engine, text, OhMyRaspHooks.currentRequest());
+      HookEmission.emitTimed(finding, ORD_SCRIPT_RUNTIME, started);
+      if (finding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeExpression("Expression." + engine, text, OhMyRaspHooks.currentRequest());
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -84,8 +90,11 @@ final class ExpressionHooks {
     }
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(CodeExecutionDetector.detectEval(function, code, OhMyRaspHooks.currentRequest()),
-          ORD_SCRIPT_RUNTIME, started);
+      var finding = CodeExecutionDetector.detectEval(function, code, OhMyRaspHooks.currentRequest());
+      HookEmission.emitTimed(finding, ORD_SCRIPT_RUNTIME, started);
+      if (finding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeExpression("Script." + function, code, OhMyRaspHooks.currentRequest());
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {

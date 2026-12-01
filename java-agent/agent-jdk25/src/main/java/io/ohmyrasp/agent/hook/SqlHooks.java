@@ -51,8 +51,12 @@ final class SqlHooks {
         // A managed policy may independently select the existing JDBC classifier.
         if (!HookEmission.policy().loaded()) return;
       }
-      HookEmission.emitTimed(JdbcDetector.detectSql(query, request, jdbcReceiver),
+      var sqlFinding = JdbcDetector.detectSql(query, request, jdbcReceiver);
+      HookEmission.emitTimed(sqlFinding,
           algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm), ORD_SQL_USERINPUT, started);
+      if (sqlFinding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeSql("Jdbc.execute", query, request);
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {

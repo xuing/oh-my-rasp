@@ -85,6 +85,10 @@ final class NetworkHooks {
           uri, request, HookEmission.policy().loaded(), peer, HttpTransportObservation.changedOrigin(exchange, uri));
       if (finding.isEmpty()) {
         HookEmission.recordRuleTiming(ORD_SSRF_COMMON, false, started);
+        if (SemanticHooks.isActive()) {
+          SemanticHooks.probeSsrf(
+              "HTTP.exchange", uri.toString(), request, request.active() && request == current);
+        }
         return;
       }
       var observed = transportEvidence(finding.get(), peer == null ? "http_exchange_acquire" : "http_resolved_route", peer);
@@ -152,6 +156,9 @@ final class NetworkHooks {
           url, request, HookEmission.policy().loaded(), peer, redirected);
       if (finding.isEmpty()) {
         HookEmission.recordRuleTiming(ORD_SSRF_COMMON, false, started);
+        if (SemanticHooks.isActive()) {
+          SemanticHooks.probeSsrf(write ? "HTTP.writeRequest" : "HTTP.connect", url.toExternalForm(), request);
+        }
         return;
       }
       Detection observed = transportEvidence(finding.get(), basis, peer);
@@ -172,8 +179,12 @@ final class NetworkHooks {
     long started = System.nanoTime();
     try {
       String raw = url instanceof URL typed ? typed.toExternalForm() : String.valueOf(url);
-      HookEmission.emitTimed(NetworkDestinationDetector.detectUrl(
-          raw, OhMyRaspHooks.currentRequest(), HookEmission.policy().loaded()), ORD_SSRF_COMMON, started);
+      var urlFinding = NetworkDestinationDetector.detectUrl(
+          raw, OhMyRaspHooks.currentRequest(), HookEmission.policy().loaded());
+      HookEmission.emitTimed(urlFinding, ORD_SSRF_COMMON, started);
+      if (urlFinding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeSsrf("URL.openConnection", raw, OhMyRaspHooks.currentRequest());
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -224,8 +235,11 @@ final class NetworkHooks {
         // A managed policy may enforce the general naming rule independently.
         operation = "InitialContext.lookup";
       }
-      HookEmission.emitTimed(RemoteResourceDetector.detectJndi(url, request, operation),
-          ORD_JNDI_DISABLE_ALL, started);
+      var jndiFinding = RemoteResourceDetector.detectJndi(url, request, operation);
+      HookEmission.emitTimed(jndiFinding, ORD_JNDI_DISABLE_ALL, started);
+      if (jndiFinding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeJndi(operation, url, request);
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable failure) {

@@ -185,6 +185,7 @@ Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml)
 - reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server inside a request: `jmx_file_write`, `jmx_remote_config`
 - a host lookup the agent lets through outside a request would query DNS off the machine, and the probes send nothing off the machine: `dns_blacklist`
 - not triggered by a protocol-shaped path (file:/etc/passwd, http:/host/x) that a request parameter selects and FileInputStream opens (measured: no event on either engine); the read API that carries the protocol to this rule was not identified: `readFile_userinput_http`, `readFile_userinput_unwanted`
+- opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint: `command_semantic_decision`, `deserialization_semantic_decision`, `expression_semantic_decision`, `fileUpload_semantic_decision`, `jndi_semantic_decision`, `readFile_semantic_decision`, `request_semantic_decision`, `sql_semantic_decision`, `ssrf_semantic_decision`, `writeFile_semantic_decision`, `xxe_semantic_decision`
 - not wired: No hook module injects a call to OhMyRaspHooks.beforeEval; only the playground servlet calls it: `eval_regex`
 - not wired: OhMyRaspHooks.beforeExpressionEvaluation reports it only for an engine name that has no id of its own, and every engine name ExpressionHookModule passes has one: `expression_runtime`
 - not wired: No hook module injects a call to OhMyRaspHooks.beforeWebdavUpload; only the playground servlet calls it: `fileUpload_webdav`
@@ -252,6 +253,7 @@ Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml)
 - needs a third-party library on the driver's class path whose classes the hook instruments (fastjson, Hessian, ActiveMQ OpenWire, DataEase, Spark or YARN, SkyWalking or MyBatis): `deserialization_fastjson_resource_url`, `deserialization_hessian_type`, `deserialization_protocol_class`, `request_jwt_verification_failure`, `request_remote_job_submission`, `sql_identifier_injection`
 - reachable with JDK classes, no case yet: needs a JAAS login configuration that names JndiLoginModule: `jaas_jndi_remote_provider`
 - reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server: `jmx_remote_config_source`, `jmx_script_file_write`
+- opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint: `command_semantic_decision`, `deserialization_semantic_decision`, `expression_semantic_decision`, `fileUpload_semantic_decision`, `jndi_semantic_decision`, `readFile_semantic_decision`, `request_semantic_decision`, `sql_semantic_decision`, `ssrf_semantic_decision`, `writeFile_semantic_decision`, `xxe_semantic_decision`
 
 ## Where the engines differ
 

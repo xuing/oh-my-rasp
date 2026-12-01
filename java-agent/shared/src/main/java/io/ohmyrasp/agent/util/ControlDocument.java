@@ -152,7 +152,7 @@ public final class ControlDocument {
    * @throws IOException when it cannot be opened or read
    */
   public static String read(Path path, int maxBytes) throws IOException {
-    FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
+    FileChannel channel = TrustedControlFiles.openReadNoFollow(path);
     try {
       byte[] data = new byte[Math.min(8192, maxBytes + 1)];
       int length = 0;

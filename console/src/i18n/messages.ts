@@ -418,7 +418,64 @@ const zh: Table = {
   "Permanently purge this event?": "永久清除此事件？",
   // not found
   "This sector of the deck doesn’t exist.": "控制台的此区域不存在。",
-  "Return to overview": "返回总览"
+  "Return to overview": "返回总览",
+  // semantic decision model
+  Semantic: "语义检测",
+  "Semantic Decision Model": "语义决策模型",
+  "Optional daemon-brokered semantic model (e.g. TypeSafe AI Jev). The host daemon owns external network calls and credentials; the Java agent only queries the daemon's local evaluate-only loopback endpoint.":
+    "可选的守护进程代理语义模型（如 TypeSafe AI Jev）。宿主机守护进程负责对外联网与密钥管理；Java Agent 仅访问守护进程本地只读评估回环端点。",
+  "Enable semantic decision model": "启用语义决策模型",
+  "Require suspicious pre-filter": "要求命中可疑预筛",
+  Provider: "模型提供商",
+  "Jev (TypeSafe AI System One)": "Jev (TypeSafe AI System One)",
+  "OpenAI Decisions API (gpt-6-luna)": "OpenAI Decisions API (gpt-6-luna)",
+  "Generic HTTP Scorer": "通用 HTTP 评分服务",
+  "OpenAI Compatible": "OpenAI 兼容接口",
+  Model: "模型名称",
+  "Upstream endpoint": "上游接口地址",
+  "Public https:// URL required for cloud policies (configure local http:// scorers directly on the host daemon)":
+    "云端策略必须填写公网 https:// 地址（本地 http:// 评分服务请在宿主机守护进程侧直接配置）",
+  "Cloud endpoints must use a public https:// URL.": "云端上游地址必须使用公网 https:// URL。",
+  "Cloud endpoints must use a public https:// URL without embedded credentials, query parameters, or fragments.":
+    "云端上游地址必须使用不含凭据、查询参数或片段的公网 https:// URL。",
+  "Cloud endpoints cannot target loopback, local, or private hosts.": "云端上游地址不能指向回环、本地或内网主机。",
+  "URI patterns support up to 128 entries, each at most 256 bytes without control characters.":
+    "URI 规则最多支持 128 条，每条不超过 256 字节且不能包含控制字符。",
+  "Inherited from application": "继承自应用级配置",
+  "Using host daemon defaults": "使用宿主机守护进程默认配置",
+  "Inherit from application": "恢复继承应用级配置",
+  "Use host configuration": "恢复使用宿主机配置",
+  "Resetting…": "正在重置…",
+  "Upstream API keys stay local to each host daemon (configure OHMYRASP_DECISION_MODEL_API_KEY, [decision_model] api_key, or POST /api/decision/config on the daemon). Cloud policies never distribute raw provider API keys.":
+    "上游模型 API 密钥仅保存在各宿主机守护进程本地（通过环境变量 OHMYRASP_DECISION_MODEL_API_KEY、[decision_model] api_key 或守护进程本地 POST /api/decision/config 配置）。云端策略不会下发原始密钥。",
+  "Block threshold": "拦截概率阈值",
+  "Block when p >= value (default 0.85)": "概率 >= 此值时在拦截模式阻断（默认 0.85）",
+  "Advisory log threshold": "告警日志阈值",
+  "Log when p >= value (default 0.50)": "概率 >= 此值时记录告警日志（默认 0.50）",
+  "Timeout (ms)": "超时时间 (ms)",
+  "100–15000 ms (default 1500)": "100–15000 ms（默认 1500）",
+  "Fail mode": "失败策略",
+  "Fail open — allow on error": "失败放行 — 异常时允许通过",
+  "Fail closed — block on error": "失败阻断 — 异常时拦截请求",
+  "Thresholds must satisfy 0.00 <= log_threshold <= block_threshold <= 1.00 and block_threshold > 0.":
+    "阈值必须满足 0.00 <= 告警阈值 <= 拦截阈值 <= 1.00 且拦截阈值 > 0。",
+  "Timeout must be between 100 and 15000 ms.": "超时时间必须在 100 至 15000 ms 之间。",
+  "Trigger mode": "触发模式",
+  "Suspicious miss — ask model when static rules miss": "可疑未命中 — 静态规则未命中且触发预筛时询问模型",
+  "Adjudicate findings — second opinion on static hits": "复核静态命中 — 对静态检测结果进行二次语义研判",
+  "Both — suspicious misses and static finding adjudication": "两者同时启用 — 可疑未命中探测与静态命中复核",
+  "Enabled hook entry points ({count}/{total})": "启用的检测入口白名单 ({count}/{total})",
+  "Select all": "全选",
+  Clear: "清空",
+  "No hooks selected — semantic probing stays inactive until at least one hook entry point is enabled.":
+    "未选择任何检测入口 — 至少启用一个入口后语义探测才会生效。",
+  "URI allowlist": "URI 白名单",
+  "Optional include prefixes/globs · empty means all non-excluded URIs": "可选包含前缀/通配符 · 留空表示除排除项外的全部 URI",
+  "URI exclude list": "URI 排除列表",
+  "Prefixes/globs that always bypass semantic probing": "始终跳过语义探测的 URI 前缀/通配符",
+  "Semantic probing enabled": "语义探测已启用",
+  "Disabled by default": "默认关闭",
+  "Host-daemon credentials": "宿主机守护进程托管密钥"
 };
 
 const ja: Table = {
@@ -818,7 +875,64 @@ const ja: Table = {
   Purge: "完全削除",
   "Permanently purge this event?": "このイベントを完全に削除しますか？",
   "This sector of the deck doesn’t exist.": "このコンソール領域は存在しません。",
-  "Return to overview": "概要へ戻る"
+  "Return to overview": "概要へ戻る",
+  // semantic decision model
+  Semantic: "セマンティック",
+  "Semantic Decision Model": "セマンティック判定モデル",
+  "Optional daemon-brokered semantic model (e.g. TypeSafe AI Jev). The host daemon owns external network calls and credentials; the Java agent only queries the daemon's local evaluate-only loopback endpoint.":
+    "オプションのデーモン仲介型セマンティック判定モデル（TypeSafe AI Jev など）。外部通信と認証情報はホストデーモンが管理し、Java エージェントはローカル評価専用ループバックのみを参照します。",
+  "Enable semantic decision model": "セマンティック判定モデルを有効化",
+  "Require suspicious pre-filter": "不審プレフィルタ一致を必須にする",
+  Provider: "プロバイダー",
+  "Jev (TypeSafe AI System One)": "Jev (TypeSafe AI System One)",
+  "OpenAI Decisions API (gpt-6-luna)": "OpenAI Decisions API (gpt-6-luna)",
+  "Generic HTTP Scorer": "汎用 HTTP スコアラー",
+  "OpenAI Compatible": "OpenAI 互換 API",
+  Model: "モデル名",
+  "Upstream endpoint": "アップストリームエンドポイント",
+  "Public https:// URL required for cloud policies (configure local http:// scorers directly on the host daemon)":
+    "クラウドポリシーには公開 https:// URL が必要です（ローカル http:// スコアラーはホストデーモン側で直接設定してください）",
+  "Cloud endpoints must use a public https:// URL.": "クラウドエンドポイントは公開 https:// URL を使用する必要があります。",
+  "Cloud endpoints must use a public https:// URL without embedded credentials, query parameters, or fragments.":
+    "クラウドエンドポイントは認証情報・クエリ・フラグメントを含まない公開 https:// URL である必要があります。",
+  "Cloud endpoints cannot target loopback, local, or private hosts.": "クラウドエンドポイントにループバック・ローカル・プライベートホストは指定できません。",
+  "URI patterns support up to 128 entries, each at most 256 bytes without control characters.":
+    "URI パターンは最大 128 件、各 256 バイト以内で制御文字を含められません。",
+  "Inherited from application": "アプリケーション設定を継承中",
+  "Using host daemon defaults": "ホストデーモンの既定設定を使用中",
+  "Inherit from application": "アプリケーション設定を継承",
+  "Use host configuration": "ホスト設定に戻す",
+  "Resetting…": "リセット中…",
+  "Upstream API keys stay local to each host daemon (configure OHMYRASP_DECISION_MODEL_API_KEY, [decision_model] api_key, or POST /api/decision/config on the daemon). Cloud policies never distribute raw provider API keys.":
+    "アップストリーム API キーは各ホストデーモン内にのみ保持されます（OHMYRASP_DECISION_MODEL_API_KEY、[decision_model] api_key、またはデーモンの POST /api/decision/config で設定）。クラウドポリシーは生の API キーを配布しません。",
+  "Block threshold": "ブロック確率しきい値",
+  "Block when p >= value (default 0.85)": "p >= この値でブロック（既定 0.85）",
+  "Advisory log threshold": "警告ログしきい値",
+  "Log when p >= value (default 0.50)": "p >= この値で警告ログ記録（既定 0.50）",
+  "Timeout (ms)": "タイムアウト (ms)",
+  "100–15000 ms (default 1500)": "100〜15000 ms（既定 1500）",
+  "Fail mode": "障害時モード",
+  "Fail open — allow on error": "フェイルオープン — エラー時は許可",
+  "Fail closed — block on error": "フェイルクローズ — エラー時はブロック",
+  "Thresholds must satisfy 0.00 <= log_threshold <= block_threshold <= 1.00 and block_threshold > 0.":
+    "しきい値は 0.00 <= log_threshold <= block_threshold <= 1.00 かつ block_threshold > 0 を満たす必要があります。",
+  "Timeout must be between 100 and 15000 ms.": "タイムアウトは 100〜15000 ms の範囲で指定してください。",
+  "Trigger mode": "トリガーモード",
+  "Suspicious miss — ask model when static rules miss": "不審未検出 — 静的ルール未一致かつプレフィルタ一致時に照会",
+  "Adjudicate findings — second opinion on static hits": "静的検知の再判定 — 静的ルール一致に対するセカンドオピニオン",
+  "Both — suspicious misses and static finding adjudication": "両方 — 不審未検出プローブと静的検知の再判定",
+  "Enabled hook entry points ({count}/{total})": "有効なフック入口 ({count}/{total})",
+  "Select all": "すべて選択",
+  Clear: "クリア",
+  "No hooks selected — semantic probing stays inactive until at least one hook entry point is enabled.":
+    "フックが選択されていません — 少なくとも 1 つの入口を有効にするまでセマンティック判定は無効のままです。",
+  "URI allowlist": "URI 許可リスト",
+  "Optional include prefixes/globs · empty means all non-excluded URIs": "対象 URI プレフィックス／グロブ（空欄で除外以外の全 URI）",
+  "URI exclude list": "URI 除外リスト",
+  "Prefixes/globs that always bypass semantic probing": "常にセマンティック判定をバイパスする URI プレフィックス／グロブ",
+  "Semantic probing enabled": "セマンティック判定有効",
+  "Disabled by default": "既定で無効",
+  "Host-daemon credentials": "ホストデーモン管理キー"
 };
 
 export const messages: Record<Lang, Table> = { en: {}, zh, ja };

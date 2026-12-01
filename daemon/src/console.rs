@@ -40,6 +40,7 @@ use crate::config::ConsoleConfig;
 use crate::control::{
     ControlState, ControlStatus, ControlTooLarge, Controller, Mode, OutsideRequest,
 };
+use crate::decision::{DecisionBroker, DecisionModelPatch};
 use crate::store::EventStore;
 use crate::uploader::{CloudStatus, CloudStatusHandle};
 
@@ -335,6 +336,7 @@ pub struct AppState {
     pub store: Arc<EventStore>,
     pub controller: Arc<Controller>,
     pub cloud_status: CloudStatusHandle,
+    pub decision_broker: Arc<DecisionBroker>,
     pub spool_path: String,
     pub control_path: String,
     pub version: &'static str,
@@ -351,6 +353,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/events", get(events))
         .route("/api/stats", get(stats))
         .route("/api/control", get(control_get).post(control_post))
+        .route(
+            "/api/decision/config",
+            get(decision_config_get).post(decision_config_post),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_middleware,
@@ -580,7 +586,8 @@ async fn healthz() -> &'static str {
 /// counters so an operator can alert on event loss — the same counters the
 /// console shows as JSON, in the text exposition format scrapers understand.
 async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let body = render_metrics(&state.cloud_status.snapshot(), &state.controller.status());
+    let mut body = render_metrics(&state.cloud_status.snapshot(), &state.controller.status());
+    state.decision_broker.append_prometheus_metrics(&mut body);
     ([(CONTENT_TYPE, PROMETHEUS_CONTENT_TYPE)], body)
 }
 
@@ -666,13 +673,21 @@ async fn events(State(state): State<Arc<AppState>>, Query(q): Query<EventsQuery>
     Json(json!({ "events": events, "count": events.len() }))
 }
 
+fn redact_control_for_console(state: ControlState) -> ControlState {
+    // AgentDecisionControl in control.json never carries broker tokens or transport paths;
+    // secrets live solely in decision-broker.json (mode <= 0640).
+    state
+}
+
 async fn stats(State(state): State<Arc<AppState>>) -> Json<Value> {
     // The document and the status of its last write in one snapshot.
     let (control, control_status) = state.controller.view();
+    let outside_request = control.outside_request_view();
+    let control = redact_control_for_console(control);
     Json(json!({
         "stats": state.store.stats(),
         "cloud": state.cloud_status.snapshot(),
-        "outside_request": control.outside_request_view(),
+        "outside_request": outside_request,
         "control": control,
         "control_status": control_status,
         "spool_path": state.spool_path,
@@ -682,7 +697,7 @@ async fn stats(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 async fn control_get(State(state): State<Arc<AppState>>) -> Json<ControlState> {
-    Json(state.controller.snapshot())
+    Json(redact_control_for_console(state.controller.snapshot()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -745,6 +760,7 @@ async fn control_post(
     state
         .controller
         .update_with(mode, outside_request, update.algorithms)
+        .map(redact_control_for_console)
         .map(Json)
         .map_err(|err| {
             // A change that would make the document larger than the agents read conflicts with
@@ -761,6 +777,55 @@ async fn control_post(
                 }),
             )
         })
+}
+
+async fn decision_config_get(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({
+        "config": state.decision_broker.masked_config(),
+        "evaluate_endpoint": state.decision_broker.evaluate_endpoint(),
+        "evaluate_unix_socket": state.decision_broker.evaluate_unix_socket(),
+        "metrics": state.decision_broker.metrics_snapshot(),
+    }))
+}
+
+async fn decision_config_post(
+    State(state): State<Arc<AppState>>,
+    Json(patch): Json<DecisionModelPatch>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let pending = state
+        .decision_broker
+        .prepare_local_update(patch)
+        .map_err(|err| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ApiError {
+                    error: err.to_string(),
+                }),
+            )
+        })?;
+    state
+        .controller
+        .set_decision_model(pending.agent_control())
+        .map_err(|err| {
+            let status = if err.downcast_ref::<ControlTooLarge>().is_some() {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            (
+                status,
+                Json(ApiError {
+                    error: err.to_string(),
+                }),
+            )
+        })?;
+    let view = pending.commit();
+    Ok(Json(json!({
+        "config": view,
+        "evaluate_endpoint": state.decision_broker.evaluate_endpoint(),
+        "evaluate_unix_socket": state.decision_broker.evaluate_unix_socket(),
+        "metrics": state.decision_broker.metrics_snapshot(),
+    })))
 }
 
 #[cfg(test)]
@@ -823,6 +888,7 @@ mod tests {
             store: Arc::new(EventStore::new(10)),
             controller: Arc::new(controller),
             cloud_status: CloudStatusHandle::new(true),
+            decision_broker: Arc::new(DecisionBroker::disabled()),
             spool_path: "/tmp/spool".into(),
             control_path: "/tmp/control".into(),
             version: "test",
@@ -1384,5 +1450,111 @@ mod tests {
         assert_eq!(timings[0]["total_ns"], json!(12_500_000));
         assert_eq!(timings[0]["max_ns"], json!(300_000));
         assert!((timings[0]["avg_us"].as_f64().unwrap() - 50.0).abs() < 1e-6);
+    }
+
+    #[tokio::test]
+    async fn decision_config_masks_api_key_and_rejects_decision_token_on_admin_routes() {
+        let (_dir, state) = test_state();
+        state
+            .decision_broker
+            .set_bound_addr("127.0.0.1:19801".parse().unwrap());
+        let decision_token = state.decision_broker.evaluate_token().to_string();
+        let app = router(state.clone());
+
+        // Evaluate-only decision_token MUST be rejected on admin /api/control and /api/decision/config.
+        for path in ["/api/control", "/api/decision/config"] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header(HOST, "127.0.0.1:7070")
+                        .header(AUTHORIZATION, format!("Bearer {decision_token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::UNAUTHORIZED,
+                "decision_token must never authenticate admin route {path}"
+            );
+        }
+
+        // Admin token updates /api/decision/config; response masks api_key and control.json gets evaluate projection without upstream api_key.
+        let post_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/decision/config")
+                    .header(HOST, "127.0.0.1:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_string(&json!({
+                            "enabled": true,
+                            "provider": "jev",
+                            "api_key": "tsai_super_secret_token",
+                            "block_threshold": 0.90,
+                            "log_threshold": 0.55
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(post_resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(post_resp.into_body(), 65_536)
+            .await
+            .unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!text.contains("tsai_super_secret_token"));
+        let body: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(body["config"]["api_key_configured"], json!(true));
+        assert_eq!(body["config"]["enabled"], json!(true));
+
+        let ctrl = state.controller.snapshot();
+        let dm = ctrl
+            .decision_model
+            .expect("decision_model published to control.json");
+        assert!(dm.enabled);
+        let dm_json = serde_json::to_string(&dm).unwrap();
+        assert!(!dm_json.contains(&decision_token));
+        assert!(!dm_json.contains("token"));
+        assert!(!dm_json.contains("endpoint"));
+        assert_ne!(decision_token, TEST_TOKEN);
+
+        // /api/control and /api/stats MUST never leak the broker's decision_token.
+        for path in ["/api/control", "/api/stats"] {
+            let get_resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri(path)
+                        .header(HOST, "127.0.0.1:7070")
+                        .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(get_resp.status(), StatusCode::OK);
+            let get_bytes = axum::body::to_bytes(get_resp.into_body(), 65_536)
+                .await
+                .unwrap();
+            let get_text = String::from_utf8(get_bytes.to_vec()).unwrap();
+            assert!(
+                !get_text.contains(&decision_token),
+                "{path} must never expose broker decision_token: {get_text}"
+            );
+            assert!(
+                !get_text.contains("\"token\""),
+                "{path} must not contain a token field in control.decision_model: {get_text}"
+            );
+        }
     }
 }

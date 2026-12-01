@@ -150,6 +150,7 @@ In `agent-jdk25`, `AgentRuntime` resolves settings in order: `-javaagent` argume
 | Legacy block flag | - | `ohmyrasp.block` | `OHMYRASP_BLOCK` | `false` |
 | Force block flag | - | `ohmyrasp.force_block` | `OHMYRASP_FORCE_BLOCK` | `false` |
 | Debug stderr logging | - | `ohmyrasp.debug` | - | `false` |
+| Semantic decision model (optional) | `decision_model_enabled`, `decision_broker_endpoint`, `decision_broker_unix_socket`, `decision_broker_bootstrap`, `decision_broker_uid`, `decision_broker_token`, `decision_model_block_threshold`, `decision_model_log_threshold`, `decision_model_timeout_ms`, `decision_model_fail_mode`, `decision_model_trigger_mode`, `decision_model_require_suspicious`, `decision_model_hooks`, `decision_model_uri_allowlist`, `decision_model_uri_excludelist` | `ohmyrasp.decision_broker.*` (transport/bootstrap), `ohmyrasp.decision_model.*` (policy) | `OHMYRASP_DECISION_BROKER_*` (transport/bootstrap), `OHMYRASP_DECISION_MODEL_*` (policy; never reads daemon upstream endpoint) | disabled (`false`); loopback/UDS + token mandatory; trusted daemon `control.json` / `decision-broker.json` overrides when present; locked Shirudo JARs ignore external overrides |
 
 Backport modules (`agent-java8`, `agent-java11`, `agent-java17`) read system properties, environment variables, and `META-INF/ohmyrasp-shirudo.properties` via `RaspRuntime` (not `-javaagent` arguments). They also accept track-specific overrides `ohmyrasp.java{8,11,17}.log` and `ohmyrasp.java{8,11,17}.block` / `OHMYRASP_JAVA{8,11,17}_BLOCK`. On these lines:
 

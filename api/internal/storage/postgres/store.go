@@ -1016,6 +1016,7 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Pol
 		policy, epoch, found, err := s.agentPolicyCache.GetAgentPolicy(ctx, agentID)
 		if err == nil {
 			if found && policy.Config != nil {
+				sanitizeCachedPolicy(&policy)
 				return policy, nil
 			}
 			cacheEpoch = epoch
@@ -2784,13 +2785,13 @@ func (s *Store) ListSystemSettings(ctx context.Context) ([]control.SystemSetting
 		}
 		settings = append(settings, setting)
 	}
-	return settings, rows.Err()
+	return control.FilterSystemSettings(settings), rows.Err()
 }
 
 func (s *Store) UpsertSystemSetting(ctx context.Context, actorID string, setting control.SystemSetting) (control.SystemSetting, error) {
 	key := normalizeSettingKey(setting.Key)
-	if key == "" {
-		return control.SystemSetting{}, fmt.Errorf("%w: setting key is required", control.ErrInvalid)
+	if err := control.ValidateSystemSettingKey(key); err != nil {
+		return control.SystemSetting{}, err
 	}
 	if setting.Value == nil {
 		return control.SystemSetting{}, fmt.Errorf("%w: setting value is required", control.ErrInvalid)
@@ -2861,16 +2862,19 @@ func (s *Store) UpsertApplicationSetting(ctx context.Context, actorID string, se
 	if err := control.ValidateApplicationSettingValue(setting.Key, setting.Value); err != nil {
 		return control.ApplicationSetting{}, err
 	}
-	body, err := json.Marshal(setting.Value)
-	if err != nil {
-		return control.ApplicationSetting{}, err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.ApplicationSetting{}, err
 	}
 	defer rollback(tx)
 	if err := s.validateApplicationSettingScope(ctx, tx, setting.ApplicationID, setting.EnvironmentID); err != nil {
+		return control.ApplicationSetting{}, err
+	}
+	if err := s.mergeDecisionModelSecret(ctx, tx, &setting); err != nil {
+		return control.ApplicationSetting{}, err
+	}
+	body, err := json.Marshal(setting.Value)
+	if err != nil {
 		return control.ApplicationSetting{}, err
 	}
 	// Exactly one statement runs: a second QueryRowContext on the transaction while the first row is
@@ -2919,6 +2923,12 @@ func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, envi
 	}
 	settings := map[string]control.ApplicationSetting{}
 	for _, key := range control.MovedApplicationSettingKeys() {
+		if key == control.SettingKeyDecisionModel {
+			if err := s.attachSavedDecisionModel(ctx, s.db, settings, appID, environmentID); err != nil {
+				return control.ApplicationConfig{}, err
+			}
+			continue
+		}
 		setting, err := s.effectiveApplicationSetting(ctx, s.db, appID, environmentID, key)
 		if err != nil {
 			return control.ApplicationConfig{}, err
@@ -2928,30 +2938,10 @@ func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, envi
 	return control.ApplicationConfigFromSettings(settings), nil
 }
 
-func (s *Store) validateApplicationSettingScope(ctx context.Context, q queryer, appID string, environmentID string) error {
-	exists, err := rowExists(ctx, q, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, appID, s.organizationID)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return control.ErrNotFound
-	}
-	if environmentID == "" {
-		return nil
-	}
-	exists, err = rowExists(ctx, q, `SELECT 1 FROM environments WHERE id = $1 AND application_id = $2`, environmentID, appID)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return control.ErrNotFound
-	}
-	return nil
-}
-
 func (s *Store) effectiveApplicationSetting(ctx context.Context, q queryer, appID string, environmentID string, key string) (control.ApplicationSetting, error) {
 	hardening := normalizeSettingKey(key) == "protection.hardening"
 	application, err := s.applicationSettingByScope(ctx, q, appID, "", key)
+	appFound := err == nil
 	switch {
 	case err == nil:
 		if hardening {
@@ -2968,6 +2958,7 @@ func (s *Store) effectiveApplicationSetting(ctx context.Context, q queryer, appI
 			if hardening {
 				setting.Value, setting.Inherited = control.InheritHardeningMembers(setting.Value, application.Value)
 			}
+			control.MarkDecisionModelInheritance(&setting, environmentID, appFound, true)
 			return setting, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -2977,22 +2968,8 @@ func (s *Store) effectiveApplicationSetting(ctx context.Context, q queryer, appI
 			application.Inherited = control.InheritableHardeningMembers()
 		}
 	}
+	control.MarkDecisionModelInheritance(&application, environmentID, appFound, false)
 	return application, nil
-}
-
-func (s *Store) applicationSettingByScope(ctx context.Context, q queryer, appID string, environmentID string, key string) (control.ApplicationSetting, error) {
-	if environmentID != "" {
-		return scanApplicationSetting(q.QueryRowContext(ctx, `
-			SELECT application_id, COALESCE(environment_id, ''), key, value::text, COALESCE(updated_by, ''), updated_at
-			FROM application_settings
-			WHERE application_id = $1 AND key = $2 AND environment_id = $3
-		`, appID, normalizeSettingKey(key), environmentID))
-	}
-	return scanApplicationSetting(q.QueryRowContext(ctx, `
-		SELECT application_id, COALESCE(environment_id, ''), key, value::text, COALESCE(updated_by, ''), updated_at
-		FROM application_settings
-		WHERE application_id = $1 AND key = $2 AND environment_id IS NULL
-	`, appID, normalizeSettingKey(key)))
 }
 
 func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {

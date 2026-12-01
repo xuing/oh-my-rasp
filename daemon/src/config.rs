@@ -19,6 +19,7 @@ use serde::Deserialize;
 
 use crate::cli::Cli;
 use crate::control::Mode;
+use crate::decision::{DecisionModelConfig, parse_decision_bind};
 
 /// Environment lookup used by [`Config::apply_env`]; `std::env::var` in
 /// production.
@@ -39,6 +40,7 @@ pub struct Config {
     pub cloud: CloudConfig,
     pub buffer: BufferConfig,
     pub store: StoreConfig,
+    pub decision_model: DecisionModelConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -317,6 +319,7 @@ impl Config {
         config.control.mode()?;
         config.control.effective_file_mode()?;
         config.console.effective_unix_socket_mode()?;
+        config.decision_model.validate()?;
         Ok(config)
     }
 
@@ -330,7 +333,17 @@ impl Config {
 
     fn from_file(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)?;
-        let config = toml::from_str(&text)?;
+        let raw_table: toml::Value = toml::from_str(&text)?;
+        let mut config: Self = toml::from_str(&text)?;
+        if let Some(dm_table) = raw_table
+            .get("decision_model")
+            .and_then(toml::Value::as_table)
+        {
+            config.decision_model.host_explicit = true;
+            if dm_table.contains_key("bind") {
+                config.decision_model.bind_explicit = true;
+            }
+        }
         Ok(config)
     }
 
@@ -440,6 +453,148 @@ impl Config {
         if let Ok(v) = env("OHMYRASP_VERSION") {
             self.cloud.version = v;
         }
+        self.apply_decision_env(env)?;
+        Ok(())
+    }
+
+    fn apply_decision_env(&mut self, env: &EnvLookup) -> Result<()> {
+        let parse_bool = |v: &str| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        };
+        let split_csv = |v: &str| -> Vec<String> {
+            v.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let (prev_provider, prev_origin) = self.decision_model.effective_provider_origin();
+        let mut env_set_api_key = false;
+        let mut env_touched_decision = false;
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_ENABLED") {
+            self.decision_model.enabled = parse_bool(&v);
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_BIND") {
+            self.decision_model.bind = parse_decision_bind(&v)?;
+            self.decision_model.bind_explicit = true;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_UNIX_SOCKET") {
+            let trimmed = v.trim();
+            self.decision_model.unix_socket = (!trimmed.is_empty()
+                && !trimmed.eq_ignore_ascii_case("none")
+                && !trimmed.eq_ignore_ascii_case("off"))
+            .then(|| PathBuf::from(trimmed));
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_UNIX_SOCKET_MODE") {
+            let trimmed = v.trim();
+            self.decision_model.unix_socket_mode = (!trimmed.is_empty()).then(|| trimmed.into());
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_BOOTSTRAP_PATH") {
+            let trimmed = v.trim();
+            self.decision_model.bootstrap_path = (!trimmed.is_empty()
+                && !trimmed.eq_ignore_ascii_case("none"))
+            .then(|| PathBuf::from(trimmed));
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_PROVIDER") {
+            self.decision_model.provider = v;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_ENDPOINT") {
+            self.decision_model.endpoint = v;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_MODEL") {
+            self.decision_model.model = v;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_API_KEY") {
+            let trimmed = v.trim();
+            self.decision_model.api_key = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            env_set_api_key = true;
+            env_touched_decision = true;
+        }
+        if !env_set_api_key {
+            let (next_provider, next_origin) = self.decision_model.effective_provider_origin();
+            if next_provider != prev_provider || next_origin != prev_origin {
+                self.decision_model.api_key = None;
+            }
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD") {
+            self.decision_model.block_threshold = v.trim().parse::<f64>().with_context(|| {
+                format!("invalid OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD {v:?}")
+            })?;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_LOG_THRESHOLD") {
+            self.decision_model.log_threshold = v
+                .trim()
+                .parse::<f64>()
+                .with_context(|| format!("invalid OHMYRASP_DECISION_MODEL_LOG_THRESHOLD {v:?}"))?;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_TIMEOUT_MS") {
+            self.decision_model.timeout_ms = v
+                .trim()
+                .parse::<u64>()
+                .with_context(|| format!("invalid OHMYRASP_DECISION_MODEL_TIMEOUT_MS {v:?}"))?;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_FAIL_MODE") {
+            self.decision_model.fail_mode = v;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_TRIGGER_MODE") {
+            self.decision_model.trigger_mode = v;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_REQUIRE_SUSPICIOUS") {
+            self.decision_model.require_suspicious = parse_bool(&v);
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_HOOKS") {
+            self.decision_model.enabled_hooks = split_csv(&v);
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_URI_ALLOWLIST") {
+            self.decision_model.uri_allowlist = split_csv(&v);
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_URI_EXCLUDELIST") {
+            self.decision_model.uri_excludelist = split_csv(&v);
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_CACHE_TTL_SECS") {
+            self.decision_model.cache_ttl_secs = v
+                .trim()
+                .parse::<u64>()
+                .with_context(|| format!("invalid OHMYRASP_DECISION_MODEL_CACHE_TTL_SECS {v:?}"))?;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_CACHE_MAX_ENTRIES") {
+            self.decision_model.cache_max_entries =
+                v.trim().parse::<usize>().with_context(|| {
+                    format!("invalid OHMYRASP_DECISION_MODEL_CACHE_MAX_ENTRIES {v:?}")
+                })?;
+            env_touched_decision = true;
+        }
+        if let Ok(v) = env("OHMYRASP_DECISION_MODEL_MAX_IN_FLIGHT") {
+            self.decision_model.max_in_flight = v
+                .trim()
+                .parse::<usize>()
+                .with_context(|| format!("invalid OHMYRASP_DECISION_MODEL_MAX_IN_FLIGHT {v:?}"))?;
+            env_touched_decision = true;
+        }
+        if env_touched_decision {
+            self.decision_model.host_explicit = true;
+        }
         Ok(())
     }
 
@@ -477,6 +632,44 @@ impl Config {
         }
         if cli.from_start {
             self.spool.from_start = true;
+        }
+        let (prev_provider, prev_origin) = self.decision_model.effective_provider_origin();
+        let mut cli_touched_decision = false;
+        if let Some(v) = &cli.decision_bind {
+            self.decision_model.bind = parse_decision_bind(v)?;
+            self.decision_model.bind_explicit = true;
+            cli_touched_decision = true;
+        }
+        if let Some(v) = &cli.decision_unix_socket {
+            self.decision_model.unix_socket = Some(v.clone());
+            cli_touched_decision = true;
+        }
+        if let Some(v) = &cli.decision_bootstrap {
+            self.decision_model.bootstrap_path = Some(v.clone());
+            cli_touched_decision = true;
+        }
+        if cli.decision_enabled {
+            self.decision_model.enabled = true;
+            cli_touched_decision = true;
+        }
+        if let Some(v) = &cli.decision_provider {
+            self.decision_model.provider = v.clone();
+            cli_touched_decision = true;
+        }
+        if let Some(v) = &cli.decision_endpoint {
+            self.decision_model.endpoint = v.clone();
+            cli_touched_decision = true;
+        }
+        if let Some(v) = &cli.decision_model {
+            self.decision_model.model = v.clone();
+            cli_touched_decision = true;
+        }
+        if cli_touched_decision {
+            self.decision_model.host_explicit = true;
+        }
+        let (next_provider, next_origin) = self.decision_model.effective_provider_origin();
+        if next_provider != prev_provider || next_origin != prev_origin {
+            self.decision_model.api_key = None;
         }
         Ok(())
     }
@@ -702,5 +895,32 @@ allowed_hosts = ["rasp.internal"]
             resolved_env.security.bearer_token.as_deref(),
             Some("env-file-secret")
         );
+    }
+
+    #[test]
+    fn toml_and_env_preserve_decision_bind_and_explicit_host_provenance() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml_path = dir.path().join("daemon.toml");
+        std::fs::write(
+            &toml_path,
+            "[decision_model]\nenabled = false\nbind = \"127.0.0.2:19855\"\n",
+        )
+        .unwrap();
+        let from_toml = load(&["--config", toml_path.to_str().unwrap()], &[]).unwrap();
+        assert!(from_toml.decision_model.host_explicit);
+        assert!(from_toml.decision_model.bind_explicit);
+        assert_eq!(
+            from_toml.decision_model.bind,
+            Some("127.0.0.2:19855".parse().unwrap())
+        );
+
+        let from_env_off = load(&[], &[("OHMYRASP_DECISION_MODEL_ENABLED", "false")]).unwrap();
+        assert!(!from_env_off.decision_model.enabled);
+        assert!(from_env_off.decision_model.host_explicit);
+        assert!(!from_env_off.decision_model.bind_explicit);
+
+        let untouched = load(&[], &[]).unwrap();
+        assert!(!untouched.decision_model.host_explicit);
+        assert!(!untouched.decision_model.bind_explicit);
     }
 }

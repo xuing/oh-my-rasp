@@ -20,6 +20,7 @@ mod console;
 #[cfg(test)]
 mod contract_tests;
 mod control;
+mod decision;
 mod model;
 mod outbox;
 mod store;
@@ -82,6 +83,74 @@ async fn main() -> Result<()> {
         default_mode,
         control_file_mode,
     )?);
+    let decision_broker = Arc::new(decision::DecisionBroker::new(
+        config.decision_model.clone(),
+    )?);
+    let decision_listener = match config.decision_model.bind {
+        Some(bind) => {
+            let (listener, local_addr) =
+                decision::bind_evaluate_listener(bind, config.decision_model.bind_explicit).await?;
+            decision_broker.set_bound_addr(local_addr);
+            Some((listener, local_addr))
+        }
+        None => None,
+    };
+    #[cfg(unix)]
+    let mut decision_uds_cleanup = None;
+    #[cfg(unix)]
+    let decision_uds_listener = match &config.decision_model.unix_socket {
+        Some(sock_path) => {
+            let mode = config.decision_model.effective_unix_socket_mode()?;
+            let bound = console::bind_unix_socket(sock_path, mode)?;
+            decision_broker.set_bound_unix_socket(sock_path);
+            decision_uds_cleanup = Some(bound.cleanup);
+            Some((bound.listener, sock_path.clone(), mode))
+        }
+        None => None,
+    };
+    #[cfg(not(unix))]
+    if let Some(sock_path) = &config.decision_model.unix_socket {
+        anyhow::bail!(
+            "decision_model unix_socket {} is only supported on Unix platforms",
+            sock_path.display()
+        );
+    }
+    // Restore any previously saved trusted cloud overlay before publishing the initial
+    // control projection so daemon restarts keep cloud semantic settings while offline.
+    decision_broker.restore_saved_cloud_policy(controller.snapshot().policy.as_deref());
+    let decision_bootstrap_cleanup = if decision_broker.evaluate_endpoint().is_some()
+        || decision_broker.evaluate_unix_socket().is_some()
+    {
+        let bootstrap_path = config
+            .decision_model
+            .bootstrap_path
+            .clone()
+            .unwrap_or_else(|| {
+                config
+                    .control
+                    .path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| p.join("decision-broker.json"))
+                    .unwrap_or_else(|| config.buffer.dir.join("decision-broker.json"))
+            });
+        let bootstrap_mode = (control_file_mode & 0o640) | 0o600;
+        let cleanup = decision::write_bootstrap_file(
+            &bootstrap_path,
+            bootstrap_mode,
+            &decision_broker.bootstrap_document(),
+        )?;
+        tracing::info!(
+            path = %bootstrap_path.display(),
+            mode = format!("{bootstrap_mode:04o}"),
+            "decision broker bootstrap file written"
+        );
+        Some(cleanup)
+    } else {
+        None
+    };
+    controller.attach_decision_broker(decision_broker.clone());
+    controller.set_decision_model(decision_broker.agent_control())?;
     // Log the effective mode: an existing control file wins over default_mode.
     tracing::info!(
         mode = controller.snapshot().mode.as_str(),
@@ -165,11 +234,45 @@ async fn main() -> Result<()> {
     #[cfg(unix)]
     let mut uds_cleanup: Option<console::UnixSocketCleanup> = None;
 
+    if let Some((listener, local_addr)) = decision_listener {
+        let decision_app = decision::evaluate_router(decision_broker.clone());
+        tracing::info!(
+            bind = %local_addr,
+            enabled = config.decision_model.enabled,
+            provider = %config.decision_model.provider,
+            "semantic decision broker evaluate endpoint ready"
+        );
+        let rx = ingest_shutdown_rx.clone();
+        server_tasks.push(tokio::spawn(async move {
+            axum::serve(listener, decision_app)
+                .with_graceful_shutdown(wait_for_shutdown(rx))
+                .await
+        }));
+    }
+
+    #[cfg(unix)]
+    if let Some((listener, sock_path, mode)) = decision_uds_listener {
+        let app = decision::evaluate_router(decision_broker.clone());
+        let checked = decision::PeerCheckedUnixListener::new(listener, mode);
+        tracing::info!(
+            socket = %sock_path.display(),
+            mode = format!("{mode:04o}"),
+            "decision broker unix socket ready"
+        );
+        let rx = ingest_shutdown_rx.clone();
+        server_tasks.push(tokio::spawn(async move {
+            axum::serve(checked, app)
+                .with_graceful_shutdown(wait_for_shutdown(rx))
+                .await
+        }));
+    }
+
     if let Some((bind, resolved)) = tcp_console {
         let state = Arc::new(AppState {
             store: store.clone(),
             controller: controller.clone(),
             cloud_status: cloud_status.clone(),
+            decision_broker: decision_broker.clone(),
             spool_path: config.spool.path.display().to_string(),
             control_path: config.control.path.display().to_string(),
             version: VERSION,
@@ -207,6 +310,7 @@ async fn main() -> Result<()> {
                 store: store.clone(),
                 controller: controller.clone(),
                 cloud_status: cloud_status.clone(),
+                decision_broker: decision_broker.clone(),
                 spool_path: config.spool.path.display().to_string(),
                 control_path: config.control.path.display().to_string(),
                 version: VERSION,
@@ -253,6 +357,13 @@ async fn main() -> Result<()> {
 
     #[cfg(unix)]
     if let Some(cleanup) = uds_cleanup {
+        cleanup.remove_if_owned();
+    }
+    #[cfg(unix)]
+    if let Some(cleanup) = decision_uds_cleanup {
+        cleanup.remove_if_owned();
+    }
+    if let Some(cleanup) = decision_bootstrap_cleanup {
         cleanup.remove_if_owned();
     }
 

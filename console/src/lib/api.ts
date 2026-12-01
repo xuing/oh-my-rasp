@@ -183,6 +183,12 @@ export const api = {
       : `/applications/${enc(appID)}/settings`;
     return request<ApplicationSetting>("PUT", path, { key, value } satisfies Schemas["ApplicationSettingUpdate"]);
   },
+  deleteApplicationSetting: (appID: string, key: string, environmentID?: string | null) => {
+    const path = environmentID
+      ? `/applications/${enc(appID)}/environments/${enc(environmentID)}/settings/${enc(key)}`
+      : `/applications/${enc(appID)}/settings/${enc(key)}`;
+    return request<void>("DELETE", path);
+  },
 
   agents: (query?: AgentQuery) => items<Agent>(request("GET", `/agents${qs(query as Query)}`)),
   setAgentAlias: (agentID: string, alias: string) =>

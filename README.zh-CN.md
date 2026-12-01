@@ -1,6 +1,6 @@
 # OhMyRASP
 
-基于 ASM 字节码插桩、`StackWalker` 调用栈分析与请求参数子串关联的自托管 Java RASP。覆盖 JDK 8、11、17、21 与 25，既可以配合 Rust Host Daemon 与 Go/React 控制平面集中管控，也可以作为签名 [shirudo](https://github.com/shirudo-dev/shirudo) Java upatch 在目标机上无守护进程独立运行。
+基于字节码插桩、调用栈分析与请求上下文关联的自托管 Java RASP。覆盖 JDK 8 至 25 各 LTS 版本（JDK 11 以上的中间版本默认兼容），既可以配合 Rust Host Daemon 与 Go/React 控制平面集中管控，也可以作为签名 [shirudo](https://github.com/shirudo-dev/shirudo) Java upatch 在目标机上无守护进程独立运行。
 
 [![CI](https://github.com/xuing/oh-my-rasp/actions/workflows/ohmyrasp-control.yml/badge.svg)](https://github.com/xuing/oh-my-rasp/actions/workflows/ohmyrasp-control.yml)
 [![Release](https://img.shields.io/github/v/release/xuing/oh-my-rasp?include_prereleases)](https://github.com/xuing/oh-my-rasp/releases)
@@ -36,7 +36,7 @@ curl -s "http://localhost:7070/api/events?limit=5"
 
 ## 适合你吗？（与边界取舍）
 
-OhMyRASP 适合运行在 JDK 8、11、17、21 或 25 上的自托管 Java 服务：在 JVM 关键 sink 处执行阻断，按需接入本地守护进程与集中策略控制台，或通过 shirudo 无守护进程分发。
+OhMyRASP 适合运行在 JDK 8 至 25 各 LTS 版本（以及 JDK 11 以上的中间版本）上的自托管 Java 服务：在 JVM 关键 sink 处执行阻断，按需接入本地守护进程与集中策略控制台，或通过 shirudo 无守护进程分发。
 
 **边界与取舍：**
 
@@ -69,7 +69,7 @@ OhMyRASP 适合运行在 JDK 8、11、17、21 或 25 上的自托管 Java 服务
 OhMyRASP 不在网络边界对 HTTP 报文做正则猜谜，而是直接把检测点放在 JDK 关键 sink 内部：
 
 - **请求参数子串关联：** 命令执行与 SQL 注入在 sink 处对照 `ThreadLocal<RequestContext>` 做请求参数子串匹配，确认参数源自实时 HTTP 请求才升级为阻断级告警，避免误伤内部定时任务。
-- **`StackWalker` 调用栈结构分析：** 在 `ProcessBuilder.start` 等危险入口检查实时调用栈帧，准确区分 Struts2 OGNL、Spring SpEL、MVEL、Groovy、XStream 反序列化链与正常业务代码。
+- **调用栈结构分析：** 在 `ProcessBuilder.start` 等危险入口检查实时调用栈帧，准确区分 Struts2 OGNL、Spring SpEL、MVEL、Groovy、XStream 反序列化链与正常业务代码。
 - **六重路径解码对比：** 将请求 URI 同时按原始、单次解码、两次解码、低字节 Unicode、超长 UTF-8 与宽松百分号解码归一化并交叉比对，用一个通用检测器覆盖多类路径混淆绕过。
 - **真实密码学验签/解密：** 对可疑默认密钥 Bearer JWT 执行真实 HMAC 校验，对 Shiro `rememberMe` Cookie 用已知默认密钥解密并检查 Java 序列化魔数头。
 - **Java2Shell 零分配算术快路径（CVE-2026-114938）：** 在 `java.util.Base64$Decoder.decode0` 入口执行纯算术条件检查（`length >= 65`、`1 <= (length & 63) <= 3`、`1 <= padding <= 2`、`padding <= remainder`、严格 Base64 字符集、`!isMIME`），在本地 AVX-512 stub 越界写发生前阻断恶意输入，脱离 HTTP 请求上下文也可生效，且仅记录长度等元数据。
@@ -149,7 +149,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
 
 ### 挂载到目标应用
 
-独立运行（无需控制平面；适用于 JDK 8/11/17/21/25）：
+独立运行（无需控制平面；适用于 JDK 8 及 JDK 11+）：
 
 ```bash
 java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
@@ -182,13 +182,43 @@ OHMYRASP_APP_SECRET=<secret> \
 OHMYRASP_ENVIRONMENT_ID=<env-id> \
 ohmyrasp-daemon --backend-url http://<host>:18090 --default-mode block
 
-# 2. 启动目标 JVM（适用于 JDK 8/11/17/21/25）
+# 2. 启动目标 JVM（适用于 JDK 8 及 JDK 11+）
 java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
      -Dohmyrasp.log=/tmp/ohmyrasp-events.jsonl \
      -jar your-app.jar
 ```
 
 完整操作见 [docs/getting-started.md](docs/getting-started.md)。
+
+### 可选语义决策模型检测（例如 Jev）
+
+每个适合语义探测的检测入口（`command`、`deserialization`、`expression`、`fileupload`、`jndi`、`readfile`、`request`、`sql`、`ssrf`、`writefile`、`xxe`）均提供可选、**默认关闭**的语义决策模型检测算法（`*_semantic_decision`）；纯二进制边界检查（如 `base64`）不纳入语义探测。默认关闭时仅做一次 volatile 布尔判断，零内存分配、零网络开销。
+
+为了将外网访问、TLS、上游模型协议兼容与 API 密钥彻底隔离在业务 JVM 之外，由 **Rust 宿主机守护进程**统一代理语义决策：
+
+- 守护进程负责对接上游模型服务（默认支持 TypeSafe AI Jev System One `https://api.typesafe.ai/v1/systemone`，同时支持 OpenAI Decisions API `openai_decisions` `https://api.openai.com/v1/decisions` 与 `gpt-6-luna`、`generic_http` 与 `openai_compatible`），将 `OHMYRASP_DECISION_MODEL_API_KEY` 严格保存在宿主机守护进程本地（绝不存于云端策略、不写入 `control.json`、也不会在更换提供商或目标源时转发），显式分离本地基线与云端叠加所有权，禁用上游 HTTP 重定向，对云端下发的上游地址强制校验公网 `https://` 与 DNS 解析结果，在发起上游请求前再次强制校验 URI 白名单/排除列表，限制最大并发评估数，并提供共享 TTL 缓存、熔断器与 Prometheus 指标。
+- 本地代理地址（`unix_socket` 与/或回环 `endpoint`）以及每次启动轮换的 32 字节本地认证令牌仅写入严格限权的 `decision-broker.json` 引导文件（`0600`/`0640`，绝不写入 `control.json` 或 `control.json.bak`）；`control.json` 仅保留非涉密策略。Unix Domain Socket 监听端还会通过内核 `SO_PEERCRED` 校验本地对端身份。
+- Java Agent（主线及旧版回溯线路统一）禁用态在调用 `currentRequest()`、触碰 `ThreadLocal` 或 Servlet 接口前仅做一次 volatile 布尔判断；启用时对控制/引导文件及其祖先目录执行无符号链接属主与权限校验（遇到不可信 `control.json` 整份拒绝并保留上次可信状态，守护进程重启后自动热重载轮换后的 `decision-broker.json`），并通过非阻塞 `SocketChannel`（彻底绕过 JVM HTTP/SOCKS 代理与 DNS、全程受 `timeout_ms` 单调截止时间约束）先完成双向认证握手（`POST /api/decision/challenge` -> `POST /api/decision/evaluate`，一次性防重放 + 单次交换密钥的 `hmac-ctr-v2` 加密认证）后再发送脱敏、遵循正文隔离边界且有长度上限的运行时上下文。
+- 触发条件受入口白名单（`enabled_hooks`，为空时禁用全部入口）、可选 URI 白名单/排除列表、本地快速可疑预筛（默认 `require_suspicious=true`）以及 `trigger_mode`（`suspicious_miss`、`adjudicate_findings` 或 `both`）共同门控。
+- 校准概率门控默认为 **`block_threshold = 0.85`**（拦截模式下 `p >= 0.85` 阻断请求）与 **`log_threshold = 0.50`**（`0.50 <= p < 0.85` 记录附带 `decision_probability` 的告警日志，低于 `0.50` 静默放行），默认 `timeout_ms = 1500`、`fail_mode = open`（可切换为 `closed`）。
+
+| 配置方式 | 配置说明 |
+|---|---|
+| Web 控制台 | **保护配置 -> 语义决策模型**（按应用/环境保存 `protection.decision_model`，支持一键重置恢复继承或宿主机默认配置；云端地址仅允许不含凭据/查询参数/片段的公网 `https://`，上游 API 密钥由各宿主机守护进程本地保管） |
+| 宿主机守护进程环境变量 / TOML / CLI | `OHMYRASP_DECISION_MODEL_ENABLED=true`、`OHMYRASP_DECISION_MODEL_PROVIDER=jev`（或 `openai_decisions`、`generic_http`、`openai_compatible`）、`OHMYRASP_DECISION_MODEL_API_KEY=<key>`、`OHMYRASP_DECISION_MODEL_MODEL=jev-latest`（或 `gpt-6-luna`）、`OHMYRASP_DECISION_MODEL_UNIX_SOCKET=/run/ohmyrasp/decision-broker.sock`、`OHMYRASP_DECISION_MODEL_BOOTSTRAP_PATH=/run/ohmyrasp/decision-broker.json`、`OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85`、`OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50`、`OHMYRASP_DECISION_MODEL_HOOKS=sql,command,request`、`OHMYRASP_DECISION_MODEL_URI_ALLOWLIST=/api/*`、`OHMYRASP_DECISION_MODEL_URI_EXCLUDELIST=/healthz`（也可在 `ohmyrasp-daemon.toml` 的 `[decision_model]` 段落或守护进程控制台 `POST /api/decision/config` 配置） |
+| 独立 Java Agent（自定义本地代理 / 固定引导文件） | `OHMYRASP_DECISION_MODEL_ENABLED=true`、`OHMYRASP_DECISION_BROKER_BOOTSTRAP=/run/ohmyrasp/decision-broker.json`（或 `OHMYRASP_DECISION_BROKER_UNIX_SOCKET` / `OHMYRASP_DECISION_BROKER_ENDPOINT=http://127.0.0.1:19801/api/decision/evaluate` + `OHMYRASP_DECISION_BROKER_TOKEN=<token>`，可选 `OHMYRASP_DECISION_BROKER_UID=<uid>`；及对应 `-Dohmyrasp.decision_broker.*` / `-Dohmyrasp.decision_model.*` JVM 参数；锁定配置的 Shirudo JAR 会忽略外部覆盖） |
+
+```bash
+# 在宿主机守护进程启用 TypeSafe AI Jev（Java Agent 通过 control.json 自动生效）
+OHMYRASP_DECISION_MODEL_ENABLED=true \
+OHMYRASP_DECISION_MODEL_PROVIDER=jev \
+OHMYRASP_DECISION_MODEL_MODEL=jev-latest \
+OHMYRASP_DECISION_MODEL_API_KEY=<typesafe-api-key> \
+OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85 \
+OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50 \
+OHMYRASP_DECISION_MODEL_HOOKS=sql,command,expression,jndi,ssrf \
+ohmyrasp-daemon --default-mode block
+```
 
 ## 架构
 

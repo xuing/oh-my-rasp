@@ -75,6 +75,13 @@ ids = ["dns_blacklist"]
 reason = "not triggered by a protocol-shaped path (file:/etc/passwd, http:/host/x) that a request parameter selects and FileInputStream opens (measured: no event on either engine); the read API that carries the protocol to this rule was not identified"
 ids = ["readFile_userinput_http", "readFile_userinput_unwanted"]
 
+[[primary]]
+reason = "opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint"
+ids = ["command_semantic_decision", "deserialization_semantic_decision", "expression_semantic_decision",
+       "fileUpload_semantic_decision", "jndi_semantic_decision", "readFile_semantic_decision",
+       "request_semantic_decision", "sql_semantic_decision", "ssrf_semantic_decision",
+       "writeFile_semantic_decision", "xxe_semantic_decision"]
+
 # ---- backport -------------------------------------------------------------------------------
 
 [[backport]]
@@ -102,3 +109,10 @@ ids = ["jaas_jndi_remote_provider"]
 [[backport]]
 reason = "reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server"
 ids = ["jmx_remote_config_source", "jmx_script_file_write"]
+
+[[backport]]
+reason = "opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint"
+ids = ["command_semantic_decision", "deserialization_semantic_decision", "expression_semantic_decision",
+       "fileUpload_semantic_decision", "jndi_semantic_decision", "readFile_semantic_decision",
+       "request_semantic_decision", "sql_semantic_decision", "ssrf_semantic_decision",
+       "writeFile_semantic_decision", "xxe_semantic_decision"]

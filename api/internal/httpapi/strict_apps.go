@@ -87,6 +87,13 @@ func (s *strictServer) PutApiV1ApplicationsAppIDSettings(ctx context.Context, re
 	return generated.PutApiV1ApplicationsAppIDSettings200JSONResponse(openAPIApplicationSetting(setting)), nil
 }
 
+func (s *strictServer) DeleteApiV1ApplicationsAppIDSettingsKey(ctx context.Context, request generated.DeleteApiV1ApplicationsAppIDSettingsKeyRequestObject) (generated.DeleteApiV1ApplicationsAppIDSettingsKeyResponseObject, error) {
+	if err := s.server.store.DeleteApplicationSetting(ctx, userFromContext(ctx).ID, request.AppID, "", request.Key); err != nil {
+		return nil, err
+	}
+	return generated.DeleteApiV1ApplicationsAppIDSettingsKey204Response{}, nil
+}
+
 func (s *strictServer) GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(ctx context.Context, request generated.GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsRequestObject) (generated.GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsResponseObject, error) {
 	settings, err := s.server.store.ListApplicationSettings(ctx, request.AppID, request.EnvID)
 	if err != nil {
@@ -104,6 +111,13 @@ func (s *strictServer) PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(ctx co
 		return nil, err
 	}
 	return generated.PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings200JSONResponse(openAPIApplicationSetting(setting)), nil
+}
+
+func (s *strictServer) DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(ctx context.Context, request generated.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyRequestObject) (generated.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyResponseObject, error) {
+	if err := s.server.store.DeleteApplicationSetting(ctx, userFromContext(ctx).ID, request.AppID, request.EnvID, request.Key); err != nil {
+		return nil, err
+	}
+	return generated.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey204Response{}, nil
 }
 
 func (s *strictServer) PostApiV1ApplicationsAppIDSecretRotate(ctx context.Context, request generated.PostApiV1ApplicationsAppIDSecretRotateRequestObject) (generated.PostApiV1ApplicationsAppIDSecretRotateResponseObject, error) {
@@ -414,11 +428,15 @@ func openAPIApplicationSetting(setting control.ApplicationSetting) generated.App
 		names := append([]string(nil), setting.Inherited...)
 		inherited = &names
 	}
+	value := copyStringAnyMap(setting.Value)
+	if setting.Key == control.SettingKeyDecisionModel {
+		value = control.MaskDecisionModelSetting(value)
+	}
 	return generated.ApplicationSetting{
 		ApplicationId: setting.ApplicationID,
 		EnvironmentId: environmentID,
 		Key:           setting.Key,
-		Value:         copyStringAnyMap(setting.Value),
+		Value:         value,
 		Inherited:     inherited,
 		UpdatedBy:     updatedBy,
 		UpdatedAt:     setting.UpdatedAt,
@@ -435,9 +453,15 @@ func controlApplicationSettingFromOpenAPI(appID string, environmentID string, in
 }
 
 func openAPIApplicationConfig(config control.ApplicationConfig) generated.ApplicationConfig {
+	var decisionModel *map[string]any
+	if config.DecisionModel != nil {
+		dm := control.MaskDecisionModelSetting(config.DecisionModel)
+		decisionModel = &dm
+	}
 	return generated.ApplicationConfig{
 		Allowlist:                     copyStringAnyMap(config.Allowlist),
 		Hardening:                     copyStringAnyMap(config.Hardening),
+		DecisionModel:                 decisionModel,
 		AlertDelivery:                 copyStringAnyMap(config.AlertDelivery),
 		DependencyVulnerabilityPolicy: copyStringAnyMap(config.DependencyVulnerabilityPolicy),
 	}

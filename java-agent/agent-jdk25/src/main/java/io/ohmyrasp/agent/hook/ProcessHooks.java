@@ -45,6 +45,9 @@ final class ProcessHooks {
           HookSupport.stackTraceClassNames(), HookEmission.policy().selectsAlgorithm("command_reflect"));
       if (finding.isEmpty()) {
         HookEmission.recordRuleTiming(ORD_COMMAND_COMMON, false, started);
+        if (SemanticHooks.isActive()) {
+          SemanticHooks.probeCommand("ProcessImpl.start", String.join(" ", argv), OhMyRaspHooks.currentRequest());
+        }
         return;
       }
       String api = ProcessLaunch.api();
@@ -72,8 +75,13 @@ final class ProcessHooks {
     }
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(ProcessDetector.detectCommand(processBuilder.command(), OhMyRaspHooks.currentRequest(),
-          stackClassNames, HookEmission.policy().selectsAlgorithm("command_reflect")), ORD_COMMAND_COMMON, started);
+      var finding = ProcessDetector.detectCommand(processBuilder.command(), OhMyRaspHooks.currentRequest(),
+          stackClassNames, HookEmission.policy().selectsAlgorithm("command_reflect"));
+      HookEmission.emitTimed(finding, ORD_COMMAND_COMMON, started);
+      if (finding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeCommand(
+            "ProcessBuilder.start", String.join(" ", processBuilder.command()), OhMyRaspHooks.currentRequest());
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -88,9 +96,12 @@ final class ProcessHooks {
     long started = System.nanoTime();
     try {
       List<String> items = List.of(PosixShellCommand.runtimeArguments(command));
-      HookEmission.emitTimed(ProcessDetector.detectCommand(items, OhMyRaspHooks.currentRequest(),
-          HookSupport.stackTraceClassNames(), HookEmission.policy().selectsAlgorithm("command_reflect")),
-          ORD_COMMAND_COMMON, started);
+      var finding = ProcessDetector.detectCommand(items, OhMyRaspHooks.currentRequest(),
+          HookSupport.stackTraceClassNames(), HookEmission.policy().selectsAlgorithm("command_reflect"));
+      HookEmission.emitTimed(finding, ORD_COMMAND_COMMON, started);
+      if (finding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeCommand("Runtime.exec", command, OhMyRaspHooks.currentRequest());
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {

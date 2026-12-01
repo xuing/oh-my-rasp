@@ -238,9 +238,7 @@ public final class BootstrapAgent {
         "[OHMYRASP] agent started with ASM transformer, standalone="
             + runtime.isStandalone()
             + ", mode="
-            + describeMode()
-            + ", args="
-            + (agentArgs == null ? "" : agentArgs);
+            + describeMode();
     String logTarget = logger.logTarget();
     if ("stderr".equals(logTarget)) {
       System.err.println(startupMessage);

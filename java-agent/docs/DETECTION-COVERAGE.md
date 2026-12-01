@@ -103,6 +103,7 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `command_dnslog` | A directly launched network tool names a listed callback host in a recognized destination argument. | — |
 | `command_error` | Command text matches a configured or built-in suspicious-command, shell-syntax or callback-domain indicator. | — |
 | `command_reflect` | Explicit policy selects reflective dispatch at the process API. | — |
+| `command_semantic_decision` | Optional semantic decision model evaluated suspicious OS process invocation context via the daemon broker. | — |
 | `command_spring_remote_init` | — | HTTP-backed Spring XML supplied the lifecycle setting and Spring dispatched ProcessBuilder.start on that same bean at the JVM process handoff. |
 | `command_userinput` | Request input matches control syntax in the selected inline shell program. File and positional arguments retain their roles. | — |
 | `deleteFile_userinput` | A request-selected host entry escapes the configured deletion root. Exact absolute-path matches can also be selected explicitly by policy. | — |
@@ -120,6 +121,7 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `deserialization_remoting_transport` | — | Known cluster, logging or remoting implementation frames supply transport provenance. |
 | `deserialization_rmi_registry_bind` | The registry bind is observed in an RMI transport context with a proxy or reference type. | — |
 | `deserialization_rmi_transport` | Object deserialization is correlated with a particular messaging or RPC transport. | — |
+| `deserialization_semantic_decision` | Optional semantic decision model evaluated suspicious deserialization context via the daemon broker. | — |
 | `deserialization_session_file` | — | The judgment assumes file-backed session persistence and suspicious session-ID semantics. |
 | `deserialization_signed_object` | — | Known cluster, logging or remoting implementation frames supply transport provenance. |
 | `deserialization_webflow_state` | — | Spring Web Flow state restoration supplies the deserialization context. |
@@ -129,12 +131,14 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `directory_userinput` | A request-selected directory is listed. The evidence distinguishes the protected target, a selected walk and a path-only policy. | — |
 | `dns_blacklist` | A DNS name matches a configured or built-in domain indicator. | — |
 | `el_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
+| `expression_semantic_decision` | Optional semantic decision model evaluated suspicious expression or script evaluation context via the daemon broker. | — |
 | `fileUpload_java_archive` | The application declares deployment authorization and the request supplies an archive. Deployment-context metadata alone requires explicit policy. | — |
 | `fileUpload_multipart_exe` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
 | `fileUpload_multipart_expression` | An upload filename contains expression-language indicators. | — |
 | `fileUpload_multipart_html` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
 | `fileUpload_multipart_script` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
 | `fileUpload_path_traversal` | The submitted filename contains path-escape indicators. | — |
+| `fileUpload_semantic_decision` | Optional semantic decision model evaluated suspicious file upload context via the daemon broker. | — |
 | `java_compile_runtime` | Java source presented to the compiler contains runtime execution primitives. | — |
 | `javascript_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
 | `jdbc_h2_init` | — | H2 connection initialization is interpreted using that driver’s URL semantics. |
@@ -145,10 +149,12 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `jmx_remote_config` | A resolved JMX invocation carries a location expression with configuration indicators. | Compound broker configuration sources include XBean or Spring location expressions. |
 | `jndi_disable_all` | A lookup uses a URL scheme listed by the naming policy. Runtime events identify scheme selection or direct URL-provider lookup. | — |
 | `jndi_jaas_config` | The JDK JNDI login module performs a lookup for which the naming router selects a listed URL scheme. | — |
+| `jndi_semantic_decision` | Optional semantic decision model evaluated suspicious JNDI lookup context via the daemon broker. | — |
 | `ognl_blacklist` | — | The OGNL policy uses engine-specific syntax or a configured expression-length limit. |
 | `ognl_length_limit` | — | The OGNL policy uses engine-specific syntax or a configured expression-length limit. |
 | `readFile_argument_expansion` | — | The argument parser's file-expansion convention determines whether a request selected a file. |
 | `readFile_outsideWebroot` | File-read policies use location, remote address or request selection as evidence. | — |
+| `readFile_semantic_decision` | Optional semantic decision model evaluated suspicious file read context via the daemon broker. | — |
 | `readFile_unwanted` | File-read policies use location, remote address or request selection as evidence. | — |
 | `readFile_userinput` | Request input selects a host-file read. Path-only matches require explicit policy. | — |
 | `readFile_userinput_http` | File-read policies use location, remote address or request selection as evidence. | — |
@@ -181,6 +187,7 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `request_repository_webroot_write` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
 | `request_scanner` | Client-supplied scanner-like user-agent metadata requires an explicit algorithm policy. | — |
 | `request_scheduler_shell_job` | — | Scheduler request fields select a shell-backed job type and supply its source. |
+| `request_semantic_decision` | Optional semantic decision model evaluated suspicious HTTP request context via the daemon broker. | — |
 | `request_serialized_client_state` | Client state in a request contains a Java object stream. | — |
 | `request_server_side_script_put` | An HTTP PUT selects a script-like destination. | — |
 | `request_setup_state_reset` | — | The meaning of a bypass flag or setup-state field depends on the application's access-control contract. |
@@ -201,11 +208,13 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `sql_h2_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
 | `sql_identifier_injection` | SQL control syntax is correlated with an identifier or mapper substitution. | The MyBatis branch requires substitution provenance at statement handoff. |
 | `sql_policy` | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | — |
+| `sql_semantic_decision` | Optional semantic decision model evaluated suspicious SQL statement context via the daemon broker. | — |
 | `sql_userinput` | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | — |
 | `ssrf_aws` | — | Cloud metadata endpoints have provider-specific address and path semantics. |
 | `ssrf_common` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
 | `ssrf_obfuscate` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
 | `ssrf_protocol` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
+| `ssrf_semantic_decision` | Optional semantic decision model evaluated suspicious outbound network destination context via the daemon broker. | — |
 | `ssrf_userinput` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
 | `template_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
 | `writeFile_NTFS` | Explicit policy selects a writable Windows open of a named data stream. The unnamed default stream uses ordinary base-file policy. | — |
@@ -213,12 +222,14 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `writeFile_generated_script` | A file-write decision uses a stream name, dispatch stack, script suffix or generated interpreter content. | — |
 | `writeFile_reflect` | A file-write decision uses a stream name, dispatch stack, script suffix or generated interpreter content. | — |
 | `writeFile_script` | A file-write decision uses a stream name, dispatch stack, script suffix or generated interpreter content. | — |
+| `writeFile_semantic_decision` | Optional semantic decision model evaluated suspicious file write context via the daemon broker. | — |
 | `xml_decoder_runtime` | JavaBeans XML decoding is correlated with runtime invocation or a script-file operation. | — |
 | `xml_decoder_webshell` | JavaBeans XML decoding is correlated with runtime invocation or a script-file operation. | — |
 | `xpath_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
 | `xss_userinput` | An explicit policy can observe or deny markup indicators in submitted text before the application handles it. | — |
 | `xxe_file` | An XML external entity refers to a file. | — |
 | `xxe_protocol` | The XML parser selects an external protocol. At the instrumented transport boundary the agent can check local catalog provenance. | — |
+| `xxe_semantic_decision` | Optional semantic decision model evaluated suspicious XML entity resolution context via the daemon broker. | — |
 
 ### Backport agents
 
@@ -229,19 +240,23 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `java8_classloader_remote_codebase`, `java11_classloader_remote_codebase`, `java17_classloader_remote_codebase` | URLClassLoader hands bytes from a covered remote origin to class definition, or the JDK RMI provider selects its codebase-loader branch. | — |
 | `java8_command_execution_exploit_primitive`, `java11_command_execution_exploit_primitive`, `java17_command_execution_exploit_primitive` | Process arguments or a deserialization context supply the evidence. Other branches use a product-specific caller. | decision_basis=configured_listener identifies the Solr executable listener. remote_bean_init_dispatch identifies a Spring initializer selected from HTTP-backed XML. Other component-specific callers share this ID with general process branches. |
 | `java8_command_execution_shell_meta`, `java11_command_execution_shell_meta`, `java17_command_execution_shell_meta` | With decision_basis=request_shell_syntax, request input matches control syntax in the selected POSIX, cmd or PowerShell inline program. | decision_basis=configuration_launcher identifies the RocketMQ filter-server branch. The scheduler job branch records decision_basis=scheduled_script. |
+| `command_semantic_decision` | Optional semantic decision model evaluated suspicious OS process invocation context via the daemon broker. | — |
 | `deleteFile_userinput` | A request-selected deletion escapes a configured filesystem root. | — |
 | `java8_deserialization_fastjson_resource_url`, `java11_deserialization_fastjson_resource_url`, `java17_deserialization_fastjson_resource_url` | — | Fastjson autoType reaches a URL-shaped resource lookup. |
 | `java8_deserialization_gadget_class`, `java11_deserialization_gadget_class`, `java17_deserialization_gadget_class` | — | The stream resolver selected a listed class or a proxy implementing a listed interface. The event identifies the resolution operation. |
 | `java8_deserialization_hessian_type`, `java11_deserialization_hessian_type`, `java17_deserialization_hessian_type` | — | A built-in Hessian decoder selects a class covered by the allocation policy for reflection or Unsafe allocation. |
 | `java8_deserialization_protocol_class`, `java11_deserialization_protocol_class`, `java17_deserialization_protocol_class` | — | The constructor selected for an OpenWire exception belongs to a class outside the Throwable hierarchy. |
+| `deserialization_semantic_decision` | Optional semantic decision model evaluated suspicious deserialization context via the daemon broker. | — |
 | `java8_directory_userinput`, `java11_directory_userinput`, `java17_directory_userinput` | A request-selected protected directory or walk reaches a listing operation. | — |
 | `java8_el_runtime_execution`, `java11_el_runtime_execution`, `java17_el_runtime_execution` | An expression at the Unified EL evaluation boundary contains runtime execution syntax. | — |
+| `expression_semantic_decision` | Optional semantic decision model evaluated suspicious expression or script evaluation context via the daemon broker. | — |
 | `fileUpload_java_archive` | The application declares deployment authorization and the request supplies an archive. Deployment-context metadata alone requires explicit policy. | — |
 | `fileUpload_multipart_exe` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
 | `fileUpload_multipart_expression` | An upload filename contains expression-language indicators. | — |
 | `fileUpload_multipart_html` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
 | `fileUpload_multipart_script` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
 | `fileUpload_path_traversal` | The submitted filename contains path-escape indicators. | — |
+| `fileUpload_semantic_decision` | Optional semantic decision model evaluated suspicious file upload context via the daemon broker. | — |
 | `java8_file_generated_plot_script_command`, `java11_file_generated_plot_script_command`, `java17_file_generated_plot_script_command` | A directive in plot syntax reaches the output stream opened for that plot file. The event records a write attempt. | — |
 | `java8_file_script_write`, `java11_file_script_write`, `java17_file_script_write` | A file write selects a target with a script or executable suffix. This is a file-type indicator. | Maven repository layout and TeamCity plugin startup provide product-specific exclusions to the general file rule. |
 | `java8_file_sensitive_read`, `java11_file_sensitive_read`, `java17_file_sensitive_read` | A host file open selects a protected location. Request and resolved-path evidence depend on the branch. | — |
@@ -254,6 +269,8 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `java8_jmx_remote_config_source`, `java11_jmx_remote_config_source`, `java17_jmx_remote_config_source` | A resolved JMX operation receives a complete location expression with configuration indicators. The argument alone does not establish a fetch. | The classifier also recognizes broker configuration and XBean or Spring location syntax in the dispatched argument. |
 | `java8_jmx_script_file_write`, `java11_jmx_script_file_write`, `java17_jmx_script_file_write` | A synchronous MBean argument names the same script destination that the JDK opens for writing. The event records a write-open attempt. | — |
 | `java8_jndi_remote_lookup`, `java11_jndi_remote_lookup`, `java17_jndi_remote_lookup` | A lookup uses a URL scheme listed by the naming policy. Runtime events identify scheme selection or direct URL-provider lookup. | — |
+| `jndi_semantic_decision` | Optional semantic decision model evaluated suspicious JNDI lookup context via the daemon broker. | — |
+| `readFile_semantic_decision` | Optional semantic decision model evaluated suspicious file read context via the daemon broker. | — |
 | `java8_request_debug_process_launch`, `java11_request_debug_process_launch`, `java17_request_debug_process_launch` | Debug-route and executable-parameter conventions are request indicators. Process launch is unconfirmed. | — |
 | `java8_request_default_crypto_cookie`, `java11_request_default_crypto_cookie`, `java17_request_default_crypto_cookie` | — | Shiro's rememberMe representation and a known encryption key are required. |
 | `java8_request_default_jwt_secret`, `java11_request_default_jwt_secret`, `java17_request_default_jwt_secret` | — | The submitted JWT is checked against the known HugeGraph default signing secret. |
@@ -264,18 +281,23 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `java8_request_ogc_filter_sql_injection`, `java11_request_ogc_filter_sql_injection`, `java17_request_ogc_filter_sql_injection` | An OGC service or route and a filter parameter contain SQL-control indicators. JDBC execution is unconfirmed. | — |
 | `java8_request_path_confusion`, `java11_request_path_confusion`, `java17_request_path_confusion` | Normalization changes path structure or reveals control characters in a sensitive route. | The backports have a TeamCity-specific normal-path exclusion. |
 | `java8_request_remote_job_submission`, `java11_request_remote_job_submission`, `java17_request_remote_job_submission` | — | Spark and YARN check the configured servlet role after job creation or submission has been prepared. |
+| `request_semantic_decision` | Optional semantic decision model evaluated suspicious HTTP request context via the daemon broker. | — |
 | `java8_request_session_file_deserialization`, `java11_request_session_file_deserialization`, `java17_request_session_file_deserialization` | — | The file-backed servlet session use case interprets a filesystem-shaped JSESSIONID. The cookie alone does not prove deserialization. |
 | `java8_request_template_source`, `java11_request_template_source`, `java17_request_template_source` | A template or preview parameter selects a remote source. This branch uses route and parameter conventions. | — |
 | `java8_request_typed_payload_deserialization`, `java11_request_typed_payload_deserialization`, `java17_request_typed_payload_deserialization` | — | The typed request payload matches known class names or implementation-specific triggers. |
 | `java8_script_engine_runtime_execution`, `java11_script_engine_runtime_execution`, `java17_script_engine_runtime_execution` | Script text at an evaluation API contains runtime execution primitives. | — |
 | `java8_sql_identifier_injection`, `java11_sql_identifier_injection`, `java17_sql_identifier_injection` | An identifier argument contains SQL control syntax. | The MyBatis branch requires mapper substitution provenance at JDBC handoff. |
+| `sql_semantic_decision` | Optional semantic decision model evaluated suspicious SQL statement context via the daemon broker. | — |
 | `java8_sql_statement_injection`, `java11_sql_statement_injection`, `java17_sql_statement_injection` | SQL control syntax is assessed at a database statement boundary. | — |
 | `java8_ssrf_cloud_metadata`, `java11_ssrf_cloud_metadata`, `java17_ssrf_cloud_metadata` | — | The outbound destination matches known provider metadata endpoints. |
 | `java8_ssrf_loopback_admin`, `java11_ssrf_loopback_admin`, `java17_ssrf_loopback_admin` | An outbound destination matches a loopback administrative-location policy. | — |
 | `java8_ssrf_request_parameter_url`, `java11_ssrf_request_parameter_url`, `java17_ssrf_request_parameter_url` | The outbound URL is correlated with a supplied request value. | — |
+| `ssrf_semantic_decision` | Optional semantic decision model evaluated suspicious outbound network destination context via the daemon broker. | — |
+| `writeFile_semantic_decision` | Optional semantic decision model evaluated suspicious file write context via the daemon broker. | — |
 | `java8_xml_decoder_runtime_execution`, `java11_xml_decoder_runtime_execution`, `java17_xml_decoder_runtime_execution` | JavaBeans XML decoding is correlated with a runtime or script-file operation. | — |
 | `java8_xml_decoder_script_file_write`, `java11_xml_decoder_script_file_write`, `java17_xml_decoder_script_file_write` | JavaBeans XML decoding is correlated with a runtime or script-file operation. | — |
 | `java8_xxe_external_entity_protocol`, `java11_xxe_external_entity_protocol`, `java17_xxe_external_entity_protocol` | The XML parser opens an external entity transport after resolver and input selection. | — |
+| `xxe_semantic_decision` | Optional semantic decision model evaluated suspicious XML entity resolution context via the daemon broker. | — |
 
 ## Defined, not wired
 

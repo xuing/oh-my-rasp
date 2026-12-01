@@ -217,6 +217,17 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApplicationSetting"
+  /api/v1/applications/{appID}/settings/{key}:
+    delete:
+      parameters:
+        - $ref: "#/components/parameters/AppID"
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Application setting override removed.
   /api/v1/applications/{appID}/environments/{envID}/settings:
     get:
       parameters:
@@ -246,6 +257,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApplicationSetting"
+  /api/v1/applications/{appID}/environments/{envID}/settings/{key}:
+    delete:
+      parameters:
+        - $ref: "#/components/parameters/AppID"
+        - $ref: "#/components/parameters/EnvironmentID"
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Environment setting override removed.
   /api/v1/applications/{appID}/secret/rotate:
     post:
       parameters:
@@ -2087,6 +2110,9 @@ components:
           type: object
           additionalProperties: true
         hardening:
+          type: object
+          additionalProperties: true
+        decision_model:
           type: object
           additionalProperties: true
         alert_delivery:

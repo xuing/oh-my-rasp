@@ -131,6 +131,132 @@ pub fn is_in_tmp(path: &Path) -> bool {
         || (!temp_dir.as_os_str().is_empty() && path.starts_with(&temp_dir))
 }
 
+/// Default Unix mode for the control file: `0600` when stored inside world-writable `/tmp`,
+/// `0640` elsewhere so a JVM running under a separate UID in the shared group can read it without
+/// exposing the policy world-readable.
+pub fn default_file_mode(path: &Path) -> u32 {
+    if is_in_tmp(path) { 0o600 } else { 0o640 }
+}
+
+/// Parse an octal Unix file mode (e.g. `"0640"` or `"0600"`), rejecting world-writable,
+/// executable, or non-owner-rw modes.
+pub fn parse_file_mode(raw: &str) -> anyhow::Result<u32> {
+    use anyhow::Context;
+    let trimmed = raw.trim();
+    let digits = trimmed
+        .strip_prefix("0o")
+        .or_else(|| trimmed.strip_prefix("0O"))
+        .unwrap_or(trimmed);
+    if digits.is_empty() {
+        anyhow::bail!("invalid control file_mode {raw:?}: empty");
+    }
+    let mode = u32::from_str_radix(digits, 8)
+        .with_context(|| format!("invalid octal control file_mode {raw:?}"))?;
+    if mode > 0o777 {
+        anyhow::bail!("invalid control file_mode {raw:?}: exceeds 0777");
+    }
+    if mode & 0o600 != 0o600 {
+        anyhow::bail!("invalid control file_mode {raw:?}: owner must have read/write (0600)");
+    }
+    if mode & 0o022 != 0 {
+        anyhow::bail!(
+            "invalid control file_mode {raw:?}: refusing group-writable or world-writable mode"
+        );
+    }
+    if mode & 0o111 != 0 {
+        anyhow::bail!("invalid control file_mode {raw:?}: refusing executable mode");
+    }
+    Ok(mode)
+}
+
+/// Sibling last-known-good backup path (`<path>.bak`).
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".bak");
+    PathBuf::from(os)
+}
+
+/// Hard upper bound on control/backup reads from disk (4 MiB) so an oversized file
+/// cannot trigger unbounded allocation while still allowing hand-edited >1 MiB control
+/// files to parse and report `ControlTooLarge`.
+pub const MAX_TRUSTED_CONTROL_READ_BYTES: u64 = 4 * 1024 * 1024;
+
+#[cfg(unix)]
+pub fn is_trusted_backup_metadata(uid: u32, mode: u32, expected_euid: u32) -> bool {
+    uid == expected_euid && (mode & 0o022) == 0
+}
+
+#[cfg(unix)]
+pub fn current_egid() -> u32 {
+    unsafe extern "C" {
+        fn getegid() -> u32;
+    }
+    unsafe { getegid() }
+}
+
+/// Read a trusted control file (`O_NOFOLLOW`, regular file, owned by daemon euid,
+/// strictly no group/world write bits, size bounded by `max_bytes`).
+pub fn read_trusted_control_file(path: &Path, max_bytes: u64) -> io::Result<String> {
+    let file = open_read_nofollow(path)?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("refusing non-regular control file {}", path.display()),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let uid = meta.uid();
+        let mode = meta.permissions().mode() & 0o777;
+        let euid = current_euid();
+        if !is_trusted_backup_metadata(uid, mode, euid) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing untrusted control file {} (uid={}, expected_euid={}, mode={:04o})",
+                    path.display(),
+                    uid,
+                    euid,
+                    mode
+                ),
+            ));
+        }
+    }
+    let mut raw = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut raw)?;
+    if (raw.len() as u64) > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "control file {} exceeds {} byte safety bound",
+                path.display(),
+                max_bytes
+            ),
+        ));
+    }
+    String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+}
+
+/// Read a trusted sibling backup file (`O_NOFOLLOW`, regular file, owned by daemon euid,
+/// strictly no group/world write bits, size bounded).
+pub fn read_trusted_backup_file(bak: &Path) -> Option<String> {
+    match read_trusted_control_file(bak, MAX_TRUSTED_CONTROL_READ_BYTES) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => {
+            tracing::warn!(
+                %err,
+                path = %bak.display(),
+                "ignoring untrusted or unreadable control backup"
+            );
+            None
+        }
+    }
+}
+
 /// Ensure a directory exists with owner-restricted permissions on Unix (`mode`, e.g. `0o700`).
 ///
 /// Refuses symlinks, non-directories, and directories owned by another UID, and
@@ -344,7 +470,51 @@ pub fn sync_parent_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Fill `buf` with cryptographically secure random bytes from the OS (`/dev/urandom` on Unix).
+/// Fill `buf` with cryptographically secure random bytes from the OS CSPRNG.
+///
+/// Fails closed (`ErrorKind::Unsupported`) on non-Unix builds rather than falling back to
+/// predictable time/PID entropy for authentication secrets.
+pub fn secure_random_bytes(buf: &mut [u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut urandom = File::open("/dev/urandom")?;
+        urandom.read_exact(buf)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = buf;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "OS CSPRNG unavailable for broker secrets on this platform",
+        ))
+    }
+}
+
+/// Return `num_bytes` of OS CSPRNG randomness encoded as lowercase hex (`2 * num_bytes` chars).
+pub fn secure_random_hex(num_bytes: usize) -> io::Result<String> {
+    let mut raw = vec![0u8; num_bytes];
+    secure_random_bytes(&mut raw)?;
+    Ok(hex_encode(&raw))
+}
+
+/// Encrypt or decrypt `data` using HMAC-SHA256 in big-endian 32-bit counter mode (PRF-CTR).
+///
+/// MUST only be used with a fresh single-use 256-bit key derived per exchange and paired with
+/// Encrypt-then-MAC over the ciphertext and request/response context.
+pub fn hmac_ctr_xor(key: &[u8; 32], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut counter: u32 = 0;
+    for chunk in data.chunks(32) {
+        let ks = hmac_sha256(key, &counter.to_be_bytes());
+        for (&b, &k) in chunk.iter().zip(ks.iter()) {
+            out.push(b ^ k);
+        }
+        counter = counter.wrapping_add(1);
+    }
+    out
+}
+
+/// Fill `buf` with random bytes (for non-secret temp-file names; Unix reads `/dev/urandom`).
 pub fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -496,6 +666,35 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex_encode(&sha256(data))
 }
 
+/// Pure-Rust RFC 2104 HMAC-SHA-256 (zero external crates).
+pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = sha256(key);
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Vec::with_capacity(64 + msg.len());
+    for b in key_block {
+        inner.push(b ^ 0x36);
+    }
+    inner.extend_from_slice(msg);
+    let inner_hash = sha256(&inner);
+
+    let mut outer = [0u8; 96];
+    for (i, b) in key_block.iter().enumerate() {
+        outer[i] = b ^ 0x5c;
+    }
+    outer[64..96].copy_from_slice(&inner_hash);
+    sha256(&outer)
+}
+
+/// Lowercase hex RFC 2104 HMAC-SHA-256 digest of `msg` keyed by `key`.
+pub fn hmac_sha256_hex(key: &[u8], msg: &[u8]) -> String {
+    hex_encode(&hmac_sha256(key, msg))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,6 +716,24 @@ mod tests {
         assert_eq!(
             sha256_hex(&vec![b'a'; 1_000_000]),
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc4231_vectors() {
+        // RFC 4231 Test Case 2 ("Jefe" / "what do ya want for nothing?")
+        assert_eq!(
+            hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // RFC 4231 Test Case 6 (key > 64 bytes: 131 bytes of 0xaa)
+        let long_key = [0xaau8; 131];
+        assert_eq!(
+            hmac_sha256_hex(
+                &long_key,
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            ),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
     }
 
@@ -622,5 +839,46 @@ mod tests {
         // Multi-byte UTF-8 crossing byte offsets must return None cleanly, never panic.
         assert_eq!(rfc3339_to_minute("2026-06-06T12:34:éZ"), None);
         assert_eq!(rfc3339_to_minute("2026-06-06T12:34:5😀Z"), None);
+    }
+
+    #[test]
+    fn hmac_ctr_xor_round_trips_multi_block_payload() {
+        let key = sha256(b"test-exchange-key");
+        let plain = b"{\"hook\":\"sql\",\"payload\":\"SELECT * FROM users WHERE id=1 OR 1=1\"}";
+        let cipher = hmac_ctr_xor(&key, plain);
+        assert_eq!(cipher.len(), plain.len());
+        assert_ne!(cipher.as_slice(), plain.as_slice());
+        assert_eq!(hmac_ctr_xor(&key, &cipher).as_slice(), plain.as_slice());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_trusted_control_file_rejects_group_world_writable_and_oversized() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        // Make parent group/other traversable (like /var/lib/ohmyrasp 0755) to enforce group-write check.
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.path().join("control.json");
+        std::fs::write(&path, b"{\"mode\":\"block\"}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert_eq!(
+            read_trusted_control_file(&path, 1024).unwrap(),
+            "{\"mode\":\"block\"}"
+        );
+
+        // Group-writable control file in a non-private directory must be rejected before parsing.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
+        let err = read_trusted_control_file(&path, 1024).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+        // World-writable control file must always be rejected.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o602)).unwrap();
+        let err = read_trusted_control_file(&path, 1024).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+        // Oversized control file must fail with InvalidData.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let err = read_trusted_control_file(&path, 8).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 }

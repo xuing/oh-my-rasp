@@ -430,6 +430,7 @@ export interface components {
     ApplicationConfig: {
       allowlist: Record<string, unknown>;
       hardening: Record<string, unknown>;
+      decision_model?: Record<string, unknown>;
       alert_delivery: Record<string, unknown>;
       dependency_vulnerability_policy: Record<string, unknown>;
     };
@@ -712,6 +713,13 @@ export interface paths {
       };
     };
   };
+  "/api/v1/applications/{appID}/settings/{key}": {
+    delete: {
+      responses: {
+        "204": void;
+      };
+    };
+  };
   "/api/v1/applications/{appID}/environments/{envID}/settings": {
     get: {
       responses: {
@@ -722,6 +730,13 @@ export interface paths {
       requestBody: components["schemas"]["ApplicationSettingUpdate"];
       responses: {
         "200": components["schemas"]["ApplicationSetting"];
+      };
+    };
+  };
+  "/api/v1/applications/{appID}/environments/{envID}/settings/{key}": {
+    delete: {
+      responses: {
+        "204": void;
       };
     };
   };

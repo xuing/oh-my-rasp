@@ -5,10 +5,14 @@ import io.ohmyrasp.agent.decision.ControlDocument;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.rules.OutsideRequest;
+import io.ohmyrasp.agent.semantic.SemanticConfig;
+import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
+import io.ohmyrasp.agent.util.TrustedControlFiles;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Live, hot-reloadable agent control state: the detection mode, per-algorithm
@@ -73,6 +77,7 @@ public final class AgentRuntime {
     // file last carried, so an unchanged policy is not parsed and installed again.
     private final String appliedContent;
     private final String controlPolicyJson;
+    private final SemanticConfig decisionModel;
     private final ControlSnapshot snapshot;
 
     private ControlState(
@@ -84,7 +89,9 @@ public final class AgentRuntime {
         String policyAgentKey,
         PolicySource policySource,
         String appliedContent,
-        String controlPolicyJson) {
+        String controlPolicyJson,
+        SemanticConfig decisionModel,
+        long generation) {
       this.mode = mode;
       this.outsideRequestBlocks = outsideRequestBlocks;
       this.algorithms = algorithms;
@@ -94,6 +101,7 @@ public final class AgentRuntime {
       this.policySource = policySource;
       this.appliedContent = appliedContent;
       this.controlPolicyJson = controlPolicyJson;
+      this.decisionModel = decisionModel == null ? SemanticConfig.DISABLED : decisionModel;
       this.snapshot =
           new ControlSnapshot(
               fromDetectionMode(mode),
@@ -103,12 +111,32 @@ public final class AgentRuntime {
               algorithms,
               revision,
               controlPolicyJson,
-              policyAgentKey);
+              policyAgentKey,
+              this.decisionModel,
+              generation);
     }
 
     static ControlState startUp(DetectionMode mode) {
       return new ControlState(
-          mode, OutsideRequest.DEFAULT_BLOCKS, Map.of(), 0, AgentPolicy.absent(), "", PolicySource.NONE, null, null);
+          mode,
+          OutsideRequest.DEFAULT_BLOCKS,
+          Map.of(),
+          0,
+          AgentPolicy.absent(),
+          "",
+          PolicySource.NONE,
+          null,
+          null,
+          SemanticConfig.DISABLED,
+          1L);
+    }
+
+    public long generation() {
+      return snapshot.generation;
+    }
+
+    public SemanticConfig decisionModel() {
+      return decisionModel;
     }
 
     public ControlSnapshot snapshot() {
@@ -171,6 +199,10 @@ public final class AgentRuntime {
   private volatile DetectionMode startUpMode;
   // The outside_request setting resolved by start, before any control file. Written once, before polling starts.
   private volatile boolean startUpOutsideRequestBlocks = OutsideRequest.DEFAULT_BLOCKS;
+  // Semantic decision-model config resolved at startup, before any control file override.
+  private volatile SemanticConfig startUpDecisionModel = SemanticConfig.DISABLED;
+  // Last applied bootstrap transport signature (so rotated decision-broker.json reloads cleanly).
+  private volatile String appliedBootstrapSignature = "";
   // Serialises the writers of {@link #state}: the poller, start-up and programmatic policy updates.
   private final Object stateLock = new Object();
 
@@ -236,8 +268,45 @@ public final class AgentRuntime {
               agentKey == null ? "" : agentKey,
               PolicySource.DIRECT,
               current.appliedContent,
-              current.controlPolicyJson);
+              current.controlPolicyJson,
+              current.decisionModel,
+              current.generation() + 1L);
     }
+  }
+
+  /** Programmatically installs a {@link SemanticConfig} (honors Shirudo {@code lock_config=true}). */
+  public void installDecisionModel(SemanticConfig decisionModel) {
+    synchronized (stateLock) {
+      if (stopped || (defaults != null && defaults.lockConfig())) {
+        return;
+      }
+      ControlState current = state;
+      SemanticConfig resolved = decisionModel == null ? SemanticConfig.DISABLED : decisionModel;
+      boolean policyChanged = !current.decisionModel.samePolicy(resolved);
+      boolean transportChanged = !current.decisionModel.sameTransport(resolved);
+      startUpDecisionModel = resolved;
+      state =
+          new ControlState(
+              current.mode,
+              current.outsideRequestBlocks,
+              current.algorithms,
+              current.revision,
+              current.policy,
+              current.policyAgentKey,
+              current.policySource,
+              current.appliedContent,
+              current.controlPolicyJson,
+              resolved,
+              policyChanged ? current.generation() + 1L : current.generation());
+      if (transportChanged) {
+        SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
+      }
+    }
+  }
+
+  /** Monotonic generation embedded atomically in the active immutable {@link ControlState}. */
+  public long decisionModelGeneration() {
+    return state.generation();
   }
 
   /**
@@ -278,9 +347,17 @@ public final class AgentRuntime {
 
     DetectionMode resolvedMode = toDetectionMode(spec.mode);
     boolean outsideBlocks = spec.outsideRequestBlocks;
+    SemanticConfig resolvedDecision =
+        SemanticConfig.resolveStartup(
+            activeDefaults.rawProperties(),
+            agentArgs,
+            StartupSettings.systemProperties(),
+            StartupSettings.systemEnv(),
+            spec.lockConfig);
     synchronized (stateLock) {
       startUpMode = resolvedMode;
       startUpOutsideRequestBlocks = outsideBlocks;
+      startUpDecisionModel = resolvedDecision;
       ControlState current = state;
       state =
           new ControlState(
@@ -292,7 +369,9 @@ public final class AgentRuntime {
               current.policyAgentKey,
               current.policySource,
               current.appliedContent,
-              current.controlPolicyJson);
+              current.controlPolicyJson,
+              resolvedDecision,
+              current.generation() + 1L);
     }
 
     if (spec.controlDisabled) {
@@ -408,6 +487,10 @@ public final class AgentRuntime {
     return state.policy();
   }
 
+  public SemanticConfig decisionModel() {
+    return state.decisionModel();
+  }
+
   /**
    * Stops the control-file poller this runtime started, if any, for a start that fails after the runtime started:
    * the JVM goes on without a thread of ours. From the moment it returns no poll changes the control state (a poll
@@ -500,17 +583,27 @@ public final class AgentRuntime {
 
   private void reload(Path path) {
     String text;
+    SemanticConfig.BootstrapInfo liveBootstrap;
+    String bootSig;
     boolean ownIo = AgentOwnIo.enter();
     try {
-      if (Files.notExists(path)) {
-        restoreStartUpSettings();
+      Path bootstrapPath = SemanticConfig.resolveBootstrapPath(startUpDecisionModel, path);
+      liveBootstrap =
+          bootstrapPath != null
+              ? SemanticConfig.loadTrustedBootstrap(
+                  bootstrapPath, startUpDecisionModel.expectedDaemonUid)
+              : null;
+      bootSig = bootstrapSignature(liveBootstrap);
+      // Bounded, strict UTF-8 anchored through ancestor + owner + mode verification.
+      text =
+          TrustedControlFiles.readTrustedFile(
+              path, MAX_CONTROL_BYTES, startUpDecisionModel.expectedDaemonUid, false);
+      if (text == null) {
+        // Control file exists on disk but failed POSIX trust checks (symlink, foreign owner,
+        // untrusted ancestor, group/world-writable, or path swap): reject the ENTIRE update and
+        // retain the last trusted state.
         return;
       }
-      if (!Files.isRegularFile(path)) {
-        return;
-      }
-      // Bounded, strict UTF-8: an oversized or malformed file is unparseable.
-      text = ControlDocument.read(path, MAX_CONTROL_BYTES);
     } catch (java.nio.file.NoSuchFileException gone) {
       restoreStartUpSettings();
       return;
@@ -519,13 +612,25 @@ public final class AgentRuntime {
     } finally {
       AgentOwnIo.exit(ownIo);
     }
-    // Read on every poll and applied when the content differs from what was last applied. Content
-    // that fails to parse is not recorded, so a document read half-written is applied once it is
-    // complete, whatever its modification time.
-    if (text.equals(state.appliedContent)) {
+    // Read on every poll and applied when either control.json OR decision-broker.json differs from
+    // what was last applied (so a daemon restart rotating the broker token reloads cleanly).
+    if (text.equals(state.appliedContent) && bootSig.equals(appliedBootstrapSignature)) {
       return;
     }
-    apply(text);
+    if (apply(text, true, liveBootstrap)) {
+      appliedBootstrapSignature = bootSig;
+    }
+  }
+
+  private static String bootstrapSignature(SemanticConfig.BootstrapInfo info) {
+    if (info == null) {
+      return "";
+    }
+    return (info.endpoint == null ? "" : info.endpoint)
+        + "\n"
+        + (info.unixSocket == null ? "" : info.unixSocket)
+        + "\n"
+        + (info.token == null ? "" : info.token);
   }
 
   /**
@@ -541,6 +646,15 @@ public final class AgentRuntime {
       }
       ControlState current = state;
       boolean ownsPolicy = current.policySource == PolicySource.CONTROL_FILE;
+      boolean transportChanged = !current.decisionModel.sameTransport(startUpDecisionModel);
+      boolean changed =
+          current.mode != startUpMode
+              || current.outsideRequestBlocks != startUpOutsideRequestBlocks
+              || !current.algorithms.isEmpty()
+              || ownsPolicy
+              || !current.decisionModel.samePolicy(startUpDecisionModel);
+      long nextGen = changed ? current.generation() + 1L : current.generation();
+      appliedBootstrapSignature = "";
       state =
           new ControlState(
               startUpMode,
@@ -551,7 +665,12 @@ public final class AgentRuntime {
               ownsPolicy ? "" : current.policyAgentKey,
               ownsPolicy ? PolicySource.NONE : current.policySource,
               null,
-              null);
+              null,
+              startUpDecisionModel,
+              nextGen);
+      if (transportChanged) {
+        SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
+      }
     }
   }
 
@@ -561,6 +680,26 @@ public final class AgentRuntime {
    * revision number.
    */
   boolean apply(String json) {
+    return apply(json, true);
+  }
+
+  boolean apply(String json, boolean trustedControlFile) {
+    SemanticConfig.BootstrapInfo fallback =
+        (startUpDecisionModel.endpoint != null || startUpDecisionModel.unixSocket != null)
+                && startUpDecisionModel.token != null
+            ? new SemanticConfig.BootstrapInfo(
+                startUpDecisionModel.endpoint,
+                startUpDecisionModel.unixSocket,
+                startUpDecisionModel.token)
+            : null;
+    return apply(json, trustedControlFile, fallback);
+  }
+
+  boolean apply(
+      String json, boolean trustedControlFile, SemanticConfig.BootstrapInfo liveBootstrap) {
+    if (!trustedControlFile) {
+      return false;
+    }
     ControlDocument.Parsed parsed;
     try {
       parsed = ControlDocument.parse(json);
@@ -616,9 +755,33 @@ public final class AgentRuntime {
       } else if (current.policySource == PolicySource.CONTROL_FILE && controlAgentId != null) {
         nextKey = controlAgentId;
       }
+      SemanticConfig nextDecision =
+          SemanticConfig.resolveManaged(
+              parsed.decisionModel, startUpDecisionModel, true, liveBootstrap);
+      boolean stateChanged =
+          nextMode != current.mode
+              || nextOutside != current.outsideRequestBlocks
+              || !nextAlgorithms.equals(current.algorithms)
+              || nextPolicy != current.policy
+              || !current.decisionModel.samePolicy(nextDecision);
+      boolean transportChanged = !current.decisionModel.sameTransport(nextDecision);
+      long nextGen = stateChanged ? current.generation() + 1L : current.generation();
       state =
           new ControlState(
-              nextMode, nextOutside, nextAlgorithms, nextRevision, nextPolicy, nextKey, nextSource, json, nextPolicyJson);
+              nextMode,
+              nextOutside,
+              nextAlgorithms,
+              nextRevision,
+              nextPolicy,
+              nextKey,
+              nextSource,
+              json,
+              nextPolicyJson,
+              nextDecision,
+              nextGen);
+      if (transportChanged) {
+        SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
+      }
     }
     return true;
   }

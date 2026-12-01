@@ -909,10 +909,11 @@ type Application struct {
 
 // ApplicationConfig defines model for ApplicationConfig.
 type ApplicationConfig struct {
-	AlertDelivery                 map[string]any `json:"alert_delivery"`
-	Allowlist                     map[string]any `json:"allowlist"`
-	DependencyVulnerabilityPolicy map[string]any `json:"dependency_vulnerability_policy"`
-	Hardening                     map[string]any `json:"hardening"`
+	AlertDelivery                 map[string]any  `json:"alert_delivery"`
+	Allowlist                     map[string]any  `json:"allowlist"`
+	DecisionModel                 *map[string]any `json:"decision_model,omitempty"`
+	DependencyVulnerabilityPolicy map[string]any  `json:"dependency_vulnerability_policy"`
+	Hardening                     map[string]any  `json:"hardening"`
 }
 
 // ApplicationInput defines model for ApplicationInput.
@@ -2019,6 +2020,9 @@ type ServerInterface interface {
 	// (PUT /api/v1/applications/{appID}/environments/{envID}/settings)
 	PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID)
 
+	// (DELETE /api/v1/applications/{appID}/environments/{envID}/settings/{key})
+	DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID, key string)
+
 	// (POST /api/v1/applications/{appID}/secret/rotate)
 	PostApiV1ApplicationsAppIDSecretRotate(w http.ResponseWriter, r *http.Request, appID AppID)
 
@@ -2027,6 +2031,9 @@ type ServerInterface interface {
 
 	// (PUT /api/v1/applications/{appID}/settings)
 	PutApiV1ApplicationsAppIDSettings(w http.ResponseWriter, r *http.Request, appID AppID)
+
+	// (DELETE /api/v1/applications/{appID}/settings/{key})
+	DeleteApiV1ApplicationsAppIDSettingsKey(w http.ResponseWriter, r *http.Request, appID AppID, key string)
 
 	// (GET /api/v1/audit-logs)
 	GetApiV1AuditLogs(w http.ResponseWriter, r *http.Request)
@@ -2281,6 +2288,11 @@ func (_ Unimplemented) PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(w http
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (DELETE /api/v1/applications/{appID}/environments/{envID}/settings/{key})
+func (_ Unimplemented) DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (POST /api/v1/applications/{appID}/secret/rotate)
 func (_ Unimplemented) PostApiV1ApplicationsAppIDSecretRotate(w http.ResponseWriter, r *http.Request, appID AppID) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2293,6 +2305,11 @@ func (_ Unimplemented) GetApiV1ApplicationsAppIDSettings(w http.ResponseWriter, 
 
 // (PUT /api/v1/applications/{appID}/settings)
 func (_ Unimplemented) PutApiV1ApplicationsAppIDSettings(w http.ResponseWriter, r *http.Request, appID AppID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (DELETE /api/v1/applications/{appID}/settings/{key})
+func (_ Unimplemented) DeleteApiV1ApplicationsAppIDSettingsKey(w http.ResponseWriter, r *http.Request, appID AppID, key string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3267,6 +3284,50 @@ func (siw *ServerInterfaceWrapper) PutApiV1ApplicationsAppIDEnvironmentsEnvIDSet
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey operation middleware
+func (siw *ServerInterfaceWrapper) DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "appID" -------------
+	var appID AppID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appID", chi.URLParam(r, "appID"), &appID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appID", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "envID" -------------
+	var envID EnvironmentID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "envID", chi.URLParam(r, "envID"), &envID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "envID", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(w, r, appID, envID, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PostApiV1ApplicationsAppIDSecretRotate operation middleware
 func (siw *ServerInterfaceWrapper) PostApiV1ApplicationsAppIDSecretRotate(w http.ResponseWriter, r *http.Request) {
 
@@ -3336,6 +3397,41 @@ func (siw *ServerInterfaceWrapper) PutApiV1ApplicationsAppIDSettings(w http.Resp
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutApiV1ApplicationsAppIDSettings(w, r, appID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteApiV1ApplicationsAppIDSettingsKey operation middleware
+func (siw *ServerInterfaceWrapper) DeleteApiV1ApplicationsAppIDSettingsKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "appID" -------------
+	var appID AppID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appID", chi.URLParam(r, "appID"), &appID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appID", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteApiV1ApplicationsAppIDSettingsKey(w, r, appID, key)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5823,10 +5919,16 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/api/v1/applications/{appID}/settings", wrapper.PutApiV1ApplicationsAppIDSettings)
 	})
 	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/applications/{appID}/settings/{key}", wrapper.DeleteApiV1ApplicationsAppIDSettingsKey)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}/settings", wrapper.GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettings)
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}/settings", wrapper.PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}/settings/{key}", wrapper.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/applications/{appID}/secret/rotate", wrapper.PostApiV1ApplicationsAppIDSecretRotate)
@@ -6456,6 +6558,24 @@ func (response PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings200JSONResponse
 	return err
 }
 
+type DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyRequestObject struct {
+	AppID AppID         `json:"appID"`
+	EnvID EnvironmentID `json:"envID"`
+	Key   string        `json:"key"`
+}
+
+type DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyResponseObject interface {
+	VisitDeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyResponse(w http.ResponseWriter) error
+}
+
+type DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey204Response struct {
+}
+
+func (response DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey204Response) VisitDeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
 type PostApiV1ApplicationsAppIDSecretRotateRequestObject struct {
 	AppID AppID `json:"appID"`
 }
@@ -6521,6 +6641,23 @@ func (response PutApiV1ApplicationsAppIDSettings200JSONResponse) VisitPutApiV1Ap
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
+}
+
+type DeleteApiV1ApplicationsAppIDSettingsKeyRequestObject struct {
+	AppID AppID  `json:"appID"`
+	Key   string `json:"key"`
+}
+
+type DeleteApiV1ApplicationsAppIDSettingsKeyResponseObject interface {
+	VisitDeleteApiV1ApplicationsAppIDSettingsKeyResponse(w http.ResponseWriter) error
+}
+
+type DeleteApiV1ApplicationsAppIDSettingsKey204Response struct {
+}
+
+func (response DeleteApiV1ApplicationsAppIDSettingsKey204Response) VisitDeleteApiV1ApplicationsAppIDSettingsKeyResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
 }
 
 type GetApiV1AuditLogsRequestObject struct {
@@ -7635,6 +7772,9 @@ type StrictServerInterface interface {
 	// (PUT /api/v1/applications/{appID}/environments/{envID}/settings)
 	PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(ctx context.Context, request PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsRequestObject) (PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsResponseObject, error)
 
+	// (DELETE /api/v1/applications/{appID}/environments/{envID}/settings/{key})
+	DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(ctx context.Context, request DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyRequestObject) (DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyResponseObject, error)
+
 	// (POST /api/v1/applications/{appID}/secret/rotate)
 	PostApiV1ApplicationsAppIDSecretRotate(ctx context.Context, request PostApiV1ApplicationsAppIDSecretRotateRequestObject) (PostApiV1ApplicationsAppIDSecretRotateResponseObject, error)
 
@@ -7643,6 +7783,9 @@ type StrictServerInterface interface {
 
 	// (PUT /api/v1/applications/{appID}/settings)
 	PutApiV1ApplicationsAppIDSettings(ctx context.Context, request PutApiV1ApplicationsAppIDSettingsRequestObject) (PutApiV1ApplicationsAppIDSettingsResponseObject, error)
+
+	// (DELETE /api/v1/applications/{appID}/settings/{key})
+	DeleteApiV1ApplicationsAppIDSettingsKey(ctx context.Context, request DeleteApiV1ApplicationsAppIDSettingsKeyRequestObject) (DeleteApiV1ApplicationsAppIDSettingsKeyResponseObject, error)
 
 	// (GET /api/v1/audit-logs)
 	GetApiV1AuditLogs(ctx context.Context, request GetApiV1AuditLogsRequestObject) (GetApiV1AuditLogsResponseObject, error)
@@ -8441,6 +8584,34 @@ func (sh *strictHandler) PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(w ht
 	}
 }
 
+// DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey operation middleware
+func (sh *strictHandler) DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID, key string) {
+	var request DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyRequestObject
+
+	request.AppID = appID
+	request.EnvID = envID
+	request.Key = key
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(ctx, request.(DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyResponseObject); ok {
+		if err := validResponse.VisitDeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PostApiV1ApplicationsAppIDSecretRotate operation middleware
 func (sh *strictHandler) PostApiV1ApplicationsAppIDSecretRotate(w http.ResponseWriter, r *http.Request, appID AppID) {
 	var request PostApiV1ApplicationsAppIDSecretRotateRequestObject
@@ -8519,6 +8690,33 @@ func (sh *strictHandler) PutApiV1ApplicationsAppIDSettings(w http.ResponseWriter
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutApiV1ApplicationsAppIDSettingsResponseObject); ok {
 		if err := validResponse.VisitPutApiV1ApplicationsAppIDSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteApiV1ApplicationsAppIDSettingsKey operation middleware
+func (sh *strictHandler) DeleteApiV1ApplicationsAppIDSettingsKey(w http.ResponseWriter, r *http.Request, appID AppID, key string) {
+	var request DeleteApiV1ApplicationsAppIDSettingsKeyRequestObject
+
+	request.AppID = appID
+	request.Key = key
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteApiV1ApplicationsAppIDSettingsKey(ctx, request.(DeleteApiV1ApplicationsAppIDSettingsKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteApiV1ApplicationsAppIDSettingsKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteApiV1ApplicationsAppIDSettingsKeyResponseObject); ok {
+		if err := validResponse.VisitDeleteApiV1ApplicationsAppIDSettingsKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

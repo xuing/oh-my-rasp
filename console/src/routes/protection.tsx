@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ShieldHalf, ListChecks, BellRing, PackageSearch, Check } from "lucide-react";
+import { ShieldHalf, ListChecks, BellRing, PackageSearch, Sparkles, Check } from "lucide-react";
 import { api } from "../lib/api";
 import { useAppScope } from "../lib/app-context";
 import { focusStoredSection } from "../lib/focus";
@@ -37,19 +37,67 @@ function ProtectionBody({ appId }: { appId: string }) {
   const byKey = (key: string): Json => settings.data?.find((s) => s.key === key)?.value ?? {};
   // Only an environment's setting can inherit; the application's own card has nothing to inherit from.
   const outsideInherited = Boolean(scope.environmentId) && Boolean(settings.data?.find((s) => s.key === "protection.hardening")?.inherited?.includes("outside_request"));
+  const decisionSetting = settings.data?.find((s) => s.key === "protection.decision_model");
+  const decisionInherited = decisionSetting?.inherited ?? [];
+  const decisionUsingHostDefault = scope.environmentId
+    ? decisionInherited.includes("host_default")
+    : decisionSetting?.updated_by === "system";
+  const decisionHasOverride = Boolean(decisionSetting) && decisionInherited.length === 0 && decisionSetting?.updated_by !== "system";
 
   const save = useMutation({
     mutationFn: (v: { key: string; value: Json }) => api.updateApplicationSetting(appId, v.key, v.value, scope.environmentId),
     onSuccess: () => invalidate("app-settings")
   });
+  const resetSetting = useMutation({
+    mutationFn: (key: string) => api.deleteApplicationSetting(appId, key, scope.environmentId),
+    onSuccess: () => invalidate("app-settings")
+  });
+  const triggerSave = (key: string, value: Json) => {
+    resetSetting.reset();
+    save.mutate({ key, value });
+  };
+  const triggerReset = (key: string) => {
+    save.reset();
+    resetSetting.mutate(key);
+  };
+  const saveErrorMessage =
+    save.isError && save.error instanceof Error
+      ? save.error.message
+      : save.isError
+        ? String(save.error)
+        : resetSetting.isError && resetSetting.error instanceof Error
+          ? resetSetting.error.message
+          : resetSetting.isError
+            ? String(resetSetting.error)
+            : null;
+  const saveErrorKey = save.isError ? save.variables?.key : resetSetting.isError ? resetSetting.variables : null;
 
   return (
     <QueryState isLoading={settings.isLoading} isError={settings.isError} error={settings.error}>
+      {saveErrorMessage && saveErrorKey !== "protection.decision_model" && (
+        <p role="alert" className="mb-4 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-300">
+          {saveErrorMessage}
+        </p>
+      )}
       <Grid className="lg:grid-cols-2">
-        <HardeningCard t={t} value={byKey("protection.hardening")} environment={Boolean(scope.environmentId)} outsideInherited={outsideInherited} disabled={!privileged} onSave={(value) => save.mutate({ key: "protection.hardening", value })} saving={save.isPending} />
-        <AllowlistCard t={t} value={byKey("protection.allowlist")} disabled={!privileged} onSave={(value) => save.mutate({ key: "protection.allowlist", value })} saving={save.isPending} />
-        <AlarmCard t={t} value={byKey("alerts.delivery")} disabled={!privileged} onSave={(value) => save.mutate({ key: "alerts.delivery", value })} saving={save.isPending} />
-        <DependencyCard t={t} value={byKey("dependency.vulnerability_policy")} disabled={!privileged} onSave={(value) => save.mutate({ key: "dependency.vulnerability_policy", value })} saving={save.isPending} />
+        <HardeningCard t={t} value={byKey("protection.hardening")} environment={Boolean(scope.environmentId)} outsideInherited={outsideInherited} disabled={!privileged} onSave={(value) => triggerSave("protection.hardening", value)} saving={save.isPending} />
+        <AllowlistCard t={t} value={byKey("protection.allowlist")} disabled={!privileged} onSave={(value) => triggerSave("protection.allowlist", value)} saving={save.isPending} />
+        <AlarmCard t={t} value={byKey("alerts.delivery")} disabled={!privileged} onSave={(value) => triggerSave("alerts.delivery", value)} saving={save.isPending} />
+        <DependencyCard t={t} value={byKey("dependency.vulnerability_policy")} disabled={!privileged} onSave={(value) => triggerSave("dependency.vulnerability_policy", value)} saving={save.isPending} />
+        <DecisionModelCard
+          t={t}
+          value={byKey("protection.decision_model")}
+          environment={Boolean(scope.environmentId)}
+          inherited={decisionInherited}
+          usingHostDefault={decisionUsingHostDefault}
+          hasOverride={decisionHasOverride}
+          disabled={!privileged}
+          onSave={(value) => triggerSave("protection.decision_model", value)}
+          onReset={() => triggerReset("protection.decision_model")}
+          saving={save.isPending}
+          resetting={resetSetting.isPending}
+          errorMessage={saveErrorKey === "protection.decision_model" ? saveErrorMessage : null}
+        />
       </Grid>
       <p className="mt-4 text-[12px] text-faint">
         {scope.environmentId ? t("Settings are scoped to the selected environment.") : t("Settings are scoped to the selected application.")}
@@ -246,5 +294,403 @@ function DependencyCard({ t, value, onSave, saving, disabled }: { t: TFn; value:
         <Badge tone="info">{t("scoped to this application")}</Badge>
       </div>
     </CardShell>
+  );
+}
+
+const SEMANTIC_HOOKS = [
+  "command",
+  "deserialization",
+  "expression",
+  "fileupload",
+  "jndi",
+  "readfile",
+  "request",
+  "sql",
+  "ssrf",
+  "writefile",
+  "xxe"
+] as const;
+
+const DEFAULT_JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
+const DEFAULT_JEV_MODEL = "jev-latest";
+const DEFAULT_OPENAI_DECISIONS_ENDPOINT = "https://api.openai.com/v1/decisions";
+const DEFAULT_OPENAI_DECISIONS_MODEL = "gpt-6-luna";
+
+function validateCloudDecisionEndpoint(raw: string): "invalid_url" | "disallowed_host" | null {
+  if (!raw) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return "invalid_url";
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return "invalid_url";
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash || raw.includes("?") || raw.includes("#")) {
+    return "invalid_url";
+  }
+  const host = parsed.hostname.replace(/\.+$/, "").toLowerCase();
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".localdomain") ||
+    host.endsWith(".home.arpa") ||
+    host === "::1" ||
+    host === "[::1]" ||
+    host === "0.0.0.0" ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
+  ) {
+    return "disallowed_host";
+  }
+  return null;
+}
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function hasInvalidUriPatterns(text: string): boolean {
+  const entries = text
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (entries.length > 128) return true;
+  const encoder = new TextEncoder();
+  return entries.some((entry) => encoder.encode(entry).length > 256 || hasControlChar(entry));
+}
+
+function DecisionModelCard({
+  t,
+  value,
+  environment,
+  inherited,
+  usingHostDefault,
+  hasOverride,
+  onSave,
+  onReset,
+  saving,
+  resetting,
+  errorMessage,
+  disabled
+}: {
+  t: TFn;
+  value: Json;
+  environment: boolean;
+  inherited: string[];
+  usingHostDefault: boolean;
+  hasOverride: boolean;
+  onSave: (v: Json) => void;
+  onReset: () => void;
+  saving: boolean;
+  resetting: boolean;
+  errorMessage: string | null;
+  disabled: boolean;
+}) {
+  const savedEnabled = Boolean(value.enabled ?? false);
+  const savedProvider = (value.provider as string) ?? "jev";
+  const savedEndpoint = (value.endpoint as string) ?? (savedProvider === "jev" ? DEFAULT_JEV_ENDPOINT : "");
+  const savedModel = (value.model as string) ?? (savedProvider === "jev" ? DEFAULT_JEV_MODEL : "");
+  const savedBlockThreshold = String(value.block_threshold ?? 0.85);
+  const savedLogThreshold = String(value.log_threshold ?? 0.5);
+  const savedTimeoutMs = String(value.timeout_ms ?? 1500);
+  const savedFailMode = (value.fail_mode as string) ?? "open";
+  const savedTriggerMode = (value.trigger_mode as string) ?? "suspicious_miss";
+  const savedRequireSuspicious = (value.require_suspicious as boolean) ?? true;
+  const savedHooks = Array.isArray(value.enabled_hooks) ? (value.enabled_hooks as string[]) : [...SEMANTIC_HOOKS];
+  const savedUriAllow = Array.isArray(value.uri_allowlist) ? (value.uri_allowlist as string[]).join("\n") : "";
+  const savedUriExclude = Array.isArray(value.uri_excludelist) ? (value.uri_excludelist as string[]).join("\n") : "";
+
+  const [enabled, setEnabled] = useState(savedEnabled);
+  const [provider, setProvider] = useState(savedProvider);
+  const [endpoint, setEndpoint] = useState(savedEndpoint);
+  const [model, setModel] = useState(savedModel);
+  const [blockThreshold, setBlockThreshold] = useState(savedBlockThreshold);
+  const [logThreshold, setLogThreshold] = useState(savedLogThreshold);
+  const [timeoutMs, setTimeoutMs] = useState(savedTimeoutMs);
+  const [failMode, setFailMode] = useState(savedFailMode);
+  const [triggerMode, setTriggerMode] = useState(savedTriggerMode);
+  const [requireSuspicious, setRequireSuspicious] = useState(savedRequireSuspicious);
+  const [hooks, setHooks] = useState<string[]>(savedHooks);
+  const [uriAllow, setUriAllow] = useState(savedUriAllow);
+  const [uriExclude, setUriExclude] = useState(savedUriExclude);
+
+  useEffect(() => {
+    const nextProvider = (value.provider as string) ?? "jev";
+    setEnabled(Boolean(value.enabled ?? false));
+    setProvider(nextProvider);
+    setEndpoint((value.endpoint as string) ?? (nextProvider === "jev" ? DEFAULT_JEV_ENDPOINT : ""));
+    setModel((value.model as string) ?? (nextProvider === "jev" ? DEFAULT_JEV_MODEL : ""));
+    setBlockThreshold(String(value.block_threshold ?? 0.85));
+    setLogThreshold(String(value.log_threshold ?? 0.5));
+    setTimeoutMs(String(value.timeout_ms ?? 1500));
+    setFailMode((value.fail_mode as string) ?? "open");
+    setTriggerMode((value.trigger_mode as string) ?? "suspicious_miss");
+    setRequireSuspicious((value.require_suspicious as boolean) ?? true);
+    setHooks(Array.isArray(value.enabled_hooks) ? (value.enabled_hooks as string[]) : [...SEMANTIC_HOOKS]);
+    setUriAllow(Array.isArray(value.uri_allowlist) ? (value.uri_allowlist as string[]).join("\n") : "");
+    setUriExclude(Array.isArray(value.uri_excludelist) ? (value.uri_excludelist as string[]).join("\n") : "");
+  }, [value]);
+
+  const blockNum = Number(blockThreshold);
+  const logNum = Number(logThreshold);
+  const timeoutNum = Number(timeoutMs);
+  const trimmedEndpoint = endpoint.trim();
+  const invalidThresholds =
+    !Number.isFinite(blockNum) ||
+    !Number.isFinite(logNum) ||
+    blockNum <= 0 ||
+    blockNum > 1 ||
+    logNum < 0 ||
+    logNum > blockNum;
+  const invalidTimeout = !Number.isFinite(timeoutNum) || timeoutNum < 100 || timeoutNum > 15000;
+  const missingEndpoint =
+    enabled && trimmedEndpoint.length === 0 && provider !== "jev" && provider !== "openai_decisions";
+  const endpointValidationError = validateCloudDecisionEndpoint(trimmedEndpoint);
+  const invalidPatterns = hasInvalidUriPatterns(uriAllow) || hasInvalidUriPatterns(uriExclude);
+  const invalidEndpoint = missingEndpoint || endpointValidationError !== null;
+  const emptyHooksWarning = enabled && hooks.length === 0;
+
+  const hooksKey = (list: string[]) => [...list].sort().join(",");
+  const dirty =
+    enabled !== savedEnabled ||
+    provider !== savedProvider ||
+    endpoint !== savedEndpoint ||
+    model !== savedModel ||
+    blockThreshold !== savedBlockThreshold ||
+    logThreshold !== savedLogThreshold ||
+    timeoutMs !== savedTimeoutMs ||
+    failMode !== savedFailMode ||
+    triggerMode !== savedTriggerMode ||
+    requireSuspicious !== savedRequireSuspicious ||
+    hooksKey(hooks) !== hooksKey(savedHooks) ||
+    uriAllow !== savedUriAllow ||
+    uriExclude !== savedUriExclude;
+
+  const toggleHook = (hook: string) => {
+    setHooks((prev) => (prev.includes(hook) ? prev.filter((h) => h !== hook) : [...prev, hook]));
+  };
+
+  const handleProviderChange = (nextProvider: string) => {
+    setProvider(nextProvider);
+    if (nextProvider === "jev") {
+      if (!endpoint.trim() || endpoint.trim() === DEFAULT_OPENAI_DECISIONS_ENDPOINT) setEndpoint(DEFAULT_JEV_ENDPOINT);
+      if (!model.trim() || model.trim() === DEFAULT_OPENAI_DECISIONS_MODEL) setModel(DEFAULT_JEV_MODEL);
+    } else if (nextProvider === "openai_decisions") {
+      if (!endpoint.trim() || endpoint.trim() === DEFAULT_JEV_ENDPOINT) setEndpoint(DEFAULT_OPENAI_DECISIONS_ENDPOINT);
+      if (!model.trim() || model.trim() === DEFAULT_JEV_MODEL) setModel(DEFAULT_OPENAI_DECISIONS_MODEL);
+    }
+  };
+
+  const handleSave = () => {
+    const payload: Json = {
+      enabled,
+      provider,
+      endpoint: trimmedEndpoint,
+      model: model.trim(),
+      block_threshold: blockNum,
+      log_threshold: logNum,
+      timeout_ms: Math.round(timeoutNum),
+      fail_mode: failMode,
+      trigger_mode: triggerMode,
+      require_suspicious: requireSuspicious,
+      enabled_hooks: hooks,
+      uri_allowlist: uriAllow.split("\n").map((s) => s.trim()).filter(Boolean),
+      uri_excludelist: uriExclude.split("\n").map((s) => s.trim()).filter(Boolean)
+    };
+    onSave(payload);
+  };
+
+  return (
+    <div className="lg:col-span-2">
+      <CardShell
+        t={t}
+        icon={<Sparkles className="h-3.5 w-3.5" />}
+        eyebrow={t("Semantic")}
+        title={t("Semantic Decision Model")}
+        section="decision-model"
+        disabled={disabled || invalidThresholds || invalidTimeout || invalidEndpoint || invalidPatterns}
+        saving={saving}
+        dirty={dirty}
+        onSave={handleSave}
+      >
+        {errorMessage && (
+          <p role="alert" className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-300">
+            {errorMessage}
+          </p>
+        )}
+        <p className="text-[12px] text-faint">
+          {t("Optional daemon-brokered semantic model (e.g. TypeSafe AI Jev). The host daemon owns external network calls and credentials; the Java agent only queries the daemon's local evaluate-only loopback endpoint.")}
+        </p>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Toggle label={t("Enable semantic decision model")} checked={enabled} onChange={setEnabled} disabled={disabled} />
+          <Toggle label={t("Require suspicious pre-filter")} checked={requireSuspicious} onChange={setRequireSuspicious} disabled={disabled} />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t("Provider")}>
+            <SelectInput value={provider} disabled={disabled} onChange={(e) => handleProviderChange(e.target.value)}>
+              <option value="jev">{t("Jev (TypeSafe AI System One)")}</option>
+              <option value="openai_decisions">{t("OpenAI Decisions API (gpt-6-luna)")}</option>
+              <option value="generic_http">{t("Generic HTTP Scorer")}</option>
+              <option value="openai_compatible">{t("OpenAI Compatible")}</option>
+            </SelectInput>
+          </Field>
+          <Field label={t("Model")}>
+            <TextInput value={model} disabled={disabled} placeholder="jev-latest" onChange={(e) => setModel(e.target.value)} />
+          </Field>
+        </div>
+
+        <Field
+          label={t("Upstream endpoint")}
+          hint={t("Public https:// URL required for cloud policies (configure local http:// scorers directly on the host daemon)")}
+        >
+          <TextInput value={endpoint} disabled={disabled} placeholder={DEFAULT_JEV_ENDPOINT} onChange={(e) => setEndpoint(e.target.value)} />
+        </Field>
+        {endpointValidationError === "invalid_url" && (
+          <p className="text-[12px] text-rose-400">{t("Cloud endpoints must use a public https:// URL without embedded credentials, query parameters, or fragments.")}</p>
+        )}
+        {endpointValidationError === "disallowed_host" && (
+          <p className="text-[12px] text-rose-400">{t("Cloud endpoints cannot target loopback, local, or private hosts.")}</p>
+        )}
+
+        <p className="rounded-md border border-hairline bg-obsidian px-3 py-2 text-[12px] text-muted">
+          {t("Upstream API keys stay local to each host daemon (configure OHMYRASP_DECISION_MODEL_API_KEY, [decision_model] api_key, or POST /api/decision/config on the daemon). Cloud policies never distribute raw provider API keys.")}
+        </p>
+
+        <div className="grid gap-4 sm:grid-cols-4">
+          <Field label={t("Block threshold")} hint={t("Block when p >= value (default 0.85)")}>
+            <TextInput type="number" step="0.01" min={0.01} max={1} value={blockThreshold} disabled={disabled} onChange={(e) => setBlockThreshold(e.target.value)} />
+          </Field>
+          <Field label={t("Advisory log threshold")} hint={t("Log when p >= value (default 0.50)")}>
+            <TextInput type="number" step="0.01" min={0} max={1} value={logThreshold} disabled={disabled} onChange={(e) => setLogThreshold(e.target.value)} />
+          </Field>
+          <Field label={t("Timeout (ms)")} hint={t("100–15000 ms (default 1500)")}>
+            <TextInput type="number" step="50" min={100} max={15000} value={timeoutMs} disabled={disabled} onChange={(e) => setTimeoutMs(e.target.value)} />
+          </Field>
+          <Field label={t("Fail mode")}>
+            <SelectInput value={failMode} disabled={disabled} onChange={(e) => setFailMode(e.target.value)}>
+              <option value="open">{t("Fail open — allow on error")}</option>
+              <option value="closed">{t("Fail closed — block on error")}</option>
+            </SelectInput>
+          </Field>
+        </div>
+
+        {invalidThresholds && (
+          <p className="text-[12px] text-rose-400">{t("Thresholds must satisfy 0.00 <= log_threshold <= block_threshold <= 1.00 and block_threshold > 0.")}</p>
+        )}
+        {invalidTimeout && (
+          <p className="text-[12px] text-rose-400">{t("Timeout must be between 100 and 15000 ms.")}</p>
+        )}
+
+        <Field label={t("Trigger mode")}>
+          <SelectInput value={triggerMode} disabled={disabled} onChange={(e) => setTriggerMode(e.target.value)}>
+            <option value="suspicious_miss">{t("Suspicious miss — ask model when static rules miss")}</option>
+            <option value="adjudicate_findings">{t("Adjudicate findings — second opinion on static hits")}</option>
+            <option value="both">{t("Both — suspicious misses and static finding adjudication")}</option>
+          </SelectInput>
+        </Field>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-medium text-muted">
+              {t("Enabled hook entry points ({count}/{total})", { count: hooks.length, total: SEMANTIC_HOOKS.length })}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="subtle" size="sm" disabled={disabled} onClick={() => setHooks([...SEMANTIC_HOOKS])}>
+                {t("Select all")}
+              </Button>
+              <Button type="button" variant="subtle" size="sm" disabled={disabled} onClick={() => setHooks([])}>
+                {t("Clear")}
+              </Button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {SEMANTIC_HOOKS.map((hook) => {
+              const active = hooks.includes(hook);
+              return (
+                <button
+                  key={hook}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => toggleHook(hook)}
+                  className={`rounded-md border px-2.5 py-1 text-[12px] font-mono transition-colors ${
+                    active
+                      ? "border-signal/60 bg-signal/15 text-ink"
+                      : "border-hairline bg-obsidian text-faint hover:text-muted"
+                  } disabled:opacity-40`}
+                >
+                  {hook}
+                </button>
+              );
+            })}
+          </div>
+          {emptyHooksWarning && (
+            <p className="text-[12px] text-amber-400">
+              {t("No hooks selected — semantic probing stays inactive until at least one hook entry point is enabled.")}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t("URI allowlist")} hint={t("Optional include prefixes/globs · empty means all non-excluded URIs")}>
+            <textarea
+              value={uriAllow}
+              disabled={disabled}
+              onChange={(e) => setUriAllow(e.target.value)}
+              rows={3}
+              placeholder="/api/*&#10;/admin/*"
+              className="readout w-full rounded-md border border-hairline bg-obsidian px-3 py-2 text-[12px] text-ink placeholder:text-faint focus:border-signal/50 focus:outline-hidden focus:ring-2 focus:ring-signal/30"
+            />
+          </Field>
+          <Field label={t("URI exclude list")} hint={t("Prefixes/globs that always bypass semantic probing")}>
+            <textarea
+              value={uriExclude}
+              disabled={disabled}
+              onChange={(e) => setUriExclude(e.target.value)}
+              rows={3}
+              placeholder="/healthz&#10;/static/*"
+              className="readout w-full rounded-md border border-hairline bg-obsidian px-3 py-2 text-[12px] text-ink placeholder:text-faint focus:border-signal/50 focus:outline-hidden focus:ring-2 focus:ring-signal/30"
+            />
+          </Field>
+        </div>
+
+        {invalidPatterns && (
+          <p className="text-[12px] text-rose-400">{t("URI patterns support up to 128 entries, each at most 256 bytes without control characters.")}</p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={enabled && hooks.length > 0 ? "signal" : "neutral"}>
+              {enabled ? t("Semantic probing enabled") : t("Disabled by default")}
+            </Badge>
+            <Badge tone="info">{t("Host-daemon credentials")}</Badge>
+            {inherited.includes("application") && <Badge tone="neutral">{t("Inherited from application")}</Badge>}
+            {usingHostDefault && <Badge tone="neutral">{t("Using host daemon defaults")}</Badge>}
+          </div>
+          {hasOverride && (
+            <Button type="button" variant="subtle" size="sm" disabled={disabled || saving || resetting} onClick={onReset}>
+              {resetting
+                ? t("Resetting…")
+                : environment
+                  ? t("Inherit from application")
+                  : t("Use host configuration")}
+            </Button>
+          )}
+        </div>
+      </CardShell>
+    </div>
   );
 }

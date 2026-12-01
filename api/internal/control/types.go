@@ -315,6 +315,7 @@ type ApplicationSetting struct {
 type ApplicationConfig struct {
 	Allowlist                     map[string]any `json:"allowlist"`
 	Hardening                     map[string]any `json:"hardening"`
+	DecisionModel                 map[string]any `json:"decision_model,omitempty"`
 	AlertDelivery                 map[string]any `json:"alert_delivery"`
 	DependencyVulnerabilityPolicy map[string]any `json:"dependency_vulnerability_policy"`
 }

@@ -79,6 +79,12 @@
       "default_policy": true
     },
     {
+      "canonical_id": "command_semantic_decision",
+      "hook": "command",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "command_spring_remote_init",
       "hook": "command",
       "aliases": [],
@@ -208,6 +214,12 @@
       "default_policy": false
     },
     {
+      "canonical_id": "deserialization_semantic_decision",
+      "hook": "deserialization",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "deserialization_session_file",
       "hook": "deserialization",
       "aliases": [
@@ -276,6 +288,12 @@
       "default_policy": false
     },
     {
+      "canonical_id": "expression_semantic_decision",
+      "hook": "expression",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "file_sensitive_read",
       "hook": "readfile",
       "aliases": [
@@ -317,6 +335,12 @@
     },
     {
       "canonical_id": "fileUpload_path_traversal",
+      "hook": "fileupload",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "fileUpload_semantic_decision",
       "hook": "fileupload",
       "aliases": [],
       "default_policy": false
@@ -431,6 +455,12 @@
       "default_policy": false
     },
     {
+      "canonical_id": "jndi_semantic_decision",
+      "hook": "jndi",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "ognl_blacklist",
       "hook": "ognl",
       "aliases": [],
@@ -453,6 +483,12 @@
       "hook": "readfile",
       "aliases": [],
       "default_policy": true
+    },
+    {
+      "canonical_id": "readFile_semantic_decision",
+      "hook": "readfile",
+      "aliases": [],
+      "default_policy": false
     },
     {
       "canonical_id": "readFile_unwanted",
@@ -687,6 +723,12 @@
       "default_policy": false
     },
     {
+      "canonical_id": "request_semantic_decision",
+      "hook": "request",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "request_serialized_client_state",
       "hook": "request",
       "aliases": [],
@@ -824,6 +866,12 @@
       "default_policy": true
     },
     {
+      "canonical_id": "sql_semantic_decision",
+      "hook": "sql",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "sql_statement_injection",
       "hook": "sql",
       "aliases": [
@@ -877,6 +925,12 @@
       "hook": "ssrf",
       "aliases": [],
       "default_policy": true
+    },
+    {
+      "canonical_id": "ssrf_semantic_decision",
+      "hook": "ssrf",
+      "aliases": [],
+      "default_policy": false
     },
     {
       "canonical_id": "ssrf_userinput",
@@ -936,6 +990,12 @@
       "default_policy": true
     },
     {
+      "canonical_id": "writeFile_semantic_decision",
+      "hook": "writefile",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "xml_decoder_runtime",
       "hook": "deserialization",
       "aliases": [
@@ -985,6 +1045,12 @@
         "java17_xxe_external_entity_protocol"
       ],
       "default_policy": true
+    },
+    {
+      "canonical_id": "xxe_semantic_decision",
+      "hook": "xxe",
+      "aliases": [],
+      "default_policy": false
     }
   ]
 }

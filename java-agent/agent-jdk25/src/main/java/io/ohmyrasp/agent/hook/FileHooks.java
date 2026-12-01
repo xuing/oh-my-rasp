@@ -150,6 +150,10 @@ final class FileHooks {
               ORD_READFILE_UNWANTED, started);
         } else {
           HookEmission.recordRuleTiming(ORD_READFILE_UNWANTED, false, started);
+          if (SemanticHooks.isActive()) {
+            SemanticHooks.probeReadFile(
+                operation != null ? operation : "File.read", path, OhMyRaspHooks.currentRequest());
+          }
         }
       }
     } catch (OhMyRaspBlockException blocked) {
@@ -188,8 +192,12 @@ final class FileHooks {
       }
       if (File.separatorChar != '\\' || WindowsDataStream.parse(path) == null) {
         long started = System.nanoTime();
-        HookEmission.emitTimed(HostFileMutationDetector.detectFileWrite(
-            path, OhMyRaspHooks.currentRequest(), stackClassNames), ORD_WRITEFILE_SCRIPT, started);
+        var writeFinding = HostFileMutationDetector.detectFileWrite(
+            path, OhMyRaspHooks.currentRequest(), stackClassNames);
+        HookEmission.emitTimed(writeFinding, ORD_WRITEFILE_SCRIPT, started);
+        if (writeFinding.isEmpty() && SemanticHooks.isActive()) {
+          SemanticHooks.probeWriteFile("File.write", path, OhMyRaspHooks.currentRequest());
+        }
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
@@ -384,6 +392,10 @@ final class FileHooks {
             fallbackOrdinal, started);
       } else {
         HookEmission.recordRuleTiming(fallbackOrdinal, false, started);
+        if (SemanticHooks.isActive()) {
+          SemanticHooks.probeFileUpload(
+              "MultipartUpload.filename", filename, OhMyRaspHooks.currentRequest());
+        }
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
@@ -653,9 +665,13 @@ final class FileHooks {
     long started = System.nanoTime();
     try {
       if (!XmlCatalogResolution.consumesPackagedDtd(name, target, parserInput, document, literal)) {
-        HookEmission.emitTimed(NetworkDestinationDetector.detectXxeEntity(
-            name, XmlCatalogResolution.transportId(target), OhMyRaspHooks.currentRequest(), true),
-            ORD_XXE_PROTOCOL, started);
+        String systemId = XmlCatalogResolution.transportId(target);
+        var xxeFinding = NetworkDestinationDetector.detectXxeEntity(
+            name, systemId, OhMyRaspHooks.currentRequest(), true);
+        HookEmission.emitTimed(xxeFinding, ORD_XXE_PROTOCOL, started);
+        if (xxeFinding.isEmpty() && SemanticHooks.isActive()) {
+          SemanticHooks.probeXxe("XmlEntity.open", systemId, OhMyRaspHooks.currentRequest());
+        }
       } else {
         HookEmission.recordRuleTiming(ORD_XXE_PROTOCOL, false, started);
       }
@@ -679,8 +695,11 @@ final class FileHooks {
       }
       String systemId = source instanceof String text ? text
           : source instanceof URL target ? target.toExternalForm() : HookSupport.invokeString(source, "getSystemId").orElse("");
-      HookEmission.emitTimed(NetworkDestinationDetector.detectXxeEntity(name, systemId, OhMyRaspHooks.currentRequest()),
-          ORD_XXE_PROTOCOL, started);
+      var xxeFinding = NetworkDestinationDetector.detectXxeEntity(name, systemId, OhMyRaspHooks.currentRequest());
+      HookEmission.emitTimed(xxeFinding, ORD_XXE_PROTOCOL, started);
+      if (xxeFinding.isEmpty() && SemanticHooks.isActive()) {
+        SemanticHooks.probeXxe("XmlEntity.resolve", systemId, OhMyRaspHooks.currentRequest());
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {

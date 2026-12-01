@@ -75,6 +75,7 @@ type Store interface {
 	UpsertSystemSetting(ctx context.Context, actorID string, setting SystemSetting) (SystemSetting, error)
 	ListApplicationSettings(ctx context.Context, appID string, environmentID string) ([]ApplicationSetting, error)
 	UpsertApplicationSetting(ctx context.Context, actorID string, setting ApplicationSetting) (ApplicationSetting, error)
+	DeleteApplicationSetting(ctx context.Context, actorID string, appID string, environmentID string, key string) error
 	ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (ApplicationConfig, error)
 	MaintenanceCleanup(ctx context.Context, actorID string, request MaintenanceCleanupRequest) (MaintenanceCleanupReport, error)
 	ListAlertRules(ctx context.Context, queries ...AlertRuleQuery) ([]AlertRule, error)
@@ -2270,13 +2271,13 @@ func (s *MemoryStore) ListSystemSettings(_ context.Context) ([]SystemSetting, er
 		settings = append(settings, setting)
 	}
 	sort.Slice(settings, func(i, j int) bool { return settings[i].Key < settings[j].Key })
-	return settings, nil
+	return FilterSystemSettings(settings), nil
 }
 
 func (s *MemoryStore) UpsertSystemSetting(_ context.Context, actorID string, setting SystemSetting) (SystemSetting, error) {
 	key := normalizeSettingKey(setting.Key)
-	if key == "" {
-		return SystemSetting{}, fmt.Errorf("%w: setting key is required", ErrInvalid)
+	if err := ValidateSystemSettingKey(key); err != nil {
+		return SystemSetting{}, err
 	}
 	if setting.Value == nil {
 		return SystemSetting{}, fmt.Errorf("%w: setting value is required", ErrInvalid)
@@ -2346,6 +2347,13 @@ func (s *MemoryStore) UpsertApplicationSetting(_ context.Context, actorID string
 		}
 	}
 	setting.Value = copyStringAnyMap(setting.Value)
+	if setting.Key == SettingKeyDecisionModel {
+		if existing, ok := s.applicationSettings[applicationSettingMapKey(setting.ApplicationID, setting.EnvironmentID, setting.Key)]; ok {
+			MergeDecisionModelSecret(setting.Value, existing.Value)
+		} else {
+			MergeDecisionModelSecret(setting.Value, nil)
+		}
+	}
 	setting.UpdatedBy = actorID
 	setting.UpdatedAt = s.now()
 	s.applicationSettings[applicationSettingMapKey(setting.ApplicationID, setting.EnvironmentID, setting.Key)] = setting
@@ -2374,12 +2382,14 @@ func (s *MemoryStore) ResolveApplicationConfig(_ context.Context, appID string, 
 }
 
 func (s *MemoryStore) resolveApplicationConfigLocked(appID string, environmentID string) ApplicationConfig {
-	return ApplicationConfigFromSettings(map[string]ApplicationSetting{
+	settings := map[string]ApplicationSetting{
 		"protection.allowlist":            s.effectiveApplicationSettingLocked(appID, environmentID, "protection.allowlist"),
 		"protection.hardening":            s.effectiveApplicationSettingLocked(appID, environmentID, "protection.hardening"),
 		"alerts.delivery":                 s.effectiveApplicationSettingLocked(appID, environmentID, "alerts.delivery"),
 		"dependency.vulnerability_policy": s.effectiveApplicationSettingLocked(appID, environmentID, "dependency.vulnerability_policy"),
-	})
+	}
+	s.attachSavedDecisionModelLocked(settings, appID, environmentID)
+	return ApplicationConfigFromSettings(settings)
 }
 
 func (s *MemoryStore) effectiveApplicationSettingLocked(appID string, environmentID string, key string) ApplicationSetting {
@@ -2398,12 +2408,14 @@ func (s *MemoryStore) effectiveApplicationSettingLocked(appID string, environmen
 			if normalizeSettingKey(key) == "protection.hardening" {
 				setting.Value, setting.Inherited = InheritHardeningMembers(setting.Value, application.Value)
 			}
+			MarkDecisionModelInheritance(&setting, environmentID, appFound, true)
 			return setting
 		}
 		if normalizeSettingKey(key) == "protection.hardening" {
 			application.Inherited = InheritableHardeningMembers()
 		}
 	}
+	MarkDecisionModelInheritance(&application, environmentID, appFound, false)
 	return application
 }
 
@@ -2719,93 +2731,6 @@ func DefaultSystemSettings(now time.Time) []SystemSetting {
 		{Key: "events.retention", Value: map[string]any{"attack_days": 180, "performance_days": 30, "dependency_days": 365, "audit_days": 365}, UpdatedBy: "system", UpdatedAt: now},
 		{Key: "policy.canary", Value: map[string]any{"default_percent": 25, "auto_promote": false}, UpdatedBy: "system", UpdatedAt: now},
 	}
-}
-
-func MovedApplicationSettingKeys() []string {
-	return []string{
-		"alerts.delivery",
-		"dependency.vulnerability_policy",
-		"protection.allowlist",
-		"protection.hardening",
-	}
-}
-
-func DefaultApplicationSettings(appID string, environmentID string, now time.Time) []ApplicationSetting {
-	settings := make([]ApplicationSetting, 0, len(MovedApplicationSettingKeys()))
-	for _, key := range MovedApplicationSettingKeys() {
-		settings = append(settings, DefaultApplicationSetting(appID, environmentID, key, now))
-	}
-	return settings
-}
-
-func DefaultApplicationSetting(appID string, environmentID string, key string, now time.Time) ApplicationSetting {
-	return ApplicationSetting{
-		ApplicationID: strings.TrimSpace(appID),
-		EnvironmentID: strings.TrimSpace(environmentID),
-		Key:           normalizeSettingKey(key),
-		Value:         DefaultApplicationSettingValue(key),
-		UpdatedBy:     "system",
-		UpdatedAt:     now,
-	}
-}
-
-func DefaultApplicationSettingValue(key string) map[string]any {
-	switch normalizeSettingKey(key) {
-	case "alerts.delivery":
-		return map[string]any{"interval_seconds": 300}
-	case "dependency.vulnerability_policy":
-		return map[string]any{"fail_on_severity": "critical", "block_known_exploited": true}
-	case "protection.allowlist":
-		return map[string]any{"enabled": false, "mode": "monitor", "entries": []string{}}
-	case "protection.hardening":
-		return map[string]any{"mode": "monitor", "block_reflection_abuse": true, "block_process_execution": true, "outside_request": "block"}
-	default:
-		return map[string]any{}
-	}
-}
-
-func ApplicationConfigFromSettings(settings map[string]ApplicationSetting) ApplicationConfig {
-	return ApplicationConfig{
-		Allowlist:                     valueForApplicationConfig(settings, "protection.allowlist"),
-		Hardening:                     valueForApplicationConfig(settings, "protection.hardening"),
-		AlertDelivery:                 valueForApplicationConfig(settings, "alerts.delivery"),
-		DependencyVulnerabilityPolicy: valueForApplicationConfig(settings, "dependency.vulnerability_policy"),
-	}
-}
-
-func valueForApplicationConfig(settings map[string]ApplicationSetting, key string) map[string]any {
-	if setting, ok := settings[normalizeSettingKey(key)]; ok && setting.Value != nil {
-		return copyStringAnyMap(setting.Value)
-	}
-	return DefaultApplicationSettingValue(key)
-}
-
-// ValidateApplicationSettingValue checks the members of an application setting that the hosts read
-// and normalises them. protection.hardening's outside_request, which every agent line reads from
-// the policy's config.hardening, is block or log: whether a context-dependent finding with no HTTP
-// request behind it blocks or is only logged. It is read as both agent engines and the daemon read
-// it: in any letter case, with characters up to U+0020 around the word ignored (Java's
-// String.trim, not Go's Unicode TrimSpace), and stored lowercase. Null removes the member, so an
-// environment inherits the application's value and an application takes the default.
-func ValidateApplicationSettingValue(key string, value map[string]any) error {
-	if normalizeSettingKey(key) != "protection.hardening" {
-		return nil
-	}
-	raw, ok := value["outside_request"]
-	if !ok {
-		return nil
-	}
-	if raw == nil {
-		delete(value, "outside_request")
-		return nil
-	}
-	text, isString := raw.(string)
-	normalized := ParseOutsideRequest(text)
-	if !isString || normalized == "" {
-		return fmt.Errorf("%w: protection.hardening outside_request must be block, log or null", ErrInvalid)
-	}
-	value["outside_request"] = normalized
-	return nil
 }
 
 // ParseOutsideRequest returns "block" or "log" for a word every agent line accepts, and "" for

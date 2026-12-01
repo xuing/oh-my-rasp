@@ -330,6 +330,9 @@ final class BackportRequestHooks {
     Finding finding = classifyHttpRequest(request, parameters);
     if (finding == null) {
       recordRuleTiming(ORD_REQUEST_PATH_CONFUSION, false, started);
+      if (BackportSemanticHooks.isActive()) {
+        BackportSemanticHooks.probeRequest("HttpServlet.service", request);
+      }
       return;
     }
     boolean block = shouldBlock(finding, request != null);

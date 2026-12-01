@@ -415,7 +415,10 @@ impl CloudClient {
             .get(RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let text = resp.text().await.unwrap_or_default();
+        let text = resp.text().await.map_err(|err| UploadError::Transient {
+            status: Some(status.as_u16()),
+            message: format!("policy response body read failed: {err}"),
+        })?;
         if status.as_u16() == 404 {
             if is_agent_not_found_body(&text) {
                 return Err(UploadError::AgentNotFound { body: text });

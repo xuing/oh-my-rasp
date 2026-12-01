@@ -1,6 +1,6 @@
 # OhMyRASP
 
-Self-hosted Java RASP built on ASM bytecode instrumentation, `StackWalker` call-stack analysis, and request-parameter correlation. Runs inside the JVM across JDK 8, 11, 17, 21, and 25, either paired with a Rust host daemon and Go/React control plane, or standalone as signed [shirudo](https://github.com/shirudo-dev/shirudo) Java upatches.
+Self-hosted Java RASP built on bytecode instrumentation, call-stack analysis, and request-context correlation. Runs inside the JVM across JDK 8–25 LTS releases (with intermediate JDK 11+ releases supported by default), either paired with a Rust host daemon and Go/React control plane, or standalone as signed [shirudo](https://github.com/shirudo-dev/shirudo) Java upatches.
 
 [![CI](https://github.com/xuing/oh-my-rasp/actions/workflows/ohmyrasp-control.yml/badge.svg)](https://github.com/xuing/oh-my-rasp/actions/workflows/ohmyrasp-control.yml)
 [![Release](https://img.shields.io/github/v/release/xuing/oh-my-rasp?include_prereleases)](https://github.com/xuing/oh-my-rasp/releases)
@@ -36,7 +36,7 @@ For a side-by-side baseline vs. protected comparison across Tomcat 9, 10, and 11
 
 ## When to use OhMyRASP
 
-OhMyRASP fits self-hosted Java services on JDK 8, 11, 17, 21, or 25 where you want sink-level blocking inside the JVM, optionally backed by host-daemon telemetry and a centralized policy console, or deployed daemonless via shirudo.
+OhMyRASP fits self-hosted Java services on JDK 8–25 LTS (and intermediate JDK 11+ releases) where you want sink-level blocking inside the JVM, optionally backed by host-daemon telemetry and a centralized policy console, or deployed daemonless via shirudo.
 
 **Trade-offs and limits:**
 
@@ -69,7 +69,7 @@ Every hook, detector, and Vulhub replay script lives in this repository and runs
 OhMyRASP intercepts execution inside JDK sinks rather than matching regexes on HTTP payloads at a proxy:
 
 - **Request-parameter correlation:** Process execution and SQL sinks check whether suspect arguments match live HTTP request parameters via `ThreadLocal<RequestContext>` substring checks, separating attacker input from scheduled internal jobs.
-- **`StackWalker` call-stack classification:** At sinks such as `ProcessBuilder.start`, the agent inspects live stack frames to distinguish Struts2 OGNL, Spring SpEL, MVEL, Groovy, and XStream gadget chains from normal application calls.
+- **Call-stack classification:** At sinks such as `ProcessBuilder.start`, the agent inspects live stack frames to distinguish Struts2 OGNL, Spring SpEL, MVEL, Groovy, and XStream gadget chains from normal application calls.
 - **Six-form path confusion decoding:** Incoming URIs are normalized simultaneously across raw, single-decoded, double-decoded, low-byte Unicode, overlong UTF-8, and lenient percent forms to catch traversal mismatches without per-framework rules.
 - **Cryptographic token checks:** Default-secret JWTs are verified by real HMAC execution, and Shiro `rememberMe` cookies are decrypted under known default keys to check for Java serialization magic bytes.
 - **Zero-allocation Java2Shell guard (CVE-2026-114938):** Instruments `java.util.Base64$Decoder.decode0` with a pure arithmetic boundary check (`length >= 65`, `1 <= (length & 63) <= 3`, `1 <= padding <= 2`, `padding <= remainder`, strict Base64 alphabet, `!isMIME`) before the native x86-64 AVX-512 stub can write out of bounds. Fires even outside HTTP requests and logs metadata only.
@@ -149,7 +149,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
 
 ### Attach to an application
 
-Standalone (no control plane; works on JDK 8/11/17/21/25):
+Standalone (no control plane; works on JDK 8 and JDK 11+):
 
 ```bash
 java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
@@ -182,13 +182,43 @@ OHMYRASP_APP_SECRET=<secret> \
 OHMYRASP_ENVIRONMENT_ID=<env-id> \
 ohmyrasp-daemon --backend-url http://<host>:18090 --default-mode block
 
-# 2. Start your JVM (works on JDK 8/11/17/21/25)
+# 2. Start your JVM (works on JDK 8 and JDK 11+)
 java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
      -Dohmyrasp.log=/tmp/ohmyrasp-events.jsonl \
      -jar your-app.jar
 ```
 
 Full walkthrough: [docs/getting-started.md](docs/getting-started.md).
+
+### Optional semantic decision model (e.g. Jev)
+
+Every semantic hook family (`command`, `deserialization`, `expression`, `fileupload`, `jndi`, `readfile`, `request`, `sql`, `ssrf`, `writefile`, `xxe`) supports an optional, **default-OFF** semantic decision model detector (`*_semantic_decision`). Binary bounds checks such as `base64` are excluded. When disabled (the default), hooks take a single volatile-read fast path with zero allocations or network calls.
+
+To isolate external network traffic, TLS, provider compatibility, and upstream API keys from the protected JVM, the **Rust host daemon** acts as the semantic decision broker:
+
+- The daemon talks to the configured upstream provider (`jev` via TypeSafe AI System One `https://api.typesafe.ai/v1/systemone` by default, `openai_decisions` via OpenAI Decisions API `https://api.openai.com/v1/decisions` with `gpt-6-luna`, `generic_http`, or `openai_compatible`), keeps `OHMYRASP_DECISION_MODEL_API_KEY` strictly host-daemon-local (never stored in cloud policies, written to `control.json`, or forwarded across provider/origin changes), separates host baseline from cloud overlay ownership, disables upstream HTTP redirects, enforces public `https://` resolution on cloud-configured endpoints, enforces URI exclude/allowlists before upstream submission, bounds in-flight evaluations, and maintains a shared TTL cache, circuit breaker, and Prometheus metrics.
+- Local broker transport (`unix_socket` and/or loopback `endpoint`) and the rotated 32-byte broker authentication secret live exclusively in a restricted `decision-broker.json` bootstrap file (`0600`/`0640`, never written to `control.json` or `control.json.bak`); `control.json` carries only non-secret policy. On Unix domain sockets the daemon also verifies kernel `SO_PEERCRED` peer identity.
+- The Java agent (primary and backport lines) guards disabled hooks with a single volatile read before touching `currentRequest()`, thread-locals, or servlet getters, verifies ancestor/owner/mode trust without following symlinks (rejecting an untrusted `control.json` whole and hot-reloading rotated `decision-broker.json` across daemon restarts), and uses non-blocking `SocketChannel` I/O (bypassing JVM HTTP/SOCKS proxies and DNS, bounded end-to-end by `timeout_ms`) to complete an authenticated two-step handshake (`POST /api/decision/challenge` -> `POST /api/decision/evaluate`, single-use replay rejection, per-exchange `hmac-ctr-v2` Encrypt-then-MAC confidentiality) before sending redacted, body-projected, bounded context.
+- Triggering is gated by a per-entry-point hook whitelist (`enabled_hooks`; empty disables all hooks), optional URI allowlist/excludelist, a fast local suspicious pre-filter (`require_suspicious=true` by default), and `trigger_mode` (`suspicious_miss`, `adjudicate_findings`, or `both`).
+- Calibrated probability gates default to **`block_threshold = 0.85`** (block in block mode when `p >= 0.85`) and **`log_threshold = 0.50`** (emit an advisory `log` event with `decision_probability` when `0.50 <= p < 0.85`; allow silently below `0.50`), with `timeout_ms = 1500` and `fail_mode = open` (`closed` is optional).
+
+| Configuration surface | How to configure |
+|---|---|
+| Web console | **Protection Config -> Semantic Decision Model** (`protection.decision_model` per application/environment with scoped reset to inherit/host defaults; public `https://` endpoints without credentials/query/fragment only; upstream API keys remain host-daemon-local) |
+| Host daemon env / TOML / CLI | `OHMYRASP_DECISION_MODEL_ENABLED=true`, `OHMYRASP_DECISION_MODEL_PROVIDER=jev` (or `openai_decisions`, `generic_http`, `openai_compatible`), `OHMYRASP_DECISION_MODEL_API_KEY=<key>`, `OHMYRASP_DECISION_MODEL_MODEL=jev-latest` (or `gpt-6-luna`), `OHMYRASP_DECISION_MODEL_UNIX_SOCKET=/run/ohmyrasp/decision-broker.sock`, `OHMYRASP_DECISION_MODEL_BOOTSTRAP_PATH=/run/ohmyrasp/decision-broker.json`, `OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85`, `OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50`, `OHMYRASP_DECISION_MODEL_HOOKS=sql,command,request`, `OHMYRASP_DECISION_MODEL_URI_ALLOWLIST=/api/*`, `OHMYRASP_DECISION_MODEL_URI_EXCLUDELIST=/healthz` (or `[decision_model]` in `ohmyrasp-daemon.toml`, or `POST /api/decision/config` on the daemon console) |
+| Standalone Java agent (custom local broker / pinned bootstrap) | `OHMYRASP_DECISION_MODEL_ENABLED=true`, `OHMYRASP_DECISION_BROKER_BOOTSTRAP=/run/ohmyrasp/decision-broker.json` (or `OHMYRASP_DECISION_BROKER_UNIX_SOCKET` / `OHMYRASP_DECISION_BROKER_ENDPOINT=http://127.0.0.1:19801/api/decision/evaluate` + `OHMYRASP_DECISION_BROKER_TOKEN=<token>`, plus optional `OHMYRASP_DECISION_BROKER_UID=<uid>`; matching `-Dohmyrasp.decision_broker.*` / `-Dohmyrasp.decision_model.*` JVM properties; locked Shirudo JARs ignore external overrides unless baked) |
+
+```bash
+# Enable TypeSafe AI Jev on the host daemon (Java agent picks it up automatically via control.json)
+OHMYRASP_DECISION_MODEL_ENABLED=true \
+OHMYRASP_DECISION_MODEL_PROVIDER=jev \
+OHMYRASP_DECISION_MODEL_MODEL=jev-latest \
+OHMYRASP_DECISION_MODEL_API_KEY=<typesafe-api-key> \
+OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85 \
+OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50 \
+OHMYRASP_DECISION_MODEL_HOOKS=sql,command,expression,jndi,ssrf \
+ohmyrasp-daemon --default-mode block
+```
 
 ## Architecture
 

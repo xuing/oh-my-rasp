@@ -54,6 +54,35 @@ pub struct Cli {
     /// from the current end-of-file.
     #[arg(long)]
     pub from_start: bool,
+
+    /// Evaluate-only loopback TCP bind for the semantic decision model broker
+    /// (default 127.0.0.1:19801, or "none" to disable).
+    #[arg(long, value_name = "ADDR")]
+    pub decision_bind: Option<String>,
+
+    /// Optional Unix Domain Socket path for the evaluate-only semantic decision broker.
+    #[arg(long, value_name = "FILE")]
+    pub decision_unix_socket: Option<PathBuf>,
+
+    /// Optional path for the daemon-owned semantic broker bootstrap file (`decision-broker.json`).
+    #[arg(long, value_name = "FILE")]
+    pub decision_bootstrap: Option<PathBuf>,
+
+    /// Enable the optional semantic decision model broker (default off).
+    #[arg(long)]
+    pub decision_enabled: bool,
+
+    /// Semantic decision model provider: jev (default), openai_decisions, generic_http, or openai_compatible.
+    #[arg(long, value_name = "PROVIDER")]
+    pub decision_provider: Option<String>,
+
+    /// Upstream semantic decision model HTTP/HTTPS endpoint URL.
+    #[arg(long, value_name = "URL")]
+    pub decision_endpoint: Option<String>,
+
+    /// Upstream semantic decision model name (e.g. jev-latest).
+    #[arg(long, value_name = "MODEL")]
+    pub decision_model: Option<String>,
 }
 
 impl Cli {

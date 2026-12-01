@@ -83,6 +83,7 @@ final class BackportFileHooks {
     Finding finding = archiveOnly ? classifyArchiveUpload(filename) : classifyFileUpload(filename);
     if (finding == null) {
       recordRuleTiming(archiveOnly ? ORD_FILEUPLOAD_ARCHIVE : ORD_FILEUPLOAD_SCRIPT, false, started);
+      BackportSemanticHooks.probeFileUpload("MultipartUpload.filename", filename);
       return;
     }
     boolean block = shouldBlock(finding);
@@ -108,8 +109,12 @@ final class BackportFileHooks {
     if (RaspRuntime.detectionOff()) return;
     if (!HostReadPath.isHostPath(path)) return;
     long started = System.nanoTime();
-    Finding finding = classifyFileRead(pathValue(path), HostReadPath.OpenPolicy.PATH_ONLY);
+    String pathStr = pathValue(path);
+    Finding finding = classifyFileRead(pathStr, HostReadPath.OpenPolicy.PATH_ONLY);
     emitFileFinding(finding, LAST_LOGGED_FILE_READ, "FileInputStream.open", ORD_FILE_SENSITIVE_READ, started);
+    if (finding == null) {
+      BackportSemanticHooks.probeReadFile("FileInputStream.open", pathStr);
+    }
   }
 
   static void captureDirectoryWalk(Object walker, java.nio.file.Path path) {
@@ -204,8 +209,11 @@ final class BackportFileHooks {
     if (inactive()) return;
     if (!RaspRuntime.detectionOff()) {
       long started = System.nanoTime();
-      emitFileFinding(classifyFileRead(path, HostReadPath.OpenPolicy.FOLLOW), null, hook,
-          ORD_FILE_SENSITIVE_READ, started);
+      Finding finding = classifyFileRead(path, HostReadPath.OpenPolicy.FOLLOW);
+      emitFileFinding(finding, null, hook, ORD_FILE_SENSITIVE_READ, started);
+      if (finding == null) {
+        BackportSemanticHooks.probeReadFile(hook, path);
+      }
     }
   }
 
@@ -230,6 +238,9 @@ final class BackportFileHooks {
     long started = System.nanoTime();
     Finding finding = classifyFileWrite(normalizedPath);
     emitFileFinding(finding, LAST_LOGGED_FILE_WRITE, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
+    if (finding == null) {
+      BackportSemanticHooks.probeWriteFile("FileOutputStream.open", normalizedPath);
+    }
   }
 
   static void inspectPlotWrite(PlotWrite attempt) {

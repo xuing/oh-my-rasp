@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.decision.ControlDocument;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -63,6 +64,7 @@ public final class RaspRuntime {
     final boolean controlDisabled;
     final String logPath;
     final int latencySample;
+    final SemanticConfig decisionModel;
 
     private Config(
         boolean standalone,
@@ -72,7 +74,8 @@ public final class RaspRuntime {
         Path controlPath,
         boolean controlDisabled,
         String logPath,
-        int latencySample) {
+        int latencySample,
+        SemanticConfig decisionModel) {
       this.standalone = standalone;
       this.lockConfig = lockConfig;
       this.mode = mode;
@@ -81,6 +84,7 @@ public final class RaspRuntime {
       this.controlDisabled = controlDisabled;
       this.logPath = logPath;
       this.latencySample = latencySample;
+      this.decisionModel = decisionModel == null ? SemanticConfig.DISABLED : decisionModel;
     }
 
     static Config resolveCurrent() {
@@ -107,6 +111,8 @@ public final class RaspRuntime {
                   .defaultNonStandaloneLog(null)
                   .defaultStandaloneLog(StartupSettings.STANDALONE_DEFAULT_LOG)
                   .build());
+      SemanticConfig decisionModel =
+          SemanticConfig.resolveStartup(baked, null, sysProps, env, spec.lockConfig);
       return new Config(
           spec.standalone,
           spec.lockConfig,
@@ -115,7 +121,8 @@ public final class RaspRuntime {
           spec.controlPath,
           spec.controlDisabled,
           spec.logTarget,
-          spec.latencySample);
+          spec.latencySample,
+          decisionModel);
     }
   }
 
@@ -226,6 +233,7 @@ public final class RaspRuntime {
     // differs; content that fails to parse is not recorded, so a document read half-written is
     // applied once it is complete, whatever its modification time.
     private volatile String applied;
+    private volatile String appliedBootstrap = "";
 
     ControlState(Mode startup) {
       this(startup, OutsideRequest.DEFAULT_BLOCKS, false);
@@ -236,8 +244,18 @@ public final class RaspRuntime {
     }
 
     ControlState(Mode startup, boolean outsideRequestBlocks, boolean standalone) {
+      this(startup, outsideRequestBlocks, standalone, SemanticConfig.DISABLED);
+    }
+
+    ControlState(
+        Mode startup,
+        boolean outsideRequestBlocks,
+        boolean standalone,
+        SemanticConfig decisionModel) {
       this.startup =
-          new Settings(ControlSnapshot.startup(toStartupMode(startup), standalone, outsideRequestBlocks));
+          new Settings(
+              ControlSnapshot.startup(
+                  toStartupMode(startup), standalone, outsideRequestBlocks, decisionModel));
       this.current = this.startup;
     }
 
@@ -275,19 +293,36 @@ public final class RaspRuntime {
       }
     }
 
+    long decisionModelGeneration() {
+      return current.snapshot.generation;
+    }
+
     private void pollOnce(Path path) {
       String text;
+      SemanticConfig.BootstrapInfo liveBootstrap;
+      String bootSig;
       boolean ownIo = enterOwnIo();
       try {
-        if (Files.notExists(path)) {
-          restoreStartup();
+        Path bootstrapPath =
+            SemanticConfig.resolveBootstrapPath(startup.snapshot.decisionModel, path);
+        liveBootstrap =
+            bootstrapPath != null
+                ? SemanticConfig.loadTrustedBootstrap(
+                    bootstrapPath, startup.snapshot.decisionModel.expectedDaemonUid)
+                : null;
+        bootSig = bootstrapSignature(liveBootstrap);
+        // Anchored read verifying ancestor directories, owner, and safe write permissions.
+        text =
+            io.ohmyrasp.agent.util.TrustedControlFiles.readTrustedFile(
+                path,
+                MAX_CONTROL_BYTES,
+                startup.snapshot.decisionModel.expectedDaemonUid,
+                false);
+        if (text == null) {
+          // Untrusted control file (symlink, foreign owner, untrusted ancestor, group/world
+          // writable, or path replacement): reject the ENTIRE update and keep last trusted state.
           return;
         }
-        if (!Files.isRegularFile(path)) {
-          return;
-        }
-        // Bounded, strict UTF-8: an oversized or malformed file is unparseable.
-        text = ControlDocument.read(path, MAX_CONTROL_BYTES);
       } catch (NoSuchFileException gone) {
         restoreStartup();
         return;
@@ -296,7 +331,7 @@ public final class RaspRuntime {
       } finally {
         exitOwnIo(ownIo);
       }
-      if (text.equals(applied)) {
+      if (text.equals(applied) && bootSig.equals(appliedBootstrap)) {
         return;
       }
       ControlDocument.Parsed parsed;
@@ -307,12 +342,36 @@ public final class RaspRuntime {
         return; // keep the last good state and record nothing
       }
       applied = text;
-      current = new Settings(current.snapshot.apply(parsed, startup.snapshot));
+      appliedBootstrap = bootSig;
+      ControlSnapshot prevSnap = current.snapshot;
+      ControlSnapshot nextSnap = prevSnap.apply(parsed, startup.snapshot, true, liveBootstrap);
+      current = new Settings(nextSnap);
+      if (!prevSnap.decisionModel.sameTransport(nextSnap.decisionModel)) {
+        io.ohmyrasp.agent.semantic.SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
+      }
+    }
+
+    private static String bootstrapSignature(SemanticConfig.BootstrapInfo info) {
+      if (info == null) {
+        return "";
+      }
+      return (info.endpoint == null ? "" : info.endpoint)
+          + "\n"
+          + (info.unixSocket == null ? "" : info.unixSocket)
+          + "\n"
+          + (info.token == null ? "" : info.token);
     }
 
     private void restoreStartup() {
       applied = null;
-      current = startup;
+      appliedBootstrap = "";
+      ControlSnapshot prevSnap = current.snapshot;
+      ControlSnapshot nextSnap =
+          startup.snapshot.withGeneration(prevSnap.generation + 1L);
+      current = new Settings(nextSnap);
+      if (!prevSnap.decisionModel.sameTransport(nextSnap.decisionModel)) {
+        io.ohmyrasp.agent.semantic.SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
+      }
     }
   }
 
@@ -382,7 +441,9 @@ public final class RaspRuntime {
       this.baked = baked;
       this.initial = initial;
       this.controlPath = initial.controlPath;
-      this.control = new ControlState(initial.mode, initial.outsideRequestBlocks, initial.standalone);
+      this.control =
+          new ControlState(
+              initial.mode, initial.outsideRequestBlocks, initial.standalone, initial.decisionModel);
       this.sync = sync;
       this.sampleRate = initial.latencySample;
       this.writerEnabled = isFileLogTarget(initial.logPath);
@@ -651,6 +712,14 @@ public final class RaspRuntime {
 
   static Mode mode() {
     return started().control.mode();
+  }
+
+  static SemanticConfig decisionModel() {
+    return started().control.snapshot().decisionModel;
+  }
+
+  static long decisionModelGeneration() {
+    return started().control.decisionModelGeneration();
   }
 
   /**

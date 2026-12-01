@@ -136,7 +136,15 @@ final class HookEmission {
     if (detection.isEmpty()) {
       return;
     }
-    emitInternal(detection.orElseThrow(), repeatedObservation, mayRedirect, -1L);
+    emitInternal(detection.orElseThrow(), repeatedObservation, mayRedirect, -1L, false);
+  }
+
+  /** Emits an advisory log-only finding (never blocks, even in BLOCK mode). */
+  static void emitAdvisoryLog(Detection value) {
+    if (value == null) {
+      return;
+    }
+    emitInternal(value, null, false, -1L, true);
   }
 
   private static void emitInternal(
@@ -144,6 +152,15 @@ final class HookEmission {
       Predicate<String> repeatedObservation,
       boolean mayRedirect,
       long hookStartedNanos) {
+    emitInternal(value, repeatedObservation, mayRedirect, hookStartedNanos, false);
+  }
+
+  private static void emitInternal(
+      Detection value,
+      Predicate<String> repeatedObservation,
+      boolean mayRedirect,
+      long hookStartedNanos,
+      boolean forceLogOnly) {
     // The agent's own event and control I/O is neither reported nor blocked.
     if (AgentOwnIo.active()) {
       return;
@@ -190,12 +207,66 @@ final class HookEmission {
       recordRuleTiming(event.algorithm(), false, timingStart);
       return;
     }
-    boolean willBlock = decision.blocks();
+    boolean willBlock = !forceLogOnly && decision.blocks();
+    SemanticHooks.AdjudicationResult adjudicated =
+        SemanticHooks.adjudicate(event, willBlock, runtime.generation());
+    if (adjudicated != null) {
+      if (adjudicated.superseded) {
+        // Control state changed while semantic adjudication was in flight: re-validate current
+        // enforcement eligibility against the latest immutable snapshot before taking action.
+        AgentRuntime.ControlState latest = AgentRuntime.get().state();
+        ControlSnapshot latestControl = latest.snapshot();
+        if (!latestControl.detectionEnabled()
+            || !latestControl.isAlgorithmEnabled(event.algorithm())) {
+          recordRuleTiming(event.algorithm(), false, timingStart);
+          return;
+        }
+        PolicyEvaluation latestPolicyEval =
+            latest.policy().evaluate(value, latest.policyAgentKey());
+        DecisionCore.PolicyAction latestPolicyAction;
+        if (latestPolicyEval.ignored()) {
+          latestPolicyAction = DecisionCore.PolicyAction.IGNORE;
+        } else if (!latestPolicyEval.controlled()) {
+          latestPolicyAction = DecisionCore.PolicyAction.UNCONTROLLED;
+        } else if ("block".equalsIgnoreCase(latestPolicyEval.detection().action())) {
+          latestPolicyAction = DecisionCore.PolicyAction.BLOCK;
+        } else {
+          latestPolicyAction = DecisionCore.PolicyAction.LOG;
+        }
+        event = latestPolicyEval.ignored() ? value : latestPolicyEval.detection();
+        decision =
+            DecisionCore.decide(
+                new DecisionCore.Finding(
+                    event.algorithm(),
+                    event.details().get("decision_basis"),
+                    event.requiresExplicitRule(),
+                    latestPolicyAction,
+                    "block".equalsIgnoreCase(value.action())),
+                latestControl,
+                DecisionCore.RequestEvidence.forPrimary(
+                    activeRequest(event),
+                    AgentOwnIo.active(),
+                    legacyBlockEnabled(),
+                    forceBlockEnabled()));
+        if (decision.suppressed()) {
+          recordRuleTiming(event.algorithm(), false, timingStart);
+          return;
+        }
+        willBlock = !forceLogOnly && decision.blocks();
+      } else {
+        event = adjudicated.detection;
+        willBlock = adjudicated.shouldBlock;
+      }
+    }
     recordRuleTiming(event.algorithm(), willBlock, timingStart);
     if (!willBlock && repeatedObservation != null && repeatedObservation.test(event.algorithm())) {
       return;
     }
-    Detection recorded = decision.action.equals(event.action()) ? event : event.withAction(decision.action);
+    String finalAction =
+        forceLogOnly
+            ? "log"
+            : (willBlock ? "block" : (decision.blocks() ? "log" : decision.action));
+    Detection recorded = finalAction.equals(event.action()) ? event : event.withAction(finalAction);
     if (!willBlock && "request".equals(recorded.hook()) && RequestHooks.dispatch().inspectingRequest()) {
       RequestContext r = recorded.request();
       if (RequestHooks.dispatch().repeatedAdmission(List.of(recorded.algorithm(), recorded.action(),

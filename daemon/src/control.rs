@@ -12,12 +12,14 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::decision::{AgentDecisionControl, DecisionBroker};
 use crate::util::now_rfc3339;
+pub use crate::util::{backup_path, default_file_mode, parse_file_mode};
 
 /// The largest control document, in bytes, that the agents read: both agent engines ignore a
 /// control file larger than this, which would also stop a mode change from reaching them. The
@@ -252,6 +254,10 @@ pub struct ControlState {
     /// ever sees the policy via this file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<String>,
+    /// Non-secret semantic decision-model projection pointing the agent at the
+    /// daemon's local evaluate-only broker endpoint. Omitted when disabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_model: Option<AgentDecisionControl>,
     /// Monotonic revision; bumped on every change so the agent can cheaply
     /// detect updates.
     #[serde(default)]
@@ -267,6 +273,7 @@ impl ControlState {
             outside_request: None,
             algorithms: BTreeMap::new(),
             policy: None,
+            decision_model: None,
             revision: 1,
             updated_at: now_rfc3339(),
         }
@@ -352,88 +359,11 @@ fn parse_document(text: &str) -> Result<ControlState> {
     Ok(state)
 }
 
-/// Default Unix mode for the control file: `0600` when stored inside world-writable `/tmp`,
-/// `0640` elsewhere so a JVM running under a separate UID in the shared group can read it without
-/// exposing the policy world-readable.
-pub fn default_file_mode(path: &Path) -> u32 {
-    if crate::util::is_in_tmp(path) {
-        0o600
-    } else {
-        0o640
-    }
-}
-
-/// Parse an octal Unix file mode (e.g. `"0640"` or `"0600"`), rejecting world-writable,
-/// executable, or non-owner-rw modes.
-pub fn parse_file_mode(raw: &str) -> Result<u32> {
-    let trimmed = raw.trim();
-    let digits = trimmed
-        .strip_prefix("0o")
-        .or_else(|| trimmed.strip_prefix("0O"))
-        .unwrap_or(trimmed);
-    if digits.is_empty() {
-        anyhow::bail!("invalid control file_mode {raw:?}: empty");
-    }
-    let mode = u32::from_str_radix(digits, 8)
-        .with_context(|| format!("invalid octal control file_mode {raw:?}"))?;
-    if mode > 0o777 {
-        anyhow::bail!("invalid control file_mode {raw:?}: exceeds 0777");
-    }
-    if mode & 0o600 != 0o600 {
-        anyhow::bail!("invalid control file_mode {raw:?}: owner must have read/write (0600)");
-    }
-    if mode & 0o002 != 0 {
-        anyhow::bail!("invalid control file_mode {raw:?}: refusing world-writable mode");
-    }
-    if mode & 0o111 != 0 {
-        anyhow::bail!("invalid control file_mode {raw:?}: refusing executable mode");
-    }
-    Ok(mode)
-}
-
-/// Sibling last-known-good backup path (`<path>.bak`).
-pub fn backup_path(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".bak");
-    PathBuf::from(os)
-}
-
-#[cfg(unix)]
-fn is_trusted_backup_metadata(uid: u32, mode: u32, expected_euid: u32) -> bool {
-    uid == expected_euid && (mode & 0o022) == 0
-}
+#[cfg(all(test, unix))]
+use crate::util::is_trusted_backup_metadata;
 
 fn load_valid_backup(bak: &Path) -> Option<ControlState> {
-    use std::io::Read;
-    let mut file = crate::util::open_read_nofollow(bak).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.file_type().is_file() {
-        tracing::warn!(
-            path = %bak.display(),
-            "ignoring control backup that is not a regular file"
-        );
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let uid = meta.uid();
-        let mode = meta.permissions().mode() & 0o777;
-        let euid = crate::util::current_euid();
-        if !is_trusted_backup_metadata(uid, mode, euid) {
-            tracing::warn!(
-                path = %bak.display(),
-                uid,
-                expected_euid = euid,
-                mode = format!("{mode:04o}"),
-                "refusing untrusted control backup (must be owned by daemon euid with no group/world write bits)"
-            );
-            return None;
-        }
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text).ok()?;
-    parse_document(&text).ok()
+    crate::util::read_trusted_backup_file(bak).and_then(|text| parse_document(&text).ok())
 }
 
 fn is_unrecognized_mode_object(text: &str) -> bool {
@@ -453,6 +383,7 @@ pub struct Controller {
     file_mode: u32,
     state: Mutex<ControlState>,
     status: Mutex<ControlStatus>,
+    decision_broker: Mutex<Option<Arc<DecisionBroker>>>,
 }
 
 impl Controller {
@@ -469,7 +400,10 @@ impl Controller {
         // would write from it.
         let bak = backup_path(path);
         let mut found_bytes = None;
-        let state = match crate::util::read_to_string_nofollow(path) {
+        let state = match crate::util::read_trusted_control_file(
+            path,
+            crate::util::MAX_TRUSTED_CONTROL_READ_BYTES,
+        ) {
             Ok(text) => match parse_document(&text) {
                 Ok(parsed) => {
                     found_bytes = Some(text.len());
@@ -543,6 +477,7 @@ impl Controller {
             file_mode,
             state: Mutex::new(state.clone()),
             status: Mutex::new(ControlStatus::default()),
+            decision_broker: Mutex::new(None),
         };
         // A file left larger than the agents read (edited by hand) is kept as it is when the
         // document does not fit either, and reported; refusing to start over it would take the
@@ -638,13 +573,60 @@ impl Controller {
     /// The cloud's `outside_request` stays inside the policy (`config.hardening`), where the
     /// agents read it: installing, replacing or withdrawing a policy changes it with the policy
     /// and never touches the host's top-level member.
+    /// Attach the daemon's semantic decision broker so cloud policy updates strip
+    /// upstream credentials and atomically refresh the local evaluate projection.
+    pub fn attach_decision_broker(&self, broker: Arc<DecisionBroker>) {
+        *self.decision_broker.lock().expect("decision broker lock") = Some(broker);
+    }
+
+    /// Update the non-secret semantic decision projection in `control.json`.
+    pub fn set_decision_model(&self, dm: Option<AgentDecisionControl>) -> Result<bool> {
+        let mut guard = self.state.lock().expect("control mutex");
+        if guard.decision_model == dm {
+            return Ok(false);
+        }
+        let mut next = guard.clone();
+        next.decision_model = dm;
+        next.revision += 1;
+        next.updated_at = now_rfc3339();
+        self.write(&next, "update")?;
+        *guard = next;
+        Ok(true)
+    }
+
     pub fn set_policy_assigned(
         &self,
         policy: Option<String>,
         assignment: Option<&str>,
     ) -> Result<bool> {
+        let broker = self
+            .decision_broker
+            .lock()
+            .expect("decision broker lock")
+            .clone();
+        let pending = broker
+            .as_ref()
+            .map(|b| b.prepare_cloud_policy(policy.clone()));
+        if let Some(reason) = pending.as_ref().and_then(|p| p.rejection_reason()) {
+            let identity = policy
+                .as_deref()
+                .map(|text| policy_identity(text, assignment));
+            let msg = format!("refused cloud decision_model policy: {reason}");
+            let _ = self.refuse("policy", 0, Some(msg.clone()), identity);
+            anyhow::bail!("{msg}");
+        }
+        let (policy, next_dm) = match &pending {
+            Some(p) => (p.sanitized_policy(), Some(p.agent_control())),
+            None => (policy, None),
+        };
         let mut guard = self.state.lock().expect("control mutex");
-        if guard.policy == policy {
+        let dm_unchanged = next_dm
+            .as_ref()
+            .is_none_or(|dm| guard.decision_model == *dm);
+        if guard.policy == policy && dm_unchanged {
+            if let Some(p) = pending {
+                p.commit();
+            }
             self.clear_policy_refusal();
             return Ok(false);
         }
@@ -653,10 +635,16 @@ impl Controller {
             .map(|text| policy_identity(text, assignment));
         let mut next = guard.clone();
         next.policy = policy;
+        if let Some(dm) = next_dm {
+            next.decision_model = dm;
+        }
         next.revision += 1;
         next.updated_at = now_rfc3339();
         self.write_identified(&next, "policy", identity)?;
         *guard = next;
+        if let Some(p) = pending {
+            p.commit();
+        }
         Ok(true)
     }
 
@@ -859,6 +847,10 @@ impl Controller {
 mod tests {
     use super::*;
 
+    fn seed(path: &Path, bytes: impl AsRef<[u8]>) {
+        crate::util::atomic_write_file(path, bytes.as_ref(), 0o600).unwrap();
+    }
+
     #[test]
     fn mode_round_trips() {
         for m in [Mode::Off, Mode::Monitor, Mode::Block] {
@@ -941,6 +933,7 @@ mod tests {
             outside_request: None,
             algorithms: BTreeMap::new(),
             policy: Some(String::new()),
+            decision_model: None,
             revision: 2,
             updated_at: "2026-01-01T00:00:00Z".into(),
         };
@@ -1047,7 +1040,7 @@ mod tests {
             "{{\"mode\":\"block\",\"policy\":\"{}\",\"revision\":4}}",
             "a".repeat(MAX_CONTROL_BYTES)
         );
-        std::fs::write(&path, &big).unwrap();
+        seed(&path, &big);
 
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).expect("the daemon still starts");
 
@@ -1071,7 +1064,7 @@ mod tests {
             "{{\"mode\":\"off\",\"revision\":4}}{}",
             " ".repeat(MAX_CONTROL_BYTES)
         );
-        std::fs::write(&path, &padded).unwrap();
+        seed(&path, &padded);
 
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
 
@@ -1097,7 +1090,7 @@ mod tests {
             " ".repeat(MAX_CONTROL_BYTES - 16)
         );
         assert_eq!(exact.len(), MAX_CONTROL_BYTES);
-        std::fs::write(&path, &exact).unwrap();
+        seed(&path, &exact);
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
         assert!(ctrl.status().oversized_file_replaced.is_none());
     }
@@ -1112,7 +1105,7 @@ mod tests {
             "{{\"mode\":\"block\",\"policy\":\"{}\"}}",
             "a".repeat(MAX_CONTROL_BYTES)
         );
-        std::fs::write(&path, &big).unwrap();
+        seed(&path, &big);
 
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
 
@@ -1141,7 +1134,7 @@ mod tests {
             "{{\"mode\":\"block\",\"policy\":\"{}\"}}",
             "a".repeat(MAX_CONTROL_BYTES)
         );
-        std::fs::write(&path, &big).unwrap();
+        seed(&path, &big);
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
         assert!(!ctrl.status().write_refused.unwrap().agents_apply_state);
 
@@ -1182,7 +1175,7 @@ mod tests {
             "a".repeat(MAX_CONTROL_BYTES - 40)
         );
         assert!(compact.len() <= MAX_CONTROL_BYTES);
-        std::fs::write(&path, &compact).unwrap();
+        seed(&path, &compact);
 
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
 
@@ -1343,11 +1336,10 @@ mod tests {
     fn a_hand_edited_mode_is_kept_and_written_back_as_the_canonical_word() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.json");
-        std::fs::write(
+        seed(
             &path,
             r#"{"mode":" Protect ","algorithms":{"sqli":false},"revision":7,"updated_at":"2026-01-01T00:00:00Z"}"#,
-        )
-        .unwrap();
+        );
 
         let ctrl = Controller::load_or_init(&path, Mode::Off).unwrap();
 
@@ -1365,7 +1357,7 @@ mod tests {
     fn a_mode_nobody_accepts_still_reinitialises_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.json");
-        std::fs::write(&path, r#"{"mode":"nonsense","revision":7}"#).unwrap();
+        seed(&path, r#"{"mode":"nonsense","revision":7}"#);
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
         assert_eq!(ctrl.snapshot().mode, Mode::Monitor);
         assert_eq!(ctrl.snapshot().revision, 1);
@@ -1393,11 +1385,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.json");
         for found in [r#""sometimes""#, "true", "7"] {
-            std::fs::write(
+            seed(
                 &path,
                 format!(r#"{{"mode":"block","outside_request":{found},"revision":7}}"#),
-            )
-            .unwrap();
+            );
             let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
             let state = ctrl.snapshot();
             assert_eq!(state.mode, Mode::Block, "{found}: not reinitialised");
@@ -1429,7 +1420,7 @@ mod tests {
             r#"{"mode":"monitor","revision":3}"#,
             r#"{"mode":"monitor","outside_request":null,"revision":3}"#,
         ] {
-            std::fs::write(&path, found).unwrap();
+            seed(&path, found);
             let ctrl = Controller::load_or_init(&path, Mode::Off).unwrap();
             assert_eq!(
                 ctrl.snapshot().host_outside_request(),
@@ -1452,11 +1443,10 @@ mod tests {
     fn a_member_named_twice_counts_with_its_last_value() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.json");
-        std::fs::write(
+        seed(
             &path,
             r#"{"mode":"off","mode":"block","outside_request":"block","outside_request":"log","revision":9}"#,
-        )
-        .unwrap();
+        );
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
         let state = ctrl.snapshot();
         assert_eq!(state.mode, Mode::Block);
@@ -1688,7 +1678,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.json");
         let corrupt = b"{\"mode\":\"block\", broken";
-        std::fs::write(&path, corrupt).unwrap();
+        seed(&path, corrupt);
 
         let err = Controller::load_or_init(&path, Mode::Monitor)
             .err()
@@ -1705,7 +1695,7 @@ mod tests {
 
         // Invalid UTF-8 without backup also refuses to clobber.
         let bad_utf8 = [0xffu8, 0xfe, 0x7b];
-        std::fs::write(&path, bad_utf8).unwrap();
+        seed(&path, bad_utf8);
         assert!(Controller::load_or_init(&path, Mode::Monitor).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bad_utf8);
     }

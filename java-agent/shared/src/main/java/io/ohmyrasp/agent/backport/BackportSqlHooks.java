@@ -89,6 +89,7 @@ final class BackportSqlHooks {
     Finding finding = classifySqlStatement(receiver, sql);
     if (finding == null) {
       recordRuleTiming(ORD_SQL_STATEMENT, false, started);
+      BackportSemanticHooks.probeSql(hook, sql);
       return;
     }
     boolean block = shouldBlock(finding);

@@ -3,11 +3,14 @@ package io.ohmyrasp.agent.decision;
 import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.semantic.SemanticConfig;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -65,6 +68,8 @@ public final class ControlDocument {
     public final boolean policyPermitsOutsideBlock;
     /** Trimmed non-empty {@code agent_id}, or {@code null}. */
     public final String agentId;
+    /** Optional non-secret {@code decision_model} projection from daemon, or {@code null}. */
+    public final SemanticConfig decisionModel;
 
     Parsed(
         StartupSettings.Mode mode,
@@ -75,7 +80,8 @@ public final class ControlDocument {
         int policyState,
         String rawPolicyJson,
         boolean policyPermitsOutsideBlock,
-        String agentId) {
+        String agentId,
+        SemanticConfig decisionModel) {
       this.mode = mode;
       this.outsideRequestState = outsideRequestState;
       this.hasAlgorithms = hasAlgorithms;
@@ -85,6 +91,7 @@ public final class ControlDocument {
       this.rawPolicyJson = rawPolicyJson;
       this.policyPermitsOutsideBlock = policyPermitsOutsideBlock;
       this.agentId = agentId;
+      this.decisionModel = decisionModel;
     }
   }
 
@@ -127,10 +134,12 @@ public final class ControlDocument {
     int policyState = POLICY_ABSENT;
     String rawPolicyJson = null;
     String agentId = null;
+    SemanticConfig decisionModel = null;
 
     skipWhitespace();
     if (take('}')) {
-      return new Parsed(null, OUTSIDE_ABSENT, false, null, null, POLICY_ABSENT, null, true, null);
+      return new Parsed(
+          null, OUTSIDE_ABSENT, false, null, null, POLICY_ABSENT, null, true, null, null);
     }
 
     while (true) {
@@ -206,6 +215,16 @@ public final class ControlDocument {
           agentId = null;
           skipValue(1);
         }
+      } else if ("decision_model".equals(key)) {
+        if (peek() == '{') {
+          decisionModel = parseDecisionModelObject(2);
+        } else if (peek() == 'n') {
+          literal("null");
+          decisionModel = null;
+        } else {
+          decisionModel = null;
+          skipValue(1);
+        }
       } else {
         skipValue(1);
       }
@@ -226,7 +245,129 @@ public final class ControlDocument {
           policyState,
           rawPolicyJson,
           policyPermitsOutside,
-          agentId);
+          agentId,
+          decisionModel);
+    }
+  }
+
+  private SemanticConfig parseDecisionModelObject(int depth) {
+    if (depth > MAX_DEPTH) {
+      throw new IllegalArgumentException("control document nested too deeply");
+    }
+    expect('{');
+    skipWhitespace();
+    if (take('}')) {
+      return SemanticConfig.DISABLED;
+    }
+    boolean enabled = false;
+    double blockThreshold = SemanticConfig.DEFAULT_BLOCK_THRESHOLD;
+    double logThreshold = SemanticConfig.DEFAULT_LOG_THRESHOLD;
+    int timeoutMs = SemanticConfig.DEFAULT_TIMEOUT_MS;
+    boolean failClosed = false;
+    int triggerMode = SemanticConfig.TRIGGER_SUSPICIOUS_MISS;
+    boolean requireSuspicious = true;
+    int hooksMask = SemanticConfig.ALL_HOOKS_MASK;
+    String[] uriAllow = null;
+    String[] uriExclude = null;
+
+    while (true) {
+      skipWhitespace();
+      String k = string();
+      skipWhitespace();
+      expect(':');
+      skipWhitespace();
+      char next = peek();
+      if ("enabled".equals(k) && (next == 't' || next == 'f')) {
+        enabled = parseBoolLiteral();
+      } else if ("block_threshold".equals(k) && (next == '-' || (next >= '0' && next <= '9'))) {
+        blockThreshold = parseNumberAsDouble();
+      } else if ("log_threshold".equals(k) && (next == '-' || (next >= '0' && next <= '9'))) {
+        logThreshold = parseNumberAsDouble();
+      } else if ("timeout_ms".equals(k) && (next == '-' || (next >= '0' && next <= '9'))) {
+        timeoutMs = (int) parseNumberAsLong().longValue();
+      } else if ("fail_mode".equals(k) && next == '"') {
+        failClosed = "closed".equals(RuleIds.asciiLowerTrim(string()));
+      } else if ("trigger_mode".equals(k) && next == '"') {
+        triggerMode = SemanticConfig.parseTriggerMode(string());
+      } else if ("require_suspicious".equals(k) && (next == 't' || next == 'f')) {
+        requireSuspicious = parseBoolLiteral();
+      } else if ("enabled_hooks".equals(k) && next == '[') {
+        hooksMask = SemanticConfig.parseHooksMask(parseStringArray(depth + 1));
+      } else if ("uri_allowlist".equals(k) && next == '[') {
+        List<String> list = parseStringArray(depth + 1);
+        uriAllow = list.toArray(new String[list.size()]);
+      } else if ("uri_excludelist".equals(k) && next == '[') {
+        List<String> list = parseStringArray(depth + 1);
+        uriExclude = list.toArray(new String[list.size()]);
+      } else {
+        // Ignore unknown fields as well as any transport/token fields in mutable control.json
+        // (local broker transport & credentials live exclusively in trusted decision-broker.json).
+        skipValue(depth);
+      }
+      skipWhitespace();
+      if (take(',')) {
+        continue;
+      }
+      expect('}');
+      return new SemanticConfig(
+          enabled,
+          null,
+          null,
+          null,
+          blockThreshold,
+          logThreshold,
+          timeoutMs,
+          failClosed,
+          triggerMode,
+          requireSuspicious,
+          hooksMask,
+          uriAllow,
+          uriExclude,
+          null,
+          false,
+          null,
+          false);
+    }
+  }
+
+  private boolean parseBoolLiteral() {
+    if (peek() == 't') {
+      literal("true");
+      return true;
+    }
+    literal("false");
+    return false;
+  }
+
+  private double parseNumberAsDouble() {
+    int start = offset;
+    number();
+    return Double.parseDouble(text.substring(start, offset));
+  }
+
+  private List<String> parseStringArray(int depth) {
+    if (depth > MAX_DEPTH) {
+      throw new IllegalArgumentException("control document nested too deeply");
+    }
+    expect('[');
+    skipWhitespace();
+    List<String> items = new ArrayList<String>();
+    if (take(']')) {
+      return items;
+    }
+    while (true) {
+      skipWhitespace();
+      if (peek() == '"') {
+        items.add(string());
+      } else {
+        skipValue(depth);
+      }
+      skipWhitespace();
+      if (take(',')) {
+        continue;
+      }
+      expect(']');
+      return items;
     }
   }
 

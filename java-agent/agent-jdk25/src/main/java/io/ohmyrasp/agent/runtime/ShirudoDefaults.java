@@ -13,7 +13,8 @@ public final class ShirudoDefaults {
   private static final String AGENT_ENTRY_CLASS = "io.ohmyrasp.agent.OhMyRaspAgent";
 
   private static final ShirudoDefaults ABSENT =
-      new ShirudoDefaults(false, false, false, null, null, null, null, null, StartupSettings.Baked.absent());
+      new ShirudoDefaults(
+          false, false, false, null, null, null, null, null, StartupSettings.Baked.absent(), null);
 
   private final boolean present;
   private final boolean standalone;
@@ -24,6 +25,7 @@ public final class ShirudoDefaults {
   private final String log;
   private final Integer latencySample;
   private final StartupSettings.Baked baked;
+  private final Properties rawProperties;
 
   private ShirudoDefaults(
       boolean present,
@@ -34,7 +36,8 @@ public final class ShirudoDefaults {
       String outsideRequest,
       String log,
       Integer latencySample,
-      StartupSettings.Baked baked) {
+      StartupSettings.Baked baked,
+      Properties rawProperties) {
     this.present = present;
     this.standalone = standalone;
     this.lockConfig = lockConfig;
@@ -44,6 +47,7 @@ public final class ShirudoDefaults {
     this.log = log;
     this.latencySample = latencySample;
     this.baked = baked;
+    this.rawProperties = rawProperties;
   }
 
   /**
@@ -73,7 +77,13 @@ public final class ShirudoDefaults {
         trimToNull(props.getProperty(io.ohmyrasp.agent.rules.OutsideRequest.CONTROL_KEY)),
         trimToNull(props.getProperty("log")),
         parseInteger(props.getProperty("latency_sample")),
-        StartupSettings.Baked.fromProperties(props));
+        StartupSettings.Baked.fromProperties(props),
+        props);
+  }
+
+  /** Returns the raw baked properties map, or {@code null} when absent. */
+  public Properties rawProperties() {
+    return rawProperties;
   }
 
   /** Returns the raw baked properties representation consumed by {@link StartupSettings}. */
