@@ -57,15 +57,19 @@ updates:
     open-pull-requests-limit: 10
     labels: [dependencies, java]
     # Probe fixtures of java-agent/build.gradle.kts that stay where they are: the
-    # vulnerable Dubbo and Hadoop releases the probes replay, the hessian-lite
-    # whose decoding the hessian-allocation probe asserts, and Elasticsearch 8,
-    # which the elastic-lz4 fixture compiles against (its patches still come).
+    # vulnerable Dubbo, Hadoop, and Elasticsearch 8.19.23 releases the probes
+    # replay (8.19.26+ switched Lz4TransportDecompressor to ByteBuffer), and the
+    # hessian-lite whose decoding the hessian-allocation probe asserts.
     ignore:
       - dependency-name: "org.apache.dubbo:*"
       - dependency-name: "org.apache.hadoop:*"
       - dependency-name: com.alibaba:hessian-lite
       - dependency-name: org.elasticsearch:elasticsearch
-        versions: [">=9.0.0"]
+      # shared/ compiles at release 8; JUnit 6 requires Java 17.
+      - dependency-name: org.junit.jupiter:junit-jupiter
+        versions: [">=6.0.0"]
+      - dependency-name: org.junit.platform:junit-platform-launcher
+        versions: [">=6.0.0"]
     groups:
       gradle-root-compatible:
         patterns: ["*"]

@@ -11,8 +11,8 @@ dependencies {
     api("org.ow2.asm:asm-commons:9.11.1")
 
     // JUnit 5: JUnit 6 needs Java 17, and these tests compile at release 8 like the code they test.
-    testImplementation("org.junit.jupiter:junit-jupiter:5.14.4")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 }
 
 tasks.withType<JavaCompile>().configureEach {

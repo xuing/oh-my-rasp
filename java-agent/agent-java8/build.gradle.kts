@@ -27,9 +27,9 @@ dependencies {
     testImplementation("org.codehaus.janino:janino:3.1.12") { isTransitive = false }
     testImplementation("com.github.pagehelper:pagehelper:4.2.1") { isTransitive = false }
     testImplementation("org.apache.commons:commons-jexl:2.1.1") { isTransitive = false }
-    testImplementation("org.junit.jupiter:junit-jupiter:5.14.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
     // The backport tests register a LauncherSessionListener, which compiles against the launcher API.
-    testImplementation("org.junit.platform:junit-platform-launcher:1.14.4")
+    testImplementation("org.junit.platform:junit-platform-launcher:1.14.5")
 }
 
 java {
