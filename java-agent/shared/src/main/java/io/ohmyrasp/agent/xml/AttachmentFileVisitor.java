@@ -8,20 +8,27 @@ import org.objectweb.asm.commons.AdviceAdapter;
 import org.objectweb.asm.commons.Method;
 
 public final class AttachmentFileVisitor {
-  private static final String READER = "org/apache/cxf/aegis/type/mtom/AttachmentUtil";
+  private static final String AEGIS_READER = "org/apache/cxf/aegis/type/mtom/AttachmentUtil";
+  private static final String CORE_READER = "org/apache/cxf/attachment/AttachmentUtil";
   private static final Type OBSERVER = Type.getType(AttachmentFileRead.class);
 
   private AttachmentFileVisitor() {}
 
   public static boolean matches(String owner) {
-    return READER.equals(owner) || "javax/activation/URLDataSource".equals(owner)
+    return AEGIS_READER.equals(owner) || CORE_READER.equals(owner)
+        || "javax/activation/URLDataSource".equals(owner)
         || "jakarta/activation/URLDataSource".equals(owner);
   }
 
   public static MethodVisitor wrap(String owner, MethodVisitor visitor, int access, String name, String descriptor, final Type hooks) {
-    final boolean reader = READER.equals(owner);
-    if (reader && !(name.equals("getAttachment")
+    final boolean aegisReader = AEGIS_READER.equals(owner);
+    final boolean coreReader = CORE_READER.equals(owner);
+    final boolean reader = aegisReader || coreReader;
+    if (aegisReader && !(name.equals("getAttachment")
         && descriptor.equals("(Ljava/lang/String;Ljava/util/Collection;)Lorg/apache/cxf/message/Attachment;"))) return visitor;
+    if (coreReader && !(name.equals("getAttachmentDataSource")
+        && (descriptor.equals("(Ljava/lang/String;Ljava/util/Collection;)Ljavax/activation/DataSource;")
+            || descriptor.equals("(Ljava/lang/String;Ljava/util/Collection;)Ljakarta/activation/DataSource;")))) return visitor;
     if (!reader && name.equals("<init>") && descriptor.equals("(Ljava/net/URL;)V")) {
       return new AdviceAdapter(Opcodes.ASM9, visitor, access, name, descriptor) {
         @Override protected void onMethodExit(int opcode) {

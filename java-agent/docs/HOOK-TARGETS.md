@@ -281,6 +281,8 @@ before the hooked code existed). `never`: not reported.
 | `org.apache.cxf:cxf-rt-databinding-aegis` | 2.7.18 | 1 | 1 |
 | `org.apache.cxf:cxf-rt-databinding-aegis` | 3.6.9 | 1 | 1 |
 | `org.apache.cxf:cxf-rt-databinding-aegis` | 4.0.11 | 1 | 1 |
+| `org.apache.cxf:cxf-core` | 3.6.9 | 1 | 1 |
+| `org.apache.cxf:cxf-core` | 4.0.11 | 1 | 1 |
 | `net.sf.sevenzipjbinding:sevenzipjbinding` | 16.02-2.01 | 0 | 1 |
 | `net.sf.sevenzipjbinding:sevenzipjbinding` | 26.06-2.3 | 0 | 1 |
 | `org.apache.skywalking:storage-jdbc-hikaricp-plugin` | 8.9.1 | 0 | 1 |

@@ -58,8 +58,14 @@ public final class FpReport {
             Case.of("/admin/reports/%C5%81%C3%B3d%C5%BA"),
             Case.of("/admin/reports/%F0%9F%93%8A"),
             Case.of("/admin/reports/%25E6%259D%25B1"),
-            Case.of("/admin/reports/%31%32-%F0%9F%93%8A.csv")),
+            Case.of("/admin/reports/%31%32-%F0%9F%93%8A.csv"),
+            Case.of("/docs/web-inf-guide.html")),
             (c, r) -> ENGINE.detectRequest(new RequestContext("GET", c.payload(), "", Map.of(), Map.of()))),
+        new Category("Static asset bundle queries", List.of(
+            Case.of("/css/base.css&/css/app.css"),
+            Case.of("/WEB-INF/web.xml"),
+            Case.of("q=%2557EB-INF/web.xml")),
+            (c, r) -> ENGINE.detectRequest(new RequestContext("GET", "/static", c.payload(), Map.of(), Map.of()))),
         new Category("Report field metadata", List.of(
             Case.of("{\"orders\":[{\"type\":\"# report heading\"}]}"),
             Case.of("{\"table\":\"reports\",\"column\":\"Select title\"}")),

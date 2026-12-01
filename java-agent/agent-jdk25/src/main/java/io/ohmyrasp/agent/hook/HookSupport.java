@@ -309,7 +309,8 @@ final class HookSupport {
 
   static boolean stackLooksCxfAegisAttachment(List<String> classNames) {
     for (String className : classNames) {
-      if ("org.apache.cxf.aegis.type.mtom.AttachmentUtil".equals(className)) {
+      if ("org.apache.cxf.aegis.type.mtom.AttachmentUtil".equals(className)
+          || "org.apache.cxf.attachment.AttachmentUtil".equals(className)) {
         return true;
       }
     }

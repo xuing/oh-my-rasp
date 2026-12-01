@@ -2,7 +2,7 @@
 
 > **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources.
 
-OhMyRASP runtime self-protection for every Java on the host. The `ohmyrasp` package installs one Java upatch, `ohmyrasp.jar`, a standalone, daemonless agent that holds all four OhMyRASP agent lines. Each JVM that starts with `-javaagent` on it, Java 8 to Java 25, runs the line that fits its Java version: the Java 8, 11 or 17 line, or the primary line on Java 21 and later. It hooks the JVM's own sinks (process execution, JNDI, deserialization, SQL, file writes, XXE, SSRF, expression engines) and blocks exploit-grade calls inside the JVM, backed by **121** end-to-end Vulhub acceptance scripts that run the exploit on a supported JVM.
+OhMyRASP runtime self-protection for every Java on the host. The `ohmyrasp` package installs one Java upatch, `ohmyrasp.jar`, a standalone, daemonless agent that holds all four OhMyRASP agent lines. Each JVM that starts with `-javaagent` on it, Java 8 to Java 25, runs the line that fits its Java version: the Java 8, 11 or 17 line, or the primary line on Java 21 and later. It hooks the JVM's own sinks (process execution, JNDI, deserialization, SQL, file writes, XXE, SSRF, expression engines) and blocks exploit-grade calls inside the JVM, backed by **123** end-to-end Vulhub acceptance scripts that run the exploit on a supported JVM.
 
 ## Install and uninstall
 

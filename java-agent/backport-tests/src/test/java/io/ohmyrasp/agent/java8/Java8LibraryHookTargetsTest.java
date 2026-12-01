@@ -228,6 +228,36 @@ final class Java8LibraryHookTargetsTest {
     assertTrue(after.contains("built"), after.toString());
   }
 
+  @Test
+  void cxfCoreAttachmentUtilGetAttachmentDataSourceIsHookedForJavaxAndJakarta() {
+    String owner = "org/apache/cxf/attachment/AttachmentUtil";
+    String[] descriptors = {
+        "(Ljava/lang/String;Ljava/util/Collection;)Ljavax/activation/DataSource;",
+        "(Ljava/lang/String;Ljava/util/Collection;)Ljakarta/activation/DataSource;"};
+    for (String descriptor : descriptors) {
+      org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(0);
+      cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, owner, null, "java/lang/Object", null);
+      MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "getAttachmentDataSource", descriptor, null, null);
+      mv.visitCode();
+      mv.visitInsn(Opcodes.ACONST_NULL);
+      mv.visitInsn(Opcodes.ARETURN);
+      mv.visitMaxs(1, 2);
+      mv.visitEnd();
+      cw.visitEnd();
+
+      byte[] hooked = new Java8XxeTransformer().transform(null, owner, null, null, cw.toByteArray());
+      assertNotNull(hooked, descriptor);
+      assertEquals(
+          java.util.Collections.singletonList("beginAttachmentReference"),
+          calls(hooked, "getAttachmentDataSource", descriptor, "io/ohmyrasp/agent/java8/Java8RaspHooks"),
+          descriptor);
+      assertTrue(
+          calls(hooked, "getAttachmentDataSource", descriptor, "io/ohmyrasp/agent/xml/AttachmentFileRead")
+              .contains("endReference"),
+          descriptor);
+    }
+  }
+
   /** Each static call from the method into one agent class, with the constant and local loaded just before it. */
   private static List<String> hookCalls(byte[] classBytes, final String method, final String descriptor, final String owner) {
     final List<String> calls = new ArrayList<String>();

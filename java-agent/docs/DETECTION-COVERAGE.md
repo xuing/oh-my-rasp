@@ -11,7 +11,7 @@
 | Hook families (instrumentation points) | 32 |
 | Detector capabilities (public `detect*` entry points) | 43 |
 | Algorithm signatures asserted in acceptance scripts | 177 |
-| End-to-end vulnerability acceptance scenarios | 137 |
+| End-to-end vulnerability acceptance scenarios | 139 |
 | JDK lines exercised | 6 |
 | Primary rule ids defined, not wired (in none of the counts above) | 18 |
 
@@ -660,15 +660,15 @@ the agent. Counts by JDK line:
 | JDK | Scenarios |
 |-----|----------:|
 | java7-legacy | 9 |
-| java8 | 97 |
+| java8 | 99 |
 | java11 | 10 |
 | java17 | 12 |
 | java21 | 3 |
 | java6-legacy | 5 |
 | unknown | 1 |
-| **total** | **137** |
+| **total** | **139** |
 
-121 of the 137 scripts run the exploit against a JVM an agent line supports.
+123 of the 139 scripts run the exploit against a JVM an agent line supports.
 The other 16 show a boundary and no block: the 14 `java6-legacy` and `java7-legacy`
 scripts show an agent line skipping on an old JVM, which then runs unprotected, and the setup or licence
 scripts show a payload held behind a setup state.
@@ -692,11 +692,11 @@ Top application families by scenario count:
 | h2 | 3 |
 | jboss | 3 |
 | jenkins | 3 |
+| jetty | 3 |
 | rmi | 3 |
 | druid | 2 |
 | fastjson | 2 |
 | flink | 2 |
-| hugegraph | 2 |
 
 <details><summary>Full scenario list</summary>
 
@@ -712,7 +712,7 @@ Top application families by scenario count:
 - spring-webflow
 - tomcat8-manager
 
-### java8 (97)
+### java8 (99)
 
 - aj-report
 - apereo-cas-415
@@ -738,6 +738,8 @@ Top application families by scenario count:
 - jenkins-1000353
 - jenkins-1000861
 - jetty-28164
+- jetty-28169
+- jetty-34429
 - jira-11581-setup-boundary
 - jmeter-1297
 - kkfileview

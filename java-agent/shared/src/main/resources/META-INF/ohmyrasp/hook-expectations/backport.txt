@@ -224,8 +224,9 @@ Java{N}SparkRestTransformer org/apache/spark/deploy/rest/SubmitRequestServlet re
 Java{N}XxeTransformer jakarta/activation/URLDataSource report <init>(Ljava/net/URL;)V=created getInputStream()Ljava/io/InputStream;=beginRead,endRead
 Java{N}XxeTransformer javax/activation/URLDataSource report <init>(Ljava/net/URL;)V=created getInputStream()Ljava/io/InputStream;=beginRead,endRead
 Java{N}XxeTransformer org/apache/cxf/aegis/type/mtom/AttachmentUtil report getAttachment(Ljava/lang/String;Ljava/util/Collection;)Lorg/apache/cxf/message/Attachment;=beginAttachmentReference,endReference
+Java{N}XxeTransformer org/apache/cxf/attachment/AttachmentUtil report getAttachmentDataSource(Ljava/lang/String;Ljava/util/Collection;)Ljakarta/activation/DataSource;=beginAttachmentReference,endReference getAttachmentDataSource(Ljava/lang/String;Ljava/util/Collection;)Ljavax/activation/DataSource;=beginAttachmentReference,endReference
 Java{N}XxeTransformer org/apache/xerces/impl/XMLEntityManager report endEntity()V=enter reset()V=enter reset(Lorg/apache/xerces/xni/parser/XMLComponentManager;)V=enter setupCurrentEntity(Ljava/lang/String;Lorg/apache/xerces/xni/parser/XMLInputSource;ZZ)Ljava/lang/String;=beforeXmlEntityOpen,enter,opened
 Java{N}XxeTransformer org/apache/xerces/util/EntityResolver2Wrapper report resolveEntity(Lorg/apache/xerces/xni/XMLResourceIdentifier;)Lorg/apache/xerces/xni/parser/XMLInputSource;=resolved
 Java{N}XxeTransformer org/apache/xerces/util/EntityResolverWrapper report resolveEntity(Lorg/apache/xerces/xni/XMLResourceIdentifier;)Lorg/apache/xerces/xni/parser/XMLInputSource;=resolved
 Java{N}YarnRestTransformer org/apache/hadoop/yarn/server/resourcemanager/webapp/RMWebServices report submitApplication(Lorg/apache/hadoop/yarn/server/resourcemanager/webapp/dao/ApplicationSubmissionContextInfo;Ljavax/servlet/http/HttpServletRequest;)Ljavax/ws/rs/core/Response;=afterYarnSubmitPrepared
-#! end rows=225 sha256=9a0c3b139c7b5db6c58d537f72b6297560c1ca3a8e9387c70f94a8a2a0752dba
+#! end rows=226 sha256=a911987ebfba4a0e322454dd5009b844983f874574681b3bdcfe3445df39b752

@@ -5,13 +5,14 @@
 
 ## Method
 
-A curated corpus of **216** benign-but-plausible inputs across **28** detector categories is run through the engine. Each input is presented with a realistic request context; where a value would be user-supplied it is placed in a request parameter so taint-aware detectors evaluate it as in production. A *false positive* is any detector returning a detection for legitimate input. This is a detector-precision probe on benign traffic, **not** a production-traffic false-positive rate.
+A curated corpus of **220** benign-but-plausible inputs across **29** detector categories is run through the engine. Each input is presented with a realistic request context; where a value would be user-supplied it is placed in a request parameter so taint-aware detectors evaluate it as in production. A *false positive* is any detector returning a detection for legitimate input. This is a detector-precision probe on benign traffic, **not** a production-traffic false-positive rate.
 
 ## Result
 
 | Category | Benign inputs | False positives | FP rate |
 |----------|--------------:|----------------:|--------:|
-| Internationalized report routes | 6 | 0 | 0.0% |
+| Internationalized report routes | 7 | 0 | 0.0% |
+| Static asset bundle queries | 3 | 0 | 0.0% |
 | Report field metadata | 2 | 0 | 0.0% |
 | SQL queries | 29 | 0 | 0.0% |
 | OS commands | 18 | 0 | 0.0% |
@@ -39,7 +40,7 @@ A curated corpus of **216** benign-but-plausible inputs across **28** detector c
 | Request parameters | 8 | 0 | 0.0% |
 | Request bodies | 12 | 0 | 0.0% |
 | Base64 decoding | 8 | 0 | 0.0% |
-| **Overall** | **216** | **0** | **0.0%** |
+| **Overall** | **220** | **0** | **0.0%** |
 
 No false positives observed across the corpus.
 
@@ -55,6 +56,13 @@ No false positives observed across the corpus.
 - `/admin/reports/%F0%9F%93%8A`
 - `/admin/reports/%25E6%259D%25B1`
 - `/admin/reports/%31%32-%F0%9F%93%8A.csv`
+- `/docs/web-inf-guide.html`
+
+**Static asset bundle queries**
+
+- `/css/base.css&/css/app.css`
+- `/WEB-INF/web.xml`
+- `q=%2557EB-INF/web.xml`
 
 **Report field metadata**
 

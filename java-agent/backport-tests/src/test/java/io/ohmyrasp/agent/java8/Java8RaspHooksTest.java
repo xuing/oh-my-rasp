@@ -954,6 +954,40 @@ final class Java8RaspHooksTest {
   }
 
   @Test
+  void blocksJettyConcatDoubleDecodeAndNulSegmentProtectedResourcesWithoutFalsePositives() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-java8-jetty-protected", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+
+    // Benign static bundle, direct WEB-INF (handled by container), prose route, and key=value query stay quiet.
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/static", "/css/base.css&/css/app.css"));
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/WEB-INF/web.xml", ""));
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/static", "/WEB-INF/web.xml"));
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/docs/web-inf-guide.html", ""));
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/search", "q=%2557EB-INF/web.xml"));
+    assertFalse(Files.exists(log));
+
+    String[][] blocked = {
+        {"/static", "/%2557EB-INF/web.xml"},
+        {"/static", "/css/base.css&/%2557EB-INF/web.xml"},
+        {"/static", "/WEB-INF/web.xml&/%2557EB-INF/web.xml"},
+        {"/.%00/WEB-INF/web.xml", ""},
+        {"/a/b/..%00/WEB-INF/web.xml", ""},
+        {"/%u002e/WEB-INF/web.xml", ""},
+    };
+    for (String[] pair : blocked) {
+      assertThrows(
+          Java8RaspBlockException.class,
+          () -> Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", pair[0], pair[1])),
+          pair[0] + "?" + pair[1]);
+    }
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"algorithm\":\"java8_request_path_confusion\""));
+    assertTrue(text.contains("\"action\":\"block\""));
+  }
+
+  @Test
   void blocksGeoServerCqlFilterSqlInjectionWhenBlockModeIsEnabled() throws Exception {
     Path log = Files.createTempFile("ohmyrasp-java8-geoserver-cql", ".jsonl");
     Files.delete(log);

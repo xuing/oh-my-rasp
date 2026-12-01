@@ -67,6 +67,9 @@ final class BackportRequestClassifier {
   static final Pattern PROTECTED_WEB_RESOURCE_PATH =
       Pattern.compile("(?i)(?:^|/)(?:WEB-INF|META-INF)(?:/|$)");
 
+  static final Pattern PROTECTED_WEBAPP_RESOURCE_TOKEN =
+      Pattern.compile("(?i)(?:^|[/?&=])((?:web-inf|meta-inf))(?:[/\\\\?&#=]|$)");
+
   static final Pattern TEMPLATE_SOURCE_CONTROL_PATH =
       Pattern.compile(
           "(?i)(?:^|/)(?:admin|administrator|adminapi|ajax|cfc|control|filemanager|include|includes|macro|preview|render|resource|resources|template|templates|tinymce|view|views)(?:[!;/]|/|$)");
@@ -948,7 +951,9 @@ final class BackportRequestClassifier {
     if (uri == null || uri.trim().length() == 0) {
       return "";
     }
-    String path = uri.split("\\?", 2)[0];
+    String[] parts = uri.split("\\?", 2);
+    String path = parts[0];
+    String query = parts.length > 1 ? parts[1] : "";
     boolean sensitiveControlPath = SENSITIVE_CONTROL_PATH.matcher(path).find();
     List<String> variants = decodedPathVariants(path);
     int decodedCount = variants.size();
@@ -968,7 +973,67 @@ final class BackportRequestClassifier {
         return canonicalProtectedPath;
       }
     }
+    return protectedInternalResourceConfusion(path, query);
+  }
+
+  static String protectedInternalResourceConfusion(String path, String query) {
+    List<String> candidates = new ArrayList<String>();
+    if (path != null && path.trim().length() > 0) {
+      candidates.add(path);
+    }
+    if (looksLikeQueryResourceSpec(query)) {
+      String[] segments = query.split("&");
+      for (int i = 0; i < segments.length; i++) {
+        if (segments[i].trim().length() > 0) {
+          candidates.add(segments[i]);
+        }
+      }
+      candidates.add(query);
+    }
+    for (int i = 0; i < candidates.size(); i++) {
+      String value = candidates.get(i);
+      String raw = lower(value.replace('\\', '/'));
+      if (raw.trim().length() == 0) {
+        continue;
+      }
+      Matcher rawMatcher = PROTECTED_WEBAPP_RESOURCE_TOKEN.matcher(raw);
+      if (rawMatcher.find()) {
+        String prefix = raw.substring(0, rawMatcher.start(1));
+        if (ambiguousProtectedResourcePrefix(prefix)) {
+          return raw;
+        }
+        continue;
+      }
+      List<String> variants = pathVariants(value);
+      for (int j = 0; j < variants.size(); j++) {
+        String normalized = lower(variants.get(j).replace('\\', '/'));
+        if (normalized.equals(raw)) {
+          continue;
+        }
+        if (PROTECTED_WEBAPP_RESOURCE_TOKEN.matcher(normalized).find()) {
+          return normalized;
+        }
+      }
+    }
     return "";
+  }
+
+  static boolean looksLikeQueryResourceSpec(String query) {
+    if (query == null || query.trim().length() == 0 || query.indexOf('=') >= 0) {
+      return false;
+    }
+    String trimmed = query.trim();
+    return trimmed.startsWith("/") || PercentEncodedText.decode(trimmed, false).startsWith("/");
+  }
+
+  static boolean ambiguousProtectedResourcePrefix(String prefix) {
+    String normalized = lower(prefix);
+    if (normalized.contains("%2e") || normalized.contains("%252e") || normalized.contains("%u002e")) {
+      return true;
+    }
+    String decoded = PercentEncodedText.decode(normalized, false);
+    return (normalized.contains("%00") || decoded.indexOf('\0') >= 0)
+        && (normalized.contains(".") || decoded.contains("."));
   }
 
   static boolean isTeamCityInstallLinksFragmentPath(String uri) {

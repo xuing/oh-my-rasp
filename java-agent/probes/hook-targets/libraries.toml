@@ -468,6 +468,12 @@ versions = ["2.7.18", "3.6.9", "4.0.11"]
 why = "AttachmentUtil across CXF 2.7, 3.x and 4.x."
 
 [[library]]
+group = "org.apache.cxf"
+artifact = "cxf-core"
+versions = ["3.6.9", "4.0.11"]
+why = "Core AttachmentUtil.getAttachmentDataSource used by JAXB MTOM/XOP across CXF 3.x (javax.activation) and 4.x (jakarta.activation)."
+
+[[library]]
 group = "net.sf.sevenzipjbinding"
 artifact = "sevenzipjbinding"
 versions = ["16.02-2.01", "26.06-2.3"]

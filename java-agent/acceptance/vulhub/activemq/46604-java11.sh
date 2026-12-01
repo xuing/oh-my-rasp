@@ -145,6 +145,7 @@ run_baseline() {
     --add-host=host.docker.internal:host-gateway \
     -p "${baseline_web_port}:8161" \
     -p "${baseline_openwire_port}:61616" \
+    -e "JAVA_TOOL_OPTIONS=-XX:-UseContainerSupport" \
     "$image" >/dev/null
 
   wait_for_web "$baseline_name" "$baseline_web_port" "$baseline_dir"
@@ -176,7 +177,7 @@ run_protected() {
     -p "${protected_openwire_port}:61616" \
     -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
+    -e "JAVA_TOOL_OPTIONS=-XX:-UseContainerSupport -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
     "$image" >/dev/null
 
   wait_for_web "$protected_name" "$protected_web_port" "$protected_dir"

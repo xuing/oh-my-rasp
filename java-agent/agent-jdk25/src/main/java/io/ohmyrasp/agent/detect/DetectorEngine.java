@@ -632,13 +632,19 @@ public final class DetectorEngine {
     if (request == null || !request.active()) {
       return Optional.empty();
     }
-    var candidates = new LinkedHashMap<String, String>();
+    var candidates = new ArrayList<Map.Entry<String, String>>();
     addCandidate(candidates, "uri", request.uri());
     if (looksLikeQueryResourceSpec(request.query())) {
       addCandidate(candidates, "query", request.query());
+      String[] segments = request.query().split("&");
+      if (segments.length > 1) {
+        for (String segment : segments) {
+          addCandidate(candidates, "query", segment);
+        }
+      }
       addCandidate(candidates, "target", request.uri() + "?" + request.query());
     }
-    for (Map.Entry<String, String> candidate : candidates.entrySet()) {
+    for (Map.Entry<String, String> candidate : candidates) {
       String raw = normalizeRequestTarget(candidate.getValue());
       if (raw.isBlank()) {
         continue;
@@ -711,9 +717,10 @@ public final class DetectorEngine {
     return "ambiguous-path";
   }
 
-  private static void addCandidate(Map<String, String> candidates, String component, String value) {
+  private static void addCandidate(
+      List<Map.Entry<String, String>> candidates, String component, String value) {
     if (value != null && !value.isBlank()) {
-      candidates.put(component, value);
+      candidates.add(Map.entry(component, value));
     }
   }
 
