@@ -237,6 +237,22 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 ## Development & Documentation
 
+Use the layered test runner (`scripts/test-suite.py` / `Makefile`) for quick local verification, while heavy multi-container suites run sharded in nightly CI (`.github/workflows/vulhub-nightly.yml`) or on demand with external image-archive caching (`OHMYRASP_CACHE_DIR`):
+
+```bash
+# Fast local verification (parallel across docs, daemon, cached API, console build, and all Java agent lines + benign FP check)
+make test-fast            # or: make test-changed
+
+# Standard pre-merge regression (+ Playwright E2E, Helm/observability, rule-cases; add --with-vulhub-smoke via make test-smoke)
+make test-standard
+make test-smoke
+
+# Full acceptance (all JDK probes, Tomcat runtime matrix, and all Vulhub Java targets with external image cache + root disk cleanup)
+OHMYRASP_CACHE_DIR=/path/to/large-disk/oh-my-rasp make test-full
+```
+
+Component-level commands:
+
 ```bash
 # Go control plane
 GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' api/Dockerfile)"

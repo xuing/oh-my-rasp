@@ -237,6 +237,22 @@ ohmyrasp-daemon --default-mode block
 
 ## 开发与文档
 
+推荐使用分层测试入口（`scripts/test-suite.py` / `Makefile`）：日常开发使用并行快速测试，而耗时较长的多容器验收矩阵已拆分到夜间分片 CI（`.github/workflows/vulhub-nightly.yml`），本地也可通过外部镜像归档缓存（`OHMYRASP_CACHE_DIR`）按需断点运行且不占满根目录磁盘：
+
+```bash
+# 快速本地测试（并行覆盖文档/基线、Daemon、缓存 Go API、前端静态与构建、Java 全线单测 + 零误报基线）
+make test-fast            # 或仅跑变更模块：make test-changed
+
+# 合并前标准回归（+ Playwright E2E、Helm/可观测性校验、rule-cases；make test-smoke 额外抽测代表性 Vulhub 真容器）
+make test-standard
+make test-smoke
+
+# 全量验收（全 JDK 探针、Tomcat 兼容矩阵与全部 Vulhub Java 靶场，自动归档镜像至外部存储并即时清理根盘）
+OHMYRASP_CACHE_DIR=/path/to/large-disk/oh-my-rasp make test-full
+```
+
+各组件独立命令：
+
 ```bash
 # Go 控制平面
 GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' api/Dockerfile)"

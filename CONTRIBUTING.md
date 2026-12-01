@@ -52,7 +52,19 @@ All components can be built and tested in containers matching CI without install
 
 ## Running the tests
 
-To find and run the checks a change needs, ask the gate table from the repository root:
+Tests are organized into three layers via [`scripts/test-suite.py`](scripts/test-suite.py) and [`Makefile`](Makefile) so local development stays fast while long-running multi-container suites run sharded in CI ([`.github/workflows/vulhub-nightly.yml`](.github/workflows/vulhub-nightly.yml)):
+
+```bash
+make test-fast        # Tier 1: parallel docs/ratchets, daemon, cached Go API, console static+build, combined Java unit + benign FP + invokedynamic checks
+make test-changed     # Tier 1 incremental: only subsystems touched since main
+make test-standard    # Tier 2: Tier 1 + console Playwright E2E, Helm/observability deploy checks, rule-cases
+make test-smoke       # Tier 2 + representative real-container Vulhub smoke targets (archived to OHMYRASP_CACHE_DIR and cleaned from `/`)
+make test-full        # Tier 3: full probes across all JDK lines, full benign FP check, Tomcat matrix, and all Vulhub Java targets (supports --shard / --resume / --filter)
+```
+
+For large container suites, set `OHMYRASP_CACHE_DIR` to an external volume (for example a network mount or secondary disk) so Vulhub image tarballs, Gradle caches, and run logs never fill the root filesystem; [`scripts/vulhub_runner.py`](scripts/vulhub_runner.py) archives newly pulled images to `$OHMYRASP_CACHE_DIR/images/` and immediately runs `docker rmi` after each target while enforcing a root free-space watermark.
+
+To find and run the exact CI gates a change triggers, ask the gate table from the repository root:
 
 ```bash
 python3 scripts/gates.py changed          # the gates this change triggers, and the path that triggered each

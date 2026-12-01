@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+"""Disk-safe Vulhub Java acceptance orchestrator with external image-archive caching.
+
+Keeps the host root filesystem clean while running up to 136+ real-container Vulhub Java
+acceptance targets:
+
+  1. Pre-builds all four OhMyRASP Java agent JARs ONCE (skipping per-script Gradle startups).
+  2. Before each target, verifies host root `/` free space >= `--min-root-free-gb`.
+  3. Loads target images from `<cache_dir>/images/*.tar.zst` when already archived, otherwise lets
+     the script pull/build them and atomically archives ONLY the newly introduced images onto
+     `<cache_dir>/images/` before immediately running `docker rmi` to reclaim root disk space.
+  4. Never touches pre-existing host containers, volumes, or unrelated images.
+
+Examples:
+  python3 scripts/vulhub_runner.py --smoke
+  python3 scripts/vulhub_runner.py --filter fastjson/
+  python3 scripts/vulhub_runner.py --shard 1/8 --no-image-archive
+  python3 scripts/vulhub_runner.py --resume /mnt/s2510082/oh-my-rasp/runs/latest/summary.json
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VULHUB_SCRIPTS_DIR = ROOT / "java-agent" / "acceptance" / "vulhub"
+DEFAULT_EXTERNAL_CACHE = Path("/mnt/s2510082/oh-my-rasp")
+
+# Curated 5-target smoke suite (~3-5 min): Java 8/11/17 across RCE, Deser/JNDI, SQLi, FileWrite, PathTraversal.
+SMOKE_TARGETS = (
+    "fastjson/java8.sh",
+    "spring/java11.sh",
+    "spring/boot-jetty-java17.sh",
+    "struts2/s2045-java8.sh",
+    "h2database/10054-java8.sh",
+)
+
+# Shared build/base images that should remain cached in local Docker for fast reuse.
+PROTECTED_IMAGE_PREFIXES = (
+    "gradle:",
+    "golang:",
+    "eclipse-temurin:",
+    "ohmyrasp/probes:",
+    "alpine/helm:",
+    "prom/prometheus:",
+    "prom/alertmanager:",
+)
+
+IMAGE_TOKEN_RE = re.compile(r"([a-z0-9][a-z0-9._/-]*:[A-Za-z0-9][A-Za-z0-9._-]*)")
+KNOWN_REGISTRY_PREFIXES = (
+    "vulhub/",
+    "ohmyrasp/",
+    "apache/",
+    "tomcat:",
+    "openjdk:",
+    "eclipse-temurin:",
+    "maven:",
+    "postgres:",
+    "postgis/",
+    "mysql:",
+    "mariadb:",
+    "redis:",
+    "python:",
+    "alpine:",
+    "ubuntu:",
+    "debian:",
+    "docker.elastic.co/",
+    "adobecoldfusion/",
+    "jetbrains/",
+    "sonatype/",
+    "solr:",
+    "nacos/",
+    "xuxueli/",
+    "metersphere/",
+    "keking/",
+    "dromara/",
+    "hertzbeat/",
+    "apache/hugegraph",
+)
+
+
+@dataclass
+class TargetResult:
+    script: str
+    status: str  # passed | failed | skipped | timeout | disk_abort
+    exit_code: int
+    duration_sec: float
+    images_loaded: list[str]
+    images_archived: list[str]
+    images_removed: list[str]
+    root_free_gb_after: float
+    log_file: str
+    error: str = ""
+    fingerprint: str = ""
+
+
+def resolve_cache_dir(explicit: str | None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    env_dir = os.environ.get("OHMYRASP_CACHE_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    if DEFAULT_EXTERNAL_CACHE.parent.exists() and os.access(DEFAULT_EXTERNAL_CACHE.parent, os.W_OK):
+        return DEFAULT_EXTERNAL_CACHE
+    return (Path.home() / ".cache" / "oh-my-rasp").resolve()
+
+
+def sanitize_image_filename(image_ref: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "__", image_ref.strip())
+    return safe.strip("_") or "image"
+
+
+def is_protected_image(image_ref: str) -> bool:
+    low = image_ref.lower()
+    if low == "<none>:<none>" or low.endswith(":<none>"):
+        return False
+    return any(low.startswith(prefix) for prefix in PROTECTED_IMAGE_PREFIXES)
+
+
+def extract_referenced_images(script_text: str) -> list[str]:
+    """Extract likely Docker image references from an acceptance bash script."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for line in script_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        low = stripped.lower()
+        if not any(k in low for k in ("image", "vulhub/", "docker run", "docker pull", "docker build", "from ")):
+            continue
+        for match in IMAGE_TOKEN_RE.findall(stripped):
+            cand = match.rstrip("\"'});,")
+            if cand.startswith(("http:", "https:", "file:", "jar:", "ldap:", "ldaps:", "rmi:", "iiop:", "jdbc:")):
+                continue
+            if "/" in cand or any(cand.startswith(p) for p in KNOWN_REGISTRY_PREFIXES):
+                if cand not in seen and not is_protected_image(cand):
+                    seen.add(cand)
+                    found.append(cand)
+    return found
+
+
+def discover_scripts(
+    scripts_root: Path = VULHUB_SCRIPTS_DIR,
+    smoke: bool = False,
+    filters: list[str] | None = None,
+    skip_legacy: bool = False,
+    only_legacy: bool = False,
+) -> list[str]:
+    all_scripts = sorted(p.relative_to(scripts_root).as_posix() for p in scripts_root.rglob("*.sh"))
+    if smoke:
+        missing = [s for s in SMOKE_TARGETS if s not in all_scripts]
+        if missing:
+            raise FileNotFoundError(f"smoke target(s) missing under {scripts_root}: {missing}")
+        selected = list(SMOKE_TARGETS)
+    else:
+        selected = all_scripts
+
+    if skip_legacy:
+        selected = [s for s in selected if "-legacy.sh" not in s]
+    elif only_legacy:
+        selected = [s for s in selected if "-legacy.sh" in s]
+
+    if filters:
+        filtered: list[str] = []
+        for s in selected:
+            if any((fnmatch.fnmatch(s, f) if any(c in f for c in "*?[") else f in s) for f in filters):
+                filtered.append(s)
+        selected = filtered
+    return selected
+
+
+def parse_shard(spec: str) -> tuple[int, int]:
+    parts = spec.split("/")
+    if len(parts) != 2:
+        raise ValueError(f"invalid --shard {spec!r}: expected INDEX/TOTAL (e.g. 1/8)")
+    idx, total = int(parts[0]), int(parts[1])
+    if total < 1 or idx < 1 or idx > total:
+        raise ValueError(f"invalid --shard {spec!r}: require 1 <= INDEX <= TOTAL")
+    return idx, total
+
+
+def apply_shard(items: list[str], shard_spec: str | None) -> list[str]:
+    if not shard_spec:
+        return items
+    idx, total = parse_shard(shard_spec)
+    # Round-robin assignment balances heavy directories (e.g. struts2/, spring/, weblogic/) evenly.
+    return [item for pos, item in enumerate(items) if (pos % total) == (idx - 1)]
+
+
+AGENT_JAR_PATHS = (
+    ROOT / "java-agent" / "agent-java8" / "build" / "libs" / "ohmyrasp-agent-java8.jar",
+    ROOT / "java-agent" / "agent-java11" / "build" / "libs" / "ohmyrasp-agent-java11.jar",
+    ROOT / "java-agent" / "agent-java17" / "build" / "libs" / "ohmyrasp-agent-java17.jar",
+    ROOT / "java-agent" / "agent-jdk25" / "build" / "libs" / "ohmyrasp-agent.jar",
+)
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def target_fingerprint(rel_script: str, scripts_root: Path = VULHUB_SCRIPTS_DIR) -> str:
+    """Bind a pass to the exact script contents and currently built OhMyRASP agent JARs."""
+    h = hashlib.sha256()
+    script_path = scripts_root / rel_script
+    if script_path.is_file():
+        h.update(script_path.read_bytes())
+    h.update(b"\0")
+    for jar in AGENT_JAR_PATHS:
+        h.update(jar.name.encode("utf-8"))
+        h.update(b"=")
+        if jar.is_file():
+            h.update(file_sha256(jar).encode("ascii"))
+        else:
+            h.update(b"missing")
+        h.update(b"\n")
+    return h.hexdigest()[:24]
+
+
+def load_passed_from_resume(resume_path: Path | None) -> dict[str, str]:
+    """Return {script: fingerprint} for passed rows in an earlier summary.json."""
+    if not resume_path or not resume_path.is_file():
+        return {}
+    data = json.loads(resume_path.read_text(encoding="utf-8"))
+    passed: dict[str, str] = {}
+    for row in data.get("results", []):
+        if row.get("status") == "passed" and row.get("script"):
+            passed[str(row["script"])] = str(row.get("fingerprint", ""))
+    return passed
+
+
+def is_resumable_pass(rel_script: str, passed_map: dict[str, str], scripts_root: Path = VULHUB_SCRIPTS_DIR) -> bool:
+    if rel_script not in passed_map:
+        return False
+    recorded = passed_map[rel_script]
+    if not recorded:
+        return False
+    return recorded == target_fingerprint(rel_script, scripts_root)
+
+
+def root_free_gb(path: str = "/") -> float:
+    usage = shutil.disk_usage(path)
+    return round(usage.free / (1024**3), 2)
+
+
+def docker_image_tags() -> set[str]:
+    proc = subprocess.run(
+        ["docker", "images", "--format", "{{.Repository}}:{{.Tag}}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return {line.strip() for line in proc.stdout.splitlines() if line.strip() and line.strip() != "<none>:<none>"}
+
+
+def docker_dangling_ids() -> set[str]:
+    proc = subprocess.run(
+        ["docker", "images", "-f", "dangling=true", "-q"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return {line.strip() for line in proc.stdout.splitlines() if line.strip()}
+
+
+def archive_path_for(images_dir: Path, image_ref: str) -> Path:
+    stem = sanitize_image_filename(image_ref)
+    if shutil.which("zstd"):
+        return images_dir / f"{stem}.tar.zst"
+    return images_dir / f"{stem}.tar.gz"
+
+
+def existing_archive_for(images_dir: Path, image_ref: str) -> Path | None:
+    stem = sanitize_image_filename(image_ref)
+    for ext in (".tar.zst", ".tar.gz", ".tar"):
+        cand = images_dir / f"{stem}{ext}"
+        if cand.is_file() and cand.stat().st_size > 0:
+            return cand
+    return None
+
+
+def load_archived_image(archive: Path) -> bool:
+    if archive.suffix == ".zst" and shutil.which("zstd"):
+        src = subprocess.Popen(["zstd", "-dc", str(archive)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        dst = subprocess.Popen(["docker", "load"], stdin=src.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert src.stdout is not None
+        src.stdout.close()
+        dst_rc = dst.wait()
+        src_rc = src.wait()
+        return src_rc == 0 and dst_rc == 0
+    if archive.suffix == ".gz":
+        src = subprocess.Popen(["gzip", "-dc", str(archive)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        dst = subprocess.Popen(["docker", "load"], stdin=src.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert src.stdout is not None
+        src.stdout.close()
+        dst_rc = dst.wait()
+        src_rc = src.wait()
+        return src_rc == 0 and dst_rc == 0
+    res = subprocess.run(["docker", "load", "-i", str(archive)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return res.returncode == 0
+
+
+def save_image_archive(images_dir: Path, image_ref: str) -> Path | None:
+    images_dir.mkdir(parents=True, exist_ok=True)
+    target = archive_path_for(images_dir, image_ref)
+    if target.is_file() and target.stat().st_size > 0:
+        return target
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        if target.suffix == ".zst" and shutil.which("zstd"):
+            src = subprocess.Popen(["docker", "save", image_ref], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            dst = subprocess.Popen(
+                ["zstd", "-T0", "-3", "-q", "-o", str(tmp)],
+                stdin=src.stdout,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            assert src.stdout is not None
+            src.stdout.close()
+            dst_rc = dst.wait()
+            src_rc = src.wait()
+        else:
+            with tmp.open("wb") as out_f:
+                src = subprocess.Popen(["docker", "save", image_ref], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                dst = subprocess.Popen(["gzip", "-1"], stdin=src.stdout, stdout=out_f, stderr=subprocess.DEVNULL)
+                assert src.stdout is not None
+                src.stdout.close()
+                dst_rc = dst.wait()
+                src_rc = src.wait()
+        if src_rc != 0 or dst_rc != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            tmp.unlink(missing_ok=True)
+            return None
+        tmp.replace(target)
+        return target
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return None
+
+
+def prebuild_agent_jars(gradle_home: Path) -> None:
+    gradle_home.mkdir(parents=True, exist_ok=True)
+    cmd = (
+        "cd java-agent && "
+        "source acceptance/lib/agent-build.sh && "
+        "ohmyrasp_build :agent-java8:agentJava8Jar :agent-java11:agentJava11Jar "
+        ":agent-java17:agentJava17Jar :agent-jdk25:agentJar"
+    )
+    env = os.environ.copy()
+    env["OHMYRASP_GRADLE_HOME"] = str(gradle_home)
+    print(f"[vulhub] pre-building all 4 OhMyRASP Java agent JARs once (gradle_home={gradle_home})...", flush=True)
+    subprocess.run(["bash", "-c", cmd], cwd=ROOT, env=env, check=True)
+
+
+def _terminate_process_group(proc: subprocess.Popen) -> None:
+    """Signal the target's process group cleanly so `trap cleanup EXIT` can tear down containers."""
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=15)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
+def is_owned_target_image(tag: str, referenced: set[str], loaded: set[str]) -> bool:
+    """Only clean images clearly belonging to this Vulhub target, never unrelated concurrent pulls."""
+    if is_protected_image(tag):
+        return False
+    return tag in referenced or tag in loaded or tag.lower().startswith("vulhub/")
+
+
+def run_single_target(
+    rel_script: str,
+    *,
+    cache_dir: Path,
+    run_dir: Path,
+    min_root_free_gb: float,
+    timeout_sec: int,
+    archive_images: bool,
+    keep_images: bool,
+    force_cleanup: bool = False,
+    prune_dangling: bool = False,
+    fingerprint: str = "",
+) -> TargetResult:
+    script_path = VULHUB_SCRIPTS_DIR / rel_script
+    log_file = run_dir / "logs" / (rel_script.replace("/", "__") + ".log")
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+
+    free_before = root_free_gb("/")
+    if free_before < min_root_free_gb:
+        return TargetResult(
+            script=rel_script,
+            status="disk_abort",
+            exit_code=2,
+            duration_sec=0.0,
+            images_loaded=[],
+            images_archived=[],
+            images_removed=[],
+            root_free_gb_after=free_before,
+            log_file=str(log_file),
+            error=f"root free space {free_before} GB < {min_root_free_gb} GB watermark",
+            fingerprint=fingerprint,
+        )
+
+    images_dir = cache_dir / "images"
+    referenced = extract_referenced_images(script_path.read_text(encoding="utf-8", errors="ignore"))
+    referenced_set = set(referenced)
+    before_tags = docker_image_tags()
+    before_dangling = docker_dangling_ids() if prune_dangling else set()
+
+    loaded: list[str] = []
+    archived: list[str] = []
+    removed: list[str] = []
+    started = time.monotonic()
+    status = "failed"
+    rc = 1
+    err = ""
+    proc: subprocess.Popen | None = None
+    interrupted = False
+
+    def _handle_sigterm(signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt(f"received signal {signum}")
+
+    prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+    try:
+        # Load any missing referenced images from external archive cache before running script.
+        for ref in referenced:
+            if ref in before_tags:
+                continue
+            arch = existing_archive_for(images_dir, ref)
+            if arch is not None:
+                if root_free_gb("/") < min_root_free_gb:
+                    status = "disk_abort"
+                    rc = 2
+                    err = f"root free space dropped below {min_root_free_gb} GB before loading {ref}"
+                    break
+                if load_archived_image(arch):
+                    loaded.append(ref)
+
+        if status != "disk_abort":
+            env = os.environ.copy()
+            env["OHMYRASP_SKIP_AGENT_BUILD"] = "1"
+            env.setdefault("OHMYRASP_GRADLE_HOME", str((Path.home() / ".cache" / "oh-my-rasp" / "gradle-home").resolve()))
+            vulhub_clone = cache_dir / "vulhub"
+            if vulhub_clone.is_dir():
+                env.setdefault("OHMYRASP_VULHUB_ROOT", str(vulhub_clone))
+
+            with log_file.open("w", encoding="utf-8") as lf:
+                proc = subprocess.Popen(
+                    ["bash", str(script_path)],
+                    cwd=ROOT / "java-agent",
+                    env=env,
+                    stdout=lf,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                try:
+                    rc = proc.wait(timeout=timeout_sec)
+                    status = "passed" if rc == 0 else "failed"
+                    err = "" if rc == 0 else f"exit code {rc}"
+                except subprocess.TimeoutExpired:
+                    _terminate_process_group(proc)
+                    rc = 124
+                    status = "timeout"
+                    err = f"timed out after {timeout_sec}s"
+    except KeyboardInterrupt:
+        interrupted = True
+        if proc is not None:
+            _terminate_process_group(proc)
+        rc = 130
+        status = "failed"
+        err = "interrupted by signal"
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        if proc is not None and proc.poll() is None:
+            _terminate_process_group(proc)
+        # Archive newly introduced target-owned images to external storage and reclaim root `/`.
+        try:
+            after_tags = docker_image_tags()
+            loaded_set = set(loaded)
+            added_tags = sorted(
+                t for t in (after_tags - before_tags)
+                if force_cleanup and not is_protected_image(t) or is_owned_target_image(t, referenced_set, loaded_set)
+            )
+            cache_dir_free = root_free_gb(str(cache_dir)) if cache_dir.exists() else root_free_gb("/")
+            for tag in added_tags:
+                if archive_images and existing_archive_for(images_dir, tag) is None and cache_dir_free >= min_root_free_gb:
+                    if save_image_archive(images_dir, tag) is not None:
+                        archived.append(tag)
+                        cache_dir_free = root_free_gb(str(cache_dir))
+                if not keep_images:
+                    rmi_cmd = ["docker", "rmi", "-f", tag] if force_cleanup else ["docker", "rmi", tag]
+                    rm = subprocess.run(rmi_cmd, capture_output=True, text=True)
+                    if rm.returncode == 0:
+                        removed.append(tag)
+            if not keep_images and prune_dangling:
+                after_dangling = docker_dangling_ids()
+                new_dangling = sorted(after_dangling - before_dangling)
+                if new_dangling:
+                    subprocess.run(["docker", "rmi", "-f", *new_dangling], capture_output=True, text=True)
+        except Exception as cleanup_err:
+            print(f"[vulhub] warning: cleanup error after {rel_script}: {cleanup_err}", file=sys.stderr)
+
+    free_after = root_free_gb("/")
+    if status == "passed" and free_after < min_root_free_gb:
+        status = "disk_abort"
+        rc = 2
+        err = f"root free space {free_after} GB < {min_root_free_gb} GB watermark after run"
+    if interrupted:
+        raise KeyboardInterrupt()
+
+    elapsed = round(time.monotonic() - started, 2)
+    return TargetResult(
+        script=rel_script,
+        status=status,
+        exit_code=rc,
+        duration_sec=elapsed,
+        images_loaded=loaded,
+        images_archived=archived,
+        images_removed=removed,
+        root_free_gb_after=free_after,
+        log_file=str(log_file),
+        error=err,
+        fingerprint=fingerprint,
+    )
+
+
+def write_reports(run_dir: Path, meta: dict, results: list[TargetResult]) -> tuple[Path, Path]:
+    summary_json = run_dir / "summary.json"
+    summary_md = run_dir / "summary.md"
+    counts = {
+        "total": len(results),
+        "passed": sum(1 for r in results if r.status == "passed"),
+        "failed": sum(1 for r in results if r.status == "failed"),
+        "timeout": sum(1 for r in results if r.status == "timeout"),
+        "skipped": sum(1 for r in results if r.status == "skipped"),
+        "disk_abort": sum(1 for r in results if r.status == "disk_abort"),
+    }
+    payload = {"meta": meta, "counts": counts, "results": [asdict(r) for r in results]}
+    summary_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    lines = [
+        f"# OhMyRASP Vulhub Acceptance Report ({meta['run_id']})",
+        "",
+        f"- **Cache dir:** `{meta['cache_dir']}`",
+        f"- **Shard:** `{meta.get('shard') or 'all'}`",
+        f"- **Counts:** passed={counts['passed']}, failed={counts['failed']}, timeout={counts['timeout']}, skipped={counts['skipped']}, total={counts['total']}",
+        "",
+        "| Target | Status | Sec | Loaded | Archived | Removed | Root Free (GB) |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for r in results:
+        lines.append(
+            f"| `{r.script}` | **{r.status}** | {r.duration_sec:.1f} | "
+            f"{len(r.images_loaded)} | {len(r.images_archived)} | {len(r.images_removed)} | {r.root_free_gb_after:.1f} |"
+        )
+    summary_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return summary_json, summary_md
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Disk-safe OhMyRASP Vulhub Java acceptance runner.")
+    parser.add_argument("--smoke", action="store_true", help="Run the 5 curated representative Vulhub targets (~3-5 min).")
+    parser.add_argument("--filter", action="append", default=[], help="Filter scripts by substring or glob (repeatable).")
+    parser.add_argument("--shard", default=None, help="Run shard INDEX/TOTAL (e.g. 1/8) for parallel CI matrix jobs.")
+    parser.add_argument("--resume", default=None, help="Skip targets already marked passed in a previous summary.json.")
+    parser.add_argument("--skip-legacy", action="store_true", help="Skip Java 6/7 *-legacy.sh boundary scripts.")
+    parser.add_argument("--only-legacy", action="store_true", help="Run only Java 6/7 *-legacy.sh boundary scripts.")
+    parser.add_argument("--cache-dir", default=None, help="External cache directory (default: /mnt/s2510082/oh-my-rasp if writable).")
+    parser.add_argument("--min-root-free-gb", type=float, default=8.0, help="Abort cleanly if `/` free space drops below this GB watermark.")
+    parser.add_argument("--timeout", type=int, default=900, help="Per-target timeout in seconds (default: 900).")
+    parser.add_argument("--skip-build", action="store_true", help="Skip initial Gradle pre-build of the 4 Java agent JARs.")
+    parser.add_argument("--no-image-archive", action="store_true", help="Do not save tar archives to cache-dir (still removes target-owned images from `/` unless --keep-images).")
+    parser.add_argument("--keep-images", action="store_true", help="Keep newly pulled/built Vulhub images in local Docker after each target.")
+    parser.add_argument("--force-cleanup", action="store_true", help="For disposable CI daemons only: allow removing any non-protected added image with `docker rmi -f`.")
+    parser.add_argument("--prune-dangling", action="store_true", help="For disposable CI daemons only: also prune newly created dangling image IDs.")
+    parser.add_argument("--list", action="store_true", help="List selected targets and exit without running Docker.")
+    args = parser.parse_args(argv)
+
+    globally_selected = discover_scripts(
+        smoke=args.smoke,
+        filters=args.filter,
+        skip_legacy=args.skip_legacy,
+        only_legacy=args.only_legacy,
+    )
+    if args.filter and not globally_selected:
+        print(f"[vulhub] error: --filter {args.filter!r} matched 0 acceptance scripts", file=sys.stderr)
+        return 2
+    selected = apply_shard(globally_selected, args.shard)
+    already_passed = load_passed_from_resume(Path(args.resume)) if args.resume else {}
+
+    if args.list:
+        for s in selected:
+            mark = " [resumed-skip]" if is_resumable_pass(s, already_passed) else ""
+            print(f"{s}{mark}")
+        print(f"Total selected: {len(selected)}")
+        return 0
+
+    cache_dir = resolve_cache_dir(args.cache_dir)
+    run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_dir = cache_dir / "runs" / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "images").mkdir(parents=True, exist_ok=True)
+    (cache_dir / "gradle-home").mkdir(parents=True, exist_ok=True)
+
+    meta = {
+        "run_id": run_id,
+        "cache_dir": str(cache_dir),
+        "shard": args.shard,
+        "smoke": args.smoke,
+        "filters": args.filter,
+        "min_root_free_gb": args.min_root_free_gb,
+        "archive_images": not args.no_image_archive,
+        "keep_images": args.keep_images,
+    }
+
+    if selected and root_free_gb("/") < args.min_root_free_gb:
+        print(
+            f"[vulhub] ABORT before start: root free space {root_free_gb('/')} GB < {args.min_root_free_gb} GB watermark",
+            file=sys.stderr,
+        )
+        return 2
+
+    gradle_home = Path(os.environ.get("OHMYRASP_GRADLE_HOME", str(Path.home() / ".cache" / "oh-my-rasp" / "gradle-home"))).expanduser().resolve()
+    if not args.skip_build and selected:
+        prebuild_agent_jars(gradle_home)
+
+    results: list[TargetResult] = []
+    for idx, rel_script in enumerate(selected, 1):
+        fp = target_fingerprint(rel_script)
+        if is_resumable_pass(rel_script, already_passed):
+            results.append(
+                TargetResult(
+                    script=rel_script,
+                    status="skipped",
+                    exit_code=0,
+                    duration_sec=0.0,
+                    images_loaded=[],
+                    images_archived=[],
+                    images_removed=[],
+                    root_free_gb_after=root_free_gb("/"),
+                    log_file="",
+                    error="resumed (already passed with matching fingerprint)",
+                    fingerprint=fp,
+                )
+            )
+            continue
+
+        print(f"[{idx}/{len(selected)}] running {rel_script} (root free={root_free_gb('/')} GB)...", flush=True)
+        res = run_single_target(
+            rel_script,
+            cache_dir=cache_dir,
+            run_dir=run_dir,
+            min_root_free_gb=args.min_root_free_gb,
+            timeout_sec=args.timeout,
+            archive_images=not args.no_image_archive,
+            keep_images=args.keep_images,
+            force_cleanup=args.force_cleanup,
+            prune_dangling=args.prune_dangling,
+            fingerprint=fp,
+        )
+        results.append(res)
+        print(
+            f"[{idx}/{len(selected)}] {res.status.upper()} {rel_script} in {res.duration_sec:.1f}s "
+            f"(loaded={len(res.images_loaded)}, archived={len(res.images_archived)}, removed={len(res.images_removed)}, "
+            f"root_free={res.root_free_gb_after:.1f}GB)",
+            flush=True,
+        )
+        write_reports(run_dir, meta, results)
+        if res.status == "disk_abort":
+            print(f"[vulhub] ABORT: {res.error}", file=sys.stderr)
+            break
+
+    summary_json, summary_md = write_reports(run_dir, meta, results)
+    latest_link = cache_dir / "runs" / "latest"
+    try:
+        if latest_link.is_symlink() or latest_link.exists():
+            latest_link.unlink()
+        latest_link.symlink_to(run_dir)
+    except OSError:
+        pass
+
+    failed = [r for r in results if r.status in ("failed", "timeout", "disk_abort")]
+    print(f"\nVulhub summary: {len(results) - len(failed)}/{len(results)} ok (report: {summary_md})")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

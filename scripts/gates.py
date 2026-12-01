@@ -49,8 +49,10 @@ GATES = (
           "python3 -m unittest discover -s scripts -p 'test_check_docs.py'",
           "python3 scripts/check-docs.py"), ci="docs.yml"),
     Gate("gates", "this table still matches the CI workflows",
-         ("scripts/gates.py", "scripts/test_gates.py", ".github/workflows/"),
-         ("python3 -m unittest discover -s scripts -p 'test_gates.py'",), ci="docs.yml"),
+         ("scripts/gates.py", "scripts/test_gates.py", "scripts/test-suite.py", "scripts/vulhub_runner.py",
+          "scripts/test_test_suite.py", ".github/workflows/"),
+         ("python3 -m unittest discover -s scripts -p 'test_gates.py'",
+          "python3 -m unittest discover -s scripts -p 'test_test_suite.py'"), ci="docs.yml"),
     Gate("probe-registry", "probe manifests, agent lines, Gradle tasks and the CI matrix agree",
          ("java-agent/probes/", ".github/workflows/agent.yml", "java-agent/*build.gradle.kts", "java-agent/*/build.gradle.kts"),
          ("python3 -m unittest discover -s java-agent/probes -p 'test_*.py'",), ci="agent.yml"),
@@ -83,7 +85,10 @@ GATES = (
          local="agent.yml runs probes/run.py for each row of the runtime-compatibility matrix, "
                "with each line's JAR and then with --artifact all"),
     Gate("api", "Go control-plane API tests, including the generated-bindings freshness test", ("api/",),
-         (f"docker run --rm -v \"$PWD/api\":/src -w /src {GO} go test ./...",), needs="docker",
+         (f'mkdir -p "${{OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}}" && '
+          f'docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOMODCACHE=/go/pkg/mod '
+          f'-v "${{OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}}":/go/pkg/mod -v "$PWD/api":/src -w /src {GO} go test ./...',),
+         needs="docker",
          local="ohmyrasp-control.yml runs `go test ./...` with the integration services up"),
     Gate("console", "React console: i18n parity, build, lint, types, end-to-end", ("console/",),
          ("cd console && npm ci", "cd console && npm run build", "cd console && npm test"),
