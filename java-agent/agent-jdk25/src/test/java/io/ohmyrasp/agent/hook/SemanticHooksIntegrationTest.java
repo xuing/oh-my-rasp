@@ -28,12 +28,26 @@ import org.junit.jupiter.api.io.TempDir;
 final class SemanticHooksIntegrationTest {
 
   @AfterEach
-  void cleanup() {
+  void cleanup() throws Exception {
     AgentRuntime.get().installDecisionModel(SemanticConfig.DISABLED);
+    restoreStartUpSettings();
     SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
     OhMyRaspHooks.reportTo(null);
     OhMyRaspHooks.exitHttpRequest();
     System.clearProperty("ohmyrasp.block");
+  }
+
+  private static void applyControl(String controlJson) throws Exception {
+    java.lang.reflect.Method apply = AgentRuntime.class.getDeclaredMethod("apply", String.class);
+    apply.setAccessible(true);
+    assertTrue((Boolean) apply.invoke(AgentRuntime.get(), controlJson));
+  }
+
+  private static void restoreStartUpSettings() throws Exception {
+    java.lang.reflect.Method restore =
+        AgentRuntime.class.getDeclaredMethod("restoreStartUpSettings");
+    restore.setAccessible(true);
+    restore.invoke(AgentRuntime.get());
   }
 
   @Test
@@ -48,7 +62,7 @@ final class SemanticHooksIntegrationTest {
         exchange -> {
           String cn = exchange.getRequestHeaders().getFirst("X-OhMyRasp-Client-Nonce");
           String sn = "srv_nonce_" + System.nanoTime();
-          String caps = "enc-v2";
+          String caps = "enc-v2,observe-v1";
           exchange.getResponseHeaders().set("X-OhMyRasp-Server-Nonce", sn);
           exchange.getResponseHeaders().set("X-OhMyRasp-Capabilities", caps);
           exchange
@@ -59,6 +73,46 @@ final class SemanticHooksIntegrationTest {
           exchange.getResponseHeaders().set("Content-Length", "0");
           exchange.sendResponseHeaders(200, -1);
           exchange.close();
+        });
+    final AtomicReference<String> lastObserveRequest = new AtomicReference<>("");
+    server.createContext(
+        "/api/decision/observe",
+        exchange -> {
+          String cn = exchange.getRequestHeaders().getFirst("X-OhMyRasp-Client-Nonce");
+          String sn = exchange.getRequestHeaders().getFirst("X-OhMyRasp-Server-Nonce");
+          byte[] cipherIn = exchange.getRequestBody().readAllBytes();
+          SemanticBrokerClient.ExchangeKeys keys =
+              SemanticBrokerClient.deriveExchangeKeys(token, cn, sn);
+          byte[] plainIn = SemanticBrokerClient.hmacCtrXor(keys.encReqKey, cipherIn);
+          String inStr = new String(plainIn, StandardCharsets.UTF_8);
+          lastObserveRequest.set(inStr);
+          String echoedObsId = "obs_test";
+          int idStart = inStr.indexOf("\"observation_id\":\"");
+          if (idStart >= 0) {
+            int valStart = idStart + "\"observation_id\":\"".length();
+            int valEnd = inStr.indexOf('"', valStart);
+            if (valEnd > valStart) {
+              echoedObsId = inStr.substring(valStart, valEnd);
+            }
+          }
+          byte[] plainOut =
+              ("{\"schema_version\":1,\"accepted\":true,\"observation_id\":\""
+                      + echoedObsId
+                      + "\",\"reason\":\"queued\"}")
+                  .getBytes(StandardCharsets.UTF_8);
+          byte[] cipherOut = SemanticBrokerClient.hmacCtrXor(keys.encResKey, plainOut);
+          exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
+          exchange.getResponseHeaders().set("X-OhMyRasp-Enc", SemanticBrokerClient.PROTOCOL_ENC_V2);
+          exchange
+              .getResponseHeaders()
+              .set(
+                  "X-OhMyRasp-Response-Proof",
+                  SemanticBrokerClient.computeResponseProof(
+                      keys.macKey, 202, "/api/decision/observe", cn, sn, cipherOut));
+          exchange.sendResponseHeaders(202, cipherOut.length);
+          try (OutputStream os = exchange.getResponseBody()) {
+            os.write(cipherOut);
+          }
         });
     server.createContext(
         "/api/decision/evaluate",
@@ -221,6 +275,139 @@ final class SemanticHooksIntegrationTest {
       assertFalse(
           sentOnAdjudicate.contains("SSN-CANARY-8821"),
           "form-body-derived parameter MUST NOT leave JVM on adjudication: " + sentOnAdjudicate);
+      OhMyRaspHooks.exitHttpRequest();
+
+      // 6. Multi-sink kill chain on one HTTP request sends preceding request_chain breadcrumbs
+      //    to the command sink, and the next request on the same thread starts completely clean.
+      AgentRuntime.get()
+          .installDecisionModel(
+              new SemanticConfig(
+                  true,
+                  endpoint,
+                  token,
+                  0.85d,
+                  0.50d,
+                  1500,
+                  false,
+                  SemanticConfig.TRIGGER_SUSPICIOUS_MISS,
+                  true,
+                  SemanticConfig.ALL_HOOKS_MASK,
+                  null,
+                  null));
+      Object chainServletReq =
+          new Object() {
+            @SuppressWarnings("unused")
+            public String getMethod() {
+              return "POST";
+            }
+
+            @SuppressWarnings("unused")
+            public String getRequestURI() {
+              return "/api/workflow";
+            }
+
+            @SuppressWarnings("unused")
+            public String getQueryString() {
+              return "";
+            }
+
+            @SuppressWarnings("unused")
+            public Map<String, String[]> getParameterMap() {
+              return Map.of();
+            }
+
+            @SuppressWarnings("unused")
+            public java.util.Enumeration<String> getHeaderNames() {
+              return java.util.Collections.enumeration(List.of());
+            }
+
+            @SuppressWarnings("unused")
+            public String getHeader(String name) {
+              return null;
+            }
+          };
+      OhMyRaspHooks.enterHttpRequest(chainServletReq, null);
+      probability.set(0.60d);
+      assertDoesNotThrow(() -> OhMyRaspHooks.beforeSql(suspiciousSql));
+      lastDecryptedRequest.set("");
+      probability.set(0.93d);
+      assertThrows(
+          OhMyRaspBlockException.class,
+          () ->
+              OhMyRaspHooks.beforeProcessBuilderStart(
+                  new ProcessBuilder("/usr/bin/printf", "report $(uname)")));
+      String cmdSent = lastDecryptedRequest.get();
+      assertTrue(
+          cmdSent.contains("\"request_chain\":[") && cmdSent.contains("\"hook\":\"sql\""),
+          "second sink on same HTTP request must carry preceding sql breadcrumb: " + cmdSent);
+      OhMyRaspHooks.exitHttpRequest();
+
+      // Follow-up request on the same pooled thread starts with NO breadcrumbs from request 1.
+      OhMyRaspHooks.enterHttpRequest(chainServletReq, null);
+      lastDecryptedRequest.set("");
+      probability.set(0.60d);
+      assertDoesNotThrow(() -> OhMyRaspHooks.beforeSql(suspiciousSql));
+      assertFalse(
+          lastDecryptedRequest.get().contains("\"request_chain\""),
+          "follow-up request on pooled thread must not inherit prior request_chain: "
+              + lastDecryptedRequest.get());
+      OhMyRaspHooks.exitHttpRequest();
+      assertTrue(lastObserveRequest.get().isEmpty(), "block-mode probes stayed synchronous");
+
+      // 7. Monitor-mode suspicious-miss routes automatically to async POST /api/decision/observe
+      //    (202 Accepted), never blocks, and does not write a duplicate local spool event.
+      int logCountBeforeObserve = Files.readAllLines(log, StandardCharsets.UTF_8).size();
+      applyControl("{\"mode\":\"monitor\"}");
+      OhMyRaspHooks.enterHttpRequest(chainServletReq, null);
+      lastDecryptedRequest.set("");
+      lastObserveRequest.set("");
+      assertDoesNotThrow(() -> OhMyRaspHooks.beforeSql(suspiciousSql));
+      OhMyRaspHooks.exitHttpRequest();
+      assertTrue(
+          lastDecryptedRequest.get().isEmpty(),
+          "monitor-mode suspicious-miss must not call sync /evaluate: "
+              + lastDecryptedRequest.get());
+      String observed = lastObserveRequest.get();
+      assertTrue(
+          observed.contains("\"observation_id\":\"obs_")
+              && observed.contains("\"observed_at\":\"")
+              && observed.contains("\"request_seq\":1")
+              && observed.contains("\"hook\":\"sql\""),
+          "monitor-mode suspicious-miss must submit observe envelope: " + observed);
+      assertTrue(
+          Files.readAllLines(log, StandardCharsets.UTF_8).size() == logCountBeforeObserve,
+          "daemon owns persistence for async observe — agent must not emit a duplicate local event");
+
+      // 8. Operator policy "ignore" rule suppresses async /observe completely (no bypass!),
+      //    and policy "log" rule routes to /observe even in BLOCK mode.
+      String ignorePolicyJson =
+          "{\"version\":\"1\",\"status\":\"active\",\"rules\":[{\"id\":\"r-ign\",\"name\":\"ign\",\"action\":\"ignore\",\"enabled\":true,\"conditions\":{\"algorithms\":[\"sql_semantic_decision\"]}}]}";
+      AgentRuntime.get().installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.parse(ignorePolicyJson), "agent-1");
+      OhMyRaspHooks.enterHttpRequest(chainServletReq, null);
+      lastDecryptedRequest.set("");
+      lastObserveRequest.set("");
+      assertDoesNotThrow(() -> OhMyRaspHooks.beforeSql(suspiciousSql));
+      OhMyRaspHooks.exitHttpRequest();
+      assertTrue(
+          lastObserveRequest.get().isEmpty() && lastDecryptedRequest.get().isEmpty(),
+          "policy ignore rule must suppress both /observe and /evaluate");
+
+      applyControl("{\"mode\":\"block\"}");
+      String logPolicyJson =
+          "{\"version\":\"1\",\"status\":\"active\",\"rules\":[{\"id\":\"r-log\",\"name\":\"log\",\"action\":\"log\",\"enabled\":true,\"conditions\":{\"algorithms\":[\"sql_semantic_decision\"]}}]}";
+      AgentRuntime.get().installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.parse(logPolicyJson), "agent-1");
+      OhMyRaspHooks.enterHttpRequest(chainServletReq, null);
+      lastDecryptedRequest.set("");
+      lastObserveRequest.set("");
+      assertDoesNotThrow(() -> OhMyRaspHooks.beforeSql(suspiciousSql));
+      OhMyRaspHooks.exitHttpRequest();
+      assertTrue(
+          lastDecryptedRequest.get().isEmpty(),
+          "policy log-only rule must not stall on sync /evaluate in BLOCK mode");
+      assertTrue(
+          lastObserveRequest.get().contains("\"hook\":\"sql\""),
+          "policy log-only rule must route to async /observe even in BLOCK mode");
+      AgentRuntime.get().installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.empty(), "");
     } finally {
       server.stop(0);
     }

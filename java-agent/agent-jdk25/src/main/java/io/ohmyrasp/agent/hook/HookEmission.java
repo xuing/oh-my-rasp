@@ -209,7 +209,7 @@ final class HookEmission {
     }
     boolean willBlock = !forceLogOnly && decision.blocks();
     SemanticHooks.AdjudicationResult adjudicated =
-        SemanticHooks.adjudicate(event, willBlock, runtime.generation());
+        SemanticHooks.adjudicate(event, willBlock, runtime.generation(), mayRedirect);
     if (adjudicated != null) {
       if (adjudicated.superseded) {
         // Control state changed while semantic adjudication was in flight: re-validate current

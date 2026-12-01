@@ -33,8 +33,11 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
+use crate::model::AgentEvent;
+use crate::outbox::{Outbox, WalRecord};
+use crate::store::EventStore;
 use crate::util::{
-    atomic_write_file, constant_time_eq, hmac_ctr_xor, hmac_sha256, hmac_sha256_hex,
+    atomic_write_file, constant_time_eq, hmac_ctr_xor, hmac_sha256, hmac_sha256_hex, now_rfc3339,
     secure_random_hex, sha256_hex,
 };
 
@@ -79,7 +82,12 @@ const CHALLENGE_TTL: Duration = Duration::from_secs(15);
 const MAX_PENDING_CHALLENGES: usize = 2048;
 const HELLO_TIMESTAMP_SKEW_SECS: i64 = 60;
 pub const PROTOCOL_ENC_V2: &str = "hmac-ctr-v2";
-pub const BROKER_CAPABILITIES: &str = "enc-v2";
+pub const BROKER_CAPABILITIES: &str = "enc-v2,observe-v1";
+pub const MAX_OBSERVE_QUEUE_DEPTH: usize = 256;
+pub const OBSERVE_WORKERS: usize = 4;
+const OBSERVE_JOB_MAX_AGE: Duration = Duration::from_secs(15);
+const OBSERVE_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_BREADCRUMBS: usize = 8;
 const HEADER_CLIENT_NONCE: &str = "x-ohmyrasp-client-nonce";
 const HEADER_TIMESTAMP: &str = "x-ohmyrasp-timestamp";
 const HEADER_CLIENT_PROOF: &str = "x-ohmyrasp-client-proof";
@@ -639,6 +647,27 @@ pub struct DecisionModelPatch {
     pub cache_max_entries: Option<usize>,
 }
 
+/// Lightweight preceding-sink summary on the same HTTP request (no raw PII or operands).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestBreadcrumb {
+    #[serde(default)]
+    pub seq: u32,
+    #[serde(default)]
+    pub hook: String,
+    #[serde(default)]
+    pub operation: String,
+    #[serde(default)]
+    pub verdict: String,
+    #[serde(default = "default_repeat_count")]
+    pub repeat_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<String>,
+}
+
+fn default_repeat_count() -> u32 {
+    1
+}
+
 /// Frozen local request payload sent by the Java agent to `POST /api/decision/evaluate`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DecisionEvaluateRequest {
@@ -659,6 +688,49 @@ pub struct DecisionEvaluateRequest {
     pub call_stack: Vec<String>,
     #[serde(default)]
     pub deterministic_finding: Option<DeterministicFindingContext>,
+    /// Bounded preceding-sink breadcrumbs on the same HTTP request (included in prompt & cache key).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub request_chain: Vec<RequestBreadcrumb>,
+}
+
+/// Async non-blocking observation request sent to `POST /api/decision/observe` when the hook cannot
+/// block (monitor mode or advisory-only scope). Correlation metadata (`observation_id`,
+/// `observed_at`, `request_seq`) stays outside the scoring cache key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DecisionObserveRequest {
+    #[serde(flatten)]
+    pub eval: DecisionEvaluateRequest,
+    #[serde(default)]
+    pub observation_id: String,
+    #[serde(default)]
+    pub observed_at: String,
+    #[serde(default)]
+    pub request_seq: u32,
+}
+
+/// Encrypted acknowledgement returned by `POST /api/decision/observe`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DecisionObserveAck {
+    pub schema_version: u32,
+    pub accepted: bool,
+    pub observation_id: String,
+    pub reason: String,
+}
+
+/// Daemon event publication sink used by completed async observations (WAL-before-store-before-notify).
+#[derive(Clone)]
+pub struct ObserveEventSink {
+    pub hostname: String,
+    pub outbox: Arc<Outbox>,
+    pub store: Arc<EventStore>,
+    pub wal_notify: Arc<tokio::sync::Notify>,
+    pub next_seq: Arc<AtomicU64>,
+}
+
+struct ObserveJob {
+    req: DecisionObserveRequest,
+    enqueued_at: Instant,
+    admitted_generation: u64,
 }
 
 fn default_schema_version() -> u32 {
@@ -724,6 +796,13 @@ pub struct DecisionMetricsSnapshot {
     pub errors_total: u64,
     pub circuit_open_total: u64,
     pub overloaded_total: u64,
+    pub observe_admitted_total: u64,
+    pub observe_dropped_full_total: u64,
+    pub observe_expired_total: u64,
+    pub observe_stale_total: u64,
+    pub observe_completed_total: u64,
+    pub observe_persist_errors_total: u64,
+    pub observe_dropped_shutdown_total: u64,
 }
 
 #[derive(Default)]
@@ -736,6 +815,13 @@ struct DecisionMetrics {
     errors_total: AtomicU64,
     circuit_open_total: AtomicU64,
     overloaded_total: AtomicU64,
+    observe_admitted_total: AtomicU64,
+    observe_dropped_full_total: AtomicU64,
+    observe_expired_total: AtomicU64,
+    observe_stale_total: AtomicU64,
+    observe_completed_total: AtomicU64,
+    observe_persist_errors_total: AtomicU64,
+    observe_dropped_shutdown_total: AtomicU64,
 }
 
 #[derive(Debug, Clone)]
@@ -1104,8 +1190,20 @@ pub struct DecisionBroker {
     circuit: Mutex<CircuitState>,
     /// Single-use challenge table (`server_nonce -> client_nonce + expiry`) preventing replay.
     challenges: Mutex<HashMap<String, ChallengeEntry>>,
-    /// Non-blocking bounded concurrency semaphore capping concurrent upstream evaluations.
-    in_flight_limit: Arc<Semaphore>,
+    /// Non-blocking bounded concurrency semaphore capping total concurrent upstream evaluations.
+    in_flight_limit: RwLock<Arc<Semaphore>>,
+    /// Dedicated race-free semaphore capping concurrent async observations at `max_in_flight / 2`
+    /// so synchronous enforcement always retains at least `ceil(max_in_flight / 2)` permits
+    /// (at `max_in_flight == 1`, observations get 0 permits and never starve sync enforcement).
+    observe_in_flight_limit: RwLock<Arc<Semaphore>>,
+    /// Serializes async observation WAL publication + generation check off the Tokio async pool.
+    observe_publish_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Bounded volatile queue sender for non-blocking `POST /api/decision/observe` jobs.
+    observe_tx: Mutex<Option<tokio::sync::mpsc::Sender<ObserveJob>>>,
+    /// Fixed background worker tasks draining `observe_tx` into WAL -> EventStore -> wal_notify.
+    observe_workers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// Approximate count of admitted async observations not yet finished (for shutdown drop accounting).
+    observe_in_queue: AtomicU64,
     /// Lock-free counters exported via `/metrics` and `/api/decision/config`.
     metrics: DecisionMetrics,
 }
@@ -1115,6 +1213,7 @@ impl DecisionBroker {
     pub fn new(mut cfg: DecisionModelConfig) -> Result<Self> {
         cfg.validate()?;
         let max_in_flight = cfg.max_in_flight;
+        let observe_limit = max_in_flight / 2;
         let host_explicit = cfg.host_explicit;
         let evaluate_token =
             secure_random_hex(32).context("generating evaluate-only decision broker token")?;
@@ -1151,7 +1250,12 @@ impl DecisionBroker {
             cache: Mutex::new(HashMap::new()),
             circuit: Mutex::new(CircuitState::default()),
             challenges: Mutex::new(HashMap::new()),
-            in_flight_limit: Arc::new(Semaphore::new(max_in_flight)),
+            in_flight_limit: RwLock::new(Arc::new(Semaphore::new(max_in_flight))),
+            observe_in_flight_limit: RwLock::new(Arc::new(Semaphore::new(observe_limit))),
+            observe_publish_lock: Arc::new(tokio::sync::Mutex::new(())),
+            observe_tx: Mutex::new(None),
+            observe_workers: Mutex::new(Vec::new()),
+            observe_in_queue: AtomicU64::new(0),
             metrics: DecisionMetrics::default(),
         })
     }
@@ -1288,7 +1392,17 @@ impl DecisionBroker {
     fn publish_active_config(&self, next: DecisionModelConfig) {
         let mut guard = self.config.write().expect("decision config lock");
         if *guard != next {
+            let max_in_flight_changed = guard.max_in_flight != next.max_in_flight;
+            let next_limit = next.max_in_flight;
             *guard = next;
+            if max_in_flight_changed {
+                *self.in_flight_limit.write().expect("in_flight lock") =
+                    Arc::new(Semaphore::new(next_limit));
+                *self
+                    .observe_in_flight_limit
+                    .write()
+                    .expect("observe_in_flight lock") = Arc::new(Semaphore::new(next_limit / 2));
+            }
             self.reset_runtime_caches_locked();
         }
     }
@@ -1502,6 +1616,22 @@ impl DecisionBroker {
             errors_total: self.metrics.errors_total.load(Ordering::Relaxed),
             circuit_open_total: self.metrics.circuit_open_total.load(Ordering::Relaxed),
             overloaded_total: self.metrics.overloaded_total.load(Ordering::Relaxed),
+            observe_admitted_total: self.metrics.observe_admitted_total.load(Ordering::Relaxed),
+            observe_dropped_full_total: self
+                .metrics
+                .observe_dropped_full_total
+                .load(Ordering::Relaxed),
+            observe_expired_total: self.metrics.observe_expired_total.load(Ordering::Relaxed),
+            observe_stale_total: self.metrics.observe_stale_total.load(Ordering::Relaxed),
+            observe_completed_total: self.metrics.observe_completed_total.load(Ordering::Relaxed),
+            observe_persist_errors_total: self
+                .metrics
+                .observe_persist_errors_total
+                .load(Ordering::Relaxed),
+            observe_dropped_shutdown_total: self
+                .metrics
+                .observe_dropped_shutdown_total
+                .load(Ordering::Relaxed),
         }
     }
 
@@ -1554,6 +1684,41 @@ impl DecisionBroker {
                 "Semantic decision model evaluations rejected by the bounded in-flight admission limit.",
                 s.overloaded_total,
             ),
+            (
+                "ohmyrasp_daemon_decision_model_observe_admitted_total",
+                "Async non-blocking semantic observations admitted to the daemon volatile queue.",
+                s.observe_admitted_total,
+            ),
+            (
+                "ohmyrasp_daemon_decision_model_observe_dropped_full_total",
+                "Async non-blocking semantic observations dropped because the observe queue was full or sync capacity was reserved.",
+                s.observe_dropped_full_total,
+            ),
+            (
+                "ohmyrasp_daemon_decision_model_observe_expired_total",
+                "Queued async semantic observations expired before scoring.",
+                s.observe_expired_total,
+            ),
+            (
+                "ohmyrasp_daemon_decision_model_observe_stale_total",
+                "Queued async semantic observations dropped because policy generation changed before scoring or publication.",
+                s.observe_stale_total,
+            ),
+            (
+                "ohmyrasp_daemon_decision_model_observe_completed_total",
+                "Async semantic observations scored by background workers.",
+                s.observe_completed_total,
+            ),
+            (
+                "ohmyrasp_daemon_decision_model_observe_persist_errors_total",
+                "Failed WAL appends for completed async semantic observations.",
+                s.observe_persist_errors_total,
+            ),
+            (
+                "ohmyrasp_daemon_decision_model_observe_dropped_shutdown_total",
+                "Admitted async semantic observations aborted or dropped when the shutdown drain deadline elapsed.",
+                s.observe_dropped_shutdown_total,
+            ),
         ];
         for (name, help, val) in counters {
             let _ = writeln!(out, "# HELP {name} {help}");
@@ -1571,15 +1736,370 @@ impl DecisionBroker {
         cb.active_probe_token = None;
     }
 
+    /// Start the fixed pool of background workers draining the bounded volatile observe queue
+    /// into WAL -> EventStore -> `wal_notify`. Idempotent if called once at daemon startup.
+    pub fn start_observe_workers(self: &Arc<Self>, sink: ObserveEventSink) {
+        self.start_observe_workers_with_capacity(sink, MAX_OBSERVE_QUEUE_DEPTH, OBSERVE_WORKERS);
+    }
+
+    pub fn start_observe_workers_with_capacity(
+        self: &Arc<Self>,
+        sink: ObserveEventSink,
+        queue_depth: usize,
+        worker_count: usize,
+    ) {
+        let cap = queue_depth.max(1);
+        let workers = worker_count.clamp(1, 16);
+        let (tx, rx) = tokio::sync::mpsc::channel::<ObserveJob>(cap);
+        {
+            let mut tx_guard = self.observe_tx.lock().expect("observe tx lock");
+            *tx_guard = Some(tx);
+        }
+        let shared_rx = Arc::new(tokio::sync::Mutex::new(rx));
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            let broker = Arc::clone(self);
+            let rx_clone = Arc::clone(&shared_rx);
+            let sink_clone = sink.clone();
+            handles.push(tokio::spawn(async move {
+                loop {
+                    let next_job = {
+                        let mut guard = rx_clone.lock().await;
+                        guard.recv().await
+                    };
+                    let Some(job) = next_job else {
+                        break;
+                    };
+                    broker.process_observe_job(job, &sink_clone).await;
+                }
+            }));
+        }
+        let mut workers_guard = self.observe_workers.lock().expect("observe workers lock");
+        *workers_guard = handles;
+    }
+
+    /// Stop accepting new async observations and drain queued/in-flight jobs up to
+    /// [`OBSERVE_SHUTDOWN_DRAIN_TIMEOUT`] before returning so completed findings reach WAL prior
+    /// to shipper shutdown. Any workers still running when the deadline elapses are explicitly
+    /// aborted and joined so zero detached tasks can append to WAL after shipper final flush starts.
+    pub async fn shutdown_observe_queue(&self) {
+        // Drop sender first so workers observe channel closure after draining queued items.
+        {
+            let mut tx_guard = self.observe_tx.lock().expect("observe tx lock");
+            tx_guard.take();
+        }
+        let mut handles = {
+            let mut workers_guard = self.observe_workers.lock().expect("observe workers lock");
+            std::mem::take(&mut *workers_guard)
+        };
+        if handles.is_empty() {
+            return;
+        }
+        let deadline = tokio::time::Instant::now() + OBSERVE_SHUTDOWN_DRAIN_TIMEOUT;
+        let mut timed_out = false;
+        for handle in &mut handles {
+            if timed_out {
+                handle.abort();
+                continue;
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                timed_out = true;
+                handle.abort();
+                continue;
+            }
+            if tokio::time::timeout(remaining, &mut *handle).await.is_err() {
+                timed_out = true;
+                handle.abort();
+            }
+        }
+        if timed_out {
+            // Await every aborted handle to guarantee zero background writers outlive shutdown.
+            for handle in handles {
+                let _ = handle.await;
+            }
+            let remaining_jobs = self.observe_in_queue.swap(0, Ordering::AcqRel);
+            if remaining_jobs > 0 {
+                self.metrics
+                    .observe_dropped_shutdown_total
+                    .fetch_add(remaining_jobs, Ordering::Relaxed);
+            }
+            tracing::warn!(
+                timeout_secs = OBSERVE_SHUTDOWN_DRAIN_TIMEOUT.as_secs(),
+                dropped_jobs = remaining_jobs,
+                "timed out draining async semantic observe workers on shutdown; remaining workers aborted"
+            );
+        }
+    }
+
+    /// Admit a non-blocking observation into the bounded volatile queue (`202 Accepted`),
+    /// skipping ineligible policies (`200 OK`, `accepted: false`) and shedding load (`503`)
+    /// without ever blocking the caller on upstream model latency.
+    pub fn enqueue_observe(
+        &self,
+        mut req: DecisionObserveRequest,
+    ) -> (StatusCode, DecisionObserveAck) {
+        if req.eval.request_chain.len() > MAX_BREADCRUMBS {
+            req.eval.request_chain.truncate(MAX_BREADCRUMBS);
+        }
+        if req.observation_id.is_empty() {
+            req.observation_id = format!(
+                "obs_{}",
+                secure_random_hex(12).unwrap_or_else(|_| "fallback".into())
+            );
+        } else if !is_valid_observation_id(&req.observation_id) {
+            return (
+                StatusCode::BAD_REQUEST,
+                DecisionObserveAck {
+                    schema_version: DECISION_SCHEMA_VERSION,
+                    accepted: false,
+                    observation_id: String::new(),
+                    reason: "invalid_observation_id".into(),
+                },
+            );
+        }
+        let obs_id = req.observation_id.clone();
+
+        let (cfg, generation) = {
+            let guard = self.config.read().expect("decision config lock");
+            let generation = self.config_generation.load(Ordering::Acquire);
+            (guard.clone(), generation)
+        };
+        if !cfg.enabled {
+            return (
+                StatusCode::OK,
+                DecisionObserveAck {
+                    schema_version: DECISION_SCHEMA_VERSION,
+                    accepted: false,
+                    observation_id: obs_id,
+                    reason: "disabled".into(),
+                },
+            );
+        }
+        let hook_norm = req.eval.hook.trim().to_ascii_lowercase();
+        if !cfg.enabled_hooks.contains(&hook_norm) {
+            return (
+                StatusCode::OK,
+                DecisionObserveAck {
+                    schema_version: DECISION_SCHEMA_VERSION,
+                    accepted: false,
+                    observation_id: obs_id,
+                    reason: "hook_not_enabled".into(),
+                },
+            );
+        }
+        let req_uri = req
+            .eval
+            .request
+            .as_ref()
+            .map(|r| r.uri.as_str())
+            .unwrap_or_default();
+        if !uri_permitted(&cfg, req_uri) {
+            return (
+                StatusCode::OK,
+                DecisionObserveAck {
+                    schema_version: DECISION_SCHEMA_VERSION,
+                    accepted: false,
+                    observation_id: obs_id,
+                    reason: "uri_excluded".into(),
+                },
+            );
+        }
+
+        let tx_opt = self.observe_tx.lock().expect("observe tx lock").clone();
+        let Some(tx) = tx_opt else {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                DecisionObserveAck {
+                    schema_version: DECISION_SCHEMA_VERSION,
+                    accepted: false,
+                    observation_id: obs_id,
+                    reason: "observe_queue_unavailable".into(),
+                },
+            );
+        };
+        let job = ObserveJob {
+            req,
+            enqueued_at: Instant::now(),
+            admitted_generation: generation,
+        };
+        match tx.try_send(job) {
+            Ok(()) => {
+                self.observe_in_queue.fetch_add(1, Ordering::AcqRel);
+                self.metrics
+                    .observe_admitted_total
+                    .fetch_add(1, Ordering::Relaxed);
+                (
+                    StatusCode::ACCEPTED,
+                    DecisionObserveAck {
+                        schema_version: DECISION_SCHEMA_VERSION,
+                        accepted: true,
+                        observation_id: obs_id,
+                        reason: "queued".into(),
+                    },
+                )
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                self.metrics
+                    .observe_dropped_full_total
+                    .fetch_add(1, Ordering::Relaxed);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    DecisionObserveAck {
+                        schema_version: DECISION_SCHEMA_VERSION,
+                        accepted: false,
+                        observation_id: obs_id,
+                        reason: "queue_full".into(),
+                    },
+                )
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                DecisionObserveAck {
+                    schema_version: DECISION_SCHEMA_VERSION,
+                    accepted: false,
+                    observation_id: obs_id,
+                    reason: "shutting_down".into(),
+                },
+            ),
+        }
+    }
+
+    async fn process_observe_job(&self, job: ObserveJob, sink: &ObserveEventSink) {
+        struct QueueDecrement<'a>(&'a AtomicU64);
+        impl Drop for QueueDecrement<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                    Some(n.saturating_sub(1))
+                });
+            }
+        }
+        let _dec = QueueDecrement(&self.observe_in_queue);
+
+        if job.enqueued_at.elapsed() > OBSERVE_JOB_MAX_AGE {
+            self.metrics
+                .observe_expired_total
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if self.config_generation.load(Ordering::Acquire) != job.admitted_generation {
+            self.metrics
+                .observe_stale_total
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let cfg = self.config.read().expect("decision config lock").clone();
+        let resp = self
+            .evaluate_with_options(job.req.eval.clone(), Some(job.admitted_generation), true)
+            .await;
+        if resp.reason.as_deref() == Some("config_changed")
+            || self.config_generation.load(Ordering::Acquire) != job.admitted_generation
+        {
+            self.metrics
+                .observe_stale_total
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if resp.degraded || resp.decision == "skipped" {
+            return;
+        }
+        // Only count actually scored, non-degraded, non-skipped observations as completed.
+        self.metrics
+            .observe_completed_total
+            .fetch_add(1, Ordering::Relaxed);
+        if resp.probability < cfg.log_threshold {
+            return;
+        }
+        let scored_at = now_rfc3339();
+        let raw_event = build_async_observe_event(&job.req, &resp, &scored_at);
+        let client_event_id = observe_client_event_id(&sink.hostname, &job.req.observation_id);
+        let wal_record = WalRecord {
+            client_event_id,
+            received_at: scored_at.clone(),
+            raw: raw_event.clone(),
+        };
+        // Serialize publication + final generation check, and offload blocking WAL fsync onto
+        // Tokio's blocking pool so async broker handlers (/challenge, /evaluate) are never stalled.
+        let _pub_guard = self.observe_publish_lock.lock().await;
+        if self.config_generation.load(Ordering::Acquire) != job.admitted_generation {
+            self.metrics
+                .observe_stale_total
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let outbox = Arc::clone(&sink.outbox);
+        let append_res =
+            tokio::task::spawn_blocking(move || outbox.append_batch(&[wal_record])).await;
+        match append_res {
+            Ok(Ok(_)) => {}
+            Ok(Err(err)) => {
+                self.metrics
+                    .observe_persist_errors_total
+                    .fetch_add(1, Ordering::Relaxed);
+                tracing::error!(
+                    %err,
+                    observation_id = %job.req.observation_id,
+                    "failed to append completed async semantic observation to WAL outbox"
+                );
+                return;
+            }
+            Err(join_err) => {
+                self.metrics
+                    .observe_persist_errors_total
+                    .fetch_add(1, Ordering::Relaxed);
+                tracing::error!(
+                    %join_err,
+                    observation_id = %job.req.observation_id,
+                    "blocking WAL append task panicked for async semantic observation"
+                );
+                return;
+            }
+        }
+        if let Ok(line) = serde_json::to_string(&raw_event) {
+            let seq = sink.next_seq.fetch_add(1, Ordering::Relaxed);
+            if let Some(event) = AgentEvent::parse_line(seq, scored_at, &line) {
+                sink.store.record(&event);
+            }
+        }
+        sink.wal_notify.notify_one();
+    }
+
     /// Evaluate a single runtime hook context against the configured upstream provider.
     pub async fn evaluate(&self, req: DecisionEvaluateRequest) -> DecisionEvaluateResponse {
+        self.evaluate_with_options(req, None, false).await
+    }
+
+    async fn evaluate_with_options(
+        &self,
+        mut req: DecisionEvaluateRequest,
+        required_generation: Option<u64>,
+        reserve_sync_capacity: bool,
+    ) -> DecisionEvaluateResponse {
         let start = Instant::now();
+        if req.request_chain.len() > MAX_BREADCRUMBS {
+            req.request_chain.truncate(MAX_BREADCRUMBS);
+        }
         self.metrics.requests_total.fetch_add(1, Ordering::Relaxed);
         let (cfg, generation) = {
             let guard = self.config.read().expect("decision config lock");
             let generation = self.config_generation.load(Ordering::Acquire);
             (guard.clone(), generation)
         };
+        if let Some(expected_gen) = required_generation
+            && generation != expected_gen
+        {
+            return DecisionEvaluateResponse {
+                schema_version: DECISION_SCHEMA_VERSION,
+                probability: 0.0,
+                decision: "skipped".into(),
+                provider: cfg.provider,
+                model: cfg.model,
+                latency_ms: start.elapsed().as_millis() as u64,
+                cached: false,
+                degraded: false,
+                reason: Some("config_changed".into()),
+            };
+        }
 
         if !cfg.enabled {
             return DecisionEvaluateResponse {
@@ -1669,30 +2189,54 @@ impl DecisionBroker {
             }
         }
 
-        let mut probe_guard = match self.try_acquire_circuit(generation) {
-            CircuitAdmission::Admitted(guard) => guard,
-            CircuitAdmission::ConfigChanged => {
-                return DecisionEvaluateResponse {
-                    schema_version: DECISION_SCHEMA_VERSION,
-                    probability: 0.0,
-                    decision: "skipped".into(),
-                    provider: cfg.provider,
-                    model: cfg.model,
-                    latency_ms: start.elapsed().as_millis() as u64,
-                    cached: false,
-                    degraded: false,
-                    reason: Some("config_changed".into()),
-                };
+        let mut probe_guard =
+            match self.try_acquire_circuit_with_mode(generation, reserve_sync_capacity) {
+                CircuitAdmission::Admitted(guard) => guard,
+                CircuitAdmission::ConfigChanged => {
+                    return DecisionEvaluateResponse {
+                        schema_version: DECISION_SCHEMA_VERSION,
+                        probability: 0.0,
+                        decision: "skipped".into(),
+                        provider: cfg.provider,
+                        model: cfg.model,
+                        latency_ms: start.elapsed().as_millis() as u64,
+                        cached: false,
+                        degraded: false,
+                        reason: Some("config_changed".into()),
+                    };
+                }
+                CircuitAdmission::CircuitOpen => {
+                    self.metrics
+                        .circuit_open_total
+                        .fetch_add(1, Ordering::Relaxed);
+                    return self.degraded_response(&cfg, start, "circuit_open");
+                }
+            };
+
+        // Dedicated race-free observation semaphore (sized to max_in_flight / 2) acquired BEFORE
+        // the total in_flight semaphore so synchronous enforcement ALWAYS keeps >= ceil(limit / 2)
+        // permits (and at max_in_flight == 1 observations never take the sole sync slot).
+        let _observe_permit = if reserve_sync_capacity {
+            let obs_sem = self
+                .observe_in_flight_limit
+                .read()
+                .expect("observe_in_flight lock")
+                .clone();
+            match obs_sem.try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    self.metrics
+                        .observe_dropped_full_total
+                        .fetch_add(1, Ordering::Relaxed);
+                    return self.degraded_response(&cfg, start, "sync_capacity_reserved");
+                }
             }
-            CircuitAdmission::CircuitOpen => {
-                self.metrics
-                    .circuit_open_total
-                    .fetch_add(1, Ordering::Relaxed);
-                return self.degraded_response(&cfg, start, "circuit_open");
-            }
+        } else {
+            None
         };
 
-        let Ok(_in_flight_permit) = self.in_flight_limit.clone().try_acquire_owned() else {
+        let total_sem = self.in_flight_limit.read().expect("in_flight lock").clone();
+        let Ok(_in_flight_permit) = total_sem.try_acquire_owned() else {
             self.metrics
                 .overloaded_total
                 .fetch_add(1, Ordering::Relaxed);
@@ -1716,7 +2260,9 @@ impl DecisionBroker {
                         reason: Some("config_changed".into()),
                     };
                 }
-                self.record_upstream_success(generation, probe_token);
+                if !reserve_sync_capacity {
+                    self.record_upstream_success(generation, probe_token);
+                }
                 if cfg.cache_ttl_secs > 0 {
                     let now = Instant::now();
                     if let Some(expires_at) =
@@ -1767,7 +2313,11 @@ impl DecisionBroker {
                     };
                 }
                 self.metrics.errors_total.fetch_add(1, Ordering::Relaxed);
-                self.record_upstream_failure(generation, probe_token);
+                // Async observation errors must NEVER open the synchronous enforcement circuit
+                // breaker (while observations still respect an already-open sync circuit).
+                if !reserve_sync_capacity {
+                    self.record_upstream_failure(generation, probe_token);
+                }
                 tracing::warn!(
                     provider = %cfg.provider,
                     hook = %req.hook,
@@ -1853,7 +2403,16 @@ impl DecisionBroker {
         cache.insert(key, entry);
     }
 
+    #[cfg(test)]
     fn try_acquire_circuit(&self, generation: u64) -> CircuitAdmission<'_> {
+        self.try_acquire_circuit_with_mode(generation, false)
+    }
+
+    fn try_acquire_circuit_with_mode(
+        &self,
+        generation: u64,
+        is_observe: bool,
+    ) -> CircuitAdmission<'_> {
         let mut cb = self.circuit.lock().expect("decision circuit lock");
         if self.config_generation.load(Ordering::Acquire) != generation {
             return CircuitAdmission::ConfigChanged;
@@ -1862,7 +2421,8 @@ impl DecisionBroker {
             if Instant::now() < until {
                 return CircuitAdmission::CircuitOpen;
             }
-            if cb.active_probe_token.is_some() {
+            // Observations respect an open/half-open circuit without stealing the sync probe slot.
+            if is_observe || cb.active_probe_token.is_some() {
                 return CircuitAdmission::CircuitOpen;
             }
             cb.next_probe_token = cb.next_probe_token.wrapping_add(1).max(1);
@@ -2094,15 +2654,16 @@ pub async fn bind_evaluate_listener(
 
 /// Dedicated evaluate-only `axum::Router` for local Java agents.
 ///
-/// Only exposes `GET /healthz`, `POST /api/decision/challenge`, and
-/// `POST /api/decision/evaluate` (capped at 64 KiB and gated by a pre-transmission
-/// mutual HMAC-SHA256 challenge-response handshake with single-use replay rejection).
+/// Only exposes `GET /healthz`, `POST /api/decision/challenge`, `POST /api/decision/evaluate`,
+/// and `POST /api/decision/observe` (capped at 64 KiB and gated by an authenticated zero-body
+/// handshake + per-exchange `hmac-ctr-v2` Encrypt-then-MAC with single-use replay rejection).
 /// NEVER exposes admin control, settings, or event read routes.
 pub fn evaluate_router(broker: Arc<DecisionBroker>) -> Router {
     Router::new()
         .route("/healthz", get(evaluate_healthz))
         .route("/api/decision/challenge", post(challenge_handler))
         .route("/api/decision/evaluate", post(evaluate_handler))
+        .route("/api/decision/observe", post(observe_handler))
         .layer(DefaultBodyLimit::max(MAX_EVALUATE_BODY_BYTES))
         .with_state(broker)
 }
@@ -2461,6 +3022,241 @@ async fn evaluate_handler(
     (StatusCode::OK, resp_headers, resp_cipher).into_response()
 }
 
+async fn observe_handler(
+    State(broker): State<Arc<DecisionBroker>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let expected_token = broker.evaluate_token();
+    let enc = single_header_str(&headers, HEADER_ENC);
+    let client_nonce = single_nonce_header(&headers, HEADER_CLIENT_NONCE);
+    let server_nonce = single_nonce_header(&headers, HEADER_SERVER_NONCE);
+    let req_proof = single_nonce_header(&headers, HEADER_REQUEST_PROOF);
+    let (Some(PROTOCOL_ENC_V2), Some(cn), Some(sn), Some(rp)) =
+        (enc, client_nonce, server_nonce, req_proof)
+    else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(
+                WWW_AUTHENTICATE,
+                "HMAC-SHA256 realm=\"ohmyrasp-decision-broker\"",
+            )],
+            Json(json!({ "error": "unauthorized: encrypted handshake challenge proofs required" })),
+        )
+            .into_response();
+    };
+    let (enc_req_key, enc_res_key, mac_key) = derive_exchange_keys(expected_token, cn, sn);
+    let expected_proof = compute_request_proof(&mac_key, "/api/decision/observe", cn, sn, &body);
+    if !constant_time_eq(rp.as_bytes(), expected_proof.as_bytes())
+        || !broker.consume_challenge(sn, cn)
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(
+                WWW_AUTHENTICATE,
+                "HMAC-SHA256 realm=\"ohmyrasp-decision-broker\"",
+            )],
+            Json(json!({ "error": "unauthorized: invalid or replayed decision challenge proof" })),
+        )
+            .into_response();
+    }
+    let plain_body = hmac_ctr_xor(&enc_req_key, &body);
+    let req: DecisionObserveRequest = match serde_json::from_slice(&plain_body) {
+        Ok(r) => r,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid decision observation JSON payload" })),
+            )
+                .into_response();
+        }
+    };
+    if req.eval.schema_version != DECISION_SCHEMA_VERSION {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": format!(
+                    "unsupported schema_version {}; expected {}",
+                    req.eval.schema_version, DECISION_SCHEMA_VERSION
+                )
+            })),
+        )
+            .into_response();
+    }
+    if !req.observation_id.is_empty() && !is_valid_observation_id(&req.observation_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid observation_id: must be 1..=96 ASCII [A-Za-z0-9_-]" })),
+        )
+            .into_response();
+    }
+    let (status, ack) = broker.enqueue_observe(req);
+    let resp_plain = serde_json::to_vec(&ack).unwrap_or_else(|_| b"{}".to_vec());
+    let resp_cipher = hmac_ctr_xor(&enc_res_key, &resp_plain);
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    resp_headers.insert(HEADER_ENC_OUT, HeaderValue::from_static(PROTOCOL_ENC_V2));
+    let proof = compute_response_proof(
+        &mac_key,
+        status.as_u16(),
+        "/api/decision/observe",
+        cn,
+        sn,
+        &resp_cipher,
+    );
+    if let Ok(val) = HeaderValue::from_str(&proof) {
+        resp_headers.insert(HEADER_RESPONSE_PROOF, val);
+    }
+    (status, resp_headers, resp_cipher).into_response()
+}
+
+/// Validate caller-supplied `observation_id` at ingress (pure ASCII prevents UTF-8 truncation panics).
+fn is_valid_observation_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 96
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Deterministic idempotency key for daemon-originated async semantic observations.
+/// Never touches or derives from Java spool offsets/inodes.
+pub fn observe_client_event_id(hostname: &str, observation_id: &str) -> String {
+    let material = format!("{hostname}\0observe\0{observation_id}");
+    let hex = sha256_hex(material.as_bytes());
+    format!("evt_obs_{}", &hex[..24])
+}
+
+fn semantic_rule_id(hook: &str) -> &'static str {
+    match hook.trim().to_ascii_lowercase().as_str() {
+        "command" => "command_semantic_decision",
+        "deserialization" => "deserialization_semantic_decision",
+        "expression" => "expression_semantic_decision",
+        "fileupload" => "fileUpload_semantic_decision",
+        "jndi" => "jndi_semantic_decision",
+        "readfile" => "readFile_semantic_decision",
+        "request" => "request_semantic_decision",
+        "sql" => "sql_semantic_decision",
+        "ssrf" => "ssrf_semantic_decision",
+        "writefile" => "writeFile_semantic_decision",
+        "xxe" => "xxe_semantic_decision",
+        _ => "request_semantic_decision",
+    }
+}
+
+fn build_async_observe_event(
+    req: &DecisionObserveRequest,
+    resp: &DecisionEvaluateResponse,
+    scored_at: &str,
+) -> Value {
+    let hook_norm = req.eval.hook.trim().to_ascii_lowercase();
+    let algorithm = semantic_rule_id(&hook_norm);
+    let confidence = ((resp.probability * 100.0).round() as i64).clamp(50, 100);
+    let prob_str = format!("{:.3}", resp.probability);
+    let message = if resp.provider.is_empty() {
+        format!("Semantic decision model observed {hook_norm} at p={prob_str}")
+    } else {
+        format!(
+            "Semantic decision model observed {hook_norm} at p={prob_str} via {}",
+            resp.provider
+        )
+    };
+    let mut details = serde_json::Map::new();
+    details.insert("decision_basis".into(), json!("semantic_decision_model"));
+    details.insert("evaluation_mode".into(), json!("async_observe"));
+    details.insert("observation_id".into(), json!(req.observation_id));
+    if !req.observed_at.is_empty() {
+        details.insert("observed_at".into(), json!(req.observed_at));
+    }
+    details.insert("scored_at".into(), json!(scored_at));
+    if req.request_seq > 0 {
+        details.insert("request_seq".into(), json!(req.request_seq.to_string()));
+    }
+    details.insert("decision_probability".into(), json!(prob_str));
+    if !resp.provider.is_empty() {
+        details.insert("decision_provider".into(), json!(resp.provider));
+    }
+    if !resp.model.is_empty() {
+        details.insert("decision_model".into(), json!(resp.model));
+    }
+    details.insert("decision_cached".into(), json!(resp.cached.to_string()));
+    details.insert(
+        "scoring_latency_ms".into(),
+        json!(resp.latency_ms.to_string()),
+    );
+    if !req.eval.operation.is_empty() {
+        details.insert("operation".into(), json!(req.eval.operation));
+    }
+    if !req.eval.suspicious_signals.is_empty() {
+        details.insert(
+            "suspicious_signals".into(),
+            json!(req.eval.suspicious_signals.join(",")),
+        );
+    }
+    if !req.eval.request_chain.is_empty() {
+        let chain_summary: Vec<String> = req
+            .eval
+            .request_chain
+            .iter()
+            .map(|b| {
+                if b.repeat_count > 1 {
+                    format!("{}({}x{})", b.hook, b.verdict, b.repeat_count)
+                } else {
+                    format!("{}({})", b.hook, b.verdict)
+                }
+            })
+            .collect();
+        details.insert("request_chain".into(), json!(chain_summary.join("->")));
+    }
+    if let Some(finding) = &req.eval.deterministic_finding
+        && !finding.algorithm.is_empty()
+    {
+        details.insert("adjudicated_algorithm".into(), json!(finding.algorithm));
+    }
+    let req_obj = if let Some(r) = &req.eval.request {
+        // Match the agent-daemon RawEvent contract where request.parameters maps each name
+        // to an array of redacted values (e.g. {"target": ["db_audit"]}).
+        let params: BTreeMap<&str, [&str; 1]> = r
+            .parameters
+            .iter()
+            .map(|(k, v)| (k.as_str(), [v.as_str()]))
+            .collect();
+        json!({
+            "method": r.method,
+            "uri": r.uri,
+            "query": r.query,
+            "parameters": params,
+            "headers": r.headers,
+        })
+    } else {
+        json!({
+            "method": "",
+            "uri": "",
+            "query": "",
+            "parameters": {},
+            "headers": {},
+        })
+    };
+    // Always record action="log" (the actual action taken on the non-blocking request, even if
+    // probability >= block_threshold) and latency_us=0 because remote scoring ran off the business
+    // thread (background scoring duration is recorded separately in details.scoring_latency_ms).
+    json!({
+        "timestamp": scored_at,
+        "kind": "detection",
+        "hook": hook_norm,
+        "algorithm": algorithm,
+        "action": "log",
+        "confidence": confidence,
+        "latency_us": 0,
+        "message": message,
+        "request": req_obj,
+        "details": details,
+    })
+}
+
 /// Unix Domain Socket listener wrapper enforcing kernel-verified peer credentials (`SO_PEERCRED`)
 /// before axum/hyper parses a single byte of HTTP.
 #[cfg(unix)]
@@ -2710,6 +3506,7 @@ fn build_jev_payload(cfg: &DecisionModelConfig, req: &DecisionEvaluateRequest) -
         "sink_payload": req.sink_payload,
         "suspicious_signals": req.suspicious_signals,
         "request": req.request,
+        "request_chain": req.request_chain,
         "call_stack": req.call_stack,
         "deterministic_finding": req.deterministic_finding,
     });
@@ -2737,6 +3534,7 @@ fn build_openai_decisions_payload(
         "sink_payload": req.sink_payload,
         "suspicious_signals": req.suspicious_signals,
         "request": req.request,
+        "request_chain": req.request_chain,
         "call_stack": req.call_stack,
         "deterministic_finding": req.deterministic_finding,
     }))
@@ -2766,6 +3564,7 @@ fn build_generic_payload(cfg: &DecisionModelConfig, req: &DecisionEvaluateReques
         "sink_payload": req.sink_payload,
         "suspicious_signals": req.suspicious_signals,
         "request": req.request,
+        "request_chain": req.request_chain,
         "call_stack": req.call_stack,
         "deterministic_finding": req.deterministic_finding,
     })
@@ -2784,6 +3583,7 @@ fn build_openai_payload(cfg: &DecisionModelConfig, req: &DecisionEvaluateRequest
         "sink_payload": req.sink_payload,
         "suspicious_signals": req.suspicious_signals,
         "request": req.request,
+        "request_chain": req.request_chain,
         "call_stack": req.call_stack,
         "deterministic_finding": req.deterministic_finding,
     }))
@@ -2932,6 +3732,7 @@ mod tests {
             }),
             call_stack: vec!["com.example.UserRepo.find(UserRepo.java:42)".into()],
             deterministic_finding: None,
+            request_chain: Vec::new(),
         }
     }
 
@@ -3918,6 +4719,8 @@ mod tests {
         // Hold the sole in-flight permit -> next evaluate returns explicit overloaded outcome.
         let _held = broker
             .in_flight_limit
+            .read()
+            .unwrap()
             .clone()
             .try_acquire_owned()
             .expect("permit");
@@ -3926,6 +4729,17 @@ mod tests {
         assert_eq!(overloaded.reason.as_deref(), Some("overloaded"));
         assert_eq!(broker.metrics_snapshot().overloaded_total, 1);
         drop(_held);
+
+        // At max_in_flight == 1, dedicated observe semaphore has 0 permits so async observe NEVER
+        // starves synchronous enforcement!
+        let obs_reserved = broker
+            .evaluate_with_options(sample_sql_request(), None, true)
+            .await;
+        assert!(obs_reserved.degraded);
+        assert_eq!(
+            obs_reserved.reason.as_deref(),
+            Some("sync_capacity_reserved")
+        );
 
         // Generation mismatch during circuit admission returns ConfigChanged (never CircuitOpen).
         let stale_gen = broker.config_generation.load(Ordering::Acquire);
@@ -3938,5 +4752,238 @@ mod tests {
             broker.lookup_cache(stale_gen, "any"),
             CacheLookup::ConfigChanged
         ));
+    }
+
+    #[tokio::test]
+    async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale_or_full() {
+        let seen_chain_len = Arc::new(AtomicU64::new(0));
+        let seen_chain_clone = seen_chain_len.clone();
+        let (addr, server) = spawn_mock_upstream(move |body, _auth| {
+            let len = body["state"]["request_chain"]
+                .as_array()
+                .map(|a| a.len() as u64)
+                .unwrap_or(0);
+            seen_chain_clone.store(len, Ordering::SeqCst);
+            // Score above block_threshold (0.96 >= 0.85): async observe MUST still record action="log".
+            (
+                StatusCode::OK,
+                json!({ "answers": { "should_block": { "noul": 0.96 } } }),
+            )
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = Arc::new(
+            Outbox::open(&crate::config::BufferConfig {
+                dir: dir.path().to_path_buf(),
+                max_pending: 1000,
+                max_pending_bytes: 4 * 1024 * 1024,
+            })
+            .unwrap(),
+        );
+        let store = Arc::new(EventStore::new(64));
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let broker = Arc::new(
+            DecisionBroker::new(DecisionModelConfig {
+                enabled: true,
+                provider: "jev".into(),
+                endpoint: format!("http://{addr}/v1/systemone"),
+                model: "jev-latest".into(),
+                api_key: Some("k".into()),
+                block_threshold: 0.85,
+                log_threshold: 0.50,
+                cache_ttl_secs: 60,
+                ..Default::default()
+            })
+            .expect("broker"),
+        );
+        broker.start_observe_workers(ObserveEventSink {
+            hostname: "host-a".into(),
+            outbox: outbox.clone(),
+            store: store.clone(),
+            wal_notify: notify.clone(),
+            next_seq: Arc::new(AtomicU64::new(100)),
+        });
+
+        let app = evaluate_router(broker.clone());
+        let client_nonce = "observe_client_nonce_0123456789";
+        let ts = now_unix_secs();
+        let hello_proof = compute_hello_proof(broker.evaluate_token(), client_nonce, ts);
+        let chal = app
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/decision/challenge")
+                    .header(HEADER_CLIENT_NONCE, client_nonce)
+                    .header(HEADER_TIMESTAMP, ts.to_string())
+                    .header(HEADER_CLIENT_PROOF, &hello_proof)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(chal.status(), StatusCode::OK);
+        let caps = chal
+            .headers()
+            .get(&HEADER_CAPABILITIES_OUT)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(caps.contains("observe-v1"));
+        let sn = chal
+            .headers()
+            .get(&HEADER_SERVER_NONCE_OUT)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+
+        let mut eval_req = sample_sql_request();
+        eval_req.request_chain = vec![
+            RequestBreadcrumb {
+                seq: 1,
+                hook: "fileupload".into(),
+                operation: "MultipartUpload.filename".into(),
+                verdict: "miss".into(),
+                repeat_count: 1,
+                signals: vec!["upload_script_ext".into()],
+            },
+            RequestBreadcrumb {
+                seq: 2,
+                hook: "readfile".into(),
+                operation: "File.read".into(),
+                verdict: "miss".into(),
+                repeat_count: 3,
+                signals: vec!["path_traversal".into()],
+            },
+        ];
+        // Cache key must depend on bounded request_chain, NEVER on observation_id.
+        let mut req_no_chain = eval_req.clone();
+        req_no_chain.request_chain.clear();
+        let cfg_snap = broker.config_snapshot();
+        assert_ne!(
+            build_cache_key(&cfg_snap, &eval_req),
+            build_cache_key(&cfg_snap, &req_no_chain)
+        );
+
+        let obs_req = DecisionObserveRequest {
+            eval: eval_req,
+            observation_id: "obs_1234567890abcdef".into(),
+            observed_at: "2026-12-01T00:00:00Z".into(),
+            request_seq: 3,
+        };
+        let plain_bytes = serde_json::to_vec(&obs_req).unwrap();
+        let (enc_req_key, enc_res_key, mac_key) =
+            derive_exchange_keys(broker.evaluate_token(), client_nonce, &sn);
+        let cipher_req = hmac_ctr_xor(&enc_req_key, &plain_bytes);
+        let req_proof = compute_request_proof(
+            &mac_key,
+            "/api/decision/observe",
+            client_nonce,
+            &sn,
+            &cipher_req,
+        );
+        let resp = app
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/decision/observe")
+                    .header("content-type", "application/octet-stream")
+                    .header(HEADER_ENC, PROTOCOL_ENC_V2)
+                    .header(HEADER_CLIENT_NONCE, client_nonce)
+                    .header(HEADER_SERVER_NONCE, &sn)
+                    .header(HEADER_REQUEST_PROOF, &req_proof)
+                    .body(Body::from(cipher_req))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+        let resp_proof = resp
+            .headers()
+            .get(&HEADER_RESPONSE_PROOF)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let resp_cipher = axum::body::to_bytes(resp.into_body(), 65_536)
+            .await
+            .unwrap();
+        assert_eq!(
+            resp_proof,
+            compute_response_proof(
+                &mac_key,
+                202,
+                "/api/decision/observe",
+                client_nonce,
+                &sn,
+                &resp_cipher
+            )
+        );
+        let ack: DecisionObserveAck =
+            serde_json::from_slice(&hmac_ctr_xor(&enc_res_key, &resp_cipher)).unwrap();
+        assert!(ack.accepted);
+        assert_eq!(ack.observation_id, "obs_1234567890abcdef");
+
+        // Graceful shutdown drains the admitted observation to WAL + EventStore before returning!
+        broker.shutdown_observe_queue().await;
+
+        assert_eq!(seen_chain_len.load(Ordering::SeqCst), 2);
+        let metrics = broker.metrics_snapshot();
+        assert_eq!(metrics.observe_admitted_total, 1);
+        assert_eq!(metrics.observe_completed_total, 1);
+        assert_eq!(metrics.observe_persist_errors_total, 0);
+
+        let wal_items = outbox.peek_batch(10).unwrap();
+        assert_eq!(wal_items.len(), 1);
+        assert_eq!(
+            wal_items[0].record.client_event_id,
+            observe_client_event_id("host-a", "obs_1234567890abcdef")
+        );
+        assert_eq!(wal_items[0].record.raw["action"], "log");
+        assert_eq!(wal_items[0].record.raw["latency_us"], 0);
+        assert!(wal_items[0].record.raw["details"]["scoring_latency_ms"].is_string());
+        assert_eq!(
+            wal_items[0].record.raw["algorithm"],
+            "sql_semantic_decision"
+        );
+        assert_eq!(
+            wal_items[0].record.raw["details"]["evaluation_mode"],
+            "async_observe"
+        );
+        assert_eq!(
+            wal_items[0].record.raw["details"]["request_chain"],
+            "fileupload(miss)->readfile(missx3)"
+        );
+        assert_eq!(store.recent(10, None, None).len(), 1);
+
+        // Non-ASCII / malformed observation_id MUST be rejected with 400 (never panicking on truncate).
+        let mut bad_obs = obs_req.clone();
+        bad_obs.observation_id = "🔥".repeat(40);
+        let (bad_status, bad_ack) = broker.enqueue_observe(bad_obs);
+        assert_eq!(bad_status, StatusCode::BAD_REQUEST);
+        assert!(!bad_ack.accepted);
+        assert_eq!(bad_ack.reason, "invalid_observation_id");
+
+        // After shutdown, new admissions return 503 cleanly.
+        let (closed_status, closed_ack) = broker.enqueue_observe(obs_req.clone());
+        assert_eq!(closed_status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!closed_ack.accepted);
+
+        // Bounded queue full drops with 503 and increments observe_dropped_full_total.
+        let (tx, _rx_held) = tokio::sync::mpsc::channel::<ObserveJob>(1);
+        *broker.observe_tx.lock().unwrap() = Some(tx);
+        let (s1, a1) = broker.enqueue_observe(obs_req.clone());
+        assert_eq!(s1, StatusCode::ACCEPTED);
+        assert!(a1.accepted);
+        let (s2, a2) = broker.enqueue_observe(obs_req);
+        assert_eq!(s2, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(a2.reason, "queue_full");
+        assert_eq!(broker.metrics_snapshot().observe_dropped_full_total, 1);
+
+        server.abort();
     }
 }

@@ -56,6 +56,12 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class SemanticBrokerClient {
   public static final String PROTOCOL_ENC_V2 = "hmac-ctr-v2";
+  /** Hard local admission cap for non-blocking {@code POST /api/decision/observe} calls. */
+  public static final int OBSERVE_ADMISSION_MAX_MS = 150;
+  public static final int OBSERVE_ACCEPTED = 1;
+  public static final int OBSERVE_SKIPPED = 2;
+  public static final int OBSERVE_DROPPED = 3;
+  public static final int OBSERVE_UNSUPPORTED = 4;
   private static final int MAX_RESPONSE_BYTES = 32 * 1024;
   private static final int MAX_HEADER_BYTES = 8 * 1024;
   private static final int CIRCUIT_BREAKER_THRESHOLD = 5;
@@ -312,42 +318,39 @@ public final class SemanticBrokerClient {
     }
   }
 
-  /** Convenience overload starting the deadline from {@link System#nanoTime()}. */
-  public BrokerResponse evaluate(SemanticConfig config, String payloadJson, OwnIoGuard ownIoGuard) {
-    long timeoutMs = config == null ? SemanticConfig.DEFAULT_TIMEOUT_MS : config.timeoutMs;
-    long deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L;
-    return evaluate(config, payloadJson, ownIoGuard, deadlineNanos);
+  /** Result of one mutually authenticated {@code hmac-ctr-v2} broker exchange. */
+  private static final class ExchangeResult {
+    final int status;
+    final String body;
+    final String error;
+    final boolean missingCapability;
+
+    ExchangeResult(int status, String body, String error, boolean missingCapability) {
+      this.status = status;
+      this.body = body;
+      this.error = error;
+      this.missingCapability = missingCapability;
+    }
   }
 
   /**
-   * Executes an encrypted, mutually authenticated synchronous {@code POST /api/decision/evaluate}
-   * call bounded end-to-end by {@code deadlineNanos}.
+   * Shared authenticated challenge + {@code hmac-ctr-v2} Encrypt-then-MAC exchange over a single
+   * non-blocking {@link ChannelBrokerConnection}. Caller must already hold {@code IN_EVAL} and
+   * {@code ownIoGuard}.
    */
-  public BrokerResponse evaluate(
-      SemanticConfig config, String payloadJson, OwnIoGuard ownIoGuard, long deadlineNanos) {
-    if (config == null
-        || !config.enabled
-        || config.token == null
-        || (config.endpoint == null && config.unixSocket == null)) {
-      return BrokerResponse.transportError("disabled");
-    }
-    if (inEvaluation()) {
-      return BrokerResponse.transportError("reentrant");
-    }
-    CircuitTicket ticket = tryAcquireCircuit();
-    if (ticket == null) {
-      return BrokerResponse.transportError("circuit_open");
-    }
-
-    IN_EVAL.set(Boolean.TRUE);
-    boolean enteredOwnIo = ownIoGuard != null && ownIoGuard.enter();
-    boolean settled = false;
+  private ExchangeResult authenticatedExchange(
+      SemanticConfig config,
+      String routePath,
+      String requiredCapability,
+      String payloadJson,
+      int acceptedStatus1,
+      int acceptedStatus2,
+      long deadlineNanos)
+      throws IOException {
+    remainingMillis(deadlineNanos);
+    byte[] plainBody = payloadJson.getBytes(StandardCharsets.UTF_8);
     ChannelBrokerConnection conn = null;
     try {
-      remainingMillis(deadlineNanos);
-      byte[] plainBody = payloadJson.getBytes(StandardCharsets.UTF_8);
-      String evaluatePath = resolveEvaluatePath(config.endpoint);
-
       conn = openConnection(config, deadlineNanos);
 
       // Step 1: Authenticated client hello -> daemon challenge (0 bytes of context sent!).
@@ -372,17 +375,13 @@ public final class SemanticBrokerClient {
 
       HttpHead challengeHead = readHttpHead(conn, deadlineNanos);
       if (challengeHead.status != 200) {
-        recordFailure(ticket);
-        settled = true;
-        return BrokerResponse.transportError("challenge_http_" + challengeHead.status);
+        return new ExchangeResult(
+            challengeHead.status, null, "challenge_http_" + challengeHead.status, false);
       }
-      // Strictly reject any chunked or non-zero-length challenge response before draining bytes.
       if (!isZeroBodyChallengeHead(challengeHead.headers)) {
-        recordFailure(ticket);
-        settled = true;
-        return BrokerResponse.transportError("invalid_challenge_framing");
+        return new ExchangeResult(
+            challengeHead.status, null, "invalid_challenge_framing", false);
       }
-
       String serverNonce = challengeHead.headers.get("x-ohmyrasp-server-nonce");
       String serverProof = challengeHead.headers.get("x-ohmyrasp-server-proof");
       String capabilities = challengeHead.headers.get("x-ohmyrasp-capabilities");
@@ -391,27 +390,25 @@ public final class SemanticBrokerClient {
           || serverProof == null
           || capabilities == null
           || !hasCapability(capabilities, "enc-v2")) {
-        recordFailure(ticket);
-        settled = true;
-        return BrokerResponse.transportError("invalid_server_proof");
+        return new ExchangeResult(challengeHead.status, null, "invalid_server_proof", false);
       }
       String expectedChallengeProof =
           computeChallengeProof(config.token, clientNonce, serverNonce, capabilities);
       if (!constantTimeEqualsAscii(serverProof, expectedChallengeProof)) {
-        recordFailure(ticket);
-        settled = true;
-        return BrokerResponse.transportError("invalid_server_proof");
+        return new ExchangeResult(challengeHead.status, null, "invalid_server_proof", false);
+      }
+      if (requiredCapability != null && !hasCapability(capabilities, requiredCapability)) {
+        return new ExchangeResult(200, null, "missing_capability", true);
       }
 
-      // Step 2: Daemon authenticated on THIS exact connection; encrypt SemanticContext with
-      // per-exchange PRF-CTR keys and authenticate ciphertext + path + nonces (Encrypt-then-MAC).
+      // Step 2: Encrypt payload with per-exchange hmac-ctr-v2 keys (Encrypt-then-MAC).
       ExchangeKeys keys = deriveExchangeKeys(config.token, clientNonce, serverNonce);
       byte[] cipherReq = hmacCtrXor(keys.encReqKey, plainBody);
       String reqProof =
-          computeRequestProof(keys.macKey, evaluatePath, clientNonce, serverNonce, cipherReq);
-      String evalHeaders =
+          computeRequestProof(keys.macKey, routePath, clientNonce, serverNonce, cipherReq);
+      String reqHeaders =
           "POST "
-              + evaluatePath
+              + routePath
               + " HTTP/1.1\r\n"
               + "Host: localhost\r\n"
               + "Connection: close\r\n"
@@ -432,36 +429,194 @@ public final class SemanticBrokerClient {
               + "X-OhMyRasp-Request-Proof: "
               + reqProof
               + "\r\n\r\n";
-      conn.writeAll(evalHeaders.getBytes(StandardCharsets.US_ASCII), deadlineNanos);
+      conn.writeAll(reqHeaders.getBytes(StandardCharsets.US_ASCII), deadlineNanos);
       conn.writeAll(cipherReq, deadlineNanos);
 
-      // Status-before-body: synchronous evaluate strictly requires HTTP 200 (never 202).
-      HttpHead evalHead = readHttpHead(conn, deadlineNanos);
-      if (evalHead.status != 200) {
-        recordFailure(ticket);
-        settled = true;
-        return BrokerResponse.transportError("http_" + evalHead.status);
+      // Step 3: Verify status, encryption header, and response MAC BEFORE decrypting.
+      HttpHead respHead = readHttpHead(conn, deadlineNanos);
+      if (respHead.status != acceptedStatus1 && respHead.status != acceptedStatus2) {
+        return new ExchangeResult(respHead.status, null, "http_" + respHead.status, false);
       }
-      if (!PROTOCOL_ENC_V2.equals(evalHead.headers.get("x-ohmyrasp-enc"))) {
-        recordFailure(ticket);
-        settled = true;
-        return BrokerResponse.transportError("invalid_server_proof");
+      if (!PROTOCOL_ENC_V2.equals(respHead.headers.get("x-ohmyrasp-enc"))) {
+        return new ExchangeResult(respHead.status, null, "invalid_server_proof", false);
       }
       byte[] respCipher =
-          readHttpBody(conn, evalHead.headers, MAX_RESPONSE_BYTES, deadlineNanos);
-      String respProof = evalHead.headers.get("x-ohmyrasp-response-proof");
+          readHttpBody(conn, respHead.headers, MAX_RESPONSE_BYTES, deadlineNanos);
+      String respProof = respHead.headers.get("x-ohmyrasp-response-proof");
       String expectedRespProof =
           computeResponseProof(
-              keys.macKey, evalHead.status, evaluatePath, clientNonce, serverNonce, respCipher);
+              keys.macKey, respHead.status, routePath, clientNonce, serverNonce, respCipher);
       if (respProof == null || !constantTimeEqualsAscii(respProof, expectedRespProof)) {
+        return new ExchangeResult(respHead.status, null, "invalid_server_proof", false);
+      }
+      byte[] respPlain = hmacCtrXor(keys.encResKey, respCipher);
+      return new ExchangeResult(
+          respHead.status, new String(respPlain, StandardCharsets.UTF_8), null, false);
+    } finally {
+      closeQuietly(conn);
+    }
+  }
+
+  /**
+   * Submits a non-blocking observation to {@code POST /api/decision/observe} under a short bounded
+   * local admission deadline ({@code min(timeoutMs, 150ms)}) after checking signed {@code
+   * observe-v1} capability negotiation on the challenge response.
+   */
+  public int observe(
+      SemanticConfig config, String payloadJson, OwnIoGuard ownIoGuard, long callerDeadlineNanos) {
+    return observe(
+        config, payloadJson, extractString(payloadJson, "observation_id"), ownIoGuard, callerDeadlineNanos);
+  }
+
+  /** Overload explicitly binding the expected {@code observation_id} in the authenticated ack. */
+  public int observe(
+      SemanticConfig config,
+      String payloadJson,
+      String expectedObservationId,
+      OwnIoGuard ownIoGuard,
+      long callerDeadlineNanos) {
+    if (config == null
+        || !config.enabled
+        || config.token == null
+        || (config.endpoint == null && config.unixSocket == null)) {
+      return OBSERVE_SKIPPED;
+    }
+    if (inEvaluation()) {
+      return OBSERVE_DROPPED;
+    }
+    IN_EVAL.set(Boolean.TRUE);
+    boolean enteredOwnIo = ownIoGuard != null && ownIoGuard.enter();
+    try {
+      return observeGuarded(config, payloadJson, expectedObservationId, callerDeadlineNanos);
+    } finally {
+      if (ownIoGuard != null) {
+        ownIoGuard.exit(enteredOwnIo);
+      }
+      IN_EVAL.remove();
+    }
+  }
+
+  /**
+   * Internal observe path invoked when the caller already holds {@code IN_EVAL} and {@code
+   * ownIoGuard} across preparation + network I/O under one shared deadline.
+   */
+  int observeGuarded(
+      SemanticConfig config,
+      String payloadJson,
+      String expectedObservationId,
+      long callerDeadlineNanos) {
+    if (config == null
+        || !config.enabled
+        || config.token == null
+        || (config.endpoint == null && config.unixSocket == null)) {
+      return OBSERVE_SKIPPED;
+    }
+    long capMs = Math.min((long) config.timeoutMs, (long) OBSERVE_ADMISSION_MAX_MS);
+    long localCap = System.nanoTime() + capMs * 1_000_000L;
+    long deadlineNanos =
+        (callerDeadlineNanos - localCap) < 0L ? callerDeadlineNanos : localCap;
+    try {
+      ExchangeResult res =
+          authenticatedExchange(
+              config, "/api/decision/observe", "observe-v1", payloadJson, 202, 200, deadlineNanos);
+      if (res.missingCapability) {
+        return OBSERVE_UNSUPPORTED;
+      }
+      if (res.error != null || res.body == null) {
+        return OBSERVE_DROPPED;
+      }
+      double schema = extractDouble(res.body, "schema_version");
+      if (schema != 1.0d) {
+        return OBSERVE_DROPPED;
+      }
+      if (res.status == 202 && extractBoolean(res.body, "accepted")) {
+        String echoedId = extractString(res.body, "observation_id");
+        if (expectedObservationId != null
+            && !expectedObservationId.isEmpty()
+            && !expectedObservationId.equals(echoedId)) {
+          return OBSERVE_DROPPED;
+        }
+        return OBSERVE_ACCEPTED;
+      }
+      return OBSERVE_SKIPPED;
+    } catch (Throwable ignored) {
+      return OBSERVE_DROPPED;
+    }
+  }
+
+  /** Generates a 12-byte random observation ID hex string for daemon correlation & WAL idempotency. */
+  public static String nextObservationId() {
+    SecureRandom rng = nonceRng;
+    if (rng == null) {
+      rng = new SecureRandom();
+      nonceRng = rng;
+    }
+    byte[] raw = new byte[12];
+    rng.nextBytes(raw);
+    return "obs_" + toHex(raw);
+  }
+
+  /** Convenience overload starting the deadline from {@link System#nanoTime()}. */
+  public BrokerResponse evaluate(SemanticConfig config, String payloadJson, OwnIoGuard ownIoGuard) {
+    long timeoutMs = config == null ? SemanticConfig.DEFAULT_TIMEOUT_MS : config.timeoutMs;
+    long deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L;
+    return evaluate(config, payloadJson, ownIoGuard, deadlineNanos);
+  }
+
+  /**
+   * Executes an encrypted, mutually authenticated synchronous {@code POST /api/decision/evaluate}
+   * call bounded end-to-end by {@code deadlineNanos}.
+   */
+  public BrokerResponse evaluate(
+      SemanticConfig config, String payloadJson, OwnIoGuard ownIoGuard, long deadlineNanos) {
+    if (config == null
+        || !config.enabled
+        || config.token == null
+        || (config.endpoint == null && config.unixSocket == null)) {
+      return BrokerResponse.transportError("disabled");
+    }
+    if (inEvaluation()) {
+      return BrokerResponse.transportError("reentrant");
+    }
+    IN_EVAL.set(Boolean.TRUE);
+    boolean enteredOwnIo = ownIoGuard != null && ownIoGuard.enter();
+    try {
+      return evaluateGuarded(config, payloadJson, deadlineNanos);
+    } finally {
+      if (ownIoGuard != null) {
+        ownIoGuard.exit(enteredOwnIo);
+      }
+      IN_EVAL.remove();
+    }
+  }
+
+  /**
+   * Internal synchronous evaluate path invoked when the caller already holds {@code IN_EVAL} and
+   * {@code ownIoGuard} across preparation + network I/O.
+   */
+  BrokerResponse evaluateGuarded(
+      SemanticConfig config, String payloadJson, long deadlineNanos) {
+    if (config == null
+        || !config.enabled
+        || config.token == null
+        || (config.endpoint == null && config.unixSocket == null)) {
+      return BrokerResponse.transportError("disabled");
+    }
+    CircuitTicket ticket = tryAcquireCircuit();
+    if (ticket == null) {
+      return BrokerResponse.transportError("circuit_open");
+    }
+    boolean settled = false;
+    try {
+      String evaluatePath = resolveEvaluatePath(config.endpoint);
+      ExchangeResult res =
+          authenticatedExchange(config, evaluatePath, null, payloadJson, 200, 200, deadlineNanos);
+      if (res.error != null || res.body == null) {
         recordFailure(ticket);
         settled = true;
-        return BrokerResponse.transportError("invalid_server_proof");
+        return BrokerResponse.transportError(res.error == null ? "invalid_response" : res.error);
       }
-
-      byte[] respPlain = hmacCtrXor(keys.encResKey, respCipher);
-      String responseBody = new String(respPlain, StandardCharsets.UTF_8);
-      BrokerResponse parsed = parseResponseJson(responseBody);
+      BrokerResponse parsed = parseResponseJson(res.body);
       if (!parsed.ok) {
         recordFailure(ticket);
         settled = true;
@@ -478,11 +633,6 @@ public final class SemanticBrokerClient {
       if (!settled && ticket.probeToken != 0L) {
         releaseProbe(ticket.epoch, ticket.probeToken);
       }
-      closeQuietly(conn);
-      if (ownIoGuard != null) {
-        ownIoGuard.exit(enteredOwnIo);
-      }
-      IN_EVAL.remove();
     }
   }
 

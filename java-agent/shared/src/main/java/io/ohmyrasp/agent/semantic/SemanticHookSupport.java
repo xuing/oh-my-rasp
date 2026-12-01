@@ -27,6 +27,9 @@ public final class SemanticHookSupport {
       return -1;
     }
     String specific = DecisionCore.basisSpecificAlgorithm(algorithm, decisionBasis);
+    if ("expression_runtime".equals(specific) || "expression_groovy".equals(specific)) {
+      return SemanticConfig.HOOK_EXPRESSION;
+    }
     String candidate = specific != null ? specific : algorithm;
     int ordinal = RuleIds.ordinalOf(candidate);
     if (ordinal < 0 && specific != null) {

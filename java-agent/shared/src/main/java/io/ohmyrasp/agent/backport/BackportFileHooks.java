@@ -163,7 +163,7 @@ final class BackportFileHooks {
     Finding finding = new Finding(rule("directory_userinput"), 90, "Request selected a protected directory listing",
         "path", root, direct ? "selected_directory" : "selected_directory_walk");
     // A walk created inside a request carries that request (its origin) onto the thread that consumes it.
-    boolean block = shouldBlock(finding, walk != null && walk.origin != null);
+    boolean block = shouldBlockCarried(finding, walk != null && walk.origin != null);
     recordRuleTiming(finding.algorithm, block, started);
     String operation = opened == null ? "FileSystem.list" : relative ? "SecureDirectoryStream.open" : "DirectoryStream.open";
     appendEvent(finding, operation, block ? "block" : "log");

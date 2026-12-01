@@ -18,11 +18,13 @@ import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.redact.EventRedactor;
+import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.semantic.SemanticBrokerClient;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.semantic.SemanticContext;
 import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
 import io.ohmyrasp.agent.semantic.SemanticHookSupport;
+import io.ohmyrasp.agent.semantic.SemanticRequestTrace;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -192,9 +194,22 @@ final class BackportSemanticHooks {
         reqInfo == null
             ? ""
             : SemanticHookSupport.buildRequestPayload(reqInfo.method, reqInfo.uri, reqInfo.query);
+    boolean inReq = DISPATCH.inRequest();
+    boolean canBlock =
+        control.blockingAllowed(RaspRuntime.legacyBlockFlag())
+            && OutsideRequest.mayBlock(OutsideRequest.CONTEXT, inReq, control.outsideRequestBlocks);
+    SemanticRequestTrace trace = currentRequestTrace(genBefore);
     SemanticDecisionEngine.Outcome outcome =
         SemanticDecisionEngine.evaluateSuspiciousMiss(
-            cfg, SemanticConfig.HOOK_REQUEST, operation, payload, reqInfo, OWN_IO_GUARD);
+            cfg,
+            SemanticConfig.HOOK_REQUEST,
+            operation,
+            payload,
+            reqInfo,
+            OWN_IO_GUARD,
+            canBlock,
+            trace,
+            genBefore);
     if (RaspRuntime.controlSnapshot().generation != genBefore) {
       return;
     }
@@ -290,16 +305,20 @@ final class BackportSemanticHooks {
   }
 
   static Decision adjudicate(Finding finding, Decision base) {
+    return adjudicate(finding, base, false, true);
+  }
+
+  static Decision adjudicate(
+      Finding finding, Decision base, boolean heldRequest, boolean sameThreadRequest) {
     // Fast path: single atomic snapshot read before ANY ThreadLocal.get() or servlet access.
     ControlSnapshot control = RaspRuntime.controlSnapshot();
     SemanticConfig cfg = control.decisionModel;
-    if (!cfg.enabled || !cfg.runsOnAdjudicateFindings()) {
+    if (!cfg.enabled) {
       return base;
     }
     if (finding == null
         || base == null
         || base.suppressed()
-        || !base.blocks()
         || finding.algorithm.endsWith("_semantic_decision")
         || RaspRuntime.inOwnIo()
         || SemanticBrokerClient.inEvaluation()) {
@@ -309,9 +328,31 @@ final class BackportSemanticHooks {
     if (hookIdx < 0 || !cfg.isHookEnabled(hookIdx)) {
       return base;
     }
+    // Never read another request's servlet context or trace when adjudicating an operation carried
+    // asynchronously from an earlier request on a worker thread.
+    SemanticContext.RequestInfo reqInfo =
+        sameThreadRequest ? buildRequestInfoSafe(DISPATCH.servletRequest()) : null;
+    String reqUri = reqInfo == null ? null : reqInfo.uri;
+    if (!cfg.uriPermitted(reqUri)) {
+      return base;
+    }
     long genBefore = control.generation;
-    // Project body-derived findings cleanly before semantic egress (matching primary publicView).
-    boolean hasBody = BackportProcessNetworkHooks.requestHasBody();
+    SemanticRequestTrace trace = sameThreadRequest ? currentRequestTrace(genBefore) : null;
+    if (!cfg.runsOnAdjudicateFindings()) {
+      if (trace != null) {
+        trace.recordBreadcrumb(
+            genBefore,
+            hookIdx,
+            finding.algorithm,
+            base.blocks() ? SemanticRequestTrace.VERDICT_BLOCK : SemanticRequestTrace.VERDICT_LOG,
+            null);
+      }
+      return base;
+    }
+    // Project body-derived findings cleanly before semantic egress (matching BackportEventWriter
+    // publicFinding, including CARRIED_BODY for async exchanges originating from a bodied request).
+    boolean hasBody =
+        BackportProcessNetworkHooks.requestHasBody() || BackportEventWriter.CARRIED_BODY.get() != null;
     String safeMessage = hasBody ? BodyEvidence.fixedMessage(finding.algorithm) : finding.message;
     String redactedDetail =
         hasBody ? "" : EventRedactor.redactDetail(finding.detailKey, finding.detailValue);
@@ -320,20 +361,32 @@ final class BackportSemanticHooks {
             finding.algorithm,
             safeMessage,
             finding.confidence >= 90 ? "high" : "medium");
+    boolean canBlock = base.blocks();
     SemanticDecisionEngine.Outcome outcome =
         SemanticDecisionEngine.adjudicateFinding(
             cfg,
             hookIdx,
             finding.algorithm,
             redactedDetail,
-            buildRequestInfoSafe(DISPATCH.servletRequest()),
+            reqInfo,
             info,
-            OWN_IO_GUARD);
-    // Discard superseded adjudication and re-validate against latest snapshot on any state change.
-    if (RaspRuntime.controlSnapshot().generation != genBefore) {
-      return decide(finding, DISPATCH.inRequest());
+            OWN_IO_GUARD,
+            canBlock,
+            trace,
+            genBefore);
+    // Discard superseded adjudication and re-validate directly via DecisionCore against the latest
+    // snapshot on any state change (preserving heldRequest evidence without re-entering adjudicate).
+    ControlSnapshot latest = RaspRuntime.controlSnapshot();
+    if (latest.generation != genBefore) {
+      return DecisionCore.decide(
+          DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
+          latest,
+          DecisionCore.RequestEvidence.forBackport(
+              heldRequest || DISPATCH.inRequest(),
+              RaspRuntime.inOwnIo(),
+              RaspRuntime.legacyBlockFlag()));
     }
-    if (outcome.verdict == SemanticDecisionEngine.VERDICT_ALLOW && !outcome.degraded) {
+    if (canBlock && outcome.verdict == SemanticDecisionEngine.VERDICT_ALLOW && !outcome.degraded) {
       return Decision.log(base.canonicalAlgorithm, base.scope);
     }
     return base;
@@ -359,14 +412,42 @@ final class BackportSemanticHooks {
       return null;
     }
     long genBefore = control.generation;
+    boolean inReq = DISPATCH.inRequest();
+    boolean canBlock =
+        control.blockingAllowed(RaspRuntime.legacyBlockFlag())
+            && OutsideRequest.mayBlock(OutsideRequest.CONTEXT, inReq, control.outsideRequestBlocks);
+    SemanticRequestTrace trace = currentRequestTrace(genBefore);
     SemanticContext.RequestInfo reqInfo = buildRequestInfoSafe(DISPATCH.servletRequest());
     SemanticDecisionEngine.Outcome outcome =
         SemanticDecisionEngine.evaluateSuspiciousMiss(
-            cfg, hookIndex, operation, sinkPayload, reqInfo, OWN_IO_GUARD);
+            cfg,
+            hookIndex,
+            operation,
+            sinkPayload,
+            reqInfo,
+            OWN_IO_GUARD,
+            canBlock,
+            trace,
+            genBefore);
     if (RaspRuntime.controlSnapshot().generation != genBefore) {
       return null;
     }
     return outcome.shouldEmit() ? outcome : null;
+  }
+
+  private static SemanticRequestTrace currentRequestTrace(long stateGeneration) {
+    if (!DISPATCH.inRequest()) {
+      return null;
+    }
+    Object existing = DISPATCH.semanticTrace();
+    if (existing instanceof SemanticRequestTrace) {
+      SemanticRequestTrace trace = (SemanticRequestTrace) existing;
+      trace.ensureGeneration(stateGeneration);
+      return trace;
+    }
+    SemanticRequestTrace created = new SemanticRequestTrace(stateGeneration);
+    DISPATCH.setSemanticTrace(created);
+    return created;
   }
 
   /**

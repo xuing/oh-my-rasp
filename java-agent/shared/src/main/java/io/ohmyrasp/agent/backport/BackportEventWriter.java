@@ -284,6 +284,10 @@ final class BackportEventWriter {
    * {@link OutsideRequest} scope in one read of the active control snapshot.
    */
   static Decision decide(Finding finding, boolean heldRequest) {
+    return decide(finding, heldRequest, true);
+  }
+
+  static Decision decide(Finding finding, boolean heldRequest, boolean sameThreadRequest) {
     if (finding == null) {
       return Decision.suppress("", OutsideRequest.CONTEXT);
     }
@@ -295,7 +299,7 @@ final class BackportEventWriter {
             control,
             DecisionCore.RequestEvidence.forBackport(
                 requestEvidence, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
-    return BackportSemanticHooks.adjudicate(finding, decision);
+    return BackportSemanticHooks.adjudicate(finding, decision, heldRequest, sameThreadRequest);
   }
 
   /**
@@ -304,7 +308,16 @@ final class BackportEventWriter {
    * {@link OutsideRequest}).
    */
   static boolean shouldBlock(Finding finding, boolean heldRequest) {
-    return decide(finding, heldRequest).blocks();
+    return decide(finding, heldRequest, true).blocks();
+  }
+
+  /**
+   * Variant for operations carried asynchronously from another thread/request (e.g. HTTP exchanges
+   * or directory walks with a carried origin): when {@code heldRequest} is {@code true}, semantic
+   * adjudication will NOT read the current worker thread's {@code DISPATCH} request or trace.
+   */
+  static boolean shouldBlockCarried(Finding finding, boolean heldRequest) {
+    return decide(finding, heldRequest, !heldRequest).blocks();
   }
 
   /**

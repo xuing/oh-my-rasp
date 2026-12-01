@@ -66,6 +66,33 @@ public final class ServletDispatchScope<R, C> {
     return false;
   }
 
+  /** Returns the lazily-attached semantic request trace for this servlet dispatch, or {@code null}. */
+  public Object semanticTrace() {
+    Saved<R, C> frame = active.get();
+    return frame == null ? null : frame.semanticTrace;
+  }
+
+  /**
+   * Attaches a lazily-allocated semantic request trace to the current servlet dispatch frame (and
+   * shares it with the immediate enclosing generic {@code Servlet.service} frame when both belong
+   * to the same servlet request's generic/typed overload pair — never across nested dispatches).
+   */
+  public void setSemanticTrace(Object trace) {
+    Saved<R, C> frame = active.get();
+    if (frame == null) {
+      return;
+    }
+    frame.semanticTrace = trace;
+    Saved<R, C> parent = frame.parent;
+    if (!frame.genericService
+        && parent != null
+        && parent.genericService
+        && parent.servletRequest != null
+        && parent.servletRequest == frame.servletRequest) {
+      parent.semanticTrace = trace;
+    }
+  }
+
   /** Whether this thread is inside a servlet dispatch: false before the outermost entry and after its exit. */
   public boolean inRequest() {
     return active.get() != null;
@@ -77,9 +104,27 @@ public final class ServletDispatchScope<R, C> {
 
   public void enter(Object servletRequest, boolean genericService) {
     Saved<R, C> parent = active.get();
-    active.set(parent == null ? new Saved<R, C>(servletRequest, null, null, null, null)
-        : new Saved<R, C>(servletRequest, parent, request.get(), companion.get(), restoreLater(archiveEntry)));
-    active.get().genericService = genericService;
+    Saved<R, C> next =
+        parent == null
+            ? new Saved<R, C>(servletRequest, null, null, null, null)
+            : new Saved<R, C>(
+                servletRequest,
+                parent,
+                request.get(),
+                companion.get(),
+                restoreLater(archiveEntry));
+    next.genericService = genericService;
+    // Share the lazily-attached semantic trace ONLY across the generic Servlet.service -> typed
+    // HttpServlet.service overload pair; a nested RequestDispatcher.forward/include re-enters
+    // genericService=true (or a non-generic parent) and always gets an isolated fresh trace.
+    if (!genericService
+        && parent != null
+        && parent.genericService
+        && servletRequest != null
+        && parent.servletRequest == servletRequest) {
+      next.semanticTrace = parent.semanticTrace;
+    }
+    active.set(next);
     request.remove();
     companion.remove();
     archiveEntry.remove();
@@ -131,6 +176,7 @@ public final class ServletDispatchScope<R, C> {
       parts.put(value, flags(value) | bits);
     }
     java.util.List<Object> observations;
+    Object semanticTrace;
     boolean genericService;
     boolean inspecting = true;
     final Object servletRequest;

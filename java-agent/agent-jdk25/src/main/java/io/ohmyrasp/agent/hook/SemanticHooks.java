@@ -2,9 +2,11 @@ package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
+import io.ohmyrasp.agent.http.ServletDispatchScope;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.redact.EventRedactor;
+import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.semantic.SemanticBrokerClient;
@@ -12,6 +14,7 @@ import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.semantic.SemanticContext;
 import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
 import io.ohmyrasp.agent.semantic.SemanticHookSupport;
+import io.ohmyrasp.agent.semantic.SemanticRequestTrace;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -161,12 +164,13 @@ final class SemanticHooks {
    * skipped), annotating {@code decision_probability} and downgrading a deterministic block to an
    * advisory log when the calibrated decision model scores the request below {@code log_threshold}.
    */
-  static AdjudicationResult adjudicate(Detection finding, boolean willBlock, long stateGenBefore) {
+  static AdjudicationResult adjudicate(
+      Detection finding, boolean willBlock, long stateGenBefore, boolean mayRedirect) {
     // Fast path: single atomic snapshot read before touching any ThreadLocal or finding fields.
     AgentRuntime runtime = AgentRuntime.get();
     AgentRuntime.ControlState stateBefore = runtime.state();
     SemanticConfig cfg = stateBefore.decisionModel();
-    if (!cfg.enabled || !cfg.runsOnAdjudicateFindings()) {
+    if (!cfg.enabled) {
       return null;
     }
     if (finding == null
@@ -178,7 +182,28 @@ final class SemanticHooks {
     int hookIdx =
         SemanticHookSupport.hookIndexForAlgorithm(
             finding.algorithm(), finding.details().get("decision_basis"));
-    if (hookIdx < 0 || !cfg.isHookEnabled(hookIdx)) {
+    if (hookIdx < 0) {
+      return null;
+    }
+    // Enforce hook and URI eligibility BEFORE retaining breadcrumbs or sending to the broker so
+    // findings from disabled families or excluded routes never leak into another hook's chain.
+    String reqUri =
+        finding.request() != null && finding.request().active() ? finding.request().uri() : null;
+    if (!cfg.isHookEnabled(hookIdx) || !cfg.uriPermitted(reqUri)) {
+      return null;
+    }
+    // Bind breadcrumbs ONLY when this finding belongs to the current servlet dispatch thread
+    // (mayRedirect == true); carried async HTTP exchanges must never contaminate another request.
+    SemanticRequestTrace trace = currentRequestTrace(stateBefore.generation(), mayRedirect);
+    if (!cfg.runsOnAdjudicateFindings()) {
+      if (trace != null) {
+        trace.recordBreadcrumb(
+            stateBefore.generation(),
+            hookIdx,
+            finding.algorithm(),
+            willBlock ? SemanticRequestTrace.VERDICT_BLOCK : SemanticRequestTrace.VERDICT_LOG,
+            null);
+      }
       return null;
     }
     // Project through HookEmission.publicView BEFORE semantic serialization so body-derived
@@ -190,6 +215,8 @@ final class SemanticHooks {
             projected.message(),
             projected.confidence() >= 90 ? "high" : "medium");
     String sinkPayload = redactFindingDetails(projected.details());
+    // When willBlock is false (monitor mode or advisory rule), adjudication cannot alter the
+    // immediate action: route to non-blocking async observe (202) off the remote model RTT.
     SemanticDecisionEngine.Outcome outcome =
         SemanticDecisionEngine.adjudicateFinding(
             cfg,
@@ -198,14 +225,18 @@ final class SemanticHooks {
             sinkPayload,
             toRequestInfo(projected.request()),
             info,
-            OWN_IO_GUARD);
+            OWN_IO_GUARD,
+            willBlock,
+            trace,
+            stateBefore.generation());
     // Discard superseded outcome if ANY control state (mode, switches, policy, or decision_model)
     // changed while the broker call was in flight, signalling caller to re-check current state.
     long genAfter = runtime.state().generation();
     if (genAfter != stateBefore.generation() || genAfter != stateGenBefore) {
       return AdjudicationResult.SUPERSEDED;
     }
-    if (outcome.verdict == SemanticDecisionEngine.VERDICT_SKIPPED) {
+    if (outcome.verdict == SemanticDecisionEngine.VERDICT_SKIPPED
+        || outcome.verdict == SemanticDecisionEngine.VERDICT_OBSERVED) {
       return null;
     }
     Map<String, String> details = new LinkedHashMap<>(finding.details());
@@ -282,9 +313,48 @@ final class SemanticHooks {
     }
     long genBefore = state.generation();
     RequestContext effectiveRequest = request != null ? request : OhMyRaspHooks.currentRequest();
+    boolean inReq = effectiveRequest != null && effectiveRequest.active();
+    // Evaluate operator policy (allowlists, ignore rules, and per-rule log overrides) BEFORE
+    // calling /observe or /evaluate so ignored findings are never persisted by the daemon and
+    // policy-demoted log-only rules take the non-blocking async observe path even in BLOCK mode.
+    Detection probeTemplate =
+        new Detection(
+            Instant.EPOCH,
+            hookName,
+            ruleId,
+            "block",
+            85,
+            "",
+            effectiveRequest,
+            Map.of("decision_basis", "semantic_decision_model"));
+    io.ohmyrasp.agent.policy.PolicyEvaluation policyEval =
+        state.policy().evaluate(probeTemplate, state.policyAgentKey());
+    if (policyEval.ignored()) {
+      return;
+    }
+    boolean policyAllowsBlock =
+        !policyEval.controlled() || "block".equalsIgnoreCase(policyEval.detection().action());
+    // Only bind breadcrumbs to the current servlet dispatch when this hook runs on the originating
+    // request thread (mayRedirect == true); never mix unrelated worker-thread histories.
+    SemanticRequestTrace trace = currentRequestTrace(genBefore, mayRedirect);
+    // Establish whether this hook can block BEFORE calling the broker: in monitor mode,
+    // policy-configured log-only rules, or outside-request log-only scope, route to non-blocking
+    // async observe (202) instead of paying remote upstream model latency on the business thread.
+    boolean canBlock =
+        policyAllowsBlock
+            && state.blockingAllowed()
+            && OutsideRequest.mayBlock(OutsideRequest.CONTEXT, inReq, state.outsideRequestBlocks());
     SemanticDecisionEngine.Outcome outcome =
         SemanticDecisionEngine.evaluateSuspiciousMiss(
-            cfg, hookIndex, operation, sinkPayload, toRequestInfo(effectiveRequest), OWN_IO_GUARD);
+            cfg,
+            hookIndex,
+            operation,
+            sinkPayload,
+            toRequestInfo(effectiveRequest),
+            OWN_IO_GUARD,
+            canBlock,
+            trace,
+            genBefore);
     // Discard superseded outcome (including fail-closed transport errors) on any state change.
     if (runtime.state().generation() != genBefore) {
       return;
@@ -329,6 +399,25 @@ final class SemanticHooks {
     } else {
       HookEmission.emitAdvisoryLog(detection);
     }
+  }
+
+  private static SemanticRequestTrace currentRequestTrace(
+      long stateGeneration, boolean sameRequestAsCurrentThread) {
+    if (!sameRequestAsCurrentThread) {
+      return null;
+    }
+    ServletDispatchScope<RequestContext, Object> dispatch = RequestHooks.dispatch();
+    if (!dispatch.inRequest()) {
+      return null;
+    }
+    Object existing = dispatch.semanticTrace();
+    if (existing instanceof SemanticRequestTrace trace) {
+      trace.ensureGeneration(stateGeneration);
+      return trace;
+    }
+    SemanticRequestTrace created = new SemanticRequestTrace(stateGeneration);
+    dispatch.setSemanticTrace(created);
+    return created;
   }
 
   private static SemanticContext.RequestInfo toRequestInfo(RequestContext req) {

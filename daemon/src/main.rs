@@ -164,6 +164,18 @@ async fn main() -> Result<()> {
     let outbox = Arc::new(Outbox::open(&config.buffer)?);
     let wal_notify = Arc::new(Notify::new());
     let cloud_status = CloudStatusHandle::with_outbox(config.cloud.enabled, outbox.clone());
+    // Single shared monotonic event sequence counter across spool ingestion AND async observe
+    // so dashboard row keys and EventStore ordering never move backwards or collide.
+    let shared_event_seq = Arc::new(std::sync::atomic::AtomicU64::new(1));
+    // Start fixed background workers draining non-blocking `POST /api/decision/observe` jobs
+    // into WAL -> EventStore -> wal_notify (never touching spool.cursor.json).
+    decision_broker.start_observe_workers(decision::ObserveEventSink {
+        hostname: config.cloud.hostname.clone(),
+        outbox: outbox.clone(),
+        store: store.clone(),
+        wal_notify: wal_notify.clone(),
+        next_seq: shared_event_seq.clone(),
+    });
 
     // Cloud uplink (optional). Standalone when not usable.
     let client = if config.cloud.usable() {
@@ -209,7 +221,7 @@ async fn main() -> Result<()> {
     let outbox_for_tail = outbox.clone();
     let notify_for_tail = wal_notify.clone();
     let hostname = config.cloud.hostname.clone();
-    let mut next_seq: u64 = 1;
+    let seq_for_tail = shared_event_seq.clone();
     let spool_cfg = config.spool.clone();
     let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
     let tail_shutdown = ingest_shutdown_rx.clone();
@@ -219,7 +231,7 @@ async fn main() -> Result<()> {
             ingest_tail_lines(
                 lines,
                 &hostname,
-                &mut next_seq,
+                &seq_for_tail,
                 &store_for_tail,
                 &outbox_for_tail,
                 &notify_for_tail,
@@ -367,10 +379,11 @@ async fn main() -> Result<()> {
         cleanup.remove_if_owned();
     }
 
-    // Ensure Task 1 has been told to stop even if a server exited early, then
-    // wait for Task 1 to complete its final spool poll, WAL append, and cursor
-    // commit BEFORE triggering Phase 2 shutdown on Tasks 2 & 3.
+    // Ensure Task 1 has been told to stop even if a server exited early, drain any admitted
+    // async semantic observations into WAL while listeners are stopped, then wait for Task 1
+    // to finish its final spool poll/WAL append/cursor commit BEFORE Phase 2 cloud shutdown.
     let _ = ingest_shutdown_tx.send(true);
+    decision_broker.shutdown_observe_queue().await;
     let _ = tailer_join.await;
     let _ = cloud_shutdown_tx.send(true);
     for join in cloud_joins {
@@ -451,7 +464,7 @@ fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::Jo
 fn ingest_tail_lines(
     lines: &[tailer::TailLine],
     hostname: &str,
-    next_seq: &mut u64,
+    next_seq: &std::sync::atomic::AtomicU64,
     store: &EventStore,
     outbox: &Outbox,
     wal_notify: &Notify,
@@ -461,11 +474,8 @@ fn ingest_tail_lines(
     let mut parsed = Vec::with_capacity(lines.len());
     let mut wal_batch = Vec::new();
     let mut batch_new_misses: Vec<HookMiss> = Vec::new();
-    let mut tentative_seq = *next_seq;
     for line in lines {
-        if let Some(event) = AgentEvent::parse_line(tentative_seq, received_at.clone(), &line.text)
-        {
-            tentative_seq += 1;
+        if let Some(event) = AgentEvent::parse_line(0, received_at.clone(), &line.text) {
             match event.class() {
                 EventClass::Detection => {
                     wal_batch.push(WalRecord {
@@ -511,9 +521,9 @@ fn ingest_tail_lines(
         );
         return false;
     }
-    *next_seq = tentative_seq;
     store.mark_hook_misses_forwarded(&batch_new_misses);
-    for event in parsed {
+    for mut event in parsed {
+        event.seq = next_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         route_with_diag(event, store, |_| {}, diag_tx);
     }
     if !wal_batch.is_empty() {
@@ -856,7 +866,7 @@ mod tests {
         })
         .unwrap();
         let notify = Notify::new();
-        let mut next_seq = 1u64;
+        let next_seq = std::sync::atomic::AtomicU64::new(1);
 
         let mk_line = |offset: u64, text: String| tailer::TailLine {
             dev: 1,
@@ -897,13 +907,7 @@ mod tests {
         ];
 
         assert!(ingest_tail_lines(
-            &batch,
-            "host-1",
-            &mut next_seq,
-            &store,
-            &outbox,
-            &notify,
-            None,
+            &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
         ));
 
         // 1 detection + 2 distinct new HookMiss = 3 WAL records.
@@ -924,13 +928,7 @@ mod tests {
             r#"{"kind":"diagnostic","diagnostic":"hook_miss","unit":"U1","class":"a.C1","reason":"no_agent_call","code_source":"x.jar"}"#.into(),
         )];
         assert!(ingest_tail_lines(
-            &dup_batch,
-            "host-1",
-            &mut next_seq,
-            &store,
-            &outbox,
-            &notify,
-            None,
+            &dup_batch, "host-1", &next_seq, &store, &outbox, &notify, None,
         ));
         assert_eq!(outbox.stats().pending, 3);
 
@@ -946,13 +944,7 @@ mod tests {
             })
             .collect();
         assert!(ingest_tail_lines(
-            &many,
-            "host-1",
-            &mut next_seq,
-            &store,
-            &outbox,
-            &notify,
-            None,
+            &many, "host-1", &next_seq, &store, &outbox, &notify, None,
         ));
         assert_eq!(store.stats().hook_misses.len(), 64);
         assert_eq!(
@@ -973,7 +965,7 @@ mod tests {
         })
         .unwrap();
         let notify = Notify::new();
-        let mut next_seq = 1u64;
+        let next_seq = std::sync::atomic::AtomicU64::new(1);
 
         let mk_line = |offset: u64, text: String| tailer::TailLine {
             dev: 1,
@@ -997,13 +989,7 @@ mod tests {
         ];
 
         assert!(ingest_tail_lines(
-            &batch,
-            "host-1",
-            &mut next_seq,
-            &store,
-            &outbox,
-            &notify,
-            None,
+            &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
         ));
 
         // Only the 1 detection enters the WAL outbox (never rule_timing or hook_latency).
@@ -1043,16 +1029,10 @@ mod tests {
             let store = EventStore::with_hook_miss_cache(50, cache_path.clone());
             let outbox = Outbox::open(&outbox_cfg).unwrap();
             let notify = Notify::new();
-            let mut next_seq = 1u64;
+            let next_seq = std::sync::atomic::AtomicU64::new(1);
             let batch = vec![mk_line(0, "a.One"), mk_line(200, "a.Two")];
             assert!(ingest_tail_lines(
-                &batch,
-                "host-1",
-                &mut next_seq,
-                &store,
-                &outbox,
-                &notify,
-                None,
+                &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
             ));
             assert_eq!(outbox.stats().pending, 2);
             // Simulate uploading & acking both before restart.
@@ -1074,20 +1054,14 @@ mod tests {
             let store = EventStore::with_hook_miss_cache(50, cache_path);
             let outbox = Outbox::open(&outbox_cfg).unwrap();
             let notify = Notify::new();
-            let mut next_seq = 1u64;
+            let next_seq = std::sync::atomic::AtomicU64::new(1);
             let batch = vec![
                 mk_line(400, "a.One"),
                 mk_line(600, "a.Two"),
                 mk_line(800, "a.Three"),
             ];
             assert!(ingest_tail_lines(
-                &batch,
-                "host-1",
-                &mut next_seq,
-                &store,
-                &outbox,
-                &notify,
-                None,
+                &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
             ));
             assert_eq!(
                 outbox.stats().pending,

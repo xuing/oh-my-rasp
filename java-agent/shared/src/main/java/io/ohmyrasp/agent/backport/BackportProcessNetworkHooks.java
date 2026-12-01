@@ -228,7 +228,7 @@ final class BackportProcessNetworkHooks {
     boolean carried = origin instanceof BodyOrigin && CARRIED_BODY.get() == null;
     if (carried) CARRIED_BODY.set(Boolean.TRUE);
     try {
-      boolean block = shouldBlock(finding, origin != null);
+      boolean block = shouldBlockCarried(finding, origin != null);
       recordRuleTiming(finding.algorithm, block, started);
       emitHttpDestination(finding, "HTTP.acquireExchange",
           peer == null ? "http_exchange_acquire" : "http_resolved_route", block, peer);

@@ -74,9 +74,50 @@ public final class SemanticContext {
       List<String> suspiciousSignals,
       RequestInfo request,
       FindingInfo deterministicFinding) {
+    return toJson(
+        hookIndex,
+        operation,
+        phase,
+        sinkPayload,
+        suspiciousSignals,
+        request,
+        deterministicFinding,
+        null,
+        null,
+        null,
+        0);
+  }
+
+  /**
+   * Serializes a redacted, bounded {@code schema_version=1} evaluation or async-observe payload
+   * with optional preceding {@code request_chain} breadcrumbs and observe envelope metadata.
+   */
+  public static String toJson(
+      int hookIndex,
+      String operation,
+      String phase,
+      String sinkPayload,
+      List<String> suspiciousSignals,
+      RequestInfo request,
+      FindingInfo deterministicFinding,
+      SemanticRequestTrace.Breadcrumb[] requestChain,
+      String observationId,
+      String observedAt,
+      int requestSeq) {
     String hookName = SemanticConfig.hookName(hookIndex);
     StringBuilder sb = new StringBuilder(1024);
     sb.append("{\"schema_version\":").append(SCHEMA_VERSION);
+    if (observationId != null && !observationId.isEmpty()) {
+      sb.append(",\"observation_id\":");
+      appendJsonString(sb, truncate(observationId, 96));
+      if (observedAt != null && !observedAt.isEmpty()) {
+        sb.append(",\"observed_at\":");
+        appendJsonString(sb, truncate(observedAt, 64));
+      }
+      if (requestSeq > 0) {
+        sb.append(",\"request_seq\":").append(requestSeq);
+      }
+    }
     sb.append(",\"hook\":");
     appendJsonString(sb, hookName);
     sb.append(",\"operation\":");
@@ -156,15 +197,71 @@ public final class SemanticContext {
       sb.append('}');
     }
 
+    if (requestChain != null && requestChain.length > 0) {
+      sb.append(",\"request_chain\":[");
+      int limit = Math.min(requestChain.length, SemanticRequestTrace.CAPACITY);
+      for (int i = 0; i < limit; i++) {
+        SemanticRequestTrace.Breadcrumb b = requestChain[i];
+        if (i > 0) {
+          sb.append(',');
+        }
+        sb.append("{\"seq\":").append(b.seq);
+        sb.append(",\"hook\":");
+        appendJsonString(sb, SemanticConfig.hookName(b.hookIndex));
+        sb.append(",\"operation\":");
+        appendJsonString(sb, truncate(nonNull(b.operation), 64));
+        sb.append(",\"verdict\":");
+        appendJsonString(sb, b.verdictName());
+        sb.append(",\"repeat_count\":").append(b.repeatCount);
+        if (b.signalCsv != null && !b.signalCsv.isEmpty()) {
+          sb.append(",\"signals\":[");
+          int sigCount = 0;
+          int start = 0;
+          int len = b.signalCsv.length();
+          while (start <= len && sigCount < 4) {
+            int comma = b.signalCsv.indexOf(',', start);
+            int end = comma < 0 ? len : comma;
+            String tag = b.signalCsv.substring(start, end).trim();
+            if (!tag.isEmpty()) {
+              if (sigCount > 0) {
+                sb.append(',');
+              }
+              appendJsonString(sb, truncate(tag, 40));
+              sigCount++;
+            }
+            if (comma < 0) {
+              break;
+            }
+            start = comma + 1;
+          }
+          sb.append(']');
+        }
+        sb.append('}');
+      }
+      sb.append(']');
+    }
+
     sb.append('}');
     String result = sb.toString();
     if (result.getBytes(StandardCharsets.UTF_8).length <= MAX_PAYLOAD_UTF8_BYTES) {
       return result;
     }
     // Worst-case escaping or multibyte UTF-8 exceeded the 48 KiB budget: emit compact bounded
-    // fallback guaranteed strictly below the daemon's 64 KiB body limit.
-    StringBuilder compact = new StringBuilder(512);
+    // fallback guaranteed strictly below the daemon's 64 KiB body limit while PRESERVING
+    // request.method + request.uri (for daemon-side URI authorization) and observe correlation.
+    StringBuilder compact = new StringBuilder(768);
     compact.append("{\"schema_version\":").append(SCHEMA_VERSION);
+    if (observationId != null && !observationId.isEmpty()) {
+      compact.append(",\"observation_id\":");
+      appendJsonString(compact, truncate(observationId, 96));
+    }
+    if (observedAt != null && !observedAt.isEmpty()) {
+      compact.append(",\"observed_at\":");
+      appendJsonString(compact, truncate(observedAt, 64));
+    }
+    if (requestSeq > 0) {
+      compact.append(",\"request_seq\":").append(requestSeq);
+    }
     compact.append(",\"hook\":");
     appendJsonString(compact, hookName);
     compact.append(",\"operation\":");
@@ -173,7 +270,16 @@ public final class SemanticContext {
     appendJsonString(compact, phase == null ? "suspicious_miss" : phase);
     compact.append(",\"sink_payload\":");
     appendJsonString(compact, truncate(redactedSink, 512));
-    compact.append(",\"suspicious_signals\":[],\"call_stack\":[]}");
+    compact.append(",\"suspicious_signals\":[],\"call_stack\":[]");
+    if (request != null) {
+      compact.append(",\"request\":{\"method\":");
+      appendJsonString(compact, truncate(nonNull(request.method), 16));
+      compact.append(",\"uri\":");
+      String compactUri = EventRedactor.redactRequestUri(nonNull(request.uri));
+      appendJsonString(compact, truncate(nonNull(compactUri), 512));
+      compact.append('}');
+    }
+    compact.append('}');
     return compact.toString();
   }
 
