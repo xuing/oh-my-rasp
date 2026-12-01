@@ -2472,8 +2472,8 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] ActiveMQ - CVE-2015-5254 object message browse deserialization (`deserialization_activemq_cve_2015_5254_object_message_browse`; real Java7 legacy boundary: `acceptance/vulhub/activemq/5254-java7-legacy.sh`)
 - [x] ActiveMQ - CVE-2023-46604 OpenWire protocol class loading (`deserialization_activemq_cve_2023_46604_openwire_protocol_class`; real Java11 acceptance: `acceptance/vulhub/activemq/46604-java11.sh` blocks `java11_deserialization_protocol_class` at `OpenWire.createThrowable` (`non_throwable_constructor`) before marker creation, with `-XX:-UseContainerSupport` for cgroup v2 host compatibility)
 - [x] ActiveMQ - CVE-2016-3088 fileserver PUT/MOVE webroot write (`fileUpload_activemq_fileserver_move`; real Java7 legacy boundary: `acceptance/vulhub/activemq/3088-java7-legacy.sh`)
-- [x] ActiveMQ - CVE-2022-41678 Jolokia Log4j2 `setConfigText` webroot write (`jmx_activemq_jolokia_file_write`; real Java11 acceptance: `acceptance/vulhub/activemq/java11.sh` blocks `java11_jmx_script_file_write`)
-- [x] ActiveMQ - CVE-2022-41678 Jolokia JFR `FlightRecorder.copyTo` webroot write (`jmx_activemq_cve_2022_41678_jfr_copyto_webshell`; real Java11 acceptance: `acceptance/vulhub/activemq/java11.sh` blocks `java11_jmx_script_file_write`)
+- [x] ActiveMQ - CVE-2022-41678 Jolokia Log4j2 `setConfigText` webroot write (`jmx_activemq_jolokia_file_write`; real Java11 acceptance: `acceptance/vulhub/activemq/java11.sh` blocks `java11_file_script_write` or `java11_jmx_script_file_write` before `shell.jsp` creation, with `-XX:-UseContainerSupport` for cgroup v2 host compatibility)
+- [x] ActiveMQ - CVE-2022-41678 Jolokia JFR `FlightRecorder.copyTo` webroot write (`jmx_activemq_cve_2022_41678_jfr_copyto_webshell`; real Java11 acceptance: `acceptance/vulhub/activemq/java11.sh` blocks `java11_file_script_write` or `java11_jmx_script_file_write` before `shelljfr.jsp` creation)
 - [x] ActiveMQ - CVE-2024-32114 plus CVE-2026-34197 Jolokia `addNetworkConnector` brokerConfig RCE chain (`jmx_activemq_jolokia_broker_config`; real Java17 acceptance: `acceptance/vulhub/activemq/java17.sh` blocks `java17_jmx_remote_config_source`)
 
 ### AJ-Report / JimuReport
@@ -2563,7 +2563,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 ### DataEase / H2 / Metabase
 
 - [x] DataEase - CVE-2024-56511 geo whitelist traversal (`request_dataease_geo_whitelist_traversal`; real OpenJDK21 runtime acceptance: `acceptance/vulhub/dataease/56511-java21.sh` blocks `java17_request_path_confusion`)
-- [x] DataEase - CVE-2025-32966 H2 datasource validation config (`request_dataease_cve_2025_32966_h2_datasource_validate`; real OpenJDK21 runtime acceptance: `acceptance/vulhub/dataease/32966-java21.sh` blocks `java17_jdbc_h2_code_execution`)
+- [x] DataEase - CVE-2025-32966 H2 datasource validation config (`request_dataease_cve_2025_32966_h2_datasource_validate`; real OpenJDK21 runtime acceptance: `acceptance/vulhub/dataease/32966-java21.sh` blocks forged-JWT continuation via `java17_request_jwt_verification_failure` at the gateway before reaching `java17_jdbc_h2_code_execution`)
 - [x] DataEase - CVE-2025-49001 invalid JWT continuation (`request_dataease_cve_2025_49001_user_info_invalid_jwt`; real OpenJDK21 runtime acceptance: `acceptance/vulhub/dataease/49001-java21.sh` blocks `java17_request_jwt_verification_failure`)
 - [x] H2 Database - CVE-2018-10054 console SQL ALIAS/TRIGGER execution (`sql_h2_console_query`; real Java8 acceptance: `acceptance/vulhub/h2database/10054-java8.sh` blocks `java8_script_engine_runtime_execution`)
 - [x] H2 Database - CVE-2021-42392 console JNDI driver URL (`request_h2_cve_2021_42392_console_jndi_driver`; real Java8 acceptance: `acceptance/vulhub/h2database/42392-java8.sh` blocks `java8_jndi_remote_lookup`)
@@ -2671,7 +2671,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] Jackson - CVE-2017-7525 `TemplatesImpl` polymorphic JSON (`deserialization_jackson_cve_2017_7525_templatesimpl`; real Java7 legacy boundary: `acceptance/vulhub/jackson/java7-legacy.sh`)
 - [x] Jackson - CVE-2017-17485 Spring XML polymorphic JSON bypass (`deserialization_jackson_cve_2017_17485_spring_xml`; real Java7 legacy boundary: `acceptance/vulhub/jackson/java7-legacy.sh`)
 - [x] SnakeYAML - H2 `JdbcConnection` type (`deserialization_snakeyaml_h2_type`; real Java11 acceptance: `acceptance/vulhub/hertzbeat/java11.sh` blocks `java11_jdbc_h2_code_execution`)
-- [x] XStream - CVE-2021-21351 `JdbcRowSetImpl` JNDI XML gadget (`request_xstream_cve_2021_21351_jdbcrowset_jndi_xml_gadget`; real Java8 acceptance: `acceptance/vulhub/xstream/21351-java8.sh` blocks `java8_jndi_remote_lookup`)
+- [x] XStream - CVE-2021-21351 `JdbcRowSetImpl` JNDI XML gadget (`request_xstream_cve_2021_21351_jdbcrowset_jndi_xml_gadget`; real Java8 acceptance: `acceptance/vulhub/xstream/21351-java8.sh` blocks `java8_request_typed_payload_deserialization` at request body ingestion before reaching `java8_jndi_remote_lookup`)
 - [x] XStream - CVE-2021-29505 `RegistryImpl_Stub` RMI XML gadget (`request_xstream_cve_2021_29505_registryimpl_rmi_xml_gadget`; real Java8 acceptance: `acceptance/vulhub/xstream/29505-java8.sh` blocks `java8_deserialization_gadget_class`)
 
 ## Candidates

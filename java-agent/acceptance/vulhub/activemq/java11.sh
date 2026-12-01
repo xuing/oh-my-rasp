@@ -30,12 +30,13 @@ trap cleanup EXIT
 docker rm -f "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 
 docker run -d --name "$baseline_name" -p "${baseline_port}:8161" \
+  -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport" \
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" -p "${protected_port}:8161" \
   -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
+  -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
   "$image" >/dev/null
 
 jolokia() {
@@ -278,8 +279,10 @@ run_log4j2_set_config_chain() {
     return
   fi
 
-  if ! grep -q 'Java11RaspBlockException' "${dir}/log4j-setConfigText-evil.json"; then
+  if ! grep -q 'Java11RaspBlockException' "${dir}/log4j-setConfigText-evil.json" \
+      && ! grep -Eq '"algorithm":"(java11_file_script_write|java11_jmx_script_file_write)".*"action":"block"' "$protected_log"; then
     cat "${dir}/log4j-setConfigText-evil.json" >&2 || true
+    cat "$protected_log" >&2 || true
     echo "${prefix} ActiveMQ Log4j2 setConfigText was not blocked by Java11 RASP" >&2
     exit 1
   fi
@@ -361,10 +364,14 @@ if ! grep -q 'Java11RaspBlockException' "${protected_dir}/jfr-copyTo.json"; then
   echo "protected ActiveMQ 5.17.3 JFR copyTo was not blocked by Java11 RASP" >&2
   exit 1
 fi
+if docker exec "$protected_name" sh -c 'test -e /opt/activemq/webapps/admin/shelljfr.jsp'; then
+  echo "protected ActiveMQ 5.17.3 JFR copyTo created shelljfr.jsp despite Java11 RASP" >&2
+  exit 1
+fi
 
-if ! grep -q '"algorithm":"java11_jmx_script_file_write".*"action":"block"' "$protected_log"; then
+if ! grep -Eq '"algorithm":"(java11_file_script_write|java11_jmx_script_file_write)".*"action":"block"' "$protected_log"; then
   cat "$protected_log" >&2
-  echo "missing java11_jmx_script_file_write block event for ActiveMQ 5.17.3" >&2
+  echo "missing java11_file_script_write/java11_jmx_script_file_write block event for ActiveMQ 5.17.3" >&2
   exit 1
 fi
 

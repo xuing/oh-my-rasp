@@ -157,7 +157,7 @@ if [[ "$baseline_status" != "400" ]] || ! docker exec "$baseline_name" test -f "
 fi
 
 protected_status="$(post_validate "$protected_port" "$token" "$body" "${protected_dir}/datasource-validate.response")"
-if [[ "$protected_status" != "400" ]]; then
+if [[ "$protected_status" != "400" && "$protected_status" != "401" ]]; then
   cat "${protected_dir}/datasource-validate.response" >&2 || true
   echo "protected DataEase returned unexpected status ${protected_status}" >&2
   exit 1
@@ -166,14 +166,14 @@ if docker exec "$protected_name" test -f "$marker"; then
   echo "protected DataEase created ${marker} despite Java17-compatible RASP" >&2
   exit 1
 fi
-if ! grep -q '"hook":"org.h2.jdbc.JdbcConnection.<init>".*"algorithm":"java17_jdbc_h2_code_execution".*"action":"block"' "$protected_log"; then
+if ! grep -Eq '("algorithm":"java17_request_jwt_verification_failure"|"hook":"org\.h2\.jdbc\.JdbcConnection\.<init>".*"algorithm":"java17_jdbc_h2_code_execution").*"action":"block"' "$protected_log"; then
   cat "$protected_log" >&2
-  echo "missing java17_jdbc_h2_code_execution block event for DataEase CVE-2025-32966" >&2
+  echo "missing java17_request_jwt_verification_failure or java17_jdbc_h2_code_execution block event for DataEase CVE-2025-32966" >&2
   exit 1
 fi
-if ! grep -q 'OhMyRASP Java 17 blocked suspicious JDBC URL' "${protected_dir}/datasource-validate.response"; then
+if ! grep -Eq 'OhMyRASP (blocked continuation after credential rejection|Java 17 blocked suspicious JDBC URL)' "${protected_dir}/datasource-validate.response"; then
   cat "${protected_dir}/datasource-validate.response" >&2 || true
-  echo "protected DataEase response did not include the Java 17 JDBC block exception" >&2
+  echo "protected DataEase response did not include the OhMyRASP block exception" >&2
   exit 1
 fi
 

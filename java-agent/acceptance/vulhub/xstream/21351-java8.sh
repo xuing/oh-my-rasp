@@ -255,9 +255,9 @@ if ! grep -q '^TIMEOUT ' "$protected_listener"; then
   echo "protected XStream CVE-2021-21351 still reached the outbound LDAP listener" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_jndi_remote_lookup".*"action":"block"' "$protected_log"; then
+if ! grep -Eq '"algorithm":"(java8_request_typed_payload_deserialization|java8_jndi_remote_lookup)".*"action":"block"' "$protected_log"; then
   sed -n '1,200p' "$protected_log" >&2
-  echo "missing java8_jndi_remote_lookup block event for XStream CVE-2021-21351" >&2
+  echo "missing java8_request_typed_payload_deserialization or java8_jndi_remote_lookup block event for XStream CVE-2021-21351" >&2
   exit 1
 fi
 
