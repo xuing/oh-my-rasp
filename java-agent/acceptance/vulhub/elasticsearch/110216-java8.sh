@@ -190,7 +190,15 @@ if ! docker exec "$baseline_name" sh -c \
   echo "baseline WooYun-2015-110216 did not write the JSP snapshot artifact" >&2
   exit 1
 fi
-baseline_artifact_status="$(read_snapshot_artifact "$baseline_tomcat_port" "${baseline_dir}/artifact.response")"
+baseline_artifact_status="000"
+for _ in $(seq 1 30); do
+  baseline_artifact_status="$(read_snapshot_artifact "$baseline_tomcat_port" "${baseline_dir}/artifact.response")"
+  if [[ "$baseline_artifact_status" != "000" && "$baseline_artifact_status" != "404" ]] \
+      && grep -q 'RandomAccessFile' "${baseline_dir}/artifact.response"; then
+    break
+  fi
+  sleep 1
+done
 if [[ "$baseline_artifact_status" == "000" || "$baseline_artifact_status" == "404" ]] \
     || ! grep -q 'RandomAccessFile' "${baseline_dir}/artifact.response"; then
   sed -n '1,120p' "${baseline_dir}/artifact.response" >&2 || true

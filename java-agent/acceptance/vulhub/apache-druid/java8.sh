@@ -143,7 +143,7 @@ run_protected_sampler() {
       echo "protected Druid returned command output despite Java8 RASP" >&2
       exit 1
     fi
-    if grep -q '"hook":"ScriptEngine.eval".*"algorithm":"java8_script_engine_runtime_execution".*"action":"block"' \
+    if grep -Eq '("hook":"FileSystem\.list".*"algorithm":"java8_directory_userinput"|"hook":"ScriptEngine\.eval".*"algorithm":"java8_script_engine_runtime_execution").*"action":"block"' \
       "$protected_log"; then
       cp "$response" "${protected_dir}/sampler-blocked.response"
       return
@@ -152,7 +152,7 @@ run_protected_sampler() {
   done
   cat "$protected_log" >&2 || true
   cat "${protected_dir}"/sampler-*.response >&2 || true
-  echo "missing java8_script_engine_runtime_execution block event for Druid CVE-2021-25646" >&2
+  echo "missing java8_directory_userinput or java8_script_engine_runtime_execution block event for Druid CVE-2021-25646" >&2
   exit 1
 }
 

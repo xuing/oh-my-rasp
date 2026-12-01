@@ -15,8 +15,8 @@ public final class XmlCatalogResolution {
   private static final ReferenceQueue<Object> COLLECTED = new ReferenceQueue<Object>();
   private static final ConcurrentHashMap<ManagerKey, DocumentOrigin> DOCUMENTS =
       new ConcurrentHashMap<ManagerKey, DocumentOrigin>();
-  private static final ConcurrentHashMap<ManagerKey, Entry> ACTIVE_PACKAGED_DTDS =
-      new ConcurrentHashMap<ManagerKey, Entry>();
+  private static final ConcurrentHashMap<ManagerKey, DocumentOrigin> ACTIVE_CATALOG_DTDS =
+      new ConcurrentHashMap<ManagerKey, DocumentOrigin>();
 
   private XmlCatalogResolution() {}
 
@@ -47,31 +47,31 @@ public final class XmlCatalogResolution {
     }
   }
 
-  // Only the next external subset (or a parameter entity inside a proven packaged classpath DTD)
+  // Only the next external subset (or a parameter entity inside a proven catalog DTD)
   // can use a parser-observed origin. A new document, reset, or collection invalidates it.
   public static Object enter(Object manager, String name) {
     if (HookActivation.inactive()) return null;
-    if (DOCUMENTS.isEmpty() && ACTIVE_PACKAGED_DTDS.isEmpty()) return null;
+    if (DOCUMENTS.isEmpty() && ACTIVE_CATALOG_DTDS.isEmpty()) return null;
     ManagerKey key;
     while ((key = (ManagerKey) COLLECTED.poll()) != null) {
       DOCUMENTS.remove(key);
-      ACTIVE_PACKAGED_DTDS.remove(key);
+      ACTIVE_CATALOG_DTDS.remove(key);
     }
     ManagerKey lookup = new ManagerKey(manager, null);
     DocumentOrigin root = DOCUMENTS.remove(lookup);
     if ("[xml]".equals(name)) {
-      ACTIVE_PACKAGED_DTDS.remove(lookup);
+      ACTIVE_CATALOG_DTDS.remove(lookup);
       return null;
     }
     if (name == null) {
       if (parserCaller("reset")) {
-        ACTIVE_PACKAGED_DTDS.remove(lookup);
+        ACTIVE_CATALOG_DTDS.remove(lookup);
       }
       return null;
     }
     if ("[dtd]".equals(name)) return root;
     if (name.startsWith("%")) {
-      return ACTIVE_PACKAGED_DTDS.get(lookup);
+      return ACTIVE_CATALOG_DTDS.get(lookup);
     }
     return null;
   }
@@ -85,13 +85,18 @@ public final class XmlCatalogResolution {
       }
       return;
     }
-    // A proven packaged classpath .dtd (e.g. W3C XMLSchema.dtd) may expand internal parameter
-    // entities before loading sibling parameter-entity .dtd modules (e.g. datatypes.dtd) inside
-    // the exact same classpath archive.
+    // A proven catalog .dtd (packaged classpath JAR or unpacked local schema dir such as
+    // W3C XMLSchema.dtd) may expand internal parameter entities before loading sibling
+    // parameter-entity .dtd modules (e.g. datatypes.dtd) inside the exact same archive/dir.
     if ("[dtd]".equals(name)) {
       Entry dtd = entry(target);
       if (dtd != null && dtd.isDtd() && archiveOnClasspath(dtd) && parserCaller("setupCurrentEntity")) {
-        ACTIVE_PACKAGED_DTDS.put(new ManagerKey(manager, COLLECTED), dtd);
+        ACTIVE_CATALOG_DTDS.put(new ManagerKey(manager, COLLECTED), dtd);
+        return;
+      }
+      LocalFileEntry localDtd = localFile(target);
+      if (localDtd != null && localDtd.path.endsWith(".dtd") && parserCaller("setupCurrentEntity")) {
+        ACTIVE_CATALOG_DTDS.put(new ManagerKey(manager, COLLECTED), localDtd);
       }
     }
   }
@@ -174,9 +179,17 @@ public final class XmlCatalogResolution {
       return archiveOnClasspath(dest);
     }
 
-    if (nestedParamEntity) return false;
     LocalFileEntry localDest = localFile(target);
     if (localDest == null || !localDest.path.endsWith(".dtd")) return false;
+    if (nestedParamEntity) {
+      if (!(root instanceof LocalFileEntry)) return false;
+      LocalFileEntry parent = (LocalFileEntry) root;
+      if (!parent.path.endsWith(".dtd")) return false;
+      return parent.containsReference(literal, localDest)
+          || (hasRemap
+              && (parent.containsReference(selected.requestedId, localDest)
+                  || localDest.isUnderDir(parent.parentDir)));
+    }
     if (remappedRemote) {
       if (root instanceof LocalFileEntry && localDest.isUnderDir(((LocalFileEntry) root).parentDir)) {
         return true;

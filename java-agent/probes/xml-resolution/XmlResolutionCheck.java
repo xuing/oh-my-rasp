@@ -106,12 +106,17 @@ public final class XmlResolutionCheck {
           }
         });
         expectBoxes(localResolverParser.parse(application.getResource("catalog/schema.xml").toExternalForm()));
-        // ColdFusion/Jetty local config XML pattern: local file XML -> relative sibling .dtd.
+        // ColdFusion/Jetty local config XML & GlassFish unpacked schema DTD pattern:
+        // local file XML -> relative sibling .dtd -> nested parameter-entity .dtd in same dir.
         Path localDir = Files.createTempDirectory("local-xml-catalog-");
         try {
           Path subDir = Files.createDirectories(localDir.resolve("etc"));
           Files.write(localDir.resolve("outside.dtd"), DTD.getBytes(StandardCharsets.UTF_8));
-          Files.write(subDir.resolve("configure_9_0.dtd"), DTD.getBytes(StandardCharsets.UTF_8));
+          Files.write(subDir.resolve("nested_rules.dtd"), DTD.getBytes(StandardCharsets.UTF_8));
+          Files.write(
+              subDir.resolve("configure_9_0.dtd"),
+              "<!ENTITY % p 'x'><!ENTITY % unused '%p;'><!ENTITY % dt SYSTEM 'nested_rules.dtd'>%dt;"
+                  .getBytes(StandardCharsets.UTF_8));
           Path localXml = subDir.resolve("jetty.xml");
           Files.write(localXml, "<!DOCTYPE order SYSTEM 'configure_9_0.dtd'><order/>".getBytes(StandardCharsets.UTF_8));
           expectBoxes(factory.newDocumentBuilder().parse(localXml.toFile()));
@@ -124,6 +129,7 @@ public final class XmlResolutionCheck {
           Files.deleteIfExists(localDir.resolve("etc/traversal.xml"));
           Files.deleteIfExists(localDir.resolve("etc/jetty.xml"));
           Files.deleteIfExists(localDir.resolve("etc/configure_9_0.dtd"));
+          Files.deleteIfExists(localDir.resolve("etc/nested_rules.dtd"));
           Files.deleteIfExists(localDir.resolve("etc"));
           Files.deleteIfExists(localDir.resolve("outside.dtd"));
           Files.deleteIfExists(localDir);

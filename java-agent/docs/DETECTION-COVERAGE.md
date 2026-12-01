@@ -10,7 +10,7 @@
 |--------|------:|
 | Hook families (instrumentation points) | 32 |
 | Detector capabilities (public `detect*` entry points) | 43 |
-| Algorithm signatures asserted in acceptance scripts | 177 |
+| Algorithm signatures asserted in acceptance scripts | 178 |
 | End-to-end vulnerability acceptance scenarios | 139 |
 | JDK lines exercised | 6 |
 | Primary rule ids defined, not wired (in none of the counts above) | 18 |
@@ -413,6 +413,7 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `java8_command_execution_shell_meta`
 - `java8_deserialization_fastjson_resource_url`
 - `java8_deserialization_gadget_class`
+- `java8_directory_userinput`
 - `java8_el_runtime_execution`
 - `java8_file_generated_plot_script_command`
 - `java8_file_script_write`

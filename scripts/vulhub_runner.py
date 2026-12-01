@@ -956,6 +956,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shard", default=None, help="Run shard INDEX/TOTAL (e.g. 1/8) for parallel CI matrix jobs.")
     parser.add_argument("--resume", default=None, help="Skip targets already marked passed in a previous summary.json.")
     parser.add_argument("--stale-only", action="store_true", help="Skip targets already freshly passed in verified-state.json for current script + agent sources.")
+    parser.add_argument("--never-run-only", action="store_true", help="Select only targets not yet recorded as passed in verified-state.json (never_run or failed).")
     parser.add_argument("--status", action="store_true", help="Print machine-verified freshness summary from verified-state.json and exit.")
     parser.add_argument("--skip-legacy", action="store_true", help="Skip Java 6/7 *-legacy.sh boundary scripts.")
     parser.add_argument("--only-legacy", action="store_true", help="Run only Java 6/7 *-legacy.sh boundary scripts.")
@@ -1000,6 +1001,10 @@ def main(argv: list[str] | None = None) -> int:
     verified_targets = load_verified_state(cache_dir)
     if args.stale_only and not args.status:
         globally_selected = [s for s in globally_selected if target_freshness(s, verified_targets) != "fresh_passed"]
+    elif args.never_run_only and not args.status:
+        globally_selected = [
+            s for s in globally_selected if target_freshness(s, verified_targets) in ("never_run", "failed")
+        ]
     recorded_durations = {
         k: float(v["duration_sec"])
         for k, v in verified_targets.items()

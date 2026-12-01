@@ -2484,7 +2484,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 ### Apache CXF / Druid / Kafka
 
 - [x] Apache CXF - CVE-2024-28752 Aegis/JAXB XOP `href` file/SSRF reference (`xop_attachment_cxf_cve_2024_28752_aegis_file_read`; real Java8 acceptance: `acceptance/vulhub/apache-cxf/java8.sh` blocks `java8_file_sensitive_read` (`attachment_file_open`) through both `org.apache.cxf.aegis.type.mtom.AttachmentUtil` and core `org.apache.cxf.attachment.AttachmentUtil.getAttachmentDataSource`)
-- [x] Apache Druid - CVE-2021-25646 JavaScript sampler execution (`request_druid_cve_2021_25646_javascript_sampler`; real Java8 acceptance: `acceptance/vulhub/apache-druid/java8.sh` blocks `java8_script_engine_runtime_execution`)
+- [x] Apache Druid - CVE-2021-25646 JavaScript sampler execution (`request_druid_cve_2021_25646_javascript_sampler`; real Java8 acceptance: `acceptance/vulhub/apache-druid/java8.sh` blocks `java8_directory_userinput` on the `/etc` firehose before reaching `java8_script_engine_runtime_execution`)
 - [x] Apache Druid / Kafka - CVE-2023-25194 JAAS JNDI sampler config (`jndi_kafka_cve_2023_25194_druid_sampler_jaas`; real Java8 acceptance: `acceptance/vulhub/apache-druid/25194-java8.sh` blocks `java8_jaas_jndi_remote_provider` before the directory lookup reaches the LDAP listener)
 
 ### Apereo CAS / Java RMI / JMeter / Log4j
