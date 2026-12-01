@@ -998,6 +998,8 @@ def main(argv: list[str] | None = None) -> int:
 
     cache_dir = resolve_cache_dir(args.cache_dir)
     verified_targets = load_verified_state(cache_dir)
+    if args.stale_only and not args.status:
+        globally_selected = [s for s in globally_selected if target_freshness(s, verified_targets) != "fresh_passed"]
     recorded_durations = {
         k: float(v["duration_sec"])
         for k, v in verified_targets.items()
@@ -1021,9 +1023,6 @@ def main(argv: list[str] | None = None) -> int:
                 more = f" (+{len(buckets[label]) - 10} more)" if len(buckets[label]) > 10 else ""
                 print(f"  {label}: {preview}{more}")
         return 0
-
-    if args.stale_only:
-        selected = [s for s in selected if target_freshness(s, verified_targets) != "fresh_passed"]
 
     if args.list:
         for s in selected:

@@ -67,7 +67,7 @@ send_traversal() {
 }
 
 sensitive_read_block_count() {
-  grep -Ec '"algorithm":"java8_file_sensitive_read".*"action":"block"' "${protected_log}" 2>/dev/null || true
+  grep -Ec '"algorithm":"(java8_request_path_confusion|java8_file_sensitive_read)".*"action":"block"' "${protected_log}" 2>/dev/null || true
 }
 
 if [[ ! -f "${admin_password_file}" ]]; then

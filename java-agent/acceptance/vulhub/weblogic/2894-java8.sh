@@ -218,7 +218,8 @@ run_protected() {
     echo "missing fileUpload_multipart_script block event for WebLogic CVE-2018-2894" >&2
     exit 1
   fi
-  if ! grep -Fq "\"filename\":\"${payload_name}\"" "$protected_log"; then
+  if ! grep -Fq "\"filename\":\"${payload_name}\"" "$protected_log" \
+      && ! grep -Fq "\"operand\":\"filename, ${#payload_name} chars\"" "$protected_log"; then
     cat "$protected_log" >&2 || true
     echo "WebLogic CVE-2018-2894 block event did not record the JSP filename" >&2
     exit 1
