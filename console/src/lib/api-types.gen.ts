@@ -237,6 +237,22 @@ export interface components {
       ids: string[];
       count: number;
     };
+    EventCaseExportRequest: {
+      kind: "benign" | "attack";
+      case_name?: string;
+      include_toml?: boolean;
+    };
+    EventCaseExportResponse: {
+      event_id: string;
+      kind: "benign" | "attack";
+      hook: string;
+      algorithm: string;
+      rule_family: string;
+      case_name: string;
+      sanitized_case: Record<string, unknown>;
+      toml_preview?: string;
+      redacted_fields: string[];
+    };
     SecurityEventInput: {
       application_id: string;
       environment_id: string;
@@ -1019,6 +1035,14 @@ export interface paths {
       requestBody: components["schemas"]["SecurityEventInput"];
       responses: {
         "202": components["schemas"]["SecurityEvent"];
+      };
+    };
+  };
+  "/api/v1/events/{event_id}/export-case": {
+    post: {
+      requestBody: components["schemas"]["EventCaseExportRequest"];
+      responses: {
+        "200": components["schemas"]["EventCaseExportResponse"];
       };
     };
   };

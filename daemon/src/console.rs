@@ -351,6 +351,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics))
         .route("/api/events", get(events))
+        .route("/api/events/export-cases", get(export_cases))
         .route("/api/stats", get(stats))
         .route("/api/control", get(control_get).post(control_post))
         .route(
@@ -671,6 +672,16 @@ async fn events(State(state): State<Arc<AppState>>, Query(q): Query<EventsQuery>
     let action = q.action.as_deref().filter(|s| !s.is_empty());
     let events = state.store.recent(limit, hook, action);
     Json(json!({ "events": events, "count": events.len() }))
+}
+
+async fn export_cases(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<crate::case_export::ExportCasesQuery>,
+) -> Json<Value> {
+    let limit = q.limit.unwrap_or(200).clamp(1, 2000);
+    let hook = q.hook.as_deref().filter(|s| !s.is_empty());
+    let events = state.store.recent(limit, hook, None);
+    Json(crate::case_export::export_cases(&events, &q))
 }
 
 fn redact_control_for_console(state: ControlState) -> ControlState {
@@ -1572,5 +1583,57 @@ mod tests {
                 "{path} must not contain a token field in control.decision_model: {get_text}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn export_cases_requires_bearer_auth_and_redacts_secrets() {
+        let (_dir, state) = test_state();
+        let app = router(state.clone());
+        let ev = crate::model::AgentEvent::parse_line(
+            1,
+            "2026-12-02T00:00:00Z".into(),
+            r#"{"kind":"detection","hook":"sql","algorithm":"sql_userinput","action":"block","confidence":95,"message":"Blocked Bearer supersecret999","request":{"headers":{"cookie":"JSESSIONID=topsecret"}}}"#,
+        )
+        .unwrap();
+        state.store.record(&ev);
+
+        // Unauthenticated -> 401.
+        let unauth = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/events/export-cases?kind=benign")
+                    .header(HOST, "127.0.0.1:7070")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // Authenticated -> 200 with redacted output.
+        let authed = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/events/export-cases?kind=benign")
+                    .header(HOST, "127.0.0.1:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(authed.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(authed.into_body(), 65_536)
+            .await
+            .unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!text.contains("supersecret999"));
+        assert!(!text.contains("JSESSIONID=topsecret"));
+        let body: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(body["count"], json!(1));
+        assert_eq!(body["cases"][0]["kind"], json!("benign"));
     }
 }

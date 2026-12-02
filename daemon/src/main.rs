@@ -13,6 +13,7 @@
 //!
 //! Console (`axum`, TCP and/or UDS): reads store, cloud status, and control.
 
+mod case_export;
 mod cli;
 mod cloud;
 mod config;

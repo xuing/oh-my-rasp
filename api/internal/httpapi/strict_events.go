@@ -165,6 +165,27 @@ func (s *strictServer) GetApiV1EventsError(ctx context.Context, request generate
 	}, nil
 }
 
+func (s *strictServer) PostApiV1EventsEventIdExportCase(ctx context.Context, request generated.PostApiV1EventsEventIdExportCaseRequestObject) (generated.PostApiV1EventsEventIdExportCaseResponseObject, error) {
+	if request.Body == nil || strings.TrimSpace(request.EventId) == "" {
+		return nil, control.ErrInvalid
+	}
+	events, err := s.server.store.ListEvents(ctx, control.SecurityEventQuery{IncludeDeleted: true, Limit: 1000})
+	if err != nil {
+		return nil, err
+	}
+	targetID := strings.TrimSpace(request.EventId)
+	for _, ev := range events {
+		if ev.ID == targetID {
+			exported, buildErr := buildEventCaseExport(ev, *request.Body)
+			if buildErr != nil {
+				return nil, buildErr
+			}
+			return generated.PostApiV1EventsEventIdExportCase200JSONResponse(exported), nil
+		}
+	}
+	return nil, control.ErrNotFound
+}
+
 func (s *strictServer) GetApiV1EventsRecycleBin(ctx context.Context, request generated.GetApiV1EventsRecycleBinRequestObject) (generated.GetApiV1EventsRecycleBinResponseObject, error) {
 	events, err := s.server.store.ListEvents(ctx, controlRecycleBinEventQueryFromParams(request.Params))
 	if err != nil {

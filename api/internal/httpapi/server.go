@@ -489,6 +489,9 @@ func (s *Server) Routes() http.Handler {
 				}
 				strict.GetApiV1EventsRecycleBin(w, r, params)
 			})
+			private.With(s.requirePermission(permissionReadEvents)).Post("/events/{event_id}/export-case", func(w http.ResponseWriter, r *http.Request) {
+				strict.PostApiV1EventsEventIdExportCase(w, r, chi.URLParam(r, "event_id"))
+			})
 			private.With(s.requirePermission(permissionReadEvents)).Get("/dependencies", func(w http.ResponseWriter, r *http.Request) {
 				params, err := dependencyQueryParams(r)
 				if err != nil {

@@ -385,6 +385,42 @@ func (e EditionStatusLicenseStatus) Valid() bool {
 	}
 }
 
+// Defines values for EventCaseExportRequestKind.
+const (
+	EventCaseExportRequestKindAttack EventCaseExportRequestKind = "attack"
+	EventCaseExportRequestKindBenign EventCaseExportRequestKind = "benign"
+)
+
+// Valid indicates whether the value is a known member of the EventCaseExportRequestKind enum.
+func (e EventCaseExportRequestKind) Valid() bool {
+	switch e {
+	case EventCaseExportRequestKindAttack:
+		return true
+	case EventCaseExportRequestKindBenign:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventCaseExportResponseKind.
+const (
+	EventCaseExportResponseKindAttack EventCaseExportResponseKind = "attack"
+	EventCaseExportResponseKindBenign EventCaseExportResponseKind = "benign"
+)
+
+// Valid indicates whether the value is a known member of the EventCaseExportResponseKind enum.
+func (e EventCaseExportResponseKind) Valid() bool {
+	switch e {
+	case EventCaseExportResponseKindAttack:
+		return true
+	case EventCaseExportResponseKindBenign:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuleInputAction.
 const (
 	Block  RuleInputAction = "block"
@@ -1108,6 +1144,32 @@ type EnvironmentInput struct {
 	Kind *string `json:"kind,omitempty"`
 	Name string  `json:"name"`
 }
+
+// EventCaseExportRequest defines model for EventCaseExportRequest.
+type EventCaseExportRequest struct {
+	CaseName    *string                    `json:"case_name,omitempty"`
+	IncludeToml *bool                      `json:"include_toml,omitempty"`
+	Kind        EventCaseExportRequestKind `json:"kind"`
+}
+
+// EventCaseExportRequestKind defines model for EventCaseExportRequest.Kind.
+type EventCaseExportRequestKind string
+
+// EventCaseExportResponse defines model for EventCaseExportResponse.
+type EventCaseExportResponse struct {
+	Algorithm      string                      `json:"algorithm"`
+	CaseName       string                      `json:"case_name"`
+	EventId        string                      `json:"event_id"`
+	Hook           string                      `json:"hook"`
+	Kind           EventCaseExportResponseKind `json:"kind"`
+	RedactedFields []string                    `json:"redacted_fields"`
+	RuleFamily     string                      `json:"rule_family"`
+	SanitizedCase  map[string]any              `json:"sanitized_case"`
+	TomlPreview    *string                     `json:"toml_preview,omitempty"`
+}
+
+// EventCaseExportResponseKind defines model for EventCaseExportResponse.Kind.
+type EventCaseExportResponseKind string
 
 // EventRecycleBinAction defines model for EventRecycleBinAction.
 type EventRecycleBinAction struct {
@@ -1921,6 +1983,9 @@ type PostApiV1EventsRecycleBinPurgeJSONRequestBody = EventRecycleBinAction
 // PostApiV1EventsRecycleBinRestoreJSONRequestBody defines body for PostApiV1EventsRecycleBinRestore for application/json ContentType.
 type PostApiV1EventsRecycleBinRestoreJSONRequestBody = EventRecycleBinAction
 
+// PostApiV1EventsEventIdExportCaseJSONRequestBody defines body for PostApiV1EventsEventIdExportCase for application/json ContentType.
+type PostApiV1EventsEventIdExportCaseJSONRequestBody = EventCaseExportRequest
+
 // PostApiV1MaintenanceCleanupJSONRequestBody defines body for PostApiV1MaintenanceCleanup for application/json ContentType.
 type PostApiV1MaintenanceCleanupJSONRequestBody = MaintenanceCleanupRequest
 
@@ -2106,6 +2171,9 @@ type ServerInterface interface {
 
 	// (POST /api/v1/events/recycle-bin/restore)
 	PostApiV1EventsRecycleBinRestore(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/events/{event_id}/export-case)
+	PostApiV1EventsEventIdExportCase(w http.ResponseWriter, r *http.Request, eventId string)
 
 	// (POST /api/v1/maintenance/cleanup)
 	PostApiV1MaintenanceCleanup(w http.ResponseWriter, r *http.Request)
@@ -2430,6 +2498,11 @@ func (_ Unimplemented) PostApiV1EventsRecycleBinPurge(w http.ResponseWriter, r *
 
 // (POST /api/v1/events/recycle-bin/restore)
 func (_ Unimplemented) PostApiV1EventsRecycleBinRestore(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /api/v1/events/{event_id}/export-case)
+func (_ Unimplemented) PostApiV1EventsEventIdExportCase(w http.ResponseWriter, r *http.Request, eventId string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5225,6 +5298,32 @@ func (siw *ServerInterfaceWrapper) PostApiV1EventsRecycleBinRestore(w http.Respo
 	handler.ServeHTTP(w, r)
 }
 
+// PostApiV1EventsEventIdExportCase operation middleware
+func (siw *ServerInterfaceWrapper) PostApiV1EventsEventIdExportCase(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "event_id" -------------
+	var eventId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "event_id", chi.URLParam(r, "event_id"), &eventId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "event_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostApiV1EventsEventIdExportCase(w, r, eventId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PostApiV1MaintenanceCleanup operation middleware
 func (siw *ServerInterfaceWrapper) PostApiV1MaintenanceCleanup(w http.ResponseWriter, r *http.Request) {
 
@@ -6022,6 +6121,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/events/error", wrapper.PostApiV1EventsError)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/events/{event_id}/export-case", wrapper.PostApiV1EventsEventIdExportCase)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/events/recycle-bin", wrapper.GetApiV1EventsRecycleBin)
@@ -7187,6 +7289,29 @@ func (response PostApiV1EventsRecycleBinRestore200JSONResponse) VisitPostApiV1Ev
 	return err
 }
 
+type PostApiV1EventsEventIdExportCaseRequestObject struct {
+	EventId string `json:"event_id"`
+	Body    *PostApiV1EventsEventIdExportCaseJSONRequestBody
+}
+
+type PostApiV1EventsEventIdExportCaseResponseObject interface {
+	VisitPostApiV1EventsEventIdExportCaseResponse(w http.ResponseWriter) error
+}
+
+type PostApiV1EventsEventIdExportCase200JSONResponse EventCaseExportResponse
+
+func (response PostApiV1EventsEventIdExportCase200JSONResponse) VisitPostApiV1EventsEventIdExportCaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PostApiV1MaintenanceCleanupRequestObject struct {
 	Body *PostApiV1MaintenanceCleanupJSONRequestBody
 }
@@ -7858,6 +7983,9 @@ type StrictServerInterface interface {
 
 	// (POST /api/v1/events/recycle-bin/restore)
 	PostApiV1EventsRecycleBinRestore(ctx context.Context, request PostApiV1EventsRecycleBinRestoreRequestObject) (PostApiV1EventsRecycleBinRestoreResponseObject, error)
+
+	// (POST /api/v1/events/{event_id}/export-case)
+	PostApiV1EventsEventIdExportCase(ctx context.Context, request PostApiV1EventsEventIdExportCaseRequestObject) (PostApiV1EventsEventIdExportCaseResponseObject, error)
 
 	// (POST /api/v1/maintenance/cleanup)
 	PostApiV1MaintenanceCleanup(ctx context.Context, request PostApiV1MaintenanceCleanupRequestObject) (PostApiV1MaintenanceCleanupResponseObject, error)
@@ -9411,6 +9539,39 @@ func (sh *strictHandler) PostApiV1EventsRecycleBinRestore(w http.ResponseWriter,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PostApiV1EventsRecycleBinRestoreResponseObject); ok {
 		if err := validResponse.VisitPostApiV1EventsRecycleBinRestoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PostApiV1EventsEventIdExportCase operation middleware
+func (sh *strictHandler) PostApiV1EventsEventIdExportCase(w http.ResponseWriter, r *http.Request, eventId string) {
+	var request PostApiV1EventsEventIdExportCaseRequestObject
+
+	request.EventId = eventId
+
+	var body PostApiV1EventsEventIdExportCaseJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostApiV1EventsEventIdExportCase(ctx, request.(PostApiV1EventsEventIdExportCaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostApiV1EventsEventIdExportCase")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostApiV1EventsEventIdExportCaseResponseObject); ok {
+		if err := validResponse.VisitPostApiV1EventsEventIdExportCaseResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
