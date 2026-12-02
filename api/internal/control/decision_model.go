@@ -12,14 +12,14 @@ import (
 )
 
 const (
-	SettingKeyDecisionModel      = "protection.decision_model"
+	SettingKeyDecisionModel             = "protection.decision_model"
 	DefaultDecisionModelProvider        = "jev"
 	DefaultDecisionModelEndpoint        = "https://api.typesafe.ai/v1/systemone"
 	DefaultDecisionModelModel           = "jev-latest"
 	DefaultOpenAIDecisionsModelEndpoint = "https://api.openai.com/v1/decisions"
 	DefaultOpenAIDecisionsModelName     = "gpt-6-luna"
-	DefaultBlockThreshold        = 0.85
-	DefaultLogThreshold          = 0.50
+	DefaultBlockThreshold               = 0.85
+	DefaultLogThreshold                 = 0.50
 	DefaultDecisionTimeoutMs            = 1500
 	MinDecisionTimeoutMs                = 100
 	MaxDecisionTimeoutMs                = 15000

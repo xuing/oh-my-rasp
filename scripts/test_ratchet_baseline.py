@@ -112,6 +112,7 @@ class RatchetBaselineTest(unittest.TestCase):
             (mod / "a.rs").write_text("fn a() {}\n", encoding="utf-8")
             (mod / "b.rs").write_text("fn b() {}\n", encoding="utf-8")
             (mod / "tests.rs").write_text("fn big_test() { let x = 1; }\n", encoding="utf-8")
+            (mod / "catalogue_gen.go").write_text("package pkg\nvar Generated = 123456\n", encoding="utf-8")
             expected = rb.measure_code_bytes(root, "pkg/a.rs") + rb.measure_code_bytes(root, "pkg/b.rs")
             self.assertEqual(rb.measure_code_bytes(root, "pkg/"), expected)
 

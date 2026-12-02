@@ -151,7 +151,7 @@ def strip_comments_to_code_bytes(text: str, suffix: str) -> int:
 _DIR_SOURCE_SUFFIXES = (".java", ".go", ".rs", ".ts", ".tsx", ".js", ".kt", ".py")
 
 
-def _is_test_source(path: Path) -> bool:
+def _is_excluded_from_dir_ratchet(path: Path) -> bool:
     name = path.name
     return (
         name == "tests.rs"
@@ -161,6 +161,8 @@ def _is_test_source(path: Path) -> bool:
         or name.startswith("test_")
         or name.endswith(".test.ts")
         or name.endswith(".test.tsx")
+        or name.endswith("_gen.go")
+        or name.endswith(".gen.ts")
     )
 
 
@@ -172,7 +174,7 @@ def measure_code_bytes(root: Path, rel_path: str) -> int:
         files = sorted(
             p
             for p in path.rglob("*")
-            if p.is_file() and p.suffix in _DIR_SOURCE_SUFFIXES and not _is_test_source(p)
+            if p.is_file() and p.suffix in _DIR_SOURCE_SUFFIXES and not _is_excluded_from_dir_ratchet(p)
         )
         if not files:
             raise FileNotFoundError(f"ratchet target directory has no source files: {rel_path}")
