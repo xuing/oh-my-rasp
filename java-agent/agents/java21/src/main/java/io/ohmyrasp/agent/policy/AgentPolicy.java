@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.policy;
 
+import io.ohmyrasp.agent.decision.DeclarativeRuleEngine;
 import io.ohmyrasp.agent.model.Detection;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,7 +15,7 @@ public final class AgentPolicy {
   private static final AgentPolicy EMPTY =
       new AgentPolicy(true, 0, "empty", 100, List.of(), PolicyConfig.empty(), null);
 
-  private final String rawJson;
+  private final DeclarativeRuleEngine declarativeRules;
   private final boolean loaded;
   private final int version;
   private final String status;
@@ -34,7 +35,7 @@ public final class AgentPolicy {
       int canaryPercent,
       List<PolicyRule> rules,
       PolicyConfig config, String rawJson) {
-    this.rawJson = rawJson;
+    this.declarativeRules = DeclarativeRuleEngine.fromControlAndPolicy(null, rawJson);
     this.loaded = loaded;
     this.version = version;
     this.status = status == null ? "" : status;
@@ -134,8 +135,8 @@ public final class AgentPolicy {
     return compiledPatterns.getOrDefault(algorithm, List.of());
   }
 
-  public String rawJson() {
-    return rawJson;
+  public DeclarativeRuleEngine declarativeRules() {
+    return declarativeRules;
   }
 
   public boolean loaded() {
