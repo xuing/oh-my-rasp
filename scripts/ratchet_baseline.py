@@ -7,8 +7,8 @@ structural and report invariants (zero HookRegistry instanceof branches, zero
 recorded false positives in FALSE-POSITIVE-REPORT.md, zero unmapped wired rules,
 and non-growing cross-engine rule case divergences).
 
-Ceilings can only move down via `--prune`. Passing `--against-git-ref REF` checks
-that no tracked key was deleted and no ceiling was raised relative to `REF`.
+Corpus floors can only increase and ceilings can only decrease. Passing `--against-git-ref REF` checks
+for deleted or relaxed bounds relative to `REF`.
 
 Usage:
   python3 scripts/ratchet_baseline.py --check [--against-git-ref REF] [--json PATH]
@@ -310,7 +310,7 @@ def check_monotonic_against(
                     else ""
                 )
                 violations.append(
-                    f"ratchet-monotonic: deleted {section} key {key!r} (base ceiling {base_ceiling}{hint})"
+                    f"ratchet-monotonic: deleted {section} key {key!r} (base bound {base_ceiling}{hint})"
                 )
             elif section == "floors":
                 if cand_map[cand_key] < base_ceiling:
@@ -394,10 +394,10 @@ def prune_baseline(baseline: dict, measured: dict[str, int]) -> tuple[dict, int]
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="fail when any metric exceeds its shrink-only ceiling")
-    mode.add_argument("--prune", action="store_true", help="lower ceilings to current values (never raises)")
+    mode.add_argument("--check", action="store_true", help="fail when a metric crosses its ceiling or floor")
+    mode.add_argument("--prune", action="store_true", help="tighten ceilings and floors to current measured values")
     parser.add_argument("--baseline", type=Path, default=RATCHETS_FILE, help="path to ratchets.json")
-    parser.add_argument("--against-git-ref", help="verify baseline did not raise ceilings or delete keys vs git REF")
+    parser.add_argument("--against-git-ref", help="reject removed or relaxed bounds relative to git REF")
     parser.add_argument("--json", type=Path, help="write structured JSON report to PATH")
     args = parser.parse_args()
 
@@ -421,14 +421,14 @@ def main() -> int:
         if failures:
             for item in failures:
                 print(item, file=sys.stderr)
-            print("ratchet: refusing to --prune while metrics exceed ceilings", file=sys.stderr)
+            print("ratchet: refusing to --prune while bounds are violated", file=sys.stderr)
             return 1
         updated, changed = prune_baseline(baseline, measured)
         if changed:
             args.baseline.write_text(json.dumps(updated, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            print(f"ratchet: tightened {changed} ceiling(s) in {args.baseline.relative_to(ROOT)}")
+            print(f"ratchet: tightened {changed} bound(s) in {args.baseline.relative_to(ROOT)}")
         else:
-            print("ratchet: all ceilings already tight")
+            print("ratchet: all bounds already tight")
         return 0
 
     report = {
@@ -444,7 +444,7 @@ def main() -> int:
     for item in failures:
         print(item, file=sys.stderr)
     if failures:
-        print(f"ratchet: {len(failures)} ceiling(s) exceeded", file=sys.stderr)
+        print(f"ratchet: {len(failures)} check(s) failed", file=sys.stderr)
         return 1
     extra = f" ({len(prunable)} can tighten via --prune)" if prunable else ""
     print(f"ratchet: {len(measured)} metrics OK{extra}")
