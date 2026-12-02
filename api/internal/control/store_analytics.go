@@ -27,7 +27,7 @@ func (s *MemoryStore) Overview(_ context.Context, queries ...OverviewQuery) (Ove
 		AttacksByUserAgent: map[string]int{},
 	}
 	for _, app := range s.applications {
-		if query.ApplicationID != "" && app.ID != query.ApplicationID {
+		if !query.Scope.Matches(app.ID, query.ApplicationID) {
 			continue
 		}
 		overview.ApplicationCount++
@@ -99,7 +99,7 @@ func NormalizeOverviewQuery(query OverviewQuery) OverviewQuery {
 }
 
 func overviewAgentMatches(agent Agent, query OverviewQuery) bool {
-	if query.ApplicationID != "" && agent.ApplicationID != query.ApplicationID {
+	if !query.Scope.Matches(agent.ApplicationID, query.ApplicationID) {
 		return false
 	}
 	if query.EnvironmentID != "" && agent.EnvironmentID != query.EnvironmentID {
@@ -109,7 +109,7 @@ func overviewAgentMatches(agent Agent, query OverviewQuery) bool {
 }
 
 func overviewEventMatches(event SecurityEvent, query OverviewQuery) bool {
-	if query.ApplicationID != "" && event.ApplicationID != query.ApplicationID {
+	if !query.Scope.Matches(event.ApplicationID, query.ApplicationID) {
 		return false
 	}
 	if query.EnvironmentID != "" && event.EnvironmentID != query.EnvironmentID {
@@ -325,7 +325,7 @@ func (a *performanceAccumulator) averageMemory() int64 {
 }
 
 func observabilityEventMatches(event SecurityEvent, query ObservabilityQuery) bool {
-	if query.ApplicationID != "" && event.ApplicationID != query.ApplicationID {
+	if !query.Scope.Matches(event.ApplicationID, query.ApplicationID) {
 		return false
 	}
 	if query.PolicyID != "" && event.PolicyID != query.PolicyID {

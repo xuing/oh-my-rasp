@@ -1309,18 +1309,20 @@ type PolicyRolloutInput struct {
 
 // PolicySet defines model for PolicySet.
 type PolicySet struct {
-	Active      *PolicyVersion  `json:"active,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	Description string          `json:"description"`
-	Id          string          `json:"id"`
-	Name        string          `json:"name"`
-	Versions    []PolicyVersion `json:"versions"`
+	Active        *PolicyVersion  `json:"active,omitempty"`
+	ApplicationId *string         `json:"application_id,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	Description   string          `json:"description"`
+	Id            string          `json:"id"`
+	Name          string          `json:"name"`
+	Versions      []PolicyVersion `json:"versions"`
 }
 
 // PolicySetInput defines model for PolicySetInput.
 type PolicySetInput struct {
-	Description *string `json:"description,omitempty"`
-	Name        string  `json:"name"`
+	ApplicationId *string `json:"application_id,omitempty"`
+	Description   *string `json:"description,omitempty"`
+	Name          string  `json:"name"`
 }
 
 // PolicySetList defines model for PolicySetList.
@@ -1579,13 +1581,14 @@ type TrendPoint struct {
 
 // User defines model for User.
 type User struct {
-	CreatedAt  time.Time           `json:"created_at"`
-	DisabledAt *time.Time          `json:"disabled_at,omitempty"`
-	Email      openapi_types.Email `json:"email"`
-	Id         string              `json:"id"`
-	Name       string              `json:"name"`
-	Roles      []UserRoles         `json:"roles"`
-	UpdatedAt  time.Time           `json:"updated_at"`
+	AllowedApplicationIds *[]string           `json:"allowed_application_ids,omitempty"`
+	CreatedAt             time.Time           `json:"created_at"`
+	DisabledAt            *time.Time          `json:"disabled_at,omitempty"`
+	Email                 openapi_types.Email `json:"email"`
+	Id                    string              `json:"id"`
+	Name                  string              `json:"name"`
+	Roles                 []UserRoles         `json:"roles"`
+	UpdatedAt             time.Time           `json:"updated_at"`
 }
 
 // UserRoles defines model for User.Roles.
@@ -1593,10 +1596,11 @@ type UserRoles string
 
 // UserCreate defines model for UserCreate.
 type UserCreate struct {
-	Email    openapi_types.Email `json:"email"`
-	Name     string              `json:"name"`
-	Password string              `json:"password"`
-	Roles    []UserCreateRoles   `json:"roles"`
+	AllowedApplicationIds *[]string           `json:"allowed_application_ids,omitempty"`
+	Email                 openapi_types.Email `json:"email"`
+	Name                  string              `json:"name"`
+	Password              string              `json:"password"`
+	Roles                 []UserCreateRoles   `json:"roles"`
 }
 
 // UserCreateRoles defines model for UserCreate.Roles.
@@ -1609,9 +1613,10 @@ type UserList struct {
 
 // UserUpdate defines model for UserUpdate.
 type UserUpdate struct {
-	Disabled bool              `json:"disabled"`
-	Name     string            `json:"name"`
-	Roles    []UserUpdateRoles `json:"roles"`
+	AllowedApplicationIds *[]string         `json:"allowed_application_ids,omitempty"`
+	Disabled              bool              `json:"disabled"`
+	Name                  string            `json:"name"`
+	Roles                 []UserUpdateRoles `json:"roles"`
 }
 
 // UserUpdateRoles defines model for UserUpdate.Roles.

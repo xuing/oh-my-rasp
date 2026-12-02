@@ -28,7 +28,7 @@ func (s *strictServer) GetApiV1SystemVersion(context.Context, generated.GetApiV1
 }
 
 func (s *strictServer) GetApiV1AnalyticsOverview(ctx context.Context, request generated.GetApiV1AnalyticsOverviewRequestObject) (generated.GetApiV1AnalyticsOverviewResponseObject, error) {
-	overview, err := s.server.store.Overview(ctx, control.OverviewQuery{
+	overview, err := s.server.store.Overview(ctx, control.OverviewQuery{Scope: entitlementScope(ctx),
 		ApplicationID: stringFromPointer(request.Params.ApplicationId),
 		EnvironmentID: stringFromPointer(request.Params.EnvironmentId),
 	})
@@ -39,7 +39,7 @@ func (s *strictServer) GetApiV1AnalyticsOverview(ctx context.Context, request ge
 }
 
 func (s *strictServer) GetApiV1AnalyticsObservability(ctx context.Context, request generated.GetApiV1AnalyticsObservabilityRequestObject) (generated.GetApiV1AnalyticsObservabilityResponseObject, error) {
-	query := control.ObservabilityQuery{}
+	query := control.ObservabilityQuery{Scope: entitlementScope(ctx)}
 	if request.Params.ApplicationId != nil {
 		query.ApplicationID = *request.Params.ApplicationId
 	}

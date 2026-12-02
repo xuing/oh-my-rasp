@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/declarative"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *MemoryStore) ListAlertRules(_ context.Context, queries ...AlertRuleQuery) ([]AlertRule, error) {
@@ -44,7 +45,7 @@ func (s *MemoryStore) CreateAlertRule(_ context.Context, actorID string, input A
 	return rule, nil
 }
 
-func (s *MemoryStore) UpdateAlertRule(_ context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error) {
+func (s *MemoryStore) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error) {
 	rule, err := PrepareAlertRule(input, s.now())
 	if err != nil {
 		return AlertRule{}, err
@@ -54,6 +55,9 @@ func (s *MemoryStore) UpdateAlertRule(_ context.Context, actorID string, alertRu
 	current, ok := s.alertRules[alertRuleID]
 	if !ok {
 		return AlertRule{}, ErrNotFound
+	}
+	if scope := tenancy.FromContext(ctx); !scope.Allows(current.ApplicationID) || !scope.Allows(rule.ApplicationID) {
+		return AlertRule{}, ErrForbidden
 	}
 	if rule.ApplicationID != "" {
 		if _, ok := s.applications[rule.ApplicationID]; !ok {
@@ -73,7 +77,7 @@ func (s *MemoryStore) ListAlertDeliveries(_ context.Context, queries ...AlertDel
 	defer s.mu.RUnlock()
 	deliveries := make([]AlertDelivery, 0, len(s.alertDeliveries))
 	for _, delivery := range s.alertDeliveries {
-		if query.ApplicationID != "" && delivery.ApplicationID != query.ApplicationID {
+		if !query.Scope.Matches(delivery.ApplicationID, query.ApplicationID) {
 			continue
 		}
 		deliveries = append(deliveries, delivery)
@@ -275,6 +279,9 @@ func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
 }
 
 func alertRuleMatchesQuery(rule AlertRule, query AlertRuleQuery) bool {
+	if !query.Scope.Allows(rule.ApplicationID) {
+		return false
+	}
 	if query.ApplicationID == "" {
 		return true
 	}

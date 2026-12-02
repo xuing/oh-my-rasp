@@ -18,8 +18,8 @@ func (s *Store) Overview(ctx context.Context, queries ...control.OverviewQuery) 
 		AttacksByAlgorithm: map[string]int{},
 		AttacksByUserAgent: map[string]int{},
 	}
-	applicationWhere := "WHERE organization_id = $1 AND deleted_at IS NULL"
-	applicationArgs := []any{s.organizationID}
+	appFilters, applicationArgs := query.Scope.PostgreSQL("id", []string{"organization_id = $1", "deleted_at IS NULL"}, []any{s.organizationID})
+	applicationWhere := "WHERE " + strings.Join(appFilters, " AND ")
 	if query.ApplicationID != "" {
 		applicationArgs = append(applicationArgs, query.ApplicationID)
 		applicationWhere += fmt.Sprintf(" AND id = $%d", len(applicationArgs))
@@ -106,7 +106,7 @@ func (s *Store) Overview(ctx context.Context, queries ...control.OverviewQuery) 
 	`, overview.AttacksByUserAgent, scopeArgs...); err != nil {
 		return control.Overview{}, err
 	}
-	if s.analytics != nil && query.ApplicationID == "" && query.EnvironmentID == "" {
+	if s.analytics != nil && query.Scope == nil && query.ApplicationID == "" && query.EnvironmentID == "" {
 		var deletedCount int
 		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox WHERE deleted_at IS NOT NULL`).Scan(&deletedCount); err != nil {
 			return control.Overview{}, err
@@ -153,8 +153,7 @@ func (s *Store) RecordRuleOverhead(ctx context.Context, samples []control.RuleOv
 }
 
 func overviewScopeWhere(query control.OverviewQuery) (string, []any) {
-	args := []any{}
-	clauses := []string{}
+	clauses, args := query.Scope.PostgreSQL("application_id", nil, nil)
 	if query.ApplicationID != "" {
 		args = append(args, query.ApplicationID)
 		clauses = append(clauses, fmt.Sprintf("application_id = $%d", len(args)))

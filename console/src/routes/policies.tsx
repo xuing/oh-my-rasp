@@ -6,7 +6,7 @@ import { useAppScope } from "../lib/app-context";
 import { focusStoredSection } from "../lib/focus";
 import { PageHeader, RequireApplication, Grid } from "../components/page";
 import { Badge, Button, EmptyState, Field, Mono, Panel, QueryState, SelectInput, Table, Td, TextInput, Th, SeverityTag } from "../components/ui";
-import { isPrivileged } from "../lib/session";
+import { isPrivileged, useSession } from "../lib/session";
 import { shortDateTime, titleCase } from "../lib/format";
 import { cn } from "../lib/cn";
 import { useT } from "../i18n";
@@ -41,6 +41,8 @@ function PoliciesBody({ appId }: { appId: string }) {
   const scope = useAppScope();
   const invalidate = useInvalidator();
   const privileged = isPrivileged();
+  const {user} = useSession();
+  const restricted = user?.allowed_application_ids !== undefined && !user.roles.includes("admin");
   const app = apps.data?.find((a) => a.id === appId);
   const assignedId = app?.policy_id;
   const assigned = policies.data?.find((p) => p.id === assignedId) ?? null;
@@ -72,7 +74,7 @@ function PoliciesBody({ appId }: { appId: string }) {
                 <Badge tone="signal">
                   <CircleDot className="h-3 w-3" /> v{activeVersion?.version ?? "?"} · {activeVersion?.status ?? "—"}
                 </Badge>
-                {privileged && (
+                {privileged && (!restricted || assigned.application_id === appId) && (
                   <Button variant="ghost" size="sm" onClick={() => rollback.mutate(assigned.id)} disabled={rollback.isPending}>
                     <RotateCcw className="h-3.5 w-3.5" /> {t("Rollback")}
                   </Button>
@@ -101,9 +103,10 @@ function PoliciesBody({ appId }: { appId: string }) {
 
       {privileged && (
         <Grid className="xl:grid-cols-[0.85fr_1.15fr]">
-          <CreatePolicyPanel />
+          <CreatePolicyPanel appId={appId} restricted={restricted} />
           <PolicyEditorPanel
             key={selectedPolicy?.id}
+            restricted={restricted}
             policies={policies.data ?? []}
             selectedPolicy={selectedPolicy}
             selectedPolicyId={selectedPolicyId}
@@ -191,13 +194,14 @@ function VersionHistory({
   );
 }
 
-function CreatePolicyPanel() {
+function CreatePolicyPanel({ appId, restricted }: {appId: string; restricted: boolean}) {
+  const [shared,setShared] = useState(true);
   const t = useT();
   const invalidate = useInvalidator();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const create = useMutation({
-    mutationFn: () => api.createPolicy({ name: name.trim(), description: description.trim() || undefined }),
+    mutationFn: () => api.createPolicy({ application_id: restricted || !shared ? appId : undefined, name: name.trim(), description: description.trim() || undefined }),
     onSuccess: () => {
       setName("");
       setDescription("");
@@ -213,6 +217,11 @@ function CreatePolicyPanel() {
           if (name.trim()) create.mutate();
         }}
       >
+        {!restricted && <Field label={t("Policy ownership")}>
+          <SelectInput value={shared ? "shared" : "app"} onChange={e => setShared(e.target.value === "shared")}>
+            <option value="shared">{t("Organization-wide")}</option><option value="app">{t("Current application")}</option>
+          </SelectInput>
+        </Field>}
         <Field label={t("Name")}>
           <TextInput value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
@@ -228,6 +237,7 @@ function CreatePolicyPanel() {
 }
 
 function PolicyEditorPanel({
+  restricted,
   policies,
   selectedPolicy,
   selectedPolicyId,
@@ -236,6 +246,7 @@ function PolicyEditorPanel({
   environmentId,
   sampleEvent
 }: {
+  restricted: boolean;
   policies: PolicySet[];
   selectedPolicy: PolicySet | null;
   selectedPolicyId: string;
@@ -318,7 +329,7 @@ function PolicyEditorPanel({
     }
   });
 
-  const disabled = !selectedPolicy;
+  const disabled = !selectedPolicy || (restricted && selectedPolicy.application_id !== appId);
   return (
     <Panel title={t("Rule authoring")} eyebrow={t("Validate · test · rollout")} data-section="algorithm" tabIndex={-1}>
       <div className="space-y-4">

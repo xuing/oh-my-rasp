@@ -207,12 +207,7 @@ func (s *MemoryStore) PurgeDeletedEvents(_ context.Context, actorID string, requ
 }
 
 func NormalizeSecurityEventQuery(query SecurityEventQuery) SecurityEventQuery {
-	if query.Limit <= 0 {
-		query.Limit = 500
-	}
-	if query.Limit > 1000 {
-		query.Limit = 1000
-	}
+	query.Limit = listLimit(query.Limit)
 	return query
 }
 
@@ -235,7 +230,7 @@ func SecurityEventMatchesQuery(event SecurityEvent, query SecurityEventQuery) bo
 		event.OccurredAt.Equal(query.CursorOccurredAt) && (query.CursorID == "" || event.ID >= query.CursorID)) {
 		return false
 	}
-	return (query.ID == "" || query.ID == event.ID) &&
+	return query.Scope.Allows(event.ApplicationID) && (query.ID == "" || query.ID == event.ID) &&
 		(query.Type == "" || query.Type == event.Type) &&
 		(query.ApplicationID == "" || query.ApplicationID == event.ApplicationID) &&
 		(query.EnvironmentID == "" || query.EnvironmentID == event.EnvironmentID) &&
@@ -245,4 +240,11 @@ func SecurityEventMatchesQuery(event SecurityEvent, query SecurityEventQuery) bo
 		(query.Hook == "" || query.Hook == event.Hook) &&
 		(query.OccurredAfter.IsZero() || !event.OccurredAt.Before(query.OccurredAfter)) &&
 		(query.OccurredBefore.IsZero() || !event.OccurredAt.After(query.OccurredBefore))
+}
+
+func listLimit(limit int) int {
+	if limit <= 0 {
+		return 500
+	}
+	return min(limit, 1000)
 }

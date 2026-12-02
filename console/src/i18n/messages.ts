@@ -8,6 +8,11 @@ import type { Lang } from "./index";
 type Table = Record<string, string>;
 
 const zh: Table = {
+  "Policy ownership": "策略归属",
+  "Organization-wide": "全组织",
+  "Current application": "当前应用",
+  "Selected applications": "所选应用",
+  "Application access": "应用访问权限",
   "Export regression case": "导出回归用例",
   "Case kind": "用例类型",
   "Benign (false positive)": "正常行为（误报）",
@@ -499,6 +504,11 @@ const zh: Table = {
 };
 
 const ja: Table = {
+  "Policy ownership": "ポリシーの所有範囲",
+  "Organization-wide": "組織全体",
+  "Current application": "現在のアプリケーション",
+  "Selected applications": "選択したアプリケーション",
+  "Application access": "アプリケーションのアクセス権",
   "Export regression case": "回帰テストケースをエクスポート",
   "Case kind": "ケースの種類",
   "Benign (false positive)": "正常（誤検知）",

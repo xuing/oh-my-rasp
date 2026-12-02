@@ -813,7 +813,7 @@ func sqlPlaceholders(start int, count int) string {
 }
 
 func eventFilters(query control.SecurityEventQuery, where ...string) ([]string, []any) {
-	var args []any
+	where, args := query.Scope.PostgreSQL("application_id", where, nil)
 	addFilter := func(column string, value any) {
 		args = append(args, value)
 		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))

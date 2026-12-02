@@ -84,7 +84,7 @@ func (s *MemoryStore) DependencySummary(_ context.Context, queries ...Dependency
 		VulnerabilitiesBySeverity: map[string]int{},
 	}
 	for _, dep := range s.dependencies {
-		if query.ApplicationID != "" && dep.ApplicationID != query.ApplicationID {
+		if !query.Scope.Matches(dep.ApplicationID, query.ApplicationID) {
 			continue
 		}
 		if query.AgentID != "" && dep.AgentID != query.AgentID {
@@ -109,17 +109,12 @@ func NormalizeDependencyQuery(query DependencyQuery) DependencyQuery {
 	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
 	query.AgentID = strings.TrimSpace(query.AgentID)
 	query.VulnerabilitySeverity = strings.ToLower(strings.TrimSpace(query.VulnerabilitySeverity))
-	if query.Limit <= 0 {
-		query.Limit = 500
-	}
-	if query.Limit > 1000 {
-		query.Limit = 1000
-	}
+	query.Limit = listLimit(query.Limit)
 	return query
 }
 
 func DependencyMatchesQuery(dep Dependency, query DependencyQuery) bool {
-	if query.ApplicationID != "" && dep.ApplicationID != query.ApplicationID {
+	if !query.Scope.Matches(dep.ApplicationID, query.ApplicationID) {
 		return false
 	}
 	if query.AgentID != "" && dep.AgentID != query.AgentID {
@@ -209,17 +204,12 @@ func NormalizeBaselineFindingQuery(query BaselineFindingQuery) BaselineFindingQu
 	query.Severity = strings.ToLower(strings.TrimSpace(query.Severity))
 	query.Status = strings.ToLower(strings.TrimSpace(query.Status))
 	query.Category = strings.ToLower(strings.TrimSpace(query.Category))
-	if query.Limit <= 0 {
-		query.Limit = 500
-	}
-	if query.Limit > 1000 {
-		query.Limit = 1000
-	}
+	query.Limit = listLimit(query.Limit)
 	return query
 }
 
 func BaselineFindingMatchesQuery(finding BaselineFinding, query BaselineFindingQuery) bool {
-	if query.ApplicationID != "" && finding.ApplicationID != query.ApplicationID {
+	if !query.Scope.Matches(finding.ApplicationID, query.ApplicationID) {
 		return false
 	}
 	if query.EnvironmentID != "" && finding.EnvironmentID != query.EnvironmentID {

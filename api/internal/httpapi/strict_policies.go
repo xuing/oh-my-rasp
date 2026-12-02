@@ -10,10 +10,7 @@ import (
 )
 
 func (s *strictServer) GetApiV1Policies(ctx context.Context, _ generated.GetApiV1PoliciesRequestObject) (generated.GetApiV1PoliciesResponseObject, error) {
-	// TODO(tenant-isolation): scope policies to the caller's tenant instead of
-	// listing all policy sets. Tracked as finding no-application-tenant-isolation
-	// (deferred to a dedicated PR).
-	policies, err := s.server.store.ListPolicies(ctx)
+	policies, err := s.visiblePolicies(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +27,7 @@ func (s *strictServer) PostApiV1Policies(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
-	input := control.PolicySet{Name: request.Body.Name}
+	input := control.PolicySet{ApplicationID: stringFromPointer(request.Body.ApplicationId), Name: request.Body.Name}
 	if request.Body.Description != nil {
 		input.Description = *request.Body.Description
 	}
@@ -142,7 +139,7 @@ func openAPIPolicySet(policy control.PolicySet) generated.PolicySet {
 		active = &converted
 	}
 	return generated.PolicySet{
-		Id:          policy.ID,
+		ApplicationId: optionalString(policy.ApplicationID), Id: policy.ID,
 		Name:        policy.Name,
 		Description: policy.Description,
 		CreatedAt:   policy.CreatedAt,

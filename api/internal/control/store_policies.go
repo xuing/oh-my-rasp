@@ -24,6 +24,11 @@ func (s *MemoryStore) CreatePolicy(_ context.Context, actorID string, input Poli
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if input.ApplicationID != "" {
+		if _, ok := s.applications[input.ApplicationID]; !ok {
+			return PolicySet{}, ErrNotFound
+		}
+	}
 	input.ID = newID("pol")
 	input.CreatedAt = s.now()
 	input.Versions = []PolicyVersion{}
@@ -135,6 +140,9 @@ func (s *MemoryStore) RolloutPolicy(_ context.Context, actorID string, policyID 
 	}
 	if err := s.validatePolicyRolloutScope(&rollout); err != nil {
 		return PolicySet{}, err
+	}
+	if policy.ApplicationID != "" && policy.ApplicationID != rollout.ApplicationID {
+		return PolicySet{}, ErrForbidden
 	}
 	for i := range policy.Versions {
 		if policy.Versions[i].Version == rollout.Version {

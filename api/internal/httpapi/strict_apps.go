@@ -9,10 +9,7 @@ import (
 )
 
 func (s *strictServer) GetApiV1Applications(ctx context.Context, _ generated.GetApiV1ApplicationsRequestObject) (generated.GetApiV1ApplicationsResponseObject, error) {
-	// TODO(tenant-isolation): scope this listing to the caller's tenant/application
-	// grants instead of returning every application. Tracked as finding
-	// no-application-tenant-isolation (deferred to a dedicated PR).
-	applications, err := s.server.store.ListApplications(ctx)
+	applications, err := s.visibleApplications(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +34,7 @@ func (s *strictServer) PostApiV1Applications(ctx context.Context, request genera
 }
 
 func (s *strictServer) GetApiV1ApplicationsExport(ctx context.Context, _ generated.GetApiV1ApplicationsExportRequestObject) (generated.GetApiV1ApplicationsExportResponseObject, error) {
-	applications, err := s.server.store.ListApplications(ctx)
+	applications, err := s.visibleApplications(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -129,10 +126,7 @@ func (s *strictServer) PostApiV1ApplicationsAppIDSecretRotate(ctx context.Contex
 }
 
 func (s *strictServer) GetApiV1Agents(ctx context.Context, request generated.GetApiV1AgentsRequestObject) (generated.GetApiV1AgentsResponseObject, error) {
-	// TODO(tenant-isolation): restrict to applications the caller is entitled to;
-	// the application_id filter here is caller-supplied, not enforced. Tracked as
-	// finding no-application-tenant-isolation (deferred to a dedicated PR).
-	agents, err := s.server.store.ListAgents(ctx, control.AgentQuery{
+	agents, err := s.server.store.ListAgents(ctx, control.AgentQuery{Scope: entitlementScope(ctx),
 		ApplicationID: stringFromPointer(request.Params.ApplicationId),
 		EnvironmentID: stringFromPointer(request.Params.EnvironmentId),
 	})

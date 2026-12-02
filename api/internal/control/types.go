@@ -2,6 +2,7 @@ package control
 
 import (
 	"github.com/ohmyrasp/control-plane/internal/declarative"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"time"
 )
 
@@ -22,14 +23,15 @@ type Organization struct {
 }
 
 type User struct {
-	ID           string     `json:"id"`
-	Email        string     `json:"email"`
-	Name         string     `json:"name"`
-	PasswordHash string     `json:"-"`
-	Roles        []Role     `json:"roles"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	DisabledAt   *time.Time `json:"disabled_at,omitempty"`
+	AllowedApplicationIDs tenancy.Scope `json:"allowed_application_ids,omitempty"`
+	ID                    string        `json:"id"`
+	Email                 string        `json:"email"`
+	Name                  string        `json:"name"`
+	PasswordHash          string        `json:"-"`
+	Roles                 []Role        `json:"roles"`
+	CreatedAt             time.Time     `json:"created_at"`
+	UpdatedAt             time.Time     `json:"updated_at"`
+	DisabledAt            *time.Time    `json:"disabled_at,omitempty"`
 }
 
 type UserQuery struct {
@@ -115,6 +117,7 @@ type Agent struct {
 }
 
 type AgentQuery struct {
+	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
 	EnvironmentID string `json:"environment_id,omitempty"`
 }
@@ -140,12 +143,13 @@ type Rule struct {
 }
 
 type PolicySet struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	CreatedAt   time.Time       `json:"created_at"`
-	Active      *PolicyVersion  `json:"active,omitempty"`
-	Versions    []PolicyVersion `json:"versions"`
+	ApplicationID string          `json:"application_id,omitempty"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Description   string          `json:"description"`
+	CreatedAt     time.Time       `json:"created_at"`
+	Active        *PolicyVersion  `json:"active,omitempty"`
+	Versions      []PolicyVersion `json:"versions"`
 }
 
 type PolicyVersion struct {
@@ -195,6 +199,7 @@ type SecurityEvent struct {
 const DefaultAgentOfflineTTL = 90 * time.Second
 
 type SecurityEventQuery struct {
+	tenancy.Scope    `json:"-"`
 	ID               string    `json:"-"`
 	Type             string    `json:"type,omitempty"`
 	ApplicationID    string    `json:"application_id,omitempty"`
@@ -244,6 +249,7 @@ type DependencyVulnerability struct {
 }
 
 type DependencyQuery struct {
+	tenancy.Scope         `json:"-"`
 	ApplicationID         string    `json:"application_id,omitempty"`
 	AgentID               string    `json:"agent_id,omitempty"`
 	Name                  string    `json:"name,omitempty"`
@@ -279,6 +285,7 @@ type BaselineFinding struct {
 }
 
 type BaselineFindingQuery struct {
+	tenancy.Scope  `json:"-"`
 	ApplicationID  string    `json:"application_id,omitempty"`
 	EnvironmentID  string    `json:"environment_id,omitempty"`
 	AgentID        string    `json:"agent_id,omitempty"`
@@ -360,6 +367,7 @@ type AlertRule struct {
 }
 
 type AlertRuleQuery struct {
+	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
 }
 
@@ -383,6 +391,7 @@ type AlertDelivery struct {
 }
 
 type AlertDeliveryQuery struct {
+	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
 }
 
@@ -401,6 +410,7 @@ type Overview struct {
 }
 
 type OverviewQuery struct {
+	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
 	EnvironmentID string `json:"environment_id,omitempty"`
 }
@@ -424,6 +434,7 @@ type RateLimitDecision struct {
 }
 
 type ObservabilityQuery struct {
+	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
 	PolicyID      string `json:"policy_id,omitempty"`
 }

@@ -55,6 +55,10 @@ func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID
 		return ErrNotFound
 	}
 	delete(s.applications, appID)
+	for id, user := range s.users {
+		user.AllowedApplicationIDs = user.AllowedApplicationIDs.Without(appID)
+		s.users[id] = user
+	}
 	for id, environment := range s.environments {
 		if environment.ApplicationID == appID {
 			delete(s.environments, id)

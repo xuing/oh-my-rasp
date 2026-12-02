@@ -47,9 +47,10 @@ func (s *strictServer) PostApiV1Users(ctx context.Context, request generated.Pos
 		return nil, control.ErrInvalid
 	}
 	user, err := s.server.store.CreateUser(ctx, userFromContext(ctx).ID, control.User{
-		Email: string(request.Body.Email),
-		Name:  request.Body.Name,
-		Roles: controlRolesFromUserCreate(request.Body.Roles),
+		AllowedApplicationIDs: scopeInput(request.Body.AllowedApplicationIds),
+		Email:                 string(request.Body.Email),
+		Name:                  request.Body.Name,
+		Roles:                 controlRolesFromUserCreate(request.Body.Roles),
 	}, request.Body.Password)
 	if err != nil {
 		return nil, err
@@ -66,9 +67,10 @@ func (s *strictServer) PutApiV1UsersUserID(ctx context.Context, request generate
 		disabledAt = &time.Time{}
 	}
 	user, err := s.server.store.UpdateUser(ctx, userFromContext(ctx).ID, request.UserID, control.User{
-		Name:       request.Body.Name,
-		Roles:      controlRolesFromUserUpdate(request.Body.Roles),
-		DisabledAt: disabledAt,
+		Name:                  request.Body.Name,
+		Roles:                 controlRolesFromUserUpdate(request.Body.Roles),
+		DisabledAt:            disabledAt,
+		AllowedApplicationIDs: scopeInput(request.Body.AllowedApplicationIds),
 	})
 	if err != nil {
 		return nil, err
@@ -85,8 +87,12 @@ func openAPISession(session control.Session) generated.Session {
 }
 
 func openAPIUser(user control.User) generated.User {
+	var scope *[]string
+	if user.AllowedApplicationIDs != nil {
+		scope = (*[]string)(&user.AllowedApplicationIDs)
+	}
 	return generated.User{
-		Id:         user.ID,
+		Id: user.ID, AllowedApplicationIds: scope,
 		Email:      openapi_types.Email(user.Email),
 		Name:       user.Name,
 		Roles:      openAPIUserRoles(user.Roles),
@@ -147,4 +153,11 @@ func controlUserQueryFromParams(params generated.GetApiV1UsersParams) control.Us
 		query.Status = string(*params.Status)
 	}
 	return query
+}
+
+func scopeInput(ids *[]string) []string {
+	if ids == nil {
+		return nil
+	}
+	return *ids
 }

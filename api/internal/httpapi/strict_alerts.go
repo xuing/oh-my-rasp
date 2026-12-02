@@ -8,7 +8,7 @@ import (
 )
 
 func (s *strictServer) GetApiV1AlertRules(ctx context.Context, request generated.GetApiV1AlertRulesRequestObject) (generated.GetApiV1AlertRulesResponseObject, error) {
-	rules, err := s.server.store.ListAlertRules(ctx, control.AlertRuleQuery{ApplicationID: stringFromPointer(request.Params.ApplicationId)})
+	rules, err := s.server.store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: entitlementScope(ctx), ApplicationID: stringFromPointer(request.Params.ApplicationId)})
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func (s *strictServer) PutApiV1AlertRulesAlertRuleID(ctx context.Context, reques
 }
 
 func (s *strictServer) GetApiV1AlertDeliveries(ctx context.Context, request generated.GetApiV1AlertDeliveriesRequestObject) (generated.GetApiV1AlertDeliveriesResponseObject, error) {
-	deliveries, err := s.server.store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{ApplicationID: stringFromPointer(request.Params.ApplicationId)})
+	deliveries, err := s.server.store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: entitlementScope(ctx), ApplicationID: stringFromPointer(request.Params.ApplicationId)})
 	if err != nil {
 		return nil, err
 	}
