@@ -36,7 +36,7 @@ public final class RuleTimer {
   private final Bucket[] buckets;
 
   public RuleTimer() {
-    Bucket[] allocated = new Bucket[RuleIds.COUNT];
+    Bucket[] allocated = new Bucket[RuleIds.COUNT + 1];
     for (int i = 0; i < allocated.length; i++) {
       allocated[i] = new Bucket();
     }
@@ -78,6 +78,12 @@ public final class RuleTimer {
     return SHARED.drainLines(windowMs, timestampJson, DEFAULT_MAX_RULES_PER_LINE);
   }
 
+  /** Catalogue rules retain their ordinal. All custom IDs share one bounded timing bucket. */
+  public static void recordDeclarative(String ruleId, boolean blocked, long elapsedNs) {
+    int ordinal = RuleIds.ordinalOf(ruleId);
+    SHARED.add(ordinal < 0 ? RuleIds.COUNT : ordinal, blocked, elapsedNs);
+  }
+
   /** Resets all counters in the shared timer (for test isolation). */
   public static void resetShared() {
     SHARED.reset();
@@ -93,9 +99,13 @@ public final class RuleTimer {
 
   /** Records one rule evaluation into this timer by precomputed {@link RuleIds} ordinal. */
   public void recordOrdinal(int ordinal, boolean blocked, long elapsedNs) {
-    if (ordinal < 0 || ordinal >= buckets.length) {
+    if (ordinal < 0 || ordinal >= RuleIds.COUNT) {
       return;
     }
+    add(ordinal, blocked, elapsedNs);
+  }
+
+  private void add(int ordinal, boolean blocked, long elapsedNs) {
     long ns = elapsedNs < 0L ? 0L : elapsedNs;
     Bucket bucket = buckets[ordinal];
     synchronized (bucket) {
@@ -164,9 +174,9 @@ public final class RuleTimer {
       }
 
       line.append("{\"hook\":\"");
-      appendJsonEscaped(line, RuleIds.hookOf(ordinal));
+      appendJsonEscaped(line, ordinal == RuleIds.COUNT ? "custom" : RuleIds.hookOf(ordinal));
       line.append("\",\"algorithm\":\"");
-      appendJsonEscaped(line, RuleIds.nameOf(ordinal));
+      appendJsonEscaped(line, ordinal == RuleIds.COUNT ? "declarative_rule" : RuleIds.nameOf(ordinal));
       line.append("\",\"executions\":")
           .append(executions)
           .append(",\"blocked\":")

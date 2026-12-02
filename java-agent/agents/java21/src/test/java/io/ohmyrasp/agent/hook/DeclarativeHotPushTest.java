@@ -71,6 +71,43 @@ public final class DeclarativeHotPushTest {
   }
 
   @Test
+  void hotRuleDecidesWhenJsonBodyArrives(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+    byte[] body = "{\"label\":\"sample\",\"password\":\"private-canary\"}".getBytes(StandardCharsets.UTF_8);
+    Path log = dir.resolve("body.jsonl");
+    PrintStream sink = new PrintStream(new ByteArrayOutputStream());
+    OhMyRaspHooks.reportTo(JsonEventLogger.newForTesting(null, log.toString(), 0, true, sink, sink));
+    System.setProperty("ohmyrasp.block", "true");
+    applyControl("{\"mode\": \"block\", \"custom_rules\": [{\"id\": \"custom_body\", \"hook\": \"request\", \"when\": [{\"field\": \"request.param.label\", \"op\": \"equals\", \"value\": \"sample\"}], \"action\": \"block\"}]}");
+    OhMyRaspHooks.enterHttpRequest(new OhMyRaspHooksRequestBodyTest.BodyRequest("/report", "application/json", body.length), null);
+    Object stream = new Object();
+    Object token = OhMyRaspHooks.enterBodyRead(stream);
+    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.exitBodyRead(body.length, token, body, 0));
+    assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.enterBodyRead(stream));
+    String recorded = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(recorded.contains("custom_body"), recorded);
+    assertFalse(recorded.contains("private-canary"), recorded);
+  }
+
+  @Test
+  void directPolicyAndControlRulesHaveIndependentLifetimes() throws Exception {
+    AgentRuntime runtime = AgentRuntime.get();
+    String rule = "{\"id\":\"direct_cmd\",\"hook\":\"command\",\"arg_contains\":\"sample\"}";
+    try {
+      applyControl("{\"custom_rules\":[" + rule.replace("command", "request") + "]}");
+      runtime.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.parse("{\"rules\":[" + rule + "]}"), "test");
+      assertTrue(runtime.declarativeRules().hasHook(io.ohmyrasp.agent.semantic.SemanticConfig.HOOK_REQUEST));
+      assertFalse(runtime.declarativeRules().hasHook(io.ohmyrasp.agent.semantic.SemanticConfig.HOOK_COMMAND));
+      restoreStartUpSettings();
+      assertTrue(runtime.declarativeRules().hasHook(io.ohmyrasp.agent.semantic.SemanticConfig.HOOK_COMMAND));
+      applyControl("{\"revision\":100}");
+      assertTrue(runtime.declarativeRules().isActive());
+    } finally {
+      runtime.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.absent(), "");
+    }
+    assertFalse(runtime.declarativeRules().isActive());
+  }
+
+  @Test
   void hotPushedRuleBlocksInBlockModeLogsInMonitorModeAndWithdrawsOnRemoval(@TempDir Path dir)
       throws Exception {
     Path logFile = dir.resolve("events.jsonl");

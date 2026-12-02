@@ -302,7 +302,7 @@ func MatchAlertRule(rule AlertRule, event SecurityEvent) bool {
 }
 
 func matchAlertClause(clause string, event SecurityEvent) bool {
-	matches := ruleConditionPattern.FindStringSubmatch(strings.TrimSpace(clause))
+	matches := declarative.ConditionPattern.FindStringSubmatch(strings.TrimSpace(clause))
 	if matches == nil {
 		return false
 	}

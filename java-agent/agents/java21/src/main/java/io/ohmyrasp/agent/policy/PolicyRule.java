@@ -41,6 +41,9 @@ public final class PolicyRule {
   }
 
   static Optional<PolicyRule> fromMap(Map<?, ?> object) {
+    if ("declarative".equalsIgnoreCase(stringField(object, "type")) || object.get("when") instanceof List<?>) {
+      return Optional.empty();
+    }
     String expression = stringField(object, "expression");
     List<PolicyCondition> conditions;
     try {

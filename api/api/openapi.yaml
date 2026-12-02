@@ -1659,10 +1659,28 @@ components:
         published_at: { type: string, format: date-time }
         config:
           $ref: "#/components/schemas/ApplicationConfig"
+    RuleType:
+      type: string
+      enum: [builtin, declarative]
+    RulePredicate:
+      type: object
+      required: [field, op, value]
+      properties:
+        field: { type: string }
+        op: { type: string }
+        value: { type: string }
     Rule:
       type: object
       required: [id, name, hook, algorithm, action, severity, expression, tags, description]
       properties:
+        type:
+          $ref: "#/components/schemas/RuleType"
+        outside_request: { type: boolean }
+        when:
+          type: array
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/RulePredicate"
         id: { type: string }
         name: { type: string }
         hook: { type: string }
@@ -1694,6 +1712,14 @@ components:
       type: object
       required: [name, hook, expression]
       properties:
+        type:
+          $ref: "#/components/schemas/RuleType"
+        outside_request: { type: boolean }
+        when:
+          type: array
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/RulePredicate"
         id: { type: string }
         name: { type: string }
         hook: { type: string }

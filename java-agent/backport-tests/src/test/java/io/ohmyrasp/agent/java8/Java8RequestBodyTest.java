@@ -80,6 +80,29 @@ final class Java8RequestBodyTest {
   }
 
   @Test
+  void hotRuleDecidesWhenJsonBodyArrives(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+    byte[] body = "{\"label\":\"sample\",\"password\":\"private-canary\"}".getBytes(StandardCharsets.UTF_8);
+    Path log = log();
+    Path control = dir.resolve("control.json");
+    Files.write(control, "{\"mode\": \"block\", \"custom_rules\": [{\"id\": \"custom_body\", \"hook\": \"request\", \"when\": [{\"field\": \"request.param.label\", \"op\": \"equals\", \"value\": \"sample\"}], \"action\": \"block\"}]}".getBytes(StandardCharsets.UTF_8));
+    System.setProperty("ohmyrasp.java8.block", "true");
+    io.ohmyrasp.agent.backport.ControlAccess.poll(control);
+    try {
+      Java8RaspHooks.beforeHttpRequest(new BodyRequest("/report", "application/json", body.length));
+      Object stream = new Object();
+      Object token = Java8RaspHooks.enterBodyRead(stream);
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.exitBodyRead(body.length, token, body, 0));
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.enterBodyRead(stream));
+      String recorded = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+      assertTrue(recorded.contains("custom_body"), recorded);
+      assertFalse(recorded.contains("private-canary"), recorded);
+    } finally {
+      Files.delete(control);
+      io.ohmyrasp.agent.backport.ControlAccess.poll(control);
+    }
+  }
+
+  @Test
   void aBlockOnABodyValueRecordsNoOtherPartOfTheBody() throws Exception {
     Path log = log();
     System.setProperty("ohmyrasp.java8.block", "true");

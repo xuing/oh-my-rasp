@@ -594,6 +594,7 @@ final class RequestHooks {
     if (!body.evaluate()) return;
     long started = System.nanoTime();
     try {
+      SemanticHooks.probeRequestBody(context, snapshot.text());
       BodyFindings seen = BodyFindings.of(body, context);
       AgentPolicy policy = HookEmission.policy();
       // The request rules read the body's values where they read parameters: with the request's own, and alone,

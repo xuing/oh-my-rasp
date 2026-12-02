@@ -23,6 +23,16 @@ final class RuleTimerTest {
           "\\{\"hook\":\"([^\"]+)\",\"algorithm\":\"([^\"]+)\",\"executions\":(\\d+),\"blocked\":(\\d+),\"total_ns\":(\\d+),\"max_ns\":(\\d+)\\}");
 
   @Test
+  void customRuleLatencySharesOneBucketAcrossIds() {
+    RuleTimer.resetShared();
+    RuleTimer.recordDeclarative("custom_first", false, 30);
+    RuleTimer.recordDeclarative("custom_second", true, 80);
+    String line = RuleTimer.drainAndFormatLines(1000, "0").get(0);
+    assertTrue(line.contains("\"algorithm\":\"declarative_rule\",\"executions\":2,\"blocked\":1,\"total_ns\":110"), line);
+    assertFalse(RuleTimer.shared().hasPending());
+  }
+
+  @Test
   void emptyDrainReturnsEmptyListAndPendingReflectsState() {
     RuleTimer timer = new RuleTimer();
     assertFalse(timer.hasPending());

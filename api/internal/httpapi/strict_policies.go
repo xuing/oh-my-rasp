@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/declarative"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
@@ -182,7 +183,21 @@ func openAPIPolicyVersion(version control.PolicyVersion) generated.PolicyVersion
 func openAPIRules(rules []control.Rule) []generated.Rule {
 	result := make([]generated.Rule, 0, len(rules))
 	for _, rule := range rules {
+		var kind *generated.RuleType
+		if rule.Type != "" {
+			value := generated.RuleType(rule.Type)
+			kind = &value
+		}
+		var when *[]generated.RulePredicate
+		if rule.When != nil {
+			predicates := make([]generated.RulePredicate, len(rule.When))
+			for i, p := range rule.When {
+				predicates[i] = generated.RulePredicate(p)
+			}
+			when = &predicates
+		}
 		result = append(result, generated.Rule{
+			Type: kind, OutsideRequest: rule.OutsideRequest, When: when,
 			Id:          rule.ID,
 			Name:        rule.Name,
 			Hook:        rule.Hook,
@@ -210,6 +225,15 @@ func controlRuleFromOpenAPI(rule generated.RuleInput) control.Rule {
 		Name:       rule.Name,
 		Hook:       rule.Hook,
 		Expression: rule.Expression,
+	}
+	output.OutsideRequest = rule.OutsideRequest
+	if rule.Type != nil {
+		output.Type = string(*rule.Type)
+	}
+	if rule.When != nil {
+		for _, p := range *rule.When {
+			output.When = append(output.When, declarative.Predicate(p))
+		}
 	}
 	if rule.Id != nil {
 		output.ID = *rule.Id

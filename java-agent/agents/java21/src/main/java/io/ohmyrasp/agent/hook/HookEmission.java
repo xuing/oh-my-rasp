@@ -152,11 +152,10 @@ final class HookEmission {
    * respecting {@code mode}, per-rule switches, {@code outside_request}, and {@code BodyEvidence}.
    */
   static void emitDeclarative(
-      Detection value, boolean blockRequested, boolean allowOutsideRequest, boolean mayRedirect) {
+      Detection value, boolean blockRequested, boolean allowOutsideRequest, boolean mayRedirect, long started) {
     if (value == null || AgentOwnIo.active()) {
       return;
     }
-    long started = System.nanoTime();
     AgentRuntime.ControlState runtime = AgentRuntime.get().state();
     ControlSnapshot control = runtime.snapshot();
     if (!control.detectionEnabled() || !control.isAlgorithmEnabled(value.algorithm())) {
@@ -168,7 +167,7 @@ final class HookEmission {
             && runtime.blockingAllowed()
             && (legacyBlockEnabled() || forceBlockEnabled())
             && (inReq || (allowOutsideRequest && control.outsideRequestBlocks));
-    recordRuleTiming(value.algorithm(), willBlock, started);
+    RuleTimer.recordDeclarative(value.algorithm(), willBlock, System.nanoTime() - started);
     Detection recorded = value.withAction(willBlock ? "block" : "log");
     if (!willBlock) {
       report(recorded, started, 0L);

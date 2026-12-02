@@ -10,10 +10,11 @@ import java.util.regex.Pattern;
 
 public final class AgentPolicy {
   private static final AgentPolicy ABSENT =
-      new AgentPolicy(false, 0, "", 100, List.of(), PolicyConfig.empty());
+      new AgentPolicy(false, 0, "", 100, List.of(), PolicyConfig.empty(), null);
   private static final AgentPolicy EMPTY =
-      new AgentPolicy(true, 0, "empty", 100, List.of(), PolicyConfig.empty());
+      new AgentPolicy(true, 0, "empty", 100, List.of(), PolicyConfig.empty(), null);
 
+  private final String rawJson;
   private final boolean loaded;
   private final int version;
   private final String status;
@@ -32,7 +33,8 @@ public final class AgentPolicy {
       String status,
       int canaryPercent,
       List<PolicyRule> rules,
-      PolicyConfig config) {
+      PolicyConfig config, String rawJson) {
+    this.rawJson = rawJson;
     this.loaded = loaded;
     this.version = version;
     this.status = status == null ? "" : status;
@@ -101,7 +103,7 @@ public final class AgentPolicy {
         }
       }
     }
-    return new AgentPolicy(true, version, status, canaryPercent, rules, PolicyConfig.from(object.get("config")));
+    return new AgentPolicy(true, version, status, canaryPercent, rules, PolicyConfig.from(object.get("config")), json);
   }
 
   public boolean selectsAlgorithm(String algorithm) {
@@ -130,6 +132,10 @@ public final class AgentPolicy {
 
   public List<Pattern> compiledPatternsFor(String algorithm) {
     return compiledPatterns.getOrDefault(algorithm, List.of());
+  }
+
+  public String rawJson() {
+    return rawJson;
   }
 
   public boolean loaded() {

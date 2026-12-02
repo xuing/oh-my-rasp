@@ -162,7 +162,16 @@ export interface components {
       published_at?: string;
       config?: components["schemas"]["ApplicationConfig"];
     };
+    RuleType: "builtin" | "declarative";
+    RulePredicate: {
+      field: string;
+      op: string;
+      value: string;
+    };
     Rule: {
+      type?: components["schemas"]["RuleType"];
+      outside_request?: boolean;
+      when?: components["schemas"]["RulePredicate"][];
       id: string;
       name: string;
       hook: string;
@@ -180,6 +189,9 @@ export interface components {
       rules: components["schemas"]["RuleInput"][];
     };
     RuleInput: {
+      type?: components["schemas"]["RuleType"];
+      outside_request?: boolean;
+      when?: components["schemas"]["RulePredicate"][];
       id?: string;
       name: string;
       hook: string;

@@ -229,13 +229,7 @@ public final class DeclarativeRuleEngine {
     if (all.isEmpty()) {
       return null;
     }
-    if (requireDeclarativeHint
-        && !"declarative".equalsIgnoreCase(rawType == null ? "" : rawType.trim())
-        && (explicitConditions == null || explicitConditions.isEmpty())) {
-      // Cloud policy rules without type="declarative" or "when" still activate when their
-      // expression compiled cleanly into declarative predicates (arg/stack/request.*).
-      // (Non-declarative built-in rules like `algorithm == "sql_userinput"` return empty from parseExpression.)
-    }
+    if (requireDeclarativeHint && "builtin".equalsIgnoreCase(rawType)) return null;
     String id = sanitizeId(rawId, hookIndex);
     if (id == null) {
       return null;

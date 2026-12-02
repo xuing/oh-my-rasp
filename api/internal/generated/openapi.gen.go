@@ -442,6 +442,24 @@ func (e RuleInputAction) Valid() bool {
 	}
 }
 
+// Defines values for RuleType.
+const (
+	Builtin     RuleType = "builtin"
+	Declarative RuleType = "declarative"
+)
+
+// Valid indicates whether the value is a known member of the RuleType enum.
+func (e RuleType) Valid() bool {
+	switch e {
+	case Builtin:
+		return true
+	case Declarative:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SecurityEventType.
 const (
 	SecurityEventTypeAttack      SecurityEventType = "attack"
@@ -1333,28 +1351,34 @@ type ReadyResponse struct {
 
 // Rule defines model for Rule.
 type Rule struct {
-	Action      string   `json:"action"`
-	Algorithm   string   `json:"algorithm"`
-	Description string   `json:"description"`
-	Expression  string   `json:"expression"`
-	Hook        string   `json:"hook"`
-	Id          string   `json:"id"`
-	Name        string   `json:"name"`
-	Severity    string   `json:"severity"`
-	Tags        []string `json:"tags"`
+	Action         string           `json:"action"`
+	Algorithm      string           `json:"algorithm"`
+	Description    string           `json:"description"`
+	Expression     string           `json:"expression"`
+	Hook           string           `json:"hook"`
+	Id             string           `json:"id"`
+	Name           string           `json:"name"`
+	OutsideRequest *bool            `json:"outside_request,omitempty"`
+	Severity       string           `json:"severity"`
+	Tags           []string         `json:"tags"`
+	Type           *RuleType        `json:"type,omitempty"`
+	When           *[]RulePredicate `json:"when,omitempty"`
 }
 
 // RuleInput defines model for RuleInput.
 type RuleInput struct {
-	Action      *RuleInputAction `json:"action,omitempty"`
-	Algorithm   *string          `json:"algorithm,omitempty"`
-	Description *string          `json:"description,omitempty"`
-	Expression  string           `json:"expression"`
-	Hook        string           `json:"hook"`
-	Id          *string          `json:"id,omitempty"`
-	Name        string           `json:"name"`
-	Severity    *string          `json:"severity,omitempty"`
-	Tags        *[]string        `json:"tags,omitempty"`
+	Action         *RuleInputAction `json:"action,omitempty"`
+	Algorithm      *string          `json:"algorithm,omitempty"`
+	Description    *string          `json:"description,omitempty"`
+	Expression     string           `json:"expression"`
+	Hook           string           `json:"hook"`
+	Id             *string          `json:"id,omitempty"`
+	Name           string           `json:"name"`
+	OutsideRequest *bool            `json:"outside_request,omitempty"`
+	Severity       *string          `json:"severity,omitempty"`
+	Tags           *[]string        `json:"tags,omitempty"`
+	Type           *RuleType        `json:"type,omitempty"`
+	When           *[]RulePredicate `json:"when,omitempty"`
 }
 
 // RuleInputAction defines model for RuleInput.Action.
@@ -1404,6 +1428,13 @@ type RuleOverheadTelemetrySample struct {
 	TotalNs       *int64     `json:"total_ns,omitempty"`
 }
 
+// RulePredicate defines model for RulePredicate.
+type RulePredicate struct {
+	Field string `json:"field"`
+	Op    string `json:"op"`
+	Value string `json:"value"`
+}
+
 // RuleTestInput defines model for RuleTestInput.
 type RuleTestInput struct {
 	Event SecurityEventInput `json:"event"`
@@ -1417,6 +1448,9 @@ type RuleTestResult struct {
 	Confidence int    `json:"confidence"`
 	Matched    bool   `json:"matched"`
 }
+
+// RuleType defines model for RuleType.
+type RuleType string
 
 // RuleValidation defines model for RuleValidation.
 type RuleValidation struct {

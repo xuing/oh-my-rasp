@@ -1,6 +1,9 @@
 package control
 
-import "time"
+import (
+	"github.com/ohmyrasp/control-plane/internal/declarative"
+	"time"
+)
 
 type Role string
 
@@ -122,15 +125,18 @@ type AgentBatchOperationReport struct {
 }
 
 type Rule struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Hook        string   `json:"hook"`
-	Algorithm   string   `json:"algorithm"`
-	Action      string   `json:"action"`
-	Severity    string   `json:"severity"`
-	Expression  string   `json:"expression"`
-	Tags        []string `json:"tags"`
-	Description string   `json:"description"`
+	Type           string                  `json:"type,omitempty"`
+	OutsideRequest *bool                   `json:"outside_request,omitempty"`
+	When           []declarative.Predicate `json:"when,omitempty"`
+	ID             string                  `json:"id"`
+	Name           string                  `json:"name"`
+	Hook           string                  `json:"hook"`
+	Algorithm      string                  `json:"algorithm"`
+	Action         string                  `json:"action"`
+	Severity       string                  `json:"severity"`
+	Expression     string                  `json:"expression"`
+	Tags           []string                `json:"tags"`
+	Description    string                  `json:"description"`
 }
 
 type PolicySet struct {

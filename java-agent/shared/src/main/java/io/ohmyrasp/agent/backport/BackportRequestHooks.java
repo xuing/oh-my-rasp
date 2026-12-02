@@ -228,6 +228,7 @@ final class BackportRequestHooks {
     long started = System.nanoTime();
     try {
       Object servletRequest = DISPATCH.servletRequest() != null ? DISPATCH.servletRequest() : body.servletRequest();
+      BackportSemanticHooks.probeRequestBody(snapshot.text(), servletRequest);
       BodyState state = BodyState.of(body);
       Map<Object, Object> merged = BackportRequestBody.withParameters(request.entryParameters, snapshot.values());
       Map<Object, Object> bodyOnly = BackportRequestBody.withParameters(null, snapshot.values());
@@ -251,7 +252,10 @@ final class BackportRequestHooks {
         }
       }
     } catch (RuntimeException failure) {
-      if (line().isBlock(failure)) throw failure;
+      if (line().isBlock(failure)) {
+        RequestBodyCapture.deny(failure);
+        throw failure;
+      }
       request.bodyDecided = decided; // not decided: the next hook decides it again, within the budget
     } catch (Throwable failure) {
       request.bodyDecided = decided;
