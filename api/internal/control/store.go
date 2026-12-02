@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -256,9 +257,7 @@ func (s *MemoryStore) audit(actorID string, action string, resource string, deta
 
 func copyStringAnyMap(values map[string]any) map[string]any {
 	copied := make(map[string]any, len(values))
-	for key, value := range values {
-		copied[key] = value
-	}
+	maps.Copy(copied, values)
 	return copied
 }
 

@@ -33,7 +33,7 @@ func (s *MemoryStore) Login(_ context.Context, email string, password string) (S
 			}
 			s.sessions[session.Token] = session
 			s.audit(user.ID, "auth.login", "session", map[string]any{"email": email})
-			return session, user, nil
+			return session, publicUser(user), nil
 		}
 	}
 	return Session{}, User{}, ErrUnauthorized
@@ -65,7 +65,7 @@ func (s *MemoryStore) UserForToken(_ context.Context, token string) (User, error
 	if !ok || user.DisabledAt != nil {
 		return User{}, ErrUnauthorized
 	}
-	return user, nil
+	return publicUser(user), nil
 }
 
 func (s *MemoryStore) ListUsers(_ context.Context, queries ...UserQuery) ([]User, error) {
@@ -161,7 +161,7 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actorID string, userID strin
 func PrepareUser(input User, password string, now time.Time) (User, string, error) {
 	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
 	password = strings.TrimSpace(password)
-	if input.Email == "" || !strings.Contains(input.Email, "@") {
+	if !strings.Contains(input.Email, "@") {
 		return User{}, "", fmt.Errorf("%w: user email is required", ErrInvalid)
 	}
 	if len(password) < 8 {
@@ -176,6 +176,7 @@ func PrepareUser(input User, password string, now time.Time) (User, string, erro
 }
 
 func PrepareUserUpdate(input User, now time.Time) (User, error) {
+	input.AllowedApplicationIDs = slices.Clone(input.AllowedApplicationIDs)
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" {
 		return User{}, fmt.Errorf("%w: user name is required", ErrInvalid)
@@ -218,7 +219,7 @@ func NormalizeUserQuery(input UserQuery) (UserQuery, error) {
 	input.Search = strings.ToLower(strings.TrimSpace(input.Search))
 	input.Role = strings.ToLower(strings.TrimSpace(input.Role))
 	input.Status = strings.ToLower(strings.TrimSpace(input.Status))
-	if input.Role != "" && !slices.Contains([]string{"admin", "security_engineer", "viewer"}, input.Role) {
+	if input.Role != "" && !validHumanRole(Role(input.Role)) {
 		return UserQuery{}, fmt.Errorf("%w: user role filter is not supported", ErrInvalid)
 	}
 	if input.Status != "" && !slices.Contains([]string{"active", "disabled"}, input.Status) {
@@ -256,6 +257,7 @@ func RolesEqual(a []Role, b []Role) bool {
 
 func publicUser(user User) User {
 	user.PasswordHash = ""
+	user.AllowedApplicationIDs = slices.Clone(user.AllowedApplicationIDs)
 	return user
 }
 
