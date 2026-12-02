@@ -181,6 +181,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", type=Path, nargs="?")
     parser.add_argument("--libs", type=Path, help="staged library tree (:stageHookTargets)")
+    parser.add_argument("--reactive-libs", type=Path, help="staged Reactor and Micrometer dependencies for HookVerify")
     parser.add_argument("--verify-dependency", type=Path, action="append", default=[],
                         help="a JAR that only resolves classes for HookVerify (a VERIFY_DEPENDENCIES fixture)")
     parser.add_argument("--download-dependency", nargs=2, metavar=("COORDINATE", "PATH"),
@@ -203,6 +204,12 @@ def main():
         raise SystemExit("staged libraries differ from libraries.toml (run :stageHookTargets):\n  " + "\n  ".join(problems))
 
     dependencies = [path.resolve(strict=True) for path in args.verify_dependency]
+    if args.reactive_libs:
+        for artifact in ("micrometer-observation", "micrometer-commons", "reactive-streams", "reactor-core"):
+            jars = list(args.reactive_libs.glob(artifact + "-*.jar"))
+            if len(jars) != 1:
+                raise SystemExit(f"expected one {artifact} JAR under {args.reactive_libs}, found {jars}")
+            dependencies.append(jars[0].resolve(strict=True))
     map_text, miss_text, rejected = generate(agent, args.libs, track, not args.update, dependencies)
     produced = hookmap.banner(family, UPDATE[family]) + map_text
     recorded_path = hookmap.RECORDED / f"{family}.txt"
