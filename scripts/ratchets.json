@@ -15,6 +15,9 @@
     "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java": 16800,
     "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 19621
   },
+  "floors": {
+    "fp_report_min_inputs": 416
+  },
   "invariants": {
     "fp_report_false_positives": 0,
     "hook_registry_instanceof": 0,

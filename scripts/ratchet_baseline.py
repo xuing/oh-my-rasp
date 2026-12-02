@@ -190,13 +190,13 @@ def measure_hook_registry_instanceof(root: Path) -> int:
     return len(re.findall(r"\binstanceof\b", text))
 
 
-def measure_fp_report_false_positives(root: Path) -> int:
+def fp_report_totals(root: Path) -> tuple[int, int]:
     path = root / "java-agent/docs/FALSE-POSITIVE-REPORT.md"
     text = path.read_text(encoding="utf-8")
-    match = re.search(r"\|\s*\*\*Overall\*\*\s*\|\s*\*\*\d+\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|", text)
+    match = re.search(r"\|\s*\*\*Overall\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\*\*(\d+)\*\*\s*\|", text)
     if not match:
         raise ValueError("could not find Overall row in java-agent/docs/FALSE-POSITIVE-REPORT.md")
-    return int(match.group(1))
+    return int(match.group(1)), int(match.group(2))
 
 
 def measure_rule_cases_divergences(root: Path) -> int:
@@ -243,7 +243,7 @@ def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
         measured[f"code_bytes:{rel_path}"] = measure_code_bytes(root, rel_path)
     invariants = {
         "hook_registry_instanceof": measure_hook_registry_instanceof,
-        "fp_report_false_positives": measure_fp_report_false_positives,
+        "fp_report_false_positives": lambda root: fp_report_totals(root)[1],
         "rule_cases_divergences": measure_rule_cases_divergences,
         "registry_unmapped_primary": measure_registry_unmapped_primary,
     }
@@ -251,6 +251,10 @@ def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
         if key not in invariants:
             raise KeyError(f"unknown ratchet invariant: {key}")
         measured[f"invariant:{key}"] = invariants[key](root)
+    for key in baseline.get("floors", {}):
+        if key != "fp_report_min_inputs":
+            raise KeyError(f"unknown ratchet floor: {key}")
+        measured[f"floor:{key}"] = fp_report_totals(root)[0]
     return measured
 
 
@@ -269,6 +273,12 @@ def evaluate(baseline: dict, measured: dict[str, int]) -> tuple[list[str], list[
             failures.append(f"ratchet: invariant {key}: {actual} exceeds ceiling {ceiling} (+{actual - ceiling})")
         elif actual < ceiling:
             prunable.append(f"invariant:{key} ({ceiling} -> {actual})")
+    for key, floor in baseline.get("floors", {}).items():
+        actual = measured[f"floor:{key}"]
+        if actual < floor:
+            failures.append(f"ratchet: {key}: {actual} below floor {floor}")
+        elif actual > floor:
+            prunable.append(f"floor:{key} ({floor} -> {actual})")
     return failures, prunable
 
 
@@ -284,7 +294,7 @@ def check_monotonic_against(
     """
     violations: list[str] = []
     rename_map = renames or {}
-    for section in ("code_bytes", "invariants"):
+    for section in ("code_bytes", "invariants", "floors"):
         base_map = base_baseline.get(section, {})
         cand_map = candidate_baseline.get(section, {})
         for key, base_ceiling in sorted(base_map.items()):
@@ -302,6 +312,9 @@ def check_monotonic_against(
                 violations.append(
                     f"ratchet-monotonic: deleted {section} key {key!r} (base ceiling {base_ceiling}{hint})"
                 )
+            elif section == "floors":
+                if cand_map[cand_key] < base_ceiling:
+                    violations.append(f"ratchet-monotonic: lowered {key} floor: {base_ceiling} -> {cand_map[cand_key]}")
             elif cand_map[cand_key] > base_ceiling:
                 label = f"{key!r} -> {cand_key!r}" if cand_key != key else repr(key)
                 violations.append(
@@ -368,6 +381,13 @@ def prune_baseline(baseline: dict, measured: dict[str, int]) -> tuple[dict, int]
         if actual < ceiling:
             updated["invariants"][key] = actual
             changed += 1
+    if "floors" in baseline:
+        updated["floors"] = dict(baseline["floors"])
+        for key, floor in baseline["floors"].items():
+            actual = measured[f"floor:{key}"]
+            if actual > floor:
+                updated["floors"][key] = actual
+                changed += 1
     return updated, changed
 
 
