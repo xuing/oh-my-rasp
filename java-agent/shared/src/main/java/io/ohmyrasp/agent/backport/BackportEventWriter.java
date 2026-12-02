@@ -54,6 +54,7 @@ final class BackportEventWriter {
         io.ohmyrasp.agent.net.OutboundUrlRules.class,
         io.ohmyrasp.agent.rules.general.ExpressionSyntax.class,
         io.ohmyrasp.agent.file.GeneratedScriptRules.class,
+        io.ohmyrasp.agent.http.InputCorrelation.class,
         io.ohmyrasp.agent.rules.request.HttpRequestInput.class,
         io.ohmyrasp.agent.rules.request.RequestRuleMatch.class,
         io.ohmyrasp.agent.rules.request.RequestTextUtil.class,

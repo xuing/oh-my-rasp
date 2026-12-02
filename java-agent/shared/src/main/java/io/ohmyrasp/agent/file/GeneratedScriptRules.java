@@ -1,7 +1,7 @@
 package io.ohmyrasp.agent.file;
 
+import io.ohmyrasp.agent.http.InputCorrelation;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -62,18 +62,7 @@ public final class GeneratedScriptRules {
     if (!hasExecutionPrimitive(content)) {
       return false;
     }
-    String lowerContent = content.toLowerCase(Locale.ROOT);
-    String lowerPath = normalizedPath.toLowerCase(Locale.ROOT);
-    for (int i = 0; i < requestValues.size(); i++) {
-      String value = requestValues.get(i);
-      if (value == null || value.length() < 2) {
-        continue;
-      }
-      String lowerVal = value.toLowerCase(Locale.ROOT);
-      if (lowerContent.indexOf(lowerVal) >= 0 || lowerPath.indexOf(lowerVal) >= 0) {
-        return true;
-      }
-    }
-    return false;
+    return InputCorrelation.matchesValues(content, requestValues)
+        || InputCorrelation.matchesValues(normalizedPath, requestValues);
   }
 }

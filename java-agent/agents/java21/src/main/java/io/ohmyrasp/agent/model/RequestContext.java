@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.model;
 
 import io.ohmyrasp.agent.http.BodyValues;
+import io.ohmyrasp.agent.http.InputCorrelation;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import java.util.ArrayList;
@@ -277,43 +278,7 @@ public final class RequestContext {
   }
 
   public boolean hasParameterIn(String value) {
-    if (value == null || value.isBlank()) {
-      return false;
-    }
-    String normalized = value.toLowerCase(Locale.ROOT);
-    for (Map.Entry<String, List<String>> entry : inputParameters().entrySet()) {
-      String name = entry.getKey();
-      if (isSignificantParameterName(name) && normalized.contains(name.toLowerCase(Locale.ROOT))) {
-        return true;
-      }
-      for (String item : entry.getValue()) {
-        if (item != null
-            && item.length() >= 2
-            && normalized.contains(item.toLowerCase(Locale.ROOT))) {
-          return true;
-        }
-      }
-    }
-    String text = body();
-    if (value.length() >= 8
-        && !text.isBlank()
-        && text.toLowerCase(Locale.ROOT).contains(normalized)) {
-      return true;
-    }
-    return false;
-  }
-
-  private static boolean isSignificantParameterName(String name) {
-    if (name == null || name.length() < 8) {
-      return false;
-    }
-    for (int i = 0; i < name.length(); i++) {
-      char ch = name.charAt(i);
-      if (!Character.isLetterOrDigit(ch) && ch != '_' && ch != '-') {
-        return true;
-      }
-    }
-    return false;
+    return InputCorrelation.matchesAny(value, inputParameters(), body());
   }
 
   private static Map<String, List<String>> immutableCopy(Map<String, List<String>> source) {

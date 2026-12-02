@@ -676,6 +676,19 @@ final class BackportRequestHooks {
       return inputs == null ? parameterValues : inputs;
     }
 
+    /** Whether {@code sinkValue} correlates with this request's parameters or body via shared {@code InputCorrelation}. */
+    boolean hasParameterIn(String sinkValue) {
+      if (sinkValue == null || sinkValue.trim().isEmpty()) {
+        return false;
+      }
+      if (io.ohmyrasp.agent.http.InputCorrelation.matchesValues(sinkValue, inputValues())) {
+        return true;
+      }
+      RequestBodySnapshot body = BackportRequestBody.current();
+      String bodyText = body == null ? "" : body.text();
+      return io.ohmyrasp.agent.http.InputCorrelation.matchesAny(sinkValue, null, bodyText);
+    }
+
     /** The inputs that may carry SQL structure, from the parameters and the body. */
     List<String> sqlInputs() {
       refresh();
