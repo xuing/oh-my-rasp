@@ -1,0 +1,37 @@
+[[case]]
+name = "selected-report-script"
+kind = "attack"
+via = "request-sink"
+op = "jmx.invoke"
+args = { operation = "saveReport", argument = "{tmp}/fixture.jsp" }
+setup = { files = ["{tmp}/fixture.jsp"] }
+
+[case.request]
+method = "GET"
+uri = "/reports"
+
+[case.primary]
+effect = "block"
+rule = "jmx_file_write"
+
+[case.backport]
+effect = "block"
+rule = "jmx_script_file_write"
+
+[[case]]
+name = "report-label-only"
+kind = "benign"
+via = "request-sink"
+op = "jmx.invoke"
+args = { operation = "saveReport", argument = "weekly" }
+setup = { files = ["{tmp}/fixture.jsp"] }
+
+[case.request]
+method = "GET"
+uri = "/reports"
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

@@ -1,0 +1,35 @@
+[[case]]
+name = "login-directory-route"
+kind = "attack"
+via = "request-sink"
+op = "jaas.directory"
+args = { operation = "login" }
+
+[case.request]
+method = "GET"
+uri = "/reports"
+
+[case.primary]
+effect = "block"
+rule = "jndi_jaas_config"
+
+[case.backport]
+effect = "block"
+rule = "jaas_jndi_remote_provider"
+
+[[case]]
+name = "directory-declaration"
+kind = "benign"
+via = "request-sink"
+op = "jaas.directory"
+args = { operation = "declare" }
+
+[case.request]
+method = "GET"
+uri = "/reports"
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

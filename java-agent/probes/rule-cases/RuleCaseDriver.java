@@ -306,6 +306,8 @@ public class RuleCaseDriver extends HttpServlet {
 
   private static String run(String op) throws Exception {
     if ("process.exec".equals(op)) return processExec();
+    if ("jmx.invoke".equals(op)) return ManagementCases.jmx(spec("operation"), spec("argument"));
+    if ("jaas.directory".equals(op)) return ManagementCases.directory("login".equals(spec("operation")));
     if ("file.read".equals(op)) return fileRead(spec("path"));
     if ("file.write".equals(op)) return fileWrite(spec("path"), SPEC.containsKey("content") ? SPEC.get("content") : "x");
     if ("file.list".equals(op)) return fileList(spec("path"));

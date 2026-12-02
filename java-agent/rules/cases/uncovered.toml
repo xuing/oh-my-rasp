@@ -69,19 +69,11 @@ reason = "reachable with JDK classes, no case yet: needs an RMI registry on loop
 ids = ["deserialization_rmi_registry_bind", "deserialization_rmi_transport"]
 
 [[primary]]
-reason = "reachable with JDK classes, no case yet: needs a JAAS login configuration that names JndiLoginModule, and the per-rule switch the hook checks"
-ids = ["jndi_jaas_config"]
-
-[[primary]]
-reason = "reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server inside a request"
-ids = ["jmx_file_write", "jmx_remote_config"]
-
-[[primary]]
 reason = "a host lookup the agent lets through outside a request would query DNS off the machine, and the probes send nothing off the machine"
 ids = ["dns_blacklist"]
 
 [[primary]]
-reason = "not triggered by a protocol-shaped path (file:/etc/passwd, http:/host/x) that a request parameter selects and FileInputStream opens (measured: no event on either engine); the read API that carries the protocol to this rule was not identified"
+reason = "not triggered by a protocol-shaped path (file:/etc/passwd, http:/host/x) that a request parameter selects and FileInputStream opens (measured: no event on either engine); the Tomcat policy playground calls beforeFileRead(String) directly, so it supplies no file API coverage"
 ids = ["readFile_userinput_http", "readFile_userinput_unwanted"]
 
 [[primary]]
@@ -110,14 +102,6 @@ ids = ["script_engine_runtime_execution"]
 reason = "needs a third-party library on the driver's class path whose classes the hook instruments (fastjson, Hessian, ActiveMQ OpenWire, DataEase, Spark or YARN, SkyWalking or MyBatis)"
 ids = ["deserialization_fastjson_resource_url", "deserialization_hessian_type", "deserialization_protocol_class",
        "request_jwt_verification_failure", "request_remote_job_submission", "sql_identifier_injection"]
-
-[[backport]]
-reason = "reachable with JDK classes, no case yet: needs a JAAS login configuration that names JndiLoginModule"
-ids = ["jaas_jndi_remote_provider"]
-
-[[backport]]
-reason = "reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server"
-ids = ["jmx_remote_config_source", "jmx_script_file_write"]
 
 [[backport]]
 reason = "opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint"

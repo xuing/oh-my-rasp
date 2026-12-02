@@ -518,7 +518,8 @@ def main():
         work = Path(directory)
         classes, remote = work / "classes", work / "remote"
         api = api_jar("javax", work, args.api_dir)
-        for output, sources, extra in ((classes, ["RuleCaseDriver.java", "StubStatement.java"], ["-cp", str(api)]),
+        for output, sources, extra in ((classes, ["RuleCaseDriver.java", "StubStatement.java", "ManagementCases.java",
+                                                  "fixture/ldap/ldapURLContextFactory.java"], ["-cp", str(api)]),
                                        (remote, ["RemoteGreeting.java"], [])):
             output.mkdir()
             compiled = subprocess.run(["javac", *extra, "-d", str(output), *(str(HERE / s) for s in sources)],
