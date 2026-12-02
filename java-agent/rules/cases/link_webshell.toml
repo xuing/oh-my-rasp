@@ -1,0 +1,63 @@
+[[case]]
+name = "symlink-image-to-jsp"
+kind = "attack"
+via = "request-sink"
+op = "file.link"
+setup = { files = ["{tmp}/uploads/avatar.jpg"] }
+args = { source = "{tmp}/uploads/avatar.jpg", destination = "{tmp}/webapps/ROOT/shell.jsp", type = "symbolic" }
+
+[case.request]
+method = "POST"
+uri = "/files/link"
+query = "name=shell.jsp"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "block"
+rule = "link_webshell"
+
+[case.backport]
+effect = "block"
+rule = "file_script_write"
+
+[[case]]
+name = "hardlink-image-to-jsp"
+kind = "attack"
+via = "request-sink"
+op = "file.link"
+setup = { files = ["{tmp}/uploads/photo.png"] }
+args = { source = "{tmp}/uploads/photo.png", destination = "{tmp}/webapps/ROOT/hard.jsp", type = "hard" }
+
+[case.request]
+method = "POST"
+uri = "/files/link"
+query = "name=hard.jsp"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "block"
+rule = "link_webshell"
+
+[case.backport]
+effect = "block"
+rule = "file_script_write"
+
+[[case]]
+name = "benign-text-symlink"
+kind = "benign"
+via = "request-sink"
+op = "file.link"
+setup = { files = ["{tmp}/uploads/notes.txt"] }
+args = { source = "{tmp}/uploads/notes.txt", destination = "{tmp}/uploads/notes-link.txt", type = "symbolic" }
+
+[case.request]
+method = "POST"
+uri = "/files/link"
+query = "name=notes-link.txt"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

@@ -185,7 +185,9 @@ public final class Java17FileTransformer implements ClassFileTransformer {
       }
       return "newOutputStream".equals(name)
           || "write".equals(name)
-          || "writeString".equals(name);
+          || "writeString".equals(name)
+          || "createLink".equals(name)
+          || "createSymbolicLink".equals(name);
     }
 
     private static boolean isNioCopyInputStreamToPath(String name, String descriptor) {

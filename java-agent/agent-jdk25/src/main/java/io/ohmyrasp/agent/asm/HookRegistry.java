@@ -10,6 +10,7 @@ public final class HookRegistry {
       new HookRegistry(
           List.of(
               new ProcessHookModule(),
+              new NativeLibraryHookModule(),
               new Base64HookModule(),
               new ElasticLz4HookModule(),
               new FileHookModule(),
@@ -34,6 +35,8 @@ public final class HookRegistry {
               new SessionHookModule(),
               new SqlHookModule(),
               new ServletHookModule(),
+              new IncludeHookModule(),
+              new ResponseHookModule(),
               new JwtHookModule(),
               new SparkSubmitHookModule(),
               new YarnSubmitHookModule(),

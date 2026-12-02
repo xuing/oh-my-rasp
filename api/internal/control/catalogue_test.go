@@ -317,43 +317,57 @@ func TestCanonicalAlgorithmHandlesAsciiWhitespaceAndUnknownIDs(t *testing.T) {
 	}
 }
 
-func TestRetiredUnwiredAndPhpSelectorsIntentionallyExcluded(t *testing.T) {
-	// Pin the exact 18 unwired/PHP selectors intentionally removed from the pre-C2 hardcoded
-	// supportedPolicyAlgorithms table so no wired Java rule can accidentally disappear.
+func TestRetiredSelectorsExcludedAndNewlyWiredRulesAuthorable(t *testing.T) {
+	// Genuinely retired legacy selectors that do not exist in rules/*.json must stay excluded.
 	retired := []struct {
 		hook      string
 		algorithm string
 	}{
+		{"process", "process_match"},
+		{"request", "request_unusual"},
+	}
+	for _, tc := range retired {
+		if isSupportedPolicyAlgorithm(tc.hook, tc.algorithm) {
+			t.Fatalf("retired legacy selector (%s, %s) should not be authorable", tc.hook, tc.algorithm)
+		}
+	}
+
+	// All 18 primary rules wired to real JVM hooks are authorable in policies,
+	// while keeping DefaultPolicyAlgorithms strictly scoped to the curated 37 defaults.
+	newlyWired := []struct {
+		hook      string
+		algorithm string
+	}{
 		{"eval", "eval_regex"},
+		{"expression", "expression_runtime"},
 		{"include", "include_protocol"},
 		{"include", "include_userinput"},
 		{"link", "link_webshell"},
-		{"loadlibrary", "loadlibrary_unc"},
-		{"process", "process_match"},
+		{"loadlibrary", "loadLibrary_unc"},
+		{"ognl", "ognl_runtime"},
 		{"rename", "rename_webshell"},
-		{"request", "request_unusual"},
-		{"response", "response_dataleak"},
+		{"response", "response_dataLeak"},
 		{"response", "xss_echo"},
 		{"sql", "sql_regex"},
 		{"sql_exception", "sql_exception"},
-		{"webdav", "fileupload_webdav"},
+		{"webdav", "fileUpload_webdav"},
 		{"webshell", "webshell_callable"},
 		{"webshell", "webshell_command"},
 		{"webshell", "webshell_eval"},
 		{"webshell", "webshell_file_put_contents"},
 		{"webshell", "webshell_ld_preload"},
 	}
-	for _, tc := range retired {
-		if isSupportedPolicyAlgorithm(tc.hook, tc.algorithm) {
-			t.Fatalf("retired unwired/PHP selector (%s, %s) should not be authorable", tc.hook, tc.algorithm)
+	for _, tc := range newlyWired {
+		if !isSupportedPolicyAlgorithm(tc.hook, tc.algorithm) {
+			t.Fatalf("wired primary rule (%s, %s) should be authorable", tc.hook, tc.algorithm)
 		}
 	}
-	// Confirm every non-retired selector from the pre-C2 55-entry table (37 rules) remains in DefaultPolicyAlgorithms.
+
 	defaultCount := 0
 	for _, algs := range DefaultPolicyAlgorithms {
 		defaultCount += len(algs)
 	}
 	if defaultCount != 37 {
-		t.Fatalf("expected 37 wired DefaultPolicyAlgorithms (55 pre-C2 minus 18 retired), got %d", defaultCount)
+		t.Fatalf("expected 37 curated DefaultPolicyAlgorithms, got %d", defaultCount)
 	}
 }

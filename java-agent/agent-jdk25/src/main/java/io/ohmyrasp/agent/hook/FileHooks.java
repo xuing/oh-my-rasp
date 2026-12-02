@@ -327,14 +327,80 @@ final class FileHooks {
     }
   }
 
+  private static final java.util.concurrent.ConcurrentHashMap<Class<?>, java.lang.reflect.Field> DISPATCHER_PATH_FIELDS =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  static void beforeDispatcherInclude(Object dispatcher, String function) {
+    if (HookEmission.detectionDisabled() || dispatcher == null || !RequestHooks.dispatch().inRequest()) {
+      return;
+    }
+    long started = System.nanoTime();
+    try {
+      String target = dispatcherTarget(dispatcher);
+      if (target == null || target.isBlank()) {
+        return;
+      }
+      var request = OhMyRaspHooks.currentRequest();
+      boolean explicitInclude = HookEmission.policy().selectsAlgorithm("include_userinput");
+      HookEmission.emitTimed(
+          FileAccessDetector.detectInclude(target, target, function, request, explicitInclude),
+          ORD_READFILE_UNWANTED,
+          started);
+    } catch (OhMyRaspBlockException blocked) {
+      throw blocked;
+    } catch (Throwable throwable) {
+      HookEmission.quiet("beforeDispatcherInclude", throwable);
+    }
+  }
+
+  private static String dispatcherTarget(Object dispatcher) {
+    Class<?> type = dispatcher.getClass();
+    java.lang.reflect.Field field = DISPATCHER_PATH_FIELDS.get(type);
+    if (field == null && !DISPATCHER_PATH_FIELDS.containsKey(type)) {
+      field = findDispatcherField(type);
+      if (field != null) {
+        DISPATCHER_PATH_FIELDS.putIfAbsent(type, field);
+      }
+    }
+    if (field == null) {
+      return null;
+    }
+    try {
+      Object value = field.get(dispatcher);
+      return value == null ? null : String.valueOf(value);
+    } catch (IllegalAccessException | RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static java.lang.reflect.Field findDispatcherField(Class<?> type) {
+    String[] candidates = {"requestURI", "_pathInContext", "path", "_uri", "servletPath"};
+    for (String name : candidates) {
+      for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+        try {
+          java.lang.reflect.Field field = current.getDeclaredField(name);
+          field.setAccessible(true);
+          return field;
+        } catch (NoSuchFieldException ignored) {
+          // Try next superclass or candidate name.
+        } catch (RuntimeException ignored) {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
   static void beforeInclude(String url, String realPath, String function) {
     if (HookEmission.detectionDisabled()) {
       return;
     }
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(FileAccessDetector.detectInclude(url, realPath, function, OhMyRaspHooks.currentRequest()),
-          ORD_READFILE_UNWANTED, started);
+      HookEmission.emitTimed(
+          FileAccessDetector.detectInclude(url, realPath, function, OhMyRaspHooks.currentRequest()),
+          ORD_READFILE_UNWANTED,
+          started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -419,6 +485,25 @@ final class FileHooks {
     }
   }
 
+  static void beforeRenameObject(Object source, Object destination) {
+    if (AgentOwnIo.active() || HookEmission.detectionDisabled()) {
+      return;
+    }
+    String src = HookSupport.pathFrom(source);
+    String dst = HookSupport.pathFrom(destination);
+    if (src.isEmpty() || dst.isEmpty()) {
+      return;
+    }
+    var request = OhMyRaspHooks.currentRequest();
+    if (request.active()) {
+      String method = request.method();
+      if ("MOVE".equalsIgnoreCase(method) || "COPY".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method)) {
+        beforeWebdavUpload(src, dst, method);
+      }
+    }
+    beforeRename(src, dst);
+  }
+
   static void beforeRename(String source, String destination) {
     if (HookEmission.detectionDisabled()) {
       return;
@@ -432,6 +517,18 @@ final class FileHooks {
     } catch (Throwable throwable) {
       HookEmission.quiet("beforeRename", throwable);
     }
+  }
+
+  static void beforeLinkObject(Object source, Object destination, String type) {
+    if (AgentOwnIo.active() || HookEmission.detectionDisabled()) {
+      return;
+    }
+    String src = HookSupport.pathFrom(source);
+    String dst = HookSupport.pathFrom(destination);
+    if (src.isEmpty() || dst.isEmpty()) {
+      return;
+    }
+    beforeLink(src, dst, type);
   }
 
   static void beforeLink(String source, String destination, String type) {
@@ -543,10 +640,17 @@ final class FileHooks {
       RequestContext request = OhMyRaspHooks.currentRequest();
       var typed = HostFileMutationDetector.detectGeneratedScriptFileWrite(path, text, request);
       if (typed.isEmpty()) {
+        typed = HostFileMutationDetector.detectWebshellFileWriteFromHook(path, text, request);
+      }
+      if (typed.isEmpty()) {
         HookEmission.recordRuleTiming(ORD_WRITEFILE_GENERATED_SCRIPT, false, started);
         return;
       }
-      var raw = HostFileMutationDetector.detectGeneratedScriptFileWrite(path, HookSupport.contentFrom(bytes), request);
+      String rawContent = HookSupport.contentFrom(bytes);
+      var raw = HostFileMutationDetector.detectGeneratedScriptFileWrite(path, rawContent, request);
+      if (raw.isEmpty()) {
+        raw = HostFileMutationDetector.detectWebshellFileWriteFromHook(path, rawContent, request);
+      }
       if (raw.isEmpty() || !raw.get().details().equals(typed.get().details())) {
         HookEmission.emitTimed(typed, ORD_WRITEFILE_GENERATED_SCRIPT, started);
       }
@@ -564,9 +668,14 @@ final class FileHooks {
     }
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(HostFileMutationDetector.detectGeneratedScriptFileWrite(
-          HookSupport.pathFrom(path), HookSupport.contentFrom(content), OhMyRaspHooks.currentRequest()),
-          ORD_WRITEFILE_GENERATED_SCRIPT, started);
+      String pathText = HookSupport.pathFrom(path);
+      String contentText = HookSupport.contentFrom(content);
+      RequestContext request = OhMyRaspHooks.currentRequest();
+      var finding = HostFileMutationDetector.detectGeneratedScriptFileWrite(pathText, contentText, request);
+      if (finding.isEmpty()) {
+        finding = HostFileMutationDetector.detectWebshellFileWriteFromHook(pathText, contentText, request);
+      }
+      HookEmission.emitTimed(finding, ORD_WRITEFILE_GENERATED_SCRIPT, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {

@@ -225,15 +225,15 @@ before the hooked code existed). `never`: not reported.
 | `jakarta.servlet:jakarta.servlet-api` | 5.0.0 | 6 | 6 |
 | `jakarta.servlet:jakarta.servlet-api` | 6.0.0 | 6 | 6 |
 | `jakarta.servlet:jakarta.servlet-api` | 6.1.0 | 6 | 6 |
-| `org.apache.tomcat:tomcat-catalina` | 7.0.109 | 18 | 27 |
-| `org.apache.tomcat:tomcat-catalina` | 8.5.100 | 16 | 26 |
-| `org.apache.tomcat:tomcat-catalina` | 9.0.124 | 16 | 26 |
-| `org.apache.tomcat:tomcat-catalina` | 10.0.27 | 16 | 26 |
-| `org.apache.tomcat:tomcat-catalina` | 10.1.62 | 16 | 26 |
-| `org.apache.tomcat:tomcat-catalina` | 11.0.29 | 16 | 26 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 9.0.124 | 25 | 35 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 10.1.62 | 25 | 35 |
-| `org.apache.tomcat.embed:tomcat-embed-core` | 11.0.29 | 25 | 35 |
+| `org.apache.tomcat:tomcat-catalina` | 7.0.109 | 24 | 27 |
+| `org.apache.tomcat:tomcat-catalina` | 8.5.100 | 23 | 26 |
+| `org.apache.tomcat:tomcat-catalina` | 9.0.124 | 23 | 26 |
+| `org.apache.tomcat:tomcat-catalina` | 10.0.27 | 23 | 26 |
+| `org.apache.tomcat:tomcat-catalina` | 10.1.62 | 23 | 26 |
+| `org.apache.tomcat:tomcat-catalina` | 11.0.29 | 23 | 26 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 9.0.124 | 32 | 35 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 10.1.62 | 32 | 35 |
+| `org.apache.tomcat.embed:tomcat-embed-core` | 11.0.29 | 32 | 35 |
 | `org.apache.tomcat:tomcat-jasper` | 9.0.124 | 1 | 1 |
 | `org.apache.tomcat:tomcat-jasper` | 10.1.62 | 1 | 1 |
 | `org.apache.tomcat:tomcat-jasper` | 11.0.29 | 1 | 1 |
@@ -255,21 +255,21 @@ before the hooked code existed). `never`: not reported.
 | `commons-fileupload:commons-fileupload` | 1.3.3 | 1 | 1 |
 | `commons-fileupload:commons-fileupload` | 1.4 | 1 | 1 |
 | `commons-fileupload:commons-fileupload` | 1.6.0 | 1 | 1 |
-| `io.undertow:undertow-servlet` | 1.4.28.Final | 9 | 19 |
-| `io.undertow:undertow-servlet` | 2.0.42.Final | 9 | 20 |
-| `io.undertow:undertow-servlet` | 2.2.39.Final | 9 | 20 |
-| `io.undertow:undertow-servlet` | 2.3.27.Final | 9 | 20 |
-| `io.undertow:undertow-servlet-jakarta` | 2.2.20.Final | 9 | 20 |
+| `io.undertow:undertow-servlet` | 1.4.28.Final | 13 | 19 |
+| `io.undertow:undertow-servlet` | 2.0.42.Final | 13 | 20 |
+| `io.undertow:undertow-servlet` | 2.2.39.Final | 13 | 20 |
+| `io.undertow:undertow-servlet` | 2.3.27.Final | 13 | 20 |
+| `io.undertow:undertow-servlet-jakarta` | 2.2.20.Final | 13 | 20 |
 | `org.eclipse.jetty:jetty-util` | 9.4.57.v20241219 | 3 | 5 |
-| `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 10 | 22 |
-| `org.eclipse.jetty:jetty-server` | 10.0.26 | 17 | 33 |
-| `org.eclipse.jetty:jetty-server` | 11.0.26 | 17 | 33 |
+| `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 | 14 | 22 |
+| `org.eclipse.jetty:jetty-server` | 10.0.26 | 21 | 33 |
+| `org.eclipse.jetty:jetty-server` | 11.0.26 | 21 | 33 |
 | `org.eclipse.jetty:jetty-server` | 12.0.41 | 0 | 1 |
-| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.0.41 | 14 | 19 |
-| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 17 | 22 |
-| `org.eclipse.jetty.ee11:jetty-ee11-servlet` | 12.1.15 | 17 | 22 |
-| `org.eclipse.jetty.ee9:jetty-ee9-nested` | 12.0.41 | 11 | 23 |
-| `org.eclipse.jetty.ee8:jetty-ee8-nested` | 12.0.41 | 11 | 23 |
+| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.0.41 | 16 | 19 |
+| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 19 | 22 |
+| `org.eclipse.jetty.ee11:jetty-ee11-servlet` | 12.1.15 | 19 | 22 |
+| `org.eclipse.jetty.ee9:jetty-ee9-nested` | 12.0.41 | 13 | 23 |
+| `org.eclipse.jetty.ee8:jetty-ee8-nested` | 12.0.41 | 13 | 23 |
 | `xerces:xercesImpl` | 2.9.1 | 6 | 6 |
 | `xerces:xercesImpl` | 2.11.0 | 6 | 6 |
 | `xerces:xercesImpl` | 2.12.2 | 6 | 6 |
@@ -318,6 +318,7 @@ Hook families that rewrite no method of any listed library, from
 | `JmxHookModule` | JDK-only: rewrites the JDK's DefaultMBeanServerInterceptor and BadAttributeValueExpException. |
 | `JndiHookModule` | JDK-only: rewrites javax.naming.InitialContext and com.sun.jndi URL contexts. |
 | `JwtHookModule` | Not a library: its target is io.dataease.auth.filter.CommunityTokenFilter, a class of the DataEase application. |
+| `NativeLibraryHookModule` | JDK-only: rewrites java.lang.Runtime.load0. |
 | `NetworkHookModule` | JDK-only: rewrites java.net.URL, InetAddress and the JDK's HTTP clients. |
 | `ObjectInputStreamHookModule` | JDK-only: rewrites java.io.ObjectInputStream. |
 | `RmiRegistryHookModule` | JDK-only: rewrites sun.rmi.registry.RegistryImpl. |
@@ -379,7 +380,7 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.codehaus.janino:janino` | 3.1.12 | 2.7.8 3.0.16 | `org/codehaus/janino/Compiler$3.getFile` |
 | `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 12.0.41 | `org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper.read` |
 | `org.eclipse.jetty:jetty-server` | 10.0.26 11.0.26 | 9.4.57.v20241219 12.0.41 | `org/eclipse/jetty/server/MultiPartFormInputStream$MultiPart.getSubmittedFileName`<br>`org/eclipse/jetty/server/MultiPartFormInputStream.getPart`<br>`org/eclipse/jetty/server/MultiPartFormInputStream.getParts`<br>`org/eclipse/jetty/server/MultiPartInputStreamParser$MultiPart.getSubmittedFileName`<br>and 2 more |
-| `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 10.0.26 11.0.26 | 12.0.41 | `org/eclipse/jetty/server/HttpInput.read`<br>`org/eclipse/jetty/server/MultiParts$MultiPartsHttpParser.getPart`<br>`org/eclipse/jetty/server/MultiParts$MultiPartsHttpParser.getParts`<br>`org/eclipse/jetty/server/MultiParts$MultiPartsUtilParser.getPart`<br>and 5 more |
+| `org.eclipse.jetty:jetty-server` | 9.4.57.v20241219 10.0.26 11.0.26 | 12.0.41 | `org/eclipse/jetty/server/Dispatcher.forward`<br>`org/eclipse/jetty/server/Dispatcher.include`<br>`org/eclipse/jetty/server/HttpInput.read`<br>`org/eclipse/jetty/server/HttpOutput.write`<br>and 8 more |
 | `org.elasticsearch:elasticsearch` | 8.19.23 | 7.17.29 | `org/elasticsearch/common/settings/LocallyMountedSecrets.getFile` |
 | `org.glassfish:jakarta.el` | 3.0.4 | 4.0.2 | `javax/el/ELProcessor.eval`<br>`javax/el/ELProcessor.getValue`<br>`javax/el/ELProcessor.setValue` |
 | `org.mybatis:mybatis` | 3.4.6 3.5.6 3.5.19 3.6.0 | 3.2.8 | `org/apache/ibatis/executor/statement/SimpleStatementHandler.queryCursor` |

@@ -8,12 +8,12 @@
 
 | Metric | Count |
 |--------|------:|
-| Hook families (instrumentation points) | 32 |
-| Detector capabilities (public `detect*` entry points) | 43 |
-| Algorithm signatures asserted in acceptance scripts | 178 |
+| Hook families (instrumentation points) | 35 |
+| Detector capabilities (public `detect*` entry points) | 63 |
+| Algorithm signatures asserted in acceptance scripts | 192 |
 | End-to-end vulnerability acceptance scenarios | 139 |
 | JDK lines exercised | 6 |
-| Primary rule ids defined, not wired (in none of the counts above) | 18 |
+| Primary rule ids defined, not wired (in none of the counts above) | 0 |
 
 ## Hook families
 
@@ -32,18 +32,21 @@ rewrites a family of risky call sites and routes them to a detector class.
 | File | `FileHookModule` |
 | Hessian | `HessianHookModule` |
 | HttpInvoker | `HttpInvokerHookModule` |
+| Include | `IncludeHookModule` |
 | JavaBeans | `JavaBeansHookModule` |
 | JavaCompilation | `JavaCompilationHookModule` |
 | Jmx | `JmxHookModule` |
 | Jndi | `JndiHookModule` |
 | Jwt | `JwtHookModule` |
 | MultipartUpload | `MultipartUploadHookModule` |
+| NativeLibrary | `NativeLibraryHookModule` |
 | Network | `NetworkHookModule` |
 | ObjectInputStream | `ObjectInputStreamHookModule` |
 | OpenWire | `OpenWireHookModule` |
 | PolymorphicDeserialization | `PolymorphicDeserializationHookModule` |
 | Process | `ProcessHookModule` |
 | RequestBody | `RequestBodyHookModule` |
+| Response | `ResponseHookModule` |
 | RmiRegistry | `RmiRegistryHookModule` |
 | Servlet | `ServletHookModule` |
 | Session | `SessionHookModule` |
@@ -57,38 +60,35 @@ rewrites a family of risky call sites and routes them to a detector class.
 
 ## Detector capabilities
 
-The detector classes in `agent-jdk25/src/main/java/io/ohmyrasp/agent/detect/` expose **43**
+The detector classes in `agent-jdk25/src/main/java/io/ohmyrasp/agent/detect/` expose **63**
 distinct public `detect*` entry points. Hooks call the class that owns each one;
 `DetectorEngine.detectRequest` runs the request-level detectors in a fixed first-match order.
 
 | Class | Entry points |
 |-------|--------------|
 | `Base64DecodeDetector` | `detectBase64Decode` |
-| `CodeExecutionDetector` | `detectExpression` · `detectJavaCompilation` · `detectOgnl` |
+| `CodeExecutionDetector` | `detectEval` · `detectExpression` · `detectJavaCompilation` · `detectLoadLibrary` · `detectOgnl` · `detectWebshellCallable` · `detectWebshellCallableDispatch` · `detectWebshellEval` · `detectWebshellEvalFromHook` |
 | `CredentialDetector` | `detectJwtVerificationFailure` |
 | `DeserializationDetector` | `detectDeserialization` · `detectFastjsonClassResource` · `detectHessianAllocation` · `detectHttpInvokerDeserialization` · `detectHttpObjectStreamDeserialization` · `detectOpenWireThrowable` · `detectPolymorphicType` · `detectRmiRegistryBind` · `detectSessionDeserialization` · `detectXmlDecoderExpression` · `detectXmlDecoderOperation` · `detectXmlRpcSerializableValue` |
 | `DetectorEngine` | `detectRequest` · `detectScannerUserAgent` |
-| `FileAccessDetector` | `detectArgumentFileExpansion` · `detectDirectoryList` · `detectFileRead` · `detectServletIncludeAttributes` |
-| `FileUploadDetector` | `detectFileUpload` |
-| `HostFileMutationDetector` | `detectArchiveExtraction` · `detectFileDelete` · `detectFileWrite` · `detectGeneratedScriptFileWrite` · `detectJmxFileWrite` · `detectWindowsStreamWrite` |
-| `JdbcDetector` | `detectJdbcUrl` · `detectSql` |
+| `FileAccessDetector` | `detectArgumentFileExpansion` · `detectDirectoryList` · `detectFileRead` · `detectInclude` · `detectServletIncludeAttributes` |
+| `FileUploadDetector` | `detectFileUpload` · `detectWebdavUpload` |
+| `HostFileMutationDetector` | `detectArchiveExtraction` · `detectFileDelete` · `detectFileWrite` · `detectGeneratedScriptFileWrite` · `detectJmxFileWrite` · `detectLink` · `detectRename` · `detectWebshellFileWrite` · `detectWebshellFileWriteFromHook` · `detectWindowsStreamWrite` |
+| `JdbcDetector` | `detectJdbcUrl` · `detectSql` · `detectSqlException` · `detectSqlExceptionFromHook` · `detectSqlRegex` |
 | `NetworkDestinationDetector` | `detectDns` · `detectUrl` · `detectXmlAttachmentReference` · `detectXxeEntity` |
-| `ProcessDetector` | `detectCommand` |
+| `ProcessDetector` | `detectCommand` · `detectWebshellCommand` · `detectWebshellCommandFromHook` · `detectWebshellLdPreload` |
 | `RemoteJobDetector` | `detectRemoteJob` |
 | `RemoteResourceDetector` | `detectClassLoaderUrl` · `detectJmxMBeanInvoke` · `detectJndi` · `detectSpringConfigLocation` |
-| `ResponseContentDetector` | `detectMarkupParameter` |
+| `ResponseContentDetector` | `detectMarkupParameter` · `detectResponseDataLeak` · `detectXssEcho` |
 
-Not counted: **15** public `detect*` entry points that serve only rules
-[defined, not wired](#defined-not-wired): `CodeExecutionDetector` `detectEval` · `detectLoadLibrary` · `detectWebshellCallable` · `detectWebshellEval`, `FileAccessDetector` `detectInclude`, `FileUploadDetector` `detectWebdavUpload`, `HostFileMutationDetector` `detectLink` · `detectRename` · `detectWebshellFileWrite`, `JdbcDetector` `detectSqlException` · `detectSqlRegex`, `ProcessDetector` `detectWebshellCommand` · `detectWebshellLdPreload`, `ResponseContentDetector` `detectResponseDataLeak` · `detectXssEcho`.
-
-Also not counted: **3** compatibility stubs whose every overload only returns an
+Not counted: **3** compatibility stubs whose every overload only returns an
 empty result, so they decide nothing (the rule each is named for is decided by another entry point): `DeserializationDetector` `detectHessianType` · `detectProtocolClassInstantiation`, `RemoteResourceDetector` `detectJaasConfig`.
 
 ## Rule scope
 
 The index covers literal detection IDs in the primary engine and hooks, reviewed computed IDs, and named findings in the Java backports. A row with both columns populated has distinct branches or a product-specific exclusion. General request indicators still need runtime evidence to establish an effect.
 
-The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID. The primary table leaves out the rule ids that no hook reaches, which have their own section below.
+The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID.
 
 ### Primary agent
 
@@ -131,6 +131,8 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `directory_userinput` | A request-selected directory is listed. The evidence distinguishes the protected target, a selected walk and a path-only policy. | — |
 | `dns_blacklist` | A DNS name matches a configured or built-in domain indicator. | — |
 | `el_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
+| `eval_regex` | The operator supplies a pattern to match against evaluation input or SQL. | — |
+| `expression_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
 | `expression_semantic_decision` | Optional semantic decision model evaluated suspicious expression or script evaluation context via the daemon broker. | — |
 | `fileUpload_java_archive` | The application declares deployment authorization and the request supplies an archive. Deployment-context metadata alone requires explicit policy. | — |
 | `fileUpload_multipart_exe` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
@@ -139,6 +141,9 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `fileUpload_multipart_script` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
 | `fileUpload_path_traversal` | The submitted filename contains path-escape indicators. | — |
 | `fileUpload_semantic_decision` | Optional semantic decision model evaluated suspicious file upload context via the daemon broker. | — |
+| `fileUpload_webdav` | A WebDAV-style operation targets a script or an unsafe filesystem destination. | — |
+| `include_protocol` | An include target is checked for an external protocol or request-derived path. | — |
+| `include_userinput` | An include target is checked for an external protocol or request-derived path. | — |
 | `java_compile_runtime` | Java source presented to the compiler contains runtime execution primitives. | — |
 | `javascript_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
 | `jdbc_h2_init` | — | H2 connection initialization is interpreted using that driver’s URL semantics. |
@@ -150,8 +155,11 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `jndi_disable_all` | A lookup uses a URL scheme listed by the naming policy. Runtime events identify scheme selection or direct URL-provider lookup. | — |
 | `jndi_jaas_config` | The JDK JNDI login module performs a lookup for which the naming router selects a listed URL scheme. | — |
 | `jndi_semantic_decision` | Optional semantic decision model evaluated suspicious JNDI lookup context via the daemon broker. | — |
+| `link_webshell` | A link or rename selects a script-like destination. | — |
+| `loadLibrary_unc` | A native library load selects a network share. | — |
 | `ognl_blacklist` | — | The OGNL policy uses engine-specific syntax or a configured expression-length limit. |
 | `ognl_length_limit` | — | The OGNL policy uses engine-specific syntax or a configured expression-length limit. |
+| `ognl_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
 | `readFile_argument_expansion` | — | The argument parser's file-expansion convention determines whether a request selected a file. |
 | `readFile_outsideWebroot` | File-read policies use location, remote address or request selection as evidence. | — |
 | `readFile_semantic_decision` | Optional semantic decision model evaluated suspicious file read context via the daemon broker. | — |
@@ -159,6 +167,7 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `readFile_userinput` | Request input selects a host-file read. Path-only matches require explicit policy. | — |
 | `readFile_userinput_http` | File-read policies use location, remote address or request selection as evidence. | — |
 | `readFile_userinput_unwanted` | File-read policies use location, remote address or request selection as evidence. | — |
+| `rename_webshell` | A link or rename selects a script-like destination. | — |
 | `request_debug_process_launch` | Request route, method and fields suggest a debug process-launch operation. No process receipt is required. | — |
 | `request_default_credential` | — | Known administrative credentials, encryption keys or signing secrets depend on the product and credential format. |
 | `request_default_crypto_cookie` | — | Known administrative credentials, encryption keys or signing secrets depend on the product and credential format. |
@@ -201,13 +210,16 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `request_upload_filename_override` | — | Upload-binding field conventions determine whether a filename can be overridden. |
 | `request_xml_polymorphic_gadget` | — | Typed binding syntax and known classes or gadget families determine the match. |
 | `request_xxe_payload` | Request text contains naming-lookup or XML entity syntax. Transport opening is unconfirmed. | — |
+| `response_dataLeak` | An explicit response policy matches an identifier format in HTML, JSON or XML. The event records the identifier category. | — |
 | `script_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
 | `spel_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
 | `spring_remote_config` | — | A Spring configuration-loading mechanism receives a remote location. |
 | `sql_derby_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
+| `sql_exception` | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | — |
 | `sql_h2_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
 | `sql_identifier_injection` | SQL control syntax is correlated with an identifier or mapper substitution. | The MyBatis branch requires substitution provenance at statement handoff. |
 | `sql_policy` | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | — |
+| `sql_regex` | The operator supplies a pattern to match against evaluation input or SQL. | — |
 | `sql_semantic_decision` | Optional semantic decision model evaluated suspicious SQL statement context via the daemon broker. | — |
 | `sql_userinput` | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | — |
 | `ssrf_aws` | — | Cloud metadata endpoints have provider-specific address and path semantics. |
@@ -217,6 +229,11 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `ssrf_semantic_decision` | Optional semantic decision model evaluated suspicious outbound network destination context via the daemon broker. | — |
 | `ssrf_userinput` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
 | `template_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
+| `webshell_callable` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
+| `webshell_command` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
+| `webshell_eval` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
+| `webshell_file_put_contents` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
+| `webshell_ld_preload` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
 | `writeFile_NTFS` | Explicit policy selects a writable Windows open of a named data stream. The unnamed default stream uses ordinary base-file policy. | — |
 | `writeFile_config_path` | — | RocketMQ configuration-persistence frames identify the file write. |
 | `writeFile_generated_script` | A file-write decision uses a stream name, dispatch stack, script suffix or generated interpreter content. | — |
@@ -226,6 +243,7 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `xml_decoder_runtime` | JavaBeans XML decoding is correlated with runtime invocation or a script-file operation. | — |
 | `xml_decoder_webshell` | JavaBeans XML decoding is correlated with runtime invocation or a script-file operation. | — |
 | `xpath_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
+| `xss_echo` | An explicit response policy matches verbatim request markup in content supplied to the HTML response hook. | — |
 | `xss_userinput` | An explicit policy can observe or deny markup indicators in submitted text before the application handles it. | — |
 | `xxe_file` | An XML external entity refers to a file. | — |
 | `xxe_protocol` | The XML parser selects an external protocol. At the instrumented transport boundary the agent can check local catalog provenance. | — |
@@ -301,33 +319,9 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 
 ## Defined, not wired
 
-These primary rule ids have a description in the catalog and code behind them, but no hook module injects a
-call that reaches that code, so the packaged agent cannot report them on a protected application. Unit
-tests call their detectors; the playground servlet and a probe's stub servlet call their `OhMyRaspHooks`
-entry methods directly, which is how the suites in the last column reach them. No count in this report or in the README
-includes them. The list is the `not_wired` object of the [general catalog](../rules/general.json), checked
-against the sources by `scripts/test_rule_cases.py`.
-
-| Rule id | Why no hook reaches it | Scope | Exercised only through |
-|---|---|---|---|
-| `eval_regex` | No hook module injects a call to OhMyRaspHooks.beforeEval; only the playground servlet calls it. | The operator supplies a pattern to match against evaluation input or SQL. | the JDK 25 runtime suite, via the playground servlet |
-| `expression_runtime` | OhMyRaspHooks.beforeExpressionEvaluation reports it only for an engine name that has no id of its own, and every engine name ExpressionHookModule passes has one. | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `fileUpload_webdav` | No hook module injects a call to OhMyRaspHooks.beforeWebdavUpload; only the playground servlet calls it. | A WebDAV-style operation targets a script or an unsafe filesystem destination. | the JDK 25 runtime suite, via the playground servlet |
-| `include_protocol` | No hook module injects a call to OhMyRaspHooks.beforeInclude; only the playground servlet calls it. | An include target is checked for an external protocol or request-derived path. | the JDK 25 runtime suite, via the playground servlet |
-| `include_userinput` | No hook module injects a call to OhMyRaspHooks.beforeInclude; only the playground servlet calls it. | An include target is checked for an external protocol or request-derived path. | the JDK 25 runtime suite, via the playground servlet |
-| `link_webshell` | No hook module injects a call to OhMyRaspHooks.beforeLink; only the playground servlet calls it. | A link or rename selects a script-like destination. | the JDK 25 runtime suite, via the playground servlet |
-| `loadLibrary_unc` | No hook module injects a call to OhMyRaspHooks.beforeLoadLibrary; only the playground servlet calls it. | A native library load selects a network share. | the JDK 25 runtime suite, via the playground servlet |
-| `ognl_runtime` | No code emits it: the OGNL path (CodeExecutionDetector.detectOgnl) reports ognl_blacklist or ognl_length_limit. | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `rename_webshell` | No hook module injects a call to OhMyRaspHooks.beforeRename; only the playground servlet calls it. | A link or rename selects a script-like destination. | the JDK 25 runtime suite, via the playground servlet |
-| `response_dataLeak` | No hook module injects a call to OhMyRaspHooks.beforeResponseDataLeak; only the playground servlet and the servlet-admission probe's stub servlet call it. | An explicit response policy matches an identifier format in HTML, JSON or XML. The event records the identifier category. | the [servlet-admission](../probes/servlet-admission/) probe |
-| `sql_exception` | No hook module injects a call to OhMyRaspHooks.beforeSqlException; only the playground servlet calls it. | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | the JDK 25 runtime suite, via the playground servlet |
-| `sql_regex` | No hook module injects a call to OhMyRaspHooks.beforeSqlRegex; only the playground servlet calls it. | The operator supplies a pattern to match against evaluation input or SQL. | the JDK 25 runtime suite, via the playground servlet |
-| `webshell_callable` | No hook module injects a call to OhMyRaspHooks.beforeWebshellCallable; only the playground servlet calls it. | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | the JDK 25 runtime suite, via the playground servlet |
-| `webshell_command` | No hook module injects a call to OhMyRaspHooks.beforeWebshellCommand; only the playground servlet calls it. | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | the JDK 25 runtime suite, via the playground servlet |
-| `webshell_eval` | No hook module injects a call to OhMyRaspHooks.beforeWebshellEval; only the playground servlet calls it. | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | the JDK 25 runtime suite, via the playground servlet |
-| `webshell_file_put_contents` | No hook module injects a call to OhMyRaspHooks.beforeWebshellFileWrite; only the playground servlet calls it. | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | the JDK 25 runtime suite, via the playground servlet |
-| `webshell_ld_preload` | No hook module injects a call to OhMyRaspHooks.beforeWebshellLdPreload; only the playground servlet calls it. | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | the JDK 25 runtime suite, via the playground servlet |
-| `xss_echo` | No hook module injects a call to OhMyRaspHooks.beforeXssEcho; only the playground servlet and the servlet-admission probe's stub servlet call it. | An explicit response policy matches verbatim request markup in content supplied to the HTML response hook. | the [servlet-admission](../probes/servlet-admission/) probe |
+None. Every primary rule id in the [general catalog](../rules/general.json) and
+[product-specific catalog](../rules/product.json) is wired to at least one hook module
+(verified statically against the sources by `scripts/test_rule_cases.py`).
 
 ## Algorithm signatures asserted in acceptance scripts
 
@@ -356,12 +350,16 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `directory_userinput`
 - `dns_blacklist`
 - `el_runtime`
+- `eval_regex`
 - `fileUpload_java_archive`
 - `fileUpload_multipart_exe`
 - `fileUpload_multipart_expression`
 - `fileUpload_multipart_html`
 - `fileUpload_multipart_script`
 - `fileUpload_path_traversal`
+- `fileUpload_webdav`
+- `include_protocol`
+- `include_userinput`
 - `java11_archive_entry_traversal_write`
 - `java11_command_execution_exploit_primitive`
 - `java11_command_execution_shell_meta`
@@ -448,6 +446,8 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `jiffle_runtime`
 - `jmx_remote_config`
 - `jndi_disable_all`
+- `link_webshell`
+- `loadLibrary_unc`
 - `ognl_blacklist`
 - `ognl_length_limit`
 - `readFile_argument_expansion`
@@ -455,6 +455,7 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `readFile_userinput`
 - `readFile_userinput_http`
 - `readFile_userinput_unwanted`
+- `rename_webshell`
 - `request_debug_process_launch`
 - `request_default_credential`
 - `request_default_crypto_cookie`
@@ -496,8 +497,10 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `spel_runtime`
 - `spring_remote_config`
 - `sql_derby_code_execution`
+- `sql_exception`
 - `sql_h2_code_execution`
 - `sql_policy`
+- `sql_regex`
 - `sql_userinput`
 - `ssrf_aws`
 - `ssrf_common`
@@ -505,6 +508,11 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `ssrf_protocol`
 - `ssrf_userinput`
 - `template_runtime`
+- `webshell_callable`
+- `webshell_command`
+- `webshell_eval`
+- `webshell_file_put_contents`
+- `webshell_ld_preload`
 - `writeFile_config_path`
 - `writeFile_generated_script`
 - `writeFile_reflect`
@@ -582,6 +590,8 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `jmx_remote_config`
 - `sql_userinput`
 - `sql_policy`
+- `sql_regex`
+- `sql_exception`
 - `sql_h2_code_execution`
 - `jdbc_h2_init`
 - `sql_derby_code_execution`
@@ -602,12 +612,17 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `xml_decoder_webshell`
 - `xxe_protocol`
 - `xxe_file`
+- `include_userinput`
+- `include_protocol`
 - `fileUpload_multipart_script`
 - `fileUpload_multipart_expression`
 - `fileUpload_path_traversal`
 - `fileUpload_multipart_html`
 - `fileUpload_multipart_exe`
 - `fileUpload_java_archive`
+- `fileUpload_webdav`
+- `rename_webshell`
+- `link_webshell`
 - `archive_traversal`
 - `ognl_blacklist`
 - `ognl_length_limit`
@@ -620,10 +635,13 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `xpath_runtime`
 - `java_compile_runtime`
 - `template_runtime`
-
-The array also names 14 rules [defined, not wired](#defined-not-wired). The suite reaches them
-through the playground servlet, which calls their hook entry methods itself, so a block event for one shows that
-the detector and the policy work, not that a hook reaches it: `sql_regex`, `sql_exception`, `include_userinput`, `include_protocol`, `fileUpload_webdav`, `rename_webshell`, `link_webshell`, `eval_regex`, `loadLibrary_unc`, `webshell_eval`, `webshell_command`, `webshell_file_put_contents`, `webshell_callable`, `webshell_ld_preload`.
+- `eval_regex`
+- `loadLibrary_unc`
+- `webshell_eval`
+- `webshell_command`
+- `webshell_file_put_contents`
+- `webshell_callable`
+- `webshell_ld_preload`
 
 ### Other primary rules a probe checks
 
@@ -649,8 +667,10 @@ in its check; the probe runs against the built agent JAR.
 | `jndi_jaas_config` | [jndi-route](../probes/jndi-route/) |
 | `request_remote_job_submission` | [spark-submit](../probes/spark-submit/), [yarn-submit](../probes/yarn-submit/) |
 | `request_scanner` | [servlet-admission](../probes/servlet-admission/) |
+| `response_dataLeak` | [servlet-admission](../probes/servlet-admission/) |
 | `sql_identifier_injection` | [mybatis-mapping](../probes/mybatis-mapping/) |
 | `writeFile_NTFS` | [file-streams](../probes/file-streams/) |
+| `xss_echo` | [servlet-admission](../probes/servlet-admission/) |
 | `xss_userinput` | [servlet-admission](../probes/servlet-admission/) |
 
 ## Tested vulnerability matrix

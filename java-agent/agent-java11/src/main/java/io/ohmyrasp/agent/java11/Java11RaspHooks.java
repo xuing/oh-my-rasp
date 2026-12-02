@@ -110,6 +110,10 @@ public final class Java11RaspHooks {
     BackportHooks.beforeProcessLaunch(argv);
   }
 
+  public static void beforeProcessEnv(java.util.Map<?, ?> environment) {
+    BackportHooks.beforeProcessEnv(environment);
+  }
+
   public static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
     BackportHooks.beforeProcessBuilderStart(processBuilder);
   }

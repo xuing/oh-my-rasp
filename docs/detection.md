@@ -314,11 +314,10 @@ Computed OGNL expressions, custom language drivers and arbitrary third-party
 rewrites can lack origin information. Raw substitution identifies a source of
 SQL text; application authorization is a separate question. [MyBatis mapper reference](https://mybatis.org/mybatis-3/sqlmap-xml.html#String_Substitution)
 
-The JSON-only observations `request_sql_sort_injection` and
-`request_sql_identifier_injection` are defined and not wired on the primary agent:
-they read fields of the request body, which the servlet entry does not capture,
-so a policy that selects them observes nothing. The default mapper decision
-waits for JDBC.
+The request-body observations `request_sql_sort_injection` and
+`request_sql_identifier_injection` require an explicit policy selecting them and
+evaluate fields read from the HTTP request body once the application consumes it.
+The default mapper decision waits for JDBC.
 
 ### Deserialization defenses
 
@@ -580,7 +579,9 @@ attempt at the indicated phase. The remote application's outcome needs separate 
 
 ### Response-side data-leak detection
 
-`response_dataLeak` is defined and not wired (see the note below). It requires an explicit algorithm policy; its entry method checks the declared media type and inspects HTML, JSON and XML, including structured JSON and XML subtypes, for these identifier formats.
+`response_dataLeak` and `xss_echo` are wired to container response-output sinks via `ResponseHookModule` (Tomcat `OutputBuffer`, Jetty `HttpOutput`, and Undertow `ServletOutputStreamImpl`) and gated behind an O(1) volatile check (`AgentRuntime.isResponseInspectionEnabled()`): when no active policy explicitly selects `response_dataLeak` or `xss_echo`, the injected response hooks return immediately without buffering or allocating.
+
+When an explicit `response_dataLeak` policy is active, the primary agent accumulates up to 64 KiB of text output per request (skipping binary media types), checks the declared media type, and inspects HTML, JSON, and XML (including structured JSON and XML subtypes) for these identifier formats:
 
 - **Chinese national ID cards:** 18-digit format with checksum verification
 - **Mobile phone numbers:** validated against Chinese carrier prefix tables
@@ -590,9 +591,15 @@ On the primary agent, `xss_userinput` requires a policy explicitly selecting the
 
 Policy matching uses the request context. For `response_dataLeak` and `xss_echo`, the primary agent then omits request fields and matched values from logged events and block exceptions. The event retains the identifier category or reflection basis.
 
-The entry method `beforeXssEcho` (defined, not wired) honors an explicit `xss_echo` policy for HTML and XHTML responses. It looks for a markup-bearing request parameter verbatim in the supplied output. Application-owned scripts alone produce no finding. A match establishes text overlap; determining browser execution requires the rendering context.
+When an explicit `xss_echo` policy is active, the response hook checks HTML and XHTML responses on flush for a markup-bearing request parameter echoed verbatim in the response body. Application-owned scripts alone produce no finding. A match establishes text overlap; determining browser execution requires the rendering context.
 
-> **Defined, not wired.** `response_dataLeak` and `xss_echo` are implemented and exposed through `OhMyRaspHooks.beforeResponseDataLeak` and `OhMyRaspHooks.beforeXssEcho`, but **no ASM hook module instruments a servlet response-output sink** (`HttpServletResponse.getWriter()` / `ServletOutputStream`), so the packaged agent never reports them on a protected application. Today they run only when something calls the entry methods directly: the `response` and `xss-echo` actions of the playground's [`VulnerableServlet.java`](../java-agent/playground/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java) and the stub servlet of the `servlet-admission` probe, and their detectors' unit tests. Wiring response-body scanning onto the hot response path is deferred to avoid adding outbound-body scanning overhead on every request. Other primary rule ids are in the same state; [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md#defined-not-wired) lists each with its reason, and the generated counts leave them out.
+### Additional wired runtime sinks
+
+- **File renames, links, and WebDAV mutations (`rename_webshell`, `link_webshell`, `fileUpload_webdav`):** `FileHookModule` instruments `File.renameTo`, `Files.move`, `Files.createLink`, and `Files.createSymbolicLink` (handling inverted `(link, existing)` argument order), and HTTP admission inspects WebDAV `MOVE`/`COPY` `Destination` headers. Rename and link rules activate only inside an HTTP request or on protected script destinations.
+- **Windows UNC native library loads (`loadLibrary_unc`):** `NativeLibraryHookModule` instruments `Runtime.load0`, checking Windows UNC paths (`\\server\share`, `//server/share`, `\\?\UNC\server\share`) while excluding local Windows device namespaces (`\\.\...`, `\\?\C:\...`).
+- **OGNL, generic expressions, and regex policies (`ognl_runtime`, `expression_runtime`, `eval_regex`, `sql_regex`, `sql_exception`):** `ExpressionHookModule` covers generic expression evaluators (AviatorScript, BeanShell, QLExpress) alongside OGNL runtime primitives (`ognl_runtime`); `SqlHookModule` hooks `SQLException.<init>` with thread-local last-SQL correlation (`sql_exception`). Operator-configured `eval_regex`, `sql_regex`, and `sql_exception` policies are precompiled on policy load and remain silent unless explicitly selected.
+- **Servlet includes (`include_protocol`, `include_userinput`):** `IncludeHookModule` instruments Tomcat `ApplicationDispatcher`, Jetty `Dispatcher` (9.4 through 12 EE11), Undertow `RequestDispatcherImpl`, and JSTL `ImportSupport.setUrl`. External protocols and traversal / `/WEB-INF/` / `/META-INF/` / protected-file targets fire by default; plain local view names require an explicit `include_userinput` policy.
+- **Java webshell behavioral rules (`webshell_ld_preload`, `webshell_command`, `webshell_eval`, `webshell_file_put_contents`, `webshell_callable`):** `ProcessHookModule` inspects modified `ProcessImpl.start` environment maps for `LD_PRELOAD`, `LD_AUDIT`, `GCONV_PATH`, and `DYLD_INSERT_LIBRARIES` while exempting values inherited unchanged from `System.getenv(...)`; `webshell_file_put_contents` fires on request-controlled server-side script payloads written via `Files.write`/`Files.writeString`; `webshell_command`, `webshell_eval`, and reflective `webshell_callable` dispatch fire by default from compiled JSP stacks (`org.apache.jsp.*`, `jsp_servlet.*`, `com.ibm._jsp.*`) and require explicit policy selection on ordinary application stacks.
 
 ### Runtime Java compilation
 

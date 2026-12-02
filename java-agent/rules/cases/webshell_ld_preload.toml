@@ -1,0 +1,39 @@
+[[case]]
+name = "process-builder-ld-preload"
+kind = "attack"
+via = "request-sink"
+op = "process.exec"
+args = { argv = ["/bin/true"], env = ["LD_PRELOAD=/tmp/ohmyrasp-evil.so"] }
+
+[case.request]
+method = "POST"
+uri = "/jobs/run"
+query = "job=sync"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "block"
+rule = "webshell_ld_preload"
+
+[case.backport]
+effect = "block"
+rule = "command_execution_exploit_primitive"
+
+[[case]]
+name = "process-builder-benign-env"
+kind = "benign"
+via = "request-sink"
+op = "process.exec"
+args = { argv = ["/bin/true"], env = ["APP_ENV=staging"] }
+
+[case.request]
+method = "POST"
+uri = "/jobs/run"
+query = "job=sync"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

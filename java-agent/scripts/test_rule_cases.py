@@ -277,7 +277,7 @@ class WiringTest(unittest.TestCase):
 
     def test_every_marked_id_is_a_primary_id_with_a_reason(self):
         marked = rule_catalogue.not_wired()  # raises for an id outside its file's primary ids, or a blank reason
-        self.assertTrue(marked)
+        self.assertEqual(marked, {})
         self.assertLessEqual(marked.keys(), rule_catalogue.primary_ids())
 
     def test_no_marked_id_has_become_reachable(self):

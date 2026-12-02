@@ -212,6 +212,67 @@ public final class JdbcDetector {
                 "query", abbreviateSql(query))));
   }
 
+  public static Optional<Detection> detectSqlExceptionFromHook(
+      String server,
+      String errorCode,
+      String errorState,
+      String errorMessage,
+      String query,
+      RequestContext request) {
+    if (request == null || !request.active()) {
+      return Optional.empty();
+    }
+    if (query != null && !query.isBlank() && !request.hasParameterIn(query)) {
+      return Optional.empty();
+    }
+    String normalizedServer = lower(server);
+    String normalizedCode = errorCode == null ? "" : errorCode.trim();
+    String normalizedState = errorState == null ? "" : errorState.trim().toUpperCase(Locale.ROOT);
+    String normalizedMessage = lower(errorMessage);
+    String normalizedQuery = query == null ? "" : query;
+    if (!isSqlExceptionSignal(
+        normalizedServer, normalizedCode, normalizedState, normalizedMessage, normalizedQuery)) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        Detection.log(
+            "sql_exception",
+            "sql_exception",
+            70,
+            "Database error signal detected: " + normalizedServer + " " + normalizedCode,
+            request,
+            Map.of(
+                "server", normalizedServer,
+                "errorCode", normalizedCode,
+                "errorState", normalizedState,
+                "message", abbreviate(EventRedactor.redactMessage(errorMessage)),
+                "query", abbreviateSql(query),
+                "decision_basis", "sql_error_signal")));
+  }
+
+  public static Optional<Detection> detectSqlRegex(
+      String query, java.util.List<Pattern> policyPatterns, RequestContext request) {
+    if (query == null || query.isBlank() || policyPatterns == null || policyPatterns.isEmpty()) {
+      return Optional.empty();
+    }
+    for (Pattern pattern : policyPatterns) {
+      if (pattern != null && pattern.matcher(query).find()) {
+        return Optional.of(
+            Detection.log(
+                "sql",
+                "sql_regex",
+                65,
+                "SQL query matched configured regex policy",
+                request,
+                Map.of(
+                    "query", abbreviateSql(query),
+                    "regex", pattern.pattern(),
+                    "decision_basis", "policy_regex")));
+      }
+    }
+    return Optional.empty();
+  }
+
   public static Optional<Detection> detectSqlRegex(
       String query, String regex, RequestContext request) {
     if (query == null || query.isBlank() || regex == null || regex.isBlank()) {
@@ -230,16 +291,20 @@ public final class JdbcDetector {
     return Optional.empty();
   }
 
+  private static final Pattern MYSQL_RAND = Pattern.compile("(?i)rand");
+  private static final Pattern MYSQL_SYNTAX = Pattern.compile("(?i)syntax");
+  private static final Pattern MYSQL_EMPTY_IN = Pattern.compile("(?i)in\\s*(\\(\\s*\\)|[^\\(\\w])");
+
   private static boolean isSqlExceptionSignal(
       String server, String code, String state, String message, String query) {
     return switch (server) {
       case "mysql" -> {
         if (code.equals("1062")) {
-          yield query != null && Pattern.compile("(?i)rand").matcher(query).find();
+          yield query != null && MYSQL_RAND.matcher(query).find();
         }
         if (code.equals("1064")) {
-          yield Pattern.compile("(?i)syntax").matcher(message).find()
-              && !Pattern.compile("(?i)in\\s*(\\(\\s*\\)|[^\\(\\w])").matcher(query).find();
+          yield MYSQL_SYNTAX.matcher(message).find()
+              && !MYSQL_EMPTY_IN.matcher(query).find();
         }
         yield Set.of("1060", "1105", "1367").contains(code);
       }
@@ -250,9 +315,11 @@ public final class JdbcDetector {
           .contains(code);
       case "hsql" -> Set.of("-5583", "-5584", "-5590").contains(code)
           || Set.of("42583", "42584", "42590").contains(state);
-      case "mssql" -> Set.of("105", "245").contains(code);
+      case "mssql" -> Set.of("102", "105", "245").contains(code);
       case "db2" -> state.equals("42603");
-      default -> false;
+      case "h2" -> (state.equals("42000") || state.equals("42001")) && message.contains("syntax");
+      default -> Set.of("42601", "22P02").contains(state)
+          || ((state.equals("42000") || state.equals("42001")) && message.contains("syntax"));
     };
   }
 

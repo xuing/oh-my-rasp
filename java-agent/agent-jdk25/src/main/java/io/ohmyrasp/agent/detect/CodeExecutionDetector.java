@@ -54,6 +54,30 @@ public final class CodeExecutionDetector {
   private static final Set<String> WEBSHELL_CALLABLES =
       Set.of("system", "exec", "passthru", "proc_open", "shell_exec", "popen", "pcntl_exec", "assert");
 
+  private static final Set<String> REFLECTIVE_SINK_CALLABLES =
+      Set.of(
+          "system",
+          "exec",
+          "passthru",
+          "proc_open",
+          "shell_exec",
+          "popen",
+          "pcntl_exec",
+          "assert",
+          "start",
+          "eval",
+          "defineclass",
+          "getruntime",
+          "newinstance");
+
+  private static final Pattern DEFAULT_EVAL_REGEX =
+      Pattern.compile(
+          "(?is)base64_decode|gzuncompress|create_function"
+              + "|(?:base64\\.get(?:url|mime)?decoder\\s*\\(\\s*\\)\\s*\\.\\s*decode|sun\\.misc\\.base64decoder)"
+              + ".*(?:defineclass|urlclassloader|inflater|gzipinputstream)"
+              + "|(?:defineclass|inflaterinputstream|gzipinputstream)"
+              + ".*(?:base64\\.get(?:url|mime)?decoder|sun\\.misc\\.base64decoder)");
+
   public static Optional<Detection> detectOgnl(String expression, RequestContext request) {
     if (expression == null || expression.isBlank()) {
       return Optional.empty();
@@ -79,6 +103,19 @@ public final class CodeExecutionDetector {
               "OGNL expression length is unusual: " + expression.length(),
               request,
               Map.of("length", String.valueOf(expression.length()))));
+    }
+    if (containsRuntimeExpressionPrimitive("ognl", expression)) {
+      return Optional.of(
+          Detection.log(
+              "ognl",
+              "ognl_runtime",
+              95,
+              "OGNL expression evaluates a runtime execution capability",
+              request,
+              Map.of(
+                  "engine", "ognl",
+                  "expression", abbreviate(expression),
+                  "requestControlled", String.valueOf(request.hasParameterIn(expression)))));
     }
     return Optional.empty();
   }
@@ -170,7 +207,7 @@ public final class CodeExecutionDetector {
     if (code == null || code.isBlank()) {
       return Optional.empty();
     }
-    if (Pattern.compile("(?is)base64_decode|gzuncompress|create_function").matcher(code).find()) {
+    if (DEFAULT_EVAL_REGEX.matcher(code).find()) {
       return Optional.of(
           Detection.log(
               "eval",
@@ -183,12 +220,52 @@ public final class CodeExecutionDetector {
     return Optional.empty();
   }
 
+  public static Optional<Detection> detectEval(
+      String function, String code, java.util.List<Pattern> policyPatterns, RequestContext request) {
+    if (code == null || code.isBlank()) {
+      return Optional.empty();
+    }
+    if (policyPatterns != null) {
+      for (Pattern pattern : policyPatterns) {
+        if (pattern != null && pattern.matcher(code).find()) {
+          return Optional.of(
+              Detection.log(
+                  "eval",
+                  "eval_regex",
+                  70,
+                  "Dynamic code matched configured eval regex policy",
+                  request,
+                  Map.of(
+                      "function", String.valueOf(function),
+                      "code", abbreviate(code),
+                      "regex", pattern.pattern(),
+                      "decision_basis", "policy_regex")));
+        }
+      }
+    }
+    if (DEFAULT_EVAL_REGEX.matcher(code).find()) {
+      return Optional.of(
+          Detection.log(
+              "eval",
+              "eval_regex",
+              65,
+              "Dynamic code matched built-in obfuscated eval pattern",
+              request,
+              Map.of(
+                  "function", String.valueOf(function),
+                  "code", abbreviate(code),
+                  "decision_basis", "policy_regex")));
+    }
+    return Optional.empty();
+  }
+
   public static Optional<Detection> detectLoadLibrary(
       String function, String path, boolean windows, RequestContext request) {
     if (!windows || path == null || path.isBlank()) {
       return Optional.empty();
     }
-    if (path.startsWith("\\\\") || path.startsWith("//")) {
+    String trimmed = path.trim();
+    if (isWindowsUncLibraryPath(trimmed)) {
       return Optional.of(
           Detection.log(
               "loadLibrary",
@@ -196,9 +273,25 @@ public final class CodeExecutionDetector {
               60,
               "Native library load used a UNC path",
               request,
-              Map.of("function", String.valueOf(function), "path", abbreviate(path))));
+              Map.of("function", String.valueOf(function), "path", abbreviate(trimmed))));
     }
     return Optional.empty();
+  }
+
+  private static boolean isWindowsUncLibraryPath(String path) {
+    String normalized = path.replace('/', '\\');
+    if (!normalized.startsWith("\\\\")) {
+      return false;
+    }
+    String lower = normalized.toLowerCase(java.util.Locale.ROOT);
+    // Exclude local Windows device namespaces (\\.\..., \\?\C:\..., \\?\Volume{...}) while keeping \\?\UNC\server\share.
+    if (lower.startsWith("\\\\.\\")) {
+      return false;
+    }
+    if (lower.startsWith("\\\\?\\")) {
+      return lower.startsWith("\\\\?\\unc\\") && normalized.length() > 8;
+    }
+    return normalized.length() > 2 && normalized.charAt(2) != '\\';
   }
 
   public static Optional<Detection> detectWebshellEval(
@@ -218,6 +311,36 @@ public final class CodeExecutionDetector {
     return Optional.empty();
   }
 
+  public static Optional<Detection> detectWebshellEvalFromHook(
+      String engine,
+      String code,
+      java.util.List<String> stackClassNames,
+      RequestContext request,
+      boolean explicitPolicy) {
+    if (request == null || !request.active() || code == null || code.trim().length() < 6) {
+      return Optional.empty();
+    }
+    if (!request.hasParameterIn(code)) {
+      return Optional.empty();
+    }
+    boolean fromJsp = DetectorStrings.isCompiledJspStack(stackClassNames);
+    if (!fromJsp && !explicitPolicy) {
+      return Optional.empty();
+    }
+    String basis = fromJsp ? "jsp_request_eval" : "request_eval_only";
+    return Optional.of(
+        Detection.log(
+            "webshell",
+            "webshell_eval",
+            fromJsp ? 95 : 80,
+            "Dynamic expression evaluation is controlled by request input",
+            request,
+            Map.of(
+                "function", engine == null || engine.isBlank() ? "eval" : engine,
+                "code", abbreviate(code),
+                "decision_basis", basis)));
+  }
+
   public static Optional<Detection> detectWebshellCallable(String function, RequestContext request) {
     String normalized = lower(function);
     if (WEBSHELL_CALLABLES.contains(normalized)) {
@@ -231,5 +354,105 @@ public final class CodeExecutionDetector {
               Map.of("function", normalized)));
     }
     return Optional.empty();
+  }
+
+  public static Optional<Detection> detectWebshellCallableDispatch(
+      String sink,
+      java.util.List<String> stackClassNames,
+      RequestContext request,
+      boolean explicitPolicy) {
+    if (request == null || !request.active() || !hasDirectReflectiveCaller(sink, stackClassNames)) {
+      return Optional.empty();
+    }
+    String selected = matchedReflectiveCallable(request);
+    if (selected == null) {
+      return Optional.empty();
+    }
+    boolean fromJsp = DetectorStrings.isCompiledJspStack(stackClassNames);
+    if (!fromJsp && !explicitPolicy) {
+      return Optional.empty();
+    }
+    String basis = fromJsp ? "jsp_reflective_callable" : "reflective_callable_only";
+    return Optional.of(
+        Detection.log(
+            "webshell",
+            "webshell_callable",
+            fromJsp ? 95 : 85,
+            "Request input selected a dangerous reflective callable at a runtime sink",
+            request,
+            Map.of(
+                "function", selected,
+                "sink", sink == null ? "" : sink,
+                "decision_basis", basis)));
+  }
+
+  public static boolean hasReflectiveCallableParameter(RequestContext request) {
+    return request != null && request.active() && matchedReflectiveCallable(request) != null;
+  }
+
+  private static String matchedReflectiveCallable(RequestContext request) {
+    for (java.util.List<String> values : request.inputParameters().values()) {
+      for (String value : values) {
+        if (value == null) {
+          continue;
+        }
+        String candidate = lower(value.trim());
+        if (REFLECTIVE_SINK_CALLABLES.contains(candidate)) {
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static boolean hasDirectReflectiveCaller(String sink, java.util.List<String> stack) {
+    if (stack == null || stack.isEmpty()) {
+      return false;
+    }
+    if ("process".equals(sink)) {
+      int caller = 0;
+      for (int i = 0; i < stack.size(); i++) {
+        String frame = stack.get(i);
+        if ("java.lang.ProcessImpl".equals(frame)
+            || "java.lang.ProcessBuilder".equals(frame)
+            || "java.lang.Runtime".equals(frame)) {
+          caller = i + 1;
+          while (caller < stack.size()
+              && ("java.lang.ProcessBuilder".equals(stack.get(caller))
+                  || "java.lang.Runtime".equals(stack.get(caller)))) {
+            caller++;
+          }
+          break;
+        }
+      }
+      return caller < stack.size() && DetectorStrings.isReflectiveFrame(stack.get(caller));
+    }
+    int caller = 0;
+    while (caller < stack.size() && isAgentOrExpressionFrame(stack.get(caller))) {
+      caller++;
+    }
+    return caller < stack.size() && DetectorStrings.isReflectiveFrame(stack.get(caller));
+  }
+
+  private static boolean isAgentOrExpressionFrame(String frame) {
+    if (frame == null) {
+      return true;
+    }
+    return frame.startsWith("io.ohmyrasp.")
+        || frame.startsWith("java.lang.Thread")
+        || frame.startsWith("javax.script.")
+        || frame.startsWith("groovy.")
+        || frame.startsWith("org.codehaus.groovy.")
+        || frame.startsWith("org.apache.groovy.")
+        || frame.startsWith("org.springframework.expression.")
+        || frame.startsWith("org.apache.commons.jexl")
+        || frame.startsWith("javax.el.")
+        || frame.startsWith("jakarta.el.")
+        || frame.startsWith("org.apache.el.")
+        || frame.startsWith("ognl.")
+        || frame.startsWith("org.mvel")
+        || frame.startsWith("bsh.")
+        || frame.startsWith("com.googlecode.aviator.")
+        || frame.startsWith("com.ql.util.express.");
   }
 }

@@ -39,10 +39,30 @@ final class ExpressionHooks {
     long started = System.nanoTime();
     try {
       String text = HookSupport.expressionText(expression);
-      var finding = CodeExecutionDetector.detectExpression(engine, text, OhMyRaspHooks.currentRequest());
+      var request = OhMyRaspHooks.currentRequest();
+      var finding = CodeExecutionDetector.detectExpression(engine, text, request);
+      var policy = HookEmission.policy();
+      if (finding.isEmpty() && policy.evalRegexSelected()) {
+        finding = CodeExecutionDetector.detectEval(engine, text, policy.compiledPatternsFor("eval_regex"), request);
+      }
+      if (finding.isEmpty() && request.active()) {
+        boolean callableCandidate = CodeExecutionDetector.hasReflectiveCallableParameter(request);
+        boolean evalCandidate = text != null && text.trim().length() >= 6 && request.hasParameterIn(text);
+        if (callableCandidate || evalCandidate) {
+          var stack = HookSupport.stackTraceClassNames();
+          if (callableCandidate) {
+            finding = CodeExecutionDetector.detectWebshellCallableDispatch(
+                "expression", stack, request, policy.selectsAlgorithm("webshell_callable"));
+          }
+          if (finding.isEmpty() && evalCandidate) {
+            finding = CodeExecutionDetector.detectWebshellEvalFromHook(
+                engine, text, stack, request, policy.selectsAlgorithm("webshell_eval"));
+          }
+        }
+      }
       HookEmission.emitTimed(finding, ORD_SCRIPT_RUNTIME, started);
       if (finding.isEmpty() && SemanticHooks.isActive()) {
-        SemanticHooks.probeExpression("Expression." + engine, text, OhMyRaspHooks.currentRequest());
+        SemanticHooks.probeExpression("Expression." + engine, text, request);
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
@@ -100,6 +120,10 @@ final class ExpressionHooks {
     } catch (Throwable throwable) {
       HookEmission.quiet("beforeEval", throwable);
     }
+  }
+
+  static void beforeRuntimeLoad(String path) {
+    beforeLoadLibrary("Runtime.load", path, java.io.File.separatorChar == '\\');
   }
 
   static void beforeLoadLibrary(String function, String path, boolean windows) {

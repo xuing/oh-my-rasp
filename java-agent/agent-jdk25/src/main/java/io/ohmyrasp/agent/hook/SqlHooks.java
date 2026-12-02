@@ -22,8 +22,16 @@ final class SqlHooks {
   private static final int ORD_JDBC_H2_INIT = RuleIds.ordinalOf("jdbc_h2_init");
   private static final int ORD_JDBC_MYSQL_DESERIALIZATION =
       RuleIds.ordinalOf("jdbc_mysql_deserialization");
+  private static final ThreadLocal<String> LAST_SQL = new ThreadLocal<>();
+  private static final ThreadLocal<String> LAST_DB_SERVER = new ThreadLocal<>();
+  private static final ThreadLocal<Boolean> IN_SQL_EXCEPTION = new ThreadLocal<>();
 
   private SqlHooks() {}
+
+  static void clearRequestSql() {
+    LAST_SQL.remove();
+    LAST_DB_SERVER.remove();
+  }
 
   static void observeMyBatisSubstitution(StringBuilder builder, String value, Object handler, String expression) {
     if (!HookEmission.detectionDisabled()) MyBatisSqlTrace.substitution(builder, value, handler, expression);
@@ -39,6 +47,16 @@ final class SqlHooks {
     }
     long started = System.nanoTime();
     try {
+      var policy = HookEmission.policy();
+      if (policy.sqlExceptionSelected() && query != null && !query.isBlank()) {
+        LAST_SQL.set(query);
+        if (jdbcReceiver != null) {
+          String server = inferServerFromClassName(jdbcReceiver.getClass().getName());
+          if (!server.isEmpty()) {
+            LAST_DB_SERVER.set(server);
+          }
+        }
+      }
       RequestContext request = OhMyRaspHooks.currentRequest();
       String reason = MyBatisSqlTrace.controlAtJdbc(query, jdbcReceiver);
       if (reason != null && AgentRuntime.get().isAlgorithmEnabled("sql_identifier_injection")) {
@@ -49,9 +67,12 @@ final class SqlHooks {
         HookEmission.emitTimed(Optional.of(finding), algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm),
             ORD_SQL_IDENTIFIER, started);
         // A managed policy may independently select the existing JDBC classifier.
-        if (!HookEmission.policy().loaded()) return;
+        if (!policy.loaded()) return;
       }
       var sqlFinding = JdbcDetector.detectSql(query, request, jdbcReceiver);
+      if (sqlFinding.isEmpty() && policy.sqlRegexSelected()) {
+        sqlFinding = JdbcDetector.detectSqlRegex(query, policy.compiledPatternsFor("sql_regex"), request);
+      }
       HookEmission.emitTimed(sqlFinding,
           algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm), ORD_SQL_USERINPUT, started);
       if (sqlFinding.isEmpty() && SemanticHooks.isActive()) {
@@ -134,6 +155,57 @@ final class SqlHooks {
       return ORD_JDBC_MYSQL_DESERIALIZATION;
     }
     return -1;
+  }
+
+  static void afterSqlException(Object exception) {
+    if (HookEmission.detectionDisabled()
+        || !HookEmission.policy().sqlExceptionSelected()
+        || !RequestHooks.dispatch().inRequest()
+        || !(exception instanceof java.sql.SQLException sqlEx)) {
+      return;
+    }
+    if (Boolean.TRUE.equals(IN_SQL_EXCEPTION.get())) {
+      return;
+    }
+    IN_SQL_EXCEPTION.set(Boolean.TRUE);
+    long started = System.nanoTime();
+    try {
+      String server = inferServerFromClassName(sqlEx.getClass().getName());
+      if (server.isEmpty()) {
+        String lastServer = LAST_DB_SERVER.get();
+        server = lastServer == null ? "" : lastServer;
+      }
+      HookEmission.emitTimed(
+          JdbcDetector.detectSqlExceptionFromHook(
+              server,
+              Integer.toString(sqlEx.getErrorCode()),
+              sqlEx.getSQLState(),
+              sqlEx.getMessage(),
+              LAST_SQL.get(),
+              OhMyRaspHooks.currentRequest()),
+          ORD_SQL_USERINPUT,
+          started);
+    } catch (OhMyRaspBlockException blocked) {
+      throw blocked;
+    } catch (Throwable throwable) {
+      HookEmission.quiet("afterSqlException", throwable);
+    } finally {
+      IN_SQL_EXCEPTION.remove();
+    }
+  }
+
+  private static String inferServerFromClassName(String className) {
+    if (className == null || className.isEmpty()) return "";
+    String lower = RuleIds.asciiLowerTrim(className);
+    if (lower.contains("mysql") || lower.contains("mariadb")) return "mysql";
+    if (lower.contains("postgresql") || lower.contains("pgjdbc") || lower.contains(".pg.")) return "pgsql";
+    if (lower.contains("sqlite")) return "sqlite";
+    if (lower.contains("oracle")) return "oracle";
+    if (lower.contains("hsqldb")) return "hsql";
+    if (lower.contains("sqlserver") || lower.contains("jtds")) return "mssql";
+    if (lower.contains("db2")) return "db2";
+    if (lower.contains("org.h2.")) return "h2";
+    return "";
   }
 
   static void beforeSqlException(

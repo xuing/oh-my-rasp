@@ -293,8 +293,9 @@ func TestPolicyAlgorithmCatalogAndRestoreDefault(t *testing.T) {
 		t.Fatalf("expected restored version to stay draft, got %#v", version)
 	}
 	rules := arrayValue(t, version, "rules")
-	if len(rules) < len(items) {
-		t.Fatalf("expected restored defaults to include detector rules, got %d rules for %d catalog hooks", len(rules), len(items))
+	wantDefaults := len(control.DefaultPolicyRules())
+	if len(rules) != wantDefaults {
+		t.Fatalf("expected restored defaults to match DefaultPolicyRules (%d), got %d rules for %d catalog hooks", wantDefaults, len(rules), len(items))
 	}
 	if !containsPolicyRule(rules, "sql", "sql_userinput") || !containsPolicyRule(rules, "jndi", "jndi_disable_all") {
 		t.Fatalf("expected restored default detector rules, got %#v", rules)

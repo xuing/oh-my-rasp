@@ -1,0 +1,33 @@
+[[case]]
+name = "webdav-move-to-jsp"
+kind = "attack"
+via = "request"
+
+[case.request]
+method = "MOVE"
+uri = "/uploads/avatar.jpg"
+headers = { Destination = "http://localhost/webapps/ROOT/shell.jsp", User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "block"
+rule = "fileUpload_webdav"
+
+[case.backport]
+effect = "block"
+rule = "file_script_write"
+
+[[case]]
+name = "webdav-move-benign-image"
+kind = "benign"
+via = "request"
+
+[case.request]
+method = "MOVE"
+uri = "/uploads/avatar.jpg"
+headers = { Destination = "http://localhost/uploads/profile.jpg", User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

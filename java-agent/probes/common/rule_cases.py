@@ -69,11 +69,13 @@ VIAS = ("sink", "request", "request-sink")
 EFFECTS = ("block", "log", "none", "unreachable")
 # op -> (required args, optional args)
 OPS = {
-    "process.exec": ({"argv"}, {"api"}),
+    "process.exec": ({"argv"}, {"api", "env"}),
     "file.read": ({"path"}, {"api"}),
     "file.write": ({"path"}, {"api", "content"}),
     "file.list": ({"path"}, {"api"}),
     "file.delete": ({"path"}, {"api"}),
+    "file.rename": ({"source", "destination"}, {"api"}),
+    "file.link": ({"source", "destination"}, {"type"}),
     "jndi.lookup": ({"name"}, set()),
     "net.open": ({"url"}, set()),
     "classloader.remote": ({"url", "class"}, set()),
@@ -197,9 +199,9 @@ def parse(file: str, text: str) -> tuple[list[Case], list[str]]:
             if unknown:
                 errors.append(f"{where}: {op} takes no args {', '.join(sorted(unknown))}")
             for key, value in args.items():
-                if key == "argv":
+                if key in ("argv", "env"):
                     if not (isinstance(value, list) and value and all(isinstance(v, str) for v in value)):
-                        errors.append(f"{where}: argv is a non-empty list of strings")
+                        errors.append(f"{where}: {key} is a non-empty list of strings")
                 elif not isinstance(value, str):
                     errors.append(f"{where}: arg {key} is a string")
         request = raw.get("request")

@@ -52,6 +52,13 @@ public record Detection(
         || ("ssrf_protocol".equals(algorithm) && "archive_scheme_only".equals(basis))
         || ("ssrf_userinput".equals(algorithm) && "destination_only".equals(details.get("policy_basis")))
         || ("fileUpload_java_archive".equals(algorithm) && "deployment_context".equals(basis))
+        || ("include_userinput".equals(algorithm) && "requested_include_path_only".equals(basis))
+        || ("sql_exception".equals(algorithm) && "sql_error_signal".equals(basis))
+        || ("sql_regex".equals(algorithm) && "policy_regex".equals(basis))
+        || ("eval_regex".equals(algorithm) && "policy_regex".equals(basis))
+        || ("webshell_command".equals(algorithm) && "request_command_only".equals(basis))
+        || ("webshell_eval".equals(algorithm) && "request_eval_only".equals(basis))
+        || ("webshell_callable".equals(algorithm) && "reflective_callable_only".equals(basis))
         || ("request_metadata".equals(basis) && ("request_sql_sort_injection".equals(algorithm)
             || "request_sql_identifier_injection".equals(algorithm)));
   }

@@ -32,8 +32,8 @@ A second OhMyRASP package on the same host is harmless. One line starts per JVM,
 | `ohmyrasp-java8` | Java 8 only (classfile `<= 52`) | `ohmyrasp-java8.jar` | 25 ASM transformers | 45 algorithms | 98 (java8) |
 | `ohmyrasp-java11` | Java 11 and later (classfile `<= 55`) | `ohmyrasp-java11.jar` | 25 ASM transformers | 45 algorithms | 10 (java11) |
 | `ohmyrasp-java17` | Java 17 and later (classfile `<= 61`) | `ohmyrasp-java17.jar` | 25 ASM transformers | 45 algorithms | 12 (java17) + 3 (java21) |
-| `ohmyrasp-jdk21` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-jdk21.jar` | 32 ASM hook modules | 43 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
-| `ohmyrasp-jdk25` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-jdk25.jar` | 32 ASM hook modules | 43 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
+| `ohmyrasp-jdk21` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-jdk21.jar` | 35 ASM hook modules | 63 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
+| `ohmyrasp-jdk25` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-jdk25.jar` | 35 ASM hook modules | 63 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
 
 ## Which package to install
 
@@ -88,7 +88,7 @@ Each package injects ASM bytecode hooks at JVM class-load / retransform time acr
 | **HTTP Request, Path Confusion, Auth & SSRF** | Six-form URI path-confusion decoding (Shiro, GlassFish, Jetty, Spring), weak/default JWT HMAC secret checks, Shiro default `rememberMe` AES detection, forged internal identities, and cloud-metadata / loopback-admin / obfuscated-IP SSRF guards. | `Java*ServletTransformer`, `Java*UrlTransformer`, `Java*JwtTransformer` | `JwtHookModule`, `NetworkHookModule`, `ServletHookModule` |
 | **File I/O, Uploads & Archive Traversal** | Guards sensitive reads (`/etc/passwd`, `/proc/self/environ`, SSH keys), webroot script writes, ZipSlip archive traversal (`ZipEntry` / 7z), multipart upload path traversal, and `.gnuplot` command injection. | `Java*FileTransformer`, `Java*MultipartUploadTransformer`, `Java*ArchiveTransformer` | `ArchiveHookModule`, `ContainerDeploymentHookModule`, `FileHookModule`, `MultipartUploadHookModule` |
 | **Expression Engines, Scripting, ClassLoading & JMX** | Inspects Nashorn/Rhino `ScriptEngine`, JEXL, Jakarta/JSP EL, `JavacTool`/Janino compilation, remote `URLClassLoader`/`RMIClassLoader` codebases, and mutating JMX MBean invocations. | `Java*ClassLoaderTransformer`, `Java*ScriptEngineTransformer`, `Java*JexlTransformer`, `Java*ElTransformer`, `Java*JavaCompilationTransformer`, `Java*JmxTransformer` | `ClassLoaderHookModule`, `ExpressionHookModule`, `JavaCompilationHookModule`, `JmxHookModule`, `SpringConfigHookModule` |
-| **Other / Newly Added** | Additional ASM instrumentation hooks detected in agent sources. | `Java*RequestBodyTransformer` | `RequestBodyHookModule`, `SparkSubmitHookModule`, `YarnSubmitHookModule` |
+| **Other / Newly Added** | Additional ASM instrumentation hooks detected in agent sources. | `Java*RequestBodyTransformer` | `IncludeHookModule`, `NativeLibraryHookModule`, `RequestBodyHookModule`, `ResponseHookModule`, `SparkSubmitHookModule`, `YarnSubmitHookModule` |
 
 ### Blocking Semantics Across Tracks
 

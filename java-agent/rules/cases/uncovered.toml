@@ -14,17 +14,30 @@
 [[primary]]
 reason = "selected only by a loaded policy; the cases run with no policy"
 ids = ["command_reflect", "deserialization_http_object_stream", "directory_reflect", "directory_unwanted",
-       "readFile_outsideWebroot", "request_scanner", "request_sql_identifier_injection", "request_sql_sort_injection",
+       "eval_regex", "readFile_outsideWebroot", "request_scanner", "request_sql_identifier_injection",
+       "request_sql_sort_injection", "response_dataLeak", "sql_exception", "sql_regex", "xss_echo",
        "xss_userinput"]
+
+[[primary]]
+reason = "requires compiled JSP stack frames (org.apache.jsp.*) for default triggering or a loaded explicit policy on non-JSP stacks; the cases run with neither"
+ids = ["webshell_callable", "webshell_command", "webshell_eval"]
 
 [[primary]]
 reason = "decided from a Windows named data stream path and selected only by a loaded policy; the probes run on Linux with no policy"
 ids = ["writeFile_NTFS"]
 
 [[primary]]
-reason = "needs an expression engine on the driver's class path (EL, JEXL, Jiffle, OGNL, Groovy or MVEL, Spring Expression, Velocity); the JDK ships none of them"
-ids = ["el_runtime", "jexl_runtime", "jiffle_runtime", "ognl_blacklist", "ognl_length_limit",
-       "script_runtime", "spel_runtime", "template_runtime"]
+reason = "decided from a Windows UNC native library path (\\\\server\\share\\...); the probes run on Linux"
+ids = ["loadLibrary_unc"]
+
+[[primary]]
+reason = "needs an expression engine on the driver's class path (EL, JEXL, Jiffle, OGNL, Groovy or MVEL, Spring Expression, Velocity, AviatorScript, BeanShell, QLExpress); the JDK ships none of them"
+ids = ["el_runtime", "expression_runtime", "jexl_runtime", "jiffle_runtime", "ognl_blacklist", "ognl_length_limit",
+       "ognl_runtime", "script_runtime", "spel_runtime", "template_runtime"]
+
+[[primary]]
+reason = "needs a servlet container RequestDispatcher (Tomcat ApplicationDispatcher, Jetty Dispatcher, Undertow RequestDispatcherImpl) or JSTL ImportSupport on the driver's class path"
+ids = ["include_protocol", "include_userinput"]
 
 [[primary]]
 reason = "needs Rhino or a standalone Nashorn on the driver's class path; JDK 21 and 25 ship no JavaScript engine"

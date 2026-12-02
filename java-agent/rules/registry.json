@@ -288,6 +288,18 @@
       "default_policy": false
     },
     {
+      "canonical_id": "eval_regex",
+      "hook": "eval",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "expression_runtime",
+      "hook": "expression",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "expression_semantic_decision",
       "hook": "expression",
       "aliases": [],
@@ -342,6 +354,24 @@
     {
       "canonical_id": "fileUpload_semantic_decision",
       "hook": "fileupload",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "fileUpload_webdav",
+      "hook": "webdav",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "include_protocol",
+      "hook": "include",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "include_userinput",
+      "hook": "include",
       "aliases": [],
       "default_policy": false
     },
@@ -461,6 +491,18 @@
       "default_policy": false
     },
     {
+      "canonical_id": "link_webshell",
+      "hook": "link",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "loadLibrary_unc",
+      "hook": "loadlibrary",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "ognl_blacklist",
       "hook": "ognl",
       "aliases": [],
@@ -471,6 +513,12 @@
       "hook": "ognl",
       "aliases": [],
       "default_policy": true
+    },
+    {
+      "canonical_id": "ognl_runtime",
+      "hook": "ognl",
+      "aliases": [],
+      "default_policy": false
     },
     {
       "canonical_id": "readFile_argument_expansion",
@@ -513,6 +561,12 @@
       "hook": "readfile",
       "aliases": [],
       "default_policy": true
+    },
+    {
+      "canonical_id": "rename_webshell",
+      "hook": "rename",
+      "aliases": [],
+      "default_policy": false
     },
     {
       "canonical_id": "request_debug_process_launch",
@@ -815,6 +869,12 @@
       "default_policy": false
     },
     {
+      "canonical_id": "response_dataLeak",
+      "hook": "response",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "script_runtime",
       "hook": "script",
       "aliases": [
@@ -844,6 +904,12 @@
       "default_policy": false
     },
     {
+      "canonical_id": "sql_exception",
+      "hook": "sql_exception",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "sql_h2_code_execution",
       "hook": "sql",
       "aliases": [],
@@ -864,6 +930,12 @@
       "hook": "sql",
       "aliases": [],
       "default_policy": true
+    },
+    {
+      "canonical_id": "sql_regex",
+      "hook": "sql",
+      "aliases": [],
+      "default_policy": false
     },
     {
       "canonical_id": "sql_semantic_decision",
@@ -950,6 +1022,36 @@
       "default_policy": false
     },
     {
+      "canonical_id": "webshell_callable",
+      "hook": "webshell",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "webshell_command",
+      "hook": "webshell",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "webshell_eval",
+      "hook": "webshell",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "webshell_file_put_contents",
+      "hook": "webshell",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "webshell_ld_preload",
+      "hook": "webshell",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
       "canonical_id": "writeFile_config_path",
       "hook": "writefile",
       "aliases": [],
@@ -1020,6 +1122,12 @@
     {
       "canonical_id": "xpath_runtime",
       "hook": "xpath",
+      "aliases": [],
+      "default_policy": false
+    },
+    {
+      "canonical_id": "xss_echo",
+      "hook": "response",
       "aliases": [],
       "default_policy": false
     },

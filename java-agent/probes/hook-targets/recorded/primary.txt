@@ -7,7 +7,7 @@
 # META-INF/versions/N/ of a multi-release JAR carries that prefix. A `# chain:` line is a backport
 # transformer that adds something different after the transformers before it than on the original class.
 # The unit (shared visitors) is the call-site rewriting that applies to any class, not a hook on a named target.
-# units (32): ArchiveHookModule ArgumentParserHookModule Base64HookModule ClassLoaderHookModule ContainerDeploymentHookModule ElasticLz4HookModule ExpressionHookModule FileHookModule HessianHookModule HttpInvokerHookModule JavaBeansHookModule JavaCompilationHookModule JmxHookModule JndiHookModule JwtHookModule MultipartUploadHookModule NetworkHookModule ObjectInputStreamHookModule OpenWireHookModule PolymorphicDeserializationHookModule ProcessHookModule RequestBodyHookModule RmiRegistryHookModule ServletHookModule SessionHookModule SparkSubmitHookModule SpringConfigHookModule SqlHookModule XmlAttachmentHookModule XmlRpcHookModule XxeHookModule YarnSubmitHookModule
+# units (35): ArchiveHookModule ArgumentParserHookModule Base64HookModule ClassLoaderHookModule ContainerDeploymentHookModule ElasticLz4HookModule ExpressionHookModule FileHookModule HessianHookModule HttpInvokerHookModule IncludeHookModule JavaBeansHookModule JavaCompilationHookModule JmxHookModule JndiHookModule JwtHookModule MultipartUploadHookModule NativeLibraryHookModule NetworkHookModule ObjectInputStreamHookModule OpenWireHookModule PolymorphicDeserializationHookModule ProcessHookModule RequestBodyHookModule ResponseHookModule RmiRegistryHookModule ServletHookModule SessionHookModule SparkSubmitHookModule SpringConfigHookModule SqlHookModule XmlAttachmentHookModule XmlRpcHookModule XxeHookModule YarnSubmitHookModule
 # libraries: 227, classes: 132149 (multi-release entries: 35), unreadable by the agent's ASM: 0
 args4j:args4j 2.0.31 org/kohsuke/args4j/CmdLineParser expandAtFiles ([Ljava/lang/String;)[Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeArgumentFileExpansion @ ArgumentParserHookModule
 args4j:args4j 2.33 org/kohsuke/args4j/CmdLineParser expandAtFiles ([Ljava/lang/String;)[Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeArgumentFileExpansion @ ArgumentParserHookModule
@@ -724,6 +724,8 @@ io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/PartImpl getH
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.enter @ MultipartUploadHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.exit x2 @ MultipartUploadHookModule
+io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/RequestDispatcherImpl forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/RequestDispatcherImpl include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -733,6 +735,8 @@ io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputS
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
+io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletOutputStreamImpl write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 1.4.28.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -759,6 +763,8 @@ io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/PartImpl getH
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.enter @ MultipartUploadHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.exit x2 @ MultipartUploadHookModule
+io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/RequestDispatcherImpl forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/RequestDispatcherImpl include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -768,6 +774,8 @@ io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputS
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
+io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletOutputStreamImpl write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.0.42.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -794,6 +802,8 @@ io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/PartImpl getH
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.enter @ MultipartUploadHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.exit x2 @ MultipartUploadHookModule
+io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/RequestDispatcherImpl forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/RequestDispatcherImpl include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -803,6 +813,8 @@ io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputS
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
+io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletOutputStreamImpl write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.2.39.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -829,6 +841,8 @@ io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/PartImpl getH
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.enter @ MultipartUploadHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.exit x2 @ MultipartUploadHookModule
+io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/RequestDispatcherImpl forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/RequestDispatcherImpl include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -838,6 +852,8 @@ io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputS
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
+io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletOutputStreamImpl write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet 2.3.27.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -864,6 +880,8 @@ io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/PartI
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.enter @ MultipartUploadHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/PartImpl getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.exit x2 @ MultipartUploadHookModule
+io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/RequestDispatcherImpl forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/RequestDispatcherImpl include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -873,6 +891,8 @@ io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/Servl
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletInputStreamImpl read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x3 @ RequestBodyHookModule
+io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletOutputStreamImpl write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/ServletOutputStreamImpl write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 io.undertow:undertow-servlet-jakarta 2.2.20.Final io/undertow/servlet/spec/UpgradeServletInputStream read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead x2 @ RequestBodyHookModule
@@ -1415,6 +1435,11 @@ org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/OutputBuffer write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup x2 @ MultipartUploadHookModule
@@ -1426,6 +1451,8 @@ org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/core/ApplicationDispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/core/ApplicationDispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 10.1.62 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -1499,6 +1526,11 @@ org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/OutputBuffer write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup x2 @ MultipartUploadHookModule
@@ -1510,6 +1542,8 @@ org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/core/ApplicationDispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/core/ApplicationDispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 11.0.29 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -1583,6 +1617,11 @@ org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/OutputBuffer write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup x2 @ MultipartUploadHookModule
@@ -1594,6 +1633,8 @@ org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/core/ApplicationDispatcher forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/core/ApplicationDispatcher include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat.embed:tomcat-embed-core 9.0.124 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -1667,6 +1708,11 @@ org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteRe
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/OutputBuffer write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup x2 @ MultipartUploadHookModule
@@ -1678,6 +1724,8 @@ org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/Request 
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/core/ApplicationDispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/core/ApplicationDispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.0.27 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -1729,6 +1777,11 @@ org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteRe
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/OutputBuffer write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup x2 @ MultipartUploadHookModule
@@ -1740,6 +1793,8 @@ org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/Request 
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/core/ApplicationDispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/core/ApplicationDispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 10.1.62 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -1796,6 +1851,11 @@ org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteRe
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/OutputBuffer write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup x2 @ MultipartUploadHookModule
@@ -1807,6 +1867,8 @@ org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/Request 
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/core/ApplicationDispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/core/ApplicationDispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 11.0.29 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -1863,6 +1925,10 @@ org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteRe
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/Request getNoteNames ()Ljava/util/Iterator; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
@@ -1873,6 +1939,8 @@ org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/Request 
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/core/ApplicationDispatcher forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/core/ApplicationDispatcher include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 7.0.109 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -1921,6 +1989,11 @@ org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteRe
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/OutputBuffer write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup x2 @ MultipartUploadHookModule
@@ -1932,6 +2005,8 @@ org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/Request 
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/core/ApplicationDispatcher forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/core/ApplicationDispatcher include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 8.5.100 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -1984,6 +2059,11 @@ org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteRe
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/CoyoteReader readLine ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyLine x2 @ RequestBodyHookModule
+org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/OutputBuffer doFlush (Z)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeResponseFlush @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/OutputBuffer write (Ljava/lang/String;II)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseString @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/OutputBuffer write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/OutputBuffer write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
+org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/OutputBuffer write ([CII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseChars @ ResponseHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/Request getLocale ()Ljava/util/Locale; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/Request getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup x2 @ MultipartUploadHookModule
@@ -1995,6 +2075,8 @@ org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/Request 
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/Request recycle ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/RequestFacade getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/connector/RequestFacade getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/core/ApplicationDispatcher forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/core/ApplicationDispatcher include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/core/ApplicationPart getHeaderNames ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/core/ApplicationPart getHeaders (Ljava/lang/String;)Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
 org.apache.tomcat:tomcat-catalina 9.0.124 org/apache/catalina/core/ApplicationPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
@@ -2143,6 +2225,8 @@ org.codehaus.janino:janino 2.7.8 org/codehaus/janino/Compiler$2 getFile (Ljava/l
 org.codehaus.janino:janino 2.7.8 org/codehaus/janino/util/resource/DirectoryResourceCreator getFile (Ljava/lang/String;)Ljava/io/File; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.codehaus.janino:janino 3.0.16 org/codehaus/janino/Compiler$2 getFile (Ljava/lang/String;)Ljava/io/File; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.codehaus.janino:janino 3.1.12 org/codehaus/janino/Compiler$3 getFile (Ljava/lang/String;)Ljava/io/File; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
+org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/Dispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/Dispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/Dispatcher$AsyncRequest getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/Dispatcher$AsyncRequest getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/Dispatcher$ForwardRequest getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
@@ -2171,6 +2255,8 @@ org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/ServletMultiPartFormData$ServletPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.inspectMultipartFilename @ MultipartUploadHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/ServletMultiPartFormData$ServletPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.enter @ MultipartUploadHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.0.41 org/eclipse/jetty/ee10/servlet/ServletMultiPartFormData$ServletPart getSubmittedFileName ()Ljava/lang/String; -> io/ohmyrasp/agent/http/MultipartFilename.exit x2 @ MultipartUploadHookModule
+org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/Dispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/Dispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/Dispatcher$AsyncRequest getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/Dispatcher$AsyncRequest getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/Dispatcher$ForwardRequest getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
@@ -2208,6 +2294,8 @@ org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee10:jetty-ee10-servlet 12.1.15 org/eclipse/jetty/ee10/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
+org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/Dispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/Dispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/Dispatcher$AsyncRequest getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/Dispatcher$AsyncRequest getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/Dispatcher$ForwardRequest getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
@@ -2245,6 +2333,8 @@ org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee11:jetty-ee11-servlet 12.1.15 org/eclipse/jetty/ee11/servlet/util/ServletInputStreamWrapper read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
+org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/Dispatcher forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/Dispatcher include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
@@ -2279,6 +2369,8 @@ org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/Requ
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/Request removeAttribute (Ljava/lang/String;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/Request reportComplianceViolations ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.eclipse.jetty.ee8:jetty-ee8-nested 12.0.41 org/eclipse/jetty/ee8/nested/Request setAttribute (Ljava/lang/String;Ljava/lang/Object;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
+org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Dispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Dispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
@@ -2313,6 +2405,8 @@ org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Requ
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Request removeAttribute (Ljava/lang/String;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Request reportComplianceViolations ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
 org.eclipse.jetty.ee9:jetty-ee9-nested 12.0.41 org/eclipse/jetty/ee9/nested/Request setAttribute (Ljava/lang/String;Ljava/lang/Object;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)
+org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/Dispatcher forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/Dispatcher include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
@@ -2322,6 +2416,8 @@ org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read (
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
+org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpOutput write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/HttpOutput write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/MultiPartFormInputStream delete ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x4 @ (shared visitors)
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/MultiPartFormInputStream getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/MultiPartFormInputStream getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
@@ -2367,6 +2463,8 @@ org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/session/JDBCSess
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/session/JDBCSessionDataStore$SessionTableSchema getUpdateSessionStatement (Ljava/sql/Connection;Ljava/lang/String;Lorg/eclipse/jetty/server/session/SessionContext;)Ljava/sql/PreparedStatement; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeSql @ (shared visitors)
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/session/JDBCSessionDataStore$SessionTableSchema getUpdateStatement (Ljava/sql/Connection;Ljava/lang/String;Lorg/eclipse/jetty/server/session/SessionContext;)Ljava/sql/PreparedStatement; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeSql @ (shared visitors)
 org.eclipse.jetty:jetty-server 10.0.26 org/eclipse/jetty/server/session/JDBCSessionDataStore$SessionTableSchema prepareTables ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeSql x4 @ (shared visitors)
+org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/Dispatcher forward (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/Dispatcher include (Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
@@ -2376,6 +2474,8 @@ org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read (
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
+org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpOutput write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/HttpOutput write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/MultiPartFormInputStream delete ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x4 @ (shared visitors)
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/MultiPartFormInputStream getPart (Ljava/lang/String;)Ljakarta/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/MultiPartFormInputStream getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
@@ -2422,12 +2522,16 @@ org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/session/JDBCSess
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/session/JDBCSessionDataStore$SessionTableSchema getUpdateStatement (Ljava/sql/Connection;Ljava/lang/String;Lorg/eclipse/jetty/server/session/SessionContext;)Ljava/sql/PreparedStatement; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeSql @ (shared visitors)
 org.eclipse.jetty:jetty-server 11.0.26 org/eclipse/jetty/server/session/JDBCSessionDataStore$SessionTableSchema prepareTables ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeSql x4 @ (shared visitors)
 org.eclipse.jetty:jetty-server 12.0.41 org/eclipse/jetty/server/internal/HttpChannelState initialize ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess @ (shared visitors)
+org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/Dispatcher forward (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
+org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/Dispatcher include (Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeDispatcherInclude @ IncludeHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ()I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.abortBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.enterBodyRead @ RequestBodyHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpInput read ([BII)I -> io/ohmyrasp/agent/hook/OhMyRaspHooks.exitBodyRead @ RequestBodyHookModule
+org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpOutput write (Ljava/nio/ByteBuffer;)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseByteBuffer @ ResponseHookModule
+org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/HttpOutput write ([BII)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.observeResponseBytes @ ResponseHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/MultiParts$MultiPartsHttpParser getPart (Ljava/lang/String;)Ljavax/servlet/http/Part; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/MultiParts$MultiPartsHttpParser getParts ()Ljava/util/Collection; -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartLookup @ MultipartUploadHookModule
 org.eclipse.jetty:jetty-server 9.4.57.v20241219 org/eclipse/jetty/server/MultiParts$MultiPartsHttpParser setNonComplianceViolationsOnRequest ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.afterMultipartAccess x2 @ (shared visitors)

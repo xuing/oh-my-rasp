@@ -295,19 +295,14 @@ public final class FileAccessDetector {
 
   public static Optional<Detection> detectInclude(
       String url, String realPath, String function, RequestContext request) {
+    return detectInclude(url, realPath, function, request, true);
+  }
+
+  public static Optional<Detection> detectInclude(
+      String url, String realPath, String function, RequestContext request, boolean allowPlainRequestInclude) {
     String target = url == null ? "" : url;
     if (target.isBlank()) {
       return Optional.empty();
-    }
-    if (request.hasParameterIn(target) || request.hasParameterIn(realPath)) {
-      return Optional.of(
-          Detection.log(
-              "include",
-              "include_userinput",
-              100,
-              "File inclusion target is controlled by request input",
-              request,
-              Map.of("url", abbreviate(target), "realPath", abbreviate(realPath))));
     }
     String protocol = protocolOf(target);
     if (INCLUDE_PROTOCOLS.contains(protocol)) {
@@ -320,7 +315,49 @@ public final class FileAccessDetector {
               request,
               Map.of("url", abbreviate(target), "function", String.valueOf(function))));
     }
+    if (request != null && (request.hasParameterIn(target) || request.hasParameterIn(realPath))) {
+      boolean boundary =
+          includeCrossesBoundary(target) || includeCrossesBoundary(realPath);
+      if (boundary) {
+        return Optional.of(
+            Detection.log(
+                "include",
+                "include_userinput",
+                100,
+                "File inclusion target is controlled by request input",
+                request,
+                Map.of("url", abbreviate(target), "realPath", abbreviate(realPath))));
+      }
+      if (allowPlainRequestInclude) {
+        return Optional.of(
+            Detection.log(
+                "include",
+                "include_userinput",
+                70,
+                "File inclusion target is controlled by request input",
+                request,
+                Map.of(
+                    "url", abbreviate(target),
+                    "realPath", abbreviate(realPath),
+                    "decision_basis", "requested_include_path_only")));
+      }
+    }
     return Optional.empty();
+  }
+
+  private static boolean includeCrossesBoundary(String candidate) {
+    if (candidate == null || candidate.isBlank()) {
+      return false;
+    }
+    if (candidate.indexOf('\0') >= 0) {
+      return true;
+    }
+    String normalized = normalizePath(candidate);
+    if (hasConfusingDotSegment(normalized) || protectedWebappResource(normalized).isPresent()) {
+      return true;
+    }
+    String location = HostReadPath.location(candidate);
+    return !location.isEmpty() && (HostReadPath.isProtectedHostFile(location) || isSystemDirectory(location));
   }
 
   private record IncludeAttributeTarget(String type, String resource) {}

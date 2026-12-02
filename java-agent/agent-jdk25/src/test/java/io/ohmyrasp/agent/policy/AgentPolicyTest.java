@@ -448,6 +448,99 @@ final class AgentPolicyTest {
     assertFalse(notIgnored.ignored());
   }
 
+  @Test
+  void precomputesOptInFlagsAndCompiledPatternsOnPolicyLoad() {
+    AgentPolicy absent = AgentPolicy.absent();
+    assertFalse(absent.responseInspectionEnabled());
+    assertFalse(absent.sqlRegexSelected());
+    assertFalse(absent.sqlExceptionSelected());
+    assertFalse(absent.evalRegexSelected());
+    assertTrue(absent.compiledPatternsFor("sql_regex").isEmpty());
+
+    AgentPolicy optIn =
+        AgentPolicy.parse(
+            """
+            {
+              "version": 6,
+              "status": "active",
+              "canary_percent": 100,
+              "rules": [
+                {
+                  "name": "Custom SQL regex",
+                  "hook": "sql",
+                  "algorithm": "sql_regex",
+                  "action": "block",
+                  "expression": "query matches \\"EXFIL_MARKER_\\\\d+\\""
+                },
+                {
+                  "name": "Malformed SQL regex safely dropped",
+                  "hook": "sql",
+                  "algorithm": "sql_regex",
+                  "action": "block",
+                  "expression": "query matches \\"[invalid\\""
+                },
+                {
+                  "name": "Custom eval regex",
+                  "hook": "eval",
+                  "algorithm": "eval_regex",
+                  "action": "block",
+                  "expression": "code matches \\"defineClass\\""
+                },
+                {
+                  "name": "SQL error probe",
+                  "hook": "sql_exception",
+                  "algorithm": "sql_exception",
+                  "action": "log",
+                  "expression": "algorithm == \\"sql_exception\\""
+                },
+                {
+                  "name": "Response PII",
+                  "hook": "response",
+                  "algorithm": "response_dataLeak",
+                  "action": "block",
+                  "expression": "algorithm == \\"response_dataLeak\\""
+                }
+              ]
+            }
+            """);
+
+    assertTrue(optIn.responseInspectionEnabled());
+    assertTrue(optIn.sqlRegexSelected());
+    assertTrue(optIn.sqlExceptionSelected());
+    assertTrue(optIn.evalRegexSelected());
+    assertEquals(1, optIn.compiledPatternsFor("sql_regex").size());
+    assertEquals("EXFIL_MARKER_\\d+", optIn.compiledPatternsFor("sql_regex").get(0).pattern());
+    assertEquals(1, optIn.compiledPatternsFor("eval_regex").size());
+    assertEquals("defineClass", optIn.compiledPatternsFor("eval_regex").get(0).pattern());
+
+    // Explicit-only bases on newly wired rules must not be selected by broad hook rules.
+    var broad = AgentPolicy.parse("""
+        {"rules":[
+          {"hook":"include","action":"block"},
+          {"hook":"sql","action":"block"},
+          {"hook":"sql_exception","action":"block"},
+          {"hook":"eval","action":"block"},
+          {"hook":"webshell","action":"block"},
+          {"hook":"response","action":"block"}
+        ]}
+        """);
+    Map.of(
+        "include_userinput", "requested_include_path_only",
+        "sql_exception", "sql_error_signal",
+        "sql_regex", "policy_regex",
+        "eval_regex", "policy_regex",
+        "webshell_command", "request_command_only",
+        "webshell_eval", "request_eval_only",
+        "webshell_callable", "reflective_callable_only"
+    ).forEach((algorithm, basis) -> {
+      var candidate = Detection.log("test", algorithm, 70, "explicit rule", RequestContext.empty(),
+          Map.of("decision_basis", basis));
+      assertTrue(candidate.requiresExplicitRule(), algorithm + " must require explicit rule");
+      assertTrue(AgentPolicy.absent().evaluate(candidate, "").ignored());
+      assertTrue(broad.evaluate(candidate, "").ignored());
+    });
+  }
+
   private static Detection sqlDetection() {
     return sqlDetection("/login");
   }

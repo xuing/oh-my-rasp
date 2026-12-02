@@ -2,9 +2,11 @@ package io.ohmyrasp.agent.policy;
 
 import io.ohmyrasp.agent.model.Detection;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public final class AgentPolicy {
   private static final AgentPolicy ABSENT =
@@ -18,6 +20,11 @@ public final class AgentPolicy {
   private final int canaryPercent;
   private final List<PolicyRule> rules;
   private final PolicyConfig config;
+  private final boolean responseInspectionEnabled;
+  private final boolean sqlRegexSelected;
+  private final boolean sqlExceptionSelected;
+  private final boolean evalRegexSelected;
+  private final Map<String, List<Pattern>> compiledPatterns;
 
   private AgentPolicy(
       boolean loaded,
@@ -32,6 +39,38 @@ public final class AgentPolicy {
     this.canaryPercent = Math.max(0, Math.min(100, canaryPercent));
     this.rules = List.copyOf(rules);
     this.config = config == null ? PolicyConfig.empty() : config;
+    boolean active = !"empty".equalsIgnoreCase(this.status);
+    this.responseInspectionEnabled =
+        active && (matchesAnyRule(this.rules, "response_dataLeak") || matchesAnyRule(this.rules, "xss_echo"));
+    this.sqlRegexSelected = active && matchesAnyRule(this.rules, "sql_regex");
+    this.sqlExceptionSelected = active && matchesAnyRule(this.rules, "sql_exception");
+    this.evalRegexSelected = active && matchesAnyRule(this.rules, "eval_regex");
+    this.compiledPatterns = active ? indexCompiledPatterns(this.rules) : Map.of();
+  }
+
+  private static boolean matchesAnyRule(List<PolicyRule> rules, String algorithm) {
+    for (PolicyRule rule : rules) {
+      if (rule.selectsAlgorithm(algorithm)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static Map<String, List<Pattern>> indexCompiledPatterns(List<PolicyRule> rules) {
+    Map<String, List<Pattern>> indexed = new HashMap<>();
+    for (String target : List.of("sql_regex", "eval_regex")) {
+      List<Pattern> list = new ArrayList<>();
+      for (PolicyRule rule : rules) {
+        if (rule.selectsAlgorithm(target)) {
+          list.addAll(rule.compiledPatterns());
+        }
+      }
+      if (!list.isEmpty()) {
+        indexed.put(target, List.copyOf(list));
+      }
+    }
+    return Map.copyOf(indexed);
   }
 
   public static AgentPolicy absent() {
@@ -69,7 +108,28 @@ public final class AgentPolicy {
     if ("empty".equalsIgnoreCase(status)) {
       return false;
     }
-    return rules.stream().anyMatch(rule -> rule.selectsAlgorithm(algorithm));
+    return matchesAnyRule(rules, algorithm);
+  }
+
+  /** Fast precomputed guard for response-body hooks ({@code response_dataLeak} / {@code xss_echo}). */
+  public boolean responseInspectionEnabled() {
+    return responseInspectionEnabled;
+  }
+
+  public boolean sqlRegexSelected() {
+    return sqlRegexSelected;
+  }
+
+  public boolean sqlExceptionSelected() {
+    return sqlExceptionSelected;
+  }
+
+  public boolean evalRegexSelected() {
+    return evalRegexSelected;
+  }
+
+  public List<Pattern> compiledPatternsFor(String algorithm) {
+    return compiledPatterns.getOrDefault(algorithm, List.of());
   }
 
   public boolean loaded() {

@@ -236,6 +236,12 @@ public final class AgentRuntime {
     return INSTANCE;
   }
 
+  /** Fast single-volatile-read gate for opt-in servlet response hooks ({@code response_dataLeak} / {@code xss_echo}). */
+  public boolean isResponseInspectionEnabled() {
+    ControlState current = state;
+    return current.detectionEnabled() && current.policy().responseInspectionEnabled();
+  }
+
   /** Creates an isolated instance for tests, leaving the shared singleton untouched. */
   static AgentRuntime newForTesting() {
     return new AgentRuntime(ShirudoDefaults.absent());

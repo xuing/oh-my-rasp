@@ -35,7 +35,17 @@ public final class ProcessDetector {
       Pattern.compile("(?is)(?:^|\\W)(?:bash|sh|cmd|powershell|pwsh|nc|curl|wget)\\b");
 
   private static final Set<String> WEBSHELL_ENV =
-      Set.of("LD_PRELOAD", "LD_AUDIT", "GCONV_PATH");
+      Set.of("LD_PRELOAD", "LD_AUDIT", "GCONV_PATH", "DYLD_INSERT_LIBRARIES");
+
+  public static boolean isWebshellEnvName(String name) {
+    if (name == null || name.isEmpty()) {
+      return false;
+    }
+    return "LD_PRELOAD".equalsIgnoreCase(name)
+        || "LD_AUDIT".equalsIgnoreCase(name)
+        || "GCONV_PATH".equalsIgnoreCase(name)
+        || "DYLD_INSERT_LIBRARIES".equalsIgnoreCase(name);
+  }
 
   public static Optional<Detection> detectCommand(List<String> command, RequestContext request) {
     return detectCommand(command, request, List.of());
@@ -185,6 +195,52 @@ public final class ProcessDetector {
     return Optional.empty();
   }
 
+  public static Optional<Detection> detectWebshellCommandFromHook(
+      List<String> command, List<String> stackClassNames, RequestContext request, boolean explicitPolicy) {
+    if (request == null || !request.active() || command == null || command.isEmpty()) {
+      return Optional.empty();
+    }
+    String joined = String.join(" ", command);
+    if (joined.isBlank() || !requestControlsCommand(command, joined, request)) {
+      return Optional.empty();
+    }
+    boolean fromJsp = DetectorStrings.isCompiledJspStack(stackClassNames);
+    if (!fromJsp && !explicitPolicy) {
+      return Optional.empty();
+    }
+    String basis = fromJsp ? "jsp_request_command" : "request_command_only";
+    return Optional.of(
+        Detection.log(
+            "webshell",
+            "webshell_command",
+            fromJsp ? 95 : 80,
+            "Command execution is controlled by request input",
+            request,
+            Map.of("command", abbreviate(joined), "decision_basis", basis)));
+  }
+
+  private static boolean requestControlsCommand(List<String> command, String joined, RequestContext request) {
+    String executable = command.get(0);
+    for (List<String> values : request.inputParameters().values()) {
+      for (String value : values) {
+        if (value == null) {
+          continue;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+          continue;
+        }
+        if (trimmed.equals(executable) || trimmed.equals(joined)) {
+          return true;
+        }
+        if (trimmed.length() >= 4 && joined.contains(trimmed)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private static boolean processInvokedReflectively(List<String> stack) {
     if (stack == null || stack.isEmpty()) return false;
     int caller = 0;
@@ -244,13 +300,14 @@ public final class ProcessDetector {
   private static String expressionRuntimeAlgorithm(String engine) {
     return switch (engine) {
       case "spel" -> "spel_runtime";
+      case "ognl" -> "ognl_runtime";
       case "template" -> "template_runtime";
       case "javascript" -> "javascript_runtime";
       case "xpath" -> "xpath_runtime";
       case "jexl" -> "jexl_runtime";
       case "el" -> "el_runtime";
       case "mvel", "groovy", "script" -> "script_runtime";
-      default -> engine + "_runtime";
+      default -> "expression_runtime";
     };
   }
 

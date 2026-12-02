@@ -97,4 +97,32 @@ final class DetectorStrings {
     }
     return normalized.substring(dot + 1);
   }
+
+  static boolean isCompiledJspStack(java.util.List<String> stackClassNames) {
+    if (stackClassNames == null || stackClassNames.isEmpty()) {
+      return false;
+    }
+    for (String frame : stackClassNames) {
+      if (frame == null) {
+        continue;
+      }
+      if (frame.startsWith("org.apache.jsp.")
+          || frame.startsWith("jsp_servlet.")
+          || frame.startsWith("com.ibm._jsp.")
+          || frame.startsWith("_jsp.")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static boolean isReflectiveFrame(String frame) {
+    if (frame == null) {
+      return false;
+    }
+    return frame.startsWith("java.lang.reflect.")
+        || frame.startsWith("jdk.internal.reflect.")
+        || frame.startsWith("sun.reflect.")
+        || frame.startsWith("java.lang.invoke.");
+  }
 }

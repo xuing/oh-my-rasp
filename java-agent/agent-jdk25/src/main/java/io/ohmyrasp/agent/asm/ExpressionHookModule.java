@@ -20,6 +20,7 @@ final class ExpressionHookModule implements HookModule {
         || isJexlImplementation(className)
         || isElImplementation(className)
         || isXPathImplementation(className)
+        || isGenericExpressionImplementation(className)
         || isScriptEngineImplementation(className);
   }
 
@@ -201,7 +202,31 @@ final class ExpressionHookModule implements HookModule {
         };
       }
     }
+    if (isGenericExpressionImplementation(className) && isGenericExpressionMethod(methodName)) {
+      int expressionArg = firstStringArgument(descriptor);
+      if (expressionArg >= 0) {
+        return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+          @Override
+          protected void onMethodEnter() {
+            push("expression");
+            loadArg(expressionArg);
+            invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
+          }
+        };
+      }
+    }
     return methodVisitor;
+  }
+
+  private static boolean isGenericExpressionImplementation(String className) {
+    return className.equals("com/googlecode/aviator/AviatorEvaluator")
+        || className.equals("com/googlecode/aviator/AviatorEvaluatorInstance")
+        || className.equals("bsh/Interpreter")
+        || className.equals("com/ql/util/express/ExpressRunner");
+  }
+
+  private static boolean isGenericExpressionMethod(String methodName) {
+    return methodName.equals("execute") || methodName.equals("compile") || methodName.equals("eval");
   }
 
   private static boolean isRhinoSourceMethod(String methodName) {

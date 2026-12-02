@@ -1,7 +1,9 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.detect.CodeExecutionDetector;
 import io.ohmyrasp.agent.detect.ProcessDetector;
 import io.ohmyrasp.agent.model.Detection;
+import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.process.PosixShellCommand;
 import io.ohmyrasp.agent.process.ProcessLaunch;
 import io.ohmyrasp.agent.rules.RuleIds;
@@ -11,6 +13,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -37,16 +40,64 @@ final class ProcessHooks {
         ORD_COMMAND_SPRING_REMOTE_INIT, started);
   }
 
+  static void beforeProcessEnv(Map<?, ?> environment) {
+    if (environment == null || environment.isEmpty() || HookEmission.detectionDisabled()) {
+      return;
+    }
+    long started = System.nanoTime();
+    try {
+      for (Map.Entry<?, ?> entry : environment.entrySet()) {
+        if (!(entry.getKey() instanceof String key) || !(entry.getValue() instanceof String value)) {
+          continue;
+        }
+        if (value.isBlank() || !ProcessDetector.isWebshellEnvName(key)) {
+          continue;
+        }
+        String inherited = System.getenv(key);
+        if (inherited == null) {
+          inherited = System.getenv(key.toUpperCase(Locale.ROOT));
+        }
+        if (value.equals(inherited)) {
+          continue;
+        }
+        HookEmission.emitTimed(
+            ProcessDetector.detectWebshellLdPreload(key, value, OhMyRaspHooks.currentRequest()),
+            ORD_COMMAND_COMMON,
+            started);
+      }
+    } catch (OhMyRaspBlockException blocked) {
+      throw blocked;
+    } catch (Throwable failure) {
+      HookEmission.quiet("beforeProcessEnv", failure);
+    }
+  }
+
+  private static Optional<Detection> detectProcessFinding(
+      List<String> argv, RequestContext request, List<String> stackClassNames) {
+    var policy = HookEmission.policy();
+    var finding = ProcessDetector.detectCommand(
+        argv, request, stackClassNames, policy.selectsAlgorithm("command_reflect"));
+    if (finding.isEmpty() && request.active()) {
+      finding = CodeExecutionDetector.detectWebshellCallableDispatch(
+          "process", stackClassNames, request, policy.selectsAlgorithm("webshell_callable"));
+    }
+    if (finding.isEmpty() && request.active()) {
+      finding = ProcessDetector.detectWebshellCommandFromHook(
+          argv, stackClassNames, request, policy.selectsAlgorithm("webshell_command"));
+    }
+    return finding;
+  }
+
   static void beforeProcessLaunch(String[] argv) {
     if (HookEmission.detectionDisabled()) return;
     long started = System.nanoTime();
     try {
-      var finding = ProcessDetector.detectCommand(Arrays.asList(argv), OhMyRaspHooks.currentRequest(),
-          HookSupport.stackTraceClassNames(), HookEmission.policy().selectsAlgorithm("command_reflect"));
+      RequestContext request = OhMyRaspHooks.currentRequest();
+      var finding = detectProcessFinding(Arrays.asList(argv), request, HookSupport.stackTraceClassNames());
       if (finding.isEmpty()) {
         HookEmission.recordRuleTiming(ORD_COMMAND_COMMON, false, started);
         if (SemanticHooks.isActive()) {
-          SemanticHooks.probeCommand("ProcessImpl.start", String.join(" ", argv), OhMyRaspHooks.currentRequest());
+          SemanticHooks.probeCommand("ProcessImpl.start", String.join(" ", argv), request);
         }
         return;
       }
@@ -75,12 +126,12 @@ final class ProcessHooks {
     }
     long started = System.nanoTime();
     try {
-      var finding = ProcessDetector.detectCommand(processBuilder.command(), OhMyRaspHooks.currentRequest(),
-          stackClassNames, HookEmission.policy().selectsAlgorithm("command_reflect"));
+      RequestContext request = OhMyRaspHooks.currentRequest();
+      var finding = detectProcessFinding(processBuilder.command(), request, stackClassNames);
       HookEmission.emitTimed(finding, ORD_COMMAND_COMMON, started);
       if (finding.isEmpty() && SemanticHooks.isActive()) {
         SemanticHooks.probeCommand(
-            "ProcessBuilder.start", String.join(" ", processBuilder.command()), OhMyRaspHooks.currentRequest());
+            "ProcessBuilder.start", String.join(" ", processBuilder.command()), request);
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
@@ -95,12 +146,12 @@ final class ProcessHooks {
     }
     long started = System.nanoTime();
     try {
+      RequestContext request = OhMyRaspHooks.currentRequest();
       List<String> items = List.of(PosixShellCommand.runtimeArguments(command));
-      var finding = ProcessDetector.detectCommand(items, OhMyRaspHooks.currentRequest(),
-          HookSupport.stackTraceClassNames(), HookEmission.policy().selectsAlgorithm("command_reflect"));
+      var finding = detectProcessFinding(items, request, HookSupport.stackTraceClassNames());
       HookEmission.emitTimed(finding, ORD_COMMAND_COMMON, started);
       if (finding.isEmpty() && SemanticHooks.isActive()) {
-        SemanticHooks.probeCommand("Runtime.exec", command, OhMyRaspHooks.currentRequest());
+        SemanticHooks.probeCommand("Runtime.exec", command, request);
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
@@ -119,8 +170,8 @@ final class ProcessHooks {
       if (command != null) {
         Collections.addAll(items, command);
       }
-      HookEmission.emitTimed(ProcessDetector.detectCommand(items, OhMyRaspHooks.currentRequest(),
-          HookSupport.stackTraceClassNames(), HookEmission.policy().selectsAlgorithm("command_reflect")),
+      HookEmission.emitTimed(
+          detectProcessFinding(items, OhMyRaspHooks.currentRequest(), HookSupport.stackTraceClassNames()),
           ORD_COMMAND_COMMON, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;

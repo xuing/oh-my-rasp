@@ -255,6 +255,16 @@ def rule_scope_tables() -> list[str]:
 
 def not_wired_section() -> list[str]:
     """The "Defined, not wired" section: each primary rule id no hook module can reach, and why."""
+    not_wired = rule_catalogue.not_wired()
+    if not not_wired:
+        return [
+            "## Defined, not wired",
+            "",
+            "None. Every primary rule id in the [general catalog](../rules/general.json) and",
+            "[product-specific catalog](../rules/product.json) is wired to at least one hook module",
+            "(verified statically against the sources by `scripts/test_rule_cases.py`).",
+            "",
+        ]
     rules = ROOT / "rules"
     described = {}
     for name in ("general.json", "product.json"):
@@ -274,7 +284,7 @@ def not_wired_section() -> list[str]:
         "| Rule id | Why no hook reaches it | Scope | Exercised only through |",
         "|---|---|---|---|",
     ]
-    for rule, reason in sorted(rule_catalogue.not_wired().items(), key=lambda kv: kv[0].lower()):
+    for rule, reason in sorted(not_wired.items(), key=lambda kv: kv[0].lower()):
         through = []
         if rule in _named_in_scripts():
             through.append("the JDK 25 runtime suite, via the playground servlet")
@@ -342,20 +352,26 @@ def render() -> str:
     w("")
     skipped = detector_entry_points.not_wired_by_class()
     stubs = detector_entry_points.stubs_by_class()
-    w(f"Not counted: **{sum(len(names) for names in skipped.values())}** public `detect*` entry points that serve only rules")
-    w("[defined, not wired](#defined-not-wired): " + ", ".join(
-        f"`{owner}` " + " · ".join(f"`detect{n}`" for n in names) for owner, names in skipped.items()) + ".")
-    w("")
-    w(f"Also not counted: **{sum(len(names) for names in stubs.values())}** compatibility stubs whose every overload only returns an")
-    w("empty result, so they decide nothing (the rule each is named for is decided by another entry point): " + ", ".join(
-        f"`{owner}` " + " · ".join(f"`detect{n}`" for n in names) for owner, names in stubs.items()) + ".")
-    w("")
+    if skipped:
+        w(f"Not counted: **{sum(len(names) for names in skipped.values())}** public `detect*` entry points that serve only rules")
+        w("[defined, not wired](#defined-not-wired): " + ", ".join(
+            f"`{owner}` " + " · ".join(f"`detect{n}`" for n in names) for owner, names in skipped.items()) + ".")
+        w("")
+    if stubs:
+        prefix = "Also not counted" if skipped else "Not counted"
+        w(f"{prefix}: **{sum(len(names) for names in stubs.values())}** compatibility stubs whose every overload only returns an")
+        w("empty result, so they decide nothing (the rule each is named for is decided by another entry point): " + ", ".join(
+            f"`{owner}` " + " · ".join(f"`detect{n}`" for n in names) for owner, names in stubs.items()) + ".")
+        w("")
 
     w("## Rule scope")
     w("")
     w("The index covers literal detection IDs in the primary engine and hooks, reviewed computed IDs, and named findings in the Java backports. A row with both columns populated has distinct branches or a product-specific exclusion. General request indicators still need runtime evidence to establish an effect.")
     w("")
-    w("The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID. The primary table leaves out the rule ids that no hook reaches, which have their own section below.")
+    if rule_catalogue.not_wired():
+        w("The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID. The primary table leaves out the rule ids that no hook reaches, which have their own section below.")
+    else:
+        w("The descriptions live in the [general catalog](../rules/general.json) and [product-specific catalog](../rules/product.json). Scope describes applicability. Policy selection continues to use the exact event ID.")
     w("")
     lines.extend(rule_scope_tables())
     lines.extend(not_wired_section())
@@ -382,11 +398,12 @@ def render() -> str:
             w(f"- `{algorithm}`")
     w("")
     skipped_required = [algorithm for algorithm in required if algorithm in not_wired]
-    w(f"The array also names {len(skipped_required)} rules [defined, not wired](#defined-not-wired). The suite reaches them")
-    w("through the playground servlet, which calls their hook entry methods itself, so a block event for one shows that")
-    w("the detector and the policy work, not that a hook reaches it: "
-      + ", ".join(f"`{a}`" for a in skipped_required) + ".")
-    w("")
+    if skipped_required:
+        w(f"The array also names {len(skipped_required)} rules [defined, not wired](#defined-not-wired). The suite reaches them")
+        w("through the playground servlet, which calls their hook entry methods itself, so a block event for one shows that")
+        w("the detector and the policy work, not that a hook reaches it: "
+          + ", ".join(f"`{a}`" for a in skipped_required) + ".")
+        w("")
     w("### Other primary rules a probe checks")
     w("")
     w("These primary-agent rules are not in that array. A [packaged-agent probe](../probes/run.py) names each one")
@@ -460,21 +477,31 @@ def render_metrics(lang: str) -> str:
     fp = "[FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md)"
     agent = "[docs/agent.md](docs/agent.md)"
     if lang == "zh":
+        engine_summary = (
+            f"{capabilities} 项检测能力，验收脚本中有 {algos} 个算法签名断言；另有 {unwired} 个规则 ID 已定义但未接入 hook，不计入"
+            if unwired
+            else f"{capabilities} 项检测能力，验收脚本中有 {algos} 个算法签名断言（目录中全部规则 ID 均已接入 hook）"
+        )
         rows = [
             "| 维度 | 当前状态 | 依据 |",
             "|---|---|---|",
             f"| 插桩调用点家族 | {hooks} 个 ASM hook 模块（`agent-jdk25`）；回溯版（{tracks.replace(', ', ' / ')}）各 {per_backport} 个 ASM transformer | {coverage} |",
-            f"| 检测引擎 | {capabilities} 项检测能力，验收脚本中有 {algos} 个算法签名断言；另有 {unwired} 个规则 ID 已定义但未接入 hook，不计入 | {coverage} |",
+            f"| 检测引擎 | {engine_summary} | {coverage} |",
             f"| 漏洞回放矩阵 | {scenarios} 个场景，覆盖 {roots} 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 {cves} 个 CVE） | {vulhub} |",
             f"| 正常语料误报率 | {categories} 类共 {inputs} 条真实构造正常输入，`{fps} / {inputs}` 误报 | {fp} |",
             f"| 运行时支持 | JDK 8、11、17 各有独立构建，21 和 25 共用主 Agent；兼容 `javax.servlet` 与 `jakarta.servlet` | {agent} |",
         ]
     else:
+        engine_summary = (
+            f"{capabilities} detector capabilities, {algos} algorithm signatures asserted in acceptance scripts; {unwired} rule ids are defined but not wired, and not counted"
+            if unwired
+            else f"{capabilities} detector capabilities, {algos} algorithm signatures asserted in acceptance scripts (all catalog rule ids wired)"
+        )
         rows = [
             "| Metric | Value | Source |",
             "|---|---|---|",
             f"| Instrumented sink families | {hooks} ASM hook modules (`agent-jdk25`); {per_backport} ASM transformers per backport ({tracks}) | {coverage} |",
-            f"| Detection engine | {capabilities} detector capabilities, {algos} algorithm signatures asserted in acceptance scripts; {unwired} rule ids are defined but not wired, and not counted | {coverage} |",
+            f"| Detection engine | {engine_summary} | {coverage} |",
             f"| Exploit replay suite | {scenarios} scenarios across {roots} [Vulhub](https://github.com/vulhub/vulhub) roots ({cves} CVEs tracked) | {vulhub} |",
             f"| Benign corpus precision | `{fps} / {inputs}` false positives across {categories} categories | {fp} |",
             f"| Supported JVMs | Builds for JDK 8, 11, 17, and a shared JDK 21/25 build (`javax.servlet` & `jakarta.servlet`) | {agent} |",

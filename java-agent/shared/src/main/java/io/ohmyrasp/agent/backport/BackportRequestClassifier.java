@@ -132,6 +132,10 @@ final class BackportRequestClassifier {
     if (sessionFile != null) {
       return sessionFile;
     }
+    Finding webdavScript = classifyWebdavScriptDestination(request, uri);
+    if (webdavScript != null) {
+      return webdavScript;
+    }
     if (isTeamCityInstallLinksFragmentPath(uri)) {
       return null;
     }
@@ -146,6 +150,39 @@ final class BackportRequestClassifier {
         "HTTP request URI contains " + line().displayName + " path normalization confusion",
         "uri",
         abbreviate(uri + " -> " + confusingPath, 1200));
+  }
+
+  static Finding classifyWebdavScriptDestination(Object request, String uri) {
+    String method = stringValue(invokeServlet(request, "getMethod")).trim();
+    if (!"MOVE".equalsIgnoreCase(method) && !"COPY".equalsIgnoreCase(method)) {
+      return null;
+    }
+    String destination = requestHeader(request, "Destination").trim();
+    if (destination.length() == 0) {
+      return null;
+    }
+    String destPath = destination;
+    int scheme = destPath.indexOf("://");
+    if (scheme > 0) {
+      int slash = destPath.indexOf('/', scheme + 3);
+      destPath = slash >= 0 ? destPath.substring(slash) : "";
+    }
+    int queryIdx = destPath.indexOf('?');
+    if (queryIdx >= 0) {
+      destPath = destPath.substring(0, queryIdx);
+    }
+    String normalizedSource = ScriptFileWrite.normalize(uri);
+    String normalizedDest = ScriptFileWrite.normalize(destPath);
+    if (!ScriptFileWrite.isScriptFile(normalizedSource) && ScriptFileWrite.isScriptFile(normalizedDest)) {
+      return new Finding(
+          rule("file_script_write"),
+          95,
+          "WebDAV " + method + " targets a server-side script file",
+          "path",
+          abbreviate(normalizedDest, 600),
+          "webdav_script_destination");
+    }
+    return null;
   }
 
   static Finding classifyInternalIdentityRequest(Object request, String uri) {

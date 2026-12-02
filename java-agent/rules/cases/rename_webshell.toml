@@ -1,0 +1,63 @@
+[[case]]
+name = "nio-move-image-to-jsp"
+kind = "attack"
+via = "request-sink"
+op = "file.rename"
+setup = { files = ["{tmp}/uploads/avatar.jpg"] }
+args = { source = "{tmp}/uploads/avatar.jpg", destination = "{tmp}/webapps/ROOT/shell.jsp", api = "Files.move" }
+
+[case.request]
+method = "POST"
+uri = "/files/rename"
+query = "target=shell.jsp"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "block"
+rule = "rename_webshell"
+
+[case.backport]
+effect = "block"
+rule = "file_script_write"
+
+[[case]]
+name = "io-rename-image-to-jsp"
+kind = "attack"
+via = "request-sink"
+op = "file.rename"
+setup = { files = ["{tmp}/uploads/photo.png"] }
+args = { source = "{tmp}/uploads/photo.png", destination = "{tmp}/webapps/ROOT/cmd.jsp", api = "File.renameTo" }
+
+[case.request]
+method = "POST"
+uri = "/files/rename"
+query = "target=cmd.jsp"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "block"
+rule = "rename_webshell"
+
+[case.backport]
+effect = "block"
+rule = "file_script_write"
+
+[[case]]
+name = "benign-image-rename"
+kind = "benign"
+via = "request-sink"
+op = "file.rename"
+setup = { files = ["{tmp}/uploads/avatar.jpg"] }
+args = { source = "{tmp}/uploads/avatar.jpg", destination = "{tmp}/uploads/profile.jpg", api = "Files.move" }
+
+[case.request]
+method = "POST"
+uri = "/files/rename"
+query = "target=profile.jpg"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

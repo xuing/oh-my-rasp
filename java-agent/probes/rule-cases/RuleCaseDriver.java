@@ -157,7 +157,8 @@ public class RuleCaseDriver extends HttpServlet {
 
   @Override protected void service(HttpServletRequest request, HttpServletResponse response)
       throws javax.servlet.ServletException, IOException {
-    if ("PATCH".equals(request.getMethod())) handle(); // HttpServlet has no doPatch
+    String m = request.getMethod();
+    if ("PATCH".equals(m) || "MOVE".equals(m) || "COPY".equals(m)) handle(); // HttpServlet has no doPatch/doMove/doCopy
     else super.service(request, response);
   }
 
@@ -309,6 +310,8 @@ public class RuleCaseDriver extends HttpServlet {
     if ("file.write".equals(op)) return fileWrite(spec("path"), SPEC.containsKey("content") ? SPEC.get("content") : "x");
     if ("file.list".equals(op)) return fileList(spec("path"));
     if ("file.delete".equals(op)) return fileDelete(spec("path"));
+    if ("file.rename".equals(op)) return fileRename(spec("source"), spec("destination"));
+    if ("file.link".equals(op)) return fileLink(spec("source"), spec("destination"));
     if ("jndi.lookup".equals(op)) return "returned " + typeOf(new InitialContext().lookup(spec("name")));
     if ("net.open".equals(op)) return netOpen(spec("url"));
     if ("classloader.remote".equals(op)) return classLoad(spec("url"), spec("class"));
@@ -329,11 +332,23 @@ public class RuleCaseDriver extends HttpServlet {
 
   private static String processExec() throws Exception {
     List<String> argv = list("argv");
+    List<String> env = list("env");
     Process process;
     String api = SPEC.containsKey("api") ? SPEC.get("api") : "ProcessBuilder";
-    if ("Runtime.exec".equals(api)) process = Runtime.getRuntime().exec(argv.toArray(new String[0]));
-    else if ("ProcessBuilder".equals(api)) process = new ProcessBuilder(argv).redirectErrorStream(true).start();
-    else throw new IllegalArgumentException("process api " + api);
+    if ("Runtime.exec".equals(api)) {
+      if (env.isEmpty()) process = Runtime.getRuntime().exec(argv.toArray(new String[0]));
+      else process = Runtime.getRuntime().exec(argv.toArray(new String[0]), env.toArray(new String[0]));
+    } else if ("ProcessBuilder".equals(api)) {
+      ProcessBuilder builder = new ProcessBuilder(argv).redirectErrorStream(true);
+      if (!env.isEmpty()) {
+        Map<String, String> environment = builder.environment();
+        for (String entry : env) {
+          int eq = entry.indexOf('=');
+          if (eq > 0) environment.put(entry.substring(0, eq), entry.substring(eq + 1));
+        }
+      }
+      process = builder.start();
+    } else throw new IllegalArgumentException("process api " + api);
     drain(process.getInputStream());
     return "exit " + process.waitFor();
   }
@@ -387,6 +402,32 @@ public class RuleCaseDriver extends HttpServlet {
       Files.delete(Paths.get(path));
     } else throw new IllegalArgumentException("delete api " + api);
     return "deleted";
+  }
+
+  private static String fileRename(String source, String destination) throws IOException {
+    File dst = new File(destination);
+    File parent = dst.getAbsoluteFile().getParentFile();
+    if (parent != null) parent.mkdirs();
+    String api = SPEC.containsKey("api") ? SPEC.get("api") : "Files.move";
+    if ("File.renameTo".equals(api)) {
+      if (!new File(source).renameTo(dst)) throw new IOException("not renamed: " + source);
+    } else if ("Files.move".equals(api)) {
+      Files.move(Paths.get(source), Paths.get(destination), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    } else throw new IllegalArgumentException("rename api " + api);
+    return "renamed";
+  }
+
+  private static String fileLink(String source, String destination) throws IOException {
+    File dst = new File(destination);
+    File parent = dst.getAbsoluteFile().getParentFile();
+    if (parent != null) parent.mkdirs();
+    String type = SPEC.containsKey("type") ? SPEC.get("type") : "symbolic";
+    if ("hard".equals(type)) {
+      Files.createLink(Paths.get(destination), Paths.get(source));
+    } else if ("symbolic".equals(type)) {
+      Files.createSymbolicLink(Paths.get(destination), Paths.get(source));
+    } else throw new IllegalArgumentException("link type " + type);
+    return "linked";
   }
 
   private static String netOpen(String url) throws IOException {

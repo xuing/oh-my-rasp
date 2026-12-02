@@ -1,0 +1,39 @@
+[[case]]
+name = "request-script-payload-to-jsp"
+kind = "attack"
+via = "request-sink"
+op = "file.write"
+args = { path = "{tmp}/webapps/ROOT/dropper.jsp", content = "<% out.println(\"ok\"); %>", api = "Files.write" }
+
+[case.request]
+method = "POST"
+uri = "/editor/save"
+params = { payload = "<% out.println(\"ok\"); %>" }
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "block"
+rule = "webshell_file_put_contents"
+
+[case.backport]
+effect = "block"
+rule = "file_script_write"
+
+[[case]]
+name = "request-script-payload-to-text-file"
+kind = "benign"
+via = "request-sink"
+op = "file.write"
+args = { path = "{tmp}/webapps/ROOT/notes.txt", content = "<% out.println(\"ok\"); %>", api = "Files.write" }
+
+[case.request]
+method = "POST"
+uri = "/editor/save"
+params = { payload = "<% out.println(\"ok\"); %>" }
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" }
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

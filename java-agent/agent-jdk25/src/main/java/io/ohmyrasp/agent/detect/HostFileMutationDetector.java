@@ -38,6 +38,10 @@ public final class HostFileMutationDetector {
   private static final Pattern CLEAN_FILE =
       Pattern.compile("(?is).+\\.(?:jpg|jpeg|png|gif|bmp|txt|rar|zip)$");
 
+  private static final Pattern SCRIPT_PAYLOAD_MARKER =
+      Pattern.compile(
+          "(?is)<%|<jsp:|<\\?php|runtime\\.getruntime|processbuilder|scriptenginemanager|defineclass\\s*\\(|\\b(?:eval|exec|system|passthru|shell_exec)\\s*\\(");
+
   public static Optional<Detection> detectJmxFileWrite(String path, JmxWriteScope scope,
       String api, RequestContext request) {
     if (!request.active() || scope == null) return Optional.empty();
@@ -350,6 +354,9 @@ public final class HostFileMutationDetector {
   static boolean containsGeneratedOperation(String value) { return GENERATED_SCRIPT_EXEC_PRIMITIVE.matcher(value).find(); }
 
   public static Optional<Detection> detectRename(String source, String destination, RequestContext request) {
+    if (request == null || (!request.active() && !ScriptFileWrite.protectedWrite(destination))) {
+      return Optional.empty();
+    }
     if (CLEAN_FILE.matcher(normalizePath(source)).matches()
         && HostFileMutationDetector.isScriptTarget(normalizePath(destination))) {
       return Optional.of(
@@ -366,6 +373,9 @@ public final class HostFileMutationDetector {
 
   public static Optional<Detection> detectLink(
       String source, String destination, String type, RequestContext request) {
+    if (request == null || (!request.active() && !ScriptFileWrite.protectedWrite(destination))) {
+      return Optional.empty();
+    }
     if (CLEAN_FILE.matcher(normalizePath(source)).matches()
         && HostFileMutationDetector.isScriptTarget(normalizePath(destination))) {
       return Optional.of(
@@ -398,5 +408,30 @@ public final class HostFileMutationDetector {
               Map.of("path", normalized, "content", abbreviate(content))));
     }
     return Optional.empty();
+  }
+
+  public static Optional<Detection> detectWebshellFileWriteFromHook(
+      String path, String content, RequestContext request) {
+    if (request == null || !request.active() || content == null || content.isBlank()) {
+      return Optional.empty();
+    }
+    String normalized = normalizePath(path);
+    if (!HostFileMutationDetector.isScriptTarget(normalized)) {
+      return Optional.empty();
+    }
+    if (!request.hasParameterIn(content) || !SCRIPT_PAYLOAD_MARKER.matcher(content).find()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        Detection.log(
+            "webshell",
+            "webshell_file_put_contents",
+            95,
+            "Request-controlled script payload is written to a server-side script",
+            request,
+            Map.of(
+                "path", normalized,
+                "content", abbreviate(content),
+                "decision_basis", "request_script_payload")));
   }
 }

@@ -90,6 +90,18 @@ final class HookRegistryTest {
     assertTrue(registry.isDirectTarget("javax/activation/URLDataSource"));
     assertTrue(registry.isDirectTarget("jakarta/activation/URLDataSource"));
     assertTrue(registry.isDirectTarget("io/dataease/auth/filter/CommunityTokenFilter"));
+    assertTrue(registry.isDirectTarget("java/sql/SQLException"));
+    assertTrue(registry.isDirectTarget("org/apache/catalina/core/ApplicationDispatcher"));
+    assertTrue(registry.isDirectTarget("org/eclipse/jetty/server/Dispatcher"));
+    assertTrue(registry.isDirectTarget("org/eclipse/jetty/ee10/servlet/Dispatcher"));
+    assertTrue(registry.isDirectTarget("io/undertow/servlet/spec/RequestDispatcherImpl"));
+    assertTrue(registry.isDirectTarget("org/apache/taglibs/standard/tag/common/core/ImportSupport"));
+    assertTrue(registry.isDirectTarget("org/apache/catalina/connector/OutputBuffer"));
+    assertTrue(registry.isDirectTarget("org/eclipse/jetty/server/HttpOutput"));
+    assertTrue(registry.isDirectTarget("io/undertow/servlet/spec/ServletOutputStreamImpl"));
+    assertTrue(registry.isDirectTarget("com/googlecode/aviator/AviatorEvaluator"));
+    assertTrue(registry.isDirectTarget("bsh/Interpreter"));
+    assertTrue(registry.isDirectTarget("com/ql/util/express/ExpressRunner"));
   }
 
   @Test

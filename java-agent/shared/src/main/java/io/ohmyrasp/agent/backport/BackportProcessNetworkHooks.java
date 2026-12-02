@@ -120,6 +120,54 @@ final class BackportProcessNetworkHooks {
     if (decision.blocks()) throw line().block("OhMyRASP blocked a process launch");
   }
 
+  static void beforeProcessEnv(java.util.Map<?, ?> environment) {
+    if (inactive() || environment == null || environment.isEmpty() || RaspRuntime.detectionOff()) {
+      return;
+    }
+    long started = System.nanoTime();
+    for (java.util.Map.Entry<?, ?> entry : environment.entrySet()) {
+      if (!(entry.getKey() instanceof String) || !(entry.getValue() instanceof String)) {
+        continue;
+      }
+      String key = (String) entry.getKey();
+      String value = (String) entry.getValue();
+      if (value.trim().length() == 0 || !isDangerousLoaderEnv(key)) {
+        continue;
+      }
+      String inherited = System.getenv(key);
+      if (inherited == null) {
+        inherited = System.getenv(key.toUpperCase(java.util.Locale.ROOT));
+      }
+      if (value.equals(inherited)) {
+        continue;
+      }
+      Finding finding = new Finding(
+          rule("command_execution_exploit_primitive"),
+          90,
+          "Dangerous dynamic loader environment variable selected for process launch",
+          "env",
+          abbreviate(key + "=" + value, 600),
+          "loader_env_injection");
+      Decision decision = decide(finding, false);
+      if (decision.suppressed()) {
+        recordRuleTiming(finding.algorithm, false, started);
+        continue;
+      }
+      recordRuleTiming(finding.algorithm, decision.blocks(), started);
+      appendEvent(finding, "ProcessImpl.start", decision.action);
+      if (decision.blocks()) {
+        throw line().block("OhMyRASP blocked a dangerous loader environment variable");
+      }
+    }
+  }
+
+  private static boolean isDangerousLoaderEnv(String name) {
+    return "LD_PRELOAD".equalsIgnoreCase(name)
+        || "LD_AUDIT".equalsIgnoreCase(name)
+        || "GCONV_PATH".equalsIgnoreCase(name)
+        || "DYLD_INSERT_LIBRARIES".equalsIgnoreCase(name);
+  }
+
   static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
     if (inactive()) return;
     if (processBuilder == null) {

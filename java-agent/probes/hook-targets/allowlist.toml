@@ -14,6 +14,7 @@ JavaBeansHookModule = "JDK-only: rewrites java.beans.Expression and Statement an
 JmxHookModule = "JDK-only: rewrites the JDK's DefaultMBeanServerInterceptor and BadAttributeValueExpException."
 JndiHookModule = "JDK-only: rewrites javax.naming.InitialContext and com.sun.jndi URL contexts."
 JwtHookModule = "Not a library: its target is io.dataease.auth.filter.CommunityTokenFilter, a class of the DataEase application."
+NativeLibraryHookModule = "JDK-only: rewrites java.lang.Runtime.load0."
 NetworkHookModule = "JDK-only: rewrites java.net.URL, InetAddress and the JDK's HTTP clients."
 ObjectInputStreamHookModule = "JDK-only: rewrites java.io.ObjectInputStream."
 RmiRegistryHookModule = "JDK-only: rewrites sun.rmi.registry.RegistryImpl."

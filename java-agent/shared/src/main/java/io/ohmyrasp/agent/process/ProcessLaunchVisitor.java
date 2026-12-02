@@ -84,6 +84,8 @@ public final class ProcessLaunchVisitor {
         @Override protected void onMethodEnter() {
           loadArg(0);
           invokeStatic(hooks, Method.getMethod("void beforeProcessLaunch(String[])"));
+          loadArg(1);
+          invokeStatic(hooks, Method.getMethod("void beforeProcessEnv(java.util.Map)"));
         }
       };
     }

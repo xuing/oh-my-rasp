@@ -52,6 +52,16 @@ final class FileHookModule implements HookModule {
 
   private MethodVisitor fileMethod(
       MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
+    if (methodName.equals("renameTo") && descriptor.equals("(Ljava/io/File;)Z")) {
+      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+        @Override
+        protected void onMethodEnter() {
+          loadThis();
+          loadArg(0);
+          invokeHook("beforeRenameObject", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+        }
+      };
+    }
     if ((methodName.equals("delete") || methodName.equals("deleteOnExit"))
         && descriptor.startsWith("()")) {
       return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
@@ -126,6 +136,43 @@ final class FileHookModule implements HookModule {
         protected void onMethodEnter() {
           loadArg(0);
           invokeHook("beforePathWrite", "(Ljava/lang/Object;)V");
+        }
+      };
+    }
+    if (methodName.equals("move")
+        && descriptor.startsWith("(Ljava/nio/file/Path;Ljava/nio/file/Path;")) {
+      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+        @Override
+        protected void onMethodEnter() {
+          loadArg(0);
+          loadArg(1);
+          invokeHook("beforeRenameObject", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+        }
+      };
+    }
+    if (methodName.equals("createLink")
+        && descriptor.equals("(Ljava/nio/file/Path;Ljava/nio/file/Path;)Ljava/nio/file/Path;")) {
+      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+        @Override
+        protected void onMethodEnter() {
+          // Files.createLink(link, existing): arg1 is source (existing), arg0 is destination (new link).
+          loadArg(1);
+          loadArg(0);
+          push("hard");
+          invokeHook("beforeLinkObject", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
+        }
+      };
+    }
+    if (methodName.equals("createSymbolicLink")
+        && descriptor.startsWith("(Ljava/nio/file/Path;Ljava/nio/file/Path;")) {
+      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+        @Override
+        protected void onMethodEnter() {
+          // Files.createSymbolicLink(link, target, attrs): arg1 is target (source), arg0 is new symlink (destination).
+          loadArg(1);
+          loadArg(0);
+          push("symbolic");
+          invokeHook("beforeLinkObject", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
         }
       };
     }

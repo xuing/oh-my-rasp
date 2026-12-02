@@ -8,7 +8,10 @@ import org.objectweb.asm.Opcodes;
 final class SqlHookModule implements HookModule {
   @Override
   public boolean matchesClass(String className) {
-    return className.equals("java/sql/DriverManager") || isJdbcStatementClass(className) || MyBatisSqlVisitor.matches(className);
+    return className.equals("java/sql/DriverManager")
+        || className.equals("java/sql/SQLException")
+        || isJdbcStatementClass(className)
+        || MyBatisSqlVisitor.matches(className);
   }
 
   @Override
@@ -39,6 +42,17 @@ final class SqlHookModule implements HookModule {
     if (MyBatisSqlVisitor.matches(className)) {
       return MyBatisSqlVisitor.wrap(className, methodVisitor, access, methodName, descriptor,
           "io/ohmyrasp/agent/hook/OhMyRaspHooks");
+    }
+    if (className.equals("java/sql/SQLException") && methodName.equals("<init>")) {
+      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+        @Override
+        protected void onMethodExit(int opcode) {
+          if (opcode == RETURN) {
+            loadThis();
+            invokeHook("afterSqlException", "(Ljava/lang/Object;)V");
+          }
+        }
+      };
     }
     if (className.equals("java/sql/DriverManager")
         && methodName.equals("getConnection")

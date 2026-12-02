@@ -129,6 +129,12 @@ final class RequestHooks {
     long reqStarted = System.nanoTime();
     var reqFinding = DETECTORS.detectRequest(request);
     HookEmission.emitTimed(reqFinding, ORD_REQUEST_PATH_CONFUSION, reqStarted);
+    if ("MOVE".equalsIgnoreCase(request.method()) || "COPY".equalsIgnoreCase(request.method())) {
+      String destination = headerIgnoreCase(request, "destination");
+      if (destination != null && !destination.isBlank()) {
+        FileHooks.beforeWebdavUpload(request.uri(), destination, request.method());
+      }
+    }
     if (reqFinding.isEmpty() && SemanticHooks.isActive()) {
       SemanticHooks.probeRequest("HttpServlet.service", request);
     }
@@ -317,6 +323,142 @@ final class RequestHooks {
     }
   }
 
+  private static final int MAX_RESPONSE_CAPTURE_CHARS = 65_536;
+  private static final ThreadLocal<ResponseAccumulator> RESPONSE_ACCUMULATOR = new ThreadLocal<>();
+
+  private static final class ResponseAccumulator {
+    final StringBuilder buffer = new StringBuilder(1024);
+    boolean skipped;
+    boolean dataLeakChecked;
+    boolean xssChecked;
+    int lastInspectedLength;
+
+    void append(CharSequence text, int off, int len) {
+      if (skipped || text == null || len <= 0) return;
+      int remaining = MAX_RESPONSE_CAPTURE_CHARS - buffer.length();
+      if (remaining <= 0) return;
+      int take = Math.min(len, remaining);
+      buffer.append(text, off, off + take);
+    }
+
+    void appendChars(char[] chars, int off, int len) {
+      if (skipped || chars == null || len <= 0) return;
+      int remaining = MAX_RESPONSE_CAPTURE_CHARS - buffer.length();
+      if (remaining <= 0) return;
+      int take = Math.min(len, remaining);
+      buffer.append(chars, off, take);
+    }
+  }
+
+  static void observeResponseBytes(byte[] bytes, int off, int len) {
+    if (!AgentRuntime.get().isResponseInspectionEnabled() || bytes == null || len <= 0 || off < 0 || off + len > bytes.length) {
+      return;
+    }
+    ResponseAccumulator acc = activeResponseAccumulator();
+    if (acc == null || acc.skipped || acc.buffer.length() >= MAX_RESPONSE_CAPTURE_CHARS) return;
+    int take = Math.min(len, MAX_RESPONSE_CAPTURE_CHARS - acc.buffer.length());
+    acc.buffer.append(new String(bytes, off, take, java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  static void observeResponseChars(char[] chars, int off, int len) {
+    if (!AgentRuntime.get().isResponseInspectionEnabled() || chars == null || len <= 0 || off < 0 || off + len > chars.length) {
+      return;
+    }
+    ResponseAccumulator acc = activeResponseAccumulator();
+    if (acc == null || acc.skipped) return;
+    acc.appendChars(chars, off, len);
+  }
+
+  static void observeResponseString(String text, int off, int len) {
+    if (!AgentRuntime.get().isResponseInspectionEnabled() || text == null || len <= 0 || off < 0 || off + len > text.length()) {
+      return;
+    }
+    ResponseAccumulator acc = activeResponseAccumulator();
+    if (acc == null || acc.skipped) return;
+    acc.append(text, off, len);
+  }
+
+  static void observeResponseByteBuffer(ByteBuffer buffer) {
+    if (!AgentRuntime.get().isResponseInspectionEnabled() || buffer == null || !buffer.hasRemaining()) {
+      return;
+    }
+    ResponseAccumulator acc = activeResponseAccumulator();
+    if (acc == null || acc.skipped || acc.buffer.length() >= MAX_RESPONSE_CAPTURE_CHARS) return;
+    int remaining = Math.min(buffer.remaining(), MAX_RESPONSE_CAPTURE_CHARS - acc.buffer.length());
+    if (remaining <= 0) return;
+    byte[] copy = new byte[remaining];
+    int pos = buffer.position();
+    buffer.duplicate().get(copy);
+    if (pos != buffer.position()) {
+      buffer.position(pos);
+    }
+    acc.buffer.append(new String(copy, java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  static void beforeResponseFlush() {
+    if (!AgentRuntime.get().isResponseInspectionEnabled()) {
+      return;
+    }
+    inspectBufferedResponse();
+  }
+
+  private static ResponseAccumulator activeResponseAccumulator() {
+    Object response = RESPONSE.get();
+    if (response == null) {
+      return null;
+    }
+    ResponseAccumulator acc = RESPONSE_ACCUMULATOR.get();
+    if (acc == null) {
+      acc = new ResponseAccumulator();
+      String type = responseContentType(response);
+      if (isBinaryContentType(type)) {
+        acc.skipped = true;
+      }
+      RESPONSE_ACCUMULATOR.set(acc);
+    }
+    return acc;
+  }
+
+  private static String responseContentType(Object response) {
+    if (response == null) return "";
+    return HookSupport.invokeString(ServletContracts.of(response), response, "getContentType").orElse("");
+  }
+
+  private static boolean isBinaryContentType(String contentType) {
+    if (contentType == null || contentType.isBlank()) return false;
+    String lower = contentType.toLowerCase(Locale.ROOT);
+    return lower.startsWith("image/")
+        || lower.startsWith("audio/")
+        || lower.startsWith("video/")
+        || lower.startsWith("font/")
+        || lower.startsWith("application/octet-stream")
+        || lower.startsWith("application/pdf")
+        || lower.startsWith("application/zip")
+        || lower.startsWith("application/gzip");
+  }
+
+  private static void inspectBufferedResponse() {
+    ResponseAccumulator acc = RESPONSE_ACCUMULATOR.get();
+    if (acc == null || acc.skipped || acc.buffer.length() == 0 || acc.buffer.length() == acc.lastInspectedLength) {
+      return;
+    }
+    Object response = RESPONSE.get();
+    if (response == null) {
+      return;
+    }
+    String content = acc.buffer.toString();
+    acc.lastInspectedLength = content.length();
+    String contentType = responseContentType(response);
+    if (!acc.dataLeakChecked) {
+      beforeResponseDataLeak(contentType, content);
+      acc.dataLeakChecked = true;
+    }
+    if (!acc.xssChecked) {
+      beforeXssEcho(content);
+      acc.xssChecked = true;
+    }
+  }
+
   static void beforeResponseDataLeak(String contentType, String content) {
     if (HookEmission.detectionDisabled() || !HookEmission.policy().selectsAlgorithm("response_dataLeak")) {
       return;
@@ -351,9 +493,21 @@ final class RequestHooks {
   }
 
   static void exitHttpRequest() {
-    forgetBody();
-    DISPATCH.exit();
-    RequestBodyCapture.dispatchExited(!DISPATCH.inRequest());
+    try {
+      if (AgentRuntime.get().isResponseInspectionEnabled()) {
+        inspectBufferedResponse();
+      }
+    } catch (OhMyRaspBlockException blocked) {
+      throw blocked;
+    } catch (Throwable ignored) {
+      // Response exit inspection never disrupts request teardown.
+    } finally {
+      RESPONSE_ACCUMULATOR.remove();
+      SqlHooks.clearRequestSql();
+      forgetBody();
+      DISPATCH.exit();
+      RequestBodyCapture.dispatchExited(!DISPATCH.inRequest());
+    }
   }
 
   private static void forgetBody() {
@@ -643,5 +797,18 @@ final class RequestHooks {
     } catch (ReflectiveOperationException | RuntimeException e) {
       return Map.of();
     }
+  }
+
+  private static String headerIgnoreCase(RequestContext request, String name) {
+    if (request == null || name == null) return null;
+    Map<String, String> headers = request.headers();
+    String direct = headers.get(name);
+    if (direct != null) return direct;
+    for (Map.Entry<String, String> entry : headers.entrySet()) {
+      if (name.equalsIgnoreCase(entry.getKey())) {
+        return entry.getValue();
+      }
+    }
+    return null;
   }
 }

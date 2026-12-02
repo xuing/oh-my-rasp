@@ -30,13 +30,16 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [deserialization_gadget](../rules/cases/deserialization_gadget.toml) | 2 | 1 | block 2 | `deserialization_gadget` | block 2 | `deserialization_gadget_class` |
 | [directory_userinput](../rules/cases/directory_userinput.toml) | 5 | 1 | block 3, none 2 | `directory_userinput` | block 3, none 2 | `directory_userinput` |
 | [file_generated_plot_script_command](../rules/cases/file_generated_plot_script_command.toml) | 2 | 1 | unreachable 2 | - | block 2 | `file_generated_plot_script_command` |
+| [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml) | 1 | 1 | block 1 | `fileUpload_webdav` | block 1 | `file_script_write` |
 | [java_compile_runtime](../rules/cases/java_compile_runtime.toml) | 7 | 1 | block 6, log 1 | `java_compile_runtime` | block 6, log 1 | `java_compile_runtime_execution` |
 | [jdbc_derby_code_loading](../rules/cases/jdbc_derby_code_loading.toml) | 2 | 1 | unreachable 2 | - | block 2 | `jdbc_derby_code_loading` |
 | [jdbc_h2_init](../rules/cases/jdbc_h2_init.toml) | 4 | 1 | block 3, log 1 | `jdbc_h2_init` | block 3, log 1 | `jdbc_h2_code_execution` |
 | [jdbc_mysql_deserialization](../rules/cases/jdbc_mysql_deserialization.toml) | 5 | 1 | block 4, log 1 | `jdbc_mysql_deserialization` | block 4, log 1 | `jdbc_mysql_deserialization` |
 | [jndi_disable_all](../rules/cases/jndi_disable_all.toml) | 5 | 1 | block 5 | `jndi_disable_all` | block 5 | `jndi_remote_lookup` |
+| [link_webshell](../rules/cases/link_webshell.toml) | 2 | 1 | block 2 | `link_webshell` | block 2 | `file_script_write` |
 | [readFile_unwanted](../rules/cases/readFile_unwanted.toml) | 5 | 1 | block 4, log 1 | `readFile_unwanted` | block 4, log 1 | `file_sensitive_read` |
 | [readFile_userinput](../rules/cases/readFile_userinput.toml) | 3 | 2 | block 3 | `readFile_userinput` | block 3 | `file_sensitive_read` |
+| [rename_webshell](../rules/cases/rename_webshell.toml) | 2 | 1 | block 2 | `rename_webshell` | block 2 | `file_script_write` |
 | [request_debug_process_launch](../rules/cases/request_debug_process_launch.toml) | 2 | 1 | block 2 | `request_debug_process_launch` | block 2 | `request_debug_process_launch` |
 | [request_default_credential](../rules/cases/request_default_credential.toml) | 1 | 1 | block 1 | `request_default_credential` | unreachable 1 | - |
 | [request_default_crypto_cookie](../rules/cases/request_default_crypto_cookie.toml) | 1 | 1 | block 1 | `request_default_crypto_cookie` | block 1 | `request_default_crypto_cookie` |
@@ -83,6 +86,8 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [ssrf_obfuscate](../rules/cases/ssrf_obfuscate.toml) | 2 | 1 | block 1, log 1 | `ssrf_obfuscate` | unreachable 2 | - |
 | [ssrf_protocol](../rules/cases/ssrf_protocol.toml) | 2 | 1 | block 1, log 1 | `ssrf_protocol` | unreachable 2 | - |
 | [ssrf_userinput](../rules/cases/ssrf_userinput.toml) | 4 | 2 | block 4 | `ssrf_userinput` | block 4 | `ssrf_loopback_admin`, `ssrf_request_parameter_url` |
+| [webshell_file_put_contents](../rules/cases/webshell_file_put_contents.toml) | 1 | 1 | block 1 | `webshell_file_put_contents` | block 1 | `file_script_write` |
+| [webshell_ld_preload](../rules/cases/webshell_ld_preload.toml) | 1 | 1 | block 1 | `webshell_ld_preload` | block 1 | `command_execution_exploit_primitive` |
 | [writeFile_generated_script](../rules/cases/writeFile_generated_script.toml) | 3 | 1 | block 2, none 1 | `writeFile_generated_script` | none 2, unreachable 1 | - |
 | [writeFile_reflect](../rules/cases/writeFile_reflect.toml) | 2 | 1 | block 2 | `writeFile_reflect` | block 2 | `file_script_write` |
 | [writeFile_script](../rules/cases/writeFile_script.toml) | 5 | 1 | block 4, log 1 | `writeFile_script` | block 4, log 1 | `file_script_write` |
@@ -109,12 +114,15 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `deserialization_blacklist` | 5 | 1 | block 5 | [deserialization_blacklist](../rules/cases/deserialization_blacklist.toml) |
 | `deserialization_gadget` | 2 | 1 | block 2 | [deserialization_gadget](../rules/cases/deserialization_gadget.toml) |
 | `directory_userinput` | 3 | 1 | block 3 | [directory_userinput](../rules/cases/directory_userinput.toml) |
+| `fileUpload_webdav` | 1 | 1 | block 1 | [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml) |
 | `java_compile_runtime` | 7 | 1 | block 6, log 1 | [java_compile_runtime](../rules/cases/java_compile_runtime.toml) |
 | `jdbc_h2_init` | 4 | 1 | block 3, log 1 | [jdbc_h2_init](../rules/cases/jdbc_h2_init.toml) |
 | `jdbc_mysql_deserialization` | 5 | 1 | block 4, log 1 | [jdbc_mysql_deserialization](../rules/cases/jdbc_mysql_deserialization.toml) |
 | `jndi_disable_all` | 5 | 1 | block 5 | [jndi_disable_all](../rules/cases/jndi_disable_all.toml) |
+| `link_webshell` | 2 | 1 | block 2 | [link_webshell](../rules/cases/link_webshell.toml) |
 | `readFile_unwanted` | 5 | 1 | block 4, log 1 | [readFile_unwanted](../rules/cases/readFile_unwanted.toml) |
 | `readFile_userinput` | 3 | 2 | block 3 | [readFile_userinput](../rules/cases/readFile_userinput.toml) |
+| `rename_webshell` | 2 | 1 | block 2 | [rename_webshell](../rules/cases/rename_webshell.toml) |
 | `request_debug_process_launch` | 2 | 1 | block 2 | [request_debug_process_launch](../rules/cases/request_debug_process_launch.toml) |
 | `request_default_credential` | 1 | 1 | block 1 | [request_default_credential](../rules/cases/request_default_credential.toml) |
 | `request_default_crypto_cookie` | 1 | 1 | block 1 | [request_default_crypto_cookie](../rules/cases/request_default_crypto_cookie.toml) |
@@ -160,6 +168,8 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `ssrf_obfuscate` | 2 | 1 | block 1, log 1 | [ssrf_obfuscate](../rules/cases/ssrf_obfuscate.toml) |
 | `ssrf_protocol` | 2 | 1 | block 1, log 1 | [ssrf_protocol](../rules/cases/ssrf_protocol.toml) |
 | `ssrf_userinput` | 4 | 2 | block 4 | [ssrf_userinput](../rules/cases/ssrf_userinput.toml) |
+| `webshell_file_put_contents` | 1 | 1 | block 1 | [webshell_file_put_contents](../rules/cases/webshell_file_put_contents.toml) |
+| `webshell_ld_preload` | 1 | 1 | block 1 | [webshell_ld_preload](../rules/cases/webshell_ld_preload.toml) |
 | `writeFile_generated_script` | 2 | 1 | block 2 | [writeFile_generated_script](../rules/cases/writeFile_generated_script.toml) |
 | `writeFile_reflect` | 2 | 1 | block 2 | [writeFile_reflect](../rules/cases/writeFile_reflect.toml) |
 | `writeFile_script` | 7 | 3 | block 4, log 1, log (also) 2 | [writeFile_script](../rules/cases/writeFile_script.toml), [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
@@ -171,9 +181,12 @@ Each id that some case names on this engine: the attack cases that name it, the 
 
 Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml) and, for the ids marked `not wired`, from the `not_wired` object of the [catalogue](../rules/general.json):
 
-- selected only by a loaded policy; the cases run with no policy: `command_reflect`, `deserialization_http_object_stream`, `directory_reflect`, `directory_unwanted`, `readFile_outsideWebroot`, `request_scanner`, `request_sql_identifier_injection`, `request_sql_sort_injection`, `xss_userinput`
+- selected only by a loaded policy; the cases run with no policy: `command_reflect`, `deserialization_http_object_stream`, `directory_reflect`, `directory_unwanted`, `eval_regex`, `readFile_outsideWebroot`, `request_scanner`, `request_sql_identifier_injection`, `request_sql_sort_injection`, `response_dataLeak`, `sql_exception`, `sql_regex`, `xss_echo`, `xss_userinput`
+- requires compiled JSP stack frames (org.apache.jsp.*) for default triggering or a loaded explicit policy on non-JSP stacks; the cases run with neither: `webshell_callable`, `webshell_command`, `webshell_eval`
 - decided from a Windows named data stream path and selected only by a loaded policy; the probes run on Linux with no policy: `writeFile_NTFS`
-- needs an expression engine on the driver's class path (EL, JEXL, Jiffle, OGNL, Groovy or MVEL, Spring Expression, Velocity); the JDK ships none of them: `el_runtime`, `jexl_runtime`, `jiffle_runtime`, `ognl_blacklist`, `ognl_length_limit`, `script_runtime`, `spel_runtime`, `template_runtime`
+- decided from a Windows UNC native library path (\\server\share\...); the probes run on Linux: `loadLibrary_unc`
+- needs an expression engine on the driver's class path (EL, JEXL, Jiffle, OGNL, Groovy or MVEL, Spring Expression, Velocity, AviatorScript, BeanShell, QLExpress); the JDK ships none of them: `el_runtime`, `expression_runtime`, `jexl_runtime`, `jiffle_runtime`, `ognl_blacklist`, `ognl_length_limit`, `ognl_runtime`, `script_runtime`, `spel_runtime`, `template_runtime`
+- needs a servlet container RequestDispatcher (Tomcat ApplicationDispatcher, Jetty Dispatcher, Undertow RequestDispatcherImpl) or JSTL ImportSupport on the driver's class path: `include_protocol`, `include_userinput`
 - needs Rhino or a standalone Nashorn on the driver's class path; JDK 21 and 25 ship no JavaScript engine: `javascript_runtime`
 - decided from the frames of a specific product on the stack (RocketMQ filter server, Solr RunExecutableListener, Spring bean init, RocketMQ configuration persistence); needs that product's classes: `command_config_injection`, `command_config_listener`, `command_spring_remote_init`, `writeFile_config_path`
 - decided from the frames of a deserializing transport on the stack (cluster messaging, JMS ObjectMessage, logging socket server, WebLogic-style remoting, signed-object remoting, Spring Web Flow state); needs that transport: `deserialization_cluster_message`, `deserialization_jms_object_message`, `deserialization_logging_message`, `deserialization_remoting_transport`, `deserialization_signed_object`, `deserialization_webflow_state`
@@ -186,23 +199,6 @@ Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml)
 - a host lookup the agent lets through outside a request would query DNS off the machine, and the probes send nothing off the machine: `dns_blacklist`
 - not triggered by a protocol-shaped path (file:/etc/passwd, http:/host/x) that a request parameter selects and FileInputStream opens (measured: no event on either engine); the read API that carries the protocol to this rule was not identified: `readFile_userinput_http`, `readFile_userinput_unwanted`
 - opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint: `command_semantic_decision`, `deserialization_semantic_decision`, `expression_semantic_decision`, `fileUpload_semantic_decision`, `jndi_semantic_decision`, `readFile_semantic_decision`, `request_semantic_decision`, `sql_semantic_decision`, `ssrf_semantic_decision`, `writeFile_semantic_decision`, `xxe_semantic_decision`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeEval; only the playground servlet calls it: `eval_regex`
-- not wired: OhMyRaspHooks.beforeExpressionEvaluation reports it only for an engine name that has no id of its own, and every engine name ExpressionHookModule passes has one: `expression_runtime`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeWebdavUpload; only the playground servlet calls it: `fileUpload_webdav`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeInclude; only the playground servlet calls it: `include_protocol`, `include_userinput`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeLink; only the playground servlet calls it: `link_webshell`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeLoadLibrary; only the playground servlet calls it: `loadLibrary_unc`
-- not wired: No code emits it: the OGNL path (CodeExecutionDetector.detectOgnl) reports ognl_blacklist or ognl_length_limit: `ognl_runtime`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeRename; only the playground servlet calls it: `rename_webshell`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeResponseDataLeak; only the playground servlet and the servlet-admission probe's stub servlet call it: `response_dataLeak`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeSqlException; only the playground servlet calls it: `sql_exception`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeSqlRegex; only the playground servlet calls it: `sql_regex`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeWebshellCallable; only the playground servlet calls it: `webshell_callable`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeWebshellCommand; only the playground servlet calls it: `webshell_command`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeWebshellEval; only the playground servlet calls it: `webshell_eval`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeWebshellFileWrite; only the playground servlet calls it: `webshell_file_put_contents`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeWebshellLdPreload; only the playground servlet calls it: `webshell_ld_preload`
-- not wired: No hook module injects a call to OhMyRaspHooks.beforeXssEcho; only the playground servlet and the servlet-admission probe's stub servlet call it: `xss_echo`
 
 ## Backport rule families (without the line prefix)
 
@@ -213,13 +209,13 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `archive_entry_traversal_write` | 4 | 1 | block 3, log 1 | [archive_traversal](../rules/cases/archive_traversal.toml) |
 | `base64_avx512_tail_underflow` | 3 | 1 | block 3 | [base64_avx512_tail_underflow](../rules/cases/base64_avx512_tail_underflow.toml) |
 | `classloader_remote_codebase` | 4 | 1 | block 3, log 1 | [classloader_remote](../rules/cases/classloader_remote.toml) |
-| `command_execution_exploit_primitive` | 6 | 2 | block 6 | [command_common](../rules/cases/command_common.toml) |
+| `command_execution_exploit_primitive` | 7 | 3 | block 7 | [command_common](../rules/cases/command_common.toml), [webshell_ld_preload](../rules/cases/webshell_ld_preload.toml) |
 | `command_execution_shell_meta` | 7 | 2 | block 7 | [command_userinput](../rules/cases/command_userinput.toml) |
 | `deleteFile_userinput` | 2 | 1 | block 2 | [deleteFile_userinput](../rules/cases/deleteFile_userinput.toml) |
 | `deserialization_gadget_class` | 7 | 2 | block 7 | [deserialization_blacklist](../rules/cases/deserialization_blacklist.toml), [deserialization_gadget](../rules/cases/deserialization_gadget.toml) |
 | `directory_userinput` | 3 | 1 | block 3 | [directory_userinput](../rules/cases/directory_userinput.toml) |
 | `file_generated_plot_script_command` | 2 | 1 | block 2 | [file_generated_plot_script_command](../rules/cases/file_generated_plot_script_command.toml) |
-| `file_script_write` | 9 | 4 | block 6, log 1, log (also) 2 | [writeFile_reflect](../rules/cases/writeFile_reflect.toml), [writeFile_script](../rules/cases/writeFile_script.toml), [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
+| `file_script_write` | 15 | 8 | block 12, log 1, log (also) 2 | [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml), [link_webshell](../rules/cases/link_webshell.toml), [rename_webshell](../rules/cases/rename_webshell.toml), [webshell_file_put_contents](../rules/cases/webshell_file_put_contents.toml), [writeFile_reflect](../rules/cases/writeFile_reflect.toml), [writeFile_script](../rules/cases/writeFile_script.toml), [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
 | `file_sensitive_read` | 9 | 4 | block 7, log 1, log (also) 1 | [readFile_unwanted](../rules/cases/readFile_unwanted.toml), [readFile_userinput](../rules/cases/readFile_userinput.toml), [xxe_file](../rules/cases/xxe_file.toml) |
 | `java_compile_runtime_execution` | 7 | 1 | block 6, log 1 | [java_compile_runtime](../rules/cases/java_compile_runtime.toml) |
 | `jdbc_derby_code_loading` | 2 | 1 | block 2 | [jdbc_derby_code_loading](../rules/cases/jdbc_derby_code_loading.toml) |

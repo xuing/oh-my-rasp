@@ -90,9 +90,35 @@ public final class PolicyRule {
 
   boolean selectsAlgorithm(String name) {
     if (sameAlgorithm(algorithm, name)) return true;
-    return conditions.stream().anyMatch(condition ->
-        (condition.field().equals("algorithm") || condition.field().equals("event.algorithm"))
-            && condition.operator().equals("==") && sameAlgorithm(condition.value(), name));
+    for (PolicyCondition condition : conditions) {
+      if ((condition.field().equals("algorithm") || condition.field().equals("event.algorithm"))
+          && condition.operator().equals("==")
+          && sameAlgorithm(condition.value(), name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Precompiled regex patterns declared on this rule (for operator-configured {@code sql_regex} / {@code eval_regex}). */
+  List<Pattern> compiledPatterns() {
+    if ("ignore".equals(action)) {
+      return List.of();
+    }
+    List<Pattern> patterns = new ArrayList<>();
+    for (PolicyCondition condition : conditions) {
+      if (condition.regex() != null) {
+        patterns.add(condition.regex());
+      } else if ("any".equals(condition.field()) && "contains".equals(condition.operator())
+          && condition.value() != null && !condition.value().isBlank()) {
+        try {
+          patterns.add(Pattern.compile(condition.value(), Pattern.CASE_INSENSITIVE));
+        } catch (PatternSyntaxException ignored) {
+          patterns.add(Pattern.compile(Pattern.quote(condition.value()), Pattern.CASE_INSENSITIVE));
+        }
+      }
+    }
+    return List.copyOf(patterns);
   }
 
   boolean matches(Detection detection) {
