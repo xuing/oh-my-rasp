@@ -42,6 +42,8 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [link_webshell](../rules/cases/link_webshell.toml) | 2 | 1 | block 2 | `link_webshell` | block 2 | `file_script_write` |
 | [readFile_unwanted](../rules/cases/readFile_unwanted.toml) | 5 | 1 | block 4, log 1 | `readFile_unwanted` | block 4, log 1 | `file_sensitive_read` |
 | [readFile_userinput](../rules/cases/readFile_userinput.toml) | 3 | 2 | block 3 | `readFile_userinput` | block 3 | `file_sensitive_read` |
+| [readFile_userinput_http](../rules/cases/readFile_userinput_http.toml) | 0 | 1 | - | - | - | - |
+| [readFile_userinput_unwanted](../rules/cases/readFile_userinput_unwanted.toml) | 0 | 1 | - | - | - | - |
 | [rename_webshell](../rules/cases/rename_webshell.toml) | 2 | 1 | block 2 | `rename_webshell` | block 2 | `file_script_write` |
 | [request_debug_process_launch](../rules/cases/request_debug_process_launch.toml) | 2 | 1 | block 2 | `request_debug_process_launch` | block 2 | `request_debug_process_launch` |
 | [request_default_credential](../rules/cases/request_default_credential.toml) | 1 | 1 | block 1 | `request_default_credential` | block 1 | `request_default_credential` |
@@ -202,7 +204,7 @@ Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml)
 - decided from a multipart part's file name; the driver's stub request carries no multipart parts yet: `fileUpload_java_archive`, `fileUpload_multipart_exe`, `fileUpload_multipart_expression`, `fileUpload_multipart_html`, `fileUpload_multipart_script`, `fileUpload_path_traversal`
 - reachable with JDK classes, no case yet: needs an RMI registry on loopback and a bind or call through it, so the sun.rmi transport frames are on the stack: `deserialization_rmi_registry_bind`, `deserialization_rmi_transport`
 - a host lookup the agent lets through outside a request would query DNS off the machine, and the probes send nothing off the machine: `dns_blacklist`
-- not triggered by a protocol-shaped path (file:/etc/passwd, http:/host/x) that a request parameter selects and FileInputStream opens (measured: no event on either engine); the Tomcat policy playground calls beforeFileRead(String) directly, so it supplies no file API coverage: `readFile_userinput_http`, `readFile_userinput_unwanted`
+- FileInputStream opens the local report in the protocol-shaped filename cases. The Tomcat policy playground calls beforeFileRead(String) directly. Neither path establishes an actual URL resource read through this file hook.: `readFile_userinput_http`, `readFile_userinput_unwanted`
 - opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint: `command_semantic_decision`, `deserialization_semantic_decision`, `expression_semantic_decision`, `fileUpload_semantic_decision`, `jndi_semantic_decision`, `readFile_semantic_decision`, `request_semantic_decision`, `sql_semantic_decision`, `ssrf_semantic_decision`, `writeFile_semantic_decision`, `xxe_semantic_decision`
 
 ## Backport rule families (without the line prefix)
