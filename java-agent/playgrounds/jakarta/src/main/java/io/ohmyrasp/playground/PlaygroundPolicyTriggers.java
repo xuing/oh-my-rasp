@@ -145,7 +145,7 @@ final class PlaygroundPolicyTriggers {
             PlaygroundSupport.hook(
               "beforeUrlOpen",
               new Class<?>[] {Object.class},
-              URI.create(PlaygroundSupport.value(request, "url", "http://interal/geoserver/../")).toURL()));
+              URI.create(PlaygroundSupport.value(request, "url", "http://127.0.0.1/geoserver/../")).toURL()));
     registry.add(
         "ssrf-common",
         request ->
@@ -538,7 +538,14 @@ final class PlaygroundPolicyTriggers {
             PlaygroundSupport.hook(
               "beforeProcessBuilderStart",
               new Class<?>[] {ProcessBuilder.class, List.class},
-              new ProcessBuilder("sh", "-c", PlaygroundSupport.value(request, "cmd", "touch /tmp/success")),
+              new ProcessBuilder(
+                  "sh",
+                  "-c",
+                  PlaygroundSupport.value(request, "cmd", "$@|sh"),
+                  ".",
+                  "echo",
+                  "touch",
+                  "/tmp/success;/bin/startfsrv.sh"),
               List.of(
                   "java.lang.Runtime",
                   "org.apache.rocketmq.broker.filtersrv.FilterServerUtil",
@@ -549,7 +556,14 @@ final class PlaygroundPolicyTriggers {
             PlaygroundSupport.hook(
               "beforeProcessBuilderStart",
               new Class<?>[] {ProcessBuilder.class, List.class},
-              new ProcessBuilder("sh", "-c", PlaygroundSupport.value(request, "cmd", "touch /tmp/success")),
+              new ProcessBuilder(
+                  "sh",
+                  "-c",
+                  PlaygroundSupport.value(request, "cmd", "$@|sh"),
+                  ".",
+                  "echo",
+                  "touch",
+                  "/tmp/success;/bin/startfsrv.sh"),
               List.of(
                   "java.lang.Runtime",
                   "org.apache.rocketmq.broker.filtersrv.FilterServerUtil",

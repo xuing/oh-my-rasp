@@ -141,7 +141,7 @@ final class PlaygroundPayloads {
           {"category":"network","name":"SSRF metadata","path":"/rasp/ssrf?url=http%3A%2F%2F169.254.169.254%2Flatest%2Fmeta-data%2F"},
           {"category":"network","name":"DNS callback","path":"/rasp/dns?host=probe.dnslog.cn"},
           {"category":"network","name":"SSRF user input policy","path":"/rasp/policy/ssrf-userinput?url=http%3A%2F%2F127.0.0.1%2Fadmin"},
-          {"category":"network","name":"GeoServer TestWfsPost SSRF relay","path":"/rasp/policy/ssrf-geoserver-testwfspost?url=http%3A%2F%2Finteral%2Fgeoserver%2F..%2F&body=testtest&username=admin&password=admin"},
+          {"category":"network","name":"GeoServer TestWfsPost SSRF relay","path":"/rasp/policy/ssrf-geoserver-testwfspost?url=http%3A%2F%2F127.0.0.1%2Fgeoserver%2F..%2F&body=testtest&username=admin&password=admin"},
           {"category":"network","name":"WebLogic UDDI Explorer SSRF relay","path":"/uddiexplorer/SearchPublicRegistries.jsp?operator=http%3A%2F%2F172.19.0.2%3A6379%2Ftest%250D%250A%250D%250Aconfig%2520set%2520dir%2520%2Fetc%2F%250D%250Asave"},
           {"category":"network","name":"SSRF common callback policy","path":"/rasp/policy/ssrf-common"},
           {"category":"network","name":"SSRF protocol policy","path":"/rasp/policy/ssrf-protocol"},
@@ -230,7 +230,7 @@ final class PlaygroundPayloads {
 
           {"category":"expression","name":"OGNL blacklist","path":"/rasp/policy/ognl"},
           {"category":"expression","name":"OGNL length limit","path":"/rasp/policy/ognl-length"},
-          {"category":"expression","name":"Spring SpEL runtime execution","path":"/rasp/spel?expr=T(java.lang.Runtime).getRuntime().exec('id')"},
+          {"category":"expression","name":"Spring SpEL runtime execution","path":"/rasp/spel"},
           {"category":"expression","name":"Commons JEXL runtime execution","path":"/rasp/policy/jexl-runtime"},
           {"category":"expression","name":"Unified EL runtime execution","path":"/rasp/policy/el-runtime"},
           {"category":"expression","name":"Embedded JavaScript runtime execution","path":"/rasp/policy/javascript-runtime"},

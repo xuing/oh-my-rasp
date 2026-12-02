@@ -17,6 +17,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import javax.management.MBeanServer;
+import javax.management.MBeanServerFactory;
+import javax.management.ObjectName;
 import javax.xml.XMLConstants;
 import javax.xml.transform.OutputKeys;
 import javax.xml.transform.TransformerFactory;
@@ -27,7 +30,22 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 final class PlaygroundSupport {
+  private static final MBeanServer PLAYGROUND_MBEAN_SERVER =
+      MBeanServerFactory.newMBeanServer("ohmyrasp.playground");
+
   private PlaygroundSupport() {}
+
+  static Object invokePlaygroundBroker(
+      String objectName, String operation, Object[] arguments, String[] signatures)
+      throws Exception {
+    ObjectName name = new ObjectName(objectName);
+    synchronized (PLAYGROUND_MBEAN_SERVER) {
+      if (!PLAYGROUND_MBEAN_SERVER.isRegistered(name)) {
+        PLAYGROUND_MBEAN_SERVER.registerMBean(new PlaygroundBroker(), name);
+      }
+    }
+    return PLAYGROUND_MBEAN_SERVER.invoke(name, operation, arguments, signatures);
+  }
 
   static void hook(String name, Class<?>[] parameterTypes, Object... args) throws Exception {
     try {

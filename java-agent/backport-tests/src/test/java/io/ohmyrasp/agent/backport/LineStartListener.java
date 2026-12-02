@@ -15,7 +15,20 @@ import org.junit.platform.launcher.LauncherSessionListener;
 public final class LineStartListener implements LauncherSessionListener {
   @Override
   public void launcherSessionOpened(LauncherSession session) {
-    Java8RaspLine.start();
+    // Disable background polling of /tmp/ohmyrasp-control.json during unit tests so the daemon
+    // poller thread cannot race with tests that apply temporary control files via ControlAccess.
+    // Restore ohmyrasp.control afterwards so configuration tests still see the real defaults.
+    String previousControl = System.getProperty("ohmyrasp.control");
+    System.setProperty("ohmyrasp.control", "none");
+    try {
+      Java8RaspLine.start();
+    } finally {
+      if (previousControl == null) {
+        System.clearProperty("ohmyrasp.control");
+      } else {
+        System.setProperty("ohmyrasp.control", previousControl);
+      }
+    }
     HookActivation.activate();
   }
 }
