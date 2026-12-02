@@ -52,7 +52,7 @@ jobs:
             -v "$PWD/java-agent:/workspace" \
             -w /workspace \
             "$gradle_image" \
-            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageReplayJdbc :stageElasticLz4Probe :stageSpringProcessProbe :stageOpenWireProbe :stageHessianProbe :stageXmlRpcProbe :stageCollectionsProbe :stageHookTargets \
+            gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageSpringProcessProbe :stageOpenWireProbe :stageHessianProbe :stageXmlRpcProbe :stageCollectionsProbe :stageHookTargets \
             :agents:java21:agentJava21Jar :agents:java21:stageC3p0Probe \
             :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar \
             :agents:all:agentAllJar :agents:all:shirudoUpatchJar \
@@ -127,6 +127,7 @@ jobs:
             java-agent/build/spring-process-probe/**/*.jar
             java-agent/build/runtime-probes/*.jar
             java-agent/build/xmlrpc-probe/*.jar
+            java-agent/build/reactive-context/*.jar
             java-agent/build/replay-jdbc/*.jar
             java-agent/build/servlet-probe/*.jar
             java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar

@@ -1,0 +1,8 @@
+[applies]
+family = "primary"
+why = "WebFlux request attribution is implemented on the primary agent"
+
+[[fixture]]
+flag = "--libs"
+path = "build/reactive-context"
+gradle = ":stageReactiveContext"

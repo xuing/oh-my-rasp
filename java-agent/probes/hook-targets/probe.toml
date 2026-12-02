@@ -3,6 +3,12 @@ flag = "--libs"
 path = "build/hook-targets"
 gradle = ":stageHookTargets"
 
+# Reuse the exact runtime artifacts from the WebFlux probe when linking the rewritten Spring adapter.
+[[fixture]]
+flag = "--reactive-libs"
+path = "build/reactive-context"
+gradle = ":stageReactiveContext"
+
 # JARs that only resolve classes rewritten library classes need and no staged JAR has, so that HookVerify can verify
 # them: Undertow's servlet streams (XNIO, undertow-core) and Jetty 9.4's HttpInput (jetty-io, jetty-http). Pinned in check.py.
 [[fixture]]
