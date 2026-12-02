@@ -1,0 +1,26 @@
+[
+  [
+    "https://safe.test/a https://u:p@db.test/b https://v:q@c.test",
+    "https://safe.test/a https://<REDACTED>@db.test/b https://<REDACTED>@c.test"
+  ],
+  [
+    "Bearer first BEARER second\nBaSiC third",
+    "Bearer <REDACTED> BEARER <REDACTED>\nBaSiC <REDACTED>"
+  ],
+  [
+    "-----BEGIN EC PRIVATE KEY-----\nline1\n-----END EC PRIVATE KEY-----\nafter\n-----BEGIN PRIVATE KEY-----\nline2\n-----END PRIVATE KEY-----",
+    "<REDACTED>\nafter\n<REDACTED>"
+  ],
+  [
+    "?token=eyJabcdefgh.eyJijklmnop.sign12345&password=secret123&email=a@b.com",
+    "?token=<REDACTED>&password=<REDACTED>&email=<REDACTED>"
+  ],
+  [
+    "{\"key\":\"AKIA0123456789ABCDEF\"}\nJSESSIONID=abcdef1234; api_key: \"abc def\"\nmailto:alice@example.com",
+    "{\"key\":\"<REDACTED>\"}\nJSESSIONID=<REDACTED>; api_key: <REDACTED>\nmailto:<REDACTED>"
+  ],
+  [
+    "note\n-----BEGIN PRIVATE KEY-----\ntruncated",
+    "note\n<REDACTED>"
+  ]
+]

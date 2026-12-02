@@ -37,6 +37,20 @@ class BodyEvidenceTest {
   }
 
   @Test
+  void attributionUsesTokenBoundariesAndDecodedValues() {
+    assertNull(BodyEvidence.matched(fields("id", "10", "sort", "or"), null,
+        Collections.singletonList("SELECT * FROM grid_orders LIMIT 1024")));
+    String encodedUrl = "https%3A%2F%2Fu%3Ap%40host.example%2F";
+    assertArrayEquals(new String[] {"url", Redaction.MARKER}, BodyEvidence.matched(fields("url", encodedUrl),
+        null, Collections.singletonList("fetch https://u:p@host.example/")));
+    String encoded = "Y2F0IC9ldGMvcGFzc3dk";
+    assertArrayEquals(new String[] {"cmd", encoded}, BodyEvidence.matched(fields("id", "10", "cmd", encoded),
+        null, Collections.singletonList("sh -c cat /etc/passwd")));
+    assertArrayEquals(new String[] {"password", Redaction.MARKER}, BodyEvidence.matched(fields("password", encoded),
+        null, Collections.singletonList("sh -c cat /etc/passwd")));
+  }
+
+  @Test
   void aNamedParameterIsShownWithTheValueTheOperandHolds() {
     Map<String, List<String>> body = new LinkedHashMap<String, List<String>>();
     body.put("tpl", Arrays.asList("innocent", "http://evil/x.ftl"));

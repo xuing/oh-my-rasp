@@ -229,7 +229,9 @@ func NormalizeAgentQuery(query AgentQuery) AgentQuery {
 	return query
 }
 
-func NormalizeAgentIDs(ids []string) []string {
+func NormalizeAgentIDs(ids []string) []string { return normalizedIDs(ids) }
+
+func normalizedIDs(ids []string) []string {
 	seen := map[string]struct{}{}
 	result := make([]string, 0, len(ids))
 	for _, id := range ids {

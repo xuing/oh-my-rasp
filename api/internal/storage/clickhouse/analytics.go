@@ -301,6 +301,9 @@ func (a *Analytics) ListEvents(ctx context.Context, query control.SecurityEventQ
 		args = append(args, value)
 		where = append(where, column+" = ?")
 	}
+	if query.ID != "" {
+		addFilter("id", query.ID)
+	}
 	if query.Type != "" {
 		addFilter("type", query.Type)
 	}

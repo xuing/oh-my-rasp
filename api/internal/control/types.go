@@ -189,6 +189,7 @@ type SecurityEvent struct {
 const DefaultAgentOfflineTTL = 90 * time.Second
 
 type SecurityEventQuery struct {
+	ID               string    `json:"-"`
 	Type             string    `json:"type,omitempty"`
 	ApplicationID    string    `json:"application_id,omitempty"`
 	EnvironmentID    string    `json:"environment_id,omitempty"`

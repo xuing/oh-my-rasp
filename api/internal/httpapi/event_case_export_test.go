@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,12 @@ func TestExportEventCaseSanitizesSecretsAndEnforcesRBAC(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("seed event: %v", err)
+	}
+
+	for range 1001 {
+		if _, err := store.IngestEvent(t.Context(), control.SecurityEvent{Type: "attack", OccurredAt: seeded.OccurredAt.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// 1. Unauthenticated caller must get 401.
@@ -116,5 +123,25 @@ func TestExportEventCaseSanitizesSecretsAndEnforcesRBAC(t *testing.T) {
 	handler.ServeHTTP(rec404, req404)
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown event, got %d", rec404.Code)
+	}
+}
+
+func TestExportRedactionCorpus(t *testing.T) {
+	data, err := os.ReadFile("testdata/case_export_redaction.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples [][2]string
+	if err := json.Unmarshal(data, &samples); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range samples {
+		fields := map[string]struct{}{}
+		if got := redactExportString(pair[0], "message", fields); got != pair[1] {
+			t.Errorf("redacted %q, want %q", got, pair[1])
+		}
+		if _, ok := fields["message"]; !ok {
+			t.Error("missing field receipt")
+		}
 	}
 }

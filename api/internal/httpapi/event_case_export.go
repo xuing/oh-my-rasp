@@ -14,13 +14,14 @@ import (
 const redactedMarker = "<REDACTED>"
 
 var (
-	exportBearerPattern   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}`)
-	exportJwtPattern      = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
-	exportAwsKeyPattern   = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
-	exportPemPattern      = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	exportUrlCredPattern  = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@:]+:[^/\s@]+@)`)
-	exportEmailPattern    = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)
-	exportCaseSlugPattern = regexp.MustCompile(`[^a-z0-9_-]+`)
+	exportPemPattern        = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+	exportBearerPattern     = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+`)
+	exportUrlCredPattern    = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@:]+:[^/\s@]*@`)
+	exportAssignmentPattern = regexp.MustCompile(`(?i)\b((?:JSESSIONID|password|passwd|api_key|secret_key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s&;,"'<>}\]]+)`)
+	exportJwtPattern        = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+`)
+	exportAwsKeyPattern     = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
+	exportEmailPattern      = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)
+	exportCaseSlugPattern   = regexp.MustCompile(`[^a-z0-9_-]+`)
 )
 
 func isSensitiveExportKey(key string) bool {
@@ -45,18 +46,20 @@ func redactExportString(input string, fieldPath string, redacted map[string]stru
 			redacted[fieldPath] = struct{}{}
 		}
 	}
-	apply(exportPemPattern, redactedMarker)
-	apply(exportJwtPattern, redactedMarker)
-	apply(exportAwsKeyPattern, redactedMarker)
-	apply(exportBearerPattern, "$1 "+redactedMarker)
-	apply(exportUrlCredPattern, "$1"+redactedMarker+"@")
-	apply(exportEmailPattern, "redacted@example.invalid")
+	apply(exportPemPattern, "<REDACTED>")
+	apply(exportBearerPattern, "${1}<REDACTED>")
+	apply(exportUrlCredPattern, "${1}<REDACTED>@")
+	apply(exportAssignmentPattern, "${1}<REDACTED>")
+	apply(exportJwtPattern, "<REDACTED>")
+	apply(exportAwsKeyPattern, "<REDACTED>")
+	apply(exportEmailPattern, "<REDACTED>")
 	return out
 }
 
 func redactExportValue(val any, path string, redacted map[string]struct{}, depth int) any {
-	if depth > 8 || val == nil {
-		return val
+	if depth > 8 {
+		redacted[path] = struct{}{}
+		return nil
 	}
 	switch v := val.(type) {
 	case string:
@@ -69,16 +72,17 @@ func redactExportValue(val any, path string, redacted map[string]struct{}, depth
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			childPath := k
+			safeKey := redactExportString(k, path, redacted)
+			childPath := safeKey
 			if path != "" {
-				childPath = path + "." + k
+				childPath = path + "." + safeKey
 			}
 			if isSensitiveExportKey(k) {
-				out[k] = redactedMarker
+				out[safeKey] = redactedMarker
 				redacted[childPath] = struct{}{}
 				continue
 			}
-			out[k] = redactExportValue(v[k], childPath, redacted, depth+1)
+			out[safeKey] = redactExportValue(v[k], childPath, redacted, depth+1)
 		}
 		return out
 	case []any:
@@ -165,7 +169,10 @@ func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseEx
 			sanitizedAttrs = m
 		}
 	}
-	caseName := sanitizeCaseName(stringFromPointer(req.CaseName), event.ID, kind)
+	event.Hook = redactExportString(event.Hook, "hook", redactedSet)
+	event.Algorithm = redactExportString(event.Algorithm, "algorithm", redactedSet)
+	event.Severity = redactExportString(event.Severity, "severity", redactedSet)
+	caseName := sanitizeCaseName(redactExportString(stringFromPointer(req.CaseName), "case_name", redactedSet), event.ID, kind)
 	ruleFamily := canonicalRuleFamily(event.Algorithm)
 	redactedFields := make([]string, 0, len(redactedSet))
 	for k := range redactedSet {

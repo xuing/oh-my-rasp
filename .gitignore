@@ -17,6 +17,7 @@ tmp/
 
 # Java / Gradle
 .gradle/
+/java-agent/.gradle-docker/
 build/
 logs/
 

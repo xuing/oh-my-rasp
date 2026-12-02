@@ -694,7 +694,7 @@ For `InitialContext.lookup` and `lookupLink`, the agent checks the name componen
   - `request-body.sh` checks statuses, events and the follow-up requests on one worker thread; it does not assert which worker served a request.
 - **Curated false-positive corpus:** The zero-false-positive result measures regression precision on curated inputs and must not be extrapolated directly to production FP rates.
 - **Vulhub scope:** Acceptance breadth covers the Java/JVM Vulhub roots listed in [`vulhub-coverage.md`](development/vulhub-coverage.md). Middleware patterns outside that corpus may exercise uninstrumented sinks.
-- **Regional PII scope:** `detectResponseDataLeak` covers Chinese national IDs, Chinese mobile prefixes, and Luhn payment cards (and is not yet wired to a servlet response hook). US SSNs, EU identifiers, and other regional formats are out of scope.
+- **Regional PII scope:** On the primary agent, servlet response inspection calls `detectResponseDataLeak` for Chinese national IDs, Chinese mobile prefixes, and Luhn-valid payment cards when the active policy selects `response_dataLeak`. The [servlet admission probe](../java-agent/probes/servlet-admission/check.py) checks the emitted decision. US SSNs, EU identifiers, and other regional formats are out of scope.
 
 ## Coverage ledgers
 

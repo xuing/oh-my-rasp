@@ -4,7 +4,9 @@
 //! Converts in-memory ring detection events (including semantic broker observations)
 //! into strictly secret-redacted feedback cases consumed by `scripts/import_feedback.py`.
 
+use regex::Regex;
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -65,83 +67,28 @@ fn is_sensitive_key(key: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+static REDACTIONS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+    [
+        (r#"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)"#, "<REDACTED>"),
+        (r#"(?i)\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+"#, "${1}<REDACTED>"),
+        (r#"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@:]+:[^/\s@]*@"#, "${1}<REDACTED>@"),
+        (r#"(?i)\b((?:JSESSIONID|password|passwd|api_key|secret_key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s&;,"'<>}\]]+)"#, "${1}<REDACTED>"),
+        (r#"\beyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+"#, "<REDACTED>"),
+        (r#"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"#, "<REDACTED>"),
+        (r#"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"#, "<REDACTED>"),
+    ]
+    .into_iter()
+    .map(|(pattern, replacement)| (Regex::new(pattern).expect("valid redaction pattern"), replacement))
+    .collect()
+});
+
 fn redact_string(input: &str, field: &str, redacted: &mut BTreeSet<String>) -> String {
-    let mut out = input.to_string();
-    let mut changed = false;
-
-    // 1. Strip PEM private key blocks.
-    if out.contains("-----BEGIN ") && out.contains("PRIVATE KEY-----") {
-        out = REDACTED.to_string();
-        changed = true;
-    }
-
-    // 2. Strip Bearer / Basic credentials.
-    for scheme in ["Bearer ", "bearer ", "Basic ", "basic "] {
-        if let Some(idx) = out.find(scheme) {
-            let start = idx + scheme.len();
-            let end = out[start..]
-                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
-                .map_or(out.len(), |off| start + off);
-            if end > start {
-                out.replace_range(start..end, REDACTED);
-                changed = true;
-            }
+    let mut out = input.to_owned();
+    for (pattern, replacement) in REDACTIONS.iter() {
+        if let std::borrow::Cow::Owned(value) = pattern.replace_all(&out, *replacement) {
+            redacted.insert(field.to_owned());
+            out = value;
         }
-    }
-
-    // 3. Strip inline URL userinfo (`://user:pass@`).
-    if let Some(scheme_pos) = out.find("://") {
-        let after = scheme_pos + 3;
-        if let Some(at_rel) = out[after..].find('@') {
-            let auth = &out[after..after + at_rel];
-            if auth.contains(':') && !auth.contains('/') && !auth.contains(' ') {
-                out.replace_range(after..after + at_rel, REDACTED);
-                changed = true;
-            }
-        }
-    }
-
-    // 4. Strip compact JWTs (`eyJ...eyJ...sig`).
-    let tokens: Vec<String> = out
-        .split_whitespace()
-        .map(|tok| {
-            let trimmed = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';'));
-            let parts: Vec<&str> = trimmed.split('.').collect();
-            if parts.len() == 3
-                && parts[0].starts_with("eyJ")
-                && parts[1].starts_with("eyJ")
-                && parts[2].len() >= 8
-            {
-                changed = true;
-                tok.replace(trimmed, REDACTED)
-            } else if trimmed.contains('@')
-                && trimmed.contains('.')
-                && !trimmed.contains("://")
-                && !trimmed.starts_with(REDACTED)
-            {
-                changed = true;
-                tok.replace(trimmed, "redacted@example.invalid")
-            } else if (trimmed.starts_with("AKIA") || trimmed.starts_with("ASIA"))
-                && trimmed.len() == 20
-                && trimmed.chars().all(|c| c.is_ascii_alphanumeric())
-            {
-                changed = true;
-                tok.replace(trimmed, REDACTED)
-            } else {
-                tok.to_string()
-            }
-        })
-        .collect();
-    if changed && out != REDACTED {
-        // Rejoin only when token-level substitution actually triggered.
-        let rejoined = tokens.join(" ");
-        if rejoined != out && !out.contains('\n') {
-            out = rejoined;
-        }
-    }
-
-    if changed {
-        redacted.insert(field.to_string());
     }
     out
 }
@@ -155,16 +102,17 @@ fn redact_value(val: &Value, path: &str, redacted: &mut BTreeSet<String>, depth:
         Value::Object(map) => {
             let mut out = Map::new();
             for (k, v) in map {
+                let key = redact_string(k, path, redacted);
                 let child = if path.is_empty() {
-                    k.clone()
+                    key.clone()
                 } else {
-                    format!("{path}.{k}")
+                    format!("{path}.{key}")
                 };
                 if is_sensitive_key(k) {
                     redacted.insert(child);
-                    out.insert(k.clone(), Value::String(REDACTED.to_string()));
+                    out.insert(key, Value::String(REDACTED.to_string()));
                 } else {
-                    out.insert(k.clone(), redact_value(v, &child, redacted, depth + 1));
+                    out.insert(key, redact_value(v, &child, redacted, depth + 1));
                 }
             }
             Value::Object(out)
@@ -235,12 +183,15 @@ pub fn export_cases(events: &[AgentEvent], query: &ExportCasesQuery) -> Value {
                 redact_value(details, "details", &mut redacted, 0),
             );
         }
-        let rule_family = strip_backport_prefix(&ev.algorithm);
+        let algorithm = redact_string(&ev.algorithm, "algorithm", &mut redacted);
+        let hook = redact_string(&ev.hook, "hook", &mut redacted);
+        let action = redact_string(&ev.action, "action", &mut redacted);
+        let rule_family = strip_backport_prefix(&algorithm);
         let case_name = format!("daemon-{}-seq-{}", kind, ev.seq);
         let expect = if kind == "benign" { "allow" } else { "match" };
         let toml_preview = format!(
             "# Exported sanitized daemon case\n[[case]]\nname = {:?}\nkind = {:?}\nhook = {:?}\nrule_family = {:?}\nexpect = {:?}\n",
-            case_name, kind, ev.hook, rule_family, expect
+            case_name, kind, hook, rule_family, expect
         );
         cases.push(ExportedCase {
             schema_version: 1,
@@ -248,10 +199,10 @@ pub fn export_cases(events: &[AgentEvent], query: &ExportCasesQuery) -> Value {
             kind: kind.clone(),
             event_id: format!("daemon-seq-{}", ev.seq),
             case_name,
-            hook: ev.hook.clone(),
-            algorithm: ev.algorithm.clone(),
+            hook,
+            algorithm,
             rule_family,
-            action: ev.action.clone(),
+            action,
             confidence: ev.confidence,
             message: msg,
             attributes: Value::Object(attrs_map),
@@ -271,6 +222,19 @@ pub fn export_cases(events: &[AgentEvent], query: &ExportCasesQuery) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_redaction_corpus() {
+        let samples: Vec<[String; 2]> = serde_json::from_str(include_str!(
+            "../../api/internal/httpapi/testdata/case_export_redaction.json"
+        ))
+        .unwrap();
+        for [input, expected] in samples {
+            let mut fields = BTreeSet::new();
+            assert_eq!(redact_string(&input, "message", &mut fields), expected);
+            assert!(fields.contains("message"));
+        }
+    }
 
     #[test]
     fn export_cases_redacts_secrets_and_filters_semantic_findings() {
