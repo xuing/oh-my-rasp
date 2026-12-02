@@ -5,7 +5,7 @@
 [![CI](https://github.com/xuing/oh-my-rasp/actions/workflows/control.yml/badge.svg)](https://github.com/xuing/oh-my-rasp/actions/workflows/control.yml)
 [![Release](https://img.shields.io/github/v/release/xuing/oh-my-rasp?include_prereleases)](https://github.com/xuing/oh-my-rasp/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Java agents](https://img.shields.io/badge/Java-8%20%7C%2011%20%7C%2017%20%7C%2025-ED8B00?logo=openjdk&logoColor=white)](java-agent/)
+[![Java agents](https://img.shields.io/badge/Java-8%20%7C%2011%20%7C%2017%20%7C%2021%2B-ED8B00?logo=openjdk&logoColor=white)](java-agent/)
 [![Exploit scenarios](https://img.shields.io/badge/exploit_replay-Vulhub-success)](docs/development/vulhub-coverage.md)
 
 **语言：** [English](README.md) | 简体中文
@@ -51,7 +51,7 @@ OhMyRASP 适合运行在 JDK 8 至 25 各 LTS 版本（以及 JDK 11 以上的�
 <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) — do not edit between markers -->
 | 维度 | 当前状态 | 依据 |
 |---|---|---|
-| 插桩调用点家族 | 35 个 ASM hook 模块（`agents/java25`）；回溯版（`agents/java8` / `agents/java11` / `agents/java17`）各 25 个 ASM transformer | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
+| 插桩调用点家族 | 35 个 ASM hook 模块（`agents/java21`）；回溯版（`agents/java8` / `agents/java11` / `agents/java17`）各 25 个 ASM transformer | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 检测引擎 | 63 项检测能力，验收脚本中有 192 个算法签名断言（目录中全部规则 ID 均已接入 hook） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 漏洞回放矩阵 | 139 个场景，覆盖 53 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 130 个 CVE） | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
 | 正常语料误报率 | 29 类共 220 条真实构造正常输入，`0 / 220` 误报 | [FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md) |
@@ -91,12 +91,9 @@ OhMyRASP 不在网络边界对 HTTP 报文做正则猜谜，而是直接把检�
 | `ohmyrasp-java8` | 仅 Java 8 | `ohmyrasp-java8.jar` | `:agents:java8` |
 | `ohmyrasp-java11` | Java 11 及更高 | `ohmyrasp-java11.jar` | `:agents:java11` |
 | `ohmyrasp-java17` | Java 17 及更高 | `ohmyrasp-java17.jar` | `:agents:java17` |
-| `ohmyrasp-java21` | Java 21 及更高 | `ohmyrasp-java21.jar` | `:agents:java25` |
-| `ohmyrasp-java25` | Java 21 及更高 | `ohmyrasp-java25.jar` | `:agents:java25` |
+| `ohmyrasp-java21` | Java 21 及更高（含 Java 25） | `ohmyrasp-java21.jar` | `:agents:java21` |
 
 按 Java 版本拆分的包适用于只运行单一 Java 版本的主机。通用包还在其 Beefile 的 `fixes` 字段中列出了 Agent 已能阻断其测试过的利用路径的漏洞公告（由 shirudo 后端读取），清单见 [deploy/shirudo/ohmyrasp/README.md](deploy/shirudo/ohmyrasp/README.md)。
-
-JDK 21 的标准 Agent 下载名为 `ohmyrasp-agent-java21.jar`，Shirudo 包使用 `ohmyrasp-java21.jar`。两者分别与对应的 JDK 25 产物逐字节一致。
 
 该系列包内置 `META-INF/ohmyrasp-shirudo.properties`（`standalone=true`、`lock_config=true`、`mode=block`、`control=none`、`log=stderr`、`latency_sample=0`）：
 
@@ -145,7 +142,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
 # -> agents/all/build/libs/ohmyrasp-agent-all.jar
 ```
 
-`ohmyrasp-agent-all.jar` 可在 Java 8 到 25 上运行。只需 Java 21 及更高线路的 JAR 请构建 `:agents:java25:agentJar`；只需某一条旧线路请构建 `:agents:java8:agentJava8Jar`、`:agents:java11:agentJava11Jar` 或 `:agents:java17:agentJava17Jar`；通用的无守护进程 shirudo JAR（`ohmyrasp.jar`）使用 `:agents:all:shirudoUpatchJar`，按线路拆分的使用 `:agents:java25:shirudoUpatchJar`（以及对应的 `java8`/`java11`/`java17` 子项目）。
+`ohmyrasp-agent-all.jar` 可在 Java 8 到 25 上运行。只需 Java 21 及更高线路的 JAR 请构建 `:agents:java21:agentJava21Jar`；只需某一条旧线路请构建 `:agents:java8:agentJava8Jar`、`:agents:java11:agentJava11Jar` 或 `:agents:java17:agentJava17Jar`；通用的无守护进程 shirudo JAR（`ohmyrasp.jar`）使用 `:agents:all:shirudoUpatchJar`，按线路拆分的使用 `:agents:java21:shirudoUpatchJar`（以及对应的 `java8`/`java11`/`java17` 子项目）。
 
 ### 挂载到目标应用
 
@@ -227,7 +224,7 @@ ohmyrasp-daemon --default-mode block
 
 | 模块 | 技术栈 | 职责 |
 |---|---|---|
-| `java-agent/` | Java 8/11/17/25, ASM（已 shade） | JVM 内置 hook、检测引擎、NDJSON spool、shirudo 独立包 |
+| `java-agent/` | Java 8/11/17/21+, ASM（已 shade） | JVM 内置 hook、检测引擎、NDJSON spool、shirudo 独立包 |
 | `daemon/` | Rust（edition 2024） | 跟踪 agent spool、上报事件、本地实时控制台、注入管理 |
 | `api/` | Go, OpenAPI 3.1 | RBAC、应用与实例清单、策略下发/灰度/回滚、遥测摄入 |
 | `console/` | React, Vite, TypeScript, Tailwind CSS | 概览仪表盘、威胁处置、策略编辑测试、延迟与基线视图（EN/中文/日本語） |
@@ -267,7 +264,7 @@ docker run --rm -v "$PWD/api":/src -w /src "$GO_IMAGE" go test ./...
 # Java agent 单元测试 + Vulhub Docker 验收矩阵
 GRADLE_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' java-agent/Dockerfile)"
 docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java25:check
+  gradle --no-daemon :agents:java21:check
 (cd java-agent && bash acceptance/runtime/java25.sh)
 
 # Shirudo upatch Beefile/JAR 校验与 Temurin 8/11/17/21/25 容器冒烟测试

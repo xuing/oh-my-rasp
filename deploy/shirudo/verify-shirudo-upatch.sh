@@ -64,12 +64,11 @@ LINE_ENTRIES = {
 
 # (package, JAR may carry Boot-Class-Path, the Premain-Class its launcher entry names, the lines it must hold, preload modules)
 PACKAGES = [
-    ("ohmyrasp", False, LAUNCH + "UniversalEntry", tuple(LINE_ENTRIES), ("java25", "java17", "java11", "java8")),
+    ("ohmyrasp", False, LAUNCH + "UniversalEntry", tuple(LINE_ENTRIES), ("java21", "java17", "java11", "java8")),
     ("ohmyrasp-java8", False, LAUNCH + "Java8Entry", (), ("java8",)),
     ("ohmyrasp-java11", True, LAUNCH + "Java11Entry", (), ("java11",)),
     ("ohmyrasp-java17", True, LAUNCH + "Java17Entry", (), ("java17",)),
-    ("ohmyrasp-java21", True, LAUNCH + "PrimaryEntry", (), ("java25",)),
-    ("ohmyrasp-java25", True, LAUNCH + "PrimaryEntry", (), ("java25",)),
+    ("ohmyrasp-java21", True, LAUNCH + "PrimaryEntry", (), ("java21",)),
 ]
 
 PKG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$")

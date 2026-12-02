@@ -5,7 +5,7 @@ OhMyRASP is a Java-native Runtime Application Self-Protection agent. It uses ASM
 The runtime tracks below ship from this directory with ASM relocated to `io.ohmyrasp.agent.shaded.asm`:
 
 - `agents/all`: the universal JARs (`ohmyrasp-agent-all.jar`, `ohmyrasp.jar`), every track in one file; start here
-- `agents/java25`: primary JDK 21 and 25 track, compiled with `--release 21` (`ohmyrasp-agent-java25.jar`, `ohmyrasp-java25.jar`; `:agents:java25:java21Jars` copies them to `build/java21/ohmyrasp-agent-java21.jar` and `build/java21/ohmyrasp-java21.jar`)
+- `agents/java21`: primary JDK 21+ track (covers Java 21 and Java 25, compiled with `--release 21`: `ohmyrasp-agent-java21.jar`, `ohmyrasp-java21.jar`)
 - `agents/java17`: Java 17 track (`ohmyrasp-agent-java17.jar`, `ohmyrasp-java17.jar`)
 - `agents/java11`: Java 11 track (`ohmyrasp-agent-java11.jar`, `ohmyrasp-java11.jar`)
 - `agents/java8`: Java 8 track (`ohmyrasp-agent-java8.jar`, `ohmyrasp-java8.jar`)
@@ -18,7 +18,7 @@ See [`../docs/agent.md`](../docs/agent.md) for full architecture, runtime modes,
 
 Coverage is generated from source into [`docs/DETECTION-COVERAGE.md`](docs/DETECTION-COVERAGE.md), which holds the current counts and tables:
 
-- hook families (`HookRegistry` modules in `agents/java25`; ASM transformers per backport track)
+- hook families (`HookRegistry` modules in `agents/java21`; ASM transformers per backport track)
 - detector capabilities (public `detect*` entry points, listed by the detector class that owns them), including the Fastjson 1.2.83 class-resource boundary, standalone JDBC `Statement` SQLi, and the CVE-2026-114938 `Base64$Decoder.decode0` AVX-512 tail-underflow guard
 - algorithm signatures verified end-to-end by acceptance tests
 - vulnerability acceptance scenarios, grouped by JDK line
@@ -29,7 +29,7 @@ Regenerate or check ledgers after changing hooks, detectors, or acceptance scrip
 ```bash
 python3 scripts/gen-detection-coverage.py          # writes docs/DETECTION-COVERAGE.md
 python3 scripts/gen-detection-coverage.py --check  # fails if stale
-bash scripts/check-detector-parity.sh              # checks backport/java25 FP carve-out parity
+bash scripts/check-detector-parity.sh              # checks backport/primary FP carve-out parity
 ```
 
 ## Build and test
@@ -43,9 +43,9 @@ GRADLE_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerf
 docker run --rm -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
   gradle --no-daemon :agents:all:agentAllJar :agents:all:shirudoUpatchJar
 
-# Primary agent jar -> agents/java25/build/libs/ohmyrasp-agent-java25.jar
+# Primary agent jar -> agents/java21/build/libs/ohmyrasp-agent-java21.jar
 docker run --rm -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java25:agentJar
+  gradle --no-daemon :agents:java21:agentJava21Jar
 
 # Standalone Shirudo upatch jars -> agents/<track>/build/libs/ohmyrasp-<track>.jar
 docker run --rm -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
@@ -53,9 +53,9 @@ docker run --rm -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
   :agents:java8:shirudoUpatchJar :agents:java8:verifyShirudoUpatchJar \
   :agents:java11:shirudoUpatchJar :agents:java11:verifyShirudoUpatchJar \
   :agents:java17:shirudoUpatchJar :agents:java17:verifyShirudoUpatchJar \
-  :agents:java25:shirudoUpatchJar :agents:java25:verifyShirudoUpatchJar
+  :agents:java21:shirudoUpatchJar :agents:java21:verifyShirudoUpatchJar
 
-# Unit tests (agents/java25/src/test and backport suites)
+# Unit tests (agents/java21/src/test and backport suites)
 docker run --rm -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
   gradle --no-daemon check
 ```
@@ -71,11 +71,11 @@ java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar=mode=monitor \
 echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 ```
 
-For Shirudo locked daemonless JARs (`ohmyrasp.jar` and `ohmyrasp-{java8,java11,java17,java25}.jar`), `META-INF/ohmyrasp-shirudo.properties` bakes in `standalone=true`, `lock_config=true`, `mode=block`, `control=none`, `log=stderr`, and `latency_sample=0`.
+For Shirudo locked daemonless JARs (`ohmyrasp.jar` and `ohmyrasp-{java8,java11,java17,java21}.jar`), `META-INF/ohmyrasp-shirudo.properties` bakes in `standalone=true`, `lock_config=true`, `mode=block`, `control=none`, `log=stderr`, and `latency_sample=0`.
 
 ## Acceptance and false-positive suites
 
-- **Unit tests:** `agents/java25/src/test` covers the hook registry, SQL callsite rewriting, Fastjson/Base64 hooks, policy evaluation, each detector family (`detect/<Detector>Test`), the request chain, `AgentRuntime`, and Shirudo standalone defaults.
+- **Unit tests:** `agents/java21/src/test` covers the hook registry, SQL callsite rewriting, Fastjson/Base64 hooks, policy evaluation, each detector family (`detect/<Detector>Test`), the request chain, `AgentRuntime`, and Shirudo standalone defaults.
 - **Backport unit tests:** the behaviour contract for `agents/java8`, `agents/java11` and `agents/java17` is written once, against the java8 line, in `backport-tests/src/test/java`. `agents/java8` compiles it directly; `agents/java11` and `agents/java17` compile a copy that `generateBackportTests` writes to their `build/generated/backport-tests`, using the replacement table in `gradle/backport-tests.gradle.kts`. Edit the canonical file, never the generated copy. A test that only one line can run stays in that line's own `src/test` with a first-line comment saying why.
 - **Acceptance suite:** `acceptance/runtime/java25.sh` (Tomcat 11/10/9 on JDK 25), `acceptance/runtime/java{8,11,17,21,25}.sh`, and the `acceptance/vulhub/*/*.sh` scenarios boot real applications and assert detection and blocking.
 - **False-positive report:** `scripts/run-fp-report.sh` runs `scripts/FpReport.java` against the detector classes and writes `docs/FALSE-POSITIVE-REPORT.md`.
@@ -84,7 +84,7 @@ For Shirudo locked daemonless JARs (`ohmyrasp.jar` and `ohmyrasp-{java8,java11,j
 
 ```text
 java-agent/
-├── agents/java25/                      primary JDK 21/25 agent
+├── agents/java21/                      primary JDK 21/25 agent
 │   ├── src/main/java/io/ohmyrasp/agent/
 │   │   ├── OhMyRaspAgent.java        premain/agentmain -> bootstrap loader
 │   │   ├── BootstrapAgent.java       runtime/transformer/guard wiring

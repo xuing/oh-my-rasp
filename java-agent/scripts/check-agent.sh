@@ -12,7 +12,7 @@ usage() {
   cat <<USAGE
 Usage: $0 [--line LINE[,LINE...]] [--tests GRADLE-TEST-FILTER] [--artifact line|all] [PROBE|all [probe options]]
 
-  --line      agent lines to check (default java25); see java-agent/probes/lines.toml
+  --line      agent lines to check (default java21); see java-agent/probes/lines.toml
   --tests     limit each line's unit tests, for example '*RaspHooksTest'
   --artifact  probe each line's own JAR (line, the default) or the universal JAR on the
               line's JDK (all); see probes/run.py
@@ -28,7 +28,7 @@ USAGE
   python3 "$registry" list | sed 's/^/  /'
 }
 
-lines=java25
+lines=java21
 tests=""
 artifact=line
 while [[ "${1:-}" == -* ]]; do
@@ -153,7 +153,7 @@ if [[ -n "$PROBE" ]]; then
   read -r -a probe_tasks < <("${registry[@]}" gradle-tasks --line "$LINES" --artifact "$ARTIFACT" "${selection[@]}")
   build_tasks+=("${probe_tasks[@]}")
 fi
-if $primary; then build_tasks+=(:agents:java25:agentJar :agents:java25:compileFpReport); fi
+if $primary; then build_tasks+=(:agents:java21:agentJava21Jar :agents:java21:compileFpReport); fi
 gradle --no-daemon --no-problems-report --configuration-cache \
   --project-cache-dir /state/project -I /tmp/build-output.gradle \
   "${tasks[@]}" "${build_tasks[@]}"
@@ -163,8 +163,8 @@ if (( ${#backports[@]} )); then
     --line "$(printf '%s\n' "${backports[@]}" | sort -u | paste -sd,)"
 fi
 if $primary; then
-  output=/state/build/agents/java25
-  java -cp "$output/libs/ohmyrasp-agent-java25.jar:$output/classes/fpReport" FpReport --check >/tmp/fp-report.md
+  output=/state/build/agents/java21
+  java -cp "$output/libs/ohmyrasp-agent-java21.jar:$output/classes/fpReport" FpReport --check >/tmp/fp-report.md
   grep -F '| **Overall**' /tmp/fp-report.md
 fi
 if [[ -n "$PROBE" ]]; then

@@ -101,7 +101,7 @@ class Run:
 
 
 # The module whose preload list each line reads from the JAR it was started from.
-PRELOAD_MODULES = {agent_track.PRIMARY: "java25", "17": "java17", "11": "java11", "8": "java8"}
+PRELOAD_MODULES = {agent_track.PRIMARY: "java21", "17": "java17", "11": "java11", "8": "java8"}
 
 
 def jar_without(source, entry, destination):

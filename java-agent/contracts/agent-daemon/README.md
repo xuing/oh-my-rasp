@@ -8,9 +8,9 @@ The directory is under `java-agent/` because the Gradle container the project us
 
 | Path | Produced by | Compared or read by |
 |---|---|---|
-| `events/primary/*.json` | `EventContractTest`, `TelemetryContractTest` and `HookMissContractTest` in `agents/java25`: the real hooks, transformer and `JsonEventLogger` | The same tests (equality); `daemon/src/contract_tests.rs` (parsing and upload body) |
+| `events/primary/*.json` | `EventContractTest`, `TelemetryContractTest` and `HookMissContractTest` in `agents/java21`: the real hooks, transformer and `JsonEventLogger` | The same tests (equality); `daemon/src/contract_tests.rs` (parsing and upload body) |
 | `events/backport/*.json` | `Java8EventContractTest` in `backport-tests`: the real hooks and transformers, `OhMyRaspJava8Agent.premain` and `RaspRuntime`, on all three backport lines | The same test (equality, on each line); `daemon/src/contract_tests.rs` |
-| `control/*.json` | `daemon/src/contract_tests.rs`: the real `Controller`, driven through the desired states | The same test (equality, and a reload by the daemon); `ControlContractTest` in `agents/java25` and `Java8ControlContractTest` in `backport-tests` |
+| `control/*.json` | `daemon/src/contract_tests.rs`: the real `Controller`, driven through the desired states | The same test (equality, and a reload by the daemon); `ControlContractTest` in `agents/java21` and `Java8ControlContractTest` in `backport-tests` |
 | `control/expected.properties` | By hand | The three control tests: what each control document means |
 | `control/hand-edited/*.json`, `control/hand-edited/expected.properties` | By hand | `ControlContractTest` and `Java8ControlContractTest` (the agents apply the mode the manifest says); `daemon/src/contract_tests.rs` (the daemon keeps the document and rewrites the canonical mode) |
 | `control/limits.properties` | By hand | The size limit of a control document: `daemon/src/control.rs`, and the control tests of both agent engines, compare their own constant with it |
@@ -81,7 +81,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/gradle-home \
   -v "$HOME/.cache/ohmyrasp-gradle-home:/gradle-home" -v "$PWD/java-agent:/workspace" -w /workspace \
   "$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' java-agent/Dockerfile)" \
   gradle --no-daemon --no-problems-report -Pcontracts.update=true \
-  :agents:java25:test --tests '*ContractTest' :agents:java8:test --tests '*ContractTest' \
+  :agents:java21:test --tests '*ContractTest' :agents:java8:test --tests '*ContractTest' \
   :agents:java11:test --tests '*ContractTest' :agents:java17:test --tests '*ContractTest'
 ```
 

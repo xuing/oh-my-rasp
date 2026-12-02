@@ -60,7 +60,7 @@ rewrites a family of risky call sites and routes them to a detector class.
 
 ## Detector capabilities
 
-The detector classes in `agents/java25/src/main/java/io/ohmyrasp/agent/detect/` expose **63**
+The detector classes in `agents/java21/src/main/java/io/ohmyrasp/agent/detect/` expose **63**
 distinct public `detect*` entry points. Hooks call the class that owns each one;
 `DetectorEngine.detectRequest` runs the request-level detectors in a fixed first-match order.
 

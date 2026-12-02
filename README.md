@@ -5,7 +5,7 @@ Self-hosted Java RASP built on bytecode instrumentation, call-stack analysis, an
 [![CI](https://github.com/xuing/oh-my-rasp/actions/workflows/control.yml/badge.svg)](https://github.com/xuing/oh-my-rasp/actions/workflows/control.yml)
 [![Release](https://img.shields.io/github/v/release/xuing/oh-my-rasp?include_prereleases)](https://github.com/xuing/oh-my-rasp/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Java agents](https://img.shields.io/badge/Java-8%20%7C%2011%20%7C%2017%20%7C%2025-ED8B00?logo=openjdk&logoColor=white)](java-agent/)
+[![Java agents](https://img.shields.io/badge/Java-8%20%7C%2011%20%7C%2017%20%7C%2021%2B-ED8B00?logo=openjdk&logoColor=white)](java-agent/)
 [![Exploit scenarios](https://img.shields.io/badge/exploit_replay-Vulhub-success)](docs/development/vulhub-coverage.md)
 
 **Languages:** English | [简体中文](README.zh-CN.md)
@@ -51,7 +51,7 @@ All Java/JVM vulnerabilities in upstream [Vulhub](https://github.com/vulhub/vulh
 <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) — do not edit between markers -->
 | Metric | Value | Source |
 |---|---|---|
-| Instrumented sink families | 35 ASM hook modules (`agents/java25`); 25 ASM transformers per backport (`agents/java8`, `agents/java11`, `agents/java17`) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
+| Instrumented sink families | 35 ASM hook modules (`agents/java21`); 25 ASM transformers per backport (`agents/java8`, `agents/java11`, `agents/java17`) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | Detection engine | 63 detector capabilities, 192 algorithm signatures asserted in acceptance scripts (all catalog rule ids wired) | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | Exploit replay suite | 139 scenarios across 53 [Vulhub](https://github.com/vulhub/vulhub) roots (130 CVEs tracked) | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
 | Benign corpus precision | `0 / 220` false positives across 29 categories | [FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md) |
@@ -91,12 +91,9 @@ Install one package, **`ohmyrasp`**. It holds every agent line, and each JVM on 
 | `ohmyrasp-java8` | Java 8 only | `ohmyrasp-java8.jar` | `:agents:java8` |
 | `ohmyrasp-java11` | Java 11 and later | `ohmyrasp-java11.jar` | `:agents:java11` |
 | `ohmyrasp-java17` | Java 17 and later | `ohmyrasp-java17.jar` | `:agents:java17` |
-| `ohmyrasp-java21` | Java 21 and later | `ohmyrasp-java21.jar` | `:agents:java25` |
-| `ohmyrasp-java25` | Java 21 and later | `ohmyrasp-java25.jar` | `:agents:java25` |
+| `ohmyrasp-java21` | Java 21 and later (including Java 25) | `ohmyrasp-java21.jar` | `:agents:java21` |
 
 The per-line packages are for hosts pinned to one Java version. The universal package also lists the advisories whose tested exploit path the agent blocks in its Beefile (`fixes`, read by shirudo's backend); the list is in [deploy/shirudo/ohmyrasp/README.md](deploy/shirudo/ohmyrasp/README.md).
-
-For JDK 21, download `ohmyrasp-agent-java21.jar` for the standard agent or `ohmyrasp-java21.jar` for Shirudo. Each is byte-for-byte identical to its JDK 25 counterpart.
 
 Each shirudo JAR embeds `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `control=none`, `log=stderr`, `latency_sample=0`):
 
@@ -145,7 +142,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
 # -> agents/all/build/libs/ohmyrasp-agent-all.jar
 ```
 
-`ohmyrasp-agent-all.jar` runs on Java 8 to 25. Use `:agents:java25:agentJar` for a JAR that holds only the Java 21 and later line, `:agents:java8:agentJava8Jar`, `:agents:java11:agentJava11Jar`, or `:agents:java17:agentJava17Jar` for one earlier line, `:agents:all:shirudoUpatchJar` for the universal daemonless shirudo JAR (`ohmyrasp.jar`), or `:agents:java25:shirudoUpatchJar` (and the matching `java8`/`java11`/`java17` project) for a per-line one.
+`ohmyrasp-agent-all.jar` runs on Java 8 to 25. Use `:agents:java21:agentJava21Jar` for a JAR that holds only the Java 21 and later line, `:agents:java8:agentJava8Jar`, `:agents:java11:agentJava11Jar`, or `:agents:java17:agentJava17Jar` for one earlier line, `:agents:all:shirudoUpatchJar` for the universal daemonless shirudo JAR (`ohmyrasp.jar`), or `:agents:java21:shirudoUpatchJar` (and the matching `java8`/`java11`/`java17` project) for a per-line one.
 
 ### Attach to an application
 
@@ -227,7 +224,7 @@ ohmyrasp-daemon --default-mode block
 
 | Component | Stack | Role |
 |---|---|---|
-| `java-agent/` | Java 8/11/17/25, ASM (shaded) | In-JVM sink hooks, detection engine, NDJSON spool, shirudo standalone JARs |
+| `java-agent/` | Java 8/11/17/21+, ASM (shaded) | In-JVM sink hooks, detection engine, NDJSON spool, shirudo standalone JARs |
 | `daemon/` | Rust (edition 2024) | Tails agent spools, forwards events, serves local live console, injects agents |
 | `api/` | Go, OpenAPI 3.1 | RBAC, app/fleet inventory, policy rollout/canary/rollback, telemetry ingestion |
 | `console/` | React, Vite, TypeScript, Tailwind CSS | Fleet dashboards, threat triage, policy editor, latency & posture views (EN/中文/日本語) |
@@ -267,7 +264,7 @@ docker run --rm -v "$PWD/api":/src -w /src "$GO_IMAGE" go test ./...
 # Java agent unit tests + Vulhub Docker acceptance suite
 GRADLE_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' java-agent/Dockerfile)"
 docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java25:check
+  gradle --no-daemon :agents:java21:check
 (cd java-agent && bash acceptance/runtime/java25.sh)
 
 # Shirudo upatch Beefile/JAR checks + Temurin 8/11/17/21/25 smoke tests

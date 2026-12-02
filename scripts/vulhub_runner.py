@@ -225,16 +225,16 @@ def infer_script_line(rel_script: str, script_text: str = "") -> str:
         return "legacy"
     text_low = script_text.lower()
     for mod, line_id in (
-        ("agents/java25", "java25"),
+        ("agents/java21", "java21"),
         ("agents/java17", "java17"),
         ("agents/java11", "java11"),
         ("agents/java8", "java8"),
     ):
         if mod in text_low or mod.replace("/", ":") in text_low:
             return line_id
-    for line in ("java25", "java25", "java17", "java11", "java8"):
+    for line in ("java25", "java21", "java17", "java11", "java8"):
         if line in low:
-            return "java25" if line == "java25" else line
+            return "java21" if line == "java25" else line
     return "all"
 
 
@@ -323,11 +323,10 @@ def agent_source_sha256(line: str, repo_root: Path = ROOT) -> str:
         repo_root / "java-agent" / "shared" / "src" / "main",
         repo_root / "java-agent" / "rules",
     ]
-    if line in ("java8", "java11", "java17", "java25"):
-        sub = "java25" if line == "java25" else line
-        dirs.append(repo_root / "java-agent" / "agents" / sub / "src" / "main")
+    if line in ("java8", "java11", "java17", "java21"):
+        dirs.append(repo_root / "java-agent" / "agents" / line / "src" / "main")
     else:
-        for sub in ("agents/java8", "agents/java11", "agents/java17", "agents/java25"):
+        for sub in ("agents/java8", "agents/java11", "agents/java17", "agents/java21"):
             dirs.append(repo_root / "java-agent" / sub / "src" / "main")
     h = hashlib.sha256()
     for base in dirs:
@@ -468,10 +467,10 @@ def impacted_scripts_from_paths(
             affected_lines.add("java11")
         elif p.startswith("java-agent/agents/java17/"):
             affected_lines.add("java17")
-        elif p.startswith("java-agent/agents/java25/"):
-            affected_lines.add("java25")
+        elif p.startswith("java-agent/agents/java21/"):
+            affected_lines.add("java21")
         else:
-            affected_lines.update(("java8", "java11", "java17", "java25"))
+            affected_lines.update(("java8", "java11", "java17", "java21"))
 
         matched_family = False
         for needles, tags in SOURCE_PATH_TAG_RULES:
@@ -520,7 +519,7 @@ AGENT_JAR_PATHS = (
     ROOT / "java-agent" / "agents" / "java8" / "build" / "libs" / "ohmyrasp-agent-java8.jar",
     ROOT / "java-agent" / "agents" / "java11" / "build" / "libs" / "ohmyrasp-agent-java11.jar",
     ROOT / "java-agent" / "agents" / "java17" / "build" / "libs" / "ohmyrasp-agent-java17.jar",
-    ROOT / "java-agent" / "agents" / "java25" / "build" / "libs" / "ohmyrasp-agent-java25.jar",
+    ROOT / "java-agent" / "agents" / "java21" / "build" / "libs" / "ohmyrasp-agent-java21.jar",
 )
 
 
@@ -676,7 +675,7 @@ def prebuild_agent_jars(gradle_home: Path) -> None:
         "cd java-agent && "
         "source acceptance/lib/agent-build.sh && "
         "ohmyrasp_build :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar "
-        ":agents:java17:agentJava17Jar :agents:java25:agentJar"
+        ":agents:java17:agentJava17Jar :agents:java21:agentJava21Jar"
     )
     env = os.environ.copy()
     env["OHMYRASP_GRADLE_HOME"] = str(gradle_home)

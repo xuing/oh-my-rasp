@@ -408,7 +408,7 @@ public final class JsonEventLogger {
     if (!started || cancelled || closed || target != LogTarget.FILE || logPath == null) {
       return;
     }
-    String lineToken = (agentLine == null || agentLine.isBlank()) ? "java25" : agentLine.trim();
+    String lineToken = (agentLine == null || agentLine.isBlank()) ? "java21" : agentLine.trim();
     String modeToken = (startupMode == null || startupMode.isBlank()) ? "legacy" : startupMode.trim();
     String outsideToken =
         (startupOutsideRequest == null || startupOutsideRequest.isBlank())

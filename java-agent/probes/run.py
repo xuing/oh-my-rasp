@@ -7,10 +7,10 @@ expects. probe.toml, when present, says what else the probe needs and where it
 does not apply. lines.toml lists the agent lines (JAR x JDK runtime).
 
   run.py list                         probes and the lines each one runs on
-  run.py plan  --line java25 [probe..] the exact commands `run` would execute
+  run.py plan  --line java21 [probe..] the exact commands `run` would execute
   run.py run   --line java8 [probe..] run them with the java/javac on PATH
   run.py stage [probe..]              download fixtures that probes fetch themselves
-  run.py gradle-tasks --line java8,java25 [probe..]
+  run.py gradle-tasks --line java8,java21 [probe..]
                                       Gradle tasks that build the JARs and stage fixtures
   run.py lines probe..                the lines every named probe applies to, comma-separated
 

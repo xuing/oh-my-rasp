@@ -6,7 +6,7 @@ x-protected-env: &protected-env
   OHMYRASP_APP_ID: "${OHMYRASP_APP_ID:-}"
   OHMYRASP_APP_SECRET: "${OHMYRASP_APP_SECRET:-}"
   CATALINA_OPTS: >-
-    -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java25.jar
+    -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java21.jar
     -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl
     -Dohmyrasp.block=true
     -Dohmyrasp.debug=${OHMYRASP_AGENT_DEBUG:-false}

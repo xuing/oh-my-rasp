@@ -4,5 +4,5 @@ why = "the fixture asserts the primary agent's stream-filter receipts and fails 
 
 [[fixture]]
 flag = "--c3p0-dir"
-path = "agents/java25/build/c3p0-probe"
-gradle = ":agents:java25:stageC3p0Probe"
+path = "agents/java21/build/c3p0-probe"
+gradle = ":agents:java21:stageC3p0Probe"

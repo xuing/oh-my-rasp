@@ -66,7 +66,7 @@ body:
     attributes:
       label: Agent jar and version
       description: >
-        e.g. `ohmyrasp-agent-all.jar`, `ohmyrasp-agent-java25.jar`, `ohmyrasp-agent-java17.jar`. The
+        e.g. `ohmyrasp-agent-all.jar`, `ohmyrasp-agent-java21.jar`, `ohmyrasp-agent-java17.jar`. The
         manifest version is printed at agent startup in the NDJSON events
         file.
       placeholder: "ohmyrasp-agent-all.jar"

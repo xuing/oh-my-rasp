@@ -21,7 +21,7 @@ import java.util.List;
 
 public final class BootstrapAgent {
   /** The module whose preload list this line reads (META-INF/ohmyrasp/preload/&lt;module&gt;.txt, written by the build). */
-  static final String MODULE = "java25";
+  static final String MODULE = "java21";
 
   // The one committed start this JVM makes, whichever entry calls start: NONE until one claims it,
   // then STARTING, then STARTED permanently once committed. If a start fails and fully rolls back
@@ -124,7 +124,7 @@ public final class BootstrapAgent {
       try {
         if (logger != null && runtime != null) {
           logger.recordLifecycleStart(
-              "java25", runtime.startupModeToken(), runtime.startupOutsideRequestToken());
+              MODULE, runtime.startupModeToken(), runtime.startupOutsideRequestToken());
         }
       } catch (Throwable ignored) {
         // An additive lifecycle record never fails a committed start.

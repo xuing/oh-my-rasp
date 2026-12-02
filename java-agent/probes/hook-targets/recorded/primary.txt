@@ -1,6 +1,6 @@
-# Hook map of the primary agent (agents/java25: the java21 and java25 lines).
+# Hook map of the primary agent (agents/java21: the java21 and java25 runtimes).
 # The libraries and versions are those of libraries.toml.
-# Generated; never edit by hand. Regenerate with `java-agent/scripts/check-agent.sh --line java25 hook-targets --update` and review the diff.
+# Generated; never edit by hand. Regenerate with `java-agent/scripts/check-agent.sh --line java21 hook-targets --update` and review the diff.
 # One row per method that an agent unit rewrites to call back into the agent:
 #   library version class method descriptor -> agent owner.method [xN] @ unit[,unit]
 # xN is how many calls to that agent method the unit adds to the method (absent for one). A class under

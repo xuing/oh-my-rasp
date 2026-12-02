@@ -8,7 +8,7 @@ OhMyRASP protects Java applications inside the JVM while keeping telemetry, cont
 
 | Component | Path | Toolchain | Role |
 |---|---|---|---|
-| Java agent | `java-agent/` | Gradle on JDK 25 (builder image pinned in `java-agent/Dockerfile`), ASM (version in each `agent-*/build.gradle.kts`) | Instruments JDK sinks via `-javaagent`, inspects runtime context, blocks or logs attacks, and emits NDJSON events. |
+| Java agent | `java-agent/` | Gradle on JDK 25 (builder image pinned in `java-agent/Dockerfile`), ASM (version in each `agents/*/build.gradle.kts`) | Instruments JDK sinks via `-javaagent`, inspects runtime context, blocks or logs attacks, and emits NDJSON events. |
 | Host daemon | `daemon/` | Rust (toolchain pinned in `daemon/rust-toolchain.toml`, edition 2024) | Tails the agent NDJSON spool, writes `control.json`, serves a local `:7070` console, and forwards events to the control plane with offline buffering. |
 | Control-plane API | `api/` | Go (version pinned in `api/go.mod`, builder image in `api/Dockerfile`) | Serves the OpenAPI 3.1 REST API (`ohmyrasp-api`), runs DB migrations (`ohmyrasp-migrate`), manages RBAC/policies/audit logs, and exports `/metrics`. |
 | Web console | `console/` | React, TypeScript, Vite, Tailwind CSS (versions in `console/package.json`) | Application-centric operator UI served behind nginx on `:8080`, proxying `/api/` same-origin to the Go API. |
@@ -17,7 +17,7 @@ OhMyRASP protects Java applications inside the JVM while keeping telemetry, cont
 
 The agent ships several tracks targeting distinct JVM bytecode levels, each shading OW2 ASM under `io.ohmyrasp.agent.shaded.asm` so bootstrap classloader injection never collides with an application's own ASM version:
 
-- `agents/java25` (`ohmyrasp-agent-java25.jar`; also published as `ohmyrasp-agent-java21.jar`): primary track for Java 21 and 25, with the full set of ASM hook modules, detector capabilities, and algorithm signatures asserted in the acceptance scripts listed in [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) (generated).
+- `agents/java21` (`ohmyrasp-agent-java21.jar`): primary track for Java 21 and 25, with the full set of ASM hook modules, detector capabilities, and algorithm signatures asserted in the acceptance scripts listed in [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) (generated).
 - `agents/java17` (`ohmyrasp-agent-java17.jar`): backport for Java 17 and Java 21.
 - `agents/java11` (`ohmyrasp-agent-java11.jar`): backport for Java 11.
 - `agents/java8` (`ohmyrasp-agent-java8.jar`): backport for Java 8.

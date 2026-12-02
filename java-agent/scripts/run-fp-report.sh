@@ -31,10 +31,10 @@ fi
 
 if ! docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT":/workspace -w /workspace "$IMAGE" bash -c "
   set -euo pipefail
-  gradle --no-daemon -g /tmp/gh --project-cache-dir /tmp/pc :agents:java25:agentJar >&2
+  gradle --no-daemon -g /tmp/gh --project-cache-dir /tmp/pc :agents:java21:agentJava21Jar >&2
   mkdir -p /tmp/fp
-  javac -cp agents/java25/build/libs/ohmyrasp-agent-java25.jar -d /tmp/fp scripts/FpReport.java >&2
-  java -cp 'agents/java25/build/libs/ohmyrasp-agent-java25.jar:/tmp/fp' FpReport ${FP_FLAGS}
+  javac -cp agents/java21/build/libs/ohmyrasp-agent-java21.jar -d /tmp/fp scripts/FpReport.java >&2
+  java -cp 'agents/java21/build/libs/ohmyrasp-agent-java21.jar:/tmp/fp' FpReport ${FP_FLAGS}
 " > "$TMP_OUT" 2> "$TMP_ERR"; then
   cat "$TMP_ERR" >&2
   exit 1

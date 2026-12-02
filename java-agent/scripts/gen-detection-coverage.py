@@ -6,7 +6,7 @@ derived, not written by hand, so it stays correct as hooks, detectors, and
 acceptance scenarios are added. Re-run it after changing any of:
 
   * agent/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java   (hook families)
-  * agents/java25/src/main/java/io/ohmyrasp/agent/detect/       (detector classes)
+  * agents/java21/src/main/java/io/ohmyrasp/agent/detect/       (detector classes)
   * acceptance/vulhub/*/*.sh                                      (verified scenarios)
   * acceptance/runtime/java25.sh  (its required_algorithms array)
   * probes/*/                    (primary rules a packaged-agent probe names)
@@ -41,7 +41,7 @@ import detector_entry_points  # noqa: E402
 import rule_catalogue  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-AGENT = ROOT / "agents" / "java25" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
+AGENT = ROOT / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
 ACCEPTANCE = acceptance_scripts.ACCEPTANCE
 PROBES = ROOT / "probes"
 OUT = ROOT / "docs" / "DETECTION-COVERAGE.md"
@@ -341,7 +341,7 @@ def render() -> str:
 
     w("## Detector capabilities")
     w("")
-    w(f"The detector classes in `agents/java25/src/main/java/io/ohmyrasp/agent/detect/` expose **{len(capabilities)}**")
+    w(f"The detector classes in `agents/java21/src/main/java/io/ohmyrasp/agent/detect/` expose **{len(capabilities)}**")
     w("distinct public `detect*` entry points. Hooks call the class that owns each one;")
     w("`DetectorEngine.detectRequest` runs the request-level detectors in a fixed first-match order.")
     w("")
@@ -485,7 +485,7 @@ def render_metrics(lang: str) -> str:
         rows = [
             "| 维度 | 当前状态 | 依据 |",
             "|---|---|---|",
-            f"| 插桩调用点家族 | {hooks} 个 ASM hook 模块（`agents/java25`）；回溯版（{tracks.replace(', ', ' / ')}）各 {per_backport} 个 ASM transformer | {coverage} |",
+            f"| 插桩调用点家族 | {hooks} 个 ASM hook 模块（`agents/java21`）；回溯版（{tracks.replace(', ', ' / ')}）各 {per_backport} 个 ASM transformer | {coverage} |",
             f"| 检测引擎 | {engine_summary} | {coverage} |",
             f"| 漏洞回放矩阵 | {scenarios} 个场景，覆盖 {roots} 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 {cves} 个 CVE） | {vulhub} |",
             f"| 正常语料误报率 | {categories} 类共 {inputs} 条真实构造正常输入，`{fps} / {inputs}` 误报 | {fp} |",
@@ -500,7 +500,7 @@ def render_metrics(lang: str) -> str:
         rows = [
             "| Metric | Value | Source |",
             "|---|---|---|",
-            f"| Instrumented sink families | {hooks} ASM hook modules (`agents/java25`); {per_backport} ASM transformers per backport ({tracks}) | {coverage} |",
+            f"| Instrumented sink families | {hooks} ASM hook modules (`agents/java21`); {per_backport} ASM transformers per backport ({tracks}) | {coverage} |",
             f"| Detection engine | {engine_summary} | {coverage} |",
             f"| Exploit replay suite | {scenarios} scenarios across {roots} [Vulhub](https://github.com/vulhub/vulhub) roots ({cves} CVEs tracked) | {vulhub} |",
             f"| Benign corpus precision | `{fps} / {inputs}` false positives across {categories} categories | {fp} |",

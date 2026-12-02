@@ -106,10 +106,9 @@ cat >> "$notes_file" <<EOF
 
 ## Release Artifacts
 
-- **Java Agents (standard)**: \`ohmyrasp-agent-all.jar\` (every Java line, started by a launcher; use this one first), \`ohmyrasp-agent-java8.jar\`, \`ohmyrasp-agent-java11.jar\`, \`ohmyrasp-agent-java17.jar\`, \`ohmyrasp-agent-java21.jar\`, \`ohmyrasp-agent-java25.jar\`
+- **Java Agents (standard)**: \`ohmyrasp-agent-all.jar\` (every Java line, started by a launcher; use this one first), \`ohmyrasp-agent-java8.jar\`, \`ohmyrasp-agent-java11.jar\`, \`ohmyrasp-agent-java17.jar\`, \`ohmyrasp-agent-java21.jar\` (Java 21 and 25)
 - **shirudo Java upatch JAR for any host (standalone/daemonless)**: \`ohmyrasp.jar\` (the \`ohmyrasp\` package: install this one)
-- **shirudo Java upatch JARs, one per line**: \`ohmyrasp-java8.jar\`, \`ohmyrasp-java11.jar\`, \`ohmyrasp-java17.jar\`, \`ohmyrasp-java21.jar\`, \`ohmyrasp-java25.jar\`
-- **JDK 21 Shirudo package ready to sign**: \`ohmyrasp-java21-shirudo.tar.gz\`
+- **shirudo Java upatch JARs, one per line**: \`ohmyrasp-java8.jar\`, \`ohmyrasp-java11.jar\`, \`ohmyrasp-java17.jar\`, \`ohmyrasp-java21.jar\` (Java 21 and 25)
 - **shirudo Beefile bundle**: \`ohmyrasp-shirudo-upatches-${VERSION}.tar.gz\`
 - **Rust Host Daemon**: \`ohmyrasp-daemon-linux-amd64.tar.gz\`
 - **Control Plane Images & Helm Chart**:

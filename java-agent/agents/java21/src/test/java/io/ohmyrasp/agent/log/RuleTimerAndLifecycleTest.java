@@ -140,7 +140,7 @@ final class RuleTimerAndLifecycleTest {
             new PrintStream(stdoutBuf, true, StandardCharsets.UTF_8),
             new PrintStream(stderrBuf, true, StandardCharsets.UTF_8));
     try {
-      fileLogger.recordLifecycleStart("java25", "block", "log");
+      fileLogger.recordLifecycleStart("java21", "block", "log");
     } finally {
       fileLogger.shutdown(2000L);
     }
@@ -149,8 +149,8 @@ final class RuleTimerAndLifecycleTest {
     assertEquals(1, lines.size(), lines.toString());
     String line = lines.get(0);
     assertTrue(line.contains("\"kind\":\"lifecycle\""), line);
-    assertTrue(line.contains("\"event\":\"ohmyrasp-java25-agent-start\""), line);
-    assertTrue(line.contains("\"agent_line\":\"java25\""), line);
+    assertTrue(line.contains("\"event\":\"ohmyrasp-java21-agent-start\""), line);
+    assertTrue(line.contains("\"agent_line\":\"java21\""), line);
     assertTrue(line.contains("\"java_version\":\""), line);
     assertTrue(line.contains("\"java_vendor\":\""), line);
     assertTrue(line.contains("\"startup_mode\":\"block\""), line);
@@ -180,7 +180,7 @@ final class RuleTimerAndLifecycleTest {
             new PrintStream(shirudoErr, true, StandardCharsets.UTF_8));
     assertEquals("stderr", shirudoLogger.logTarget());
     assertNull(shirudoLogger.writerThread(), "Shirudo standalone stderr logger must start zero writer threads");
-    shirudoLogger.recordLifecycleStart("java25", "block", "block");
+    shirudoLogger.recordLifecycleStart("java21", "block", "block");
     assertEquals("", shirudoOut.toString(StandardCharsets.UTF_8));
     assertEquals("", shirudoErr.toString(StandardCharsets.UTF_8));
   }

@@ -7,12 +7,12 @@ Separates quick local verification (< 1-5 min) from heavy 10+ minute container m
   Tier 1 — fast (~30-60s, supports `--changed`):
     Runs docs/ratchet, Rust daemon, Go API (persistent GOMODCACHE), React console static+build
     (skipping redundant `npm ci` & browser E2E), and a SINGLE combined Gradle invocation covering
-    `:shared:test`, `:agents:java25:test`, `:agents:java8/11/17:test`, the 0% FP benign corpus, and
+    `:shared:test`, `:agents:java21:test`, `:agents:java8/11/17:test`, the 0% FP benign corpus, and
     `invokedynamic` checks — in parallel across CPU cores.
 
   Tier 2 — standard (~2-5 min):
     Everything in `fast` plus Console Playwright E2E, Helm/observability `deploy` validation,
-    `java25` + `java8` `rule-cases`, and optional `--with-vulhub-smoke` (5 real-container targets
+    `java21` + `java8` `rule-cases`, and optional `--with-vulhub-smoke` (5 real-container targets
     using external image caching under `$OHMYRASP_CACHE_DIR` with immediate `/` cleanup).
 
   Tier 3 — full (10+ min heavy acceptance / nightly CI):
@@ -160,11 +160,11 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         'set -euo pipefail; '
         'cp -a /src /tmp/project; cd /tmp/project; '
         'gradle --no-daemon --parallel --configuration-cache -I /state/builddir.init.gradle '
-        ':shared:test :agents:java25:test :agents:java25:agentJar '
+        ':shared:test :agents:java21:test :agents:java21:agentJava21Jar '
         ':agents:java8:test :agents:java8:agentJava8Jar '
         ':agents:java11:test :agents:java11:agentJava11Jar '
         ':agents:java17:test :agents:java17:agentJava17Jar; '
-        'java -cp /state/build/agents/java25/libs/ohmyrasp-agent-java25.jar scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -; '
+        'java -cp /state/build/agents/java21/libs/ohmyrasp-agent-java21.jar scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -; '
         '\'; '
         'python3 java-agent/scripts/check-dynamic-calls.py --build-root "$CACHE_DIR/build" --check'
     )
@@ -198,7 +198,7 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         ),
         Step(
             "agent-fast",
-            "Java agent parity, tooling, shared+java25+java8/11/17 unit tests, 0% FP, invokedynamic",
+            "Java agent parity, tooling, shared+java21+java8/11/17 unit tests, 0% FP, invokedynamic",
             agent_fast_cmd,
         ),
     ]
@@ -278,10 +278,10 @@ def main(argv: list[str] | None = None) -> int:
             Step("deploy", "Helm manifests and observability assets", "deploy/scripts/validate-helm-manifests.sh && deploy/scripts/validate-observability-assets.sh"),
             Step(
                 "rule-cases",
-                "Rule-case behavioral matrix (java25 + java8)" if args.tier == "standard" else "Rule-case behavioral matrix (java25 + java8/11/17)",
-                "java-agent/scripts/check-agent.sh --line java25,java8 rule-cases"
+                "Rule-case behavioral matrix (java21 + java8)" if args.tier == "standard" else "Rule-case behavioral matrix (java21 + java8/11/17)",
+                "java-agent/scripts/check-agent.sh --line java21,java8 rule-cases"
                 if args.tier == "standard"
-                else "java-agent/scripts/check-agent.sh --line java25,java8,java11,java17 rule-cases",
+                else "java-agent/scripts/check-agent.sh --line java21,java8,java11,java17 rule-cases",
             ),
         ])
         if args.tier == "standard" and args.with_vulhub_smoke:

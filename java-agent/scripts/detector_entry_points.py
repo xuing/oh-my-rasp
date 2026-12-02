@@ -3,7 +3,7 @@
 gen-detection-coverage.py and deploy/shirudo/gen-readmes.py both report these,
 so the rule that finds them lives here once. An entry point is a public method
 named detect<Name>, or plain detect in a <Name>Detector class, declared at class level in a source file of
-agents/java25/src/main/java/io/ohmyrasp/agent/detect/. Hooks call the class
+agents/java21/src/main/java/io/ohmyrasp/agent/detect/. Hooks call the class
 that owns each one.
 
 Two kinds of public detect* method are not capabilities of the agent, and by_class() and capabilities() leave
@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rule_wiring  # noqa: E402
 
 DETECT = (Path(__file__).resolve().parent.parent
-          / "agents" / "java25" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / "detect")
+          / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / "detect")
 _ENTRY = re.compile(r"^  public (?:static )?[^\n(]+\bdetect([A-Z][A-Za-z0-9]+)?\(", re.M)
 
 

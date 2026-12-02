@@ -27,13 +27,13 @@ val majorLimits = mapOf(
     ":agents:java8" to 52,
     ":agents:java11" to 55,
     ":agents:java17" to 61,
-    ":agents:java25" to 65,
+    ":agents:java21" to 65,
     ":shared" to 52,
 )
 val externalMajorLimit = 52
 
 dependencies {
-    for (line in listOf(":agents:java8", ":agents:java11", ":agents:java17", ":agents:java25")) {
+    for (line in listOf(":agents:java8", ":agents:java11", ":agents:java17", ":agents:java21")) {
         implementation(project(line))
     }
 }

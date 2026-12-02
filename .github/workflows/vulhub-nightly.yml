@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           cd java-agent
           source acceptance/lib/agent-build.sh
-          ohmyrasp_build :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar :agents:java25:agentJar
+          ohmyrasp_build :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar :agents:java21:agentJava21Jar
       - name: Upload built agent JARs for Vulhub shards
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -46,7 +46,7 @@ jobs:
             java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
             java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
             java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
-            java-agent/agents/java25/build/libs/ohmyrasp-agent-java25.jar
+            java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
           if-no-files-found: error
           retention-days: 1
 
@@ -80,7 +80,7 @@ jobs:
             java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar \
             java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar \
             java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar \
-            java-agent/agents/java25/build/libs/ohmyrasp-agent-java25.jar; do
+            java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar; do
             test -s "$jar"
           done
           test -f .vulhub-fixtures/environments.toml
@@ -121,8 +121,8 @@ jobs:
         with:
           name: vulhub-agent-jars
           path: java-agent/agents
-      - name: Verify pre-built JDK 25 agent JAR
-        run: test -s java-agent/agents/java25/build/libs/ohmyrasp-agent-java25.jar
+      - name: Verify pre-built Java 21+ agent JAR
+        run: test -s java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
       - name: Run Tomcat 11/10/9 JDK 25 behavioral suite
         working-directory: java-agent
         env:

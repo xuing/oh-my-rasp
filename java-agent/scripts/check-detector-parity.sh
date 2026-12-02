@@ -5,7 +5,7 @@
 # Guards against false-positive-suppression drift between the backport decisions
 # (one copy for agents/java8, agents/java11 and agents/java17, in
 # shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java) and, where
-# applicable, the agents/java25 detect/ package.
+# applicable, the agents/java21 detect/ package.
 #
 # It asserts, purely via grep, that the three benign-path carve-outs added in
 # commit 8920474 are present in every module that must carry them:
@@ -62,22 +62,22 @@ require_symbol "$hooks" "isKnownLiferayPortalInclude"
 require_symbol "$hooks" "isKnownLiferayInternalIncludePath"
 
 # ---------------------------------------------------------------------------
-# agents/java25 uses a different architecture (one class per rule family in detect/) and a
+# agents/java21 uses a different architecture (one class per rule family in detect/) and a
 # different symbol set:
 #
 #   * Nacos    -> isBenignInternalServicePath   (same name; guards looksLikeInternalIdentityBypass)
 #   * Liferay  -> isKnownLiferayPortalInclude   (same name; guards detectServletIncludeAttributes)
-#   * Maven    -> Inside a request java25's SCRIPT_FILE pattern does NOT include
+#   * Maven    -> Inside a request java21's SCRIPT_FILE pattern does NOT include
 #                 jar/war/ear/class, so a benign ~/.m2/repository/*.jar write is
-#                 never classified as a script write. Outside a request java25
+#                 never classified as a script write. Outside a request java21
 #                 decides with the shared ScriptFileWrite, which carries the
 #                 carve-out checked above.
 # ---------------------------------------------------------------------------
-jdk25_detectors="$ROOT/agents/java25/src/main/java/io/ohmyrasp/agent/detect"
-require_symbol "$jdk25_detectors" "ScriptFileWrite.protectedWrite"
-require_symbol "$jdk25_detectors" "isBenignInternalServicePath"
-require_symbol "$jdk25_detectors" "isKnownLiferayPortalInclude"
-require_symbol "$jdk25_detectors" "isKnownLiferayInternalIncludePath"
+primary_detectors="$ROOT/agents/java21/src/main/java/io/ohmyrasp/agent/detect"
+require_symbol "$primary_detectors" "ScriptFileWrite.protectedWrite"
+require_symbol "$primary_detectors" "isBenignInternalServicePath"
+require_symbol "$primary_detectors" "isKnownLiferayPortalInclude"
+require_symbol "$primary_detectors" "isKnownLiferayInternalIncludePath"
 
 if [[ "$fail" -ne 0 ]]; then
   echo "" >&2
@@ -86,4 +86,4 @@ if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
 
-echo "Detector false-positive-suppression parity check passed (java8/java11/java17 + java25)."
+echo "Detector false-positive-suppression parity check passed (java8/java11/java17 + java21)."

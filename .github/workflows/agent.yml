@@ -53,13 +53,13 @@ jobs:
             -w /workspace \
             "$gradle_image" \
             gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageElasticLz4Probe :stageSpringProcessProbe :stageOpenWireProbe :stageHessianProbe :stageXmlRpcProbe :stageCollectionsProbe :stageHookTargets \
-            :agents:java25:agentJar :agents:java25:java21Jars :agents:java25:stageC3p0Probe \
+            :agents:java21:agentJava21Jar :agents:java21:stageC3p0Probe \
             :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar \
             :agents:all:agentAllJar :agents:all:shirudoUpatchJar \
             :agents:java8:shirudoUpatchJar \
             :agents:java11:shirudoUpatchJar \
             :agents:java17:shirudoUpatchJar \
-            :agents:java25:shirudoUpatchJar \
+            :agents:java21:shirudoUpatchJar \
             :playgrounds:jakarta:war \
             :playgrounds:javax:war
       - name: Gate invokedynamic call sites in the backport agent JARs
@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerfile)"
           docker run --rm --pull never --network none -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" java -cp agents/java25/build/libs/ohmyrasp-agent-java25.jar \
+            "$gradle_image" java -cp agents/java21/build/libs/ohmyrasp-agent-java21.jar \
             scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -
       - name: Inspect the Vulhub-version OpenWire constructor sites offline
         working-directory: java-agent
@@ -94,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           # stage-jars.sh stages ohmyrasp.jar (the universal package) with the per-line JARs, and
-          # verify-shirudo-upatch.sh checks all six packages: the universal one for its launcher entry,
+          # verify-shirudo-upatch.sh checks all five packages: the universal one for its launcher entry,
           # all four lines, and its baked properties exactly once.
           ./deploy/shirudo/stage-jars.sh
           ./deploy/shirudo/verify-shirudo-upatch.sh
@@ -131,25 +131,16 @@ jobs:
             java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
             java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
             java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
-            java-agent/agents/java25/build/libs/ohmyrasp-agent-java25.jar
-            java-agent/agents/java25/build/c3p0-probe/*.jar
-            java-agent/agents/java25/build/java21/ohmyrasp-agent-java21.jar
-            java-agent/agents/java25/build/java21/ohmyrasp-java21.jar
+            java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
+            java-agent/agents/java21/build/c3p0-probe/*.jar
             java-agent/agents/java8/build/libs/ohmyrasp-java8.jar
             java-agent/agents/java11/build/libs/ohmyrasp-java11.jar
             java-agent/agents/java17/build/libs/ohmyrasp-java17.jar
-            java-agent/agents/java25/build/libs/ohmyrasp-java25.jar
+            java-agent/agents/java21/build/libs/ohmyrasp-java21.jar
             java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
             java-agent/agents/all/build/libs/ohmyrasp.jar
           if-no-files-found: error
           retention-days: 1
-
-      - name: Upload JDK 21 downloads
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ohmyrasp-java21
-          path: dist/java21/
-          if-no-files-found: error
 
   windows-file-streams:
     needs: build-agents
@@ -193,12 +184,12 @@ jobs:
             jar: agents/java17/build/libs/ohmyrasp-agent-java17.jar
           - line: java21
             java: "21"
-            jar: agents/java25/build/java21/ohmyrasp-agent-java21.jar
-            upatch: agents/java25/build/java21/ohmyrasp-java21.jar
+            jar: agents/java21/build/libs/ohmyrasp-agent-java21.jar
+            upatch: agents/java21/build/libs/ohmyrasp-java21.jar
           - line: java25
             java: "25"
-            jar: agents/java25/build/libs/ohmyrasp-agent-java25.jar
-            upatch: agents/java25/build/libs/ohmyrasp-java25.jar
+            jar: agents/java21/build/libs/ohmyrasp-agent-java21.jar
+            upatch: agents/java21/build/libs/ohmyrasp-java21.jar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

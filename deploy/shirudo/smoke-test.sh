@@ -68,12 +68,12 @@ public final class Probe {
       Pattern.compile("ohmyrasp-.*-(control|writer|poller)|ohmyrasp-(control|event)-(poller|writer).*");
 
   public static void main(String[] args) throws Exception {
-    boolean java25 = args.length > 0 && "java25".equals(args[0]);
+    boolean primary = args.length > 0 && "primary".equals(args[0]);
     checkNoDaemonThreads();
     checkBenignRead();
-    checkJndi(java25);
-    checkFileRead(java25);
-    if (java25) {
+    checkJndi(primary);
+    checkFileRead(primary);
+    if (primary) {
       checkBlockedBase64();
     }
     checkNoDaemonThreads();
@@ -112,12 +112,12 @@ public final class Probe {
     }
   }
 
-  private static void checkJndi(boolean java25) {
+  private static void checkJndi(boolean primary) {
     try {
       new InitialContext().lookup("ldap://127.0.0.1:1389/a");
       throw new AssertionError("Expected exception for InitialContext.lookup");
     } catch (Throwable t) {
-      if (java25) {
+      if (primary) {
         return;
       }
       if (!isBlockException(t)) {
@@ -126,15 +126,15 @@ public final class Probe {
     }
   }
 
-  private static void checkFileRead(boolean java25) {
+  private static void checkFileRead(boolean primary) {
     FileInputStream in = null;
     try {
       in = new FileInputStream("/etc/passwd");
-      if (!java25) {
+      if (!primary) {
         throw new AssertionError("Expected BlockException for FileInputStream(/etc/passwd)");
       }
     } catch (Throwable t) {
-      if (!java25 && !isBlockException(t)) {
+      if (!primary && !isBlockException(t)) {
         throw new AssertionError("Expected *BlockException for /etc/passwd, got " + t.getClass().getName(), t);
       }
     } finally {
@@ -178,7 +178,7 @@ JAVA
 
 # run_case <image> <label> <probe-mode> <expected-line> <package>...
 #   The packages are mounted read-only and named in JAVA_TOOL_OPTIONS in the order given, as shirudo does
-#   for the upatches it loads (name order). <probe-mode> is "backport" or "java25": what the line that
+#   for the upatches it loads (name order). <probe-mode> is "backport" or "primary": what the line that
 #   starts must do. <expected-line> is the line that must start (the value of ohmyrasp.agent.line).
 run_case() {
 	image=$1
@@ -313,7 +313,7 @@ hooks = " ".join(str(d.get("hook", "")).lower() for d in detections)
 if "jndi" not in hooks and "initialcontext" not in hooks:
     print(f"FAIL: {image} ({label}) missing JNDI detection event on stderr: {detections}", file=sys.stderr)
     sys.exit(1)
-if probe_mode == "java25":
+if probe_mode == "primary":
     if "base64" not in hooks:
         print(f"FAIL: {image} ({label}) missing base64 detection event on stderr: {detections}", file=sys.stderr)
         sys.exit(1)
@@ -333,20 +333,20 @@ PY
 run_case "eclipse-temurin:8" "ohmyrasp" backport java8 ohmyrasp
 run_case "eclipse-temurin:11" "ohmyrasp" backport java11 ohmyrasp
 run_case "eclipse-temurin:17" "ohmyrasp" backport java17 ohmyrasp
-run_case "eclipse-temurin:21" "ohmyrasp" java25 primary ohmyrasp
-run_case "eclipse-temurin:25" "ohmyrasp" java25 primary ohmyrasp
+run_case "eclipse-temurin:21" "ohmyrasp" primary primary ohmyrasp
+run_case "eclipse-temurin:25" "ohmyrasp" primary primary ohmyrasp
 
 # One package per line, on the JDKs it covers.
 run_case "eclipse-temurin:8" "ohmyrasp-java8" backport java8 ohmyrasp-java8
 run_case "eclipse-temurin:11" "ohmyrasp-java11" backport java11 ohmyrasp-java11
 run_case "eclipse-temurin:17" "ohmyrasp-java17" backport java17 ohmyrasp-java17
 run_case "eclipse-temurin:21" "ohmyrasp-java17" backport java17 ohmyrasp-java17
-run_case "eclipse-temurin:21" "ohmyrasp-java21" java25 primary ohmyrasp-java21
-run_case "eclipse-temurin:25" "ohmyrasp-java25" java25 primary ohmyrasp-java25
+run_case "eclipse-temurin:21" "ohmyrasp-java21" primary primary ohmyrasp-java21
+run_case "eclipse-temurin:25" "ohmyrasp-java21" primary primary ohmyrasp-java21
 
 # A mixed host: every package at once, in the order shirudo writes them (byte order of the names).
-# `ohmyrasp` comes first, so its launcher picks the line for the JVM and the other five JARs skip.
-all_packages=$(cd "$root" && for d in ohmyrasp ohmyrasp-java8 ohmyrasp-java11 ohmyrasp-java17 ohmyrasp-java21 ohmyrasp-java25; do echo "$d"; done | LC_ALL=C sort)
+# `ohmyrasp` comes first, so its launcher picks the line for the JVM and the other four JARs skip.
+all_packages=$(cd "$root" && for d in ohmyrasp ohmyrasp-java8 ohmyrasp-java11 ohmyrasp-java17 ohmyrasp-java21; do echo "$d"; done | LC_ALL=C sort)
 # shellcheck disable=SC2086 # one package name per word
 run_case "eclipse-temurin:8" "mixed" backport java8 $all_packages
 # shellcheck disable=SC2086
@@ -354,9 +354,9 @@ run_case "eclipse-temurin:11" "mixed" backport java11 $all_packages
 # shellcheck disable=SC2086
 run_case "eclipse-temurin:17" "mixed" backport java17 $all_packages
 # shellcheck disable=SC2086
-run_case "eclipse-temurin:21" "mixed" java25 primary $all_packages
+run_case "eclipse-temurin:21" "mixed" primary primary $all_packages
 # shellcheck disable=SC2086
-run_case "eclipse-temurin:25" "mixed" java25 primary $all_packages
+run_case "eclipse-temurin:25" "mixed" primary primary $all_packages
 
 # Control: OpenJDK 8 handles a JAVA_TOOL_OPTIONS of 1024 bytes or more without an error (JDK-8288483). Pad the
 # mixed host's options to 1024 bytes: the launcher lines the mixed case counts must be gone.

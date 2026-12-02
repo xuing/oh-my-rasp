@@ -31,7 +31,7 @@ cd "$(dirname "$0")/../.."
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 
-primary_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java25/build/libs/ohmyrasp-agent-java25.jar")"
+primary_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java21/build/libs/ohmyrasp-agent-java21.jar")"
 java17_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 javax_war="$(pwd)/playgrounds/java17/build/libs/playground-java17.war"
 jakarta_war="$(pwd)/playgrounds/java17-jakarta/build/libs/playground-java17-jakarta.war"
@@ -44,7 +44,7 @@ port_base="${OHMYRASP_REQUEST_BODY_PORT:-18930}"
 logs="$(pwd)/logs/request-body"
 prefix="ohmyrasp-request-body-$$"
 
-ohmyrasp_build :agents:java25:agentJar :agents:java17:agentJava17Jar
+ohmyrasp_build :agents:java21:agentJava21Jar :agents:java17:agentJava17Jar
 # The applications build even when OHMYRASP_AGENT_JAR names a prebuilt agent.
 if [[ -n "${OHMYRASP_AGENT_JAR:-}" && "${OHMYRASP_SKIP_AGENT_BUILD:-}" != 1 ]]; then
   OHMYRASP_AGENT_JAR="" ohmyrasp_build :playgrounds:java17:war :playgrounds:java17-jakarta:war \

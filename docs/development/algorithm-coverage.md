@@ -1,7 +1,7 @@
 # Algorithm Coverage
 
 This PoC migrates the JavaScript detector behavior into Java-native detector
-methods in the detector classes of `agents/java25`. Runtime API hooks call these methods directly where
+methods in the detector classes of `agents/java21`. Runtime API hooks call these methods directly where
 there is a concrete Java API to instrument. Semantic hook methods exist for
 policy families whose original hook point is language- or framework-specific,
 so the playground can still verify policy execution and JSONL log collection.
@@ -2134,14 +2134,14 @@ How some of these rules decide:
 - The servlet hook module supports both `javax.servlet` and `jakarta.servlet`
   service descriptors, which lets the same detector and policy path run across
   Tomcat 9, 10, and 11.
-- `Base64HookModule` (`agents/java25`) and `Java{8,11,17}Base64Transformer`
+- `Base64HookModule` (`agents/java21`) and `Java{8,11,17}Base64Transformer`
   (`agents/java8`/`11`/`17`) instrument `java.util.Base64$Decoder.decode0`
   against the CVE-2026-114938 x64 AVX-512 tail-underflow input shape (`>= 65`
   bytes, `1 <= (length & 63) <= 3`, `1 <= padding <= 2`, `padding <= remainder`,
   strict Base64 alphabet, non-MIME) using a zero-allocation fast path and
   logging only length/padding/remainder/alphabet metadata (`base64_avx512_tail_underflow` /
   `java{8,11,17}_base64_avx512_tail_underflow`).
-- `SqlHookModule` (`agents/java25`) and `Java{8,11,17}JdbcTransformer`
+- `SqlHookModule` (`agents/java21`) and `Java{8,11,17}JdbcTransformer`
   (`agents/java8`/`11`/`17`) instrument concrete JDBC driver and connection-pool
   `Statement` implementations (`H2`, `MySQL`, `PostgreSQL`, `MariaDB`, `SQLite`,
   `HSQLDB`, `Derby`, `Oracle`, `SQL Server`, `HikariCP`, `Commons DBCP`,

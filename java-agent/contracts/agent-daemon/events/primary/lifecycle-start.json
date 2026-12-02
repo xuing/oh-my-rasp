@@ -1,1 +1,1 @@
-{"timestamp":"2026-01-01T00:00:00Z","kind":"lifecycle","event":"ohmyrasp-java25-agent-start","agent_line":"java25","java_version":"25.0.0","java_vendor":"Example Vendor","startup_mode":"block","startup_outside_request":"block"}
+{"timestamp":"2026-01-01T00:00:00Z","kind":"lifecycle","event":"ohmyrasp-java21-agent-start","agent_line":"java21","java_version":"21.0.0","java_vendor":"Example Vendor","startup_mode":"block","startup_outside_request":"block"}

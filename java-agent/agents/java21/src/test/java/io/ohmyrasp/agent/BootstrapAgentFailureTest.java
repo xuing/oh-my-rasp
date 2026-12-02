@@ -61,13 +61,13 @@ final class BootstrapAgentFailureTest {
   @Test
   void aJarWithoutAListFailsBeforeAnythingStarts() throws Exception {
     Result result = run("no-list", jarWith(null));
-    assertFails(result, "has no META-INF/ohmyrasp/preload/java25.txt");
+    assertFails(result, "has no META-INF/ohmyrasp/preload/java21.txt");
   }
 
   @Test
   void aJarWithAnEmptyListFailsBeforeAnythingStarts() throws Exception {
     Result result = run("empty-list", jarWith(List.of()));
-    assertFails(result, "has an empty META-INF/ohmyrasp/preload/java25.txt");
+    assertFails(result, "has an empty META-INF/ohmyrasp/preload/java21.txt");
   }
 
   /**

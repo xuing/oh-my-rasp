@@ -365,11 +365,11 @@ class PreloadVerifyScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             jar = Path(tmp) / "agent.jar"
             with zipfile.ZipFile(jar, "w") as zf:
-                zf.writestr("META-INF/ohmyrasp/preload/java25.txt", preload_text)
+                zf.writestr("META-INF/ohmyrasp/preload/java21.txt", preload_text)
                 for entry in entries:
                     zf.writestr(entry, b"")
             return subprocess.run(
-                ["bash", str(self.SCRIPT), str(jar), "java25"],
+                ["bash", str(self.SCRIPT), str(jar), "java21"],
                 capture_output=True,
                 text=True,
                 check=False,

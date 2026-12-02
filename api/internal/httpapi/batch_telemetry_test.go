@@ -248,7 +248,7 @@ func TestHeartbeatPersistsRuntimeState(t *testing.T) {
 			"control_write_refused":    true,
 			"hook_misses_count":        3,
 			"hook_misses_suppressed":   1,
-			"agent_line":               "java25",
+			"agent_line":               "java21",
 			"java_version":             "25.0.1",
 			"daemon_version":           "0.3.0",
 		},
@@ -270,7 +270,7 @@ func TestHeartbeatPersistsRuntimeState(t *testing.T) {
 	}
 	listed := items[0].(map[string]any)
 	listedRS, ok := listed["runtime_state"].(map[string]any)
-	if !ok || listedRS["agent_line"] != "java25" || listedRS["installed_policy_version"] != float64(4) || listedRS["hook_misses_count"] != float64(3) {
+	if !ok || listedRS["agent_line"] != "java21" || listedRS["installed_policy_version"] != float64(4) || listedRS["hook_misses_count"] != float64(3) {
 		t.Fatalf("expected persisted runtime_state in GET /agents, got %#v", listed)
 	}
 }

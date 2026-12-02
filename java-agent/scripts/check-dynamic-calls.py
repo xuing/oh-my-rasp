@@ -32,7 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BASELINE = HERE / "dynamic-calls.baseline.json"
 SHADED_PREFIX = "io/ohmyrasp/agent/shaded/"
-LINES = ("java8", "java11", "java17", "java25")  # lines.toml ids recorded in the baseline
+LINES = ("java8", "java11", "java17", "java21")  # lines.toml ids recorded in the baseline
 
 LAMBDA, CONCAT, RECORD, SWITCH, OTHER = "lambda", "string-concat", "record", "switch", "other"
 KINDS = (LAMBDA, CONCAT, RECORD, SWITCH, OTHER)
@@ -356,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     for line, (family, _) in jars.items():
         count = totals(summarize(scanned[line]))
         if family != "backport":
-            # agents/java25 compiles with -XDstringConcat=inline, so it has no StringConcatFactory site: a concat site
+            # agents/java21 compiles with -XDstringConcat=inline, so it has no StringConcatFactory site: a concat site
             # links on its first use, inside a hook. That one kind is gated; lambdas and records stay recorded.
             concat = [f"{line}: {site.cls}.{site.method} uses {site.bootstrap}"
                       for site in scanned[line] if site.kind == CONCAT]

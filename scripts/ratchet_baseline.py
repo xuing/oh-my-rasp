@@ -185,7 +185,7 @@ def measure_code_bytes(root: Path, rel_path: str) -> int:
 
 
 def measure_hook_registry_instanceof(root: Path) -> int:
-    path = root / "java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java"
+    path = root / "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java"
     text = _strip_c_style_comments(path.read_text(encoding="utf-8"), blank_strings=True)
     return len(re.findall(r"\binstanceof\b", text))
 

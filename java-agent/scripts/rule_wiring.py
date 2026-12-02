@@ -1,4 +1,4 @@
-"""Which primary rule ids a hook module can reach, worked out from the agents/java25 sources.
+"""Which primary rule ids a hook module can reach, worked out from the agents/java21 sources.
 
 A rule id is reached when a method that names it as a string (to build a Detection) can run after some
 hook module injects a call to an OhMyRaspHooks entry method. The map is read, not run:
@@ -36,7 +36,7 @@ from pathlib import Path
 import rule_catalogue
 
 ROOT = Path(__file__).resolve().parent.parent  # java-agent/
-AGENT = ROOT / "agents" / "java25" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
+AGENT = ROOT / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
 SHARED = ROOT / "shared" / "src" / "main" / "java"
 ASM = AGENT / "asm"
 HOOKS_CLASS = "OhMyRaspHooks"

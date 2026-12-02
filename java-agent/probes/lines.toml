@@ -4,7 +4,7 @@
 # .github/workflows/agent.yml. test_registry.py fails when the two differ.
 # Paths are relative to java-agent/.
 #
-#   family   "backport" (agents/java8, java11, java17) or "primary" (agents/java25)
+#   family   "backport" (agents/java8, java11, java17) or "primary" (agents/java21)
 #   jdk      the runtime the probes run on
 #   tests    Gradle task that runs the line's unit tests
 #   build    Gradle tasks that produce `jar`
@@ -49,19 +49,19 @@ build = [":agents:java17:agentJava17Jar"]
 id = "java21"
 family = "primary"
 jdk = "21"
-jar = "agents/java25/build/java21/ohmyrasp-agent-java21.jar"
-upatch = "agents/java25/build/java21/ohmyrasp-java21.jar"
-tests = ":agents:java25:test"
-build = [":agents:java25:java21Jars"]
+jar = "agents/java21/build/libs/ohmyrasp-agent-java21.jar"
+upatch = "agents/java21/build/libs/ohmyrasp-java21.jar"
+tests = ":agents:java21:test"
+build = [":agents:java21:agentJava21Jar"]
 
 [[line]]
 id = "java25"
 family = "primary"
 jdk = "25"
-jar = "agents/java25/build/libs/ohmyrasp-agent-java25.jar"
-upatch = "agents/java25/build/libs/ohmyrasp-java25.jar"
-tests = ":agents:java25:test"
-build = [":agents:java25:agentJar"]
+jar = "agents/java21/build/libs/ohmyrasp-agent-java21.jar"
+upatch = "agents/java21/build/libs/ohmyrasp-java21.jar"
+tests = ":agents:java21:test"
+build = [":agents:java21:agentJava21Jar"]
 
 # The universal JAR: every line, and a launcher that starts the one fitting the running Java.
 # `run.py --artifact all` runs a line's probes against it instead of the line's own JAR.

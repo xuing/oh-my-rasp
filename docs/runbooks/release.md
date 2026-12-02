@@ -7,11 +7,10 @@ This runbook covers cutting and verifying immutable OhMyRASP releases across Git
 Each release (`v<MAJOR>.<MINOR>.<PATCH>` or `v<MAJOR>.<MINOR>.<PATCH>-<pre>.<n>`) publishes:
 
 **GitHub Release assets**:
-- Standard Java agents: `ohmyrasp-agent-java8.jar`, `ohmyrasp-agent-java11.jar`, `ohmyrasp-agent-java17.jar`, `ohmyrasp-agent-java21.jar`, `ohmyrasp-agent-java25.jar`
+- Standard Java agents: `ohmyrasp-agent-java8.jar`, `ohmyrasp-agent-java11.jar`, `ohmyrasp-agent-java17.jar`, `ohmyrasp-agent-java21.jar`
 - Universal agent JAR, every Java line behind one launcher: `ohmyrasp-agent-all.jar`
 - Universal standalone daemonless shirudo Java upatch JAR, the default for a shirudo host: `ohmyrasp.jar`
-- Standalone daemonless shirudo Java upatch JARs, one per line: `ohmyrasp-java8.jar`, `ohmyrasp-java11.jar`, `ohmyrasp-java17.jar`, `ohmyrasp-java21.jar`, `ohmyrasp-java25.jar`
-- JDK 21 Shirudo package ready to sign: `ohmyrasp-java21-shirudo.tar.gz`
+- Standalone daemonless shirudo Java upatch JARs, one per line: `ohmyrasp-java8.jar`, `ohmyrasp-java11.jar`, `ohmyrasp-java17.jar`, `ohmyrasp-java21.jar`
 - shirudo Beefile bundle: `ohmyrasp-shirudo-upatches-<version>.tar.gz` (the universal `ohmyrasp` package and the per-line package directories, with their `Beefile`s, `README.md`s, `build.sh` and staged JARs)
 - Rust host daemon: `ohmyrasp-daemon-linux-amd64.tar.gz`
 - Helm chart archive: `ohmyrasp-control-<version>.tgz`

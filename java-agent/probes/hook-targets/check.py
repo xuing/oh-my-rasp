@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 import agent_track  # noqa: E402
 import hookmap  # noqa: E402
 
-UPDATE = {"primary": "java-agent/scripts/check-agent.sh --line java25 hook-targets --update",
+UPDATE = {"primary": "java-agent/scripts/check-agent.sh --line java21 hook-targets --update",
           "backport": "java-agent/scripts/check-agent.sh --line java8,java11,java17 hook-targets --update"}
 MAX_DIFF_LINES = 120
 # JARs that only resolve classes the rewritten library classes need and the staged tree lacks, so that HookVerify

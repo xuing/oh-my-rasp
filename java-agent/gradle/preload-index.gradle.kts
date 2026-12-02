@@ -1,8 +1,8 @@
-// Applied by the root build to agents/java8, agents/java11, agents/java17 and agents/java25.
+// Applied by the root build to agents/java8, agents/java11, agents/java17 and agents/java21.
 //
 // Writes META-INF/ohmyrasp/preload/<module>.txt into the module's main output: the binary name of every class of
 // this module and of :shared, one per line, and of each ASM class those use, directly or through other ASM classes,
-// under the name the agent JARs relocate it to. The primary line (agents/java25) lists only the :shared classes its
+// under the name the agent JARs relocate it to. The primary line (agents/java21) lists only the :shared classes its
 // own classes reach, directly or through other :shared classes: it does not use the backports' decisions and
 // runtime (io.ohmyrasp.agent.backport), which it would otherwise initialise for nothing. The line's entry class loads and initialises each of them before it
 // registers a transformer (io.ohmyrasp.agent.util.Preload), so no hook and no transformer loads a class of ours
@@ -58,10 +58,10 @@ object PreloadClassRefs {
 val preloadModule = name
 // The class the launcher starts: the system class loader defines it before the line appends its JAR to the
 // bootstrap search, so loading it again there would define a second, unused copy.
-val entryClass = if (name == "java25") "io/ohmyrasp/agent/OhMyRaspAgent.class"
+val entryClass = if (name == "java21") "io/ohmyrasp/agent/OhMyRaspAgent.class"
     else "io/ohmyrasp/agent/$name/OhMyRaspJava${name.removePrefix("java")}Agent.class"
 // The primary line uses a part of :shared; the backports use all of it.
-val reachableSharedOnly = name == "java25"
+val reachableSharedOnly = name == "java21"
 val preloadDir = layout.buildDirectory.dir("generated/preload-index")
 val runtimeJars = configurations.named("runtimeClasspath").map { classpath -> classpath.filter { it.name.endsWith(".jar") } }
 val ownClasses = extensions.getByType<SourceSetContainer>().named("main").map { it.java.destinationDirectory }

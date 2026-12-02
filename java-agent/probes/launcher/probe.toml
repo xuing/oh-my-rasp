@@ -28,5 +28,5 @@ gradle = ":agents:java17:agentJava17Jar"
 
 [[fixture]]
 flag = "--line-jar"
-path = "agents/java25/build/libs/ohmyrasp-agent-java25.jar"
-gradle = ":agents:java25:agentJar"
+path = "agents/java21/build/libs/ohmyrasp-agent-java21.jar"
+gradle = ":agents:java21:agentJava21Jar"

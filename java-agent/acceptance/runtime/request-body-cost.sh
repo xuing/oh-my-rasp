@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.."
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 
-agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java25/build/libs/ohmyrasp-agent-java25.jar")"
+agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java21/build/libs/ohmyrasp-agent-java21.jar")"
 baseline_jar="${OHMYRASP_BASELINE_AGENT_JAR:-}"
 war="$(pwd)/playgrounds/java17-jakarta/build/libs/playground-java17-jakarta.war"
 cache="${OHMYRASP_ACCEPTANCE_CACHE:-$HOME/.cache/ohmyrasp-acceptance}"
@@ -26,7 +26,7 @@ version=10.1.62
 logs="$(pwd)/logs/request-body-cost"
 name="ohmyrasp-request-body-cost-$$"
 
-ohmyrasp_build :agents:java25:agentJar
+ohmyrasp_build :agents:java21:agentJava21Jar
 if [[ -n "${OHMYRASP_AGENT_JAR:-}" && "${OHMYRASP_SKIP_AGENT_BUILD:-}" != 1 ]]; then
   OHMYRASP_AGENT_JAR="" ohmyrasp_build :playgrounds:java17-jakarta:war
 else

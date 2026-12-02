@@ -34,7 +34,7 @@ services:
       # and route the spool + control file into the volume the daemon owns.
       OHMYRASP_LOG_SYNC: "false"
       CATALINA_OPTS: >-
-        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java25.jar
+        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java21.jar
         -Dohmyrasp.log=/opt/ohmyrasp/shared/events.jsonl
         -Dohmyrasp.control=/opt/ohmyrasp/shared/control.json
         -Dohmyrasp.log.sync=false

@@ -364,7 +364,7 @@ coverage, separate from the Java 25 behavioral replay suite:
   remains a setup/license/SMTP/sample-project boundary rather than a protected
   LTS acceptance. Evidence:
   `/tmp/ohmyrasp-jira-11581-setup-boundary-java8-20260611032206.log`.
-- [x] Re-run the primary `agents/java25` live baseline-vs-protected acceptance on
+- [x] Re-run the primary `agents/java21` live baseline-vs-protected acceptance on
   2026-06-20 to validate the 2026-06-20 detector-precision changes against real
   containers, closing the gap that the prior recorded matrix (2026-06-11)
   predated them. `acceptance/runtime/java25.sh` rebuilt the Tomcat 11/10/9 `java25`
@@ -379,7 +379,7 @@ coverage, separate from the Java 25 behavioral replay suite:
   explicit policy, and it checks the XSS echo policy by its response body. Evidence: 2,825
   protected events across `logs/tomcat{9,10,11}-protected/events.jsonl`; full
   run log `/tmp/acceptance-l8-1781963376.log`. The companion unit gate
-  (`gradle :agents:java25:test`) is also green on the same HEAD.
+  (`gradle :agents:java21:test`) is also green on the same HEAD.
 - [x] Re-run the current full LTS Tomcat compatibility matrix on 2026-06-11
   after the Java 8/11/17 agent checks and Vulhub coverage-ledger automation:
   `acceptance/runtime/java17.sh` passed Tomcat 11 -> 10.1 -> 9 with

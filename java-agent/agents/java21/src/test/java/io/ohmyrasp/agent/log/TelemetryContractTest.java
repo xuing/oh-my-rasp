@@ -41,7 +41,7 @@ final class TelemetryContractTest {
   void primaryLifecycleStartMatchesGoldenContract() {
     String raw =
         JsonEventLogger.lifecycleStartJson(
-            "java25", "25.0.0", "Example Vendor", "block", "block");
+            "java21", "21.0.0", "Example Vendor", "block", "block");
     ContractFiles.assertGolden(
         "events/primary/lifecycle-start.json", ContractFiles.normalizeEvent(raw));
   }

@@ -10,30 +10,30 @@ For new shared decision code, place cross-product predicates in [general rules](
 
 ## Primary-agent detector layout
 
-Each hook calls the detector class that owns its decision, listed below. Put the decision beside the evidence it consumes. [DetectorEngine](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java) holds only the HTTP request chain: `detectRequest` runs the request detectors in a first-match order, including credential and serialized client-state checks, and `DetectorEngineDispatchTest` pins that order. The [policy evaluator](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/policy/AgentPolicy.java) applies operator selection and actions after classification.
+Each hook calls the detector class that owns its decision, listed below. Put the decision beside the evidence it consumes. [DetectorEngine](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java) holds only the HTTP request chain: `detectRequest` runs the request detectors in a first-match order, including credential and serialized client-state checks, and `DetectorEngineDispatchTest` pins that order. The [policy evaluator](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/policy/AgentPolicy.java) applies operator selection and actions after classification.
 
 | Evidence at the decision point | Implementation |
 |---|---|
-| HTTP request chain (first match wins) | [DetectorEngine](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java) |
-| HTTP configuration and naming lookups | [RequestConfigurationDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RequestConfigurationDetector.java) |
-| Template loading and expression-bearing request fields | [RequestTemplateDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RequestTemplateDetector.java) and [RequestExpressionDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RequestExpressionDetector.java) |
-| XML entities and polymorphic binding in request data | [RequestPayloadDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RequestPayloadDetector.java) |
-| Remote sources and filesystem targets in a request | [RequestResourceDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RequestResourceDetector.java) |
-| JDBC statement, connection options, or database error | [JdbcDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/JdbcDetector.java) |
-| SQL-like fields in a request, selected by policy | [SqlRequestIndicators](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/SqlRequestIndicators.java) |
-| Local reads, directory listings, includes, `@file` arguments and forged include attributes | [FileAccessDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/FileAccessDetector.java) |
-| Upload file names and WebDAV destinations | [FileUploadDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/FileUploadDetector.java) |
-| Host write targets, archive extraction, renames, links, generated content and deletion | [HostFileMutationDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/HostFileMutationDetector.java) |
-| Process arguments, caller stack and dynamic-loader environment | [ProcessDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/ProcessDetector.java) |
-| Deserialization transport, resolved type and XMLDecoder object graph | [DeserializationDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/DeserializationDetector.java) and [DeserializationTypes](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/DeserializationTypes.java) |
-| Resource selected through class loading, JNDI, JAAS, Spring configuration or a JMX operation | [RemoteResourceDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RemoteResourceDetector.java) |
-| Outbound URL, HTTP transport, XML attachment reference, DNS name or XML entity system ID | [NetworkDestinationDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/NetworkDestinationDetector.java) |
-| Expression, OGNL, Java source, eval, callable name or native library path | [CodeExecutionDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/CodeExecutionDetector.java) |
-| Response content, and markup reflected from request input | [ResponseContentDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/ResponseContentDetector.java) |
-| Base64 decoder input bounds | [Base64DecodeDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/Base64DecodeDetector.java) |
-| Credentials or serialized state observed in a request | [CredentialDetector](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/CredentialDetector.java) and [SerializedRequestState](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/SerializedRequestState.java) |
+| HTTP request chain (first match wins) | [DetectorEngine](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java) |
+| HTTP configuration and naming lookups | [RequestConfigurationDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RequestConfigurationDetector.java) |
+| Template loading and expression-bearing request fields | [RequestTemplateDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RequestTemplateDetector.java) and [RequestExpressionDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RequestExpressionDetector.java) |
+| XML entities and polymorphic binding in request data | [RequestPayloadDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RequestPayloadDetector.java) |
+| Remote sources and filesystem targets in a request | [RequestResourceDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RequestResourceDetector.java) |
+| JDBC statement, connection options, or database error | [JdbcDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/JdbcDetector.java) |
+| SQL-like fields in a request, selected by policy | [SqlRequestIndicators](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/SqlRequestIndicators.java) |
+| Local reads, directory listings, includes, `@file` arguments and forged include attributes | [FileAccessDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/FileAccessDetector.java) |
+| Upload file names and WebDAV destinations | [FileUploadDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/FileUploadDetector.java) |
+| Host write targets, archive extraction, renames, links, generated content and deletion | [HostFileMutationDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/HostFileMutationDetector.java) |
+| Process arguments, caller stack and dynamic-loader environment | [ProcessDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/ProcessDetector.java) |
+| Deserialization transport, resolved type and XMLDecoder object graph | [DeserializationDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/DeserializationDetector.java) and [DeserializationTypes](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/DeserializationTypes.java) |
+| Resource selected through class loading, JNDI, JAAS, Spring configuration or a JMX operation | [RemoteResourceDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RemoteResourceDetector.java) |
+| Outbound URL, HTTP transport, XML attachment reference, DNS name or XML entity system ID | [NetworkDestinationDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/NetworkDestinationDetector.java) |
+| Expression, OGNL, Java source, eval, callable name or native library path | [CodeExecutionDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/CodeExecutionDetector.java) |
+| Response content, and markup reflected from request input | [ResponseContentDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/ResponseContentDetector.java) |
+| Base64 decoder input bounds | [Base64DecodeDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/Base64DecodeDetector.java) |
+| Credentials or serialized state observed in a request | [CredentialDetector](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/CredentialDetector.java) and [SerializedRequestState](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/SerializedRequestState.java) |
 
-Each domain owns its matching constants, event construction and redaction. A helper that several domains need lives in a shared utility of the package ([DetectorStrings](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/DetectorStrings.java), [FilePaths](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/FilePaths.java), [RequestDecoding](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RequestDecoding.java), [RequestValues](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RequestValues.java), [RequestJson](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/RequestJson.java)), not in another domain. Each detector's unit tests are in `<Detector>Test` beside it. Shared request parsing stays in the primary agent. The Java 8-compatible shared source tree provides runtime observations and portable predicates to all agent tracks. The general and product catalogs describe rule applicability independently of these Java boundaries.
+Each domain owns its matching constants, event construction and redaction. A helper that several domains need lives in a shared utility of the package ([DetectorStrings](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorStrings.java), [FilePaths](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/FilePaths.java), [RequestDecoding](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RequestDecoding.java), [RequestValues](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RequestValues.java), [RequestJson](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/RequestJson.java)), not in another domain. Each detector's unit tests are in `<Detector>Test` beside it. Shared request parsing stays in the primary agent. The Java 8-compatible shared source tree provides runtime observations and portable predicates to all agent tracks. The general and product catalogs describe rule applicability independently of these Java boundaries.
 
 ## Detection pipeline
 
@@ -49,7 +49,7 @@ ASM hook at sink
                       └─ standalone locked mode: structured JSON -> stderr
 ```
 
-**Stage 1: ASM hook at sink.** `OhMyRaspTransformer` and `HookRegistry` rewrite JVM bytecode at class-load or retransform time to insert advice immediately before dangerous JDK and framework call sites. Representative hook points include `ProcessBuilder.start`, `Runtime.exec`, `InitialContext.lookup`, `ObjectInputStream.resolveClass`, `FileInputStream`/`FileOutputStream`, `DriverManager.getConnection`, `ZipEntry.getName`, `ScriptEngine.eval`, and `Base64$Decoder.decode0`. In `agents/java25`, `HookRegistry.defaults()` registers the hook modules; the `agents/java8`, `agents/java11`, and `agents/java17` backport tracks each register their own ASM transformers, which call one shared copy of the backport decisions (`BackportHooks` in the `:shared` module's `io.ohmyrasp.agent.backport` package). See [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md) for the complete module table. Application source code is never modified.
+**Stage 1: ASM hook at sink.** `OhMyRaspTransformer` and `HookRegistry` rewrite JVM bytecode at class-load or retransform time to insert advice immediately before dangerous JDK and framework call sites. Representative hook points include `ProcessBuilder.start`, `Runtime.exec`, `InitialContext.lookup`, `ObjectInputStream.resolveClass`, `FileInputStream`/`FileOutputStream`, `DriverManager.getConnection`, `ZipEntry.getName`, `ScriptEngine.eval`, and `Base64$Decoder.decode0`. In `agents/java21`, `HookRegistry.defaults()` registers the hook modules; the `agents/java8`, `agents/java11`, and `agents/java17` backport tracks each register their own ASM transformers, which call one shared copy of the backport decisions (`BackportHooks` in the `:shared` module's `io.ohmyrasp.agent.backport` package). See [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md) for the complete module table. Application source code is never modified.
 
 **Stage 2: RequestContext parameter correlation.** A `ThreadLocal<RequestContext>` is populated at HTTP request entry across both `javax.servlet` and `jakarta.servlet` namespaces. At sink invocation, detectors call `RequestContext.hasParameterIn(value)` to check whether the sink argument contains a substring from a request parameter value, or from a value of the request body the application has read so far ([request bodies](#request-bodies)), before raising a request-correlated finding. This is **request-parameter substring correlation**, not bytecode dataflow taint tracking. SQL injection and OS command injection require confirmed parameter correlation (or a structural signature) before escalating to severity 95.
 
@@ -405,7 +405,7 @@ shared buffers. Upgrading to a vendor-fixed release provides the permanent fix.
 
 ### Base64 AVX-512 tail-underflow guard (CVE-2026-114938)
 
-[`Base64HookModule`](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/asm/Base64HookModule.java) (and `Java{8,11,17}Base64Transformer` across the backport agents) instruments `java.util.Base64$Decoder.decode0([BII[B)I` across JDK 8, 11, 17, 21, and 25. Before the native x86-64 AVX-512 stub can underflow the tail buffer and write past the destination array, `Base64DecodeDetector.isBase64TailUnderflowCandidate` performs a zero-allocation check for non-MIME inputs of length `>= 65` with `1 <= (length & 63) <= 3`, `1 <= padding <= 2` (`padding <= remainder`), and valid Base64 alphabet bytes (`+`/`/` for standard, `-`/`_` for URL-safe). Matching inputs are blocked (even outside an HTTP request context) and logged using length, padding, remainder, and alphabet metadata only; raw input bytes are never recorded.
+[`Base64HookModule`](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/asm/Base64HookModule.java) (and `Java{8,11,17}Base64Transformer` across the backport agents) instruments `java.util.Base64$Decoder.decode0([BII[B)I` across JDK 8, 11, 17, 21, and 25. Before the native x86-64 AVX-512 stub can underflow the tail buffer and write past the destination array, `Base64DecodeDetector.isBase64TailUnderflowCandidate` performs a zero-allocation check for non-MIME inputs of length `>= 65` with `1 <= (length & 63) <= 3`, `1 <= padding <= 2` (`padding <= remainder`), and valid Base64 alphabet bytes (`+`/`/` for standard, `-`/`_` for URL-safe). Matching inputs are blocked (even outside an HTTP request context) and logged using length, padding, remainder, and alphabet metadata only; raw input bytes are never recorded.
 
 ### JWT rejection and filter dispatch
 
@@ -574,7 +574,7 @@ attempt at the indicated phase. The remote application's outcome needs separate 
 - **Cloud metadata endpoints** use the shared address classification in [NetworkHost](../java-agent/shared/src/main/java/io/ohmyrasp/agent/net/NetworkHost.java). A fixed DNS resolver address is handled as an ordinary destination.
 - **Dangerous protocols:** `ldap`, `rmi`, `file`, `jar`, `dict`, `gopher`, `sftp`, `tftp`
 - **Internal RFC-1918 address space:** `10.x`, `172.16-31.x`, `192.168.x`
-- **Known DNS callback domains:** `ceye.io`, `dnslog.cn`, `burpcollaborator.net`, and other well-known out-of-band callback domains (see the shared primary-agent domain policy in [CallbackDomain.java](../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/detect/CallbackDomain.java))
+- **Known DNS callback domains:** `ceye.io`, `dnslog.cn`, `burpcollaborator.net`, and other well-known out-of-band callback domains (see the shared primary-agent domain policy in [CallbackDomain.java](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/CallbackDomain.java))
 - **IP obfuscation forms:** decimal (`2130706433`), hex (`0x7f000001`), and octal (`0177.0.0.1`) encodings of loopback and RFC-1918 addresses
 
 ### Response-side data-leak detection
@@ -623,14 +623,14 @@ Each JDK track produces a self-contained agent JAR with ASM relocated to `io.ohm
 
 | Agent track | Target JDK | Tomcat versions |
 |---|---|---|
-| `agents/java25` (primary) | Java 21 and 25 (`--release 21`) | Tomcat 11, 10, 9 |
+| `agents/java21` (primary) | Java 21 and 25 (`--release 21`) | Tomcat 11, 10, 9 |
 | `agents/java17` | Java 17 (and 21) | Tomcat 11, 10.1, 9 |
 | `agents/java11` | Java 11 | Tomcat 10.1, 9 |
 | `agents/java8` | Java 8 | Tomcat 10.0, 9, 8.5 |
 
 Per-JDK acceptance scenario counts are in the generated matrix in [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md).
 
-Java 25 is the primary development target and is not an LTS release. Production deployments on Java 17 or Java 21 LTS should use `agents/java17`.
+`agents/java21` compiles with `--release 21` and serves both Java 21 LTS and Java 25 LTS runtimes. Production deployments on Java 17 LTS should use `agents/java17` (or the universal `ohmyrasp-agent-all.jar`).
 
 ### Notable CVE acceptance runs
 
@@ -665,7 +665,7 @@ For `InitialContext.lookup` and `lookupLink`, the agent checks the name componen
 
 ## Known limitations
 
-- **Java 25 build toolchain:** `agents/java25` builds with `JavaLanguageVersion.of(25)` and `options.release.set(25)`. Production Java 17 or Java 21 LTS deployments must use `agents/java17`.
+- **Build toolchain:** All tracks compile with `JavaLanguageVersion.of(25)` using `--release` targets (`21`, `17`, `11`, `8`). For Java 21 and Java 25 deployments use `agents/java21` (or `ohmyrasp-agent-all.jar`); for Java 17 use `agents/java17`.
 - **The JVM's class path comes before the agent JAR:** the JVM appends a `-javaagent` JAR to the end of the application class path and loads its entry class by name. A JAR on the class path that holds a class named like one of the agent's entry or line classes is found first, so whoever controls the JVM's class path or options can replace or disable the agent. That includes a locked `ohmyrasp.jar`: the general universal JAR on the class path started in monitor mode in its place. `lock_config` protects the baked settings from JVM options, not from the class path. See [which JAR to attach](agent.md#which-jar-to-attach).
 - **Java 6 and 7 JVMs are outside agent support:** The agent lines target Java 8 (`<= 52`) or newer. On Java 6 or 7 an agent JAR prints a skip line and the JVM runs unprotected ([which JAR to attach](agent.md#which-jar-to-attach)). The `java6-legacy` and `java7-legacy` entries in the acceptance matrix document exploit baselines on those runtimes; they do not demonstrate agent blocking.
 - **Confluence setup boundary:** Confluence requires an interactive license-setup step that prevents unattended container startup. `acceptance/vulhub/confluence/setup-boundaries.sh` probes expected setup boundaries rather than completing full agent-injection and block assertions.

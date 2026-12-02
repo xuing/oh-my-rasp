@@ -16,9 +16,9 @@ val otherLauncherEntries = listOf("UniversalEntry", "PrimaryEntry", "Java17Entry
 dependencies {
     implementation(project(":shared"))
     // ASM 9.8 is the first release whose ClassReader can read Java 25 (class
-    // file major version 69). Because this is the JDK 25 agent and it must
-    // instrument genuine Java 25 application bytecode at runtime, it must stay
-    // >= 9.8. All runtime lines currently share 9.11.1, which still emits
+    // file major version 69). Because this is the Java 21+ primary agent and it
+    // instruments genuine Java 21 and Java 25 application bytecode at runtime, it
+    // must stay >= 9.8. All runtime lines currently share 9.11.1, which still emits
     // Java-5-compatible library bytecode; the version is pinned (not a dynamic
     // selector) for reproducible, supply-chain-reviewable builds.
     implementation("org.ow2.asm:asm:9.11.1")
@@ -81,7 +81,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 tasks.jar {
-    archiveBaseName.set("ohmyrasp-agent-thin")
+    archiveBaseName.set("ohmyrasp-agent-java21-thin")
 }
 
 // The agent jar is appended to the bootstrap classloader at runtime
@@ -90,10 +90,10 @@ tasks.jar {
 // application's own ASM (Spring CGLIB, Hibernate, Byte Buddy, Groovy, …) and
 // crash the host app on any version mismatch. Relocating ASM into a private
 // package eliminates that conflict. The java8/11/17 backports already do this.
-val agentJar = tasks.register<ShadowJar>("agentJar") {
+val agentJava21Jar = tasks.register<ShadowJar>("agentJava21Jar") {
     group = "build"
-    description = "Builds the self-contained Java agent jar with ASM relocated."
-    archiveBaseName.set("ohmyrasp-agent-java25")
+    description = "Builds the self-contained Java 21+ agent jar with ASM relocated."
+    archiveBaseName.set("ohmyrasp-agent-java21")
     archiveClassifier.set("")
     archiveVersion.set("")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -118,7 +118,7 @@ val agentJar = tasks.register<ShadowJar>("agentJar") {
 // Keep the standalone corpus runner incremental and compile against the packaged ABI used by CI.
 tasks.register<JavaCompile>("compileFpReport") {
     source(rootProject.file("scripts/FpReport.java"))
-    classpath = files(agentJar.flatMap { it.archiveFile })
+    classpath = files(agentJava21Jar.flatMap { it.archiveFile })
     destinationDirectory.set(layout.buildDirectory.dir("classes/fpReport"))
 }
 
@@ -163,9 +163,9 @@ val generateShirudoDefaults = tasks.register("generateShirudoDefaults") {
 
 val shirudoUpatchJar = tasks.register<ShadowJar>("shirudoUpatchJar") {
     group = "build"
-    description = "Builds the standalone shirudo upatch Java agent jar with ASM relocated."
+    description = "Builds the standalone shirudo upatch Java 21+ agent jar with ASM relocated."
     dependsOn(generateShirudoDefaults)
-    archiveBaseName.set("ohmyrasp-java25")
+    archiveBaseName.set("ohmyrasp-java21")
     archiveClassifier.set("")
     archiveVersion.set("")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -289,16 +289,8 @@ val verifyShirudoUpatchJar = tasks.register("verifyShirudoUpatchJar") {
     }
 }
 
-val java21Jars = tasks.register<Sync>("java21Jars") {
-    group = "build"
-    description = "Stages the shared agent and Shirudo JARs with their JDK 21 download names."
-    from(agentJar.flatMap { it.archiveFile }) { rename { "ohmyrasp-agent-java21.jar" } }
-    from(shirudoUpatchJar.flatMap { it.archiveFile }) { rename { "ohmyrasp-java21.jar" } }
-    into(layout.buildDirectory.dir("java21"))
-}
-
 tasks.assemble {
-    dependsOn(java21Jars)
+    dependsOn(agentJava21Jar, shirudoUpatchJar)
 }
 
 tasks.check {

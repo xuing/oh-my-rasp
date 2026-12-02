@@ -123,7 +123,7 @@ fi
 
 src_jar="$java_agent_dir/agents/all/build/libs/$jar_name"
 [ -f "$src_jar" ] || { echo "missing built jar: $src_jar" >&2; exit 1; }
-"$repo_root/deploy/shirudo/lib/verify-preload.sh" "$src_jar" java25 java17 java11 java8
+"$repo_root/deploy/shirudo/lib/verify-preload.sh" "$src_jar" java21 java17 java11 java8
 cp "$src_jar" "$pkg/$jar_name"
 
 # The `fixes` list of the Beefile says which advisories the loaded agent blocks, which only a block build does.

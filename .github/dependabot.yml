@@ -129,7 +129,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: gradle
-    directory: /java-agent/agents/java25
+    directory: /java-agent/agents/java21
     schedule:
       interval: daily
       time: "03:40"
@@ -144,7 +144,7 @@ updates:
       - dependency-name: com.mysql:mysql-connector-j
       - dependency-name: mysql:mysql-connector-java
     groups:
-      java25-compatible:
+      java21-compatible:
         patterns: ["*"]
         update-types: [minor, patch]
 
