@@ -793,16 +793,15 @@ async fn control_post(
             }),
         )
     };
-    let mut updated = state
+    let updated = state
         .controller
-        .update_with(mode, outside_request, update.algorithms)
+        .update_with(
+            mode,
+            outside_request,
+            update.algorithms,
+            update.custom_rules,
+        )
         .map_err(map_write_err)?;
-    if let Some(rules) = update.custom_rules {
-        updated = state
-            .controller
-            .set_custom_rules(rules)
-            .map_err(map_write_err)?;
-    }
     Ok(Json(redact_control_for_console(updated)))
 }
 
@@ -1018,6 +1017,30 @@ mod tests {
             json!(crate::control::MAX_CONTROL_BYTES)
         );
         assert!(refused["size_bytes"].as_u64().unwrap() > refused["limit_bytes"].as_u64().unwrap());
+    }
+
+    #[tokio::test]
+    async fn custom_rules_and_mode_commit_together() {
+        let (_dir, state) = test_state();
+        let app = router(state.clone());
+        let before = get_json(app.clone(), "/api/control").await;
+        let (status, _) = post_control(
+            app.clone(),
+            json!({"mode":"off","custom_rules":[{"id":"sample","hook":"request",
+            "arg_contains":"x".repeat(crate::control::MAX_CONTROL_BYTES)}]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(get_json(app.clone(), "/api/control").await, before);
+        let rules = json!([{"id":"sample","hook":"request","arg_contains":"report"}]);
+        let (status, after) =
+            post_control(app.clone(), json!({"mode":"monitor","custom_rules":rules})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            after["revision"].as_u64().unwrap(),
+            before["revision"].as_u64().unwrap() + 1
+        );
+        assert_eq!(get_json(app, "/api/control").await["custom_rules"], rules);
     }
 
     async fn post_control(app: Router, body: Value) -> (StatusCode, Value) {
