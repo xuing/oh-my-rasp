@@ -12,8 +12,9 @@ rule = "ssrf_protocol"
 why = "the primary blocks this only inside an HTTP request: ssrf_protocol is one of the rules too broad to block without a request that supplied the input, on every line that has it"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports check outbound HTTP destinations only, not the URL scheme"
+effect = "log"
+rule = "ssrf_protocol"
+why = "the backports block this only inside an HTTP request: ssrf_protocol is one of the rules too broad to block without a request that supplied the input, on every line that has it"
 
 [[case]]
 name = "ftp-url-in-request"
@@ -34,8 +35,8 @@ effect = "block"
 rule = "ssrf_protocol"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports check outbound HTTP destinations only, not the URL scheme"
+effect = "block"
+rule = "ssrf_protocol"
 
 [[case]]
 name = "benign-http-url"

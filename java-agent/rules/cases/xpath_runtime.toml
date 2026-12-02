@@ -11,8 +11,8 @@ effect = "block"
 rule = "xpath_runtime"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no XPath expression rule"
+effect = "block"
+rule = "xpath_runtime"
 
 [[case]]
 name = "runtime-exec-extension-in-request"
@@ -33,8 +33,8 @@ effect = "block"
 rule = "xpath_runtime"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no XPath expression rule"
+effect = "block"
+rule = "xpath_runtime"
 
 [[case]]
 name = "benign-count-items"

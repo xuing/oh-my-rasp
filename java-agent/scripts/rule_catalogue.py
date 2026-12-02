@@ -76,10 +76,13 @@ def backport_families() -> set[str]:
     return _catalogue("backports")
 
 
-# The decisions of the three backport lines, one copy: the hooks body and the classes beside it.
+# The decisions of the three backport lines, one copy: the hooks body, the classes beside it,
+# and the shared request rule evaluators that BackportRequestClassifier wraps via `rule(match.family)`.
 BACKPORT_DECISIONS = ROOT / "shared/src/main/java/io/ohmyrasp/agent/backport"
+SHARED_REQUEST_DECISIONS = ROOT / "shared/src/main/java/io/ohmyrasp/agent/rules/request"
 # `new Finding(rule("<family>")` is emitted as `<line>_<family>`; `new Finding("<id>"` as written.
 FINDING = re.compile(r'new Finding\(\s*(rule\(\s*)?"(\w+)"')
+REQUEST_MATCH = re.compile(r'new RequestRuleMatch\(\s*"(\w+)"')
 
 
 def backport_findings() -> dict[str, list[str]]:
@@ -88,10 +91,14 @@ def backport_findings() -> dict[str, list[str]]:
     The three lists come from one copy of the decisions, so they hold the same families by construction; what
     differs is the prefix, which BackportLine derives and the backport tests pin per line.
     """
-    sources = sorted(BACKPORT_DECISIONS.glob("*.java"))
-    matches = [m for path in sources for m in FINDING.finditer(path.read_text(encoding="utf-8"))]
-    return {line: list(dict.fromkeys(f"{line}_{name}" if prefixed else name for prefixed, name in
-                                     ((m.group(1), m.group(2)) for m in matches)))
+    entries: list[tuple[bool, str]] = []
+    for path in sorted(BACKPORT_DECISIONS.glob("*.java")):
+        for m in FINDING.finditer(path.read_text(encoding="utf-8")):
+            entries.append((bool(m.group(1)), m.group(2)))
+    for path in sorted(SHARED_REQUEST_DECISIONS.glob("*.java")):
+        for m in REQUEST_MATCH.finditer(path.read_text(encoding="utf-8")):
+            entries.append((True, m.group(1)))
+    return {line: list(dict.fromkeys(f"{line}_{name}" if prefixed else name for prefixed, name in entries))
             for line in BACKPORT_LINES}
 
 

@@ -5,8 +5,21 @@ import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
 import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.SocketAddress;
+import java.net.URI;
 import java.net.URL;
+import java.net.URLConnection;
+import java.nio.Buffer;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.repairEnabled;
 
@@ -35,156 +48,40 @@ public final class BackportHooks {
 
   private BackportHooks() {}
 
-  public static void beforeHttpRequest(Object request) {
-    if (inactive()) return;
-    BackportRequestHooks.beforeHttpRequest(request);
-  }
+  public static void beforeHttpRequest(Object request) { if (inactive()) return; BackportRequestHooks.beforeHttpRequest(request); }
+  public static void beforeContainerRequest(Object request) { if (inactive()) return; BackportRequestHooks.beforeContainerRequest(request); }
+  public static Object enterBodyRead(Object source) { if (inactive()) return null; return BackportRequestHooks.enterBodyRead(source); }
+  public static Object enterBodyRead(Object source, Buffer buffer) { if (inactive()) return null; return BackportRequestHooks.enterBodyRead(source, buffer); }
+  public static void abortBodyRead() { if (inactive()) return; BackportRequestHooks.abortBodyRead(); }
+  public static void exitBodyRead(int result, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyRead(result, token); }
+  public static void exitBodyRead(int result, Object token, byte[] buffer, int offset) { if (inactive()) return; BackportRequestHooks.exitBodyRead(result, token, buffer, offset); }
+  public static void exitBodyRead(int result, Object token, ByteBuffer buffer) { if (inactive()) return; BackportRequestHooks.exitBodyRead(result, token, buffer); }
+  public static void exitBodyRead(byte[] result, Object token, boolean toEnd) { if (inactive()) return; BackportRequestHooks.exitBodyRead(result, token, toEnd); }
+  public static void exitBodyChars(int result, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyChars(result, token); }
+  public static void exitBodyChars(int result, Object token, char[] buffer, int offset) { if (inactive()) return; BackportRequestHooks.exitBodyChars(result, token, buffer, offset); }
+  public static void exitBodyChars(int result, Object token, CharBuffer buffer) { if (inactive()) return; BackportRequestHooks.exitBodyChars(result, token, buffer); }
+  public static void exitBodyLine(String result, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyLine(result, token); }
+  public static void afterHttpRequest() { if (inactive()) return; BackportRequestHooks.afterHttpRequest(); }
 
-  public static void beforeContainerRequest(Object request) {
-    if (inactive()) return;
-    BackportRequestHooks.beforeContainerRequest(request);
-  }
-
-  public static Object enterBodyRead(Object source) {
-    if (inactive()) return null;
-    return BackportRequestHooks.enterBodyRead(source);
-  }
-
-  public static Object enterBodyRead(Object source, java.nio.Buffer buffer) {
-    if (inactive()) return null;
-    return BackportRequestHooks.enterBodyRead(source, buffer);
-  }
-
-  public static void abortBodyRead() {
-    if (inactive()) return;
-    BackportRequestHooks.abortBodyRead();
-  }
-
-  public static void exitBodyRead(int result, Object token) {
-    if (inactive()) return;
-    BackportRequestHooks.exitBodyRead(result, token);
-  }
-
-  public static void exitBodyRead(int result, Object token, byte[] buffer, int offset) {
-    if (inactive()) return;
-    BackportRequestHooks.exitBodyRead(result, token, buffer, offset);
-  }
-
-  public static void exitBodyRead(int result, Object token, java.nio.ByteBuffer buffer) {
-    if (inactive()) return;
-    BackportRequestHooks.exitBodyRead(result, token, buffer);
-  }
-
-  public static void exitBodyRead(byte[] result, Object token, boolean toEnd) {
-    if (inactive()) return;
-    BackportRequestHooks.exitBodyRead(result, token, toEnd);
-  }
-
-  public static void exitBodyChars(int result, Object token) {
-    if (inactive()) return;
-    BackportRequestHooks.exitBodyChars(result, token);
-  }
-
-  public static void exitBodyChars(int result, Object token, char[] buffer, int offset) {
-    if (inactive()) return;
-    BackportRequestHooks.exitBodyChars(result, token, buffer, offset);
-  }
-
-  public static void exitBodyChars(int result, Object token, java.nio.CharBuffer buffer) {
-    if (inactive()) return;
-    BackportRequestHooks.exitBodyChars(result, token, buffer);
-  }
-
-  public static void exitBodyLine(String result, Object token) {
-    if (inactive()) return;
-    BackportRequestHooks.exitBodyLine(result, token);
-  }
-
-  public static void afterHttpRequest() {
-    if (inactive()) return;
-    BackportRequestHooks.afterHttpRequest();
-  }
-
-  public static void afterMultipartAccess(Object source, Object result, boolean iterator) {
-    if (inactive()) return;
-    BackportFileHooks.afterMultipartAccess(source, result, iterator);
-  }
-
-  public static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) {
-    if (inactive()) return;
-    BackportFileHooks.afterMultipartLookup(result, request, kind, bulk);
-  }
-
-  public static void inspectMultipartFilename(String filename, boolean archiveOnly) {
-    if (inactive()) return;
-    BackportFileHooks.inspectMultipartFilename(filename, archiveOnly);
-  }
-
-  public static void beforeFileUpload(String filename) {
-    if (inactive()) return;
-    BackportFileHooks.beforeFileUpload(filename);
-  }
-
+  public static void afterMultipartAccess(Object s, Object r, boolean i) { if (inactive()) return; BackportFileHooks.afterMultipartAccess(s, r, i); }
+  public static void afterMultipartLookup(Object r, Object req, int k, boolean b) { if (inactive()) return; BackportFileHooks.afterMultipartLookup(r, req, k, b); }
+  public static void inspectMultipartFilename(String f, boolean a) { if (inactive()) return; BackportFileHooks.inspectMultipartFilename(f, a); }
+  public static void beforeFileUpload(String f) { if (inactive()) return; BackportFileHooks.beforeFileUpload(f); }
   /** Previously transformed handlers supplied only descriptor text. */
-  public static void beforeSparkRestSubmit(String descriptor) {}
-
-  public static void beforeSparkSubmitDispatch(boolean creation, Object request, Class<?> requestApi) {
-    if (inactive()) return;
-    BackportRequestHooks.beforeSparkSubmitDispatch(creation, request, requestApi);
-  }
-
+  public static void beforeSparkRestSubmit(String d) {}
+  public static void beforeSparkSubmitDispatch(boolean c, Object r, Class<?> a) { if (inactive()) return; BackportRequestHooks.beforeSparkSubmitDispatch(c, r, a); }
   /** Earlier instrumentation supplied the command descriptor before admission checks. */
-  public static void beforeYarnApplicationSubmit(Object submission) {}
-
-  public static void afterYarnSubmitPrepared(Object prepared, Object request, Class<?> requestApi) {
-    if (inactive()) return;
-    BackportRequestHooks.afterYarnSubmitPrepared(prepared, request, requestApi);
-  }
-
-  public static void beforeSpringProcessStart(ProcessBuilder builder) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeSpringProcessStart(builder);
-  }
-
-  public static void beforeProcessLaunch(String[] argv) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeProcessLaunch(argv);
-  }
-
-  public static void beforeProcessEnv(java.util.Map<?, ?> environment) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeProcessEnv(environment);
-  }
-
-  public static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeProcessBuilderStart(processBuilder);
-  }
-
-  public static void beforeRuntimeExecString(String command) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeRuntimeExecString(command);
-  }
-
-  public static void beforeRuntimeExecArray(String[] command) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeRuntimeExecArray(command);
-  }
-
-  public static void beforeJndiLookup(Object name) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeJndiLookup(name);
-  }
-
-  public static void beforeJndiProviderLookup(String url, Object provider, String operation) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeJndiProviderLookup(url, provider, operation);
-  }
-
-  public static void onJndiRoute(String url, String operation) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.onJndiRoute(url, operation);
-  }
+  public static void beforeYarnApplicationSubmit(Object s) {}
+  public static void afterYarnSubmitPrepared(Object p, Object r, Class<?> a) { if (inactive()) return; BackportRequestHooks.afterYarnSubmitPrepared(p, r, a); }
+  public static void beforeSpringProcessStart(ProcessBuilder b) { if (inactive()) return; BackportProcessNetworkHooks.beforeSpringProcessStart(b); }
+  public static void beforeProcessLaunch(String[] a) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessLaunch(a); }
+  public static void beforeProcessEnv(Map<?, ?> e) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessEnv(e); }
+  public static void beforeProcessBuilderStart(ProcessBuilder b) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessBuilderStart(b); }
+  public static void beforeRuntimeExecString(String c) { if (inactive()) return; BackportProcessNetworkHooks.beforeRuntimeExecString(c); }
+  public static void beforeRuntimeExecArray(String[] c) { if (inactive()) return; BackportProcessNetworkHooks.beforeRuntimeExecArray(c); }
+  public static void beforeJndiLookup(Object n) { if (inactive()) return; BackportProcessNetworkHooks.beforeJndiLookup(n); }
+  public static void beforeJndiProviderLookup(String u, Object p, String o) { if (inactive()) return; BackportProcessNetworkHooks.beforeJndiProviderLookup(u, p, o); }
+  public static void onJndiRoute(String u, String o) { if (inactive()) return; BackportProcessNetworkHooks.onJndiRoute(u, o); }
 
   /** Legacy entry hooks precede class resolution and have no selected type. */
   public static void beforeObjectStreamClassResolve(Object descriptor) {}
@@ -223,12 +120,12 @@ public final class BackportHooks {
     BackportFileHooks.beforeFileRead(path);
   }
 
-  public static void captureDirectoryWalk(Object walker, java.nio.file.Path path) {
+  public static void captureDirectoryWalk(Object walker, Path path) {
     if (inactive()) return;
     BackportFileHooks.captureDirectoryWalk(walker, path);
   }
 
-  public static Object beginDirectoryVisit(Object walker, java.nio.file.Path path) {
+  public static Object beginDirectoryVisit(Object walker, Path path) {
     if (inactive()) return null;
     return BackportFileHooks.beginDirectoryVisit(walker, path);
   }
@@ -238,18 +135,18 @@ public final class BackportHooks {
     BackportFileHooks.afterFileList(entries, path);
   }
 
-  public static void afterDirectoryOpen(java.nio.file.DirectoryStream<?> opened, java.nio.file.Path path, boolean relativeApi) {
+  public static void afterDirectoryOpen(DirectoryStream<?> opened, Path path, boolean relativeApi) {
     if (inactive()) return;
     BackportFileHooks.afterDirectoryOpen(opened, path, relativeApi);
   }
 
-  public static void beforeHostDelete(java.nio.file.Path path) {
+  public static void beforeHostDelete(Path path) {
     if (inactive()) return;
     BackportFileHooks.beforeHostDelete(path);
   }
 
-  public static void beforeSecureDelete(int directoryFd, java.nio.file.SecureDirectoryStream<java.nio.file.Path> directory,
-      java.nio.file.Path path, int flags) {
+  public static void beforeSecureDelete(int directoryFd, SecureDirectoryStream<Path> directory,
+      Path path, int flags) {
     if (inactive()) return;
     BackportFileHooks.beforeSecureDelete(directoryFd, directory, path, flags);
   }
@@ -282,97 +179,26 @@ public final class BackportHooks {
     BackportFileHooks.beforeRandomAccessFileOpen(path, mode);
   }
 
-  public static void beforeUnixFileOpen(java.nio.file.Path path, boolean read, int directoryFd) {
-    if (inactive()) return;
-    BackportFileHooks.beforeUnixFileOpen(path, read, directoryFd);
-  }
-
-  public static void beforeUnixFileOpen(java.nio.file.Path path, boolean read, int directoryFd,
-      boolean noFollowFinal, boolean creatingNew) {
-    if (inactive()) return;
-    BackportFileHooks.beforeUnixFileOpen(path, read, directoryFd, noFollowFinal, creatingNew);
-  }
-
-  public static Object beginNioRead(Object path) {
-    if (inactive()) return null;
-    return BackportFileHooks.beginNioRead(path);
-  }
-
-  public static Object beginNioChannel(Object path, Object options) {
-    if (inactive()) return null;
-    return BackportFileHooks.beginNioChannel(path, options);
-  }
-
-  public static void beforeNioFileRead(Object path) {
-    if (inactive()) return;
-    BackportFileHooks.beforeNioFileRead(path);
-  }
-
-  public static void beforeNioFileWrite(Object path) {
-    if (inactive()) return;
-    BackportFileHooks.beforeNioFileWrite(path);
-  }
-
-  public static void beforeNioByteChannelOpen(Object path, Object options) {
-    if (inactive()) return;
-    BackportFileHooks.beforeNioByteChannelOpen(path, options);
-  }
-
-  public static void captureHttpSubmission(Object exchange, java.net.URI uri) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.captureHttpSubmission(exchange, uri);
-  }
-
-  public static void finishHttpSubmission(java.util.concurrent.CompletableFuture<?> future, Object exchange) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.finishHttpSubmission(future, exchange);
-  }
-
-  public static void beforeHttpExchange(Object exchange, Object requestObject, java.net.URI uri) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeHttpExchange(exchange, requestObject, uri);
-  }
-
-  public static void beforeResolvedHttpExchange(Object requestObject, java.net.URI uri, java.net.InetSocketAddress address,
-      java.net.InetSocketAddress proxy) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeResolvedHttpExchange(requestObject, uri, address, proxy);
-  }
-
-  public static void beforeUrlConnectionFactory(URL url) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeUrlConnectionFactory(url);
-  }
-
-  public static void captureHttpRedirect(Object connection, URL to, URL from) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.captureHttpRedirect(connection, to, from);
-  }
-
-  public static void beginHttpRoute(Object client, URL url, java.net.Proxy proxy) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beginHttpRoute(client, url, proxy);
-  }
-
-  public static void beforeHttpDial(Object client, java.net.SocketAddress destination) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeHttpDial(client, destination);
-  }
-
-  public static void beforeHttpWrite(Object client, Object connection, URL url) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeHttpWrite(client, connection, url);
-  }
-
-  public static void beforeHttpTransport(Object connection, URL url, boolean write) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeHttpTransport(connection, url, write);
-  }
-
-  public static void beforeUrlOpen(Object url) {
-    if (inactive()) return;
-    BackportProcessNetworkHooks.beforeUrlOpen(url);
-  }
+  public static void beforeUnixFileOpen(Path p, boolean r, int fd) { if (inactive()) return; BackportFileHooks.beforeUnixFileOpen(p, r, fd); }
+  public static void beforeUnixFileOpen(Path p, boolean r, int fd, boolean nf, boolean cn) { if (inactive()) return; BackportFileHooks.beforeUnixFileOpen(p, r, fd, nf, cn); }
+  public static Object beginNioRead(Object p) { if (inactive()) return null; return BackportFileHooks.beginNioRead(p); }
+  public static Object beginNioChannel(Object p, Object o) { if (inactive()) return null; return BackportFileHooks.beginNioChannel(p, o); }
+  public static void beforeNioFileRead(Object p) { if (inactive()) return; BackportFileHooks.beforeNioFileRead(p); }
+  public static void beforeNioFileWrite(Object p) { if (inactive()) return; BackportFileHooks.beforeNioFileWrite(p); }
+  public static void beforeGeneratedScriptFileWrite(Object p, Object c) { if (inactive()) return; BackportFileHooks.beforeGeneratedScriptFileWrite(p, c); }
+  public static void beforeXPathExpression(String e) { if (inactive()) return; BackportDeserExpressionHooks.beforeXPathExpression(e); }
+  public static void beforeNioByteChannelOpen(Object p, Object o) { if (inactive()) return; BackportFileHooks.beforeNioByteChannelOpen(p, o); }
+  public static void captureHttpSubmission(Object e, URI u) { if (inactive()) return; BackportProcessNetworkHooks.captureHttpSubmission(e, u); }
+  public static void finishHttpSubmission(CompletableFuture<?> f, Object e) { if (inactive()) return; BackportProcessNetworkHooks.finishHttpSubmission(f, e); }
+  public static void beforeHttpExchange(Object e, Object r, URI u) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpExchange(e, r, u); }
+  public static void beforeResolvedHttpExchange(Object r, URI u, InetSocketAddress a, InetSocketAddress p) { if (inactive()) return; BackportProcessNetworkHooks.beforeResolvedHttpExchange(r, u, a, p); }
+  public static void beforeUrlConnectionFactory(URL u) { if (inactive()) return; BackportProcessNetworkHooks.beforeUrlConnectionFactory(u); }
+  public static void captureHttpRedirect(Object c, URL t, URL f) { if (inactive()) return; BackportProcessNetworkHooks.captureHttpRedirect(c, t, f); }
+  public static void beginHttpRoute(Object c, URL u, Proxy p) { if (inactive()) return; BackportProcessNetworkHooks.beginHttpRoute(c, u, p); }
+  public static void beforeHttpDial(Object c, SocketAddress d) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpDial(c, d); }
+  public static void beforeHttpWrite(Object c, Object conn, URL u) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpWrite(c, conn, u); }
+  public static void beforeHttpTransport(Object c, URL u, boolean w) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpTransport(c, u, w); }
+  public static void beforeUrlOpen(Object u) { if (inactive()) return; BackportProcessNetworkHooks.beforeUrlOpen(u); }
 
   public static void beforeFastjsonClassResource(String resource) {
     if (inactive()) return;
@@ -435,7 +261,7 @@ public final class BackportHooks {
 
   public static void beforeClassLoaderUrls(Object urls) {}
 
-  public static void onClassResourceRead(java.net.URLConnection connection, Object resource) {
+  public static void onClassResourceRead(URLConnection connection, Object resource) {
     if (inactive()) return;
     BackportDeserExpressionHooks.onClassResourceRead(connection, resource);
   }
@@ -493,12 +319,12 @@ public final class BackportHooks {
     BackportDeserExpressionHooks.beforeJmxStreamWrite(path, write);
   }
 
-  public static void beforeUnixChannelWrite(java.nio.file.Path path, int directoryFd, boolean write) {
+  public static void beforeUnixChannelWrite(Path path, int directoryFd, boolean write) {
     if (inactive()) return;
     BackportDeserExpressionHooks.beforeUnixChannelWrite(path, directoryFd, write);
   }
 
-  public static void beforeJmxChannelWrite(java.nio.file.Path path, int directoryFd, boolean write) {
+  public static void beforeJmxChannelWrite(Path path, int directoryFd, boolean write) {
     if (inactive()) return;
     BackportDeserExpressionHooks.beforeJmxChannelWrite(path, directoryFd, write);
   }

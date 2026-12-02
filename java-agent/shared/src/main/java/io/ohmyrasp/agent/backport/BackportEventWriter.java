@@ -46,7 +46,23 @@ final class BackportEventWriter {
         io.ohmyrasp.agent.semantic.SemanticBrokerClient.class,
         io.ohmyrasp.agent.semantic.SemanticBrokerClient.BrokerResponse.class,
         io.ohmyrasp.agent.semantic.SemanticDecisionEngine.class,
-        io.ohmyrasp.agent.semantic.SemanticDecisionEngine.Outcome.class);
+        io.ohmyrasp.agent.semantic.SemanticDecisionEngine.Outcome.class,
+        io.ohmyrasp.agent.sql.JdbcCodeLoadingRules.class,
+        io.ohmyrasp.agent.rules.general.SessionIdRules.class,
+        io.ohmyrasp.agent.rules.general.CallbackDomain.class,
+        io.ohmyrasp.agent.rules.general.CommandDestination.class,
+        io.ohmyrasp.agent.net.OutboundUrlRules.class,
+        io.ohmyrasp.agent.rules.general.ExpressionSyntax.class,
+        io.ohmyrasp.agent.file.GeneratedScriptRules.class,
+        io.ohmyrasp.agent.rules.request.HttpRequestInput.class,
+        io.ohmyrasp.agent.rules.request.RequestRuleMatch.class,
+        io.ohmyrasp.agent.rules.request.RequestTextUtil.class,
+        io.ohmyrasp.agent.rules.request.RequestTextUtil.JsonStringField.class,
+        io.ohmyrasp.agent.rules.request.RequestTextUtil.JsonStringToken.class,
+        io.ohmyrasp.agent.rules.request.RequestCredentialRules.class,
+        io.ohmyrasp.agent.rules.request.RequestExpressionRules.class,
+        io.ohmyrasp.agent.rules.request.RequestConfigPayloadRules.class,
+        io.ohmyrasp.agent.rules.request.SharedRequestEvaluator.class);
   }
 
   private BackportEventWriter() {}
@@ -78,6 +94,8 @@ final class BackportEventWriter {
   static final ThreadLocal<String> LAST_LOGGED_JEXL = new ThreadLocal<String>();
 
   static final ThreadLocal<String> LAST_LOGGED_EL = new ThreadLocal<String>();
+
+  static final ThreadLocal<String> LAST_LOGGED_XPATH = new ThreadLocal<String>();
 
   static final ThreadLocal<String> LAST_LOGGED_JAVA_COMPILE = new ThreadLocal<String>();
 
@@ -119,6 +137,7 @@ final class BackportEventWriter {
     LAST_LOGGED_SCRIPT.remove();
     LAST_LOGGED_JEXL.remove();
     LAST_LOGGED_EL.remove();
+    LAST_LOGGED_XPATH.remove();
     LAST_LOGGED_JAVA_COMPILE.remove();
     LAST_LOGGED_JMX.remove();
     LAST_LOGGED_XML_DECODER.remove();

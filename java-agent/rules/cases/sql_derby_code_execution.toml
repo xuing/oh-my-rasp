@@ -6,12 +6,12 @@ op = "sql.execute"
 args = { sql = "CALL SQLJ.INSTALL_JAR('http://127.0.0.1:1/x.jar', 'APP.EXPLOIT', 0)" }
 
 [case.primary]
-effect = "none"
-why = "the primary decides Derby SQL only inside an HTTP request"
+effect = "block"
+rule = "sql_derby_code_execution"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no Derby SQL rule; they check Derby code loading in the JDBC URL"
+effect = "block"
+rule = "sql_derby_code_execution"
 
 [[case]]
 name = "derby-install-jar-in-request"
@@ -31,8 +31,8 @@ effect = "block"
 rule = "sql_derby_code_execution"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no Derby SQL rule; they check Derby code loading in the JDBC URL"
+effect = "block"
+rule = "sql_derby_code_execution"
 
 [[case]]
 name = "benign-compress-table"

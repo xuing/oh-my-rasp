@@ -325,6 +325,8 @@ public final class OhMyRaspJava17Agent {
         instrumentation,
         "org.apache.skywalking.oap.server.storage.plugin.jdbc.common.dao.JDBCLogQueryDAO");
     retransform(instrumentation, scriptEngine);
+    retransformByName(instrumentation, "com.sun.org.apache.xpath.internal.jaxp.XPathImpl");
+    retransformByName(instrumentation, "com.sun.org.apache.xpath.internal.jaxp.XPathExpressionImpl");
     retransformByName(instrumentation, "org.apache.commons.jexl3.internal.Script");
     retransformByName(instrumentation, "org.apache.commons.jexl2.ExpressionImpl");
     retransformByName(instrumentation, "org.apache.commons.jexl.ExpressionImpl");

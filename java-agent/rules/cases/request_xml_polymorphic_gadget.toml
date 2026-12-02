@@ -15,8 +15,8 @@ effect = "block"
 rule = "request_xml_polymorphic_gadget"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no rule that decides from the request body alone"
+effect = "block"
+rule = "request_xml_polymorphic_gadget"
 
 [[case]]
 name = "xstream-gadget-via-reader"
@@ -35,8 +35,8 @@ effect = "block"
 rule = "request_xml_polymorphic_gadget"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no rule that decides from the request body alone"
+effect = "block"
+rule = "request_xml_polymorphic_gadget"
 
 [[case]]
 name = "benign-order-xml"

@@ -2,7 +2,7 @@ package io.ohmyrasp.agent.detect;
 
 import static io.ohmyrasp.agent.detect.DetectorStrings.abbreviate;
 import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
-import static io.ohmyrasp.agent.detect.ExpressionSyntax.containsRuntimeExpressionPrimitive;
+import static io.ohmyrasp.agent.rules.general.ExpressionSyntax.containsRuntimeExpressionPrimitive;
 
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;

@@ -6,7 +6,9 @@ import static io.ohmyrasp.agent.detect.DetectorStrings.normalizePath;
 import static io.ohmyrasp.agent.detect.DetectorStrings.protocolOf;
 import static io.ohmyrasp.agent.detect.FilePaths.requestControlsReadPath;
 import static io.ohmyrasp.agent.detect.FilePaths.sensitiveFileLocation;
-import static io.ohmyrasp.agent.detect.RemoteResourceDetector.SSRF_PROTOCOLS;
+import static io.ohmyrasp.agent.net.OutboundUrlRules.SSRF_PROTOCOLS;
+import static io.ohmyrasp.agent.net.OutboundUrlRules.isLocalArchiveUrl;
+import static io.ohmyrasp.agent.net.OutboundUrlRules.looksObfuscatedHost;
 import static io.ohmyrasp.agent.detect.RequestDecoding.PROTECTED_WEBAPP_RESOURCE;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonConfigBody;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonStringFields;
@@ -16,6 +18,7 @@ import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.net.HttpTransportObservation;
 import io.ohmyrasp.agent.net.NetworkHost;
+import io.ohmyrasp.agent.rules.general.CallbackDomain;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
@@ -349,26 +352,6 @@ public final class NetworkDestinationDetector {
 
   private static int effectivePort(URI uri) {
     return uri.getPort() >= 0 ? uri.getPort() : ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80);
-  }
-
-  private static boolean looksObfuscatedHost(String host) {
-    if (host == null || host.isBlank()) {
-      return false;
-    }
-    // URI.getHost retains the zone identifier of a scoped IPv6 address.
-    if (host.indexOf(':') >= 0) {
-      return false;
-    }
-    return host.matches("0x[0-9a-f]+")
-        || host.matches("\\d+")
-        || host.matches(".*%[0-9a-fA-F]{2}.*")
-        || host.matches(".*[。｡．].*");
-  }
-
-  private static boolean isLocalArchiveUrl(String rawUrl, String scheme) {
-    String normalized = lower(rawUrl);
-    return "jar".equals(scheme)
-        && (normalized.startsWith("jar:file:") || normalized.startsWith("jar:nested:"));
   }
 
   private static boolean fileUrlNeedsInspection(URI uri, String rawUrl, RequestContext request) {

@@ -9,6 +9,7 @@ import static io.ohmyrasp.agent.detect.RequestJson.jsonStringFields;
 import io.ohmyrasp.agent.detect.RequestJson.JsonStringField;
 import io.ohmyrasp.agent.file.ArchiveEntryContext;
 import io.ohmyrasp.agent.file.EscapingPath;
+import io.ohmyrasp.agent.file.GeneratedScriptRules;
 import io.ohmyrasp.agent.file.HostDelete;
 import io.ohmyrasp.agent.file.WindowsDataStream;
 import io.ohmyrasp.agent.jmx.JmxWriteScope;
@@ -27,10 +28,10 @@ public final class HostFileMutationDetector {
   private HostFileMutationDetector() {}
 
   private static final Pattern GENERATED_SCRIPT_EXTENSION =
-      Pattern.compile("(?is).+\\.(?:gnuplot|gp|plt|plot|cmd|sh|bash|ps1)$");
+      GeneratedScriptRules.GENERATED_SCRIPT_EXTENSION;
 
   private static final Pattern GENERATED_SCRIPT_EXEC_PRIMITIVE =
-      Pattern.compile("(?is)(?:^|[^\\w])(system\\s*(?:\\(|[\"'])|exec\\s*\\(|shell\\s*\\(|`[^`]{1,240}`)");
+      GeneratedScriptRules.GENERATED_SCRIPT_EXEC_PRIMITIVE;
 
   private static final Pattern SCRIPT_FILE =
       Pattern.compile("(?is).+\\.(?:aspx?|jspx?|php[345]?|phar|phtml|sh|py|pl|rb|so|dll|dylib|ashx|cer|asa)\\.?$");

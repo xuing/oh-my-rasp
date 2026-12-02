@@ -15,8 +15,8 @@ effect = "block"
 rule = "request_json_patch_expression"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no rule that decides from the request body alone"
+effect = "block"
+rule = "request_json_patch_expression"
 
 [[case]]
 name = "json-patch-path-expression-via-reader"
@@ -35,8 +35,8 @@ effect = "block"
 rule = "request_json_patch_expression"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no rule that decides from the request body alone"
+effect = "block"
+rule = "request_json_patch_expression"
 
 [[case]]
 name = "benign-json-patch"
@@ -75,8 +75,8 @@ effect = "block"
 rule = "request_json_patch_expression"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no rule that decides from the request body alone"
+effect = "block"
+rule = "request_json_patch_expression"
 
 [[case]]
 name = "json-patch-path-expression-never-read"
@@ -95,8 +95,8 @@ effect = "none"
 why = "the handler never reads the body and the agent does not read it either: a body the application does not read is never inspected"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no rule that decides from the request body alone"
+effect = "none"
+why = "the handler never reads the body and the agent does not read it either: a body the application does not read is never inspected"
 
 [[case]]
 name = "benign-ordinary-json-with-urls-paths-sql-and-shell-text"

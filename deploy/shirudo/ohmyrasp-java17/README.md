@@ -2,7 +2,7 @@
 
 > **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources.
 
-The `ohmyrasp-java17` package installs the `ohmyrasp-java17` Java upatch: a standalone, daemonless OhMyRASP runtime self-protection agent targeting **Java 17 and Java 21** JVMs (classfile version `<= 61`). It covers **25 ASM transformer families** and **45 detection algorithms**, validated against **12** Vulhub scripts that run the exploit on `java17` plus **3** on `java21`.
+The `ohmyrasp-java17` package installs the `ohmyrasp-java17` Java upatch: a standalone, daemonless OhMyRASP runtime self-protection agent targeting **Java 17 and Java 21** JVMs (classfile version `<= 61`). It covers **25 ASM transformer families** and **79 detection algorithms**, validated against **12** Vulhub scripts that run the exploit on `java17` plus **3** on `java21`.
 
 This package is for hosts pinned to one Java version; the universal package [`ohmyrasp`](../ohmyrasp/README.md) starts the line that fits each JVM of a mixed host. It starts its line on **Java 17 and later**; on any other Java it writes one `ohmyrasp-agent-skipped` JSON line to stderr and the JVM starts without this agent.
 
@@ -20,11 +20,13 @@ This package is for hosts pinned to one Java version; the universal package [`oh
 | **Expression Engines, Scripting, ClassLoading & JMX** | Inspects Nashorn/Rhino `ScriptEngine`, JEXL, Jakarta/JSP EL, `JavacTool`/Janino compilation, remote `URLClassLoader`/`RMIClassLoader` codebases, and mutating JMX MBean invocations. | `Java17ClassLoaderTransformer`, `Java17ScriptEngineTransformer`, `Java17JexlTransformer`, `Java17ElTransformer`, `Java17JavaCompilationTransformer`, `Java17JmxTransformer` |
 | **Other / Newly Added** | Additional ASM instrumentation hooks detected in agent sources. | `Java17RequestBodyTransformer` |
 
-<details><summary>All detection algorithm IDs (45)</summary>
+<details><summary>All detection algorithm IDs (79)</summary>
 
 - `java17_archive_entry_traversal_write`
 - `java17_base64_avx512_tail_underflow`
 - `java17_classloader_remote_codebase`
+- `java17_command_dnslog`
+- `java17_command_error`
 - `java17_command_execution_exploit_primitive`
 - `java17_command_execution_shell_meta`
 - `java17_deserialization_fastjson_resource_url`
@@ -46,26 +48,58 @@ This package is for hosts pinned to one Java version; the universal package [`oh
 - `java17_jmx_script_file_write`
 - `java17_jndi_remote_lookup`
 - `java17_request_debug_process_launch`
+- `java17_request_default_credential`
 - `java17_request_default_crypto_cookie`
 - `java17_request_default_jwt_secret`
+- `java17_request_dynamic_script_config`
+- `java17_request_empty_credential_bypass`
+- `java17_request_expression_header`
+- `java17_request_expression_parameter`
+- `java17_request_expression_parameter_name`
+- `java17_request_expression_path`
 - `java17_request_forged_include_attribute`
 - `java17_request_internal_forward`
 - `java17_request_internal_identity`
+- `java17_request_java_bean_pollution`
+- `java17_request_jndi_lookup`
+- `java17_request_json_patch_expression`
 - `java17_request_jwt_verification_failure`
+- `java17_request_message_selector_expression`
 - `java17_request_ogc_filter_sql_injection`
 - `java17_request_path_confusion`
+- `java17_request_plot_command_injection`
+- `java17_request_remote_content_stream`
+- `java17_request_remote_import_script_write`
 - `java17_request_remote_job_submission`
+- `java17_request_repository_webroot_write`
+- `java17_request_scheduler_shell_job`
+- `java17_request_serialized_client_state`
+- `java17_request_server_side_script_put`
 - `java17_request_session_file_deserialization`
+- `java17_request_setup_state_reset`
+- `java17_request_template_loader_enable`
+- `java17_request_template_parameter`
 - `java17_request_template_source`
+- `java17_request_typed_parameter_deserialization`
 - `java17_request_typed_payload_deserialization`
+- `java17_request_upload_filename_override`
+- `java17_request_xml_polymorphic_gadget`
+- `java17_request_xxe_payload`
 - `java17_script_engine_runtime_execution`
+- `java17_sql_derby_code_execution`
+- `java17_sql_h2_code_execution`
 - `java17_sql_identifier_injection`
 - `java17_sql_statement_injection`
 - `java17_ssrf_cloud_metadata`
+- `java17_ssrf_common`
 - `java17_ssrf_loopback_admin`
+- `java17_ssrf_obfuscate`
+- `java17_ssrf_protocol`
 - `java17_ssrf_request_parameter_url`
+- `java17_writeFile_generated_script`
 - `java17_xml_decoder_runtime_execution`
 - `java17_xml_decoder_script_file_write`
+- `java17_xpath_runtime`
 - `java17_xxe_external_entity_protocol`
 
 </details>

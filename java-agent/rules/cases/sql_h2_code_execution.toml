@@ -10,8 +10,8 @@ effect = "block"
 rule = "sql_h2_code_execution"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports check H2 code execution in the JDBC URL, not in SQL text"
+effect = "block"
+rule = "sql_h2_code_execution"
 
 [[case]]
 name = "h2-remote-runscript-in-request"
@@ -31,8 +31,8 @@ effect = "block"
 rule = "sql_h2_code_execution"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports check H2 code execution in the JDBC URL, not in SQL text"
+effect = "block"
+rule = "sql_h2_code_execution"
 
 [[case]]
 name = "benign-create-table"

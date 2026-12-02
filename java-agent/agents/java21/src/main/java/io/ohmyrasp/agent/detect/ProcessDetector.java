@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.process.PosixShellCommand;
 import io.ohmyrasp.agent.process.WindowsShellCommand;
 import io.ohmyrasp.agent.process.ProcessLaunchIndicators;
+import io.ohmyrasp.agent.rules.general.CommandDestination;
 import io.ohmyrasp.agent.rules.general.RequestShellSyntax;
 import io.ohmyrasp.agent.rules.product.rocketmq.RocketMqFilterServer;
 import io.ohmyrasp.agent.rules.product.solr.SolrExecutableListener;

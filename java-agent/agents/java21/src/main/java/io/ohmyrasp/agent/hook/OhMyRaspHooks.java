@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.policy.AgentPolicy;
+import io.ohmyrasp.agent.rules.general.PlotWrite;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.io.ObjectInputStream;
 import java.lang.reflect.Method;
@@ -55,91 +56,22 @@ public final class OhMyRaspHooks {
 
   // ---- HTTP request lifecycle, admission, body capture, and response inspection ----
 
-  public static void enterHttpRequest(Object request, Object response) {
-    if (inactive()) return;
-    RequestHooks.enterHttpRequest(request, response, false);
-  }
+  public static void enterHttpRequest(Object request, Object response) { if (inactive()) return; RequestHooks.enterHttpRequest(request, response, false); }
+  public static boolean admitServletRequest(Object request, Object response) { if (inactive()) return true; return RequestHooks.admitServletRequest(request, response, false); }
+  public static boolean admitServletRequest(Object request, Object response, boolean genericService) { if (inactive()) return true; return RequestHooks.admitServletRequest(request, response, genericService); }
 
-  public static boolean admitServletRequest(Object request, Object response) {
-    if (inactive()) return true;
-    return RequestHooks.admitServletRequest(request, response, false);
-  }
-
-  public static boolean admitServletRequest(Object request, Object response, boolean genericService) {
-    if (inactive()) return true;
-    return RequestHooks.admitServletRequest(request, response, genericService);
-  }
-
-  public static void beforeSyntheticHttpRequest(
-      String method, String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers) {
-    if (inactive()) return;
-    RequestHooks.beforeSyntheticHttpRequest(method, uri, query, parameters, headers);
-  }
-
-  public static void beforeSyntheticHttpRequestWithBody(
-      String method, String uri, String query, Map<String, List<String>> parameters,
-      Map<String, String> headers, String body) {
-    if (inactive()) return;
-    RequestHooks.beforeSyntheticHttpRequestWithBody(method, uri, query, parameters, headers, body);
-  }
-
-  public static void beforeSyntheticJaasConfig(
-      String method, String uri, String query, Map<String, List<String>> parameters,
-      Map<String, String> headers, String body, Object config, String mechanism) {
-    if (inactive()) return;
-    // Raw configuration does not establish a naming operation.
-  }
-
-  public static void beforeSyntheticJwtVerificationFailure(
-      String method, String uri, String query, Map<String, List<String>> parameters,
-      Map<String, String> headers, String mechanism, String exceptionClass, String message) {
-    if (inactive()) return;
-    RequestHooks.beforeSyntheticJwtVerificationFailure(
-        method, uri, query, parameters, headers, mechanism, exceptionClass, message);
-  }
-
-  public static void beforeServletIncludeAttributes(Map<String, String> attributes, List<String> stackClassNames) {
-    if (inactive()) return;
-    RequestHooks.beforeServletIncludeAttributes(attributes, stackClassNames);
-  }
-
-  public static void beforeSyntheticServletIncludeAttributes(
-      String method, String uri, String query, Map<String, List<String>> parameters,
-      Map<String, String> headers, Map<String, String> attributes, List<String> stackClassNames) {
-    if (inactive()) return;
-    RequestHooks.beforeSyntheticServletIncludeAttributes(
-        method, uri, query, parameters, headers, attributes, stackClassNames);
-  }
-
-  public static void beforeSparkSubmitDispatch(boolean creation, Object request, Class<?> requestApi) {
-    if (inactive()) return;
-    RequestHooks.beforeSparkSubmitDispatch(creation, request, requestApi);
-  }
-
-  public static void afterYarnSubmitPrepared(Object prepared, Object request, Class<?> requestApi) {
-    if (inactive()) return;
-    RequestHooks.afterYarnSubmitPrepared(prepared, request, requestApi);
-  }
-
-  public static void beforeRemoteJobSubmission(String mechanism, String descriptor) {
-    if (inactive()) return;
-    RequestHooks.beforeRemoteJobSubmission(mechanism, descriptor);
-  }
-
-  public static void exitHttpRequest() {
-    if (inactive()) return;
-    RequestHooks.exitHttpRequest();
-  }
-
-  public static Object enterBodyRead(Object source) {
-    if (inactive()) return null;
-    return RequestHooks.enterBodyRead(source);
-  }
-
-  public static Object enterBodyRead(Object source, Buffer buffer) {
-    if (inactive()) return null;
-    return RequestHooks.enterBodyRead(source, buffer);
-  }
+  public static void beforeSyntheticHttpRequest(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h) { if (inactive()) return; RequestHooks.beforeSyntheticHttpRequest(m, u, q, p, h); }
+  public static void beforeSyntheticHttpRequestWithBody(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, String b) { if (inactive()) return; RequestHooks.beforeSyntheticHttpRequestWithBody(m, u, q, p, h, b); }
+  public static void beforeSyntheticJaasConfig(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, String b, Object c, String mech) { if (inactive()) return; }
+  public static void beforeSyntheticJwtVerificationFailure(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, String mech, String ex, String msg) { if (inactive()) return; RequestHooks.beforeSyntheticJwtVerificationFailure(m, u, q, p, h, mech, ex, msg); }
+  public static void beforeServletIncludeAttributes(Map<String, String> a, List<String> s) { if (inactive()) return; RequestHooks.beforeServletIncludeAttributes(a, s); }
+  public static void beforeSyntheticServletIncludeAttributes(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, Map<String, String> a, List<String> s) { if (inactive()) return; RequestHooks.beforeSyntheticServletIncludeAttributes(m, u, q, p, h, a, s); }
+  public static void beforeSparkSubmitDispatch(boolean c, Object r, Class<?> a) { if (inactive()) return; RequestHooks.beforeSparkSubmitDispatch(c, r, a); }
+  public static void afterYarnSubmitPrepared(Object p, Object r, Class<?> a) { if (inactive()) return; RequestHooks.afterYarnSubmitPrepared(p, r, a); }
+  public static void beforeRemoteJobSubmission(String m, String d) { if (inactive()) return; RequestHooks.beforeRemoteJobSubmission(m, d); }
+  public static void exitHttpRequest() { if (inactive()) return; RequestHooks.exitHttpRequest(); }
+  public static Object enterBodyRead(Object s) { if (inactive()) return null; return RequestHooks.enterBodyRead(s); }
+  public static Object enterBodyRead(Object s, Buffer b) { if (inactive()) return null; return RequestHooks.enterBodyRead(s, b); }
 
   public static void abortBodyRead() { if (inactive()) return; RequestHooks.abortBodyRead(); }
   public static void exitBodyRead(int result, Object token) { if (inactive()) return; RequestHooks.exitBodyRead(result, token); }
@@ -312,6 +244,7 @@ public final class OhMyRaspHooks {
   public static void beforeFileReadObject(Object file) { if (inactive()) return; FileHooks.beforeFileReadObject(file); }
   public static void beforeFileWrite(String path) { if (inactive()) return; FileHooks.beforeFileWrite(path); }
   public static void beforeFileWrite(String path, List<String> stackClassNames) { if (inactive()) return; FileHooks.beforeFileWrite(path, stackClassNames); }
+  public static void inspectPlotWrite(PlotWrite attempt) { if (inactive()) return; FileHooks.inspectPlotWrite(attempt); }
   public static void beforeWindowsStreamWrite(String path, int writeAccess) { if (inactive()) return; FileHooks.beforeWindowsStreamWrite(path, writeAccess); }
   public static void beforeFileWriteObject(Object file) { if (inactive()) return; FileHooks.beforeFileWriteObject(file); }
   public static void beforeFileDelete(Object file) { if (inactive()) return; FileHooks.beforeFileDelete(file); }

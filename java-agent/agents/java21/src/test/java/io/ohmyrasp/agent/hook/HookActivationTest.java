@@ -71,7 +71,7 @@ final class HookActivationTest {
   private static final Set<String> TOKEN_EXITS = Set.of(
       "AttachmentFileRead.endRead", "AttachmentFileRead.endReference", "HostDirectory.visited", "HostReadPath.endFacade",
       "HttpTransportObservation.exitAcquisition", "JmxWriteScope.exit", "LookupRoute.exit", "MultipartFilename.exit",
-      "MyBatisSqlTrace.exitStatement", "ProcessLaunch.exit", "SpringProcessInit.exitInit", "SpringProcessInit.exitParse",
+      "MyBatisSqlTrace.exitStatement", "PlotWrite.finished", "ProcessLaunch.exit", "SpringProcessInit.exitInit", "SpringProcessInit.exitParse",
       "XmlRpcReadScope.exit");
 
   /**

@@ -53,13 +53,21 @@
     {
       "canonical_id": "command_dnslog",
       "hook": "command",
-      "aliases": [],
+      "aliases": [
+        "java8_command_dnslog",
+        "java11_command_dnslog",
+        "java17_command_dnslog"
+      ],
       "default_policy": true
     },
     {
       "canonical_id": "command_error",
       "hook": "command",
-      "aliases": [],
+      "aliases": [
+        "java8_command_error",
+        "java11_command_error",
+        "java17_command_error"
+      ],
       "default_policy": true
     },
     {
@@ -581,7 +589,11 @@
     {
       "canonical_id": "request_default_credential",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_default_credential",
+        "java11_request_default_credential",
+        "java17_request_default_credential"
+      ],
       "default_policy": false
     },
     {
@@ -607,37 +619,61 @@
     {
       "canonical_id": "request_dynamic_script_config",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_dynamic_script_config",
+        "java11_request_dynamic_script_config",
+        "java17_request_dynamic_script_config"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_empty_credential_bypass",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_empty_credential_bypass",
+        "java11_request_empty_credential_bypass",
+        "java17_request_empty_credential_bypass"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_expression_header",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_expression_header",
+        "java11_request_expression_header",
+        "java17_request_expression_header"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_expression_parameter",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_expression_parameter",
+        "java11_request_expression_parameter",
+        "java17_request_expression_parameter"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_expression_parameter_name",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_expression_parameter_name",
+        "java11_request_expression_parameter_name",
+        "java17_request_expression_parameter_name"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_expression_path",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_expression_path",
+        "java11_request_expression_path",
+        "java17_request_expression_path"
+      ],
       "default_policy": false
     },
     {
@@ -679,19 +715,31 @@
     {
       "canonical_id": "request_java_bean_pollution",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_java_bean_pollution",
+        "java11_request_java_bean_pollution",
+        "java17_request_java_bean_pollution"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_jndi_lookup",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_jndi_lookup",
+        "java11_request_jndi_lookup",
+        "java17_request_jndi_lookup"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_json_patch_expression",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_json_patch_expression",
+        "java11_request_json_patch_expression",
+        "java17_request_json_patch_expression"
+      ],
       "default_policy": false
     },
     {
@@ -707,7 +755,11 @@
     {
       "canonical_id": "request_message_selector_expression",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_message_selector_expression",
+        "java11_request_message_selector_expression",
+        "java17_request_message_selector_expression"
+      ],
       "default_policy": false
     },
     {
@@ -733,19 +785,31 @@
     {
       "canonical_id": "request_plot_command_injection",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_plot_command_injection",
+        "java11_request_plot_command_injection",
+        "java17_request_plot_command_injection"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_remote_content_stream",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_remote_content_stream",
+        "java11_request_remote_content_stream",
+        "java17_request_remote_content_stream"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_remote_import_script_write",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_remote_import_script_write",
+        "java11_request_remote_import_script_write",
+        "java17_request_remote_import_script_write"
+      ],
       "default_policy": false
     },
     {
@@ -761,7 +825,11 @@
     {
       "canonical_id": "request_repository_webroot_write",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_repository_webroot_write",
+        "java11_request_repository_webroot_write",
+        "java17_request_repository_webroot_write"
+      ],
       "default_policy": false
     },
     {
@@ -773,7 +841,11 @@
     {
       "canonical_id": "request_scheduler_shell_job",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_scheduler_shell_job",
+        "java11_request_scheduler_shell_job",
+        "java17_request_scheduler_shell_job"
+      ],
       "default_policy": false
     },
     {
@@ -785,19 +857,31 @@
     {
       "canonical_id": "request_serialized_client_state",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_serialized_client_state",
+        "java11_request_serialized_client_state",
+        "java17_request_serialized_client_state"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_server_side_script_put",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_server_side_script_put",
+        "java11_request_server_side_script_put",
+        "java17_request_server_side_script_put"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_setup_state_reset",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_setup_state_reset",
+        "java11_request_setup_state_reset",
+        "java17_request_setup_state_reset"
+      ],
       "default_policy": false
     },
     {
@@ -815,13 +899,21 @@
     {
       "canonical_id": "request_template_loader_enable",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_template_loader_enable",
+        "java11_request_template_loader_enable",
+        "java17_request_template_loader_enable"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_template_parameter",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_template_parameter",
+        "java11_request_template_parameter",
+        "java17_request_template_parameter"
+      ],
       "default_policy": false
     },
     {
@@ -837,7 +929,11 @@
     {
       "canonical_id": "request_typed_parameter_deserialization",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_typed_parameter_deserialization",
+        "java11_request_typed_parameter_deserialization",
+        "java17_request_typed_parameter_deserialization"
+      ],
       "default_policy": false
     },
     {
@@ -853,19 +949,31 @@
     {
       "canonical_id": "request_upload_filename_override",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_upload_filename_override",
+        "java11_request_upload_filename_override",
+        "java17_request_upload_filename_override"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_xml_polymorphic_gadget",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_xml_polymorphic_gadget",
+        "java11_request_xml_polymorphic_gadget",
+        "java17_request_xml_polymorphic_gadget"
+      ],
       "default_policy": false
     },
     {
       "canonical_id": "request_xxe_payload",
       "hook": "request",
-      "aliases": [],
+      "aliases": [
+        "java8_request_xxe_payload",
+        "java11_request_xxe_payload",
+        "java17_request_xxe_payload"
+      ],
       "default_policy": false
     },
     {
@@ -900,7 +1008,11 @@
     {
       "canonical_id": "sql_derby_code_execution",
       "hook": "sql",
-      "aliases": [],
+      "aliases": [
+        "java8_sql_derby_code_execution",
+        "java11_sql_derby_code_execution",
+        "java17_sql_derby_code_execution"
+      ],
       "default_policy": false
     },
     {
@@ -912,7 +1024,11 @@
     {
       "canonical_id": "sql_h2_code_execution",
       "hook": "sql",
-      "aliases": [],
+      "aliases": [
+        "java8_sql_h2_code_execution",
+        "java11_sql_h2_code_execution",
+        "java17_sql_h2_code_execution"
+      ],
       "default_policy": false
     },
     {
@@ -973,7 +1089,11 @@
     {
       "canonical_id": "ssrf_common",
       "hook": "ssrf",
-      "aliases": [],
+      "aliases": [
+        "java8_ssrf_common",
+        "java11_ssrf_common",
+        "java17_ssrf_common"
+      ],
       "default_policy": true
     },
     {
@@ -989,13 +1109,21 @@
     {
       "canonical_id": "ssrf_obfuscate",
       "hook": "ssrf",
-      "aliases": [],
+      "aliases": [
+        "java8_ssrf_obfuscate",
+        "java11_ssrf_obfuscate",
+        "java17_ssrf_obfuscate"
+      ],
       "default_policy": true
     },
     {
       "canonical_id": "ssrf_protocol",
       "hook": "ssrf",
-      "aliases": [],
+      "aliases": [
+        "java8_ssrf_protocol",
+        "java11_ssrf_protocol",
+        "java17_ssrf_protocol"
+      ],
       "default_policy": true
     },
     {
@@ -1064,7 +1192,10 @@
         "file_generated_plot_script_command",
         "java8_file_generated_plot_script_command",
         "java11_file_generated_plot_script_command",
-        "java17_file_generated_plot_script_command"
+        "java17_file_generated_plot_script_command",
+        "java8_writeFile_generated_script",
+        "java11_writeFile_generated_script",
+        "java17_writeFile_generated_script"
       ],
       "default_policy": false
     },
@@ -1122,7 +1253,11 @@
     {
       "canonical_id": "xpath_runtime",
       "hook": "xpath",
-      "aliases": [],
+      "aliases": [
+        "java8_xpath_runtime",
+        "java11_xpath_runtime",
+        "java17_xpath_runtime"
+      ],
       "default_policy": false
     },
     {

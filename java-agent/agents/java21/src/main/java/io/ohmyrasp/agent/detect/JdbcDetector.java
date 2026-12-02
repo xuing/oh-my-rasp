@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.detect.RequestJson.JsonStringField;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.redact.EventRedactor;
+import io.ohmyrasp.agent.sql.JdbcCodeLoadingRules;
 import io.ohmyrasp.agent.sql.MysqlDeserializationUrl;
 import io.ohmyrasp.agent.sql.SqlStatement;
 import java.util.List;
@@ -20,27 +21,6 @@ import java.util.regex.Pattern;
 /** Classify JDBC statements, connection options and database error signals. */
 public final class JdbcDetector {
   private JdbcDetector() {}
-
-  private static final Pattern H2_CODE_CONTAINER =
-      Pattern.compile("(?is)\\bcreate\\s+(?:alias|trigger)\\b");
-
-  private static final Pattern H2_CODE_PRIMITIVE =
-      Pattern.compile(
-          "(?is)(?:java\\.lang\\.runtime|runtime\\s*\\.\\s*getruntime\\s*\\(|processbuilder|scriptenginemanager|javax\\.naming\\.initialcontext|urlclassloader|//\\s*javascript)");
-
-  private static final Pattern H2_REMOTE_RUNSCRIPT =
-      Pattern.compile("(?is)\\brunscript\\s+from\\s+['\"]?\\s*(?:https?|ftp|jar|ldap|rmi)://");
-
-  private static final Pattern H2_INIT_SETTING = Pattern.compile("(?is)(?:^|;)\\s*init\\s*=");
-
-  private static final Pattern DERBY_JAR_OPERATION =
-      Pattern.compile("(?is)(?:\\bsqlj\\s*\\.\\s*(?:install|replace)_jar\\s*\\(|"
-          + "\\bsyscs_util\\s*\\.\\s*syscs_set_database_property\\s*\\(\\s*['\"]derby\\.database\\.classpath['\"])");
-
-  private static final Pattern DERBY_ROUTINE_LANGUAGE =
-      Pattern.compile("(?i)\\b(?:language\\s+java|parameter\\s+style\\s+java)\\b");
-
-  private static final Pattern DERBY_EXTERNAL_NAME = Pattern.compile("(?i)\\bexternal\\s+name\\b");
 
   public static Optional<Detection> detectSql(String query, RequestContext request) {
     return detectSql(query, request, null);
@@ -76,8 +56,7 @@ public final class JdbcDetector {
               request,
               Map.of("query", abbreviateSql(query))));
     }
-    if (statement.hasCommand(H2_REMOTE_RUNSCRIPT)
-        || statement.definesSourceMatching(H2_CODE_CONTAINER, H2_CODE_PRIMITIVE)) {
+    if (JdbcCodeLoadingRules.isDangerousH2Sql(statement)) {
       return Optional.of(
           Detection.log(
               "sql",
@@ -87,9 +66,9 @@ public final class JdbcDetector {
               request,
               Map.of("query", abbreviateSql(query))));
     }
-    if (request.active() && (statement.matches(DERBY_JAR_OPERATION)
-        || statement.hasClausesInOneCommand(DERBY_ROUTINE_LANGUAGE, DERBY_EXTERNAL_NAME))) {
-      boolean requestControlled = request.hasParameterIn(query);
+    if (JdbcCodeLoadingRules.isDerbyJarSqlOperation(statement)
+        || (request.active() && JdbcCodeLoadingRules.isDerbyJavaRoutineSql(statement))) {
+      boolean requestControlled = request.active() && request.hasParameterIn(query);
       return Optional.of(
           Detection.log(
               "sql",
@@ -149,14 +128,24 @@ public final class JdbcDetector {
     }
     String normalized = lower(url);
     if (normalized.startsWith("jdbc:h2:")
-        && H2_INIT_SETTING.matcher(url).find()
-        && h2DangerousSql(url)) {
+        && JdbcCodeLoadingRules.H2_INIT_SETTING.matcher(url).find()
+        && JdbcCodeLoadingRules.isDangerousH2SqlText(url)) {
       return Optional.of(
           Detection.log(
               "jdbc",
               "jdbc_h2_init",
               95,
               "H2 JDBC URL uses INIT to load script or executable Java code",
+              request,
+              Map.of("url", abbreviate(url))));
+    }
+    if (JdbcCodeLoadingRules.isDangerousDerbyJdbcUrl(url)) {
+      return Optional.of(
+          Detection.log(
+              "jdbc",
+              "jdbc_derby_code_loading",
+              90,
+              "Derby JDBC URL enables Java code loading",
               request,
               Map.of("url", abbreviate(url))));
     }
@@ -323,21 +312,12 @@ public final class JdbcDetector {
     };
   }
 
-  private static boolean h2DangerousSql(String value) {
-    if (value == null || value.isBlank()) {
-      return false;
-    }
-    return H2_REMOTE_RUNSCRIPT.matcher(value).find()
-        || (H2_CODE_CONTAINER.matcher(value).find() && H2_CODE_PRIMITIVE.matcher(value).find());
-  }
-
-
   static boolean h2JdbcInitConfig(String value) {
     if (value == null || value.isBlank()) {
       return false;
     }
     return lower(value).contains("jdbc:h2:")
-        && H2_INIT_SETTING.matcher(value).find()
-        && h2DangerousSql(value);
+        && JdbcCodeLoadingRules.H2_INIT_SETTING.matcher(value).find()
+        && JdbcCodeLoadingRules.isDangerousH2SqlText(value);
   }
 }

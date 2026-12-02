@@ -16,8 +16,8 @@ effect = "block"
 rule = "writeFile_generated_script"
 
 [case.backport]
-effect = "none"
-why = "the backports watch plot directives written through FileOutputStream only, not through Files.write"
+effect = "block"
+rule = "writeFile_generated_script"
 
 [[case]]
 name = "request-shell-script-exec"
@@ -37,8 +37,8 @@ effect = "block"
 rule = "writeFile_generated_script"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no generated-script rule, and their script-write rule needs a web root or a ../ in the path"
+effect = "block"
+rule = "writeFile_generated_script"
 
 [[case]]
 name = "plot-system-call-outside-request"
@@ -53,7 +53,7 @@ why = "the primary decides generated scripts only inside an HTTP request"
 
 [case.backport]
 effect = "none"
-why = "the backports watch plot directives written through FileOutputStream only, not through Files.write"
+why = "the backports decide generated scripts via Files.write only inside an HTTP request"
 
 [[case]]
 name = "benign-request-plot-range"

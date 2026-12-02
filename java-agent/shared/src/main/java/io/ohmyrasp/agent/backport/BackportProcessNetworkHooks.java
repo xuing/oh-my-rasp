@@ -6,11 +6,14 @@ import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
 import io.ohmyrasp.agent.net.HttpTransportObservation;
 import io.ohmyrasp.agent.net.NetworkHost;
+import io.ohmyrasp.agent.net.OutboundUrlRules;
 import io.ohmyrasp.agent.process.PosixShellCommand;
 import io.ohmyrasp.agent.process.WindowsShellCommand;
 import io.ohmyrasp.agent.process.ProcessLaunchIndicators;
 import io.ohmyrasp.agent.process.ShellControlSource;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.rules.general.CallbackDomain;
+import io.ohmyrasp.agent.rules.general.CommandDestination;
 import io.ohmyrasp.agent.rules.product.solr.SolrExecutableListener;
 import java.net.URL;
 import java.util.ArrayList;
@@ -609,6 +612,23 @@ final class BackportProcessNetworkHooks {
             "Request input matches control syntax in the inline command", "command", joined, "request_shell_syntax");
       }
     }
+    String callbackHost = CommandDestination.callbackHost(argv);
+    if (callbackHost != null) {
+      return new Finding(
+          rule("command_dnslog"),
+          95,
+          "Network tool has a callback domain as a destination argument",
+          "command",
+          joined);
+    }
+    if (posix != null && posix.hasUnclosedQuote()) {
+      return new Finding(
+          rule("command_error"),
+          75,
+          "Command contains suspicious shell syntax",
+          "command",
+          joined);
+    }
     return null;
   }
 
@@ -729,7 +749,22 @@ final class BackportProcessNetworkHooks {
 
   static Finding classifyUrlOpen(Object url, List<String> requestUrls, String peer, boolean redirected) {
     UrlParts parts = urlParts(url);
-    if (parts == null || parts.host.length() == 0) {
+    if (parts == null) {
+      return null;
+    }
+    if (OutboundUrlRules.isDangerousProtocol(parts.scheme)
+        && !"file".equals(parts.scheme)
+        && !OutboundUrlRules.isLocalArchiveUrl(parts.fullUrl, parts.scheme)
+        && (!"jar".equals(parts.scheme)
+            || (DISPATCH.inRequest() && HttpTransportObservation.archiveAddress(parts.fullUrl) == null))) {
+      return new Finding(
+          rule("ssrf_protocol"),
+          90,
+          "Outbound request uses a dangerous protocol: " + parts.scheme,
+          "url",
+          abbreviate(parts.fullUrl, 1200));
+    }
+    if (parts.host.length() == 0) {
       return null;
     }
     if (NetworkHost.isMetadata(parts.host) || (peer != null && NetworkHost.isMetadata(peer))) {
@@ -758,6 +793,22 @@ final class BackportProcessNetworkHooks {
           "url",
           abbreviate(parts.fullUrl, 1200));
     }
+    if (CallbackDomain.matches(parts.host)) {
+      return new Finding(
+          rule("ssrf_common"),
+          90,
+          "Outbound request targets a callback collection domain",
+          "url",
+          abbreviate(parts.fullUrl, 1200));
+    }
+    if (OutboundUrlRules.looksObfuscatedHost(parts.host)) {
+      return new Finding(
+          rule("ssrf_obfuscate"),
+          80,
+          "Outbound request host appears obfuscated",
+          "url",
+          abbreviate(parts.fullUrl, 1200));
+    }
     return null;
   }
 
@@ -772,12 +823,13 @@ final class BackportProcessNetworkHooks {
       String rawPath = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
       int port = uri.getPort() < 0 ? ("https".equals(protocol) ? 443 : 80) : uri.getPort();
       String query = uri.getRawQuery();
-      return new UrlParts(host, rawPath, HttpTransportObservation.address(uri),
+      return new UrlParts(protocol, host, rawPath, HttpTransportObservation.address(uri),
           protocol + "://" + NetworkHost.destinationKey(host) + ":" + port + rawPath + (query == null ? "" : "?" + query));
     }
     if (value instanceof URL) {
       URL url = (URL) value;
       return new UrlParts(
+          lower(url.getProtocol()),
           normalizeHost(url.getHost()),
           url.getPath() == null || url.getPath().length() == 0 ? "/" : url.getPath(),
           HttpTransportObservation.isHttp(url) ? HttpTransportObservation.address(url) : String.valueOf(url),
@@ -786,6 +838,7 @@ final class BackportProcessNetworkHooks {
     try {
       URL url = new URL(String.valueOf(value));
       return new UrlParts(
+          lower(url.getProtocol()),
           normalizeHost(url.getHost()),
           url.getPath() == null || url.getPath().length() == 0 ? "/" : url.getPath(),
           HttpTransportObservation.isHttp(url) ? HttpTransportObservation.address(url) : String.valueOf(url),
@@ -830,12 +883,14 @@ final class BackportProcessNetworkHooks {
   }
 
   static final class UrlParts {
+    final String scheme;
     final String host;
     final String path;
     final String fullUrl;
     final String comparisonKey;
 
-    UrlParts(String host, String path, String fullUrl, String comparisonKey) {
+    UrlParts(String scheme, String host, String path, String fullUrl, String comparisonKey) {
+      this.scheme = scheme == null ? "" : scheme;
       this.host = host;
       this.path = path;
       this.fullUrl = fullUrl;

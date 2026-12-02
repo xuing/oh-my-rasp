@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
 import io.ohmyrasp.agent.file.EscapingPath;
+import io.ohmyrasp.agent.file.GeneratedScriptRules;
 import io.ohmyrasp.agent.file.HostReadPath;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
 import io.ohmyrasp.agent.file.HostDirectory;
@@ -34,6 +35,8 @@ final class BackportFileHooks {
   private static final int ORD_DIRECTORY_USERINPUT = RuleIds.ordinalOf("directory_userinput");
   private static final int ORD_DELETEFILE_USERINPUT = RuleIds.ordinalOf("deleteFile_userinput");
   private static final int ORD_WRITEFILE_SCRIPT = RuleIds.ordinalOf("writeFile_script");
+  private static final int ORD_WRITEFILE_GENERATED_SCRIPT =
+      RuleIds.ordinalOf("writeFile_generated_script");
   private static final int ORD_ARCHIVE_TRAVERSAL = RuleIds.ordinalOf("archive_traversal");
 
   private BackportFileHooks() {}
@@ -320,6 +323,43 @@ final class BackportFileHooks {
   static void beforeNioFileWrite(Object path) {
     if (inactive()) return;
     beforeFileWrite(path);
+  }
+
+  static void beforeGeneratedScriptFileWrite(Object path, Object content) {
+    if (inactive()) return;
+    if (RaspRuntime.inOwnIo() || RaspRuntime.detectionOff()) return;
+    if (!HostReadPath.isHostPath(path)) return;
+    RequestSnapshot request = currentRequest();
+    if (request == null) return;
+    String text = generatedScriptText(content);
+    if (text.length() == 0) return;
+    String normalizedPath = normalizePath(pathValue(path));
+    long started = System.nanoTime();
+    if (!GeneratedScriptRules.matchesRequestGeneratedScript(normalizedPath, text, request.inputValues())) {
+      recordRuleTiming(ORD_WRITEFILE_GENERATED_SCRIPT, false, started);
+      return;
+    }
+    Finding finding = new Finding(
+        rule("writeFile_generated_script"),
+        90,
+        "Request-controlled generated script contains an interpreter execution primitive",
+        "path",
+        abbreviate(normalizedPath, 1200));
+    emitFileFinding(finding, LAST_LOGGED_FILE_WRITE, "Files.write", ORD_WRITEFILE_GENERATED_SCRIPT, started);
+  }
+
+  private static String generatedScriptText(Object content) {
+    if (content instanceof byte[]) {
+      byte[] bytes = (byte[]) content;
+      int len = Math.min(bytes.length, 8192);
+      return len <= 0 ? "" : new String(bytes, 0, len, java.nio.charset.StandardCharsets.UTF_8);
+    }
+    if (content instanceof CharSequence) {
+      CharSequence chars = (CharSequence) content;
+      int len = Math.min(chars.length(), 8192);
+      return len <= 0 ? "" : chars.subSequence(0, len).toString();
+    }
+    return "";
   }
 
   static void beforeNioByteChannelOpen(Object path, Object options) {

@@ -11,8 +11,9 @@ rule = "ssrf_obfuscate"
 why = "the primary blocks this only inside an HTTP request: ssrf_obfuscate is one of the rules too broad to block without a request that supplied the input, on every line that has it"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports do not check how an outbound host is written"
+effect = "log"
+rule = "ssrf_obfuscate"
+why = "the backports block this only inside an HTTP request: ssrf_obfuscate is one of the rules too broad to block without a request that supplied the input, on every line that has it"
 
 [[case]]
 name = "hex-loopback-in-request"
@@ -32,8 +33,8 @@ effect = "block"
 rule = "ssrf_obfuscate"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports do not check how an outbound host is written"
+effect = "block"
+rule = "ssrf_obfuscate"
 
 [[case]]
 name = "benign-dotted-loopback"

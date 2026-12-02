@@ -14,8 +14,8 @@ effect = "block"
 rule = "request_dynamic_script_config"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no request-entry rule for this input"
+effect = "block"
+rule = "request_dynamic_script_config"
 
 [[case]]
 name = "benign-jenkins-check-script"
@@ -51,5 +51,5 @@ effect = "block"
 rule = "request_dynamic_script_config"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no request-entry rule for this input"
+effect = "block"
+rule = "request_dynamic_script_config"

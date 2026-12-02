@@ -231,7 +231,7 @@ final class BackportRequestHooks {
       BodyState state = BodyState.of(body);
       Map<Object, Object> merged = BackportRequestBody.withParameters(request.entryParameters, snapshot.values());
       Map<Object, Object> bodyOnly = BackportRequestBody.withParameters(null, snapshot.values());
-      List<Finding> findings = bodyFindings(servletRequest, merged, bodyOnly, request.admitted);
+      List<Finding> findings = bodyFindings(servletRequest, merged, bodyOnly, snapshot.text(), request.admitted);
       if (findings.isEmpty()) {
         recordRuleTiming(ORD_REQUEST_PATH_CONFUSION, false, started);
         return;
@@ -279,6 +279,11 @@ final class BackportRequestHooks {
    * The rules that read only the request line, cookies or headers decided at the servlet entry.
    */
   static List<Finding> bodyFindings(Object request, Map<?, ?> merged, Map<?, ?> bodyOnly, Finding admitted) {
+    return bodyFindings(request, merged, bodyOnly, "", admitted);
+  }
+
+  static List<Finding> bodyFindings(
+      Object request, Map<?, ?> merged, Map<?, ?> bodyOnly, String bodyText, Finding admitted) {
     List<Finding> found = new ArrayList<Finding>(2);
     if (request == null) return found;
     String uri = requestUri(request);
@@ -290,7 +295,35 @@ final class BackportRequestHooks {
       Finding ofBody = parameterRule(rule, request, uri, query, bodyOnly);
       if (ofBody != null && !sameFinding(admitted, ofBody) && !sameFinding(withBody, ofBody)) found.add(ofBody);
     }
+    String safeBody = bodyText == null ? "" : bodyText;
+    List<io.ohmyrasp.agent.rules.request.RequestRuleMatch> sharedMerged =
+        io.ohmyrasp.agent.rules.request.SharedRequestEvaluator.evaluateAll(
+            buildHttpRequestInput(request, uri, query, merged, safeBody));
+    for (int i = 0; i < sharedMerged.size(); i++) {
+      Finding candidate = toFinding(sharedMerged.get(i));
+      if (!sameFinding(admitted, candidate) && !containsFinding(found, candidate)) {
+        found.add(candidate);
+      }
+    }
+    List<io.ohmyrasp.agent.rules.request.RequestRuleMatch> sharedBody =
+        io.ohmyrasp.agent.rules.request.SharedRequestEvaluator.evaluateAll(
+            buildHttpRequestInput(request, uri, query, bodyOnly, safeBody));
+    for (int i = 0; i < sharedBody.size(); i++) {
+      Finding candidate = toFinding(sharedBody.get(i));
+      if (!sameFinding(admitted, candidate) && !containsFinding(found, candidate)) {
+        found.add(candidate);
+      }
+    }
     return found;
+  }
+
+  private static boolean containsFinding(List<Finding> found, Finding candidate) {
+    for (int i = 0; i < found.size(); i++) {
+      if (sameFinding(found.get(i), candidate)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static final int PARAMETER_RULES = 5;

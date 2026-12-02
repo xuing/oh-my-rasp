@@ -10,15 +10,15 @@
     "daemon/src/decision/": 67590,
     "daemon/src/uploader.rs": 4817,
     "daemon/src/uploader/": 37404,
-    "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": 29234,
-    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/": 194000,
+    "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": 28858,
+    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/": 193965,
     "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java": 16800,
-    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 20026
+    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 19621
   },
   "invariants": {
     "fp_report_false_positives": 0,
     "hook_registry_instanceof": 0,
     "registry_unmapped_primary": 0,
-    "rule_cases_divergences": 61
+    "rule_cases_divergences": 0
   }
 }

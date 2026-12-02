@@ -2,7 +2,7 @@
 
 > **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources.
 
-The `ohmyrasp-java8` package installs the `ohmyrasp-java8` Java upatch: a standalone, daemonless OhMyRASP runtime self-protection agent targeting **Java 8** JVMs (classfile version `<= 52`). It covers **25 ASM transformer families** and **45 detection algorithms**, validated against **98** Vulhub scripts that run the exploit on `java8`.
+The `ohmyrasp-java8` package installs the `ohmyrasp-java8` Java upatch: a standalone, daemonless OhMyRASP runtime self-protection agent targeting **Java 8** JVMs (classfile version `<= 52`). It covers **25 ASM transformer families** and **79 detection algorithms**, validated against **98** Vulhub scripts that run the exploit on `java8`.
 
 This package is for hosts pinned to one Java version; the universal package [`ohmyrasp`](../ohmyrasp/README.md) starts the line that fits each JVM of a mixed host. It starts its line on **Java 8 only**; on any other Java it writes one `ohmyrasp-agent-skipped` JSON line to stderr and the JVM starts without this agent.
 
@@ -20,11 +20,13 @@ This package is for hosts pinned to one Java version; the universal package [`oh
 | **Expression Engines, Scripting, ClassLoading & JMX** | Inspects Nashorn/Rhino `ScriptEngine`, JEXL, Jakarta/JSP EL, `JavacTool`/Janino compilation, remote `URLClassLoader`/`RMIClassLoader` codebases, and mutating JMX MBean invocations. | `Java8ClassLoaderTransformer`, `Java8ScriptEngineTransformer`, `Java8JexlTransformer`, `Java8ElTransformer`, `Java8JavaCompilationTransformer`, `Java8JmxTransformer` |
 | **Other / Newly Added** | Additional ASM instrumentation hooks detected in agent sources. | `Java8RequestBodyTransformer` |
 
-<details><summary>All detection algorithm IDs (45)</summary>
+<details><summary>All detection algorithm IDs (79)</summary>
 
 - `java8_archive_entry_traversal_write`
 - `java8_base64_avx512_tail_underflow`
 - `java8_classloader_remote_codebase`
+- `java8_command_dnslog`
+- `java8_command_error`
 - `java8_command_execution_exploit_primitive`
 - `java8_command_execution_shell_meta`
 - `java8_deserialization_fastjson_resource_url`
@@ -46,26 +48,58 @@ This package is for hosts pinned to one Java version; the universal package [`oh
 - `java8_jmx_script_file_write`
 - `java8_jndi_remote_lookup`
 - `java8_request_debug_process_launch`
+- `java8_request_default_credential`
 - `java8_request_default_crypto_cookie`
 - `java8_request_default_jwt_secret`
+- `java8_request_dynamic_script_config`
+- `java8_request_empty_credential_bypass`
+- `java8_request_expression_header`
+- `java8_request_expression_parameter`
+- `java8_request_expression_parameter_name`
+- `java8_request_expression_path`
 - `java8_request_forged_include_attribute`
 - `java8_request_internal_forward`
 - `java8_request_internal_identity`
+- `java8_request_java_bean_pollution`
+- `java8_request_jndi_lookup`
+- `java8_request_json_patch_expression`
 - `java8_request_jwt_verification_failure`
+- `java8_request_message_selector_expression`
 - `java8_request_ogc_filter_sql_injection`
 - `java8_request_path_confusion`
+- `java8_request_plot_command_injection`
+- `java8_request_remote_content_stream`
+- `java8_request_remote_import_script_write`
 - `java8_request_remote_job_submission`
+- `java8_request_repository_webroot_write`
+- `java8_request_scheduler_shell_job`
+- `java8_request_serialized_client_state`
+- `java8_request_server_side_script_put`
 - `java8_request_session_file_deserialization`
+- `java8_request_setup_state_reset`
+- `java8_request_template_loader_enable`
+- `java8_request_template_parameter`
 - `java8_request_template_source`
+- `java8_request_typed_parameter_deserialization`
 - `java8_request_typed_payload_deserialization`
+- `java8_request_upload_filename_override`
+- `java8_request_xml_polymorphic_gadget`
+- `java8_request_xxe_payload`
 - `java8_script_engine_runtime_execution`
+- `java8_sql_derby_code_execution`
+- `java8_sql_h2_code_execution`
 - `java8_sql_identifier_injection`
 - `java8_sql_statement_injection`
 - `java8_ssrf_cloud_metadata`
+- `java8_ssrf_common`
 - `java8_ssrf_loopback_admin`
+- `java8_ssrf_obfuscate`
+- `java8_ssrf_protocol`
 - `java8_ssrf_request_parameter_url`
+- `java8_writeFile_generated_script`
 - `java8_xml_decoder_runtime_execution`
 - `java8_xml_decoder_script_file_write`
+- `java8_xpath_runtime`
 - `java8_xxe_external_entity_protocol`
 
 </details>

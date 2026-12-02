@@ -23,6 +23,8 @@ public final class Java11FileTransformer implements ClassFileTransformer {
       Method.getMethod("void beforeFileWrite(java.lang.Object)");
   private static final Method BEFORE_NIO_FILE_WRITE =
       Method.getMethod("void beforeNioFileWrite(java.lang.Object)");
+  private static final Method BEFORE_GENERATED_SCRIPT_WRITE =
+      Method.getMethod("void beforeGeneratedScriptFileWrite(java.lang.Object, java.lang.Object)");
 
   @Override
   public byte[] transform(
@@ -122,6 +124,18 @@ public final class Java11FileTransformer implements ClassFileTransformer {
       if (channel || isNioPathFirstRead(name, descriptor)) {
         return io.ohmyrasp.agent.file.FacadeReadVisitor.wrap(methodVisitor, access, name, descriptor, HOOKS, channel);
       }
+      if (isNioGeneratedScriptWrite(name, descriptor)) {
+        return new AdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
+          @Override
+          protected void onMethodEnter() {
+            loadArg(0);
+            loadArg(1);
+            invokeStatic(HOOKS, BEFORE_GENERATED_SCRIPT_WRITE);
+            loadArg(0);
+            invokeStatic(HOOKS, BEFORE_NIO_FILE_WRITE);
+          }
+        };
+      }
       if (isNioPathFirstWrite(name, descriptor)) {
         return new AdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
           @Override
@@ -177,6 +191,12 @@ public final class Java11FileTransformer implements ClassFileTransformer {
           || "readAllLines".equals(name)
           || "lines".equals(name)
           || ("copy".equals(name) && descriptor.startsWith("(Ljava/nio/file/Path;Ljava/io/OutputStream;"));
+    }
+
+    private static boolean isNioGeneratedScriptWrite(String name, String descriptor) {
+      return ("write".equals(name) && descriptor.startsWith("(Ljava/nio/file/Path;[B"))
+          || ("writeString".equals(name)
+              && descriptor.startsWith("(Ljava/nio/file/Path;Ljava/lang/CharSequence;"));
     }
 
     private static boolean isNioPathFirstWrite(String name, String descriptor) {

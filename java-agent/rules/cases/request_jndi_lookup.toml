@@ -14,8 +14,8 @@ effect = "block"
 rule = "request_jndi_lookup"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no request-entry rule for this input"
+effect = "block"
+rule = "request_jndi_lookup"
 
 [[case]]
 name = "obfuscated-lookup-in-header"
@@ -32,8 +32,8 @@ effect = "block"
 rule = "request_jndi_lookup"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no request-entry rule for this input"
+effect = "block"
+rule = "request_jndi_lookup"
 
 [[case]]
 name = "benign-date-lookup-and-ldap-text"

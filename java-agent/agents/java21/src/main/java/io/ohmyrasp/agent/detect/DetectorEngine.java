@@ -227,6 +227,8 @@ public final class DetectorEngine {
                   "uri", abbreviate(request.uri()),
                   "method", request.method())))) return;
     }
+    Optional<Detection> sessionFileFinding = CredentialDetector.sessionFileCookieFinding(request);
+    if (sessionFileFinding.isPresent() && add(out, firstOnly, sessionFileFinding.orElseThrow())) return;
     Optional<InternalResourceMatch> internalResource = protectedInternalResourceRequest(request);
     if (internalResource.isPresent()) {
       InternalResourceMatch match = internalResource.orElseThrow();

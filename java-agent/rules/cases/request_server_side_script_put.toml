@@ -13,8 +13,8 @@ effect = "block"
 rule = "request_server_side_script_put"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no request-entry rule for this input"
+effect = "block"
+rule = "request_server_side_script_put"
 
 [[case]]
 name = "benign-put-text"

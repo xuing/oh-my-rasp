@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.loading.CodebaseUrls;
 import io.ohmyrasp.agent.loading.ClassDefinitionOrigin;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.rules.general.ExpressionSyntax;
 import io.ohmyrasp.agent.rules.product.beanshell.BeanShellTypes;
 import io.ohmyrasp.agent.jmx.JmxWriteScope;
 import io.ohmyrasp.agent.xml.XmlCatalogResolution;
@@ -41,6 +42,7 @@ final class BackportDeserExpressionHooks {
   private static final int ORD_SCRIPT_RUNTIME = RuleIds.ordinalOf("script_runtime");
   private static final int ORD_JEXL_RUNTIME = RuleIds.ordinalOf("jexl_runtime");
   private static final int ORD_EL_RUNTIME = RuleIds.ordinalOf("el_runtime");
+  private static final int ORD_XPATH_RUNTIME = RuleIds.ordinalOf("xpath_runtime");
   private static final int ORD_JAVA_COMPILE_RUNTIME = RuleIds.ordinalOf("java_compile_runtime");
   private static final int ORD_JMX_FILE_WRITE = RuleIds.ordinalOf("jmx_file_write");
   private static final int ORD_JMX_REMOTE_CONFIG = RuleIds.ordinalOf("jmx_remote_config");
@@ -247,6 +249,35 @@ final class BackportDeserExpressionHooks {
     appendEvent(finding, "UnifiedEL.evaluate", action);
     if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious EL evaluation");
+    }
+  }
+
+  static void beforeXPathExpression(String expression) {
+    if (inactive()) return;
+    if (RaspRuntime.detectionOff() || expression == null || expression.trim().length() == 0) return;
+    long started = System.nanoTime();
+    if (!ExpressionSyntax.containsRuntimeExpressionPrimitive("xpath", expression)) {
+      recordRuleTiming(ORD_XPATH_RUNTIME, false, started);
+      BackportSemanticHooks.probeExpression("XPath.evaluate", expression);
+      return;
+    }
+    Finding finding = new Finding(
+        rule("xpath_runtime"),
+        95,
+        "XPath expression evaluates a runtime execution capability",
+        "expression",
+        abbreviate(expression, 1200));
+    boolean block = shouldBlock(finding);
+    recordRuleTiming(finding.algorithm, block, started);
+    String action = block ? "block" : "log";
+    String previous = LAST_LOGGED_XPATH.get();
+    if (!block && repeats(finding.detailValue, previous)) {
+      return;
+    }
+    LAST_LOGGED_XPATH.set(finding.detailValue);
+    appendEvent(finding, "XPath.evaluate", action);
+    if (block) {
+      throw line().block("OhMyRASP " + line().displayName + " blocked suspicious XPath expression");
     }
   }
 

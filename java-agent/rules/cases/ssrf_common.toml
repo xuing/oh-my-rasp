@@ -10,8 +10,8 @@ effect = "block"
 rule = "ssrf_common"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no list of callback domains for outbound URLs"
+effect = "block"
+rule = "ssrf_common"
 
 [[case]]
 name = "callback-domain-in-request"
@@ -31,8 +31,8 @@ effect = "block"
 rule = "ssrf_common"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no list of callback domains for outbound URLs"
+effect = "block"
+rule = "ssrf_common"
 
 [[case]]
 name = "benign-partner-domain"

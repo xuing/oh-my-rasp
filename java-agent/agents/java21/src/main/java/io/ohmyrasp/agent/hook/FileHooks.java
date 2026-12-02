@@ -16,6 +16,7 @@ import io.ohmyrasp.agent.jmx.JmxWriteScope;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.rules.general.PlotWrite;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.xml.AttachmentFileRead;
 import io.ohmyrasp.agent.xml.XmlCatalogResolution;
@@ -203,6 +204,27 @@ final class FileHooks {
       throw blocked;
     } catch (Throwable throwable) {
       HookEmission.quiet("beforeFileWrite", throwable);
+    }
+  }
+
+  static void inspectPlotWrite(PlotWrite attempt) {
+    if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
+    if (attempt == null) return;
+    try {
+      if (!attempt.hasDirective() || HookEmission.detectionDisabled()) return;
+      long started = System.nanoTime();
+      HookEmission.emitTimed(
+          Optional.of(Detection.log(
+              "writeFile",
+              "writeFile_generated_script",
+              91,
+              "A plot directive reached its open output stream",
+              OhMyRaspHooks.currentRequest(),
+              Map.of("path", attempt.path(), "decision_basis", "plot_stream_write"))),
+          ORD_WRITEFILE_GENERATED_SCRIPT, started);
+    } catch (RuntimeException | Error failure) {
+      PlotWrite.cancelled(attempt);
+      throw failure;
     }
   }
 

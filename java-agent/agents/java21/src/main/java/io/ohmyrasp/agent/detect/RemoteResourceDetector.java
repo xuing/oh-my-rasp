@@ -19,8 +19,7 @@ import java.util.regex.Pattern;
 public final class RemoteResourceDetector {
   private RemoteResourceDetector() {}
 
-  static final Set<String> SSRF_PROTOCOLS =
-      Set.of("file", "gopher", "dict", "ftp", "ldap", "jar", "netdoc");
+  static final Set<String> SSRF_PROTOCOLS = io.ohmyrasp.agent.net.OutboundUrlRules.SSRF_PROTOCOLS;
 
   static final Set<String> JNDI_LOOKUP_PROTOCOLS =
       Set.of("ldap", "ldaps", "rmi", "dns", "iiop", "iiopname", "corba", "corbaname", "corbaloc", "nis");

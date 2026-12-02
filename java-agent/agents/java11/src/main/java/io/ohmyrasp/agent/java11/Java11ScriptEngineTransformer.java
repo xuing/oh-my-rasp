@@ -15,6 +15,8 @@ public final class Java11ScriptEngineTransformer implements ClassFileTransformer
   private static final Type HOOKS = Type.getType(Java11RaspHooks.class);
   private static final Method BEFORE_SCRIPT_EVAL =
       Method.getMethod("void beforeScriptEval(java.lang.String)");
+  private static final Method BEFORE_XPATH_EXPRESSION =
+      Method.getMethod("void beforeXPathExpression(java.lang.String)");
 
   @Override
   public byte[] transform(
@@ -45,7 +47,49 @@ public final class Java11ScriptEngineTransformer implements ClassFileTransformer
     return "javax/script/AbstractScriptEngine".equals(className)
         || "jdk/nashorn/api/scripting/NashornScriptEngine".equals(className)
         || "org/mozilla/javascript/Context".equals(className)
-        || className.endsWith("ScriptEngineImpl");
+        || className.endsWith("ScriptEngineImpl")
+        || isXPathImplementation(className);
+  }
+
+  private static boolean isXPathImplementation(String className) {
+    return "com/sun/org/apache/xpath/internal/jaxp/XPathImpl".equals(className)
+        || "com/sun/org/apache/xpath/internal/jaxp/XPathExpressionImpl".equals(className)
+        || "org/apache/xpath/jaxp/XPathImpl".equals(className)
+        || "org/apache/xpath/jaxp/XPathExpressionImpl".equals(className)
+        || "org/jaxen/BaseXPath".equals(className)
+        || "org/apache/commons/jxpath/JXPathContext".equals(className)
+        || "org/apache/commons/jxpath/ri/JXPathContextReferenceImpl".equals(className)
+        || "org/apache/commons/jxpath/ri/JXPathCompiledExpression".equals(className);
+  }
+
+  private static boolean isXPathEvaluationMethod(String methodName) {
+    return "evaluate".equals(methodName)
+        || "compile".equals(methodName)
+        || "<init>".equals(methodName)
+        || "getValue".equals(methodName)
+        || "setValue".equals(methodName)
+        || "iterate".equals(methodName)
+        || "selectNodes".equals(methodName)
+        || "selectSingleNode".equals(methodName)
+        || "removePath".equals(methodName)
+        || "createPath".equals(methodName)
+        || "createPathAndSetValue".equals(methodName);
+  }
+
+  private static int firstStringArgument(String descriptor) {
+    Type[] arguments;
+    try {
+      arguments = Type.getArgumentTypes(descriptor);
+    } catch (RuntimeException ignored) {
+      return -1;
+    }
+    for (int i = 0; i < arguments.length; i++) {
+      if (arguments[i].getSort() == Type.OBJECT
+          && "java/lang/String".equals(arguments[i].getInternalName())) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   private static final class ScriptEngineClassVisitor extends ClassVisitor {
@@ -60,8 +104,27 @@ public final class Java11ScriptEngineTransformer implements ClassFileTransformer
     public MethodVisitor visitMethod(
         int access, String name, String descriptor, String signature, String[] exceptions) {
       MethodVisitor methodVisitor = super.visitMethod(access, name, descriptor, signature, exceptions);
-      int scriptArg = scriptSourceArg(className, name, descriptor);
-      if (methodVisitor == null || (access & Opcodes.ACC_ABSTRACT) != 0 || scriptArg < 0) {
+      if (methodVisitor == null || (access & Opcodes.ACC_ABSTRACT) != 0) {
+        return methodVisitor;
+      }
+      if (isXPathImplementation(className)) {
+        if (!isXPathEvaluationMethod(name)) {
+          return methodVisitor;
+        }
+        final int xpathArg = firstStringArgument(descriptor);
+        if (xpathArg < 0) {
+          return methodVisitor;
+        }
+        return new AdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
+          @Override
+          protected void onMethodEnter() {
+            loadArg(xpathArg);
+            invokeStatic(HOOKS, BEFORE_XPATH_EXPRESSION);
+          }
+        };
+      }
+      final int scriptArg = scriptSourceArg(className, name, descriptor);
+      if (scriptArg < 0) {
         return methodVisitor;
       }
       return new AdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {

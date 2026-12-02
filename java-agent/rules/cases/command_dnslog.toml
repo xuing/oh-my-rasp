@@ -11,8 +11,8 @@ effect = "block"
 rule = "command_dnslog"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no list of callback domains for process arguments"
+effect = "block"
+rule = "command_dnslog"
 
 [[case]]
 name = "callback-domain-lookup-in-request"
@@ -33,8 +33,8 @@ effect = "block"
 rule = "command_dnslog"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no list of callback domains for process arguments"
+effect = "block"
+rule = "command_dnslog"
 
 [[case]]
 name = "benign-partner-domain"

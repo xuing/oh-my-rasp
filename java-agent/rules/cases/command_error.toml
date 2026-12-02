@@ -10,8 +10,8 @@ effect = "block"
 rule = "command_error"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports do not check the quoting of a shell program"
+effect = "block"
+rule = "command_error"
 
 [[case]]
 name = "unclosed-quote-in-request"
@@ -31,8 +31,8 @@ effect = "block"
 rule = "command_error"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports do not check the quoting of a shell program"
+effect = "block"
+rule = "command_error"
 
 [[case]]
 name = "benign-closed-quote"

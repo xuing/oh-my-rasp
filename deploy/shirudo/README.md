@@ -29,9 +29,9 @@ A second OhMyRASP package on the same host is harmless. One line starts per JVM,
 | Package | Starts on | Upatch / JAR | Instrumentation | Detection Scope | Vulhub Replay |
 |---|---|---|---|---|---|
 | `ohmyrasp` | Java 8 to 25, the line that fits | `ohmyrasp.jar` | every line below | every line below | 123 Vulhub scripts on supported JVMs |
-| `ohmyrasp-java8` | Java 8 only (classfile `<= 52`) | `ohmyrasp-java8.jar` | 25 ASM transformers | 45 algorithms | 98 (java8) |
-| `ohmyrasp-java11` | Java 11 and later (classfile `<= 55`) | `ohmyrasp-java11.jar` | 25 ASM transformers | 45 algorithms | 10 (java11) |
-| `ohmyrasp-java17` | Java 17 and later (classfile `<= 61`) | `ohmyrasp-java17.jar` | 25 ASM transformers | 45 algorithms | 12 (java17) + 3 (java21) |
+| `ohmyrasp-java8` | Java 8 only (classfile `<= 52`) | `ohmyrasp-java8.jar` | 25 ASM transformers | 79 algorithms | 98 (java8) |
+| `ohmyrasp-java11` | Java 11 and later (classfile `<= 55`) | `ohmyrasp-java11.jar` | 25 ASM transformers | 79 algorithms | 10 (java11) |
+| `ohmyrasp-java17` | Java 17 and later (classfile `<= 61`) | `ohmyrasp-java17.jar` | 25 ASM transformers | 79 algorithms | 12 (java17) + 3 (java21) |
 | `ohmyrasp-java21` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-java21.jar` | 35 ASM hook modules | 63 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
 
 ## Which package to install

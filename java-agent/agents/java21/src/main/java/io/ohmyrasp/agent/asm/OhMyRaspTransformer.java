@@ -47,7 +47,9 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
       if (Boolean.getBoolean("ohmyrasp.debug") && registry.isDirectTarget(className)) {
         System.err.println("[OHMYRASP] transforming hook target " + className);
       }
-      ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+      ClassWriter writer = new ClassWriter(reader,
+          io.ohmyrasp.agent.file.PlotWriteVisitor.OWNER.equals(className)
+              ? ClassWriter.COMPUTE_FRAMES : ClassWriter.COMPUTE_MAXS);
       TransformState state = new TransformState();
       ClassVisitor visitor = new HookClassVisitor(className, registry, writer, jdbc,
           io.ohmyrasp.agent.http.RequestBodyVisitor.loaderSeesAgent(loader), state);

@@ -13,8 +13,8 @@ effect = "block"
 rule = "request_expression_path"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no request-entry rule for this input"
+effect = "block"
+rule = "request_expression_path"
 
 [[case]]
 name = "benign-arithmetic-in-path"

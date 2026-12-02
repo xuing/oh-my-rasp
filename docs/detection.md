@@ -574,7 +574,7 @@ attempt at the indicated phase. The remote application's outcome needs separate 
 - **Cloud metadata endpoints** use the shared address classification in [NetworkHost](../java-agent/shared/src/main/java/io/ohmyrasp/agent/net/NetworkHost.java). A fixed DNS resolver address is handled as an ordinary destination.
 - **Dangerous protocols:** `ldap`, `rmi`, `file`, `jar`, `dict`, `gopher`, `sftp`, `tftp`
 - **Internal RFC-1918 address space:** `10.x`, `172.16-31.x`, `192.168.x`
-- **Known DNS callback domains:** `ceye.io`, `dnslog.cn`, `burpcollaborator.net`, and other well-known out-of-band callback domains (see the shared primary-agent domain policy in [CallbackDomain.java](../java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/detect/CallbackDomain.java))
+- **Known DNS callback domains:** `ceye.io`, `dnslog.cn`, `burpcollaborator.net`, and other well-known out-of-band callback domains (see the shared domain policy in [CallbackDomain.java](../java-agent/shared/src/main/java/io/ohmyrasp/agent/rules/general/CallbackDomain.java))
 - **IP obfuscation forms:** decimal (`2130706433`), hex (`0x7f000001`), and octal (`0177.0.0.1`) encodings of loopback and RFC-1918 addresses
 
 ### Response-side data-leak detection

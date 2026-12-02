@@ -6,8 +6,8 @@ op = "file.write"
 args = { path = "{tmp}/charts/chart.plot", content = "set yrange [0:system(0)]\n" }
 
 [case.primary]
-effect = "unreachable"
-why = "the primary has no plot-stream write rule; it reads plot commands at request entry (request_plot_command_injection)"
+effect = "block"
+rule = "writeFile_generated_script"
 
 [case.backport]
 effect = "block"
@@ -27,8 +27,8 @@ query = "id=7"
 headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0", Accept = "text/html" }
 
 [case.primary]
-effect = "unreachable"
-why = "the primary has no plot-stream write rule; it reads plot commands at request entry (request_plot_command_injection)"
+effect = "block"
+rule = "writeFile_generated_script"
 
 [case.backport]
 effect = "block"

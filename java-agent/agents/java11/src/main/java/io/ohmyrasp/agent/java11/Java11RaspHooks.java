@@ -247,6 +247,10 @@ public final class Java11RaspHooks {
     BackportHooks.beforeNioFileWrite(path);
   }
 
+  public static void beforeGeneratedScriptFileWrite(Object path, Object content) {
+    BackportHooks.beforeGeneratedScriptFileWrite(path, content);
+  }
+
   public static void beforeNioByteChannelOpen(Object path, Object options) {
     BackportHooks.beforeNioByteChannelOpen(path, options);
   }
@@ -377,6 +381,10 @@ public final class Java11RaspHooks {
 
   public static void beforeElExpression(Object expression) {
     BackportHooks.beforeElExpression(expression);
+  }
+
+  public static void beforeXPathExpression(String expression) {
+    BackportHooks.beforeXPathExpression(expression);
   }
 
   public static void beforeJavaCompilationSource(String compiler, Object source) {

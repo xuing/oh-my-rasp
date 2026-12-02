@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.asm;
 import org.objectweb.asm.MethodVisitor;
 import io.ohmyrasp.agent.file.UnixReadVisitor;
 import io.ohmyrasp.agent.file.DirectoryListVisitor;
+import io.ohmyrasp.agent.file.PlotWriteVisitor;
 import io.ohmyrasp.agent.file.StreamReadVisitor;
 
 final class FileHookModule implements HookModule {
@@ -34,6 +35,10 @@ final class FileHookModule implements HookModule {
     }
     if (StreamReadVisitor.matches(className)) {
       return StreamReadVisitor.wrap(className, methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks", false);
+    }
+    if (PlotWriteVisitor.OWNER.equals(className)) {
+      methodVisitor = PlotWriteVisitor.wrap(methodVisitor, access, methodName, descriptor,
+          org.objectweb.asm.Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks"));
     }
     if (className.equals("java/io/FileOutputStream") && methodName.equals("open")) {
       return StreamReadVisitor.outputOpen(methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks");

@@ -8,6 +8,7 @@ import static io.ohmyrasp.agent.detect.RequestValues.firstNonBlankParameter;
 import static io.ohmyrasp.agent.detect.SerializedRequestState.startsWithJavaSerializationStream;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.rules.general.SessionIdRules;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
@@ -98,6 +99,46 @@ public final class CredentialDetector {
                   "algorithm", match.algorithm(),
                   "uri", abbreviate(request.uri()),
                   "method", request.method())));
+    }
+    return Optional.empty();
+  }
+
+  static Optional<Detection> sessionFileCookieFinding(RequestContext request) {
+    if (request == null || !request.active()) {
+      return Optional.empty();
+    }
+    String cookieHeader = request.header("cookie").orElse("");
+    if (cookieHeader.isBlank() || cookieHeader.length() > 8192) {
+      return Optional.empty();
+    }
+    for (String cookie : cookieHeader.split(";")) {
+      int separator = cookie.indexOf('=');
+      if (separator <= 0) {
+        continue;
+      }
+      String name = cookie.substring(0, separator).trim();
+      if (!"JSESSIONID".equalsIgnoreCase(name)) {
+        continue;
+      }
+      String value = cookie.substring(separator + 1).trim();
+      if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+        value = value.substring(1, value.length() - 1);
+      }
+      String reason = SessionIdRules.sessionFileSessionIdReason(value);
+      if (!reason.isEmpty()) {
+        return Optional.of(
+            Detection.log(
+                "deserialization",
+                "deserialization_session_file",
+                90,
+                "Filesystem-shaped JSESSIONID reached HTTP request",
+                request,
+                Map.of(
+                    "cookie", "JSESSIONID",
+                    "reason", reason,
+                    "uri", abbreviate(request.uri()),
+                    "method", request.method())));
+      }
     }
     return Optional.empty();
   }

@@ -14,8 +14,8 @@ effect = "block"
 rule = "request_java_bean_pollution"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no request-entry rule for this input"
+effect = "block"
+rule = "request_java_bean_pollution"
 
 [[case]]
 name = "benign-class-named-parameters"

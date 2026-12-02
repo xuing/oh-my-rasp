@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.backport;
 
 import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.sql.JdbcCodeLoadingRules;
 import io.ohmyrasp.agent.sql.SqlStatement;
 import io.ohmyrasp.agent.sql.MyBatisSqlTrace;
 import io.ohmyrasp.agent.sql.MysqlDeserializationUrl;
@@ -118,6 +119,23 @@ final class BackportSqlHooks {
           "identifier", "source=MyBatis reason=" + mapperControl, "mapper_substitution_at_jdbc");
     }
     RequestSnapshot snapshot = currentRequest();
+    if (JdbcCodeLoadingRules.isDangerousH2Sql(statement)) {
+      return new Finding(
+          rule("sql_h2_code_execution"),
+          95,
+          "H2 SQL attempts to load script or executable Java code",
+          "query",
+          abbreviate(EventRedactor.redactSqlCredentials(sql), 1200));
+    }
+    if (JdbcCodeLoadingRules.isDerbyJarSqlOperation(statement)
+        || (snapshot != null && JdbcCodeLoadingRules.isDerbyJavaRoutineSql(statement))) {
+      return new Finding(
+          rule("sql_derby_code_execution"),
+          95,
+          "Derby SQL attempts to load Java code or mutate the database classpath",
+          "query",
+          abbreviate(EventRedactor.redactSqlCredentials(sql), 1200));
+    }
     boolean structural = statement.hasTruncatedLiteral()
         || (statement.hasConstantDisjunction()
             // The H2 console's exemption reads the request parameters it submits through, not body fields.
@@ -334,12 +352,7 @@ final class BackportSqlHooks {
   }
 
   static boolean isDangerousDerbyJdbcUrl(String lower) {
-    return lower.indexOf("sqlj.install_jar") >= 0
-        || lower.indexOf("sqlj.replace_jar") >= 0
-        || lower.indexOf("derby.database.classpath") >= 0
-        || lower.indexOf("external name") >= 0
-        || lower.indexOf("parameter style java") >= 0
-        || lower.indexOf("language java") >= 0;
+    return JdbcCodeLoadingRules.isDangerousDerbyJdbcUrlRelaxed(lower);
   }
 
   static boolean containsJdbcOption(String lower, String option) {
@@ -355,21 +368,6 @@ final class BackportSqlHooks {
   }
 
   static String relaxJdbcSyntax(String value) {
-    return value
-        .replace('+', ' ')
-        .replace("%20", " ")
-        .replace("%09", " ")
-        .replace("%0a", " ")
-        .replace("%0d", " ")
-        .replace("%22", "\"")
-        .replace("%27", "'")
-        .replace("%26", "&")
-        .replace("%28", "(")
-        .replace("%29", ")")
-        .replace("%2b", "+")
-        .replace("%2c", ",")
-        .replace("%2f", "/")
-        .replace("%3b", ";")
-        .replace("%3d", "=");
+    return JdbcCodeLoadingRules.relaxJdbcSyntax(value);
   }
 }

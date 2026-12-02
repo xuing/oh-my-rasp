@@ -1,6 +1,10 @@
 package io.ohmyrasp.agent.backport;
 
 import io.ohmyrasp.agent.file.ScriptFileWrite;
+import io.ohmyrasp.agent.rules.general.SessionIdRules;
+import io.ohmyrasp.agent.rules.request.HttpRequestInput;
+import io.ohmyrasp.agent.rules.request.RequestRuleMatch;
+import io.ohmyrasp.agent.rules.request.SharedRequestEvaluator;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
 import io.ohmyrasp.agent.http.PercentEncodedText;
 import java.lang.reflect.Array;
@@ -74,6 +78,13 @@ final class BackportRequestClassifier {
   static final Pattern REMOTE_TEMPLATE_SOURCE_URL =
       Pattern.compile("(?is)^\\s*(?:https?|ftp|ldap|rmi)://[^\\s\\u0000]{1,2048}");
 
+  static final Pattern LOCAL_TEMPLATE_SOURCE_URL =
+      Pattern.compile("(?is)^\\s*(?:file|jar|netdoc):[^\\s\\u0000]{1,2048}");
+
+  static final Pattern TEMPLATE_SOURCE_SENSITIVE_PATH =
+      Pattern.compile(
+          "(?i)(?:^|/)(?:web\\.xml|server\\.xml|context\\.xml|confluence\\.cfg\\.xml|database\\.properties|application\\.properties|password\\.properties|proc/self/environ|passwd|shadow|[^/]*(?:access|application|coldfusion-out|error|server)\\.log)(?:$|[?#])");
+
   static final Pattern OGC_REQUEST_CONTROL_PATH =
       Pattern.compile("(?i)(?:^|/)(?:ows|wfs|wms|wps)(?:[;/]|/|$)");
 
@@ -136,6 +147,11 @@ final class BackportRequestClassifier {
     if (webdavScript != null) {
       return webdavScript;
     }
+    RequestRuleMatch sharedMatch =
+        SharedRequestEvaluator.evaluateEntry(buildHttpRequestInput(request, uri, query, parameters, ""));
+    if (sharedMatch != null) {
+      return toFinding(sharedMatch);
+    }
     if (isTeamCityInstallLinksFragmentPath(uri)) {
       return null;
     }
@@ -150,6 +166,60 @@ final class BackportRequestClassifier {
         "HTTP request URI contains " + line().displayName + " path normalization confusion",
         "uri",
         abbreviate(uri + " -> " + confusingPath, 1200));
+  }
+
+  static Finding toFinding(RequestRuleMatch match) {
+    return new Finding(
+        rule(match.family), match.confidence, match.message, match.detailKey, match.detailValue);
+  }
+
+  static HttpRequestInput buildHttpRequestInput(
+      Object request, String uri, String query, Map<?, ?> rawParameters, String body) {
+    String method = stringValue(invokeServlet(request, "getMethod")).trim();
+    Map<String, List<String>> params = new java.util.LinkedHashMap<String, List<String>>();
+    if (rawParameters != null) {
+      for (Map.Entry<?, ?> entry : rawParameters.entrySet()) {
+        if (entry.getKey() == null) {
+          continue;
+        }
+        List<String> values = new ArrayList<String>();
+        collectParameterValues(values, entry.getValue());
+        params.put(String.valueOf(entry.getKey()), values);
+      }
+    }
+    Map<String, String> headers = readRequestHeaders(request);
+    return new HttpRequestInput(method, uri, query, params, headers, body);
+  }
+
+  private static Map<String, String> readRequestHeaders(Object request) {
+    Map<String, String> headers = new java.util.LinkedHashMap<String, String>();
+    if (request == null) {
+      return headers;
+    }
+    Object namesObj = invokeServlet(request, "getHeaderNames");
+    if (namesObj instanceof java.util.Enumeration<?>) {
+      java.util.Enumeration<?> names = (java.util.Enumeration<?>) namesObj;
+      int count = 0;
+      while (names.hasMoreElements() && count < 128) {
+        Object next = names.nextElement();
+        if (next == null) {
+          continue;
+        }
+        String name = String.valueOf(next);
+        String value = requestHeader(request, name);
+        headers.put(lower(name), value);
+        count++;
+      }
+      return headers;
+    }
+    String[] fallback = new String[] {"Authorization", "Content-Type", "Content-Disposition", "User-Agent"};
+    for (int i = 0; i < fallback.length; i++) {
+      String value = requestHeader(request, fallback[i]);
+      if (value.length() > 0) {
+        headers.put(lower(fallback[i]), value);
+      }
+    }
+    return headers;
   }
 
   static Finding classifyWebdavScriptDestination(Object request, String uri) {
@@ -534,24 +604,63 @@ final class BackportRequestClassifier {
       List<String> values = new ArrayList<String>();
       collectParameterValues(values, entry.getValue());
       for (String value : values) {
-        if (REMOTE_TEMPLATE_SOURCE_URL.matcher(value == null ? "" : value).find()) {
+        String targetType = templateSourceTargetType(value);
+        if (targetType.length() > 0) {
           return new Finding(
               rule("request_template_source"),
               88,
-              "Request selects a remote template or decorator source",
+              "Request selects an unsafe template source path or URL",
               "source",
               abbreviate(
                   "uri="
                       + uri
                       + " parameter="
                       + name
-                      + " target=remote-url valueLength="
+                      + " target="
+                      + targetType
+                      + " valueLength="
                       + String.valueOf(value == null ? 0 : value.length()),
                   1200));
         }
       }
     }
     return null;
+  }
+
+  static String templateSourceTargetType(String value) {
+    if (value == null || value.trim().length() == 0) {
+      return "";
+    }
+    String inspected = percentDecode(value.trim());
+    if (REMOTE_TEMPLATE_SOURCE_URL.matcher(inspected).find()) {
+      return "remote-url";
+    }
+    if (LOCAL_TEMPLATE_SOURCE_URL.matcher(inspected).find()) {
+      return "local-url";
+    }
+    List<String> variants = pathVariants(inspected);
+    for (int i = 0; i < variants.size(); i++) {
+      String normalized = variants.get(i).trim().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+      while (normalized.startsWith(". ")) {
+        normalized = normalized.substring(1).trim();
+      }
+      if (normalized.length() == 0) {
+        continue;
+      }
+      if ("..".equals(normalized)
+          || normalized.startsWith("../")
+          || normalized.indexOf("/../") >= 0
+          || normalized.endsWith("/..")) {
+        return "path-traversal";
+      }
+      if (PROTECTED_WEB_RESOURCE_PATH.matcher(normalized).find()) {
+        return "protected-resource";
+      }
+      if (TEMPLATE_SOURCE_SENSITIVE_PATH.matcher(normalized).find()) {
+        return "sensitive-file";
+      }
+    }
+    return "";
   }
 
   static Finding classifyForgedIncludeRequest(Object request, String uri) {
@@ -673,30 +782,7 @@ final class BackportRequestClassifier {
   }
 
   static String sessionFileSessionIdReason(String value) {
-    if (value == null) {
-      return "";
-    }
-    String trimmed = value.trim();
-    if (trimmed.length() == 0) {
-      return "";
-    }
-    String lower = lower(trimmed);
-    if (trimmed.startsWith(".")) {
-      return "hidden-file-session-id";
-    }
-    if (trimmed.indexOf('/') >= 0 || trimmed.indexOf('\\') >= 0) {
-      return "path-separator-session-id";
-    }
-    if (trimmed.indexOf("..") >= 0) {
-      return "dotdot-session-id";
-    }
-    if (lower.indexOf("%2f") >= 0
-        || lower.indexOf("%5c") >= 0
-        || lower.indexOf("%252f") >= 0
-        || lower.indexOf("%255c") >= 0) {
-      return "encoded-separator-session-id";
-    }
-    return "";
+    return SessionIdRules.sessionFileSessionIdReason(value);
   }
 
   static IncludeAttributes servletIncludeAttributes(

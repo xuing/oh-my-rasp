@@ -60,10 +60,6 @@ ids = ["deserialization_fastjson_resource_url", "deserialization_hessian_type", 
        "spring_remote_config", "sql_identifier_injection"]
 
 [[primary]]
-reason = "decided when a servlet container loads a stored session; the stub request path has no session store"
-ids = ["deserialization_session_file"]
-
-[[primary]]
 reason = "decided from a multipart part's file name; the driver's stub request carries no multipart parts yet"
 ids = ["fileUpload_java_archive", "fileUpload_multipart_exe", "fileUpload_multipart_expression",
        "fileUpload_multipart_html", "fileUpload_multipart_script", "fileUpload_path_traversal"]

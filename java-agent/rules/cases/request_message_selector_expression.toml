@@ -15,8 +15,8 @@ effect = "block"
 rule = "request_message_selector_expression"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no rule that decides from the request body alone"
+effect = "block"
+rule = "request_message_selector_expression"
 
 [[case]]
 name = "stomp-selector-expression-via-reader"
@@ -35,8 +35,8 @@ effect = "block"
 rule = "request_message_selector_expression"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no rule that decides from the request body alone"
+effect = "block"
+rule = "request_message_selector_expression"
 
 [[case]]
 name = "benign-stomp-selector"

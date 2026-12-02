@@ -14,8 +14,8 @@ effect = "block"
 rule = "request_serialized_client_state"
 
 [case.backport]
-effect = "unreachable"
-why = "the backports have no request-entry rule for this input"
+effect = "block"
+rule = "request_serialized_client_state"
 
 [[case]]
 name = "benign-view-state"

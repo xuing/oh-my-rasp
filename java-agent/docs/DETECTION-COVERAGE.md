@@ -146,6 +146,7 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `include_userinput` | An include target is checked for an external protocol or request-derived path. | — |
 | `java_compile_runtime` | Java source presented to the compiler contains runtime execution primitives. | — |
 | `javascript_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
+| `jdbc_derby_code_loading` | — | Derby connection options enable driver-specific Java code loading. |
 | `jdbc_h2_init` | — | H2 connection initialization is interpreted using that driver’s URL semantics. |
 | `jdbc_mysql_deserialization` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
 | `jexl_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
@@ -256,6 +257,8 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `java8_archive_entry_traversal_write`, `java11_archive_entry_traversal_write`, `java17_archive_entry_traversal_write` | An observed archive member selects an absolute or escaping relative host-write operand at a file API or Unix channel open. | — |
 | `java8_base64_avx512_tail_underflow`, `java11_base64_avx512_tail_underflow`, `java17_base64_avx512_tail_underflow` | — | The input shape corresponds to a JDK decoder implementation defect. |
 | `java8_classloader_remote_codebase`, `java11_classloader_remote_codebase`, `java17_classloader_remote_codebase` | URLClassLoader hands bytes from a covered remote origin to class definition, or the JDK RMI provider selects its codebase-loader branch. | — |
+| `java8_command_dnslog`, `java11_command_dnslog`, `java17_command_dnslog` | A directly launched network tool names a listed callback host in a recognized destination argument. | — |
+| `java8_command_error`, `java11_command_error`, `java17_command_error` | Command text matches a built-in suspicious shell-syntax indicator. | — |
 | `java8_command_execution_exploit_primitive`, `java11_command_execution_exploit_primitive`, `java17_command_execution_exploit_primitive` | Process arguments or a deserialization context supply the evidence. Other branches use a product-specific caller. | decision_basis=configured_listener identifies the Solr executable listener. remote_bean_init_dispatch identifies a Spring initializer selected from HTTP-backed XML. Other component-specific callers share this ID with general process branches. |
 | `java8_command_execution_shell_meta`, `java11_command_execution_shell_meta`, `java17_command_execution_shell_meta` | With decision_basis=request_shell_syntax, request input matches control syntax in the selected POSIX, cmd or PowerShell inline program. | decision_basis=configuration_launcher identifies the RocketMQ filter-server branch. The scheduler job branch records decision_basis=scheduled_script. |
 | `command_semantic_decision` | Optional semantic decision model evaluated suspicious OS process invocation context via the daemon broker. | — |
@@ -290,30 +293,62 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `jndi_semantic_decision` | Optional semantic decision model evaluated suspicious JNDI lookup context via the daemon broker. | — |
 | `readFile_semantic_decision` | Optional semantic decision model evaluated suspicious file read context via the daemon broker. | — |
 | `java8_request_debug_process_launch`, `java11_request_debug_process_launch`, `java17_request_debug_process_launch` | Debug-route and executable-parameter conventions are request indicators. Process launch is unconfirmed. | — |
+| `java8_request_default_credential`, `java11_request_default_credential`, `java17_request_default_credential` | — | Known administrative credentials, encryption keys or signing secrets depend on the product and credential format. |
 | `java8_request_default_crypto_cookie`, `java11_request_default_crypto_cookie`, `java17_request_default_crypto_cookie` | — | Shiro's rememberMe representation and a known encryption key are required. |
 | `java8_request_default_jwt_secret`, `java11_request_default_jwt_secret`, `java17_request_default_jwt_secret` | — | The submitted JWT is checked against the known HugeGraph default signing secret. |
+| `java8_request_dynamic_script_config`, `java11_request_dynamic_script_config`, `java17_request_dynamic_script_config` | — | Application configuration fields select executable scripts or enable a template loader. |
+| `java8_request_empty_credential_bypass`, `java11_request_empty_credential_bypass`, `java17_request_empty_credential_bypass` | — | The meaning of a bypass flag or setup-state field depends on the application's access-control contract. |
+| `java8_request_expression_header`, `java11_request_expression_header`, `java17_request_expression_header` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
+| `java8_request_expression_parameter`, `java11_request_expression_parameter`, `java17_request_expression_parameter` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
+| `java8_request_expression_parameter_name`, `java11_request_expression_parameter_name`, `java17_request_expression_parameter_name` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
+| `java8_request_expression_path`, `java11_request_expression_path`, `java17_request_expression_path` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
 | `java8_request_forged_include_attribute`, `java11_request_forged_include_attribute`, `java17_request_forged_include_attribute` | Servlet include attributes and the request path indicate an internal include. | Liferay portal dispatch supplies a product-specific normal-include exclusion. |
 | `java8_request_internal_forward`, `java11_request_internal_forward`, `java17_request_internal_forward` | A forwarding parameter names a sensitive route. Dispatch is inferred from request conventions. | — |
 | `java8_request_internal_identity`, `java11_request_internal_identity`, `java17_request_internal_identity` | — | Nacos's internal user-agent convention and maintenance routes determine the judgment. |
+| `java8_request_java_bean_pollution`, `java11_request_java_bean_pollution`, `java17_request_java_bean_pollution` | A request binding name refers to Java class-loader metadata. | — |
+| `java8_request_jndi_lookup`, `java11_request_jndi_lookup`, `java17_request_jndi_lookup` | Request text contains naming-lookup or XML entity syntax. Transport opening is unconfirmed. | — |
+| `java8_request_json_patch_expression`, `java11_request_json_patch_expression`, `java17_request_json_patch_expression` | A JSON Patch path contains an expression indicator. | — |
 | `java8_request_jwt_verification_failure`, `java11_request_jwt_verification_failure`, `java17_request_jwt_verification_failure` | — | The DataEase filter continues after catching a signature or algorithm rejection for its selected credential. |
+| `java8_request_message_selector_expression`, `java11_request_message_selector_expression`, `java17_request_message_selector_expression` | A message-selector field contains runtime expression syntax. | — |
 | `java8_request_ogc_filter_sql_injection`, `java11_request_ogc_filter_sql_injection`, `java17_request_ogc_filter_sql_injection` | An OGC service or route and a filter parameter contain SQL-control indicators. JDBC execution is unconfirmed. | — |
 | `java8_request_path_confusion`, `java11_request_path_confusion`, `java17_request_path_confusion` | Normalization changes path structure or reveals control characters in a sensitive route. | The backports have a TeamCity-specific normal-path exclusion. |
+| `java8_request_plot_command_injection`, `java11_request_plot_command_injection`, `java17_request_plot_command_injection` | A plotting parameter contains a plot-interpreter command directive. | — |
+| `java8_request_remote_content_stream`, `java11_request_remote_content_stream`, `java17_request_remote_content_stream` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
+| `java8_request_remote_import_script_write`, `java11_request_remote_import_script_write`, `java17_request_remote_import_script_write` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
 | `java8_request_remote_job_submission`, `java11_request_remote_job_submission`, `java17_request_remote_job_submission` | — | Spark and YARN check the configured servlet role after job creation or submission has been prepared. |
+| `java8_request_repository_webroot_write`, `java11_request_repository_webroot_write`, `java17_request_repository_webroot_write` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
+| `java8_request_scheduler_shell_job`, `java11_request_scheduler_shell_job`, `java17_request_scheduler_shell_job` | — | Scheduler request fields select a shell-backed job type and supply its source. |
 | `request_semantic_decision` | Optional semantic decision model evaluated suspicious HTTP request context via the daemon broker. | — |
+| `java8_request_serialized_client_state`, `java11_request_serialized_client_state`, `java17_request_serialized_client_state` | Client state in a request contains a Java object stream. | — |
+| `java8_request_server_side_script_put`, `java11_request_server_side_script_put`, `java17_request_server_side_script_put` | An HTTP PUT selects a script-like destination. | — |
 | `java8_request_session_file_deserialization`, `java11_request_session_file_deserialization`, `java17_request_session_file_deserialization` | — | The file-backed servlet session use case interprets a filesystem-shaped JSESSIONID. The cookie alone does not prove deserialization. |
+| `java8_request_setup_state_reset`, `java11_request_setup_state_reset`, `java17_request_setup_state_reset` | — | The meaning of a bypass flag or setup-state field depends on the application's access-control contract. |
+| `java8_request_template_loader_enable`, `java11_request_template_loader_enable`, `java17_request_template_loader_enable` | — | Application configuration fields select executable scripts or enable a template loader. |
+| `java8_request_template_parameter`, `java11_request_template_parameter`, `java17_request_template_parameter` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
 | `java8_request_template_source`, `java11_request_template_source`, `java17_request_template_source` | A template or preview parameter selects a remote source. This branch uses route and parameter conventions. | — |
+| `java8_request_typed_parameter_deserialization`, `java11_request_typed_parameter_deserialization`, `java17_request_typed_parameter_deserialization` | — | Typed binding syntax and known classes or gadget families determine the match. |
 | `java8_request_typed_payload_deserialization`, `java11_request_typed_payload_deserialization`, `java17_request_typed_payload_deserialization` | — | The typed request payload matches known class names or implementation-specific triggers. |
+| `java8_request_upload_filename_override`, `java11_request_upload_filename_override`, `java17_request_upload_filename_override` | — | Upload-binding field conventions determine whether a filename can be overridden. |
+| `java8_request_xml_polymorphic_gadget`, `java11_request_xml_polymorphic_gadget`, `java17_request_xml_polymorphic_gadget` | — | Typed binding syntax and known classes or gadget families determine the match. |
+| `java8_request_xxe_payload`, `java11_request_xxe_payload`, `java17_request_xxe_payload` | Request text contains naming-lookup or XML entity syntax. Transport opening is unconfirmed. | — |
 | `java8_script_engine_runtime_execution`, `java11_script_engine_runtime_execution`, `java17_script_engine_runtime_execution` | Script text at an evaluation API contains runtime execution primitives. | — |
+| `java8_sql_derby_code_execution`, `java11_sql_derby_code_execution`, `java17_sql_derby_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
+| `java8_sql_h2_code_execution`, `java11_sql_h2_code_execution`, `java17_sql_h2_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
 | `java8_sql_identifier_injection`, `java11_sql_identifier_injection`, `java17_sql_identifier_injection` | An identifier argument contains SQL control syntax. | The MyBatis branch requires mapper substitution provenance at JDBC handoff. |
 | `sql_semantic_decision` | Optional semantic decision model evaluated suspicious SQL statement context via the daemon broker. | — |
 | `java8_sql_statement_injection`, `java11_sql_statement_injection`, `java17_sql_statement_injection` | SQL control syntax is assessed at a database statement boundary. | — |
 | `java8_ssrf_cloud_metadata`, `java11_ssrf_cloud_metadata`, `java17_ssrf_cloud_metadata` | — | The outbound destination matches known provider metadata endpoints. |
+| `java8_ssrf_common`, `java11_ssrf_common`, `java17_ssrf_common` | Outbound connection targets a known callback collection domain. | — |
 | `java8_ssrf_loopback_admin`, `java11_ssrf_loopback_admin`, `java17_ssrf_loopback_admin` | An outbound destination matches a loopback administrative-location policy. | — |
+| `java8_ssrf_obfuscate`, `java11_ssrf_obfuscate`, `java17_ssrf_obfuscate` | Outbound connection host uses an obfuscated representation. | — |
+| `java8_ssrf_protocol`, `java11_ssrf_protocol`, `java17_ssrf_protocol` | Outbound connection selects a dangerous non-HTTP protocol scheme. | — |
 | `java8_ssrf_request_parameter_url`, `java11_ssrf_request_parameter_url`, `java17_ssrf_request_parameter_url` | The outbound URL is correlated with a supplied request value. | — |
 | `ssrf_semantic_decision` | Optional semantic decision model evaluated suspicious outbound network destination context via the daemon broker. | — |
+| `java8_writeFile_generated_script`, `java11_writeFile_generated_script`, `java17_writeFile_generated_script` | A request-controlled generated script file write contains an interpreter execution primitive. | — |
 | `writeFile_semantic_decision` | Optional semantic decision model evaluated suspicious file write context via the daemon broker. | — |
 | `java8_xml_decoder_runtime_execution`, `java11_xml_decoder_runtime_execution`, `java17_xml_decoder_runtime_execution` | JavaBeans XML decoding is correlated with a runtime or script-file operation. | — |
 | `java8_xml_decoder_script_file_write`, `java11_xml_decoder_script_file_write`, `java17_xml_decoder_script_file_write` | JavaBeans XML decoding is correlated with a runtime or script-file operation. | — |
+| `java8_xpath_runtime`, `java11_xpath_runtime`, `java17_xpath_runtime` | Runtime execution primitives occur in an XPath expression. | — |
 | `java8_xxe_external_entity_protocol`, `java11_xxe_external_entity_protocol`, `java17_xxe_external_entity_protocol` | The XML parser opens an external entity transport after resolver and input selection. | — |
 | `xxe_semantic_decision` | Optional semantic decision model evaluated suspicious XML entity resolution context via the daemon broker. | — |
 
