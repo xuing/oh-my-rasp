@@ -147,6 +147,14 @@
     <div class="card span4">
       <h3>Detection algorithms</h3>
       <div class="algos" id="algos"><div class="empty">No algorithms observed yet.</div></div>
+      <details id="rulesPanel">
+        <summary>Declarative custom rules</summary>
+        <label for="customRules">custom_rules (JSON array)</label>
+        <textarea id="customRules" rows="8" style="width:100%" disabled></textarea>
+        <button class="btn" id="saveRules" disabled>Save rules</button>
+        <button class="btn" id="loadRules">Reload rules</button>
+        <span role="status" id="rulesStatus"></span>
+      </details>
       <div class="hint" id="ctl-refused" style="display:none; color:var(--bad)"></div>
       <div class="hint">Toggle an algorithm off to suppress it on this host. Changes are written to the control file and picked up by the agent within its poll interval.</div>
     </div>
@@ -158,6 +166,10 @@
         <button class="btn" id="pauseBtn">Pause</button>
         <input type="text" id="fHook" placeholder="filter hook…" size="16"/>
         <input type="text" id="fAction" placeholder="filter action…" size="12"/>
+        <select aria-label="Case kind" id="caseKind"><option value="benign">Benign</option><option value="attack">Attack</option></select>
+        <select aria-label="Case source" id="caseSource"><option value="all">All detections</option><option value="semantic">Semantic only</option></select>
+        <button class="btn" id="exportCases">Export Sanitized Cases</button>
+        <span role="status" id="exportStatus"></span>
         <span class="grow"></span>
         <span class="mono" style="color:var(--muted); font-size:12px;" id="srcPaths"></span>
       </div>
@@ -247,6 +259,60 @@ $('authClearBtn').onclick = () => {
   $('authTokenInput').value = '';
   tick(true);
 };
+
+async function consoleJson(url, options){
+  const response = await apiFetch(url, options);
+  const data = await response.json();
+  if(!response.ok) throw new Error(response.status + ' ' + (data.error || response.statusText));
+  return data;
+}
+
+$('exportCases').onclick = async () => {
+  const button = $('exportCases');
+  button.disabled = true;
+  $('exportStatus').textContent = '';
+  try {
+    const params = new URLSearchParams({kind: $('caseKind').value, source: $('caseSource').value});
+    const data = await consoleJson('/api/events/export-cases?' + params);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'feedback-cases.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    $('exportStatus').textContent = data.count + ' cases exported';
+  } catch(error) { $('exportStatus').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+
+async function editRules(save){
+  const editor = $('customRules');
+  const status = $('rulesStatus');
+  $('loadRules').disabled = $('saveRules').disabled = true;
+  editor.disabled = true;
+  status.textContent = '';
+  try {
+    let options;
+    if(save){
+      const rules = JSON.parse(editor.value);
+      if(!Array.isArray(rules)) throw new Error('Enter a JSON array of rules.');
+      options = {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({custom_rules:rules})};
+    }
+    const control = await consoleJson('/api/control', options);
+    editor.value = JSON.stringify(control.custom_rules || [], null, 2);
+    editor.dataset.loaded = 'yes';
+    status.textContent = save ? 'Saved' : '';
+  } catch(error) { status.textContent = error.message; }
+  finally {
+    $('loadRules').disabled = false;
+    editor.disabled = $('saveRules').disabled = !editor.dataset.loaded;
+  }
+}
+$('rulesPanel').ontoggle = () => {
+  if($('rulesPanel').open && !$('customRules').dataset.loaded && !$('loadRules').disabled) editRules(false);
+};
+$('loadRules').onclick = () => editRules(false);
+$('saveRules').onclick = () => editRules(true);
 
 async function postControl(body){
   try {

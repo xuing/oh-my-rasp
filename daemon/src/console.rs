@@ -1430,6 +1430,18 @@ mod tests {
         );
         assert!(DASHBOARD_HTML.contains("function actClass("));
         assert!(DASHBOARD_HTML.contains("a.key === '(other)'"));
+        let editor = DASHBOARD_HTML
+            .split_once("async function editRules(")
+            .unwrap()
+            .1
+            .split_once("async function postControl(")
+            .unwrap()
+            .0;
+        assert!(editor.contains("consoleJson('/api/control', options)"));
+        assert!(editor.contains("JSON.stringify({custom_rules:rules})"));
+        assert!(editor.contains("editor.value = JSON.stringify"));
+        assert!(!editor.contains("innerHTML"));
+        assert!(DASHBOARD_HTML.contains("consoleJson('/api/events/export-cases?' + params)"));
         // Verify rule_timings panel renders via DOM createElement/textContent with zero innerHTML.
         let rt_fn_start = DASHBOARD_HTML
             .find("function renderRuleTimings(")

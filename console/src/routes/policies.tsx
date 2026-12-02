@@ -103,6 +103,7 @@ function PoliciesBody({ appId }: { appId: string }) {
         <Grid className="xl:grid-cols-[0.85fr_1.15fr]">
           <CreatePolicyPanel />
           <PolicyEditorPanel
+            key={selectedPolicy?.id}
             policies={policies.data ?? []}
             selectedPolicy={selectedPolicy}
             selectedPolicyId={selectedPolicyId}
@@ -261,16 +262,36 @@ function PolicyEditorPanel({
 
   useEffect(() => setVersion(String(latestVersion || 1)), [latestVersion]);
 
+  const custom = rule.type === "declarative";
+  const [sample, setSample] = useState(JSON.stringify({
+    payload: "report-preview", stack: ["com.example.Report"], "request.uri": "/reports", "request.correlated": true
+  }, null, 2));
+  const versionRules = selectedPolicy?.versions.find(v => v.version === latestVersion)?.rules ?? [];
+  function asInput(existing: Rule): RuleInput {
+    return { ...existing, action: existing.action as RuleInput["action"] };
+  }
   const validate = useMutation({
     mutationFn: () => api.validateRules([rule]),
     onSuccess: (result) => setMessage(result.valid ? t("Rule validation passed.") : t("Rule validation failed: {errors}", { errors: result.errors.join("; ") }))
   });
   const test = useMutation({
-    mutationFn: () => api.testRule(rule, eventInput(sampleEvent!, appId)),
+    mutationFn: async () => {
+      if (!custom && sampleEvent) return api.testRule(rule, eventInput(sampleEvent, appId));
+      const attributes = JSON.parse(sample);
+      if (!attributes || typeof attributes !== "object" || Array.isArray(attributes)) throw new Error(t("Enter sample attributes as a JSON object."));
+      return api.testRule(rule, { application_id: appId, environment_id: environmentId ?? "", agent_id: "sample-agent",
+        severity: rule.severity ?? "info", message: "", hook: rule.hook, attributes });
+    },
     onSuccess: (result) => setMessage(t("Rule test: {matched} · {action}", { matched: result.matched ? t("matched") : t("not matched"), action: result.action || "—" }))
   });
   const addVersion = useMutation({
-    mutationFn: () => api.addPolicyVersion(selectedPolicy!.id, [rule]),
+    mutationFn: () => {
+      const next = versionRules.map(asInput);
+      const index = next.findIndex(r => r.id && r.id === rule.id);
+      if (index === -1) next.push(rule);
+      else next[index] = rule;
+      return api.addPolicyVersion(selectedPolicy!.id, next);
+    },
     onSuccess: () => {
       setMessage(t("Policy version created."));
       invalidate("policies");
@@ -311,6 +332,24 @@ function PolicyEditorPanel({
           </SelectInput>
         </Field>
 
+        <Field label={t("Rule type")}>
+          <SelectInput value={custom ? "declarative" : "builtin"} onChange={e => {
+            const declarative = e.target.value === "declarative";
+            setRule({ name: "", hook: declarative ? "request" : "sql", type: declarative ? "declarative" : "builtin",
+              action: "log", severity: "medium", expression: declarative ? 'arg contains "report-preview"' : 'algorithm == "sql_userinput"' });
+          }}>
+            <option value="builtin">{t("Built-in")}</option><option value="declarative">{t("Declarative")}</option>
+          </SelectInput>
+        </Field>
+        {custom && <Field label={t("Edit declarative rule")}>
+          <SelectInput value={rule.id ?? ""} onChange={e => {
+            const existing = versionRules.find(r => r.id === e.target.value);
+            setRule(existing ? asInput(existing) : { type: "declarative", name: "", hook: "request", action: "log", expression: "" });
+          }}>
+            <option value="">{t("New rule")}</option>
+            {versionRules.filter(r => r.type === "declarative").map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </SelectInput>
+        </Field>}
         <div className="grid gap-3 md:grid-cols-2">
           <Field label={t("Rule")}>
             <TextInput value={rule.name} onChange={(e) => setRule({ ...rule, name: e.target.value })} />
@@ -325,7 +364,7 @@ function PolicyEditorPanel({
             <SelectInput value={rule.action ?? "block"} onChange={(e) => setRule({ ...rule, action: e.target.value as RuleInput["action"] })}>
               <option value="block">{t("Block")}</option>
               <option value="log">{t("Log")}</option>
-              <option value="ignore">{t("Ignore")}</option>
+              {!custom && <option value="ignore">{t("Ignore")}</option>}
             </SelectInput>
           </Field>
           <Field label={t("Severity")}>
@@ -350,12 +389,25 @@ function PolicyEditorPanel({
           />
         </Field>
 
+        {custom && <>
+          <div className="flex flex-wrap gap-2">{[
+            'arg.contains == "report-preview"', 'arg.matches == "^report"', 'stack.prefix == "com.example."',
+            'request.uri == "/reports"', 'request.header.x-tenant == "sample"', 'request.param.label == "sample"',
+            'request.correlated == "true"'
+          ].map(clause => <Button key={clause} size="sm" onClick={() => setRule({ ...rule,
+            expression: [rule.expression.trim(), clause].filter(Boolean).join(" && ") })}>{clause.split(" ")[0]}</Button>)}</div>
+          {rule.action === "block" && <p className="text-warn">{t("Matching operations will be blocked after rollout. Test the rule before deploying it.")}</p>}
+          <Field label={t("Simulation attributes (JSON)")}>
+            <textarea className="readout w-full rounded-md bg-obsidian p-3" rows={5} value={sample} onChange={e => setSample(e.target.value)} />
+          </Field>
+          {rule.when?.length ? <pre>{JSON.stringify(rule.when, null, 2)}</pre> : null}
+        </>}
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="ghost" onClick={() => validate.mutate()} disabled={validate.isPending}>
             <FlaskConical className="h-3.5 w-3.5" /> {t("Validate")}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => test.mutate()} disabled={test.isPending || !sampleEvent}>
-            <FlaskConical className="h-3.5 w-3.5" /> {sampleEvent ? t("Test") : t("No sample event")}
+          <Button size="sm" variant="ghost" onClick={() => test.mutate()} disabled={test.isPending || (!custom && !sampleEvent)}>
+            <FlaskConical className="h-3.5 w-3.5" /> {custom ? t("Test rule") : sampleEvent ? t("Test") : t("No sample event")}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => addVersion.mutate()} disabled={disabled || addVersion.isPending}>
             <GitBranch className="h-3.5 w-3.5" /> {t("Add version")}
@@ -385,6 +437,7 @@ function PolicyEditorPanel({
           </div>
         </div>
         {environmentId && <p className="text-[12px] text-medium">{t("Rollout is scoped to the selected environment.")}</p>}
+        {test.error && <p role="alert">{test.error.message}</p>}
         {message && <p className="text-[12px] text-signal">{message}</p>}
       </div>
     </Panel>

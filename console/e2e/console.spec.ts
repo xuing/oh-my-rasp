@@ -300,6 +300,10 @@ async function setupConsole(page: Page, roles: string[] = ["admin"]) {
     if (request.method() === "POST" && path === "/events/recycle-bin/delete") return reply({ ids: ["event_1"], count: 1 });
     if (request.method() === "POST" && path === "/events/recycle-bin/restore") return reply({ ids: ["event_old"], count: 1 });
     if (request.method() === "POST" && path === "/events/recycle-bin/purge") return reply({ ids: ["event_old"], count: 1 });
+    if (request.method() === "POST" && path === "/events/event_1/export-case") {
+      return reply({ event_id:"event_1", kind:"benign", case_name:"sample", hook:"sql", algorithm:"regex",
+        rule_family:"regex", sanitized_case: { message:"<REDACTED>" }, toml_preview:'name = "sample"', redacted_fields:["message"] });
+    }
     if (request.method() === "GET" && path.startsWith("/events/")) return reply({ items: path === "/events/attack" ? state.events : [] });
 
     if (request.method() === "GET" && path === "/policies") return reply({ items: state.policies });
@@ -713,4 +717,38 @@ test("semantic decision model settings configure Jev thresholds, HTTPS validatio
   expect(
     requests.some((r) => r.method === "DELETE" && r.path === "/applications/app_main/settings/protection.decision_model")
   ).toBe(true);
+});
+
+test("viewer exports sanitized feedback from the event drawer", async ({page}) => {
+  const { requests } = await setupConsole(page, ["viewer"]);
+  await page.goto("/threats");
+  await page.getByText("union select", {exact:true}).click();
+  await page.getByRole("button", {name:"Export regression case"}).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Case name (optional)").fill("sample");
+  await dialog.getByRole("button", {name:"Generate preview"}).click();
+  await expect(dialog.locator("pre")).toContainText("<REDACTED>");
+  await dialog.getByRole("button", {name:"TOML"}).click();
+  await expect(dialog.locator("pre")).toContainText('name = "sample"');
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", {name:"Download JSON"}).click();
+  expect((await download).suggestedFilename()).toBe("sample.json");
+  expect(requests.find(r => r.path === "/events/event_1/export-case")?.body).toMatchObject({kind:"benign", case_name:"sample"});
+});
+
+test("declarative rule editor simulates operator-provided attributes", async ({page}) => {
+  const {requests} = await setupConsole(page);
+  await page.goto("/policies");
+  await page.getByLabel("Rule type").selectOption("declarative");
+  await page.getByLabel("Rule", {exact:true}).fill("Report preview");
+  await page.getByRole("button", {name:"request.uri", exact:true}).click();
+  await page.getByRole("button", {name:"Validate",exact:true}).click();
+  await expect(page.getByText("Rule validation passed.")).toBeVisible();
+  await page.getByLabel("Simulation attributes (JSON)").fill('{"payload":"report-preview","request.uri":"/reports"}');
+  await page.getByRole("button", {name:"Test rule"}).click();
+  await expect(page.getByText(/Rule test:/)).toBeVisible();
+  expect(requests.find(r => r.path === "/policies/test")?.body).toMatchObject({
+    rule:{type:"declarative",action:"log",expression:'arg contains "report-preview" && request.uri == "/reports"'},
+    event:{attributes:{payload:"report-preview","request.uri":"/reports"}}
+  });
 });

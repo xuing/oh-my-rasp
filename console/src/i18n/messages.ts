@@ -8,6 +8,26 @@ import type { Lang } from "./index";
 type Table = Record<string, string>;
 
 const zh: Table = {
+  "Export regression case": "导出回归用例",
+  "Case kind": "用例类型",
+  "Benign (false positive)": "正常行为（误报）",
+  "Attack (regression)": "攻击（回归）",
+  "Case name (optional)": "用例名称（可选）",
+  "Generate preview": "生成预览",
+  "Redacted fields": "已脱敏字段",
+  "Copied": "已复制",
+  "Copy failed": "复制失败",
+  "Copy preview": "复制预览",
+  "Download JSON": "下载 JSON",
+  "Rule type": "规则类型",
+  "Built-in": "内置",
+  "Declarative": "声明式",
+  "Edit declarative rule": "编辑声明式规则",
+  "New rule": "新建规则",
+  "Simulation attributes (JSON)": "模拟事件属性（JSON）",
+  "Test rule": "测试规则",
+  "Enter sample attributes as a JSON object.": "请输入 JSON 对象作为样本属性。",
+  "Matching operations will be blocked after rollout. Test the rule before deploying it.": "发布后将阻止匹配的操作。请在部署前测试规则。",
   // toasts / error boundary
   "Action failed": "操作失败",
   "An unexpected error occurred. Please try again.": "发生意外错误，请重试。",
@@ -479,6 +499,26 @@ const zh: Table = {
 };
 
 const ja: Table = {
+  "Export regression case": "回帰テストケースをエクスポート",
+  "Case kind": "ケースの種類",
+  "Benign (false positive)": "正常（誤検知）",
+  "Attack (regression)": "攻撃（回帰）",
+  "Case name (optional)": "ケース名（任意）",
+  "Generate preview": "プレビューを生成",
+  "Redacted fields": "マスクされた項目",
+  "Copied": "コピーしました",
+  "Copy failed": "コピーに失敗しました",
+  "Copy preview": "プレビューをコピー",
+  "Download JSON": "JSON をダウンロード",
+  "Rule type": "ルールの種類",
+  "Built-in": "組み込み",
+  "Declarative": "宣言型",
+  "Edit declarative rule": "宣言型ルールを編集",
+  "New rule": "新規ルール",
+  "Simulation attributes (JSON)": "シミュレーション属性（JSON）",
+  "Test rule": "ルールをテスト",
+  "Enter sample attributes as a JSON object.": "サンプル属性を JSON オブジェクトで入力してください。",
+  "Matching operations will be blocked after rollout. Test the rule before deploying it.": "展開後は一致した操作をブロックします。展開前にルールをテストしてください。",
   // toasts / error boundary
   "Action failed": "操作に失敗しました",
   "An unexpected error occurred. Please try again.": "予期しないエラーが発生しました。もう一度お試しください。",

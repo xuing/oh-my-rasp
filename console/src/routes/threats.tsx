@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Crosshair, X, FileWarning, Ban, ArchiveRestore, Trash2 } from "lucide-react";
+import { CaseExport } from "../components/case-export";
 import { api } from "../lib/api";
 import { focusStoredSection } from "../lib/focus";
 import { useEvents, useInvalidator, useMutation, useRecycleBin } from "../lib/queries";
@@ -279,7 +280,8 @@ function EventDrawer({ event, onClose }: { event: SecurityEvent; onClose: () => 
           </div>
         </div>
 
-        <footer className="border-t border-hairline px-5 py-3">
+        <footer className="flex gap-2 border-t border-hairline px-5 py-3">
+          <CaseExport key={event.id} eventId={event.id} />
           <Button variant="subtle" size="sm" onClick={onClose} className="w-full">
             {t("Close")}
           </Button>
