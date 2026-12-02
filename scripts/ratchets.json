@@ -1,11 +1,11 @@
 {
   "code_bytes": {
-    "api/internal/control/": 135266,
+    "api/internal/control/": 134999,
     "api/internal/control/store.go": 12156,
     "api/internal/httpapi/strict.go": 2344,
     "api/internal/storage/postgres/": 135141,
     "api/internal/storage/postgres/store.go": 9805,
-    "daemon/src/control.rs": 43100,
+    "daemon/src/control.rs": 42621,
     "daemon/src/decision.rs": 31648,
     "daemon/src/decision/": 67590,
     "daemon/src/uploader.rs": 4817,

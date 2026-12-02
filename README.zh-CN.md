@@ -68,7 +68,8 @@ OhMyRASP 适合运行在 JDK 8 至 25 各 LTS 版本（以及 JDK 11 以上的�
 
 OhMyRASP 不在网络边界对 HTTP 报文做正则猜谜，而是直接把检测点放在 JDK 关键 sink 内部：
 
-- **请求参数子串关联：** 命令执行与 SQL 注入在 sink 处对照 `ThreadLocal<RequestContext>` 做请求参数子串匹配，确认参数源自实时 HTTP 请求才升级为阻断级告警，避免误伤内部定时任务。
+- **词边界与多表示输入关联：** sink 检测器通过共享的 [`InputCorrelation`](java-agent/shared/src/main/java/io/ohmyrasp/agent/http/InputCorrelation.java) 对照实时 HTTP 请求参数与请求体做关联：对短字母数字参数（如 `id`、`or`、`in`、`10`）强制词边界以消除子串误碰，同时支持有界 URL、Unicode、HTML 实体与可打印 Base64 解码关联。
+- **热更新声明式规则与持续 CVE/误报闭环：** 支持通过 `control.json`（`custom_rules`）或云端策略热下发声明式 0-day 规则（支持 `arg`、惰性 `stack`、`request.*` 谓词，默认 `log`，未启用时零分配跳过），并配合控制面/Daemon 脱敏用例导出、[`scripts/import_feedback.py`](scripts/import_feedback.py)、实机 JVM `benign-app-replay` 探针及 [`scripts/cve_loop.py`](scripts/cve_loop.py) 形成持续低误报迭代闭环。
 - **调用栈结构分析：** 在 `ProcessBuilder.start` 等危险入口检查实时调用栈帧，准确区分 Struts2 OGNL、Spring SpEL、MVEL、Groovy、XStream 反序列化链与正常业务代码。
 - **六重路径解码对比：** 将请求 URI 同时按原始、单次解码、两次解码、低字节 Unicode、超长 UTF-8 与宽松百分号解码归一化并交叉比对，用一个通用检测器覆盖多类路径混淆绕过。
 - **真实密码学验签/解密：** 对可疑默认密钥 Bearer JWT 执行真实 HMAC 校验，对 Shiro `rememberMe` Cookie 用已知默认密钥解密并检查 Java 序列化魔数头。

@@ -81,8 +81,8 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Restore default algorithms as a new draft version |
 | `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create policy version (`201`) |
 | `PUT` | `/api/v1/policies/{policyID}/versions/{version}/rules` | Bearer (`admin`, `security_engineer`) | Update draft policy version rules |
-| `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rule syntax |
-| `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a rule against a sample security event |
+| `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rule syntax (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates) |
+| `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event |
 | `POST` | `/api/v1/policies/{policyID}/rollout` | Bearer (`admin`, `security_engineer`) | Apply canary or full rollout (invalidates Valkey policy cache) |
 | `POST` | `/api/v1/policies/{policyID}/rollback` | Bearer (`admin`, `security_engineer`) | Roll back active policy version |
 
@@ -102,6 +102,7 @@ All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept opt
 | `POST` | `/api/v1/events/crash` | App headers | Ingest crash event (`202`) |
 | `GET` | `/api/v1/events/error` | Bearer | List error events |
 | `POST` | `/api/v1/events/error` | App headers | Ingest error event (`202`) |
+| `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export a strictly secret-redacted offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview |
 | `GET` | `/api/v1/events/recycle-bin` | Bearer | List soft-deleted events (`type` filter + event filters) |
 | `POST` | `/api/v1/events/recycle-bin/delete` | Bearer (`admin`, `security_engineer`) | Soft-delete events (excluded from normal lists/overview) |
 | `POST` | `/api/v1/events/recycle-bin/restore` | Bearer (`admin`, `security_engineer`) | Restore soft-deleted events |
