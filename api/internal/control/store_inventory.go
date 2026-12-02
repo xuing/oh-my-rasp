@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -34,10 +35,10 @@ func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineF
 	if finding.CheckID == "" || finding.Title == "" || finding.ApplicationID == "" || finding.EnvironmentID == "" || finding.AgentID == "" {
 		return BaselineFinding{}, fmt.Errorf("%w: baseline finding scope, check, and title are required", ErrInvalid)
 	}
-	if !contains([]string{"critical", "high", "medium", "low", "info"}, finding.Severity) {
+	if !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, finding.Severity) {
 		return BaselineFinding{}, fmt.Errorf("%w: unsupported baseline severity", ErrInvalid)
 	}
-	if !contains([]string{"failed", "warning", "passed", "suppressed"}, finding.Status) {
+	if !slices.Contains([]string{"failed", "warning", "passed", "suppressed"}, finding.Status) {
 		return BaselineFinding{}, fmt.Errorf("%w: unsupported baseline status", ErrInvalid)
 	}
 	s.mu.Lock()

@@ -3,6 +3,7 @@ package entitlements
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -43,4 +44,19 @@ func Replace(ctx context.Context, tx *sql.Tx, org string, user *control.User, id
 	}
 	user.AllowedApplicationIDs = ids
 	return nil
+}
+
+func ScanUser(row interface{ Scan(...any) error }) (control.User, error) {
+	var user control.User
+	var roles, scope string
+	if err := row.Scan(&user.ID, &user.Email, &user.Name, &user.PasswordHash, &roles, &user.CreatedAt, &user.UpdatedAt, &user.DisabledAt, &scope); err != nil {
+		return control.User{}, err
+	}
+	if err := json.Unmarshal([]byte(roles), &user.Roles); err != nil {
+		return control.User{}, err
+	}
+	if err := json.Unmarshal([]byte(scope), &user.AllowedApplicationIDs); err != nil {
+		return control.User{}, err
+	}
+	return user, nil
 }

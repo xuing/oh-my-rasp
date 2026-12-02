@@ -14,14 +14,15 @@ import (
 const redactedMarker = "<REDACTED>"
 
 var (
-	exportPemPattern        = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
-	exportBearerPattern     = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+`)
-	exportUrlCredPattern    = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@:]+:[^/\s@]*@`)
-	exportAssignmentPattern = regexp.MustCompile(`(?i)\b((?:JSESSIONID|password|passwd|api_key|secret_key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s&;,"'<>}\]]+)`)
-	exportJwtPattern        = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+`)
-	exportAwsKeyPattern     = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
-	exportEmailPattern      = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)
-	exportCaseSlugPattern   = regexp.MustCompile(`[^a-z0-9_-]+`)
+	exportPemPattern             = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+	exportBearerPattern          = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+`)
+	exportUrlCredPattern         = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@:]+:[^/\s@]*@`)
+	exportQueryAssignmentPattern = regexp.MustCompile(`(?i)([?&](?:JSESSIONID|password|passwd|api_key|secret_key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s&;,"'<>}\]]+)`)
+	exportAssignmentPattern      = regexp.MustCompile(`(?i)\b((?:JSESSIONID|password|passwd|api_key|secret_key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s;,"'<>}\]]+)`)
+	exportJwtPattern             = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+`)
+	exportAwsKeyPattern          = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
+	exportEmailPattern           = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)
+	exportCaseSlugPattern        = regexp.MustCompile(`[^a-z0-9_-]+`)
 )
 
 func isSensitiveExportKey(key string) bool {
@@ -49,6 +50,7 @@ func redactExportString(input string, fieldPath string, redacted map[string]stru
 	apply(exportPemPattern, "<REDACTED>")
 	apply(exportBearerPattern, "${1}<REDACTED>")
 	apply(exportUrlCredPattern, "${1}<REDACTED>@")
+	apply(exportQueryAssignmentPattern, "${1}<REDACTED>")
 	apply(exportAssignmentPattern, "${1}<REDACTED>")
 	apply(exportJwtPattern, "<REDACTED>")
 	apply(exportAwsKeyPattern, "<REDACTED>")

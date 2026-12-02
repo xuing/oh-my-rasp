@@ -3,6 +3,7 @@ package control
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -34,10 +35,10 @@ func ValidateRules(rules []Rule) RuleValidation {
 		} else if _, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When); err != nil {
 			errors = append(errors, fmt.Sprintf("rules[%d].expression %s", i, err.Error()))
 		}
-		if rule.Action != "" && !contains([]string{"log", "block", "ignore"}, rule.Action) {
+		if rule.Action != "" && !slices.Contains([]string{"log", "block", "ignore"}, rule.Action) {
 			errors = append(errors, fmt.Sprintf("rules[%d].action must be log, block, or ignore", i))
 		}
-		if rule.Severity != "" && !contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
+		if rule.Severity != "" && !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
 			errors = append(errors, fmt.Sprintf("rules[%d].severity is not supported", i))
 		}
 		if rule.Algorithm != "" && !isSupportedPolicyAlgorithm(rule.Hook, rule.Algorithm) {

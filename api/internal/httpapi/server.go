@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"io"
 	"log/slog"
 	"net"
@@ -23,17 +24,17 @@ import (
 )
 
 type Server struct {
-	store            control.Store
-	logger           *slog.Logger
-	rateLimiter      RateLimiter
-	rateLimit        int64
-	rateLimitWindow  time.Duration
+	store           control.Store
+	logger          *slog.Logger
+	rateLimiter     RateLimiter
+	rateLimit       int64
+	rateLimitWindow time.Duration
 	trustedProxies  []netip.Prefix
 	metrics         *metricsRecorder
 	now             func() time.Time
-	metricsToken     string
-	metricsCacheTTL  time.Duration
-	loginThrottle    *loginThrottle
+	metricsToken    string
+	metricsCacheTTL time.Duration
+	loginThrottle   *loginThrottle
 }
 
 type RateLimiter interface {
@@ -116,8 +117,7 @@ func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
 }
 
 // WithMetricsToken gates the /metrics endpoint behind a bearer token. When the
-// token is empty the endpoint stays open (current behaviour) but callers should
-// log a warning at startup.
+// token is empty anonymous scrapes are available only without restricted operators.
 func (s *Server) WithMetricsToken(token string) *Server {
 	s.metricsToken = strings.TrimSpace(token)
 	return s
@@ -642,13 +642,13 @@ func (s *Server) Routes() http.Handler {
 			ingest.Use(s.limitByClientIP)
 			ingest.Use(s.requireAuthenticatedApp)
 			ingest.Use(s.limitAuthenticatedApp)
-			ingest.With(maxBodyBytes(2 << 20)).Post("/events/batch", func(w http.ResponseWriter, r *http.Request) {
+			ingest.With(maxBodyBytes(2<<20)).Post("/events/batch", func(w http.ResponseWriter, r *http.Request) {
 				strict.PostApiV1EventsBatch(w, r, generated.PostApiV1EventsBatchParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
-			ingest.With(maxBodyBytes(2 << 20)).Post("/telemetry/rule-overhead", func(w http.ResponseWriter, r *http.Request) {
+			ingest.With(maxBodyBytes(2<<20)).Post("/telemetry/rule-overhead", func(w http.ResponseWriter, r *http.Request) {
 				strict.PostApiV1TelemetryRuleOverhead(w, r, generated.PostApiV1TelemetryRuleOverheadParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
@@ -797,24 +797,36 @@ func shouldRateLimit(path string) bool {
 // token and served from a short-lived cache so repeated scrapes do not run the
 // expensive store queries on every request.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	if !s.authorizeMetrics(r) {
+	ctx := r.Context()
+	token := bearerToken(r)
+	switch {
+	case s.metricsToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.metricsToken)) == 1:
+		// The configured scraper is organization-wide.
+	case s.metricsToken != "":
 		w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
 		s.writeError(w, control.ErrUnauthorized)
 		return
+	case token != "":
+		user, err := s.store.UserForToken(ctx, token)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		ctx = tenancy.WithScope(ctx, entitlementScope(withUser(ctx, user)))
+	default:
+		restricted, err := s.store.HasRestrictedOperators(ctx)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		if restricted {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
+			s.writeError(w, control.ErrUnauthorized)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	_, _ = w.Write([]byte(s.metrics.renderCached(r.Context(), s.store, s.clock, s.metricsCacheTTL)))
-}
-
-func (s *Server) authorizeMetrics(r *http.Request) bool {
-	if s.metricsToken == "" {
-		return true
-	}
-	provided := bearerToken(r)
-	if provided == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(s.metricsToken)) == 1
+	_, _ = w.Write([]byte(s.metrics.renderCached(ctx, s.store, s.clock, s.metricsCacheTTL)))
 }
 
 type readinessChecker interface {

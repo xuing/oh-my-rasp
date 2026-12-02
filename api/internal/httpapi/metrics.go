@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,7 +67,7 @@ func (m *metricsRecorder) observePolicyPull(duration time.Duration, err error) {
 // is younger than ttl and coalescing concurrent refreshes via singleflight so a
 // burst of Prometheus scrapes only queries the backing store once.
 func (m *metricsRecorder) renderCached(ctx context.Context, store control.Store, now func() time.Time, ttl time.Duration) string {
-	if ttl <= 0 {
+	if ttl <= 0 || tenancy.FromContext(ctx) != nil {
 		return m.render(ctx, store, now)
 	}
 	current := now()
@@ -109,7 +110,9 @@ func (m *metricsRecorder) render(ctx context.Context, store control.Store, now f
 
 	scrapeTime := now()
 	m.renderStoreMetrics(ctx, &b, store, scrapeTime)
-	m.renderPolicyPullMetrics(&b)
+	if tenancy.FromContext(ctx) == nil {
+		m.renderPolicyPullMetrics(&b)
+	}
 	return b.String()
 }
 
@@ -117,14 +120,15 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 	writeMetricHeader(b, "ohmyrasp_metrics_scrape_error", "Whether a metrics scrape failed to collect a source from the control store", "gauge")
 	scrapeErrors := map[string]float64{"agents": 0, "overview": 0, "events": 0, "observability": 0}
 
-	agents, err := store.ListAgents(ctx)
+	scope := tenancy.FromContext(ctx)
+	agents, err := store.ListAgents(ctx, control.AgentQuery{Scope: scope})
 	if err != nil {
 		scrapeErrors["agents"] = 1
 	} else {
 		renderAgentMetrics(b, agents)
 	}
 
-	overview, err := store.Overview(ctx)
+	overview, err := store.Overview(ctx, control.OverviewQuery{Scope: scope})
 	if err != nil {
 		scrapeErrors["overview"] = 1
 	} else {
@@ -138,14 +142,14 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 		renderEventFreshnessMetrics(b, latestByType, scrapeTime)
 	}
 
-	report, err := store.Observability(ctx, control.ObservabilityQuery{})
+	report, err := store.Observability(ctx, control.ObservabilityQuery{Scope: scope})
 	if err != nil {
 		scrapeErrors["observability"] = 1
 	} else {
 		renderObservabilityMetrics(b, report)
 	}
 
-	if counter, ok := store.(eventOutboxBacklogCounter); ok {
+	if counter, ok := store.(eventOutboxBacklogCounter); ok && scope == nil {
 		writeMetricHeader(b, "ohmyrasp_event_outbox_undelivered", "Events awaiting delivery to ClickHouse analytics", "gauge")
 		scrapeErrors["event_outbox"] = 0
 		if backlog, err := counter.UndeliveredEventOutboxCount(ctx); err != nil {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"slices"
 	"sort"
 	"strings"
@@ -115,12 +116,13 @@ func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([
 	return events, nil
 }
 
-func (s *MemoryStore) EventFreshness(_ context.Context) (map[string]time.Time, error) {
+func (s *MemoryStore) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	latest := make(map[string]time.Time)
+	scope := tenancy.FromContext(ctx)
 	for _, event := range s.events {
-		if event.DeletedAt != nil || event.Type == "" || event.OccurredAt.IsZero() {
+		if !scope.Allows(event.ApplicationID) || event.DeletedAt != nil || event.Type == "" || event.OccurredAt.IsZero() {
 			continue
 		}
 		if prev, ok := latest[event.Type]; !ok || prev.Before(event.OccurredAt) {

@@ -11,6 +11,16 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+type OperatorStore interface {
+	Login(ctx context.Context, email string, password string) (Session, User, error)
+	Logout(ctx context.Context, token string) error
+	UserForToken(ctx context.Context, token string) (User, error)
+	ListUsers(ctx context.Context, queries ...UserQuery) ([]User, error)
+	CreateUser(ctx context.Context, actorID string, input User, password string) (User, error)
+	UpdateUser(ctx context.Context, actorID string, userID string, input User) (User, error)
+	HasRestrictedOperators(context.Context) (bool, error)
+}
+
 func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -150,24 +160,18 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actorID string, userID strin
 
 func PrepareUser(input User, password string, now time.Time) (User, string, error) {
 	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
-	input.Name = strings.TrimSpace(input.Name)
 	password = strings.TrimSpace(password)
 	if input.Email == "" || !strings.Contains(input.Email, "@") {
 		return User{}, "", fmt.Errorf("%w: user email is required", ErrInvalid)
 	}
-	if input.Name == "" {
-		return User{}, "", fmt.Errorf("%w: user name is required", ErrInvalid)
-	}
 	if len(password) < 8 {
 		return User{}, "", fmt.Errorf("%w: user password must be at least 8 characters", ErrInvalid)
 	}
-	roles, err := NormalizeUserRoles(input.Roles)
+	input, err := PrepareUserUpdate(input, now)
 	if err != nil {
 		return User{}, "", err
 	}
-	input.Roles = roles
 	input.CreatedAt = now
-	input.UpdatedAt = now
 	return input, password, nil
 }
 
@@ -214,10 +218,10 @@ func NormalizeUserQuery(input UserQuery) (UserQuery, error) {
 	input.Search = strings.ToLower(strings.TrimSpace(input.Search))
 	input.Role = strings.ToLower(strings.TrimSpace(input.Role))
 	input.Status = strings.ToLower(strings.TrimSpace(input.Status))
-	if input.Role != "" && !contains([]string{"admin", "security_engineer", "viewer"}, input.Role) {
+	if input.Role != "" && !slices.Contains([]string{"admin", "security_engineer", "viewer"}, input.Role) {
 		return UserQuery{}, fmt.Errorf("%w: user role filter is not supported", ErrInvalid)
 	}
-	if input.Status != "" && !contains([]string{"active", "disabled"}, input.Status) {
+	if input.Status != "" && !slices.Contains([]string{"active", "disabled"}, input.Status) {
 		return UserQuery{}, fmt.Errorf("%w: user status filter is not supported", ErrInvalid)
 	}
 	return input, nil
@@ -290,4 +294,15 @@ func (s *MemoryStore) validateScopes(ids []string) error {
 		}
 	}
 	return nil
+}
+
+func (s *MemoryStore) HasRestrictedOperators(context.Context) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, u := range s.users {
+		if u.AllowedApplicationIDs != nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }

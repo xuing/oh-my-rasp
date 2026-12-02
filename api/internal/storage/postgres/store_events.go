@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"strings"
 	"time"
 
@@ -529,12 +530,8 @@ func (s *Store) listSoftDeletedEventIDs(ctx context.Context, query control.Secur
 // EventFreshness returns the newest non-deleted event timestamp per event type
 // via a single aggregate query instead of scanning full event payloads.
 func (s *Store) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT type, MAX(occurred_at)
-		FROM event_ingest_outbox
-		WHERE deleted_at IS NULL AND type <> ''
-		GROUP BY type
-	`)
+	where, args := tenancy.FromContext(ctx).PostgreSQL("application_id", []string{"deleted_at IS NULL", "type <> ''"}, nil)
+	rows, err := s.db.QueryContext(ctx, `SELECT type, MAX(occurred_at) FROM event_ingest_outbox WHERE `+strings.Join(where, " AND ")+` GROUP BY type`, args...)
 	if err != nil {
 		return nil, err
 	}

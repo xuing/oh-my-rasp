@@ -22,5 +22,13 @@
   [
     "note\n-----BEGIN PRIVATE KEY-----\ntruncated",
     "note\n<REDACTED>"
+  ],
+  [
+    "password=alpha&bravo",
+    "password=<REDACTED>"
+  ],
+  [
+    "passwd: \"two words",
+    "passwd: <REDACTED>"
   ]
 ]

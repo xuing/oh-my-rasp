@@ -94,7 +94,7 @@ func (s *Store) UserForToken(ctx context.Context, token string) (control.User, e
 			AND s.expires_at > $2
 			AND u.disabled_at IS NULL
 	`, tokenHash, s.now().UTC())
-	user, err := scanUser(row)
+	user, err := entitlements.ScanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		if s.sessionCache != nil {
 			_ = s.sessionCache.DeleteSession(ctx, tokenHash)
@@ -141,7 +141,7 @@ func (s *Store) ListUsers(ctx context.Context, queries ...control.UserQuery) ([]
 	defer rows.Close()
 	var users []control.User
 	for rows.Next() {
-		user, err := scanUser(rows)
+		user, err := entitlements.ScanUser(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -171,7 +171,7 @@ func (s *Store) CreateUser(ctx context.Context, actorID string, input control.Us
 		ON CONFLICT (email) DO NOTHING
 		RETURNING `+entitlements.UserColumns+`
 	`, user.ID, s.organizationID, user.Email, user.Name, string(passwordHash), rolesToPostgresArray(user.Roles), user.CreatedAt.UTC(), user.UpdatedAt.UTC())
-	created, err := scanUser(row)
+	created, err := entitlements.ScanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.User{}, fmt.Errorf("%w: user email already exists", control.ErrInvalid)
 	}
@@ -236,7 +236,7 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 		WHERE id = $1 AND organization_id = $2
 		RETURNING `+entitlements.UserColumns+`
 	`, userID, s.organizationID, user.Name, rolesToPostgresArray(user.Roles), disabledAt, user.UpdatedAt.UTC())
-	updated, err := scanUser(row)
+	updated, err := entitlements.ScanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.User{}, control.ErrNotFound
 	}
@@ -301,22 +301,7 @@ func (s *Store) userByEmail(ctx context.Context, email string) (control.User, er
 		FROM users u
 		WHERE email = $1 AND disabled_at IS NULL
 	`, strings.TrimSpace(email))
-	return scanUser(row)
-}
-
-func scanUser(row interface{ Scan(...any) error }) (control.User, error) {
-	var user control.User
-	var roles, scope string
-	if err := row.Scan(&user.ID, &user.Email, &user.Name, &user.PasswordHash, &roles, &user.CreatedAt, &user.UpdatedAt, &user.DisabledAt, &scope); err != nil {
-		return control.User{}, err
-	}
-	if err := json.Unmarshal([]byte(roles), &user.Roles); err != nil {
-		return control.User{}, err
-	}
-	if err := json.Unmarshal([]byte(scope), &user.AllowedApplicationIDs); err != nil {
-		return control.User{}, err
-	}
-	return user, nil
+	return entitlements.ScanUser(row)
 }
 
 func publicUser(user control.User) control.User {
@@ -327,4 +312,10 @@ func publicUser(user control.User) control.User {
 func rolesToPostgresArray(roles []control.Role) string {
 	values := control.RoleStrings(roles)
 	return "{" + strings.Join(values, ",") + "}"
+}
+
+func (s *Store) HasRestrictedOperators(ctx context.Context) (bool, error) {
+	var restricted bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE organization_id=$1 AND scope_restricted)`, s.organizationID).Scan(&restricted)
+	return restricted, err
 }

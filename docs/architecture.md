@@ -99,7 +99,7 @@ Access control (`api/internal/control/types.go`, `api/internal/httpapi/rbac.go`)
   - `admin`: all `security_engineer` permissions plus user account reads and administration (`users:read`, `users:manage`). Disabling a user revokes sessions in both PostgreSQL and Valkey.
 - **Machine credentials**:
   - Agent and application endpoints require `X-OhMyRasp-App-ID` and `X-OhMyRasp-App-Secret`.
-  - `/metrics` is unauthenticated unless `OHMYRASP_METRICS_TOKEN` is set (`Authorization: Bearer <token>`).
+  - Fleet-wide scrape authentication and operator-scoped metrics follow the [application entitlement contract](subsystems/control-plane.md#application-entitlements).
 - **Audit trail**: mutating operations on users, applications, secrets, environments, agents, policies, settings, maintenance cleanup (`CLEAR_OPERATIONAL_DATA` confirmation required), alert rules, and event recycle-bin/ingest paths emit `RecordAuditLog` entries persisted in PostgreSQL.
 
 ## Related Documentation

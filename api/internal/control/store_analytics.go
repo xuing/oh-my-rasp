@@ -34,7 +34,7 @@ func (s *MemoryStore) Overview(_ context.Context, queries ...OverviewQuery) (Ove
 	}
 	now := s.now().UTC()
 	for _, agent := range s.agents {
-		if !overviewAgentMatches(agent, query) {
+		if !query.matches(agent.ApplicationID, agent.EnvironmentID) {
 			continue
 		}
 		overview.AgentCount++
@@ -47,7 +47,7 @@ func (s *MemoryStore) Overview(_ context.Context, queries ...OverviewQuery) (Ove
 		if event.DeletedAt != nil {
 			continue
 		}
-		if !overviewEventMatches(event, query) {
+		if !query.matches(event.ApplicationID, event.EnvironmentID) {
 			continue
 		}
 		overview.EventCount++
@@ -98,24 +98,8 @@ func NormalizeOverviewQuery(query OverviewQuery) OverviewQuery {
 	return query
 }
 
-func overviewAgentMatches(agent Agent, query OverviewQuery) bool {
-	if !query.Scope.Matches(agent.ApplicationID, query.ApplicationID) {
-		return false
-	}
-	if query.EnvironmentID != "" && agent.EnvironmentID != query.EnvironmentID {
-		return false
-	}
-	return true
-}
-
-func overviewEventMatches(event SecurityEvent, query OverviewQuery) bool {
-	if !query.Scope.Matches(event.ApplicationID, query.ApplicationID) {
-		return false
-	}
-	if query.EnvironmentID != "" && event.EnvironmentID != query.EnvironmentID {
-		return false
-	}
-	return true
+func (q OverviewQuery) matches(app, environment string) bool {
+	return q.Scope.Matches(app, q.ApplicationID) && (q.EnvironmentID == "" || q.EnvironmentID == environment)
 }
 
 func userAgentFromAttributes(attributes map[string]any) string {

@@ -37,3 +37,6 @@ cd console && npm run build && npm test
 Administrators assign application access under **Access → Operators**. Existing accounts retain organization-wide access on upgrade. On a user update, omitting `allowed_application_ids` preserves the assignment. An explicit empty array restores organization-wide access. Administrators have organization-wide access regardless of their assignment. A restricted account whose last application is deleted stays restricted.
 
 An organization-wide operator with policy-management permission can manage shared policies. A restricted security engineer can create and manage policies owned by an entitled application. An application-owned policy can roll out only to its owning application or an environment within it. Existing shared policies retain their assignments. Query and operation enforcement lives in [tenant_scope.go](../../api/internal/httpapi/tenant_scope.go).
+
+
+A configured Prometheus scrape token authorizes a fleet-wide scrape. Without a configured scrape token, creating a restricted operator closes anonymous access to `/metrics`. An operator can then scrape with a session token and receive metrics for their entitled applications. Restricted scrapes bypass the fleet-wide response cache.

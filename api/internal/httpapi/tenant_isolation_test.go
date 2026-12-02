@@ -47,6 +47,16 @@ func TestApplicationEntitlementsApplyToListsLookupsAndWholeBatches(t *testing.T)
 	user := c.request(t, "POST", root+"/users", admin, map[string]any{"email": "scoped@example.test", "password": "scoped-example", "name": "Reports", "roles": []string{"security_engineer"}, "allowed_application_ids": []string{a}})
 	login := c.request(t, "POST", root+"/auth/login", "", map[string]any{"email": "scoped@example.test", "password": "scoped-example"})
 	token := stringValue(t, objectValue(t, login, "session"), "token")
+	// An organization scrape cannot populate a cached response for a scoped operator.
+	if r := c.raw(t, "GET", "/metrics", admin, nil, nil); r.Code != 200 || !strings.Contains(r.Body.String(), app.ID) {
+		t.Fatalf("global scrape %d", r.Code)
+	}
+	if r := c.raw(t, "GET", "/metrics", token, nil, nil); r.Code != 200 || strings.Contains(r.Body.String(), app.ID) {
+		t.Fatalf("scoped scrape %d: %s", r.Code, r.Body.String())
+	}
+	if r := c.raw(t, "GET", "/metrics", "", nil, nil); r.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous scrape: %d", r.Code)
+	}
 	allowed := c.request(t, "POST", root+"/policies", token, map[string]any{"application_id": a, "name": "Scoped reports"})
 	policyPath := root + "/policies/" + stringValue(t, allowed, "id")
 	rules := map[string]any{"rules": []any{map[string]string{"name": "Reports", "hook": "sql", "expression": "arg contains report", "action": "log", "type": "declarative"}}}

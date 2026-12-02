@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -164,7 +165,7 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 	if workerID == "" {
 		return AlertDelivery{}, fmt.Errorf("%w: worker_id is required", ErrInvalid)
 	}
-	if !contains([]string{"delivered", "failed", "queued"}, status) {
+	if !slices.Contains([]string{"delivered", "failed", "queued"}, status) {
 		return AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", ErrInvalid)
 	}
 	s.mu.Lock()
@@ -194,7 +195,7 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 }
 
 func (s *MemoryStore) RecordAlertDeliveryAttempt(_ context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error) {
-	if !contains([]string{"delivered", "failed"}, status) {
+	if !slices.Contains([]string{"delivered", "failed"}, status) {
 		return AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", ErrInvalid)
 	}
 	s.mu.Lock()
@@ -256,13 +257,13 @@ func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
 	if input.EventType == "" {
 		return AlertRule{}, fmt.Errorf("%w: alert rule event type is required", ErrInvalid)
 	}
-	if !contains([]string{"attack", "hook", "performance", "crash", "error", "dependency"}, input.EventType) {
+	if !slices.Contains([]string{"attack", "hook", "performance", "crash", "error", "dependency"}, input.EventType) {
 		return AlertRule{}, fmt.Errorf("%w: alert rule event type is not supported", ErrInvalid)
 	}
 	if input.Severity == "" {
 		input.Severity = "high"
 	}
-	if !contains([]string{"critical", "high", "medium", "low"}, input.Severity) {
+	if !slices.Contains([]string{"critical", "high", "medium", "low"}, input.Severity) {
 		return AlertRule{}, fmt.Errorf("%w: alert rule severity is not supported", ErrInvalid)
 	}
 	if input.Condition == "" {

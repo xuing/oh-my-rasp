@@ -8,7 +8,7 @@ The OhMyRASP control-plane API (`ohmyrasp-api`, module `github.com/ohmyrasp/cont
 |---|---|---|---|
 | Operator / Console | Bearer session token from `POST /api/v1/auth/login` | `Authorization: Bearer <token>` | All `/api/v1/*` operator routes (RBAC-enforced) |
 | Java Agent / Host Daemon | Application credentials | `X-OhMyRasp-App-ID`, `X-OhMyRasp-App-Secret` | Agent lifecycle, policy pull, event/dependency/baseline ingest |
-| Prometheus Scraper | Optional static bearer token | `Authorization: Bearer <OHMYRASP_METRICS_TOKEN>` | `GET /metrics` (unauthenticated if `OHMYRASP_METRICS_TOKEN` is unset) |
+| Prometheus Scraper | Optional static bearer token | `Authorization: Bearer <OHMYRASP_METRICS_TOKEN>` | `GET /metrics`. See [scrape access](subsystems/control-plane.md#application-entitlements) |
 
 Operator RBAC roles defined in [rbac.go](../api/internal/httpapi/rbac.go):
 - `admin`: full read/write access including user administration (`users:read`, `users:manage`).
