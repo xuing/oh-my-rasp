@@ -17,10 +17,10 @@ OhMyRASP protects Java applications inside the JVM while keeping telemetry, cont
 
 The agent ships several tracks targeting distinct JVM bytecode levels, each shading OW2 ASM under `io.ohmyrasp.agent.shaded.asm` so bootstrap classloader injection never collides with an application's own ASM version:
 
-- `agent-jdk25` (`ohmyrasp-agent.jar`; also published as `ohmyrasp-agent-jdk21.jar`): primary track for Java 21 and 25, with the full set of ASM hook modules, detector capabilities, and algorithm signatures asserted in the acceptance scripts listed in [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) (generated).
-- `agent-java17` (`ohmyrasp-agent-java17.jar`): backport for Java 17 and Java 21.
-- `agent-java11` (`ohmyrasp-agent-java11.jar`): backport for Java 11.
-- `agent-java8` (`ohmyrasp-agent-java8.jar`): backport for Java 8.
+- `agents/java25` (`ohmyrasp-agent-java25.jar`; also published as `ohmyrasp-agent-java21.jar`): primary track for Java 21 and 25, with the full set of ASM hook modules, detector capabilities, and algorithm signatures asserted in the acceptance scripts listed in [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) (generated).
+- `agents/java17` (`ohmyrasp-agent-java17.jar`): backport for Java 17 and Java 21.
+- `agents/java11` (`ohmyrasp-agent-java11.jar`): backport for Java 11.
+- `agents/java8` (`ohmyrasp-agent-java8.jar`): backport for Java 8.
 
 Detection is signature-based with request-parameter substring correlation (`ThreadLocal<RequestContext>`) and `StackWalker` call-stack analysis rather than bytecode dataflow taint tracking. Hot-path hooks make no outbound network calls; `JsonEventLogger` queues findings on a background writer thread (or writes synchronously to `stderr` in shirudo standalone mode). See [Agent](agent.md) and [Detection](detection.md).
 

@@ -4,7 +4,7 @@
   "java8": {},
   "java11": {},
   "java17": {},
-  "jdk25": {
+  "java25": {
    "io/ohmyrasp/agent/detect/CredentialDetector": {
     "lambda": 3
    },

@@ -10,7 +10,7 @@ baseline_port="${OHMYRASP_VULHUB_GEOSERVER_24816_BASELINE_PORT:-19482}"
 protected_port="${OHMYRASP_VULHUB_GEOSERVER_24816_PROTECTED_PORT:-19483}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 baseline_dir="logs/vulhub-geoserver-2.17.2-24816-java17-baseline"
 protected_dir="logs/vulhub-geoserver-2.17.2-24816-java17-protected"
 payload_dir="logs/vulhub-geoserver-2.17.2-24816-java17-payload"
@@ -208,7 +208,7 @@ run_protected() {
   exit 1
 }
 
-ohmyrasp_build :agent-java17:agentJava17Jar
+ohmyrasp_build :agents:java17:agentJava17Jar
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

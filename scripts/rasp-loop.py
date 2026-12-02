@@ -124,7 +124,7 @@ def run_scorecard(
         fp_count: int | None = measured.get("invariant:fp_report_false_positives")
     else:
         fp_source = "live_corpus"
-        rc_p, out_p, secs_p = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", "jdk25"], env=env)
+        rc_p, out_p, secs_p = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", "java25"], env=env)
         p_in, p_fp = parse_fp_from_output(out_p)
         fp_inputs, fp_count = p_in, p_fp
         live_fp_ok = rc_p == 0 and p_in is not None and p_in > 0 and p_fp == 0
@@ -141,7 +141,7 @@ def run_scorecard(
         rc_b, out_b, secs_b = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java11,java17"], env=env)
         steps.append({"name": "agent-backports-invokedynamic", "ok": rc_b == 0, "seconds": secs_b, "tail": out_b.splitlines()[-10:]})
 
-        lines = "jdk25,java8" if mode == "standard" else "java8,java11,java17,java17-on-21,jdk21,jdk25"
+        lines = "java25,java8" if mode == "standard" else "java8,java11,java17,java17-on-21,java21,java25"
         rc_rc, out_rc, secs_rc = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "rule-cases"], env=env)
         steps.append({"name": "rule-cases-recall", "ok": rc_rc == 0, "seconds": secs_rc, "lines": lines, "tail": out_rc.splitlines()[-10:]})
 
@@ -212,7 +212,7 @@ def run_scorecard(
             "hook_registry_instanceof": measured.get("invariant:hook_registry_instanceof"),
             "registry_unmapped_primary": measured.get("invariant:registry_unmapped_primary"),
             "backport_hooks_code_bytes": measured.get("code_bytes:java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java"),
-            "primary_hooks_code_bytes": measured.get("code_bytes:java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java"),
+            "primary_hooks_code_bytes": measured.get("code_bytes:java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java"),
             "strict_go_code_bytes": measured.get("code_bytes:api/internal/httpapi/strict.go"),
         },
         "steps": steps,

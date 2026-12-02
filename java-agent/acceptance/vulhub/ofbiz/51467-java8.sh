@@ -10,14 +10,14 @@ baseline_port="${OHMYRASP_VULHUB_OFBIZ_51467_BASELINE_PORT:-18442}"
 protected_port="${OHMYRASP_VULHUB_OFBIZ_51467_PROTECTED_PORT:-18443}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-ofbiz-18.12.10-51467-java8-baseline"
 protected_dir="logs/vulhub-ofbiz-18.12.10-51467-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 exploit_path="/webtools/control/ProgramExport/?USERNAME=&PASSWORD=&requirePasswordChange=Y"
 exploit_body="groovyProgram=throw new Exception('id'.execute().text);"
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

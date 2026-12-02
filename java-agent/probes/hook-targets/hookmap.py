@@ -29,8 +29,8 @@ FAMILIES = ("primary", "backport")
 TOKEN = "{N}"  # stands for 8, 11 or 17 in a backport's names
 
 BANNER = {
-    "primary": "the primary agent (agent-jdk25: the jdk21 and jdk25 lines)",
-    "backport": "the backport agents (agent-java8, agent-java11, agent-java17), whose version token is written {N}",
+    "primary": "the primary agent (agents/java25: the java21 and java25 lines)",
+    "backport": "the backport agents (agents/java8, agents/java11, agents/java17), whose version token is written {N}",
 }
 
 

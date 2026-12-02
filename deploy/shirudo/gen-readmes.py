@@ -8,8 +8,8 @@ Writes:
   - deploy/shirudo/ohmyrasp-java8/README.md
   - deploy/shirudo/ohmyrasp-java11/README.md
   - deploy/shirudo/ohmyrasp-java17/README.md
-  - deploy/shirudo/ohmyrasp-jdk21/README.md
-  - deploy/shirudo/ohmyrasp-jdk25/README.md
+  - deploy/shirudo/ohmyrasp-java21/README.md
+  - deploy/shirudo/ohmyrasp-java25/README.md
 
 Usage:
   python3 deploy/shirudo/gen-readmes.py          # regenerate the top-level and per-package READMEs
@@ -36,7 +36,7 @@ import rule_catalogue  # noqa: E402
 import fixes_check  # noqa: E402  (deploy/shirudo/, which is on sys.path as this script's directory)
 
 UNIVERSAL_PKG = "ohmyrasp"
-PACKAGE_ORDER = (UNIVERSAL_PKG, "ohmyrasp-java8", "ohmyrasp-java11", "ohmyrasp-java17", "ohmyrasp-jdk21", "ohmyrasp-jdk25")
+PACKAGE_ORDER = (UNIVERSAL_PKG, "ohmyrasp-java8", "ohmyrasp-java11", "ohmyrasp-java17", "ohmyrasp-java21", "ohmyrasp-java25")
 JAVA8_OPTIONS_LIMIT = 1024  # bytes of JAVA_TOOL_OPTIONS an OpenJDK 8 reads (JDK-8288483)
 REPO_URL = "https://github.com/xuing/oh-my-rasp"
 
@@ -103,7 +103,7 @@ TRANSFORMER_CATEGORY = {
     "Jmx": "Expression Engines, Scripting, ClassLoading & JMX",
 }
 
-# Category mappings for jdk25 HookModules (stem before HookModule)
+# Category mappings for java25 HookModules (stem before HookModule)
 MODULE_CATEGORY = {
     "Process": "Command Execution & RCE",
     "ArgumentParser": "Command Execution & RCE",
@@ -204,9 +204,9 @@ def parse_beefile(pkg: str) -> dict[str, str]:
 def extract_backport(track_info: dict[str, str]) -> dict[str, object]:
     track = track_info["track"]
     num = track_info["num"]
-    src_dir = JAVA_AGENT / f"agent-{track}" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / track
+    src_dir = JAVA_AGENT / "agents" / track / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / track
     agent_text = (src_dir / f"OhMyRaspJava{num}Agent.java").read_text(encoding="utf-8")
-    gradle_text = (JAVA_AGENT / f"agent-{track}" / "build.gradle.kts").read_text(encoding="utf-8")
+    gradle_text = (JAVA_AGENT / "agents" / track / "build.gradle.kts").read_text(encoding="utf-8")
 
     transformers = re.findall(rf"new (Java{num}[A-Za-z0-9]+Transformer)\(", agent_text)
     seen: list[str] = []
@@ -234,9 +234,9 @@ def extract_backport(track_info: dict[str, str]) -> dict[str, object]:
 
 
 def extract_jdk25() -> dict[str, object]:
-    src_dir = JAVA_AGENT / "agent-jdk25" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
+    src_dir = JAVA_AGENT / "agents" / "java25" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
     reg_text = (src_dir / "asm" / "HookRegistry.java").read_text(encoding="utf-8")
-    gradle_text = (JAVA_AGENT / "agent-jdk25" / "build.gradle.kts").read_text(encoding="utf-8")
+    gradle_text = (JAVA_AGENT / "agents" / "java25" / "build.gradle.kts").read_text(encoding="utf-8")
 
     modules = sorted(set(re.findall(r"new ([A-Za-z0-9]+HookModule)\(", reg_text)))
     capabilities = detector_entry_points.capabilities()
@@ -249,8 +249,8 @@ def extract_jdk25() -> dict[str, object]:
         grouped[cat].append(m)
 
     return {
-        "track": "jdk25",
-        "pkg": "ohmyrasp-jdk25",
+        "track": "java25",
+        "pkg": "ohmyrasp-java25",
         "starts_on": "Java 21 and later",
         "target_jvms": "Java 21 and Java 25",
         "classfile": "<= 65",
@@ -308,13 +308,13 @@ def start_lines(backports: list[dict[str, object]]) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     for b in backports:
         track, num = str(b["track"]), str(b["num"])
-        src = JAVA_AGENT / f"agent-{track}" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / track
+        src = JAVA_AGENT / "agents" / track / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / track
         text = (src / f"OhMyRaspJava{num}Agent.java").read_text(encoding="utf-8")
         event = f"ohmyrasp-java{num}-agent-start"
         if event not in text:
             raise SystemExit(f"gen-readmes: {track} no longer writes the `{event}` start event; update the start lines")
         rows.append((f"Java {num}", f'{{"event":"{event}","mode":"premain", ...}}'))
-    primary = (JAVA_AGENT / "agent-jdk25" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
+    primary = (JAVA_AGENT / "agents" / "java25" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
                / "BootstrapAgent.java").read_text(encoding="utf-8")
     marker = "[OHMYRASP] agent started with ASM transformer, standalone="
     if marker not in primary:
@@ -369,7 +369,7 @@ def render_active_section(w, rows: list[tuple[str, str]], level: str) -> None:
 
 def render_top_readme(
     backports: list[dict[str, object]],
-    jdk25: dict[str, object],
+    java25: dict[str, object],
     primary_packages: list[dict[str, str]],
     universal: dict[str, str],
     vulhub: dict[str, int],
@@ -436,9 +436,9 @@ def render_top_readme(
         )
     for bf in primary_packages:
         w(
-            f"| `{bf['name']}` | {jdk25['starts_on']} (classfile `{jdk25['classfile']}`) | "
-            f"`{bf['source']}` | {len(jdk25['modules'])} ASM hook modules | "
-            f"{len(jdk25['capabilities'])} `detect*` capabilities | {vulhub['total']} Vulhub scripts on supported JVMs |"
+            f"| `{bf['name']}` | {java25['starts_on']} (classfile `{java25['classfile']}`) | "
+            f"`{bf['source']}` | {len(java25['modules'])} ASM hook modules | "
+            f"{len(java25['capabilities'])} `detect*` capabilities | {vulhub['total']} Vulhub scripts on supported JVMs |"
         )
     w("")
     w("## Which package to install")
@@ -450,10 +450,10 @@ def render_top_readme(
       "JAR to sign. It holds that line only and starts it on every Java the line supports: `ohmyrasp-java11` starts "
       "the Java 11 line on a Java 17 or 21 JVM too, where `ohmyrasp` would start the Java 17 or the primary line. On a "
       "Java the line does not support it writes the `ohmyrasp-agent-skipped` line and the JVM starts unprotected. "
-      "The names `ohmyrasp-jdk21` and `ohmyrasp-jdk25` hold the same agent bytecode.")
+      "The names `ohmyrasp-java21` and `ohmyrasp-java25` hold the same agent bytecode.")
     w("- **Mixed installs** are safe. Each JVM starts one line, whichever JAR comes first and fits.")
     w("")
-    w("For JDK 21, extract `ohmyrasp-jdk21-shirudo.tar.gz` to sign the staged package with your operator keys.")
+    w("For JDK 21, extract `ohmyrasp-java21-shirudo.tar.gz` to sign the staged package with your operator keys.")
     w("")
     w(
         f"Benign-traffic precision across the curated engine corpus: **{fp_hits} / {fp_inputs}** "
@@ -484,7 +484,7 @@ def render_top_readme(
     w("|---|---|---|---|")
     sample_bp = backports[0]["grouped"]
     assert isinstance(sample_bp, dict)
-    jdk25_grp = jdk25["grouped"]
+    jdk25_grp = java25["grouped"]
     assert isinstance(jdk25_grp, dict)
     for cat in CATEGORY_ORDER:
         bp_items = sample_bp.get(cat, [])
@@ -499,7 +499,7 @@ def render_top_readme(
     w("")
     w(f"- **`{UNIVERSAL_PKG}`** blocks as the line it starts does: the Java 8, 11 and 17 lines on those JVMs, the primary line on Java 21 and later.")
     w("- **`ohmyrasp-java8`, `ohmyrasp-java11`, `ohmyrasp-java17`**: With baked-in `mode=block`, exploit-grade sink detections (command execution, sensitive file reads/script writes, remote JNDI, deserialization gadgets, SQLi/JDBC, XXE, SSRF, Base64 CVE-2026-114938, and servlet path/JWT/cookie checks) throw `Java*RaspBlockException` both inside HTTP requests and in standalone JVMs.")
-    w("- **`ohmyrasp-jdk21`, `ohmyrasp-jdk25`** use the evidence available at the hook and the active policy to decide whether to block.")
+    w("- **`ohmyrasp-java21`, `ohmyrasp-java25`** use the evidence available at the hook and the active policy to decide whether to block.")
     w("- **Every track** decides a finding outside an HTTP request (a scheduled job, a consumer, start-up code) the same way: one whose argument is the exploit itself blocks, a cloud provider's own credential client reading instance metadata is logged, the rest (a remote class, a remote DTD, the metadata address included) blocks as inside a request. "
       f"`{UNIVERSAL_PKG}` bakes `outside_request` (`--outside-request log` at build time records those last findings and lets the operation run). [Outside an HTTP request](../../docs/detection.md#outside-an-http-request)")
     w("")
@@ -699,7 +699,7 @@ def render_backport_readme(b: dict[str, object], vulhub: dict[str, int]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_primary_readme(jdk25: dict[str, object], bf: dict[str, str], vulhub: dict[str, int]) -> str:
+def render_primary_readme(java25: dict[str, object], bf: dict[str, str], vulhub: dict[str, int]) -> str:
     pkg = bf["name"]
     jar = bf["source"]
     lines: list[str] = []
@@ -711,16 +711,16 @@ def render_primary_readme(jdk25: dict[str, object], bf: dict[str, str], vulhub: 
     w("")
     w(
         f"The `{pkg}` package installs the `{pkg}` Java upatch: a standalone, daemonless "
-        f"OhMyRASP runtime self-protection agent targeting **{jdk25['target_jvms']}** JVMs "
-        f"(classfile version `{jdk25['classfile']}`). It registers **{len(jdk25['modules'])} "
-        f"ASM hook modules** and **{len(jdk25['capabilities'])} detector capabilities**, "
+        f"OhMyRASP runtime self-protection agent targeting **{java25['target_jvms']}** JVMs "
+        f"(classfile version `{java25['classfile']}`). It registers **{len(java25['modules'])} "
+        f"ASM hook modules** and **{len(java25['capabilities'])} detector capabilities**, "
         f"backed by **{vulhub['total']}** end-to-end Vulhub acceptance scripts that run the exploit on a supported JVM."
     )
     w("")
     w(
         f"This package is for hosts pinned to one Java version; the universal package "
         f"[`{UNIVERSAL_PKG}`](../{UNIVERSAL_PKG}/README.md) starts the line that fits each JVM of a mixed host. "
-        f"It starts its line on **{jdk25['starts_on']}**; on any other Java it writes one `ohmyrasp-agent-skipped` JSON line to "
+        f"It starts its line on **{java25['starts_on']}**; on any other Java it writes one `ohmyrasp-agent-skipped` JSON line to "
         "stderr and the JVM starts without this agent."
     )
     w("")
@@ -728,7 +728,7 @@ def render_primary_readme(jdk25: dict[str, object], bf: dict[str, str], vulhub: 
     w("")
     w("| Category | Protection Scope | ASM Hook Modules |")
     w("|---|---|---|")
-    grouped = jdk25["grouped"]
+    grouped = java25["grouped"]
     assert isinstance(grouped, dict)
     for cat in CATEGORY_ORDER:
         items = grouped.get(cat, [])
@@ -737,9 +737,9 @@ def render_primary_readme(jdk25: dict[str, object], bf: dict[str, str], vulhub: 
         m_list = ", ".join(f"`{m}`" for m in items)
         w(f"| **{cat}** | {CATEGORY_DESCRIPTIONS[cat]} | {m_list} |")
     w("")
-    w("<details><summary>All detector capabilities (" + str(len(jdk25["capabilities"])) + ")</summary>")
+    w("<details><summary>All detector capabilities (" + str(len(java25["capabilities"])) + ")</summary>")
     w("")
-    for cap in jdk25["capabilities"]:
+    for cap in java25["capabilities"]:
         w(f"- `detect{cap}`")
     w("")
     w("</details>")
@@ -786,7 +786,7 @@ def render_primary_readme(jdk25: dict[str, object], bf: dict[str, str], vulhub: 
 def render_universal_readme(
     bf: dict[str, str],
     backports: list[dict[str, object]],
-    jdk25: dict[str, object],
+    java25: dict[str, object],
     vulhub: dict[str, int],
 ) -> str:
     pkg = bf["name"]
@@ -876,8 +876,8 @@ def main() -> int:
     args = parser.parse_args()
 
     backports = [extract_backport(t) for t in BACKPORT_TRACKS]
-    jdk25 = extract_jdk25()
-    primary_packages = [parse_beefile(name) for name in ("ohmyrasp-jdk21", "ohmyrasp-jdk25")]
+    java25 = extract_jdk25()
+    primary_packages = [parse_beefile(name) for name in ("ohmyrasp-java21", "ohmyrasp-java25")]
     universal = parse_beefile(UNIVERSAL_PKG)
     vulhub = extract_vulhub_counts()
     fp = extract_fp_summary()
@@ -887,11 +887,11 @@ def main() -> int:
     current_beefile = beefile.read_text(encoding="utf-8")
     outputs: dict[pathlib.Path, str] = {
         beefile: fixes_check.render_beefile(current_beefile),
-        SHIRUDO_DIR / "README.md": render_top_readme(backports, jdk25, primary_packages, universal, vulhub, fp),
-        SHIRUDO_DIR / UNIVERSAL_PKG / "README.md": render_universal_readme(universal, backports, jdk25, vulhub),
+        SHIRUDO_DIR / "README.md": render_top_readme(backports, java25, primary_packages, universal, vulhub, fp),
+        SHIRUDO_DIR / UNIVERSAL_PKG / "README.md": render_universal_readme(universal, backports, java25, vulhub),
     }
     for bf in primary_packages:
-        outputs[SHIRUDO_DIR / bf["name"] / "README.md"] = render_primary_readme(jdk25, bf, vulhub)
+        outputs[SHIRUDO_DIR / bf["name"] / "README.md"] = render_primary_readme(java25, bf, vulhub)
     for b in backports:
         outputs[SHIRUDO_DIR / str(b["pkg"]) / "README.md"] = render_backport_readme(b, vulhub)
 

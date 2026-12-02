@@ -20,9 +20,9 @@
 #
 # Prereqs (build once):
 #   docker build -t ohmyrasp/daemon:dev ../daemon
-#   docker build --no-cache -f Dockerfile.java8 -t ohmyrasp/playground:tomcat8-java8 \
+#   docker build --no-cache -f docker/Dockerfile.java8 -t ohmyrasp/playground:tomcat8-java8 \
 #     --build-arg TOMCAT_IMAGE=tomcat:8.5-jdk8-temurin \
-#     --build-arg PLAYGROUND_PROJECT=playground-java8 \
+#     --build-arg PLAYGROUND_PROJECT=java8 \
 #     --build-arg PLAYGROUND_WAR=playground-java8.war .
 #   ( --no-cache matters: a cached gradle layer can bake a pre-refactor jar. )
 #

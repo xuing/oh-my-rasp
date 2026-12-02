@@ -1,7 +1,7 @@
 # Algorithm Coverage
 
 This PoC migrates the JavaScript detector behavior into Java-native detector
-methods in the detector classes of `agent-jdk25`. Runtime API hooks call these methods directly where
+methods in the detector classes of `agents/java25`. Runtime API hooks call these methods directly where
 there is a concrete Java API to instrument. Semantic hook methods exist for
 policy families whose original hook point is language- or framework-specific,
 so the playground can still verify policy execution and JSONL log collection.
@@ -14,7 +14,7 @@ same patch as any new Java-compatible Vulhub replay.
 
 - The primary `agent` module remains the Java 25 Tomcat 11 -> 10 -> 9 replay
   target and owns the accepted algorithm list below.
-- The dedicated `agent-java8` module is a separate Java 8 era track for Vulhub
+- The dedicated `agents/java8` module is a separate Java 8 era track for Vulhub
   images that cannot run the Java 25 production agent. It now has a functional
   ASM hook for `ProcessBuilder.start` and `Runtime.exec` command sinks. The
   Java 8 command hook logs `java8_command_execution_exploit_primitive` for
@@ -574,12 +574,12 @@ same patch as any new Java-compatible Vulhub replay.
   creates `/tmp/ohmyrasp-shiro-4437-success`, while protected mode keeps
   startup quiet and blocks the Shiro filter request before marker creation.
 - The Java 8 era track now has a Tomcat baseline/protected matrix:
-  `playground-java8`, `Dockerfile.java8`, `docker-compose.java8.yml`, and
+  `playgrounds/java8`, `docker/Dockerfile.java8`, `docker/docker-compose.java8.yml`, and
   `acceptance/runtime/java8.sh` run Java 8 WARs across
   `tomcat:10.0-jdk8-temurin`, `tomcat:9.0-jdk8-temurin`, and
   `tomcat:8.5-jdk8-temurin`. Tomcat 9 is the currently supported Java 8+
   line; Tomcat 10.0 is an EOL but Java 8-compatible Jakarta Servlet line, so
-  `playground-java8-jakarta` builds the same Java 8 probes against
+  `playgrounds/java8-jakarta` builds the same Java 8 probes against
   `jakarta.servlet`; Tomcat 8.5 remains relevant for the Vulhub-era image
   group. The matrix verifies the Java 8 request hook startup marker on every
   Tomcat line, then baseline access and protected blocking for the 21
@@ -594,10 +594,10 @@ same patch as any new Java-compatible Vulhub replay.
   runtime-era injection evidence, with Shiro providing real Java 8 Vulhub
   request-path acceptance and Solr CVE-2017-12629 providing real runtime XXE
   sink acceptance.
-- The dedicated `agent-java11` module is a separate Java 11 era startup-probe
+- The dedicated `agents/java11` module is a separate Java 11 era startup-probe
   track for Vulhub images that cannot run the Java 25 production agent but are
-  newer than the Java 8/Tomcat 8 group. `playground-java11` covers the
-  `javax.servlet` Tomcat 9 line, `playground-java11-jakarta` covers the
+  newer than the Java 8/Tomcat 8 group. `playgrounds/java11` covers the
+  `javax.servlet` Tomcat 9 line, `playgrounds/java11-jakarta` covers the
   `jakarta.servlet` Tomcat 10.1 line, and `acceptance/runtime/java11.sh` runs
   both `tomcat:10.1-jdk11-temurin` and `tomcat:9.0-jdk11-temurin`
   baseline/protected pairs. This follows Apache Tomcat's supported Java
@@ -736,7 +736,7 @@ same patch as any new Java-compatible Vulhub replay.
   `setConfigText` configuration rewrite writes and executes `/admin/shell.jsp`,
   then verifies the JFR `copyTo` webroot write path can reach
   `jdk.management.jfr:type=FlightRecorder.copyTo`; protected mode injects
-  `agent-java11`, keeps startup quiet, blocks the Log4j2 webroot write before
+  `agents/java11`, keeps startup quiet, blocks the Log4j2 webroot write before
   `shell.jsp` appears, and blocks the same JFR `copyTo` operation with
   `java11_jmx_script_file_write`.
 - `acceptance/vulhub/spring/java11.sh` runs the first real Java 11
@@ -744,7 +744,7 @@ same patch as any new Java-compatible Vulhub replay.
   `vulhub/spring-webmvc:5.3.17` baseline/protected pairs for CVE-2022-22965.
   Baseline uses Spring data binding to reconfigure Tomcat AccessLogValve,
   writes `webapps/ROOT/tomcatwar.jsp`, and verifies the JSP executes `id`;
-  protected mode injects `agent-java11`, keeps normal Tomcat WAR expansion and
+  protected mode injects `agents/java11`, keeps normal Tomcat WAR expansion and
   Jasper JSP compilation quiet, and blocks the AccessLogValve JSP write with
   `java11_file_script_write`.
 - `acceptance/vulhub/hertzbeat/java11.sh` runs the first real
@@ -753,7 +753,7 @@ same patch as any new Java-compatible Vulhub replay.
   Baseline authenticates as `admin/hertzbeat`, uploads a SnakeYAML document
   that directly constructs `org.h2.jdbc.JdbcConnection`, and verifies the H2
   `INIT` payload creates `/tmp/ohmyrasp-hertzbeat-success`; protected mode
-  injects `agent-java11`, keeps Netty `/etc/hosts` resolver startup quiet, and
+  injects `agents/java11`, keeps Netty `/etc/hosts` resolver startup quiet, and
   blocks the direct H2 constructor URL with
   `java11_jdbc_h2_code_execution`.
 - `acceptance/vulhub/hugegraph/java11.sh` runs the first real
@@ -761,13 +761,13 @@ same patch as any new Java-compatible Vulhub replay.
   `vulhub/hugegraph:1.2.0` baseline/protected pairs for CVE-2024-27348.
   Baseline submits an unauthenticated Gremlin/Groovy payload that reflects
   into `ProcessBuilder.start` and writes `/tmp/ohmyrasp-hugegraph-success`;
-  protected mode injects `agent-java11`, waits for the Gremlin backend to be
+  protected mode injects `agents/java11`, waits for the Gremlin backend to be
   ready, and blocks the same payload with
   `java11_command_execution_exploit_primitive`.
 - `acceptance/vulhub/hugegraph/43441-java11.sh` runs the real
   HugeGraph 1.3.0 CVE-2024-43441 default-JWT acceptance. Baseline proves
   unauthenticated `/graphs` is rejected but the README HS256 default-secret JWT
-  returns `{"graphs":["hugegraph"]}`; protected mode injects `agent-java11`
+  returns `{"graphs":["hugegraph"]}`; protected mode injects `agents/java11`
   through HugeGraph `JAVA_OPTIONS`, keeps readiness quiet, and blocks the
   Jersey/Grizzly request with `java11_request_default_jwt_secret` before graph
   metadata is disclosed.
@@ -775,7 +775,7 @@ same patch as any new Java-compatible Vulhub replay.
   Metabase Java 11 Vulhub application acceptance. It starts
   `vulhub/metabase:0.40.4` baseline/protected pairs for CVE-2021-41277.
   Baseline fetches `/api/geojson?url=file:////etc/passwd` and receives passwd
-  content; protected mode injects `agent-java11`, keeps startup quiet, and
+  content; protected mode injects `agents/java11`, keeps startup quiet, and
   blocks the same local file load with `java11_file_sensitive_read`.
 - `acceptance/vulhub/metabase/38646-java11.sh` runs the first real
   Metabase setup-validation Java 11 Vulhub application acceptance. It starts
@@ -783,11 +783,11 @@ same patch as any new Java-compatible Vulhub replay.
   retrieves the real setup token from `/api/session/properties`, and submits
   the H2 `init` trigger to `/api/setup/validate`. Baseline creates
   `/tmp/ohmyrasp-metabase38646-success`; protected mode injects
-  `agent-java11`, keeps startup and token retrieval quiet, and blocks the H2
+  `agents/java11`, keeps startup and token retrieval quiet, and blocks the H2
   trigger JavaScript with `java11_script_engine_runtime_execution`.
-- The dedicated `agent-java17` module is a separate Java 17 LTS track for
-  Vulhub images and Tomcat lines that require Java 17 or later. `playground-java17`
-  covers the `javax.servlet` Tomcat 9 line, `playground-java17-jakarta` covers
+- The dedicated `agents/java17` module is a separate Java 17 LTS track for
+  Vulhub images and Tomcat lines that require Java 17 or later. `playgrounds/java17`
+  covers the `javax.servlet` Tomcat 9 line, `playgrounds/java17-jakarta` covers
   the `jakarta.servlet` Tomcat 10.1 and 11 lines, and
   `acceptance/runtime/java17.sh` runs `tomcat:11.0-jdk17-temurin`,
   `tomcat:10.1-jdk17-temurin`, and `tomcat:9.0-jdk17-temurin`
@@ -871,7 +871,7 @@ same patch as any new Java-compatible Vulhub replay.
   CVE-2024-32114 plus CVE-2026-34197. It also runs
   `vulhub/activemq:6.2.2` baseline/protected pairs, verifies unauthenticated
   Jolokia returns 401, then authenticates with `admin:admin` for the
-  CVE-2026-34197 MBean invocation. Protected mode injects `agent-java17`,
+  CVE-2026-34197 MBean invocation. Protected mode injects `agents/java17`,
   verifies startup stays quiet for ActiveMQ's local JSP tag-library runtime
   DTDs, and blocks the same JMX remote configuration request with
   `java17_jmx_remote_config_source` on both ActiveMQ versions.
@@ -879,7 +879,7 @@ same patch as any new Java-compatible Vulhub replay.
   GeoServer Vulhub application acceptance. It starts `vulhub/geoserver:2.23.2`
   baseline/protected pairs for CVE-2024-36401 WFS `valueReference` expression
   execution. Baseline reaches `Runtime.exec` and returns the expected
-  `ProcessImpl` type error; protected mode injects `agent-java17`, keeps
+  `ProcessImpl` type error; protected mode injects `agents/java17`, keeps
   Jetty/Servlet/Spring runtime DTD startup quiet, and blocks the same request
   with `java17_command_execution_exploit_primitive`.
 - The [Vulhub ledger](vulhub-coverage.md) records the historical GeoServer
@@ -924,7 +924,7 @@ same patch as any new Java-compatible Vulhub replay.
   pairs for S2-066/CVE-2023-50164 and S2-067/CVE-2024-53677. Baseline uses
   `fileFileName=../shell.jsp` and `top.fileFileName=../shell.jsp` multipart
   fields to write `/usr/local/tomcat/webapps/ROOT/shell.jsp` and verifies the
-  JSP executes; protected mode injects `agent-java17`, keeps Tomcat WAR
+  JSP executes; protected mode injects `agents/java17`, keeps Tomcat WAR
   deployment quiet, and blocks both uploads at the multipart filename with
   `fileUpload_multipart_script`, so no `shell.jsp` is written.
 - `acceptance/vulhub/jimureport/java17.sh` runs the first real
@@ -932,13 +932,13 @@ same patch as any new Java-compatible Vulhub replay.
   `vulhub/jimureport:1.6.0` plus MySQL baseline/protected pairs for
   CVE-2023-4450. Baseline submits the vulnerable FreeMarker SSTI SQL body and
   verifies `cat /etc/passwd` output is returned; protected mode injects
-  `agent-java17`, keeps startup quiet, and blocks the FreeMarker `Execute`
+  `agents/java17`, keeps startup quiet, and blocks the FreeMarker `Execute`
   process sink with `java17_command_execution_exploit_primitive`.
 - `acceptance/vulhub/spring/boot-jetty-java17.sh` runs the first real
   Spring Boot Jetty Java 17 Vulhub application acceptance. It starts
   `vulhub/spring-boot-jetty:3.2.4` baseline/protected pairs for
   CVE-2025-41242. Baseline sends the raw ghost-bits path traversal request and
-  verifies `/etc/passwd` is returned; protected mode injects `agent-java17`,
+  verifies `/etc/passwd` is returned; protected mode injects `agents/java17`,
   keeps startup quiet, and blocks the request path confusion before the file
   read with `java17_request_path_confusion`.
 - `acceptance/vulhub/jenkins/23897-java17.sh` provides real Java 17
@@ -946,21 +946,21 @@ same patch as any new Java-compatible Vulhub replay.
   `vulhub/jenkins:2.441`, downloads `jnlpJars/jenkins-cli.jar`, and verifies
   the CVE-2024-23897 CLI `connect-node "@/etc/passwd"` baseline discloses
   passwd content through server-side args4j `@file` expansion. Protected mode
-  injects `agent-java17`, keeps startup quiet, and blocks
+  injects `agents/java17`, keeps startup quiet, and blocks
   `FileInputStream.open` with `java17_file_sensitive_read`.
 - `acceptance/vulhub/openfire/java17.sh` runs the first real Openfire
   Java 17 Vulhub application acceptance. It starts `vulhub/openfire:4.7.4`
   baseline/protected pairs for CVE-2023-32315. Baseline sends the
   `%u002e%u002e` setup traversal and verifies the new administrator is
   persisted in `OFUSER` and `admin.authorizedJIDs`; protected mode injects
-  `agent-java17`, keeps startup quiet, and blocks both `%u002e%u002e` and
+  `agents/java17`, keeps startup quiet, and blocks both `%u002e%u002e` and
   lenient `%2>` traversal variants with `java17_request_path_confusion`.
 - `acceptance/vulhub/teamcity/27198-java17.sh` provides real Java 17
   Vulhub application evidence for TeamCity CVE-2024-27198. It verifies
   `vulhub/teamcity:2023.11.3` runs on Java 17 LTS, confirms baseline
   `GET /hax?jsp=/app/rest/users;.jsp` exposes unauthenticated users XML, and
   confirms baseline `POST` to the same forwarded REST endpoint creates a
-  `SYSTEM_ADMIN` user. Protected mode injects `agent-java17`, keeps startup
+  `SYSTEM_ADMIN` user. Protected mode injects `agents/java17`, keeps startup
   quiet after TeamCity metadata-verifier and bundled-plugin unpack
   false-positive refinements, and blocks both GET and POST with
   `java17_request_internal_forward`.
@@ -969,7 +969,7 @@ same patch as any new Java-compatible Vulhub replay.
   `vulhub/teamcity:2023.05.3` runs on Java 17 LTS, confirms baseline creates
   the `/RPC2` bearer token, enables `rest.debug.processes.enable=true`, and
   executes `id` through `/app/rest/debug/processes?exePath=id`. Protected mode
-  injects `agent-java17`, keeps startup and ordinary login traffic quiet after
+  injects `agents/java17`, keeps startup and ordinary login traffic quiet after
   TeamCity metadata-verifier and install-links false-positive refinements, and
   blocks the debug process-launch request with
   `java17_request_debug_process_launch` without logging the bearer token or raw
@@ -977,7 +977,7 @@ same patch as any new Java-compatible Vulhub replay.
 
 ## Accepted Algorithms
 
-`acceptance/runtime/jdk25.sh` requires a block event in the protected log of
+`acceptance/runtime/java25.sh` requires a block event in the protected log of
 every Tomcat line it runs for each rule in its `required_algorithms` array.
 The list is generated in
 [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md#rules-the-jdk-25-runtime-suite-requires),
@@ -2134,15 +2134,15 @@ How some of these rules decide:
 - The servlet hook module supports both `javax.servlet` and `jakarta.servlet`
   service descriptors, which lets the same detector and policy path run across
   Tomcat 9, 10, and 11.
-- `Base64HookModule` (`agent-jdk25`) and `Java{8,11,17}Base64Transformer`
-  (`agent-java8`/`11`/`17`) instrument `java.util.Base64$Decoder.decode0`
+- `Base64HookModule` (`agents/java25`) and `Java{8,11,17}Base64Transformer`
+  (`agents/java8`/`11`/`17`) instrument `java.util.Base64$Decoder.decode0`
   against the CVE-2026-114938 x64 AVX-512 tail-underflow input shape (`>= 65`
   bytes, `1 <= (length & 63) <= 3`, `1 <= padding <= 2`, `padding <= remainder`,
   strict Base64 alphabet, non-MIME) using a zero-allocation fast path and
   logging only length/padding/remainder/alphabet metadata (`base64_avx512_tail_underflow` /
   `java{8,11,17}_base64_avx512_tail_underflow`).
-- `SqlHookModule` (`agent-jdk25`) and `Java{8,11,17}JdbcTransformer`
-  (`agent-java8`/`11`/`17`) instrument concrete JDBC driver and connection-pool
+- `SqlHookModule` (`agents/java25`) and `Java{8,11,17}JdbcTransformer`
+  (`agents/java8`/`11`/`17`) instrument concrete JDBC driver and connection-pool
   `Statement` implementations (`H2`, `MySQL`, `PostgreSQL`, `MariaDB`, `SQLite`,
   `HSQLDB`, `Derby`, `Oracle`, `SQL Server`, `HikariCP`, `Commons DBCP`,
   `Tomcat JDBC`) and detect standalone structural SQL injection (quote-terminated

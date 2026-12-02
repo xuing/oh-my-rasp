@@ -14,13 +14,13 @@ baseline_port="${OHMYRASP_VULHUB_JIMUREPORT_BASELINE_PORT:-18620}"
 protected_port="${OHMYRASP_VULHUB_JIMUREPORT_PROTECTED_PORT:-18621}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 baseline_dir="logs/vulhub-jimureport-1.6.0-java17-baseline"
 protected_dir="logs/vulhub-jimureport-1.6.0-java17-protected"
 protected_log="${protected_dir}/events.jsonl"
 payload='{"sql":"select '\''result:<#assign ex=\"freemarker.template.utility.Execute\"?new()> ${ex(\"cat /etc/passwd\")}'\''"}'
 
-ohmyrasp_build :agent-java17:agentJava17Jar
+ohmyrasp_build :agents:java17:agentJava17Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

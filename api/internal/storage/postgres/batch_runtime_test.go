@@ -136,7 +136,7 @@ func TestPostgresHeartbeatRuntimeStateAndUnknownAgent404(t *testing.T) {
 		OutsideRequest:      "log",
 		ControlWriteRefused: &refused,
 		HookMissesCount:     &misses,
-		AgentLine:           "jdk25",
+		AgentLine:           "java25",
 	})
 	if err != nil {
 		t.Fatalf("HeartbeatAgent: %v", err)

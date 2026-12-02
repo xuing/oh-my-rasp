@@ -11,12 +11,12 @@ baseline_port="${OHMYRASP_VULHUB_JETTY_34429_BASELINE_PORT:-19135}"
 protected_port="${OHMYRASP_VULHUB_JETTY_34429_PROTECTED_PORT:-19136}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-jetty-34429-java8-baseline"
 protected_dir="logs/vulhub-jetty-34429-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

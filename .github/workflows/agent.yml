@@ -53,15 +53,15 @@ jobs:
             -w /workspace \
             "$gradle_image" \
             gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageElasticLz4Probe :stageSpringProcessProbe :stageOpenWireProbe :stageHessianProbe :stageXmlRpcProbe :stageCollectionsProbe :stageHookTargets \
-            :agent-jdk25:agentJar :agent-jdk25:jdk21Jars :agent-jdk25:stageC3p0Probe \
-            :agent-java8:agentJava8Jar :agent-java11:agentJava11Jar :agent-java17:agentJava17Jar \
-            :agent-all:agentAllJar :agent-all:shirudoUpatchJar \
-            :agent-java8:shirudoUpatchJar \
-            :agent-java11:shirudoUpatchJar \
-            :agent-java17:shirudoUpatchJar \
-            :agent-jdk25:shirudoUpatchJar \
-            :playground:war \
-            :playground-javax:war
+            :agents:java25:agentJar :agents:java25:java21Jars :agents:java25:stageC3p0Probe \
+            :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar \
+            :agents:all:agentAllJar :agents:all:shirudoUpatchJar \
+            :agents:java8:shirudoUpatchJar \
+            :agents:java11:shirudoUpatchJar \
+            :agents:java17:shirudoUpatchJar \
+            :agents:java25:shirudoUpatchJar \
+            :playgrounds:jakarta:war \
+            :playgrounds:javax:war
       - name: Gate invokedynamic call sites in the backport agent JARs
         run: |
           set -euo pipefail
@@ -73,23 +73,23 @@ jobs:
           set -euo pipefail
           gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerfile)"
           docker run --rm --pull never --network none -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" java -cp agent-jdk25/build/libs/ohmyrasp-agent.jar \
+            "$gradle_image" java -cp agents/java25/build/libs/ohmyrasp-agent-java25.jar \
             scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -
       - name: Inspect the Vulhub-version OpenWire constructor sites offline
         working-directory: java-agent
         run: |
           gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerfile)"
           docker run --rm --pull never --network none -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" java -cp agent-java11/build/libs/ohmyrasp-agent-java11.jar \
+            "$gradle_image" java -cp agents/java11/build/libs/ohmyrasp-agent-java11.jar \
             probes/openwire-throwable/OpenWireLayoutCheck.java build/openwire-probe/layout/*.jar
       - name: Verify Elasticsearch transport block isolation
         working-directory: java-agent
         run: |
           gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' Dockerfile)"
           docker run --rm --pull never --network none --hostname localhost -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" python3 probes/run.py run --line jdk25 --isolated elastic-lz4
+            "$gradle_image" python3 probes/run.py run --line java25 --isolated elastic-lz4
           docker run --rm --pull never --network none --hostname localhost -v "$PWD:/workspace:ro" -w /workspace \
-            "$gradle_image" python3 probes/run.py run --line jdk25 --artifact all --isolated elastic-lz4
+            "$gradle_image" python3 probes/run.py run --line java25 --artifact all --isolated elastic-lz4
       - name: Stage and validate shirudo upatch packages
         run: |
           set -euo pipefail
@@ -128,27 +128,27 @@ jobs:
             java-agent/build/runtime-probes/*.jar
             java-agent/build/xmlrpc-probe/*.jar
             java-agent/build/servlet-probe/*.jar
-            java-agent/agent-java8/build/libs/ohmyrasp-agent-java8.jar
-            java-agent/agent-java11/build/libs/ohmyrasp-agent-java11.jar
-            java-agent/agent-java17/build/libs/ohmyrasp-agent-java17.jar
-            java-agent/agent-jdk25/build/libs/ohmyrasp-agent.jar
-            java-agent/agent-jdk25/build/c3p0-probe/*.jar
-            java-agent/agent-jdk25/build/jdk21/ohmyrasp-agent-jdk21.jar
-            java-agent/agent-jdk25/build/jdk21/ohmyrasp-jdk21.jar
-            java-agent/agent-java8/build/libs/ohmyrasp-java8.jar
-            java-agent/agent-java11/build/libs/ohmyrasp-java11.jar
-            java-agent/agent-java17/build/libs/ohmyrasp-java17.jar
-            java-agent/agent-jdk25/build/libs/ohmyrasp-jdk25.jar
-            java-agent/agent-all/build/libs/ohmyrasp-agent-all.jar
-            java-agent/agent-all/build/libs/ohmyrasp.jar
+            java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
+            java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
+            java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
+            java-agent/agents/java25/build/libs/ohmyrasp-agent-java25.jar
+            java-agent/agents/java25/build/c3p0-probe/*.jar
+            java-agent/agents/java25/build/java21/ohmyrasp-agent-java21.jar
+            java-agent/agents/java25/build/java21/ohmyrasp-java21.jar
+            java-agent/agents/java8/build/libs/ohmyrasp-java8.jar
+            java-agent/agents/java11/build/libs/ohmyrasp-java11.jar
+            java-agent/agents/java17/build/libs/ohmyrasp-java17.jar
+            java-agent/agents/java25/build/libs/ohmyrasp-java25.jar
+            java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
+            java-agent/agents/all/build/libs/ohmyrasp.jar
           if-no-files-found: error
           retention-days: 1
 
       - name: Upload JDK 21 downloads
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ohmyrasp-jdk21
-          path: dist/jdk21/
+          name: ohmyrasp-java21
+          path: dist/java21/
           if-no-files-found: error
 
   windows-file-streams:
@@ -170,7 +170,7 @@ jobs:
           java-version: "25"
           check-latest: true
       - name: Run the probes that also apply on Windows
-        run: python java-agent/probes/run.py run --line jdk25 --windows --keep-going
+        run: python java-agent/probes/run.py run --line java25 --windows --keep-going
 
   runtime-compatibility:
     needs: build-agents
@@ -181,31 +181,31 @@ jobs:
         include:
           - line: java8
             java: "8"
-            jar: agent-java8/build/libs/ohmyrasp-agent-java8.jar
+            jar: agents/java8/build/libs/ohmyrasp-agent-java8.jar
           - line: java11
             java: "11"
-            jar: agent-java11/build/libs/ohmyrasp-agent-java11.jar
+            jar: agents/java11/build/libs/ohmyrasp-agent-java11.jar
           - line: java17
             java: "17"
-            jar: agent-java17/build/libs/ohmyrasp-agent-java17.jar
+            jar: agents/java17/build/libs/ohmyrasp-agent-java17.jar
           - line: java17-on-21
             java: "21"
-            jar: agent-java17/build/libs/ohmyrasp-agent-java17.jar
-          - line: jdk21
+            jar: agents/java17/build/libs/ohmyrasp-agent-java17.jar
+          - line: java21
             java: "21"
-            jar: agent-jdk25/build/jdk21/ohmyrasp-agent-jdk21.jar
-            upatch: agent-jdk25/build/jdk21/ohmyrasp-jdk21.jar
-          - line: jdk25
+            jar: agents/java25/build/java21/ohmyrasp-agent-java21.jar
+            upatch: agents/java25/build/java21/ohmyrasp-java21.jar
+          - line: java25
             java: "25"
-            jar: agent-jdk25/build/libs/ohmyrasp-agent.jar
-            upatch: agent-jdk25/build/libs/ohmyrasp-jdk25.jar
+            jar: agents/java25/build/libs/ohmyrasp-agent-java25.jar
+            upatch: agents/java25/build/libs/ohmyrasp-java25.jar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             java-agent/probes
             java-agent/rules/cases
-            java-agent/playground/src/main/java/io/ohmyrasp/playground
+            java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground
       - name: Download agent compatibility artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

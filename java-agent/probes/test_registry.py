@@ -91,35 +91,35 @@ class RegistryTest(unittest.TestCase):
             return subprocess.run([sys.executable, str(HERE / "run.py"), *argv], capture_output=True, text=True, env=env, timeout=60)
 
     def test_isolated_run_of_a_probe_that_is_not_isolated_is_an_error(self):
-        run = self.run_registry("run", "--line", "jdk25", "--any-jdk", "--isolated", "launcher")
+        run = self.run_registry("run", "--line", "java25", "--any-jdk", "--isolated", "launcher")
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("launcher", run.stderr)
         self.assertIn("not an isolated probe", run.stderr)
         # The plan says why in a comment instead, which check-agent.sh reads as "nothing to run".
-        plan = self.run_registry("plan", "--line", "jdk25", "--isolated", "launcher")
+        plan = self.run_registry("plan", "--line", "java25", "--isolated", "launcher")
         self.assertEqual(plan.returncode, 0, plan.stderr)
         self.assertTrue(all(line.startswith("#") for line in plan.stdout.splitlines()) and "not an isolated probe" in plan.stdout)
         # An isolated probe, and no probe named, are unchanged.
-        self.assertEqual(self.run_registry("plan", "--line", "jdk25", "--isolated", "elastic-lz4").returncode, 0)
-        self.assertEqual(self.run_registry("plan", "--line", "jdk25", "--isolated").returncode, 0)
+        self.assertEqual(self.run_registry("plan", "--line", "java25", "--isolated", "elastic-lz4").returncode, 0)
+        self.assertEqual(self.run_registry("plan", "--line", "java25", "--isolated").returncode, 0)
 
     def test_universal_jar_on_another_jdk_must_start_the_requested_line(self):
         lines = runner.load_lines()
-        self.assertIsNone(runner.universal_mismatch(lines["jdk25"], 25))
+        self.assertIsNone(runner.universal_mismatch(lines["java25"], 25))
         self.assertIsNone(runner.universal_mismatch(lines["java17"], 17))
         self.assertIsNone(runner.universal_mismatch(lines["java8"], 8))
-        self.assertIn("starts the java17 line, not primary", runner.universal_mismatch(lines["jdk25"], 17))
+        self.assertIn("starts the java17 line, not primary", runner.universal_mismatch(lines["java25"], 17))
         self.assertIn("starts the primary line, not java17", runner.universal_mismatch(lines["java17"], 21))
         self.assertIn("starts no line, not java8", runner.universal_mismatch(lines["java8"], 9) or "")  # nothing fits Java 9 and 10
-        run = self.run_registry("run", "--line", "jdk25", "--artifact", "all", "--any-jdk", "launcher", java_version="17.0.2")
+        run = self.run_registry("run", "--line", "java25", "--artifact", "all", "--any-jdk", "launcher", java_version="17.0.2")
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("starts the java17 line, not primary", run.stderr)
 
     def test_line_tasks_exist_in_the_build(self):
         for line in self.lines.values():
             for task in line.build:
-                module, name = task.strip(":").split(":")
-                self.assertIn(f'"{name}"', (JAVA_AGENT / module / "build.gradle.kts").read_text(), f"{line.id}: {task}")
+                module, name = task.strip(":").rsplit(":", 1)
+                self.assertIn(f'"{name}"', (JAVA_AGENT / module.replace(":", "/") / "build.gradle.kts").read_text(), f"{line.id}: {task}")
 
     def test_ci_matrix_is_the_lines_table(self):
         job = (WORKFLOWS / "agent.yml").read_text()
@@ -132,8 +132,8 @@ class RegistryTest(unittest.TestCase):
     def test_universal_jar_is_built_and_uploaded(self):
         jar, build = runner.load_universal()
         for task in build:
-            module, name = task.strip(":").split(":")
-            self.assertIn(f'"{name}"', (JAVA_AGENT / module / "build.gradle.kts").read_text(), task)
+            module, name = task.strip(":").rsplit(":", 1)
+            self.assertIn(f'"{name}"', (JAVA_AGENT / module.replace(":", "/") / "build.gradle.kts").read_text(), task)
         self.assertIn(f"java-agent/{jar}", (WORKFLOWS / "agent.yml").read_text(),
                       "the runtime matrix downloads the universal JAR from the build job's artifact")
 
@@ -163,7 +163,7 @@ class RegistryTest(unittest.TestCase):
     def test_every_probe_is_told_the_line_under_test(self):
         self.assertEqual({line.id: line.track for line in self.lines.values()},
                          {"java8": "8", "java11": "11", "java17": "17", "java17-on-21": "17",
-                          "jdk21": "main", "jdk25": "main"})
+                          "java21": "main", "java25": "main"})
         texts = {p.id: p.script.read_text() for p in self.probes.values()}
         guessing = [name for name, text in texts.items()
                     if "RaspHooks.class" in text or ("namelist()" in text and "agent_track" not in text)]

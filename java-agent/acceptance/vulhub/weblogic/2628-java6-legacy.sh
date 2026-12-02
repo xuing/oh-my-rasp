@@ -12,7 +12,7 @@ jrmp_port="${OHMYRASP_VULHUB_WEBLOGIC_2628_JRMP_PORT:-21998}"
 marker="${OHMYRASP_VULHUB_WEBLOGIC_2628_MARKER:-/tmp/ohmyrasp-weblogic-2628-success}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-weblogic-10.3.6.0-2628-java6-baseline"
 protected_dir="logs/vulhub-weblogic-10.3.6.0-2628-java6-protected"
 payload_dir="logs/vulhub-weblogic-10.3.6.0-2628-java6-payload"
@@ -61,7 +61,7 @@ curl_status() {
 }
 
 build_java8_agent() {
-  ohmyrasp_build :agent-java8:agentJava8Jar >/dev/null
+  ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
 }
 
 verify_java6_boundary() {

@@ -148,15 +148,42 @@ def strip_comments_to_code_bytes(text: str, suffix: str) -> int:
     return len(normalized.encode("utf-8"))
 
 
+_DIR_SOURCE_SUFFIXES = (".java", ".go", ".rs", ".ts", ".tsx", ".js", ".kt", ".py")
+
+
+def _is_test_source(path: Path) -> bool:
+    name = path.name
+    return (
+        name == "tests.rs"
+        or name.endswith("_test.go")
+        or name.endswith("_test.rs")
+        or name.endswith("Test.java")
+        or name.startswith("test_")
+        or name.endswith(".test.ts")
+        or name.endswith(".test.tsx")
+    )
+
+
 def measure_code_bytes(root: Path, rel_path: str) -> int:
     path = root / rel_path
+    if rel_path.endswith("/"):
+        if not path.is_dir():
+            raise FileNotFoundError(f"ratchet target directory missing: {rel_path}")
+        files = sorted(
+            p
+            for p in path.rglob("*")
+            if p.is_file() and p.suffix in _DIR_SOURCE_SUFFIXES and not _is_test_source(p)
+        )
+        if not files:
+            raise FileNotFoundError(f"ratchet target directory has no source files: {rel_path}")
+        return sum(strip_comments_to_code_bytes(p.read_text(encoding="utf-8"), p.suffix) for p in files)
     if not path.is_file():
         raise FileNotFoundError(f"ratchet target missing: {rel_path}")
     return strip_comments_to_code_bytes(path.read_text(encoding="utf-8"), path.suffix)
 
 
 def measure_hook_registry_instanceof(root: Path) -> int:
-    path = root / "java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java"
+    path = root / "java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java"
     text = _strip_c_style_comments(path.read_text(encoding="utf-8"), blank_strings=True)
     return len(re.findall(r"\binstanceof\b", text))
 
@@ -243,20 +270,63 @@ def evaluate(baseline: dict, measured: dict[str, int]) -> tuple[list[str], list[
     return failures, prunable
 
 
-def check_monotonic_against(base_baseline: dict, candidate_baseline: dict) -> list[str]:
-    """Verify candidate_baseline neither deletes tracked keys nor raises any ceiling vs base_baseline."""
+def check_monotonic_against(
+    base_baseline: dict,
+    candidate_baseline: dict,
+    renames: dict[str, str] | None = None,
+) -> list[str]:
+    """Verify candidate_baseline neither deletes tracked keys nor raises any ceiling vs base_baseline.
+
+    When `renames` maps an old tracked path to a new path detected by `git diff -M`, a renamed
+    `code_bytes` key may move to its new path provided the ceiling does not increase.
+    """
     violations: list[str] = []
+    rename_map = renames or {}
     for section in ("code_bytes", "invariants"):
         base_map = base_baseline.get(section, {})
         cand_map = candidate_baseline.get(section, {})
         for key, base_ceiling in sorted(base_map.items()):
-            if key not in cand_map:
-                violations.append(f"ratchet-monotonic: deleted {section} key {key!r} (base ceiling {base_ceiling})")
-            elif cand_map[key] > base_ceiling:
+            cand_key = key
+            if cand_key not in cand_map and section == "code_bytes" and key in rename_map:
+                renamed = rename_map[key]
+                if renamed in cand_map:
+                    cand_key = renamed
+            if cand_key not in cand_map:
+                hint = (
+                    "; if renamed, ensure git detects the move"
+                    if section == "code_bytes" and rename_map is not None
+                    else ""
+                )
                 violations.append(
-                    f"ratchet-monotonic: raised {section} ceiling for {key!r}: {base_ceiling} -> {cand_map[key]}"
+                    f"ratchet-monotonic: deleted {section} key {key!r} (base ceiling {base_ceiling}{hint})"
+                )
+            elif cand_map[cand_key] > base_ceiling:
+                label = f"{key!r} -> {cand_key!r}" if cand_key != key else repr(key)
+                violations.append(
+                    f"ratchet-monotonic: raised {section} ceiling for {label}: {base_ceiling} -> {cand_map[cand_key]}"
                 )
     return violations
+
+
+def load_git_renames_against(ref: str, repo_root: Path = ROOT) -> tuple[dict[str, str], str | None]:
+    """Return ({old_rel_path: new_rel_path}, error) for files renamed since `ref`."""
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "diff", "--find-renames", "--diff-filter=R", "--name-status", "-z", ref],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f"exit {proc.returncode}"
+        return {}, f"ratchet-monotonic: git diff --find-renames against {ref!r} failed: {detail}"
+    parts = [p for p in proc.stdout.split("\0") if p]
+    renames: dict[str, str] = {}
+    i = 0
+    while i + 2 < len(parts):
+        status, old_path, new_path = parts[i], parts[i + 1], parts[i + 2]
+        if status.startswith("R"):
+            renames[old_path] = new_path
+        i += 3
+    return renames, None
 
 
 def load_baseline_from_git_ref(ref: str, rel_path: str = "scripts/ratchets.json") -> tuple[dict | None, str | None]:
@@ -319,7 +389,11 @@ def main() -> int:
         if ref_err:
             failures.append(ref_err)
         elif base_doc is not None:
-            failures.extend(check_monotonic_against(base_doc, baseline))
+            renames, rename_err = load_git_renames_against(args.against_git_ref)
+            if rename_err:
+                failures.append(rename_err)
+            else:
+                failures.extend(check_monotonic_against(base_doc, baseline, renames=renames))
 
     if args.prune:
         if failures:

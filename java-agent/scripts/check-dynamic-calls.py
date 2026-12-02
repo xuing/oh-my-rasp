@@ -32,7 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BASELINE = HERE / "dynamic-calls.baseline.json"
 SHADED_PREFIX = "io/ohmyrasp/agent/shaded/"
-LINES = ("java8", "java11", "java17", "jdk25")  # lines.toml ids recorded in the baseline
+LINES = ("java8", "java11", "java17", "java25")  # lines.toml ids recorded in the baseline
 
 LAMBDA, CONCAT, RECORD, SWITCH, OTHER = "lambda", "string-concat", "record", "switch", "other"
 KINDS = (LAMBDA, CONCAT, RECORD, SWITCH, OTHER)
@@ -321,7 +321,7 @@ def main(argv: list[str] | None = None) -> int:
         jars = {line: jars[line] for line in wanted}
     absent = [str(path) for _, path in jars.values() if not path.is_file()]
     if absent:
-        print("missing JAR(s), build them first (see CONTRIBUTING.md, `gradle :agent-java8:agentJava8Jar ...`):\n  "
+        print("missing JAR(s), build them first (see CONTRIBUTING.md, `gradle :agents:java8:agentJava8Jar ...`):\n  "
               + "\n  ".join(absent), file=sys.stderr)
         return 2
     scanned = {line: scan_jar(line, path) for line, (_, path) in jars.items()}
@@ -356,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     for line, (family, _) in jars.items():
         count = totals(summarize(scanned[line]))
         if family != "backport":
-            # agent-jdk25 compiles with -XDstringConcat=inline, so it has no StringConcatFactory site: a concat site
+            # agents/java25 compiles with -XDstringConcat=inline, so it has no StringConcatFactory site: a concat site
             # links on its first use, inside a hook. That one kind is gated; lambdas and records stay recorded.
             concat = [f"{line}: {site.cls}.{site.method} uses {site.bootstrap}"
                       for site in scanned[line] if site.kind == CONCAT]

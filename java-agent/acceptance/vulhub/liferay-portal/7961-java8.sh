@@ -12,7 +12,7 @@ http_port="${OHMYRASP_VULHUB_LIFERAY_7961_HTTP_PORT:-8000}"
 readme="${OHMYRASP_VULHUB_LIFERAY_7961_README:-${OHMYRASP_VULHUB_ROOT:?set OHMYRASP_VULHUB_ROOT to a Vulhub checkout}/liferay-portal/CVE-2020-7961/README.md}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-liferay-7961-java8-baseline"
 protected_dir="logs/vulhub-liferay-7961-java8-protected"
 payload_dir="logs/vulhub-liferay-7961-java8-payload"
@@ -28,7 +28,7 @@ if ss -ltn "sport = :${http_port}" | grep -q LISTEN; then
   exit 1
 fi
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

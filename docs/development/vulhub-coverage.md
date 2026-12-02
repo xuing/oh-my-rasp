@@ -67,7 +67,7 @@ environment or alias paths. The upstream catalogue lists 148 environments within
 and `xxl-job`.
 
 The Java/JVM README CVE-token audit is currently balanced: 130 unique Vulhub
-CVE tokens are present in this checklist, `java-agent/acceptance/runtime/jdk25.sh`,
+CVE tokens are present in this checklist, `java-agent/acceptance/runtime/java25.sh`,
 or `docs/development/algorithm-coverage.md`. Non-CVE or alias paths checked in
 the same audit:
 
@@ -116,7 +116,7 @@ Current Java agent build and acceptance coverage are Java 25 based:
 - [x] `java-agent/Dockerfile` pins the current Gradle release on JDK 25; CI
   derives the build image from that Dependabot-managed file.
 - [x] `java-agent/docker-compose.yml` defines Tomcat 9, 10, and 11
-  `tomcat:*-jdk25` images; `java-agent/acceptance/runtime/jdk25.sh` runs them in the
+  `tomcat:*-java25` images; `java-agent/acceptance/runtime/java25.sh` runs them in the
   required order Tomcat 11 -> 10 -> 9.
 - [x] Iterative main-Tomcat validation defaults to Tomcat 11 first; Tomcat 10
   and Tomcat 9 are run after the current coverage work is complete.
@@ -145,7 +145,7 @@ Runtime-era work that is still required before claiming real Vulhub injection
 coverage, separate from the Java 25 behavioral replay suite:
 
 - [x] Build a dedicated Java 8 era startup-probe agent scaffold under
-  `java-agent/agent-java8`; `:agent-java8:check` verifies compiled classfiles
+  `java-agent/agents/java8`; `:agents:java8:check` verifies compiled classfiles
   are Java 8 compatible (`major version: 52`), and a Temurin 8 `-javaagent`
   smoke run emitted `instrumentation:"available"`.
 - [x] Add the first functional Java 8 era behavior hook:
@@ -364,10 +364,10 @@ coverage, separate from the Java 25 behavioral replay suite:
   remains a setup/license/SMTP/sample-project boundary rather than a protected
   LTS acceptance. Evidence:
   `/tmp/ohmyrasp-jira-11581-setup-boundary-java8-20260611032206.log`.
-- [x] Re-run the primary `agent-jdk25` live baseline-vs-protected acceptance on
+- [x] Re-run the primary `agents/java25` live baseline-vs-protected acceptance on
   2026-06-20 to validate the 2026-06-20 detector-precision changes against real
   containers, closing the gap that the prior recorded matrix (2026-06-11)
-  predated them. `acceptance/runtime/jdk25.sh` rebuilt the Tomcat 11/10/9 `jdk25`
+  predated them. `acceptance/runtime/java25.sh` rebuilt the Tomcat 11/10/9 `java25`
   baseline and protected images from current source (so the freshly compiled
   agent jar carries the L2 scheme-aware JNDI fix `d867d45` and the L3
   execution-vector XSS retightening `292d9f5`) and passed across Tomcat 11, 10,
@@ -379,7 +379,7 @@ coverage, separate from the Java 25 behavioral replay suite:
   explicit policy, and it checks the XSS echo policy by its response body. Evidence: 2,825
   protected events across `logs/tomcat{9,10,11}-protected/events.jsonl`; full
   run log `/tmp/acceptance-l8-1781963376.log`. The companion unit gate
-  (`gradle :agent-jdk25:test`) is also green on the same HEAD.
+  (`gradle :agents:java25:test`) is also green on the same HEAD.
 - [x] Re-run the current full LTS Tomcat compatibility matrix on 2026-06-11
   after the Java 8/11/17 agent checks and Vulhub coverage-ledger automation:
   `acceptance/runtime/java17.sh` passed Tomcat 11 -> 10.1 -> 9 with
@@ -397,8 +397,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   `/tmp/ohmyrasp-new-vulhub-scripts-rerun-20260611020716.log`.
 - [x] Re-run the Java 8/11/17 agent Gradle checks in a non-root container after
   restoring ownership of root-created generated directories and external Gradle
-  caches on 2026-06-11: `:agent-java8:check`, `:agent-java11:check`, and
-  `:agent-java17:check` passed with `gradle_rc=0`. Full log:
+  caches on 2026-06-11: `:agents:java8:check`, `:agents:java11:check`, and
+  `:agents:java17:check` passed with `gradle_rc=0`. Full log:
   `/tmp/ohmyrasp-agent-era-gradle-check-nonroot-20260611021944.log`.
 - [x] Re-run the full LTS Tomcat compatibility matrix after the WebLogic XXE
   JDO metadata allowlist refinement on 2026-06-06:
@@ -407,7 +407,7 @@ coverage, separate from the Java 25 behavioral replay suite:
   `acceptance/runtime/java8.sh` passed Tomcat 10.0 -> 9 -> 8.5 with
   baseline/protected checks for every current LTS-era behavior algorithm.
 - [x] Add the first Java 8/Tomcat 8 baseline-vs-protected harness:
-  `playground-java8`, `Dockerfile.java8`, `docker-compose.java8.yml`, and
+  `playgrounds/java8`, `docker/Dockerfile.java8`, `docker/docker-compose.java8.yml`, and
   `acceptance/runtime/java8.sh` run a Java 8-compatible WAR on
   `tomcat:8.5-jdk8-temurin`; baseline Tomcat 8 reaches the normal, command,
   file-read, JNDI, and XXE endpoints, while protected Tomcat 8 stays quiet for
@@ -431,7 +431,7 @@ coverage, separate from the Java 25 behavioral replay suite:
   protected-block-testing all 21 pre-request-hook `java8_*` behavior
   algorithms on
   `tomcat:10.0-jdk8-temurin`, `tomcat:9.0-jdk8-temurin`, and
-  `tomcat:8.5-jdk8-temurin`; `playground-java8-jakarta` keeps the Tomcat 10.0
+  `tomcat:8.5-jdk8-temurin`; `playgrounds/java8-jakarta` keeps the Tomcat 10.0
   deployment on the correct `jakarta.servlet` namespace while still compiling
   the probe code to Java 8 bytecode.
 - [x] Add the Java 8 era request path-confusion hook:
@@ -682,7 +682,7 @@ coverage, separate from the Java 25 behavioral replay suite:
 - [x] Run the real Java 11 Adobe ColdFusion CVE-2023-26360 Vulhub application
   acceptance: `acceptance/vulhub/coldfusion/26360-java11.sh` starts
   `vulhub/coldfusion:2018.0.15`, verifies the image JRE is Java 11.0.12,
-  injects `agent-java11` through ColdFusion `jvm.config`, and keeps normal
+  injects `agents/java11` through ColdFusion `jvm.config`, and keeps normal
   administrator readiness quiet. Baseline sends the Vulhub
   `/cf_scripts/scripts/ajax/ckeditor/plugins/filemanager/iedit.cfc`
   `_variables._metadata.classname=../../../../../../../../proc/self/environ`
@@ -1551,7 +1551,7 @@ coverage, separate from the Java 25 behavioral replay suite:
   Vulhub's OpenWire `poc.py` frame naming
   `org.springframework.context.support.ClassPathXmlApplicationContext`.
   Baseline creates `/tmp/ohmyrasp-activemq46604-success`; protected mode starts
-  quietly with `agent-java11`, blocks the exploit, and the marker file is
+  quietly with `agents/java11`, blocks the exploit, and the marker file is
   absent. This run recorded the block at the Spring XML `ProcessBuilder.start`
   sink; the script now requires the earlier OpenWire constructor block,
   `java11_deserialization_protocol_class` at `OpenWire.createThrowable`.
@@ -1685,8 +1685,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   before claiming complete Java 8
   vulnerability coverage for the dominant Java 8 Vulhub image group.
 - [x] Build and test the dedicated Java 11 era startup-probe agent/testbed:
-  `agent-java11`, `playground-java11`, `playground-java11-jakarta`,
-  `Dockerfile.java11`, `docker-compose.java11.yml`, and
+  `agents/java11`, `playgrounds/java11`, `playgrounds/java11-jakarta`,
+  `docker/Dockerfile.java11`, `docker/docker-compose.java11.yml`, and
   `acceptance/runtime/java11.sh` run Java 11-compatible WARs on both
   `tomcat:10.1-jdk11-temurin` and `tomcat:9.0-jdk11-temurin`; the protected
   containers emit `ohmyrasp-java11-agent-start` with
@@ -1841,9 +1841,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   Metabase 0.40.4, and Metabase 0.46.6 evidence before claiming complete
   Java 11 Vulhub vulnerability coverage.
 - [x] Build and test the dedicated Java 17 era startup-probe and first
-  behavior-hook agent/testbed: `agent-java17`, `playground-java17`,
-  `playground-java17-jakarta`, `Dockerfile.java17`,
-  `docker-compose.java17.yml`, and `acceptance/runtime/java17.sh` run
+  behavior-hook agent/testbed: `agents/java17`, `playgrounds/java17`,
+  `playgrounds/java17-jakarta`, `docker/Dockerfile.java17`,
+  `docker/docker-compose.java17.yml`, and `acceptance/runtime/java17.sh` run
   Java 17-compatible WARs on `tomcat:11.0-jdk17-temurin`,
   `tomcat:10.1-jdk17-temurin`, and `tomcat:9.0-jdk17-temurin`; the protected
   containers emit `ohmyrasp-java17-agent-start` with
@@ -1898,7 +1898,7 @@ coverage, separate from the Java 25 behavioral replay suite:
   `readString`, `readAllLines`, `lines`, `copy`, `write`, and `writeString`
   now route through the same sensitive-read and script-write policies as
   `FileInputStream`, `FileOutputStream`, and `RandomAccessFile`; the combined
-  `:agent-java8:check :agent-java11:check :agent-java17:check` run passes.
+  `:agents:java8:check :agents:java11:check :agents:java17:check` run passes.
 - [x] Re-run the LTS Tomcat compatibility matrix after the NIO file sink
   extension on 2026-06-04: `acceptance/runtime/java17.sh` passed Tomcat
   11 -> 10.1 -> 9, `acceptance/runtime/java11.sh` passed Tomcat 10.1 -> 9,

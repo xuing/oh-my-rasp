@@ -8,7 +8,7 @@ baseline_name="${OHMYRASP_VULHUB_COLDFUSION_2861_BASELINE_NAME:-ohmyrasp-coldfus
 baseline_port="${OHMYRASP_VULHUB_COLDFUSION_2861_BASELINE_PORT:-19660}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-coldfusion-8.0.1-2861-java6-baseline"
 protected_dir="logs/vulhub-coldfusion-8.0.1-2861-java6-protected"
 
@@ -40,7 +40,7 @@ curl_status() {
 }
 
 build_java8_agent() {
-  ohmyrasp_build :agent-java8:agentJava8Jar >/dev/null
+  ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
 }
 
 verify_java6_boundary() {

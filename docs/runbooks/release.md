@@ -1,17 +1,17 @@
 # Release Packaging Runbook
 
-This runbook covers cutting and verifying immutable OhMyRASP releases across GitHub Releases, GitHub Container Registry (GHCR), and OCI Helm registries. Release automation lives in [.github/workflows/ohmyrasp-release.yml](../../.github/workflows/ohmyrasp-release.yml) and [deploy/scripts/publish-github-release.sh](../../deploy/scripts/publish-github-release.sh).
+This runbook covers cutting and verifying immutable OhMyRASP releases across GitHub Releases, GitHub Container Registry (GHCR), and OCI Helm registries. Release automation lives in [.github/workflows/release.yml](../../.github/workflows/release.yml) and [deploy/scripts/publish-github-release.sh](../../deploy/scripts/publish-github-release.sh).
 
 ## Release Artifacts
 
 Each release (`v<MAJOR>.<MINOR>.<PATCH>` or `v<MAJOR>.<MINOR>.<PATCH>-<pre>.<n>`) publishes:
 
 **GitHub Release assets**:
-- Standard Java agents: `ohmyrasp-agent-java8.jar`, `ohmyrasp-agent-java11.jar`, `ohmyrasp-agent-java17.jar`, `ohmyrasp-agent-jdk21.jar`, `ohmyrasp-agent.jar`
+- Standard Java agents: `ohmyrasp-agent-java8.jar`, `ohmyrasp-agent-java11.jar`, `ohmyrasp-agent-java17.jar`, `ohmyrasp-agent-java21.jar`, `ohmyrasp-agent-java25.jar`
 - Universal agent JAR, every Java line behind one launcher: `ohmyrasp-agent-all.jar`
 - Universal standalone daemonless shirudo Java upatch JAR, the default for a shirudo host: `ohmyrasp.jar`
-- Standalone daemonless shirudo Java upatch JARs, one per line: `ohmyrasp-java8.jar`, `ohmyrasp-java11.jar`, `ohmyrasp-java17.jar`, `ohmyrasp-jdk21.jar`, `ohmyrasp-jdk25.jar`
-- JDK 21 Shirudo package ready to sign: `ohmyrasp-jdk21-shirudo.tar.gz`
+- Standalone daemonless shirudo Java upatch JARs, one per line: `ohmyrasp-java8.jar`, `ohmyrasp-java11.jar`, `ohmyrasp-java17.jar`, `ohmyrasp-java21.jar`, `ohmyrasp-java25.jar`
+- JDK 21 Shirudo package ready to sign: `ohmyrasp-java21-shirudo.tar.gz`
 - shirudo Beefile bundle: `ohmyrasp-shirudo-upatches-<version>.tar.gz` (the universal `ohmyrasp` package and the per-line package directories, with their `Beefile`s, `README.md`s, `build.sh` and staged JARs)
 - Rust host daemon: `ohmyrasp-daemon-linux-amd64.tar.gz`
 - Helm chart archive: `ohmyrasp-control-<version>.tgz`
@@ -25,7 +25,7 @@ Each release (`v<MAJOR>.<MINOR>.<PATCH>` or `v<MAJOR>.<MINOR>.<PATCH>-<pre>.<n>`
 - GitHub signed provenance attestations for the API image, web image, Helm chart archive, Java agent JARs, shirudo upatch JARs and bundle, and daemon tarball
 - Trivy CVE scan gate on `control-api` and `control-web` before packaging the Helm chart
 
-The GitHub Release publisher (`deploy/scripts/publish-github-release.sh`) is idempotent: a rerun updates notes, `--clobber`s assets, verifies the expected assets (`EXPECTED_ASSETS` in `ohmyrasp-release.yml`) are uploaded, marks pre-releases (`-*`) as prerelease without `Latest`, and reconciles `Latest` by SemVer so backfilling an older tag never steals `Latest` from a newer release.
+The GitHub Release publisher (`deploy/scripts/publish-github-release.sh`) is idempotent: a rerun updates notes, `--clobber`s assets, verifies the expected assets (`EXPECTED_ASSETS` in `release.yml`) are uploaded, marks pre-releases (`-*`) as prerelease without `Latest`, and reconciles `Latest` by SemVer so backfilling an older tag never steals `Latest` from a newer release.
 
 The workflow stamps `deploy/helm/ohmyrasp-control/Chart.yaml` and `values.yaml` via `deploy/scripts/set-release-version.sh` before packaging so chart defaults match `<version>`.
 
@@ -82,11 +82,11 @@ git tag "v$VERSION"
 git push origin "v$VERSION"
 ```
 
-`ohmyrasp-release.yml` strips the leading `v` from `v*.*.*` tags, or accepts manual `workflow_dispatch` with `version=<version>`.
+`release.yml` strips the leading `v` from `v*.*.*` tags, or accepts manual `workflow_dispatch` with `version=<version>`.
 
 ## GitHub Action Pinning
 
-Workflow Actions are pinned to immutable commit SHAs with the source tag in a comment. Resolve tags before updating `.github/workflows/ohmyrasp-release.yml`:
+Workflow Actions are pinned to immutable commit SHAs with the source tag in a comment. Resolve tags before updating `.github/workflows/release.yml`:
 
 ```bash
 git ls-remote https://github.com/actions/<action>.git refs/tags/<tag>
@@ -133,7 +133,7 @@ The chart values must point to `ghcr.io/<namespace>/control-api:<version>` and `
 
 ## Vulnerability Gate
 
-`ohmyrasp-release.yml` scans both pushed images with the digest-pinned Trivy image from `deploy/docker-compose.tools.yml` (resolved via `deploy/scripts/resolve-tool-image.sh trivy`) before packaging the Helm chart. By default the gate fails on fixable `HIGH` or `CRITICAL` CVEs:
+`release.yml` scans both pushed images with the digest-pinned Trivy image from `deploy/docker-compose.tools.yml` (resolved via `deploy/scripts/resolve-tool-image.sh trivy`) before packaging the Helm chart. By default the gate fails on fixable `HIGH` or `CRITICAL` CVEs:
 
 ```bash
 VERSION="<version>"   # release version without the leading v

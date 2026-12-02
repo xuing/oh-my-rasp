@@ -26,7 +26,7 @@ This guide covers the repository layout, supported toolchains, component test su
 ```text
 api/              Go control-plane API, migrations, OpenAPI contract, generated bindings
 console/          React + Vite control-plane console (TypeScript, Tailwind CSS)
-java-agent/       Java agent (agent-jdk25 primary + agent-java8/11/17 backports) and Tomcat playgrounds
+java-agent/       Java agent (agents/java25 primary + agents/java{8,11,17} backports) and Tomcat playgrounds
 daemon/           Rust host daemon (ohmyrasp-daemon)
 deploy/           Helm chart, observability assets, release/smoke scripts, and shirudo upatches (deploy/shirudo/)
 docs/             Architecture, detection, API, and console references, development ledgers, and runbooks
@@ -125,7 +125,7 @@ java-agent/scripts/check-agent.sh --line java17 all     # every probe that appli
 ```
 
 `--line` takes the ids in [`java-agent/probes/lines.toml`](java-agent/probes/lines.toml)
-(default `jdk25`). The script builds a local image holding every LTS JDK from
+(default `java25`). The script builds a local image holding every LTS JDK from
 [`java-agent/probes/Dockerfile`](java-agent/probes/Dockerfile) and refuses to run a
 line's probes on another JDK. It reuses build outputs and Gradle dependencies in a
 per-checkout cache, prints the cache path and prefers the user's runtime directory. Set
@@ -142,7 +142,7 @@ for missed detections, retain examples of both and use `--rounds N` for focused
 comparisons with varied inputs.
 
 Once the change passes on JDK 25, verify the same behavior on JDK 21 with the
-primary JAR (`--line jdk21 <probe>`), apply any required backport changes, and run
+primary JAR (`--line java21 <probe>`), apply any required backport changes, and run
 the affected Java 8, 11 and 17 probes together. Only probes run on a line's own
 JDK: the unit tests of every line run on the build JDK. Shared detector code is compiled into
 each agent; each applicable runtime still needs its packaged check. Use the full
@@ -173,8 +173,8 @@ Hook methods run inside JDK classes such as `FileInputStream`, `URL` and
 reference, a record's generated `toString`/`equals`/`hashCode` or a pattern-matching
 `switch` is an `invokedynamic` call site that the JVM links the first time it runs.
 Linking loads and generates classes and can read files, so it can re-enter a hooked
-API or fail during early startup. In `agent-java8`, `agent-java11` and
-`agent-java17`, write anonymous classes or static nested classes instead, and write
+API or fail during early startup. In `agents/java8`, `agents/java11` and
+`agents/java17`, write anonymous classes or static nested classes instead, and write
 `equals`/`hashCode`/`toString` by hand. `var`, text blocks, `switch` expressions over
 strings or enums, and `instanceof` patterns compile without `invokedynamic` and are fine.
 String concatenation is reported but not gated.
@@ -182,7 +182,7 @@ String concatenation is reported but not gated.
 After building the JARs, `python3 java-agent/scripts/check-dynamic-calls.py --check`
 compares them with
 [`java-agent/scripts/dynamic-calls.baseline.json`](java-agent/scripts/dynamic-calls.baseline.json)
-and names the class, method and construct that grew. The primary `jdk25` line is
+and names the class, method and construct that grew. The primary `java25` line is
 recorded but not gated. If the new code provably never runs inside a hook, run the
 tool with `--update` in the same change and say why in the commit message.
 `--summary` shows the counts and `--build-root` works as it does for `probes/run.py`.
@@ -193,9 +193,9 @@ Run unit tests and `verifyShirudoUpatchJar` via Docker (matching `.github/workfl
 GRADLE_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' java-agent/Dockerfile)"
 docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
   -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon clean check :agent-jdk25:agentJar \
-  :agent-java8:shirudoUpatchJar :agent-java11:shirudoUpatchJar \
-  :agent-java17:shirudoUpatchJar :agent-jdk25:shirudoUpatchJar
+  gradle --no-daemon clean check :agents:java25:agentJar \
+  :agents:java8:shirudoUpatchJar :agents:java11:shirudoUpatchJar \
+  :agents:java17:shirudoUpatchJar :agents:java25:shirudoUpatchJar
 ```
 
 Run parity, Vulhub ledger, and Docker acceptance checks from `java-agent/`:
@@ -204,7 +204,7 @@ Run parity, Vulhub ledger, and Docker acceptance checks from `java-agent/`:
 cd java-agent
 bash scripts/check-detector-parity.sh
 python3 scripts/check-vulhub-java-coverage.py --vulhub-root "$VULHUB_ROOT"
-bash acceptance/runtime/jdk25.sh
+bash acceptance/runtime/java25.sh
 ```
 
 Per-runtime Vulhub scripts live at `acceptance/vulhub/<component>/<scenario>-<jdk>.sh`, one directory per top-level Vulhub component. The Java 21 runtime compatibility matrix lives in `acceptance/runtime/java21.sh`.
@@ -381,15 +381,15 @@ Commit regenerated docs in the same PR as the code change that triggered them.
 
 ## Adding a new hook family or detector
 
-1. Implement the hook module under `java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/asm/` and register it in `HookRegistry.defaults()`.
-2. Add the detector method to the class in `agent-jdk25/src/main/java/io/ohmyrasp/agent/detect/` that owns its family ([docs/detection.md](docs/detection.md#primary-agent-detector-layout) maps each kind of evidence to its class), or to a new `<Family>Detector` when none fits, and call that class from the hook. Only an HTTP request rule joins `DetectorEngine.detectRequest`, where its position in the first-match order is part of its behaviour.
-3. Write unit tests covering the new detection path in that class's `<Detector>Test` under `agent-jdk25/src/test/java/io/ohmyrasp/agent/detect/`.
+1. Implement the hook module under `java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/asm/` and register it in `HookRegistry.defaults()`.
+2. Add the detector method to the class in `agents/java25/src/main/java/io/ohmyrasp/agent/detect/` that owns its family ([docs/detection.md](docs/detection.md#primary-agent-detector-layout) maps each kind of evidence to its class), or to a new `<Family>Detector` when none fits, and call that class from the hook. Only an HTTP request rule joins `DetectorEngine.detectRequest`, where its position in the first-match order is part of its behaviour.
+3. Write unit tests covering the new detection path in that class's `<Detector>Test` under `agents/java25/src/test/java/io/ohmyrasp/agent/detect/`.
    Then give the rule id cases in `java-agent/rules/cases/<rule id>.toml`: an attack the packaged agent catches and a benign input it lets through, with what each engine does with them, or list the id in `java-agent/rules/cases/uncovered.toml` with the reason. [java-agent/AGENTS.md](java-agent/AGENTS.md#rules) ("A rule has cases") says how to run one file on one line and print what an engine did.
 4. Add or extend an acceptance scenario under `java-agent/acceptance/` (`vulhub/<component>/` for a Vulhub target, `runtime/` for the JDK-level suites).
 5. Update `docs/development/algorithm-coverage.md` and, if mapped to a Vulhub scenario, `docs/development/vulhub-coverage.md` in the same patch.
 6. Regenerate `java-agent/docs/DETECTION-COVERAGE.md`, `java-agent/docs/FALSE-POSITIVE-REPORT.md`, and `deploy/shirudo/` READMEs, and verify `bash java-agent/scripts/check-detector-parity.sh`.
 
-Update backport builds (`agent-java8`, `agent-java11`, `agent-java17`) when the hook applies to earlier JDKs. Their decisions live once, in `java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java`; a new hook adds its transformer to each line and, when the transformers call a new method, a one-line delegate to each line's `Java<N>RaspHooks`. Their unit tests live once in `java-agent/backport-tests/src/test/java`, written against the java8 line and generated for the java11 and java17 lines at build time (see [java-agent/README.md](java-agent/README.md)): add the test there, and one test covers all three lines. See `docs/development/algorithm-coverage.md` for per-era capabilities.
+Update backport builds (`agents/java8`, `agents/java11`, `agents/java17`) when the hook applies to earlier JDKs. Their decisions live once, in `java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java`; a new hook adds its transformer to each line and, when the transformers call a new method, a one-line delegate to each line's `Java<N>RaspHooks`. Their unit tests live once in `java-agent/backport-tests/src/test/java`, written against the java8 line and generated for the java11 and java17 lines at build time (see [java-agent/README.md](java-agent/README.md)): add the test there, and one test covers all three lines. See `docs/development/algorithm-coverage.md` for per-era capabilities.
 
 ## Console i18n expectations
 
@@ -410,12 +410,12 @@ document which legitimate actions produce alerts.
 Contributions that add detection rules or hook families should include runnable verification via either:
 
 - A **Vulhub acceptance scenario** (`java-agent/acceptance/vulhub/<component>/*.sh`) proving baseline exploitation and protected-mode blocking.
-- A **playground reproduction** using the comparative Tomcat testbeds under `java-agent/playground*/`.
+- A **playground reproduction** using the comparative Tomcat testbeds under `java-agent/playgrounds/`.
 
 ## Pull request expectations
 
 - **Small and focused:** One logical change per PR. Avoid unrelated formatting or refactoring outside the PR scope.
-- **Tests pass:** Run the test suite for every component you touch (`go test ./...`, `npm test`, `gradle :agent-jdk25:check`, `cargo test --locked`, `verify-shirudo-upatch.sh`).
+- **Tests pass:** Run the test suite for every component you touch (`go test ./...`, `npm test`, `gradle :agents:java25:check`, `cargo test --locked`, `verify-shirudo-upatch.sh`).
 - **Single source of truth & doc sync:** Keep each fact in one owning reference under `docs/` and link to source files and symbols rather than duplicating volatile lists. Update the owning doc in the same PR whenever behavior, flags, endpoints, or contracts change. Keep `docs/internal/` frozen as historical archive.
 - **Generated files committed:** Commit fresh outputs from `gen-detection-coverage.py`, `gen-hook-targets.py`, `run-fp-report.sh`, and `deploy/shirudo/gen-readmes.py` whenever affected.
 

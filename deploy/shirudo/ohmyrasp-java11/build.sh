@@ -7,7 +7,7 @@ set -eu
 track=java11
 pkg_name="ohmyrasp-${track}"
 jar_name="${pkg_name}.jar"
-gradle_task=":agent-${track}:shirudoUpatchJar"
+gradle_task=":agents:${track}:shirudoUpatchJar"
 
 jar_only=0
 mode=block
@@ -100,9 +100,9 @@ else
 		"-Pohmyrasp.mode=$mode"
 fi
 
-src_jar="$java_agent_dir/agent-${track}/build/libs/$jar_name"
+src_jar="$java_agent_dir/agents/${track}/build/libs/$jar_name"
 [ -f "$src_jar" ] || { echo "missing built jar: $src_jar" >&2; exit 1; }
-"$repo_root/deploy/shirudo/lib/verify-preload.sh" "$src_jar" "agent-${track}"
+"$repo_root/deploy/shirudo/lib/verify-preload.sh" "$src_jar" "${track}"
 cp "$src_jar" "$pkg/$jar_name"
 
 [ "$jar_only" -eq 0 ] || exit 0

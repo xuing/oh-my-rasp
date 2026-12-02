@@ -85,9 +85,9 @@ if [ -z "$jar" ]; then
 	source "$agent_dir/acceptance/lib/agent-build.sh"
 	mkdir -p "$logs"
 	echo "building ohmyrasp-agent-all.jar (log: $logs/build.log)"
-	ohmyrasp_build :agent-all:agentAllJar >"$logs/build.log" 2>&1 \
+	ohmyrasp_build :agents:all:agentAllJar >"$logs/build.log" 2>&1 \
 		|| { tail -n 20 "$logs/build.log" >&2; echo "building ohmyrasp-agent-all.jar failed" >&2; exit 2; }
-	jar="$agent_dir/agent-all/build/libs/ohmyrasp-agent-all.jar"
+	jar="$agent_dir/agents/all/build/libs/ohmyrasp-agent-all.jar"
 fi
 case "$jar" in /*) ;; *) jar="$PWD/$jar" ;; esac
 [ -f "$jar" ] || { echo "no such JAR: $jar" >&2; exit 2; }

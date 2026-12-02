@@ -1,8 +1,8 @@
-// Applied by the root build to agent-java8, agent-java11 and agent-java17.
+// Applied by the root build to agents/java8, agents/java11 and agents/java17.
 //
 // The three backport lines share one behaviour contract: the tests under backport-tests/ are written
-// against the java8 line (package io.ohmyrasp.agent.java8, classes named Java8*). agent-java8 compiles
-// that tree as it is. agent-java11 and agent-java17 compile a copy that generateBackportTests writes
+// against the java8 line (package io.ohmyrasp.agent.java8, classes named Java8*). agents/java8 compiles
+// that tree as it is. agents/java11 and agents/java17 compile a copy that generateBackportTests writes
 // into build/generated/backport-tests, applying the replacement table below. Edit the canonical file,
 // never the generated copy: every generated file starts with a comment that names its canonical file.
 //
@@ -21,7 +21,7 @@ tasks.named<Test>("test") {
     systemProperty("ohmyrasp.hookTargets.backport", backportHookMap.path)
 }
 
-val line = name.removePrefix("agent-java")
+val line = name.removePrefix("java")
 if (line == "8") {
     testSources.configure { java.srcDir(canonicalTests) }
 } else {

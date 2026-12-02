@@ -11,7 +11,7 @@ protected_port="${OHMYRASP_VULHUB_COLDFUSION_3066_PROTECTED_PORT:-19612}"
 marker="${OHMYRASP_VULHUB_COLDFUSION_3066_MARKER:-/tmp/ohmyrasp-coldfusion-3066-success}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 maven_jdk8_image="${OHMYRASP_MAVEN_JDK8_IMAGE:-maven:3.9-eclipse-temurin-8}"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
 coldfusionpwn_dir="${OHMYRASP_COLDFUSIONPWN_DIR:-/tmp/ohmyrasp-ColdFusionPwn}"
@@ -271,7 +271,7 @@ run_protected() {
   fi
 }
 
-ohmyrasp_build :agent-java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

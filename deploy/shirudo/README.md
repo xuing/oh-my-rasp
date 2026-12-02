@@ -32,16 +32,16 @@ A second OhMyRASP package on the same host is harmless. One line starts per JVM,
 | `ohmyrasp-java8` | Java 8 only (classfile `<= 52`) | `ohmyrasp-java8.jar` | 25 ASM transformers | 45 algorithms | 98 (java8) |
 | `ohmyrasp-java11` | Java 11 and later (classfile `<= 55`) | `ohmyrasp-java11.jar` | 25 ASM transformers | 45 algorithms | 10 (java11) |
 | `ohmyrasp-java17` | Java 17 and later (classfile `<= 61`) | `ohmyrasp-java17.jar` | 25 ASM transformers | 45 algorithms | 12 (java17) + 3 (java21) |
-| `ohmyrasp-jdk21` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-jdk21.jar` | 35 ASM hook modules | 63 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
-| `ohmyrasp-jdk25` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-jdk25.jar` | 35 ASM hook modules | 63 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
+| `ohmyrasp-java21` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-java21.jar` | 35 ASM hook modules | 63 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
+| `ohmyrasp-java25` | Java 21 and later (classfile `<= 65`) | `ohmyrasp-java25.jar` | 35 ASM hook modules | 63 `detect*` capabilities | 123 Vulhub scripts on supported JVMs |
 
 ## Which package to install
 
 - **`ohmyrasp`** is the default for any host, and the only choice for a host with more than one Java version. A JVM gets the line that fits it, so a Java 21 JVM gets the primary line and a Java 17 JVM the Java 17 line.
-- **A per-line package** is for a host pinned to one Java version, or for an operator who wants only one line's JAR to sign. It holds that line only and starts it on every Java the line supports: `ohmyrasp-java11` starts the Java 11 line on a Java 17 or 21 JVM too, where `ohmyrasp` would start the Java 17 or the primary line. On a Java the line does not support it writes the `ohmyrasp-agent-skipped` line and the JVM starts unprotected. The names `ohmyrasp-jdk21` and `ohmyrasp-jdk25` hold the same agent bytecode.
+- **A per-line package** is for a host pinned to one Java version, or for an operator who wants only one line's JAR to sign. It holds that line only and starts it on every Java the line supports: `ohmyrasp-java11` starts the Java 11 line on a Java 17 or 21 JVM too, where `ohmyrasp` would start the Java 17 or the primary line. On a Java the line does not support it writes the `ohmyrasp-agent-skipped` line and the JVM starts unprotected. The names `ohmyrasp-java21` and `ohmyrasp-java25` hold the same agent bytecode.
 - **Mixed installs** are safe. Each JVM starts one line, whichever JAR comes first and fits.
 
-For JDK 21, extract `ohmyrasp-jdk21-shirudo.tar.gz` to sign the staged package with your operator keys.
+For JDK 21, extract `ohmyrasp-java21-shirudo.tar.gz` to sign the staged package with your operator keys.
 
 Benign-traffic precision across the curated engine corpus: **0 / 220** false positives across **29** categories (0.0%; see [FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md)).
 
@@ -94,7 +94,7 @@ Each package injects ASM bytecode hooks at JVM class-load / retransform time acr
 
 - **`ohmyrasp`** blocks as the line it starts does: the Java 8, 11 and 17 lines on those JVMs, the primary line on Java 21 and later.
 - **`ohmyrasp-java8`, `ohmyrasp-java11`, `ohmyrasp-java17`**: With baked-in `mode=block`, exploit-grade sink detections (command execution, sensitive file reads/script writes, remote JNDI, deserialization gadgets, SQLi/JDBC, XXE, SSRF, Base64 CVE-2026-114938, and servlet path/JWT/cookie checks) throw `Java*RaspBlockException` both inside HTTP requests and in standalone JVMs.
-- **`ohmyrasp-jdk21`, `ohmyrasp-jdk25`** use the evidence available at the hook and the active policy to decide whether to block.
+- **`ohmyrasp-java21`, `ohmyrasp-java25`** use the evidence available at the hook and the active policy to decide whether to block.
 - **Every track** decides a finding outside an HTTP request (a scheduled job, a consumer, start-up code) the same way: one whose argument is the exploit itself blocks, a cloud provider's own credential client reading instance metadata is logged, the rest (a remote class, a remote DTD, the metadata address included) blocks as inside a request. `ohmyrasp` bakes `outside_request` (`--outside-request log` at build time records those last findings and lets the operation run). [Outside an HTTP request](../../docs/detection.md#outside-an-http-request)
 
 ## Standalone Profile (`META-INF/ohmyrasp-shirudo.properties`)
@@ -157,7 +157,7 @@ On `unload`, `shirudo` measures a `java_unload` event, replaces `/run/shirudo-ja
 
 ## Java 8 `JAVA_TOOL_OPTIONS` Limit
 
-OpenJDK 8 does not honor a `JAVA_TOOL_OPTIONS` of **1024 bytes** or more, or more than **64 options**, and reports no error (JDK-8288483). shirudo's documentation says the trailing options are dropped; the control run in `smoke-test.sh` saw Temurin 8 ignore the whole variable at 1024 bytes, so every agent was lost. Package and upatch names are deliberately kept short (`ohmyrasp`, producing `-javaagent:/run/shirudo-java/ohmyrasp.jar`, 41 bytes). With every OhMyRASP package loaded the `-javaagent` options take 283 bytes of the 1024, which leaves the rest for what other `environment.d` files set. `ohmyrasp-java8.jar` omits `Boot-Class-Path` so `appendToBootstrapClassLoaderSearch` loads the sealed `/run/shirudo-java/ohmyrasp-java8.jar` path directly. `ohmyrasp.jar` omits it for the same reason, and each line appends the JAR it was started from.
+OpenJDK 8 does not honor a `JAVA_TOOL_OPTIONS` of **1024 bytes** or more, or more than **64 options**, and reports no error (JDK-8288483). shirudo's documentation says the trailing options are dropped; the control run in `smoke-test.sh` saw Temurin 8 ignore the whole variable at 1024 bytes, so every agent was lost. Package and upatch names are deliberately kept short (`ohmyrasp`, producing `-javaagent:/run/shirudo-java/ohmyrasp.jar`, 41 bytes). With every OhMyRASP package loaded the `-javaagent` options take 285 bytes of the 1024, which leaves the rest for what other `environment.d` files set. `ohmyrasp-java8.jar` omits `Boot-Class-Path` so `appendToBootstrapClassLoaderSearch` loads the sealed `/run/shirudo-java/ohmyrasp-java8.jar` path directly. `ohmyrasp.jar` omits it for the same reason, and each line appends the JAR it was started from.
 
 ## Containers and System Services
 

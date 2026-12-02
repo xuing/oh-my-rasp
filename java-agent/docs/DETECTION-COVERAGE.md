@@ -60,7 +60,7 @@ rewrites a family of risky call sites and routes them to a detector class.
 
 ## Detector capabilities
 
-The detector classes in `agent-jdk25/src/main/java/io/ohmyrasp/agent/detect/` expose **63**
+The detector classes in `agents/java25/src/main/java/io/ohmyrasp/agent/detect/` expose **63**
 distinct public `detect*` entry points. Hooks call the class that owns each one;
 `DetectorEngine.detectRequest` runs the request-level detectors in a fixed first-match order.
 
@@ -525,7 +525,7 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 
 ## Rules the JDK 25 runtime suite requires
 
-[`acceptance/runtime/jdk25.sh`](../acceptance/runtime/jdk25.sh) fails unless the protected log of every Tomcat
+[`acceptance/runtime/java25.sh`](../acceptance/runtime/java25.sh) fails unless the protected log of every Tomcat
 line it runs holds a block event for each identifier in its `required_algorithms` array:
 
 - `request_internal_identity`

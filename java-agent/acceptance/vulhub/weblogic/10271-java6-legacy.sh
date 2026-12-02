@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 image="${OHMYRASP_VULHUB_WEBLOGIC_10271_IMAGE:-vulhub/weblogic:10.3.6.0-2017}"
 baseline_name="${OHMYRASP_VULHUB_WEBLOGIC_10271_BASELINE_NAME:-ohmyrasp-weblogic10271-baseline}"
 baseline_port="${OHMYRASP_VULHUB_WEBLOGIC_10271_BASELINE_PORT:-19670}"
@@ -41,7 +41,7 @@ curl_status() {
 }
 
 build_java8_agent() {
-  ohmyrasp_build :agent-java8:agentJava8Jar >/dev/null
+  ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
 }
 
 verify_java6_boundary() {

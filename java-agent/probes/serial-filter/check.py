@@ -18,7 +18,7 @@ def main():
     args = parser.parse_args()
     jar = args.agent.resolve(strict=True)
     src = Path(__file__).parent
-    marker = src.parents[1] / "playground/src/main/java/io/ohmyrasp/playground/EvilSerialized.java"
+    marker = src.parents[1] / "playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/EvilSerialized.java"
     with tempfile.TemporaryDirectory(prefix="serial-filter-") as work:
         subprocess.run(["javac", "-d", work, src / "SerialFilterCheck.java", COMMON / "HttpTransportCheck.java", marker], check=True)
         for mode in ("block", "monitor"):

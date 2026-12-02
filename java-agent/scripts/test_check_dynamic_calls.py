@@ -228,10 +228,10 @@ class CommandTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.baseline = self.root / "baseline.json"
-        self.builds = {"java8": "agent-java8/libs/ohmyrasp-agent-java8.jar",
-                       "java11": "agent-java11/libs/ohmyrasp-agent-java11.jar",
-                       "java17": "agent-java17/libs/ohmyrasp-agent-java17.jar",
-                       "jdk25": "agent-jdk25/libs/ohmyrasp-agent.jar"}
+        self.builds = {"java8": "agents/java8/libs/ohmyrasp-agent-java8.jar",
+                       "java11": "agents/java11/libs/ohmyrasp-agent-java11.jar",
+                       "java17": "agents/java17/libs/ohmyrasp-agent-java17.jar",
+                       "java25": "agents/java25/libs/ohmyrasp-agent-java25.jar"}
 
     def build(self, **classes_by_line):
         for line, relative in self.builds.items():
@@ -244,26 +244,26 @@ class CommandTest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_update_then_check_passes_and_primary_line_is_not_gated(self):
-        self.build(java17={"a/Foo": class_with("a/Foo")}, jdk25={"a/P": class_with("a/P", RECORD)})
+        self.build(java17={"a/Foo": class_with("a/Foo")}, java25={"a/P": class_with("a/P", RECORD)})
         self.assertEqual(self.run_cli("--update")[0], 0)
         baseline = json.loads(self.baseline.read_text())["lines"]
         self.assertEqual(baseline["java17"], {})
-        self.assertEqual(baseline["jdk25"], {"a/P": {"record": 1}})
+        self.assertEqual(baseline["java25"], {"a/P": {"record": 1}})
         self.build(java17={"a/Foo": class_with("a/Foo")},
-                   jdk25={"a/P": class_with("a/P", RECORD, RECORD, LAMBDA)})  # primary line grew: still fine
+                   java25={"a/P": class_with("a/P", RECORD, RECORD, LAMBDA)})  # primary line grew: still fine
         code, out, _ = self.run_cli("--check")
         self.assertEqual(code, 0, out)
         self.assertIn("java17: ok; sites lambda=0, string-concat=0", out)
-        self.assertIn("jdk25: primary line, recorded but not gated", out)
+        self.assertIn("java25: primary line, recorded but not gated", out)
 
     def test_a_string_concat_site_on_the_primary_line_fails(self):
-        # agent-jdk25 compiles with -XDstringConcat=inline: a StringConcatFactory site there means the flag is gone.
-        self.build(jdk25={"a/P": class_with("a/P", LAMBDA)})
+        # agents/java25 compiles with -XDstringConcat=inline: a StringConcatFactory site there means the flag is gone.
+        self.build(java25={"a/P": class_with("a/P", LAMBDA)})
         self.assertEqual(self.run_cli("--update")[0], 0)
-        self.build(jdk25={"a/P": class_with("a/P", LAMBDA, CONCAT)})
+        self.build(java25={"a/P": class_with("a/P", LAMBDA, CONCAT)})
         code, out, err = self.run_cli("--check")
         self.assertEqual(code, 1, out)
-        self.assertIn("jdk25: a/P.f()V uses " + CONCAT, err)
+        self.assertIn("java25: a/P.f()V uses " + CONCAT, err)
         self.assertIn("string-concat=FAIL", out)
 
     def test_check_fails_for_a_new_lambda_with_actionable_message(self):

@@ -24,7 +24,7 @@ services:
       pull: true
       args:
         TOMCAT_IMAGE: tomcat:11.0-jdk25
-        PLAYGROUND_WAR: playground/build/libs/playground.war
+        PLAYGROUND_WAR: playgrounds/jakarta/build/libs/playground-jakarta.war
     image: ohmyrasp/playground:tomcat11
     ports:
       - "${OHMYRASP_DEMO_PORT:-18090}:8080"
@@ -34,7 +34,7 @@ services:
       # and route the spool + control file into the volume the daemon owns.
       OHMYRASP_LOG_SYNC: "false"
       CATALINA_OPTS: >-
-        -javaagent:/opt/ohmyrasp/ohmyrasp-agent.jar
+        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java25.jar
         -Dohmyrasp.log=/opt/ohmyrasp/shared/events.jsonl
         -Dohmyrasp.control=/opt/ohmyrasp/shared/control.json
         -Dohmyrasp.log.sync=false

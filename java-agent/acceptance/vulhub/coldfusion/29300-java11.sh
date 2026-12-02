@@ -11,7 +11,7 @@ protected_port="${OHMYRASP_VULHUB_COLDFUSION_29300_PROTECTED_PORT:-19631}"
 ldap_port="${OHMYRASP_VULHUB_COLDFUSION_29300_LDAP_PORT:-20393}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java11/build/libs/ohmyrasp-agent-java11.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
 baseline_dir="logs/vulhub-coldfusion-2018.0.15-29300-java11-baseline"
 protected_dir="logs/vulhub-coldfusion-2018.0.15-29300-java11-protected"
 payload_dir="logs/vulhub-coldfusion-2018.0.15-29300-java11-payload"
@@ -227,7 +227,7 @@ run_protected() {
   fi
 }
 
-ohmyrasp_build :agent-java11:agentJava11Jar >/dev/null
+ohmyrasp_build :agents:java11:agentJava11Jar >/dev/null
 
 if ! command -v nc >/dev/null 2>&1; then
   echo "ColdFusion CVE-2023-29300 acceptance requires nc for the LDAP listener" >&2

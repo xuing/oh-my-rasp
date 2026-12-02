@@ -5,9 +5,9 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 vulhub_dir="${OHMYRASP_VULHUB_TOMCAT_12615_DIR:-${OHMYRASP_VULHUB_ROOT:?set OHMYRASP_VULHUB_ROOT to a Vulhub checkout}/tomcat/CVE-2017-12615}"
 image="${OHMYRASP_VULHUB_TOMCAT_12615_IMAGE:-ohmyrasp/vulhub-tomcat:8.5.19-cve-2017-12615}"

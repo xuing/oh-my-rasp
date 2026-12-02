@@ -14,12 +14,12 @@ baseline_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_110216_BASELINE_CLUSTER:-ohmyr
 protected_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_110216_PROTECTED_CLUSTER:-ohmyrasp-es110216-protected}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-elasticsearch-110216-java8-baseline"
 protected_dir="logs/vulhub-elasticsearch-110216-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

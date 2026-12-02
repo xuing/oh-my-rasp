@@ -3,7 +3,7 @@ package io.ohmyrasp.agent.backport;
 import java.util.Locale;
 
 /**
- * What differs between the backport lines (agent-java8, agent-java11, agent-java17), which share the runtime
+ * What differs between the backport lines (agents/java8, agents/java11, agents/java17), which share the runtime
  * ({@link RaspRuntime}) and the decisions in this package. Each line has one subclass, {@code Java<N>RaspLine},
  * which makes and recognises the line's own block exception.
  *

@@ -12,7 +12,7 @@ usage() {
   cat <<USAGE
 Usage: $0 [--line LINE[,LINE...]] [--tests GRADLE-TEST-FILTER] [--artifact line|all] [PROBE|all [probe options]]
 
-  --line      agent lines to check (default jdk25); see java-agent/probes/lines.toml
+  --line      agent lines to check (default java25); see java-agent/probes/lines.toml
   --tests     limit each line's unit tests, for example '*RaspHooksTest'
   --artifact  probe each line's own JAR (line, the default) or the universal JAR on the
               line's JDK (all); see probes/run.py
@@ -28,7 +28,7 @@ USAGE
   python3 "$registry" list | sed 's/^/  /'
 }
 
-lines=jdk25
+lines=java25
 tests=""
 artifact=line
 while [[ "${1:-}" == -* ]]; do
@@ -112,11 +112,13 @@ if [[ -n "$CACHE_RELATIVE" ]]; then exclude_state=(--exclude="./$CACHE_RELATIVE"
 tar --format=posix --anchored --no-wildcards "${exclude_state[@]}" \
   --exclude=./build --exclude=./.gradle --exclude=./logs \
   --wildcards --no-wildcards-match-slash --exclude='./*/build' --exclude='./*/.gradle' \
+  --exclude='./agents/*/build' --exclude='./agents/*/.gradle' --exclude='./playgrounds/*/build' --exclude='./playgrounds/*/.gradle' \
   -cf - . | tar -C /tmp/project -xf -
 cd /tmp/project
 cat >/tmp/build-output.gradle <<'GRADLE'
 gradle.beforeProject { project ->
-    project.layout.buildDirectory.set(new File("/state/build", project.name))
+    def rel = project == project.rootProject ? project.name : project.path.replaceFirst(/^:/, "").replace(":", "/")
+    project.layout.buildDirectory.set(new File("/state/build", rel))
 }
 GRADLE
 
@@ -151,7 +153,7 @@ if [[ -n "$PROBE" ]]; then
   read -r -a probe_tasks < <("${registry[@]}" gradle-tasks --line "$LINES" --artifact "$ARTIFACT" "${selection[@]}")
   build_tasks+=("${probe_tasks[@]}")
 fi
-if $primary; then build_tasks+=(:agent-jdk25:agentJar :agent-jdk25:compileFpReport); fi
+if $primary; then build_tasks+=(:agents:java25:agentJar :agents:java25:compileFpReport); fi
 gradle --no-daemon --no-problems-report --configuration-cache \
   --project-cache-dir /state/project -I /tmp/build-output.gradle \
   "${tasks[@]}" "${build_tasks[@]}"
@@ -161,8 +163,8 @@ if (( ${#backports[@]} )); then
     --line "$(printf '%s\n' "${backports[@]}" | sort -u | paste -sd,)"
 fi
 if $primary; then
-  output=/state/build/agent-jdk25
-  java -cp "$output/libs/ohmyrasp-agent.jar:$output/classes/fpReport" FpReport --check >/tmp/fp-report.md
+  output=/state/build/agents/java25
+  java -cp "$output/libs/ohmyrasp-agent-java25.jar:$output/classes/fpReport" FpReport --check >/tmp/fp-report.md
   grep -F '| **Overall**' /tmp/fp-report.md
 fi
 if [[ -n "$PROBE" ]]; then

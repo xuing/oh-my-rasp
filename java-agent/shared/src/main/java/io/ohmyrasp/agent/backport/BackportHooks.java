@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.repairEnabled;
 
 /**
- * Public entry facade of the backport lines (agent-java8, agent-java11 and agent-java17). Each line's
+ * Public entry facade of the backport lines (agents/java8, agents/java11 and agents/java17). Each line's
  * {@code Java<N>RaspHooks} delegates to the methods of the same name here; family decisions live in same-package
  * package-private helpers ({@link BackportEventWriter}, {@link BackportRequestHooks},
  * {@link BackportRequestClassifier}, {@link BackportSqlHooks}, {@link BackportFileHooks},

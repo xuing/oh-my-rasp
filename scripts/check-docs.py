@@ -61,7 +61,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "java-agent" / "scripts"))
 import rule_catalogue  # noqa: E402
-RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "ohmyrasp-release.yml"
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 RELEASE_RUNBOOK = "docs/runbooks/release.md"
 
 # Generator-owned outputs. A file or region counts as generated only if it is

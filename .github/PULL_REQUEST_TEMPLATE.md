@@ -20,7 +20,7 @@ Specific bullet-point summary of observable changes.
 List executed commands and outcomes for every touched component:
   api/            go test ./...
   console/        npm run build && npm test
-  java-agent/     gradle --no-daemon :agent-jdk25:check
+  java-agent/     gradle --no-daemon :agents:java25:check
                   bash scripts/check-detector-parity.sh
                   python3 scripts/check-vulhub-java-coverage.py
   daemon/         cargo test --locked

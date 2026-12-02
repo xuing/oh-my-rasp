@@ -10,13 +10,13 @@ baseline_port="${OHMYRASP_VULHUB_STRUTS2_S2052_BASELINE_PORT:-18546}"
 protected_port="${OHMYRASP_VULHUB_STRUTS2_S2052_PROTECTED_PORT:-18547}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-struts2-s2-052-java8-baseline"
 protected_dir="logs/vulhub-struts2-s2-052-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 marker="/tmp/ohmyrasp-s2052-success"
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

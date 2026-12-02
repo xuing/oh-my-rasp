@@ -1,7 +1,9 @@
 """Unit tests for scripts/ratchet_baseline.py."""
 from __future__ import annotations
 
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -78,6 +80,80 @@ class RatchetBaselineTest(unittest.TestCase):
             "invariants": {"fp_report_false_positives": 0},
         }
         self.assertEqual(rb.check_monotonic_against(base, tightened), [])
+
+    def test_check_monotonic_allows_git_rename_without_raising_ceiling(self):
+        base = {
+            "code_bytes": {"old/a.java": 100},
+            "invariants": {"fp_report_false_positives": 0},
+        }
+        renamed_tight = {
+            "code_bytes": {"new/a.java": 95},
+            "invariants": {"fp_report_false_positives": 0},
+        }
+        self.assertEqual(
+            rb.check_monotonic_against(base, renamed_tight, renames={"old/a.java": "new/a.java"}),
+            [],
+        )
+        renamed_raised = {
+            "code_bytes": {"new/a.java": 105},
+            "invariants": {"fp_report_false_positives": 0},
+        }
+        violations = rb.check_monotonic_against(
+            base, renamed_raised, renames={"old/a.java": "new/a.java"}
+        )
+        self.assertEqual(len(violations), 1)
+        self.assertIn("raised", violations[0])
+
+    def test_measure_code_bytes_supports_non_test_directory_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod = root / "pkg"
+            mod.mkdir()
+            (mod / "a.rs").write_text("fn a() {}\n", encoding="utf-8")
+            (mod / "b.rs").write_text("fn b() {}\n", encoding="utf-8")
+            (mod / "tests.rs").write_text("fn big_test() { let x = 1; }\n", encoding="utf-8")
+            expected = rb.measure_code_bytes(root, "pkg/a.rs") + rb.measure_code_bytes(root, "pkg/b.rs")
+            self.assertEqual(rb.measure_code_bytes(root, "pkg/"), expected)
+
+    def test_load_git_renames_against_real_repo_cases(self):
+        def git(repo: Path, *args: str) -> None:
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init")
+            git(repo, "config", "user.email", "test@example.invalid")
+            git(repo, "config", "user.name", "Test")
+            (repo / "a.rs").write_text("fn alpha() { let v = 1; let w = 2; }\n", encoding="utf-8")
+            (repo / "b.rs").write_text("fn beta() { let x = 1; let y = 2; }\n", encoding="utf-8")
+            (repo / "c.rs").write_text("fn gamma() { let p = 1; let q = 2; }\n", encoding="utf-8")
+            (repo / "d.rs").write_text("fn delta() { let m = 1; let n = 2; }\n", encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-m", "init")
+
+            # 1. Staged git mv -> detected
+            git(repo, "mv", "a.rs", "a_moved.rs")
+            # 2. Unstaged move to untracked file -> NOT detected (fail-closed)
+            (repo / "b.rs").rename(repo / "b_untracked.rs")
+            # 3. Heavily rewritten move -> NOT paired (fail-closed)
+            git(repo, "mv", "c.rs", "c_rewritten.rs")
+            (repo / "c_rewritten.rs").write_text(
+                "\n".join(f"fn unrelated_{i}() -> i32 {{ {i} }}" for i in range(40)) + "\n",
+                encoding="utf-8",
+            )
+            git(repo, "add", "c_rewritten.rs")
+            # 4. Plain deletion -> NOT detected (fail-closed)
+            git(repo, "rm", "d.rs")
+
+            renames, err = rb.load_git_renames_against("HEAD", repo_root=repo)
+            self.assertIsNone(err)
+            self.assertEqual(renames, {"a.rs": "a_moved.rs"})
+
+            # 5. Invalid ref surfaces git stderr instead of swallowing as empty map
+            bad_renames, bad_err = rb.load_git_renames_against("nonexistent-ref-xyz", repo_root=repo)
+            self.assertEqual(bad_renames, {})
+            self.assertIsNotNone(bad_err)
+            self.assertIn("failed", bad_err)
 
     def test_prune_only_tightens_never_raises(self):
         baseline = {

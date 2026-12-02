@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ALL_LINES = "java8,java11,java17,java17-on-21,jdk21,jdk25"
+ALL_LINES = "java8,java11,java17,java17-on-21,java21,java25"
 GO = '"$(awk \'$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }\' api/Dockerfile)"'
 
 
@@ -54,21 +54,21 @@ GATES = (
          ("python3 -m unittest discover -s scripts -p 'test_gates.py'",
           "python3 -m unittest discover -s scripts -p 'test_test_suite.py'"), ci="docs.yml"),
     Gate("probe-registry", "probe manifests, agent lines, Gradle tasks and the CI matrix agree",
-         ("java-agent/probes/", ".github/workflows/agent.yml", "java-agent/*build.gradle.kts", "java-agent/*/build.gradle.kts"),
+         ("java-agent/probes/", ".github/workflows/agent.yml", "java-agent/*build.gradle.kts", "java-agent/*/build.gradle.kts", "java-agent/agents/*/build.gradle.kts", "java-agent/playgrounds/*/build.gradle.kts"),
          ("python3 -m unittest discover -s java-agent/probes -p 'test_*.py'",), ci="agent.yml"),
     Gate("agent-evidence", "offline Vulhub evidence tooling", ("java-agent/scripts/", "java-agent/acceptance/"),
          ("python3 -m unittest discover -s java-agent/scripts/evidence -p 'test_*.py'",), ci="agent.yml"),
     Gate("agent-parity", "the backport lines differ only where recorded; false-positive carve-outs exist in every line",
-         ("java-agent/agent-", "java-agent/scripts/check-backport-drift.py", "java-agent/scripts/backport-drift."),
+         ("java-agent/agents/", "java-agent/scripts/check-backport-drift.py", "java-agent/scripts/backport-drift."),
          ("python3 java-agent/scripts/check-backport-drift.py",
           "cd java-agent && bash scripts/check-detector-parity.sh",
           "python3 -m unittest discover -s java-agent/scripts -p 'test_check_detector_parity.py'"), ci="agent.yml"),
     Gate("agent-primary", "JDK 25 agent: unit tests and the benign corpus",
-         ("java-agent/agent-jdk25/", "java-agent/shared/", "java-agent/scripts/FpReport.java", "java-agent/contracts/"),
+         ("java-agent/agents/java25/", "java-agent/shared/", "java-agent/scripts/FpReport.java", "java-agent/contracts/"),
          ("java-agent/scripts/check-agent.sh",), needs="docker",
          local="agent.yml runs the same tests with `gradle check` and compares the corpus report"),
     Gate("agent-backports", "Java 8, 11 and 17 agents: the shared unit tests on each line, no new invokedynamic call sites",
-         ("java-agent/agent-java8/", "java-agent/agent-java11/", "java-agent/agent-java17/", "java-agent/shared/",
+         ("java-agent/agents/java8/", "java-agent/agents/java11/", "java-agent/agents/java17/", "java-agent/shared/",
           "java-agent/backport-tests/", "java-agent/gradle/", "java-agent/contracts/", "java-agent/scripts/check-dynamic-calls.py",
           "java-agent/scripts/dynamic-calls.baseline.json"),
          ("java-agent/scripts/check-agent.sh --line java8,java11,java17",), needs="docker",
@@ -79,7 +79,7 @@ GATES = (
           "python3 -m unittest discover -s java-agent/scripts -p 'test_check_backport_drift.py'",
           "python3 -m unittest discover -s java-agent/scripts -p 'test_rule_cases.py'"), ci="agent.yml"),
     Gate("agent-probes", "every packaged probe on every agent line, each on its own JDK, with the line's JAR and the universal JAR",
-         ("java-agent/agent-", "java-agent/shared/", "java-agent/probes/"),
+         ("java-agent/agents/", "java-agent/shared/", "java-agent/probes/"),
          (f"java-agent/scripts/check-agent.sh --line {ALL_LINES} all",
           f"java-agent/scripts/check-agent.sh --artifact all --line {ALL_LINES} all"), needs="docker", slow=True,
          local="agent.yml runs probes/run.py for each row of the runtime-compatibility matrix, "
@@ -89,17 +89,17 @@ GATES = (
           f'docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOMODCACHE=/go/pkg/mod '
           f'-v "${{OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}}":/go/pkg/mod -v "$PWD/api":/src -w /src {GO} go test ./...',),
          needs="docker",
-         local="ohmyrasp-control.yml runs `go test ./...` with the integration services up"),
+         local="control.yml runs `go test ./...` with the integration services up"),
     Gate("console", "React console: i18n parity, build, lint, types, end-to-end", ("console/",),
          ("cd console && npm ci", "cd console && npm run build", "cd console && npm test"),
-         ci="ohmyrasp-control.yml", needs="node"),
+         ci="control.yml", needs="node"),
     Gate("daemon", "Rust daemon: format, lints, tests (the tests read the agent-daemon contract examples)",
          ("daemon/", "java-agent/contracts/"),
          ("cd daemon && cargo fmt --check", "cd daemon && cargo clippy --locked --all-targets -- -D warnings",
           "cd daemon && cargo test --locked"), ci="daemon.yml", needs="cargo"),
     Gate("deploy", "Helm manifests and observability assets render and validate", ("deploy/", "docker-compose.yml"),
          ("deploy/scripts/validate-helm-manifests.sh", "deploy/scripts/validate-observability-assets.sh"),
-         ci="ohmyrasp-control.yml", needs="helm"),
+         ci="control.yml", needs="helm"),
 )
 BY_ID = {gate.id: gate for gate in GATES}
 

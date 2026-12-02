@@ -11,13 +11,13 @@ protected_name="${OHMYRASP_VULHUB_KKFILEVIEW_PROTECTED_NAME:-ohmyrasp-vulhub-kkf
 marker="${OHMYRASP_VULHUB_KKFILEVIEW_MARKER:-/tmp/ohmyrasp-kkfileview-success}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-kkfileview-43-zipslip-java8-baseline"
 protected_dir="logs/vulhub-kkfileview-43-zipslip-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 uno_path="/opt/libreoffice7.5/program/uno.py"
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 if [[ ! -f "$sample_odt" ]]; then
   echo "missing kkFileView sample ODT: ${sample_odt}" >&2

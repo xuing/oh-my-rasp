@@ -10,7 +10,7 @@ baseline_port="${OHMYRASP_VULHUB_HUGEGRAPH_BASELINE_PORT:-18420}"
 protected_port="${OHMYRASP_VULHUB_HUGEGRAPH_PROTECTED_PORT:-18421}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java11/build/libs/ohmyrasp-agent-java11.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
 baseline_dir="logs/vulhub-hugegraph-1.2.0-java11-baseline"
 protected_dir="logs/vulhub-hugegraph-1.2.0-java11-protected"
 protected_log="${protected_dir}/events.jsonl"
@@ -18,7 +18,7 @@ success_file="/tmp/ohmyrasp-hugegraph-success"
 payload_file="${baseline_dir}/gremlin-processbuilder.json"
 ready_file="${baseline_dir}/gremlin-ready.json"
 
-ohmyrasp_build :agent-java11:agentJava11Jar
+ohmyrasp_build :agents:java11:agentJava11Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

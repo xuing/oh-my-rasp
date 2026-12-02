@@ -14,7 +14,7 @@ repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
-agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 work_dir="${OHMYRASP_VULHUB_NEXUS_4956_WORK_DIR:-/tmp/ohmyrasp-nexus4956}"
 baseline_response="${work_dir}/baseline-passwd.txt"
 protected_response="${work_dir}/protected-passwd.txt"
@@ -75,7 +75,7 @@ if [[ ! -f "${admin_password_file}" ]]; then
   exit 1
 fi
 
-ohmyrasp_build :agent-java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
 
 rm -rf "${work_dir}"
 mkdir -p "${protected_logs}"

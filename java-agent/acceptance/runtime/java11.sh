@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-compose=(docker compose -f docker-compose.java11.yml)
+compose=(docker compose -f docker/docker-compose.java11.yml)
 if [[ -n "${OHMYRASP_JAVA11_TOMCAT_VERSIONS:-}" ]]; then
   read -r -a versions <<< "$OHMYRASP_JAVA11_TOMCAT_VERSIONS"
 else

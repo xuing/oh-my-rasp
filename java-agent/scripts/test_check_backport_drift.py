@@ -24,7 +24,7 @@ class Tree:
         (root / "scripts").mkdir()
 
     def write(self, line: str, relative: str, text: str) -> None:
-        path = self.root / f"agent-java{line}" / relative.replace("<N>", line)
+        path = self.root / "agents" / f"java{line}" / relative.replace("<N>", line)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
@@ -57,7 +57,7 @@ class DriftTest(unittest.TestCase):
         self.assertEqual("release.set(8)", drift.normalise("release.set(8)", "8"))
 
     def test_another_lines_token_is_a_difference(self):
-        # agent-java11 must not carry the java17 class-file constant or a java17 name.
+        # agents/java11 must not carry the java17 class-file constant or a java17 name.
         self.assertNotEqual(drift.normalise("Opcodes.V1_8", "8"), drift.normalise("Opcodes.V17", "11"))
         self.assertNotEqual(drift.normalise("java8_command", "8"), drift.normalise("java17_command", "11"))
         self.tree.same_everywhere("")
@@ -75,7 +75,7 @@ class DriftTest(unittest.TestCase):
     def test_two_files_with_the_same_normalised_name_are_refused(self):
         self.tree.same_everywhere("")
         self.tree.write("11", "src/main/java/io/ohmyrasp/agent/java<N>/Java<N>Extra.java", "class A {}\n")
-        (self.tree.root / "agent-java11/src/main/java/io/ohmyrasp/agent/java11/Java<N>Extra.java").write_text("class B {}\n")
+        (self.tree.root / "agents/java11/src/main/java/io/ohmyrasp/agent/java11/Java<N>Extra.java").write_text("class B {}\n")
         with self.assertRaises(SystemExit) as raised:
             self.tree.run("--update")
         self.assertIn("same name", str(raised.exception))
@@ -124,7 +124,7 @@ class DriftTest(unittest.TestCase):
         self.tree.write("8", "src/main/java/io/ohmyrasp/agent/java<N>/Java<N>Extra.java", "class Java8Extra {}\n")
         code, err = self.tree.run()
         self.assertEqual(1, code)
-        self.assertIn("only in agent-java8", err)
+        self.assertIn("only in agents/java8", err)
 
     def test_line_tests_are_not_compared(self):
         self.tree.same_everywhere("")

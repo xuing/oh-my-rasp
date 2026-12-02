@@ -802,7 +802,7 @@ fn only_golden_detections_are_recorded_and_offered_to_the_uploader() {
                 .agent
                 .unwrap_or_else(|| panic!("{name}: no agent entry"));
             if name == "primary/lifecycle-start.json" {
-                assert_eq!(agent.line, "jdk25", "{name} line");
+                assert_eq!(agent.line, "java25", "{name} line");
                 assert_eq!(agent.java_version, "25.0.0", "{name} java_version");
             } else {
                 assert_eq!(
@@ -947,7 +947,7 @@ fn golden_rule_timing_and_lifecycle_metadata_parse_for_primary_and_backport() {
         .unwrap();
     let start_event = AgentEvent::parse_line(2, RECEIVED_AT.into(), primary_start).unwrap();
     let primary_info = start_event.agent_info();
-    assert_eq!(primary_info.line, "jdk25");
+    assert_eq!(primary_info.line, "java25");
     assert_eq!(primary_info.java_version, "25.0.0");
     assert_eq!(primary_info.startup_mode.as_deref(), Some("block"));
     assert_eq!(

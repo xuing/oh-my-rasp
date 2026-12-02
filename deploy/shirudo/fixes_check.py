@@ -46,7 +46,7 @@ import acceptance_scripts  # noqa: E402
 
 FIXES_FILE = SHIRUDO_DIR / "fixes.toml"
 BEEFILE = SHIRUDO_DIR / "ohmyrasp" / "Beefile"
-PER_LINE_PACKAGES = ("ohmyrasp-java8", "ohmyrasp-java11", "ohmyrasp-java17", "ohmyrasp-jdk21", "ohmyrasp-jdk25")
+PER_LINE_PACKAGES = ("ohmyrasp-java8", "ohmyrasp-java11", "ohmyrasp-java17", "ohmyrasp-java21", "ohmyrasp-java25")
 
 MAX_FIXES = 16  # shirudo's limit per upatch
 ID_FORM = re.compile(r"[A-Za-z0-9._:-]{1,255}")

@@ -3,8 +3,8 @@
 # Source this file; do not run it:
 #
 #   source acceptance/lib/agent-build.sh
-#   host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
-#   ohmyrasp_build :agent-java8:agentJava8Jar
+#   host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+#   ohmyrasp_build :agents:java8:agentJava8Jar
 #
 # Environment:
 #   OHMYRASP_AGENT_JAR=/abs/path.jar  use this JAR in place of the one the script names, and build nothing

@@ -13,13 +13,13 @@ baseline_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_3337_BASELINE_CLUSTER:-ohmyras
 protected_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_3337_PROTECTED_CLUSTER:-ohmyrasp-es3337-protected}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-elasticsearch-3337-java8-baseline"
 protected_dir="logs/vulhub-elasticsearch-3337-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 traversal_path="/_plugin/head/../../../../../../../../../etc/passwd"
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 if [[ ! -d "$vulhub_context" ]]; then
   echo "missing Vulhub Elasticsearch CVE-2015-3337 context: ${vulhub_context}" >&2

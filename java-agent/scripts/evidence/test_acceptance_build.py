@@ -38,7 +38,7 @@ class AcceptanceBuildGuardTest(unittest.TestCase):
         self.assertEqual(guard.violations(text), [])
 
     def test_one_line_docker_gradle_is_flagged(self):
-        text = 'docker run --rm -v "$(pwd):/workspace" -w /workspace gradle:jdk25 gradle --no-daemon :agent-java8:agentJava8Jar\n'
+        text = 'docker run --rm -v "$(pwd):/workspace" -w /workspace gradle:java25 gradle --no-daemon :agents:java8:agentJava8Jar\n'
         self.assertEqual([n for n, _ in guard.violations(text)], [1])
 
     def test_continued_docker_gradle_is_flagged_at_its_first_line(self):
@@ -46,34 +46,34 @@ class AcceptanceBuildGuardTest(unittest.TestCase):
         self.assertEqual([n for n, _ in guard.violations(text)], [2])
 
     def test_a_gradle_image_with_any_tag_is_flagged(self):
-        for image in ("gradle:jdk25", "gradle:9.9.2-jdk25", "gradle:8.5.1-jdk21-alpine"):
+        for image in ("gradle:java25", "gradle:9.9.2-jdk25", "gradle:8.5.1-jdk21-alpine"):
             text = f'docker run --rm -v "$PWD:/work" {image} javac Hello.java\n'
             self.assertEqual(len(guard.violations(text)), 1, image)
 
     def test_the_helper_calls_are_accepted(self):
         text = SOURCE + (
-            'host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"\n'
-            "ohmyrasp_build :agent-java8:agentJava8Jar >/dev/null\n"
+            'host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"\n'
+            "ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null\n"
             'docker run --rm "$(ohmyrasp_gradle_image)" javac --release 8 Hello.java\n'
         )
         self.assertEqual(guard.violations(text), [])
 
     def test_comments_may_mention_gradle(self):
-        text = "# gradle:jdk25 used to be named here; docker run gradle --no-daemon\n"
+        text = "# gradle:java25 used to be named here; docker run gradle --no-daemon\n"
         self.assertEqual(guard.violations(text), [])
 
     def test_using_the_helper_without_sourcing_it_is_flagged(self):
-        problems = guard.violations("ohmyrasp_build :agent-java8:agentJava8Jar\n")
+        problems = guard.violations("ohmyrasp_build :agents:java8:agentJava8Jar\n")
         self.assertEqual(len(problems), 1)
         self.assertIn("without sourcing", problems[0][1])
 
     def test_sourcing_by_agent_root_counts(self):
-        text = 'source "${agent_root}/acceptance/lib/agent-build.sh"\nohmyrasp_build :agent-java8:agentJava8Jar\n'
+        text = 'source "${agent_root}/acceptance/lib/agent-build.sh"\nohmyrasp_build :agents:java8:agentJava8Jar\n'
         self.assertEqual(guard.violations(text), [])
 
     def test_a_host_gradle_build_is_flagged(self):
         for command in (
-            "gradle --no-daemon :agent-java8:agentJava8Jar",
+            "gradle --no-daemon :agents:java8:agentJava8Jar",
             "./gradlew build",
             "cd java-agent && ./gradlew build",
             "../gradlew -q tasks",
@@ -123,7 +123,7 @@ class AcceptanceBuildGuardTest(unittest.TestCase):
         self.assertEqual(guard.violations(text), [])
 
     def test_only_the_exact_helper_counts_as_sourced(self):
-        build = "ohmyrasp_build :agent-java8:agentJava8Jar\n"
+        build = "ohmyrasp_build :agents:java8:agentJava8Jar\n"
         for source in (
             "source acceptance/lib/agent-build.sh.bak",
             "source acceptance/lib/agent-build.sh.orig",

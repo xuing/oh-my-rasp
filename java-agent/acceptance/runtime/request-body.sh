@@ -31,27 +31,27 @@ cd "$(dirname "$0")/../.."
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
 
-primary_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-jdk25/build/libs/ohmyrasp-agent.jar")"
-java17_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java17/build/libs/ohmyrasp-agent-java17.jar")"
-javax_war="$(pwd)/playground-java17/build/libs/playground-java17.war"
-jakarta_war="$(pwd)/playground-java17-jakarta/build/libs/playground-java17-jakarta.war"
-spring_lib="$(pwd)/playground-spring-body/build/install/playground-spring-body/lib"
-spring_jetty_lib="$(pwd)/playground-spring-body/build/install-jetty/lib"
-spring_undertow_lib="$(pwd)/playground-spring-body/build/install-undertow/lib"
+primary_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java25/build/libs/ohmyrasp-agent-java25.jar")"
+java17_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+javax_war="$(pwd)/playgrounds/java17/build/libs/playground-java17.war"
+jakarta_war="$(pwd)/playgrounds/java17-jakarta/build/libs/playground-java17-jakarta.war"
+spring_lib="$(pwd)/playgrounds/spring-body/build/install/spring-body/lib"
+spring_jetty_lib="$(pwd)/playgrounds/spring-body/build/install-jetty/lib"
+spring_undertow_lib="$(pwd)/playgrounds/spring-body/build/install-undertow/lib"
 only="${OHMYRASP_REQUEST_BODY_ONLY:-.}"
 cache="${OHMYRASP_ACCEPTANCE_CACHE:-$HOME/.cache/ohmyrasp-acceptance}"
 port_base="${OHMYRASP_REQUEST_BODY_PORT:-18930}"
 logs="$(pwd)/logs/request-body"
 prefix="ohmyrasp-request-body-$$"
 
-ohmyrasp_build :agent-jdk25:agentJar :agent-java17:agentJava17Jar
+ohmyrasp_build :agents:java25:agentJar :agents:java17:agentJava17Jar
 # The applications build even when OHMYRASP_AGENT_JAR names a prebuilt agent.
 if [[ -n "${OHMYRASP_AGENT_JAR:-}" && "${OHMYRASP_SKIP_AGENT_BUILD:-}" != 1 ]]; then
-  OHMYRASP_AGENT_JAR="" ohmyrasp_build :playground-java17:war :playground-java17-jakarta:war \
-    :playground-spring-body:installDist :playground-spring-body:installJetty :playground-spring-body:installUndertow
+  OHMYRASP_AGENT_JAR="" ohmyrasp_build :playgrounds:java17:war :playgrounds:java17-jakarta:war \
+    :playgrounds:spring-body:installDist :playgrounds:spring-body:installJetty :playgrounds:spring-body:installUndertow
 else
-  ohmyrasp_build :playground-java17:war :playground-java17-jakarta:war \
-    :playground-spring-body:installDist :playground-spring-body:installJetty :playground-spring-body:installUndertow
+  ohmyrasp_build :playgrounds:java17:war :playgrounds:java17-jakarta:war \
+    :playgrounds:spring-body:installDist :playgrounds:spring-body:installJetty :playgrounds:spring-body:installUndertow
 fi
 for built in "$javax_war" "$jakarta_war" "$spring_lib" "$spring_jetty_lib" "$spring_undertow_lib"; do
   [[ -e "$built" ]] || { echo "missing $built: build it first" >&2; exit 1; }

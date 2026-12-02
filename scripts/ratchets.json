@@ -1,17 +1,21 @@
 {
   "code_bytes": {
-    "api/internal/control/store.go": 99309,
+    "api/internal/control/store.go": 97169,
     "api/internal/httpapi/strict.go": 2344,
-    "api/internal/storage/postgres/store.go": 131559,
-    "daemon/src/control.rs": 43253,
-    "daemon/src/uploader.rs": 108600,
-    "java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": 29706,
-    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 21354
+    "api/internal/storage/postgres/": 135141,
+    "api/internal/storage/postgres/store.go": 9805,
+    "daemon/src/control.rs": 43100,
+    "daemon/src/decision.rs": 31648,
+    "daemon/src/decision/": 67590,
+    "daemon/src/uploader.rs": 4817,
+    "daemon/src/uploader/": 37404,
+    "java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": 29234,
+    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 20026
   },
   "invariants": {
     "fp_report_false_positives": 0,
     "hook_registry_instanceof": 0,
     "registry_unmapped_primary": 0,
-    "rule_cases_divergences": 62
+    "rule_cases_divergences": 61
   }
 }

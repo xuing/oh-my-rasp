@@ -30,7 +30,7 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * The backport runtime: asynchronous event spool plus control-file-driven
  * detection mode and optional shirudo upatch standalone configuration. Mirrors
- * the agent-jdk25 design using only Java 8 APIs.
+ * the agents/java25 design using only Java 8 APIs.
  *
  * <p>One copy for the three backport lines. What differs between them (the line's
  * own property names, thread names and log prefix) comes from the installed

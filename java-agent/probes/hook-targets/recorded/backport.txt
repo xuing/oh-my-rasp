@@ -1,4 +1,4 @@
-# Hook map of the backport agents (agent-java8, agent-java11, agent-java17), whose version token is written {N}.
+# Hook map of the backport agents (agents/java8, agents/java11, agents/java17), whose version token is written {N}.
 # The libraries and versions are those of libraries.toml.
 # Generated; never edit by hand. Regenerate with `java-agent/scripts/check-agent.sh --line java8,java11,java17 hook-targets --update` and review the diff.
 # One row per method that an agent unit rewrites to call back into the agent:

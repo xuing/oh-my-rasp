@@ -17,7 +17,7 @@ repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
-agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 work_dir="${OHMYRASP_VULHUB_APEREO_CAS_415_WORK_DIR:-/tmp/ohmyrasp-cas415}"
 baseline_payload="${work_dir}/baseline-execution.txt"
 protected_payload="${work_dir}/protected-execution.txt"
@@ -177,7 +177,7 @@ deserialization_block_count() {
   grep -Ec '"algorithm":"java8_deserialization_gadget_class".*"action":"block"' "${protected_log}" 2>/dev/null || true
 }
 
-ohmyrasp_build :agent-java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
 
 rm -rf "${work_dir}"
 mkdir -p "${protected_logs}"

@@ -14,13 +14,13 @@ baseline_port="${OHMYRASP_VULHUB_DATAEASE_BASELINE_PORT:-18720}"
 protected_port="${OHMYRASP_VULHUB_DATAEASE_PROTECTED_PORT:-18721}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 baseline_dir="logs/vulhub-dataease-2.10.7-java21-baseline"
 protected_dir="logs/vulhub-dataease-2.10.7-java21-protected"
 protected_log="${protected_dir}/events.jsonl"
 marker="/tmp/ohmyrasp-dataease-32966"
 
-ohmyrasp_build :agent-java17:agentJava17Jar
+ohmyrasp_build :agents:java17:agentJava17Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

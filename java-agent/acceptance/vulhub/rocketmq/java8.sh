@@ -5,9 +5,9 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 image="${OHMYRASP_VULHUB_ROCKETMQ_IMAGE:-vulhub/rocketmq:5.1.0}"
 attack_image="${OHMYRASP_VULHUB_ROCKETMQ_ATTACK_IMAGE:-eclipse-temurin:8-jre}"

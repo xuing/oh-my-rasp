@@ -1,6 +1,5 @@
 .gradle/
-build/
-*/build/
+**/build/
 logs/
 scripts/
 **/.DS_Store

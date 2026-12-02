@@ -418,7 +418,7 @@ class CheckLedgersEndToEndTest(unittest.TestCase):
 
 class RuntimeSuiteListTest(unittest.TestCase):
     def parse(self, body: str) -> list[str]:
-        return gen_coverage.parse_required_algorithms(body, "jdk25.sh")
+        return gen_coverage.parse_required_algorithms(body, "java25.sh")
 
     def test_required_array_is_read_in_script_order(self) -> None:
         self.assertEqual(self.parse("required_algorithms=(\n  zeta_rule\n  alpha_rule\n  mid_rule\n)\n"),
@@ -426,7 +426,7 @@ class RuntimeSuiteListTest(unittest.TestCase):
 
     def test_reader_returns_the_array_bash_builds(self) -> None:
         # Bash evaluates the script's own array lines, so a reader that drops or truncates entries fails here.
-        lines = (gen_coverage.ACCEPTANCE / "runtime" / "jdk25.sh").read_text(encoding="utf-8").split("\n")
+        lines = (gen_coverage.ACCEPTANCE / "runtime" / "java25.sh").read_text(encoding="utf-8").split("\n")
         self.assertFalse([l for l in lines if "required_algorithms+=" in l], "extend this test to the appends")
         start = next(i for i, l in enumerate(lines) if l.startswith("required_algorithms=("))
         end = next(i for i in range(start, len(lines)) if lines[i].strip() == ")")
@@ -457,14 +457,14 @@ class RuntimeSuiteListTest(unittest.TestCase):
 
     def test_unreadable_forms_fail_with_the_line(self) -> None:
         cases = {
-            "required_algorithms=(\n  a_rule\n  $EXTRA\n)": "jdk25.sh:3:",
-            'required_algorithms=(\n  "${extra[@]}"\n)': "jdk25.sh:2:",
-            "required_algorithms=(\n  a_rule\n": "jdk25.sh:1:",
-            "required_algorithms=(a_rule) && true": "jdk25.sh:1:",
-            "required_algorithms=(a_rule)\nrequired_algorithms[3]=b_rule": "jdk25.sh:2:",
-            "required_algorithms+=(a_rule)\nrequired_algorithms=(b_rule)": "jdk25.sh:2:",
-            "mapfile -t required_algorithms < list.txt": "jdk25.sh:1:",
-            "echo none": "jdk25.sh:",
+            "required_algorithms=(\n  a_rule\n  $EXTRA\n)": "java25.sh:3:",
+            'required_algorithms=(\n  "${extra[@]}"\n)': "java25.sh:2:",
+            "required_algorithms=(\n  a_rule\n": "java25.sh:1:",
+            "required_algorithms=(a_rule) && true": "java25.sh:1:",
+            "required_algorithms=(a_rule)\nrequired_algorithms[3]=b_rule": "java25.sh:2:",
+            "required_algorithms+=(a_rule)\nrequired_algorithms=(b_rule)": "java25.sh:2:",
+            "mapfile -t required_algorithms < list.txt": "java25.sh:1:",
+            "echo none": "java25.sh:",
         }
         for text, where in cases.items():
             with self.subTest(text=text), self.assertRaises(SystemExit) as raised:

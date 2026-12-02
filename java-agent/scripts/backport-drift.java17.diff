@@ -1,6 +1,6 @@
-# Differences between agent-java8 and agent-java17, after replacing the version token with <N>.
+# Differences between agents/java8 and agents/java17, after replacing the version token with <N>.
 # Written by java-agent/scripts/check-backport-drift.py --update. Do not edit by hand.
-# "-" lines are agent-java8, "+" lines are agent-java17. A file with no entry is the same in both.
+# "-" lines are agents/java8, "+" lines are agents/java17. A file with no entry is the same in both.
 
 == build.gradle.kts
 @@

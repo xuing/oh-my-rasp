@@ -11,7 +11,7 @@ baseline_port="${OHMYRASP_VULHUB_STRUTS2_S2001_BASELINE_PORT:-18560}"
 protected_port="${OHMYRASP_VULHUB_STRUTS2_S2001_PROTECTED_PORT:-18561}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-struts2-s2-001-java8-baseline"
 protected_dir="logs/vulhub-struts2-s2-001-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
@@ -24,7 +24,7 @@ fi
 
 docker build -t "$image" "$context" >/dev/null
 
-ohmyrasp_build :agent-java8:agentJava8Jar
+ohmyrasp_build :agents:java8:agentJava8Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"

@@ -5,14 +5,14 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-ohmyrasp_build :agent-java17:agentJava17Jar
+ohmyrasp_build :agents:java17:agentJava17Jar
 
 image="${OHMYRASP_VULHUB_TEAMCITY_27198_IMAGE:-vulhub/teamcity:2023.11.3}"
 baseline_name="${OHMYRASP_VULHUB_TEAMCITY_27198_BASELINE_NAME:-ohmyrasp-vulhub-teamcity-27198-baseline}"
 protected_name="${OHMYRASP_VULHUB_TEAMCITY_27198_PROTECTED_NAME:-ohmyrasp-vulhub-teamcity-27198-protected}"
 baseline_port="${OHMYRASP_VULHUB_TEAMCITY_27198_BASELINE_PORT:-19198}"
 protected_port="${OHMYRASP_VULHUB_TEAMCITY_27198_PROTECTED_PORT:-19199}"
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agent-java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 baseline_dir="logs/vulhub-teamcity-2024-27198-java17-baseline"
 protected_dir="logs/vulhub-teamcity-2024-27198-java17-protected"
 payload_dir="logs/vulhub-teamcity-2024-27198-java17-payload"

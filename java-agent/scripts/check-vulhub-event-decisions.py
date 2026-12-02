@@ -324,7 +324,7 @@ def collect(logs):
 
 
 def check_batch(java, tmp, root, track, cases, controls):
-    jar = root / f"agent-java{track}/build/libs/ohmyrasp-agent-java{track}.jar"
+    jar = root / f"agents/java{track}/build/libs/ohmyrasp-agent-java{track}.jar"
     probes = {(row["hook"], method, source_for(row["hook"], row["algorithm"], track)[2]) for row, method, _ in cases}
     for hook, method, safe in sorted(probes):
         samples = [hook + "\0" + safe if method == "jndiRoute" else safe]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail when the three backport lines drift apart without a record.
 
-agent-java8, agent-java11 and agent-java17 are three source trees on purpose: each may use the
+agents/java8, agents/java11 and agents/java17 are three source trees on purpose: each may use the
 syntax of its own Java release. They must still decide the same things. This tool compares the
 java11 and java17 trees with the java8 tree after replacing the version token, and keeps every
 remaining difference in a reviewed file:
@@ -38,7 +38,7 @@ SIBLINGS = ("11", "17")
 COMPARED = ("build.gradle.kts", "src/main")
 
 # A line's own version token, most specific first. Only the token of the line being read is
-# replaced: `Java17` or `Opcodes.V17` inside agent-java11 is left alone and shows up as a difference.
+# replaced: `Java17` or `Opcodes.V17` inside agents/java11 is left alone and shows up as a difference.
 # `(?!\d)` keeps "java8" from matching inside "java80".
 def tokens(line: str) -> tuple[tuple[re.Pattern[str], str], ...]:
     opcode = "1_8" if line == "8" else line
@@ -51,9 +51,9 @@ def tokens(line: str) -> tuple[tuple[re.Pattern[str], str], ...]:
 TOKENS = {line: tokens(line) for line in (BASE, *SIBLINGS)}
 
 HEADER = """\
-# Differences between agent-java{base} and agent-java{line}, after replacing the version token with <N>.
+# Differences between agents/java{base} and agents/java{line}, after replacing the version token with <N>.
 # Written by java-agent/scripts/check-backport-drift.py --update. Do not edit by hand.
-# "-" lines are agent-java{base}, "+" lines are agent-java{line}. A file with no entry is the same in both.
+# "-" lines are agents/java{base}, "+" lines are agents/java{line}. A file with no entry is the same in both.
 """
 
 
@@ -65,7 +65,7 @@ def normalise(text: str, line: str) -> str:
 
 def line_files(root: Path, line: str) -> dict[str, Path]:
     """Compared files of one line, keyed by their path with the version token replaced."""
-    module = root / f"agent-java{line}"
+    module = root / "agents" / f"java{line}"
     found: dict[str, Path] = {}
     for entry in COMPARED:
         start = module / entry
@@ -73,7 +73,7 @@ def line_files(root: Path, line: str) -> dict[str, Path]:
         for path in paths:
             key = normalise(path.relative_to(module).as_posix(), line)
             if key in found:
-                raise SystemExit(f"agent-java{line}: {found[key].relative_to(module)} and "
+                raise SystemExit(f"agents/java{line}: {found[key].relative_to(module)} and "
                                  f"{path.relative_to(module)} have the same name once the version token is replaced")
             found[key] = path
     return found
@@ -104,10 +104,10 @@ def drift(root: Path, line: str) -> str:
     out = [HEADER.format(base=BASE, line=line)]
     for key in sorted(set(base_files) | set(other_files)):
         if key not in other_files:
-            out.append(f"== {key}\nonly in agent-java{BASE}\n")
+            out.append(f"== {key}\nonly in agents/java{BASE}\n")
             continue
         if key not in base_files:
-            out.append(f"== {key}\nonly in agent-java{line}\n")
+            out.append(f"== {key}\nonly in agents/java{line}\n")
             continue
         base, other = read_lines(base_files[key], BASE), read_lines(other_files[key], line)
         if base is None or other is None:
@@ -145,14 +145,14 @@ def main(argv: list[str] | None = None) -> int:
             continue
         failed = True
         name = path.relative_to(args.root.parent).as_posix()
-        print(f"agent-java{BASE} and agent-java{line} differ in a way {name} does not record:\n", file=sys.stderr)
+        print(f"agents/java{BASE} and agents/java{line} differ in a way {name} does not record:\n", file=sys.stderr)
         sys.stderr.writelines(difflib.unified_diff(
             recorded.splitlines(keepends=True), current.splitlines(keepends=True),
             "recorded", "now", n=2))
         print(file=sys.stderr)
     if failed:
-        print("A backport change reaches all three lines: make the same change in each of agent-java8,\n"
-              "agent-java11 and agent-java17. If the difference is meant (newer syntax, a per-release\n"
+        print("A backport change reaches all three lines: make the same change in each of agents/java8,\n"
+              "agents/java11 and agents/java17. If the difference is meant (newer syntax, a per-release\n"
               "constant), record it with `python3 java-agent/scripts/check-backport-drift.py --update`\n"
               "and say why in the commit.", file=sys.stderr)
         return 1

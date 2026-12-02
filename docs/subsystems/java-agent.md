@@ -10,8 +10,8 @@
 | Sensitive-data redaction before event emission | [EventRedactor.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/redact/EventRedactor.java) |
 | Per-rule nanosecond timing | [RuleTimer.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/telemetry/RuleTimer.java) |
 | Optional semantic decision-model config, pre-filter, redacted context, shared hook support, and authenticated local broker client | [SemanticConfig.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/semantic/SemanticConfig.java), [SuspiciousPrefilter.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/semantic/SuspiciousPrefilter.java), [SemanticContext.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/semantic/SemanticContext.java), [SemanticHookSupport.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/semantic/SemanticHookSupport.java), [SemanticBrokerClient.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/semantic/SemanticBrokerClient.java), [SemanticDecisionEngine.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/semantic/SemanticDecisionEngine.java), [TrustedControlFiles.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/util/TrustedControlFiles.java) |
-| Primary ASM transformation and hook registration | [OhMyRaspTransformer.java](../../java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/asm/OhMyRaspTransformer.java), [HookRegistry.java](../../java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java), [MethodMatchContext.java](../../java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/asm/MethodMatchContext.java), [TransformState.java](../../java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/asm/TransformState.java) |
-| Primary injected facade and per-family delegates | [OhMyRaspHooks.java](../../java-agent/agent-jdk25/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java) and sibling family classes in `io.ohmyrasp.agent.hook` |
+| Primary ASM transformation and hook registration | [OhMyRaspTransformer.java](../../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/asm/OhMyRaspTransformer.java), [HookRegistry.java](../../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/asm/HookRegistry.java), [MethodMatchContext.java](../../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/asm/MethodMatchContext.java), [TransformState.java](../../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/asm/TransformState.java) |
+| Primary injected facade and per-family delegates | [OhMyRaspHooks.java](../../java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java) and sibling family classes in `io.ohmyrasp.agent.hook` |
 | Shared backport facade and same-package family helpers | [BackportHooks.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java) and sibling classes in `io.ohmyrasp.agent.backport` |
 | Multi-line launcher and preload verification | [AgentLauncher.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java), [verify-preload.sh](../../deploy/shirudo/lib/verify-preload.sh) |
 
@@ -29,7 +29,7 @@
 
 ```bash
 python3 scripts/gates.py run docs probe-registry agent-parity agent-tooling
-RASP_AGENT_CACHE=$HOME/.cache/ohmyrasp-agent-cache java-agent/scripts/check-agent.sh --line jdk25
+RASP_AGENT_CACHE=$HOME/.cache/ohmyrasp-agent-cache java-agent/scripts/check-agent.sh --line java25
 RASP_AGENT_CACHE=$HOME/.cache/ohmyrasp-agent-cache java-agent/scripts/check-agent.sh --line java8,java11,java17
-RASP_AGENT_CACHE=$HOME/.cache/ohmyrasp-agent-cache java-agent/scripts/check-agent.sh --line jdk25,java8 rule-cases
+RASP_AGENT_CACHE=$HOME/.cache/ohmyrasp-agent-cache java-agent/scripts/check-agent.sh --line java25,java8 rule-cases
 ```

@@ -45,11 +45,8 @@ updates:
   - package-ecosystem: gradle
     directory: /java-agent
     exclude-paths:
-      - "agent-java8/**"
-      - "agent-java11/**"
-      - "agent-java17/**"
-      - "agent-jdk25/**"
-      - "playground*/**"
+      - "agents/**"
+      - "playgrounds/**"
     schedule:
       interval: daily
       time: "03:20"
@@ -76,7 +73,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: gradle
-    directory: /java-agent/agent-java8
+    directory: /java-agent/agents/java8
     schedule:
       interval: daily
       time: "03:25"
@@ -96,7 +93,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: gradle
-    directory: /java-agent/agent-java11
+    directory: /java-agent/agents/java11
     schedule:
       interval: daily
       time: "03:30"
@@ -116,7 +113,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: gradle
-    directory: /java-agent/agent-java17
+    directory: /java-agent/agents/java17
     schedule:
       interval: daily
       time: "03:35"
@@ -132,7 +129,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: gradle
-    directory: /java-agent/agent-jdk25
+    directory: /java-agent/agents/java25
     schedule:
       interval: daily
       time: "03:40"
@@ -147,7 +144,7 @@ updates:
       - dependency-name: com.mysql:mysql-connector-j
       - dependency-name: mysql:mysql-connector-java
     groups:
-      jdk25-compatible:
+      java25-compatible:
         patterns: ["*"]
         update-types: [minor, patch]
 
@@ -155,9 +152,10 @@ updates:
   # future 6.0.x patches while blocking the incompatible API line.
   - package-ecosystem: gradle
     directories:
-      - /java-agent/playground
-      - /java-agent/playground-java11-jakarta
-      - /java-agent/playground-java17-jakarta
+      - /java-agent/playgrounds/jakarta
+      - /java-agent/playgrounds/java11-jakarta
+      - /java-agent/playgrounds/java17-jakarta
+      - /java-agent/playgrounds/spring-body
     schedule:
       interval: daily
       time: "03:45"
@@ -173,7 +171,7 @@ updates:
 
   # The Java 8 Jakarta playground targets Tomcat 10 / Servlet 5.
   - package-ecosystem: gradle
-    directory: /java-agent/playground-java8-jakarta
+    directory: /java-agent/playgrounds/java8-jakarta
     schedule:
       interval: daily
       time: "03:50"
@@ -191,9 +189,9 @@ updates:
   # compatible line.
   - package-ecosystem: gradle
     directories:
-      - /java-agent/playground-javax
-      - /java-agent/playground-java11
-      - /java-agent/playground-java17
+      - /java-agent/playgrounds/javax
+      - /java-agent/playgrounds/java11
+      - /java-agent/playgrounds/java17
     schedule:
       interval: daily
       time: "03:55"
@@ -206,7 +204,7 @@ updates:
 
   # The Java 8 legacy playground targets Tomcat 8 / Servlet 3.1.
   - package-ecosystem: gradle
-    directory: /java-agent/playground-java8
+    directory: /java-agent/playgrounds/java8
     schedule:
       interval: daily
       time: "04:00"
@@ -234,6 +232,7 @@ updates:
       - /console
       - /daemon
       - /java-agent
+      - /java-agent/docker
     schedule:
       interval: daily
       time: "04:10"
@@ -250,6 +249,8 @@ updates:
       - /
       - /.github
       - /deploy
+      - /java-agent
+      - /java-agent/docker
     schedule:
       interval: daily
       time: "04:15"

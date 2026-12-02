@@ -12,7 +12,7 @@ test-changed:
 test-standard:
 	python3 scripts/test-suite.py standard
 
-# Tier 2 + 5 representative real-container Vulhub targets (cached on OHMYRASP_CACHE_DIR / /mnt/s2510082)
+# Tier 2 + 5 representative real-container Vulhub targets (cached under OHMYRASP_CACHE_DIR)
 test-smoke:
 	python3 scripts/test-suite.py standard --with-vulhub-smoke
 
@@ -22,4 +22,4 @@ test-full:
 
 # Audit Vulhub Java coverage ledger against external Vulhub checkout
 vulhub-audit:
-	python3 java-agent/scripts/check-vulhub-java-coverage.py --vulhub-root "$${OHMYRASP_VULHUB_ROOT:-/mnt/s2510082/oh-my-rasp/vulhub}"
+	python3 java-agent/scripts/check-vulhub-java-coverage.py --vulhub-root "$${OHMYRASP_VULHUB_ROOT:?set OHMYRASP_VULHUB_ROOT to a Vulhub checkout}"

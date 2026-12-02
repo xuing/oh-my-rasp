@@ -7,17 +7,17 @@ Separates quick local verification (< 1-5 min) from heavy 10+ minute container m
   Tier 1 — fast (~30-60s, supports `--changed`):
     Runs docs/ratchet, Rust daemon, Go API (persistent GOMODCACHE), React console static+build
     (skipping redundant `npm ci` & browser E2E), and a SINGLE combined Gradle invocation covering
-    `:shared:test`, `:agent-jdk25:test`, `:agent-java8/11/17:test`, the 0% FP benign corpus, and
+    `:shared:test`, `:agents:java25:test`, `:agents:java8/11/17:test`, the 0% FP benign corpus, and
     `invokedynamic` checks — in parallel across CPU cores.
 
   Tier 2 — standard (~2-5 min):
     Everything in `fast` plus Console Playwright E2E, Helm/observability `deploy` validation,
-    `jdk25` + `java8` `rule-cases`, and optional `--with-vulhub-smoke` (5 real-container targets
-    using external image caching on `/mnt/s2510082/oh-my-rasp` with immediate `/` cleanup).
+    `java25` + `java8` `rule-cases`, and optional `--with-vulhub-smoke` (5 real-container targets
+    using external image caching under `$OHMYRASP_CACHE_DIR` with immediate `/` cleanup).
 
   Tier 3 — full (10+ min heavy acceptance / nightly CI):
     Everything in `standard` plus 6-line `agent-probes`, 4-line `rule-cases`, full benign FP
-    report (`run-fp-report.sh`), Tomcat LTS runtime replay (`jdk25.sh`), and all Vulhub Java
+    report (`run-fp-report.sh`), Tomcat LTS runtime replay (`java25.sh`), and all Vulhub Java
     targets via `scripts/vulhub_runner.py` (supporting `--shard`, `--resume`, `--filter`).
 """
 from __future__ import annotations
@@ -147,7 +147,8 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         'exec 9>"$CACHE_DIR/build.lock"; flock 9; '
         'cat > "$CACHE_DIR/builddir.init.gradle" <<\'INIT\'\n'
         'allprojects {\n'
-        '  layout.buildDirectory.set(file("/state/build/${project.name}"))\n'
+        '  def rel = project == project.rootProject ? project.name : project.path.replaceFirst(/^:/, "").replace(":", "/")\n'
+        '  layout.buildDirectory.set(file("/state/build/${rel}"))\n'
         '}\n'
         'INIT\n'
         f'docker run --rm --user "$(id -u):$(id -g)" '
@@ -159,11 +160,11 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         'set -euo pipefail; '
         'cp -a /src /tmp/project; cd /tmp/project; '
         'gradle --no-daemon --parallel --configuration-cache -I /state/builddir.init.gradle '
-        ':shared:test :agent-jdk25:test :agent-jdk25:agentJar '
-        ':agent-java8:test :agent-java8:agentJava8Jar '
-        ':agent-java11:test :agent-java11:agentJava11Jar '
-        ':agent-java17:test :agent-java17:agentJava17Jar; '
-        'java -cp /state/build/agent-jdk25/libs/ohmyrasp-agent.jar scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -; '
+        ':shared:test :agents:java25:test :agents:java25:agentJar '
+        ':agents:java8:test :agents:java8:agentJava8Jar '
+        ':agents:java11:test :agents:java11:agentJava11Jar '
+        ':agents:java17:test :agents:java17:agentJava17Jar; '
+        'java -cp /state/build/agents/java25/libs/ohmyrasp-agent-java25.jar scripts/FpReport.java --check | diff -u docs/FALSE-POSITIVE-REPORT.md -; '
         '\'; '
         'python3 java-agent/scripts/check-dynamic-calls.py --build-root "$CACHE_DIR/build" --check'
     )
@@ -197,7 +198,7 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         ),
         Step(
             "agent-fast",
-            "Java agent parity, tooling, shared+jdk25+java8/11/17 unit tests, 0% FP, invokedynamic",
+            "Java agent parity, tooling, shared+java25+java8/11/17 unit tests, 0% FP, invokedynamic",
             agent_fast_cmd,
         ),
     ]
@@ -252,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--changed", action="store_true", help="In fast tier, run only subsystems touched since --base.")
     parser.add_argument("--base", default=None, help="Git base ref for --changed (default: origin/main or main).")
     parser.add_argument("--jobs", type=int, default=4, help="Parallel worker count for Tier-1 suites (default: 4).")
-    parser.add_argument("--cache-dir", default=None, help="External cache dir (default: /mnt/s2510082/oh-my-rasp if writable).")
+    parser.add_argument("--cache-dir", default=None, help="External cache dir (default: $OHMYRASP_CACHE_DIR or ~/.cache/oh-my-rasp).")
     parser.add_argument("--with-vulhub-smoke", action="store_true", help="In standard tier, also run the 5-target real-container Vulhub smoke suite.")
     parser.add_argument("--shard", default=None, help="In full tier, shard Vulhub targets as INDEX/TOTAL (e.g. 1/8).")
     parser.add_argument("--resume", default=None, help="In full tier, resume Vulhub run from an earlier summary.json.")
@@ -277,10 +278,10 @@ def main(argv: list[str] | None = None) -> int:
             Step("deploy", "Helm manifests and observability assets", "deploy/scripts/validate-helm-manifests.sh && deploy/scripts/validate-observability-assets.sh"),
             Step(
                 "rule-cases",
-                "Rule-case behavioral matrix (jdk25 + java8)" if args.tier == "standard" else "Rule-case behavioral matrix (jdk25 + java8/11/17)",
-                "java-agent/scripts/check-agent.sh --line jdk25,java8 rule-cases"
+                "Rule-case behavioral matrix (java25 + java8)" if args.tier == "standard" else "Rule-case behavioral matrix (java25 + java8/11/17)",
+                "java-agent/scripts/check-agent.sh --line java25,java8 rule-cases"
                 if args.tier == "standard"
-                else "java-agent/scripts/check-agent.sh --line jdk25,java8,java11,java17 rule-cases",
+                else "java-agent/scripts/check-agent.sh --line java25,java8,java11,java17 rule-cases",
             ),
         ])
         if args.tier == "standard" and args.with_vulhub_smoke:
@@ -306,11 +307,11 @@ def main(argv: list[str] | None = None) -> int:
                 "cd java-agent && bash scripts/run-fp-report.sh --check",
             ),
             Step(
-                "tomcat-jdk25",
+                "tomcat-java25",
                 "Tomcat 11/10/9 runtime acceptance on JDK 25 (isolated compose project with teardown)",
                 "cd java-agent && COMPOSE_PROJECT_NAME=ohmyrasp-test-full bash -c "
                 "'set -euo pipefail; trap \"docker compose down --remove-orphans >/dev/null 2>&1 || true\" EXIT; "
-                "bash acceptance/runtime/jdk25.sh'",
+                "bash acceptance/runtime/java25.sh'",
             ),
         ])
         if not args.skip_vulhub:

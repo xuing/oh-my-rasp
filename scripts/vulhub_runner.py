@@ -15,7 +15,7 @@ Examples:
   python3 scripts/vulhub_runner.py --smoke
   python3 scripts/vulhub_runner.py --filter fastjson/
   python3 scripts/vulhub_runner.py --shard 1/8 --no-image-archive
-  python3 scripts/vulhub_runner.py --resume /mnt/s2510082/oh-my-rasp/runs/latest/summary.json
+  python3 scripts/vulhub_runner.py --resume ~/.cache/oh-my-rasp/runs/latest/summary.json
 """
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VULHUB_SCRIPTS_DIR = ROOT / "java-agent" / "acceptance" / "vulhub"
-DEFAULT_EXTERNAL_CACHE = Path("/mnt/s2510082/oh-my-rasp")
 
 # Curated 5-target smoke suite (~3-5 min): Java 8/11/17 across RCE, Deser/JNDI, SQLi, FileWrite, PathTraversal.
 SMOKE_TARGETS = (
@@ -112,8 +111,6 @@ def resolve_cache_dir(explicit: str | None) -> Path:
     env_dir = os.environ.get("OHMYRASP_CACHE_DIR", "").strip()
     if env_dir:
         return Path(env_dir).expanduser().resolve()
-    if DEFAULT_EXTERNAL_CACHE.parent.exists() and os.access(DEFAULT_EXTERNAL_CACHE.parent, os.W_OK):
-        return DEFAULT_EXTERNAL_CACHE
     return (Path.home() / ".cache" / "oh-my-rasp").resolve()
 
 
@@ -227,12 +224,17 @@ def infer_script_line(rel_script: str, script_text: str = "") -> str:
     if "-legacy.sh" in low:
         return "legacy"
     text_low = script_text.lower()
-    for line in ("agent-jdk25", "agent-java17", "agent-java11", "agent-java8"):
-        if line in text_low:
-            return line.split("-", 1)[1]
-    for line in ("jdk25", "java17", "java11", "java8"):
+    for mod, line_id in (
+        ("agents/java25", "java25"),
+        ("agents/java17", "java17"),
+        ("agents/java11", "java11"),
+        ("agents/java8", "java8"),
+    ):
+        if mod in text_low or mod.replace("/", ":") in text_low:
+            return line_id
+    for line in ("java25", "java25", "java17", "java11", "java8"):
         if line in low:
-            return line
+            return "java25" if line == "java25" else line
     return "all"
 
 
@@ -321,10 +323,11 @@ def agent_source_sha256(line: str, repo_root: Path = ROOT) -> str:
         repo_root / "java-agent" / "shared" / "src" / "main",
         repo_root / "java-agent" / "rules",
     ]
-    if line in ("java8", "java11", "java17", "jdk25"):
-        dirs.append(repo_root / "java-agent" / f"agent-{line}" / "src" / "main")
+    if line in ("java8", "java11", "java17", "java25"):
+        sub = "java25" if line == "java25" else line
+        dirs.append(repo_root / "java-agent" / "agents" / sub / "src" / "main")
     else:
-        for sub in ("agent-java8", "agent-java11", "agent-java17", "agent-jdk25"):
+        for sub in ("agents/java8", "agents/java11", "agents/java17", "agents/java25"):
             dirs.append(repo_root / "java-agent" / sub / "src" / "main")
     h = hashlib.sha256()
     for base in dirs:
@@ -459,16 +462,16 @@ def impacted_scripts_from_paths(
         low = p.lower()
         if "/src/test/" in low or low.endswith(".md"):
             continue
-        if p.startswith("java-agent/agent-java8/"):
+        if p.startswith("java-agent/agents/java8/"):
             affected_lines.add("java8")
-        elif p.startswith("java-agent/agent-java11/"):
+        elif p.startswith("java-agent/agents/java11/"):
             affected_lines.add("java11")
-        elif p.startswith("java-agent/agent-java17/"):
+        elif p.startswith("java-agent/agents/java17/"):
             affected_lines.add("java17")
-        elif p.startswith("java-agent/agent-jdk25/"):
-            affected_lines.add("jdk25")
+        elif p.startswith("java-agent/agents/java25/"):
+            affected_lines.add("java25")
         else:
-            affected_lines.update(("java8", "java11", "java17", "jdk25"))
+            affected_lines.update(("java8", "java11", "java17", "java25"))
 
         matched_family = False
         for needles, tags in SOURCE_PATH_TAG_RULES:
@@ -514,10 +517,10 @@ def git_changed_paths(since_ref: str, repo_root: Path = ROOT) -> list[str]:
 
 
 AGENT_JAR_PATHS = (
-    ROOT / "java-agent" / "agent-java8" / "build" / "libs" / "ohmyrasp-agent-java8.jar",
-    ROOT / "java-agent" / "agent-java11" / "build" / "libs" / "ohmyrasp-agent-java11.jar",
-    ROOT / "java-agent" / "agent-java17" / "build" / "libs" / "ohmyrasp-agent-java17.jar",
-    ROOT / "java-agent" / "agent-jdk25" / "build" / "libs" / "ohmyrasp-agent.jar",
+    ROOT / "java-agent" / "agents" / "java8" / "build" / "libs" / "ohmyrasp-agent-java8.jar",
+    ROOT / "java-agent" / "agents" / "java11" / "build" / "libs" / "ohmyrasp-agent-java11.jar",
+    ROOT / "java-agent" / "agents" / "java17" / "build" / "libs" / "ohmyrasp-agent-java17.jar",
+    ROOT / "java-agent" / "agents" / "java25" / "build" / "libs" / "ohmyrasp-agent-java25.jar",
 )
 
 
@@ -672,8 +675,8 @@ def prebuild_agent_jars(gradle_home: Path) -> None:
     cmd = (
         "cd java-agent && "
         "source acceptance/lib/agent-build.sh && "
-        "ohmyrasp_build :agent-java8:agentJava8Jar :agent-java11:agentJava11Jar "
-        ":agent-java17:agentJava17Jar :agent-jdk25:agentJar"
+        "ohmyrasp_build :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar "
+        ":agents:java17:agentJava17Jar :agents:java25:agentJar"
     )
     env = os.environ.copy()
     env["OHMYRASP_GRADLE_HOME"] = str(gradle_home)
@@ -960,7 +963,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--status", action="store_true", help="Print machine-verified freshness summary from verified-state.json and exit.")
     parser.add_argument("--skip-legacy", action="store_true", help="Skip Java 6/7 *-legacy.sh boundary scripts.")
     parser.add_argument("--only-legacy", action="store_true", help="Run only Java 6/7 *-legacy.sh boundary scripts.")
-    parser.add_argument("--cache-dir", default=None, help="External cache directory (default: /mnt/s2510082/oh-my-rasp if writable).")
+    parser.add_argument("--cache-dir", default=None, help="External cache directory (default: $OHMYRASP_CACHE_DIR or ~/.cache/oh-my-rasp).")
     parser.add_argument("--min-root-free-gb", type=float, default=8.0, help="Abort cleanly if `/` free space drops below this GB watermark.")
     parser.add_argument("--timeout", type=int, default=900, help="Per-target timeout in seconds (default: 900).")
     parser.add_argument("--skip-build", action="store_true", help="Skip initial Gradle pre-build of the 4 Java agent JARs.")
