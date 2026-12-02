@@ -8,7 +8,7 @@
 
 | Metric | Count |
 |--------|------:|
-| Hook families (instrumentation points) | 35 |
+| Hook families (instrumentation points) | 36 |
 | Detector capabilities (public `detect*` entry points) | 63 |
 | Algorithm signatures asserted in acceptance scripts | 191 |
 | End-to-end vulnerability acceptance scenarios | 139 |
@@ -53,6 +53,7 @@ rewrites a family of risky call sites and routes them to a detector class.
 | SparkSubmit | `SparkSubmitHookModule` |
 | SpringConfig | `SpringConfigHookModule` |
 | Sql | `SqlHookModule` |
+| WebFlux | `WebFluxHookModule` |
 | XmlAttachment | `XmlAttachmentHookModule` |
 | XmlRpc | `XmlRpcHookModule` |
 | Xxe | `XxeHookModule` |

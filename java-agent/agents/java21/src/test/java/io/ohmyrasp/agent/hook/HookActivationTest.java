@@ -72,7 +72,7 @@ final class HookActivationTest {
       "AttachmentFileRead.endRead", "AttachmentFileRead.endReference", "HostDirectory.visited", "HostReadPath.endFacade",
       "HttpTransportObservation.exitAcquisition", "JmxWriteScope.exit", "LookupRoute.exit", "MultipartFilename.exit",
       "MyBatisSqlTrace.exitStatement", "PlotWrite.finished", "ProcessLaunch.exit", "SpringProcessInit.exitInit", "SpringProcessInit.exitParse",
-      "XmlRpcReadScope.exit");
+      "WebFluxRequestScope.exit", "XmlRpcReadScope.exit");
 
   /**
    * Every agent method that the code the primary transformer injects calls, taken from transformed bytecode (see

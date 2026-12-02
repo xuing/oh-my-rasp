@@ -146,6 +146,7 @@ public final class BootstrapAgent {
      */
     void undo(Instrumentation instrumentation, Throwable failure) {
       HookActivation.deactivate();
+      io.ohmyrasp.agent.hook.WebFluxRequestScope.stop();
       if (hookMisses) {
         try {
           HookMisses.stop();

@@ -174,9 +174,9 @@ before the hooked code existed). `never`: not reported.
 | `org.springframework:spring-expression` | 7.1.0 | 11 | 0 |
 | `org.springframework:spring-web` | 3.2.18.RELEASE | 5 | 21 |
 | `org.springframework:spring-web` | 4.3.30.RELEASE | 5 | 24 |
-| `org.springframework:spring-web` | 5.3.39 | 8 | 25 |
-| `org.springframework:spring-web` | 6.2.19 | 7 | 21 |
-| `org.springframework:spring-web` | 7.1.0 | 8 | 28 |
+| `org.springframework:spring-web` | 5.3.39 | 9 | 25 |
+| `org.springframework:spring-web` | 6.2.19 | 8 | 21 |
+| `org.springframework:spring-web` | 7.1.0 | 9 | 28 |
 | `org.springframework:spring-test` | 4.3.30.RELEASE | 9 | 14 |
 | `org.springframework:spring-test` | 5.3.39 | 7 | 14 |
 | `org.springframework:spring-test` | 6.2.19 | 7 | 12 |
@@ -394,7 +394,7 @@ signature); each is a place to check that the hook still covers what it did.
 | `org.springframework:spring-web` | 3.2.18.RELEASE | 4.3.30.RELEASE 5.3.39 6.2.19 7.1.0 | `org/springframework/web/filter/AbstractRequestLoggingFilter$RequestCachingRequestWrapper$RequestCachingInputStream.read` |
 | `org.springframework:spring-web` | 3.2.18.RELEASE 4.3.30.RELEASE 5.3.39 | 6.2.19 7.1.0 | `org/springframework/web/multipart/commons/CommonsMultipartFile.getOriginalFilename` |
 | `org.springframework:spring-web` | 4.3.30.RELEASE 5.3.39 6.2.19 7.1.0 | 3.2.18.RELEASE | `org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream.read` |
-| `org.springframework:spring-web` | 5.3.39 6.2.19 7.1.0 | 3.2.18.RELEASE 4.3.30.RELEASE | `org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream.readLine` |
+| `org.springframework:spring-web` | 5.3.39 6.2.19 7.1.0 | 3.2.18.RELEASE 4.3.30.RELEASE | `org/springframework/web/server/adapter/HttpWebHandlerAdapter.handle`<br>`org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream.readLine` |
 | `org.springframework:spring-web` | 7.1.0 | 3.2.18.RELEASE 4.3.30.RELEASE 5.3.39 6.2.19 | `org/springframework/http/converter/multipart/PartGenerator.getParts` |
 
 ### Backport

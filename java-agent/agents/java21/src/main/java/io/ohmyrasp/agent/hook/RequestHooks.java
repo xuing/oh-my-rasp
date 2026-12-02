@@ -66,7 +66,8 @@ final class RequestHooks {
   }
 
   static RequestContext currentRequestRaw() {
-    return REQUEST.get();
+    RequestContext servlet = REQUEST.get();
+    return servlet.active() ? servlet : WebFluxRequestScope.currentOr(servlet);
   }
 
   static Object currentResponse() {

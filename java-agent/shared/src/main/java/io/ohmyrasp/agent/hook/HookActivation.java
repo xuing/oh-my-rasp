@@ -20,6 +20,10 @@ package io.ohmyrasp.agent.hook;
  */
 public final class HookActivation {
   private static volatile boolean active;
+  private static volatile Object lifetime = new Object();
+
+  /** Identity of the installation which captured an asynchronous request. */
+  public static Object lifetime() { return lifetime; }
   // The thread running the primary's Warmup, while it runs: the hooks act for it alone before the start commits.
   private static volatile Thread warmingUp;
 
@@ -43,6 +47,7 @@ public final class HookActivation {
   /** Turns the hooks off. The undo of a failed start calls it first. */
   public static void deactivate() {
     active = false;
+    lifetime = new Object();
   }
 
   /** Lets the hooks act on the current thread only, until {@link #endWarmUp}; the warm-up runs between the two. */

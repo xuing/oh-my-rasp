@@ -1,10 +1,10 @@
 # RFC for request attribution on Spring WebFlux
 
-**Status** Proposed for a separate implementation after the control-plane and servlet remediation changes land.
+**Status** Implemented for the primary agent on Spring WebFlux with Reactor automatic context propagation. The [detection guide](../detection.md#spring-webflux-request-attribution) describes the supported configuration and links to the packaged probe.
 
 A WebFlux handler can construct its publisher on one thread, subscribe on another, and resume after a scheduler switch. A single Reactor Netty event loop can also serve multiple requests between successive signals. Binding a servlet-style request to the event-loop thread for the lifetime of an HTTP exchange would attribute one client's input to another client's operations.
 
-## Proposed scope
+## Scope
 
 Start at the Spring `WebHandler.handle(ServerWebExchange)` boundary on Reactor Netty. Capture the request method, normalized route, bounded query parameters and permitted headers in an immutable snapshot. Use an agent-private identity key in the subscriber context. Associate the snapshot with the returned publisher per subscription. Preserve the application's demand, cancellation, fusion and exception behavior. Streaming bodies and standalone Netty, Vert.x and gRPC need separate integration and verification.
 
