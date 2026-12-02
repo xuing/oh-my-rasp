@@ -6,7 +6,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -117,7 +116,7 @@ public class ReactiveReports {
   }
 
   private CompletableFuture<String> get(HttpClient client, int port, String target) {
-    var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+target)).timeout(Duration.ofSeconds(15)).build();
+    var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+target)).header("Authorization", "test-only-reactive-header").timeout(Duration.ofSeconds(15)).build();
     return client.sendAsync(req, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
       if (response.statusCode() != 200) throw new AssertionError(target + ": " + response.statusCode());
       return response.body();

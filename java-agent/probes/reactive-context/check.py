@@ -28,6 +28,8 @@ def main():
                         f"-Dohmyrasp.log={log}", "-Dohmyrasp.log.sync=true", "-cp", cp,
                         "ReactiveReports", "attributed"], check=True, timeout=60)
         events = [json.loads(line) for line in log.read_text().splitlines() if line]
+        if "test-only-reactive-header" in log.read_text():
+            raise AssertionError("authorization header in agent spool")
         detections = [e for e in events if e.get("algorithm")]
         if [(e["algorithm"], e["action"], e["request"]["uri"]) for e in detections] != [(rule, "log", "/a")]:
             raise AssertionError(detections)

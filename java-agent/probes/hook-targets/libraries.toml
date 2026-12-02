@@ -245,7 +245,7 @@ why = "Same generations as spring-core."
 group = "org.springframework"
 artifact = "spring-web"
 versions = ["3.2.18.RELEASE", "4.3.30.RELEASE", "5.3.39", "6.2.19", "7.1.0"]
-why = "Same generations as spring-core; CommonsMultipartFile was removed in 6.0."
+why = "Same generations as spring-core; WebFlux added HttpWebHandlerAdapter in Spring 5 and Spring 6 removed CommonsMultipartFile."
 
 [[library]]
 group = "org.springframework"

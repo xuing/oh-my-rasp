@@ -73,6 +73,12 @@ Every line blocks a finding in block mode whether or not the thread serves an HT
 
 On the primary agent a block decision at servlet entry stops dispatch before application code runs, including when the response cannot redirect. A successful redirect returns directly from the servlet entry point so the container can deliver the 302 response. Identical request observations from the generic and typed service overloads share one event. Each new generic dispatch can report its own observation, including nested dispatches on the same request. All Java agent tracks read servlet admission metadata through the public servlet API so that container-owned wrappers can supply the URI, parameters, headers and include attributes. Scanner-like User-Agent metadata requires a policy selecting `request_scanner`. [Servlet admission check](../java-agent/probes/servlet-admission/ServletAdmissionCheck.java)
 
+## Spring WebFlux request attribution
+
+On the primary agent, the Spring HTTP handler adapter attaches a snapshot of the HTTP method, URI path, query parameters and selected headers to the returned Reactor publisher. Reactor restores it around subscriber work when the application has enabled automatic context propagation and provides the Micrometer context-propagation SPI. The agent registers a private accessor for its snapshot and leaves application-owned accessors and hook settings in place. The regular sink rules can then attribute operations across scheduler switches.
+
+The [real HTTP probe](../java-agent/probes/reactive-context/check.py) exercises Spring WebFlux 6.2.19, Reactor Core 3.7.19, Reactor Netty HTTP 1.2.18 and Micrometer context-propagation 1.1.4. It checks two interleaved requests, an empty nested subscription, retry, cancellation, deactivation, and unrelated work on the same workers. Other recorded adapter signatures are listed in the [hook-target report](../java-agent/docs/HOOK-TARGETS.md). Streaming body capture and standalone Netty, Vert.x and gRPC propagation remain outside this integration.
+
 ## Outside an HTTP request
 
 Every agent line decides with one definition of "inside a request" and one classification of what a finding shows; the code is [`OutsideRequest`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/rules/OutsideRequest.java), and this table is what it implements.
@@ -678,12 +684,6 @@ For `InitialContext.lookup` and `lookupLink`, the agent checks the name componen
 
 
 **Framing:** This is a detector-precision regression check on hand-curated benign inputs, not a production false-positive rate measurement. Production traffic introduces context that this corpus does not model, such as framework middleware wrappers, custom parameter encoding, and ORM-generated SQL.
-
-## Spring WebFlux request attribution
-
-On the primary agent, the Spring HTTP handler adapter attaches a snapshot of the HTTP method, URI path, query parameters and selected headers to the returned Reactor publisher. Reactor restores it around subscriber work when the application has enabled automatic context propagation and provides the Micrometer context-propagation SPI. The agent registers a private accessor for its snapshot and leaves application-owned accessors and hook settings in place. The regular sink rules can then attribute operations across scheduler switches.
-
-The [real HTTP probe](../java-agent/probes/reactive-context/check.py) exercises Spring WebFlux 6.2.19, Reactor Core 3.7.19, Reactor Netty HTTP 1.2.18 and Micrometer context-propagation 1.1.4. It checks two interleaved requests, an empty nested subscription, retry, cancellation, deactivation, and unrelated work on the same workers. Other recorded adapter signatures are listed in the [hook-target report](../java-agent/docs/HOOK-TARGETS.md). Streaming body capture and standalone Netty, Vert.x and gRPC propagation remain outside this integration.
 
 ## Known limitations
 
