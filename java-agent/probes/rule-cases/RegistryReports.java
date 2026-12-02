@@ -12,10 +12,16 @@ import java.rmi.server.UnicastRemoteObject;
 public final class RegistryReports {
   public interface Report extends Remote {
     String title() throws RemoteException;
+    String schemaName(Class<?> schema) throws RemoteException;
   }
 
   private static final class Weekly implements Report {
+    private volatile int schemaCalls;
     public String title() { return "weekly"; }
+    public String schemaName(Class<?> schema) {
+      schemaCalls++;
+      return schema.getName();
+    }
   }
 
   private static final class Loopback implements RMIServerSocketFactory {
@@ -29,7 +35,31 @@ public final class RegistryReports {
   }
 
   public static void main(String[] args) throws Exception {
-    System.out.println(run(true, "deny".equals(args[0])));
+    if (args[0].startsWith("schema-")) {
+      checkSchema("schema-deny".equals(args[0]));
+    } else {
+      System.out.println(run(true, "deny".equals(args[0])));
+    }
+  }
+
+  // Only Class literals cross this read-only schema RPC. No instance of the represented class is constructed.
+  private static void checkSchema(boolean expectDenial) throws Exception {
+    System.setProperty("java.rmi.server.hostname", "127.0.0.1");
+    Weekly report = new Weekly();
+    Report stub = (Report) UnicastRemoteObject.exportObject(report, 0, null, new Loopback());
+    try {
+      if (!"java.lang.String".equals(stub.schemaName(String.class))) throw new AssertionError("normal schema");
+      try {
+        String name = stub.schemaName(ClassLoader.class);
+        if (expectDenial || !ClassLoader.class.getName().equals(name)) throw new AssertionError(name);
+      } catch (RemoteException | RuntimeException failure) {
+        if (!expectDenial) throw failure;
+      }
+      if (report.schemaCalls != (expectDenial ? 1 : 2)) throw new AssertionError("unexpected receiver calls");
+      if (!"weekly".equals(stub.title())) throw new AssertionError("receiver unavailable after schema request");
+    } finally {
+      UnicastRemoteObject.unexportObject(report, true);
+    }
   }
 
   public static String lookup() throws Exception { return run(false, false); }
