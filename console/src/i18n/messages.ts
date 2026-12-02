@@ -8,6 +8,11 @@ import type { Lang } from "./index";
 type Table = Record<string, string>;
 
 const zh: Table = {
+  "Structured conditions": "结构化条件",
+  "Condition {index} {key}": "条件 {index} {key}",
+  "Remove condition": "移除条件",
+  "Add condition": "添加条件",
+  "Apply outside a request": "在请求外生效",
   "Policy ownership": "策略归属",
   "Organization-wide": "全组织",
   "Current application": "当前应用",
@@ -504,6 +509,11 @@ const zh: Table = {
 };
 
 const ja: Table = {
+  "Structured conditions": "構造化条件",
+  "Condition {index} {key}": "条件 {index} {key}",
+  "Remove condition": "条件を削除",
+  "Add condition": "条件を追加",
+  "Apply outside a request": "リクエスト外でも適用",
   "Policy ownership": "ポリシーの所有範囲",
   "Organization-wide": "組織全体",
   "Current application": "現在のアプリケーション",

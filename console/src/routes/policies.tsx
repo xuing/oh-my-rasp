@@ -411,7 +411,19 @@ function PolicyEditorPanel({
           <Field label={t("Simulation attributes (JSON)")}>
             <textarea className="readout w-full rounded-md bg-obsidian p-3" rows={5} value={sample} onChange={e => setSample(e.target.value)} />
           </Field>
-          {rule.when?.length ? <pre>{JSON.stringify(rule.when, null, 2)}</pre> : null}
+          <fieldset className="space-y-2">
+            <legend className="eyebrow">{t("Structured conditions")}</legend>
+            {(rule.when ?? []).map((predicate, i) => <div key={i} className="grid gap-2 md:grid-cols-4">
+              {(["field", "op", "value"] as const).map(key => <TextInput key={key}
+                aria-label={t("Condition {index} {key}", { index: i + 1, key })}
+                value={predicate[key]} onChange={e => setRule({ ...rule,
+                  when: rule.when?.map((p, index) => i === index ? { ...p, [key]: e.target.value } : p) })} />)}
+              <Button size="sm" onClick={() => setRule({ ...rule, when: rule.when?.filter((_, index) => index !== i) })}>{t("Remove condition")}</Button>
+            </div>)}
+            <Button size="sm" onClick={() => setRule({ ...rule, when: [...(rule.when ?? []), {field:"arg", op:"contains", value:""}] })}>{t("Add condition")}</Button>
+          </fieldset>
+          <label className="flex gap-2"><input type="checkbox" checked={rule.outside_request ?? false}
+            onChange={e => setRule({ ...rule, outside_request: e.target.checked })} />{t("Apply outside a request")}</label>
         </>}
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="ghost" onClick={() => validate.mutate()} disabled={validate.isPending}>
