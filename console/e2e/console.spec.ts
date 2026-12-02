@@ -526,7 +526,7 @@ test("access workflows scope alerts, manage users, and confirm maintenance clean
   await userForm.getByLabel("Name").fill("Viewer");
   await userForm.getByLabel("Password").fill("password-123");
   await userForm.getByLabel("Application access").selectOption("restricted");
-  await userForm.getByLabel("Selected applications").selectOption("app_main");
+  await userForm.getByRole("listbox", {name:"Selected applications", exact:true}).selectOption("app_main");
   await userForm.getByRole("button", { name: "Create" }).click();
   await page.getByRole("button", { name: "Disable" }).click();
 

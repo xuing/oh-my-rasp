@@ -70,12 +70,12 @@ function ScopeFields({ value, onChange }: {value: string[] | undefined; onChange
   const apps = useApplications();
   return <div className="space-y-2">
     <Field label={t("Application access")}>
-      <SelectInput value={value === undefined ? "all" : "restricted"} onChange={e => onChange(e.target.value === "all" ? undefined : [])}>
+      <SelectInput aria-label={t("Application access")} value={value === undefined ? "all" : "restricted"} onChange={e => onChange(e.target.value === "all" ? undefined : [])}>
         <option value="all">{t("Organization-wide")}</option><option value="restricted">{t("Selected applications")}</option>
       </SelectInput>
     </Field>
     {value !== undefined && <Field label={t("Selected applications")}>
-      <SelectInput multiple value={value} onChange={e => onChange(Array.from(e.currentTarget.selectedOptions, option => option.value))}>
+      <SelectInput aria-label={t("Selected applications")} multiple value={value} onChange={e => onChange(Array.from(e.currentTarget.selectedOptions, option => option.value))}>
         {(apps.data ?? []).map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
       </SelectInput>
     </Field>}
