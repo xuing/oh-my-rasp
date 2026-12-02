@@ -23,7 +23,7 @@ containerSecurityContext:
 api:
   image:
     repository: ghcr.io/xuing/control-api
-    tag: 0.1.0
+    tag: 0.3.0
   replicas: 2
   podAnnotations: {}
   podLabels: {}
@@ -63,7 +63,7 @@ migrations:
 web:
   image:
     repository: ghcr.io/xuing/control-web
-    tag: 0.1.0
+    tag: 0.3.0
   replicas: 2
   podAnnotations: {}
   podLabels: {}
