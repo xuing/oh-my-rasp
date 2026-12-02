@@ -10,6 +10,8 @@
     "daemon/src/uploader.rs": 4817,
     "daemon/src/uploader/": 37404,
     "java-agent/agents/java25/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": 29234,
+    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/": 194000,
+    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java": 16800,
     "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 20026
   },
   "invariants": {

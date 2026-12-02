@@ -50,7 +50,7 @@ final class HookRegistryTest {
     assertTrue(registry.isDirectTarget("org/jaxen/BaseXPath"));
     assertTrue(registry.isDirectTarget("org/apache/commons/jxpath/JXPathContext"));
     assertTrue(registry.isDirectTarget("org/apache/commons/jxpath/ri/JXPathContextReferenceImpl"));
-    assertTrue(registry.isDirectTarget("io/ohmyrasp/playground/VulnerableServlet$PlaygroundScriptEngineImpl"));
+    assertTrue(registry.isDirectTarget("io/ohmyrasp/playground/PlaygroundScriptEngineImpl"));
     assertTrue(registry.isDirectTarget("org/codehaus/groovy/jsr223/GroovyScriptEngineImpl"));
     assertTrue(registry.isDirectTarget("groovy/lang/GroovyShell"));
     assertTrue(registry.isDirectTarget("org/mozilla/javascript/Context"));
