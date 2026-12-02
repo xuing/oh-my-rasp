@@ -7,12 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+### Upgrade notes
+
+- On JDK 21 and 25, use `ohmyrasp-agent-java21.jar` for the standard agent and `ohmyrasp-java21.jar` for the standalone Shirudo upatch. Installations using the universal JAR can keep their existing filename.
+- Ordinary RMI registry registrations are allowed by default. Select `deserialization_rmi_registry_bind` explicitly to log or block registration.
+- Existing shared policies are managed by organization-wide operators. Application-scoped operators can create and manage policies explicitly owned by their applications.
+
+### Verification
+
+The standard quality scorecard on the release source recorded zero false positives across 416 benign inputs and zero cross-engine rule-case divergences. The Shirudo advisory table retains the previous release's replay results. The advisory scenarios were not replayed against the v0.4.0 universal JAR.
+
+### Changed
+
+- The console and daemon dashboard support sanitized case exports and declarative rule editing. Event exports now resolve historical events by ID and redact repeated and multiline secrets.
+- The Java agents support hot policy updates and token-boundary matching for request evidence. On JDK 21 and 25, Spring WebFlux on Reactor Netty can attribute operations across scheduler changes when Reactor automatic context propagation and the Micrometer context-propagation SPI are enabled.
+
 ### Added
-- **Complete primary-agent rule wiring (zero unwired catalog rules):** wired all previously unwired primary rule IDs to real JVM and servlet-container ASM hook points while preserving zero false positives and near-zero idle overhead:
+- **Primary-agent rule wiring.** Previously unwired primary rules now have JVM and servlet-container ASM hooks.
   - Filesystem rename, hard/symbolic link, WebDAV `MOVE`/`COPY`, and Windows UNC native library load hooks (`FileHookModule`, `NativeLibraryHookModule`, `RequestHooks`: `rename_webshell`, `link_webshell`, `fileUpload_webdav`, `loadLibrary_unc`).
   - OGNL runtime primitives (`ognl_runtime`), generic expression engines (`expression_runtime` for AviatorScript, BeanShell, QLExpress), and precompiled explicit-policy `eval_regex` (`ExpressionHookModule`, `AgentPolicy`).
   - Precompiled explicit-policy `sql_regex` and `SQLException.<init>` constructor correlation (`SqlHookModule`: `sql_exception`).
-  - Servlet `RequestDispatcher` (`IncludeHookModule` for Tomcat, Jetty 9.4–12 EE11, Undertow, and JSTL `ImportSupport`: `include_protocol`, `include_userinput`) and zero-overhead opt-in response output hooks (`ResponseHookModule` for Tomcat `OutputBuffer`, Jetty `HttpOutput`, Undertow `ServletOutputStreamImpl`: `response_dataLeak`, `xss_echo`).
+  - Servlet `RequestDispatcher` (`IncludeHookModule` for Tomcat, Jetty 9.4–12 EE11, Undertow, and JSTL `ImportSupport`: `include_protocol`, `include_userinput`) and opt-in response output hooks (`ResponseHookModule` for Tomcat `OutputBuffer`, Jetty `HttpOutput`, Undertow `ServletOutputStreamImpl`: `response_dataLeak`, `xss_echo`).
   - Java-native webshell behavioral hooks (`ProcessHookModule` `ProcessImpl.start` environment-map diffing for `webshell_ld_preload` with inherited `System.getenv` exemption, request-controlled script payloads for `webshell_file_put_contents`, and compiled-JSP-first / explicit-policy-gated `webshell_command`, `webshell_eval`, and reflective `webshell_callable`).
   - Registered all newly wired canonical IDs in `java-agent/rules/registry.json` (authorable in policies, preserving the curated default-policy subset) and regenerated `RuleIds.java`, `api/internal/control/catalogue_gen.go`, and coverage/hook-target documentation.
 
