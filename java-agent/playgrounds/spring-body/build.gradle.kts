@@ -5,7 +5,7 @@ plugins {
 }
 
 dependencies {
-    implementation("org.springframework.boot:spring-boot-starter-web:3.5.16")
+    implementation("org.springframework.boot:spring-boot-starter-web:4.2.0")
 }
 
 application {
