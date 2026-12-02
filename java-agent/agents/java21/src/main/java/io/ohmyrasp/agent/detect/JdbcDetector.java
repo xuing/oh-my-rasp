@@ -44,9 +44,7 @@ public final class JdbcDetector {
 
   private static Optional<Detection> classifySql(SqlStatement statement, RequestContext request) {
     String query = statement.source();
-    if (request.inputParameters().values().stream().flatMap(List::stream)
-            .anyMatch(value -> statement.hasCommentFrom(value) || statement.matchesStructureFrom(value))
-        || requestBodyControlsSql(statement, request)) {
+    if (parametersControlSql(statement, request) || requestBodyControlsSql(statement, request)) {
       return Optional.of(
           Detection.log(
               "sql",
@@ -81,8 +79,7 @@ public final class JdbcDetector {
                   "requestControlled", String.valueOf(requestControlled))));
     }
     boolean structuralSqlInjection = statement.hasTruncatedLiteral()
-        || (statement.hasConstantDisjunction() && consoleInputs(request).stream()
-            .noneMatch(statement::isSubmittedConsoleSelect));
+        || (statement.hasConstantDisjunction() && !submittedConsoleSelect(statement, request));
     if (structuralSqlInjection || statement.matchesSinkPolicy()) {
       return Optional.of(
           Detection.log(
@@ -100,6 +97,20 @@ public final class JdbcDetector {
    * The inputs the H2 console's exemption compares a SELECT with: the request's parameters, through which the
    * console submits its editor's text. Never a field of a body the application read.
    */
+  private static boolean parametersControlSql(SqlStatement statement, RequestContext request) {
+    for (var values : request.inputParameters().values()) {
+      for (String value : values) {
+        if (statement.hasCommentFrom(value) || statement.matchesStructureFrom(value)) return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean submittedConsoleSelect(SqlStatement statement, RequestContext request) {
+    for (String value : consoleInputs(request)) if (statement.isSubmittedConsoleSelect(value)) return true;
+    return false;
+  }
+
   static List<String> consoleInputs(RequestContext request) {
     List<String> inputs = new java.util.ArrayList<>();
     for (List<String> values : request.parameters().values()) inputs.addAll(values);

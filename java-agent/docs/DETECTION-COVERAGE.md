@@ -10,7 +10,7 @@
 |--------|------:|
 | Hook families (instrumentation points) | 35 |
 | Detector capabilities (public `detect*` entry points) | 63 |
-| Algorithm signatures asserted in acceptance scripts | 192 |
+| Algorithm signatures asserted in acceptance scripts | 191 |
 | End-to-end vulnerability acceptance scenarios | 139 |
 | JDK lines exercised | 6 |
 | Primary rule ids defined, not wired (in none of the counts above) | 0 |
@@ -119,7 +119,7 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 | `deserialization_polymorphic_type` | — | Known class families, type-resolution behavior or unmarshaller implementations affect the judgment. |
 | `deserialization_protocol_class` | — | The constructor selected for an OpenWire exception belongs to a class outside the Throwable hierarchy. |
 | `deserialization_remoting_transport` | — | Known cluster, logging or remoting implementation frames supply transport provenance. |
-| `deserialization_rmi_registry_bind` | The registry bind is observed in an RMI transport context with a proxy or reference type. | — |
+| `deserialization_rmi_registry_bind` | An explicit policy governs remote RMI Registry bind and rebind operations carrying a proxy or reference type. | — |
 | `deserialization_rmi_transport` | Object deserialization is correlated with a particular messaging or RPC transport. | — |
 | `deserialization_semantic_decision` | Optional semantic decision model evaluated suspicious deserialization context via the daemon broker. | — |
 | `deserialization_session_file` | — | The judgment assumes file-backed session persistence and suspicious session-ID semantics. |
@@ -377,7 +377,6 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `deserialization_logging_message`
 - `deserialization_polymorphic_type`
 - `deserialization_remoting_transport`
-- `deserialization_rmi_registry_bind`
 - `deserialization_rmi_transport`
 - `deserialization_session_file`
 - `deserialization_signed_object`
@@ -641,7 +640,6 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `deserialization_jms_object_message`
 - `deserialization_signed_object`
 - `deserialization_session_file`
-- `deserialization_rmi_registry_bind`
 - `deserialization_polymorphic_type`
 - `xml_decoder_runtime`
 - `xml_decoder_webshell`
@@ -695,6 +693,7 @@ in its check; the probe runs against the built agent JAR.
 | `deserialization_http_invoker` | [http-invoker](../probes/http-invoker/) |
 | `deserialization_http_object_stream` | [http-invoker](../probes/http-invoker/) |
 | `deserialization_protocol_class` | [openwire-throwable](../probes/openwire-throwable/) |
+| `deserialization_rmi_registry_bind` | [rmi-registration-policy](../probes/rmi-registration-policy/) |
 | `deserialization_xmlrpc_serialized` | [http-invoker](../probes/http-invoker/) |
 | `directory_reflect` | [file-read](../probes/file-read/) |
 | `directory_unwanted` | [file-read](../probes/file-read/) |

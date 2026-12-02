@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/storage/entitlements"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -85,7 +86,7 @@ func (s *Store) UserForToken(ctx context.Context, token string) (control.User, e
 	// user disablement, and current roles so transient Valkey delete failures
 	// or concurrent logout/role-downgrade races can never grant stale access.
 	row := s.db.QueryRowContext(ctx, `
-		SELECT u.id, u.email, u.name, u.password_hash, to_json(u.roles)::text, u.created_at, u.updated_at, u.disabled_at, s.expires_at
+		SELECT `+entitlements.UserColumns+`
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1
@@ -93,7 +94,7 @@ func (s *Store) UserForToken(ctx context.Context, token string) (control.User, e
 			AND s.expires_at > $2
 			AND u.disabled_at IS NULL
 	`, tokenHash, s.now().UTC())
-	user, _, err := scanSessionUser(row)
+	user, err := entitlements.ScanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		if s.sessionCache != nil {
 			_ = s.sessionCache.DeleteSession(ctx, tokenHash)
@@ -113,8 +114,8 @@ func (s *Store) ListUsers(ctx context.Context, queries ...control.UserQuery) ([]
 		return nil, err
 	}
 	sqlQuery := `
-		SELECT id, email, name, password_hash, to_json(roles)::text, created_at, updated_at, disabled_at
-		FROM users
+		SELECT ` + entitlements.UserColumns + `
+		FROM users u
 	`
 	args := []any{s.organizationID}
 	where := []string{"organization_id = $1"}
@@ -140,7 +141,7 @@ func (s *Store) ListUsers(ctx context.Context, queries ...control.UserQuery) ([]
 	defer rows.Close()
 	var users []control.User
 	for rows.Next() {
-		user, err := scanUser(rows)
+		user, err := entitlements.ScanUser(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -165,19 +166,24 @@ func (s *Store) CreateUser(ctx context.Context, actorID string, input control.Us
 	}
 	defer rollback(tx)
 	row := tx.QueryRowContext(ctx, `
-		INSERT INTO users (id, organization_id, email, name, password_hash, roles, created_at, updated_at)
+		INSERT INTO users AS u (id, organization_id, email, name, password_hash, roles, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8)
 		ON CONFLICT (email) DO NOTHING
-		RETURNING id, email, name, password_hash, to_json(roles)::text, created_at, updated_at, disabled_at
+		RETURNING `+entitlements.UserColumns+`
 	`, user.ID, s.organizationID, user.Email, user.Name, string(passwordHash), rolesToPostgresArray(user.Roles), user.CreatedAt.UTC(), user.UpdatedAt.UTC())
-	created, err := scanUser(row)
+	created, err := entitlements.ScanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.User{}, fmt.Errorf("%w: user email already exists", control.ErrInvalid)
 	}
 	if err != nil {
 		return control.User{}, err
 	}
-	if err := s.audit(ctx, tx, actorID, "user.create", created.ID, map[string]any{"email": created.Email, "roles": roleStrings(created.Roles)}); err != nil {
+	if input.AllowedApplicationIDs != nil {
+		if err := entitlements.Replace(ctx, tx, s.organizationID, &created, input.AllowedApplicationIDs); err != nil {
+			return control.User{}, err
+		}
+	}
+	if err := s.audit(ctx, tx, actorID, "user.create", created.ID, map[string]any{"email": created.Email, "roles": control.RoleStrings(created.Roles)}); err != nil {
 		return control.User{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -195,7 +201,7 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 		if user.DisabledAt != nil {
 			return control.User{}, fmt.Errorf("%w: cannot disable your own user", control.ErrInvalid)
 		}
-		if !hasRole(user.Roles, control.RoleAdmin) {
+		if !slices.Contains(user.Roles, control.RoleAdmin) {
 			return control.User{}, fmt.Errorf("%w: cannot remove your own admin role", control.ErrInvalid)
 		}
 	}
@@ -225,17 +231,22 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 		return control.User{}, err
 	}
 	row := tx.QueryRowContext(ctx, `
-		UPDATE users
+		UPDATE users AS u
 		SET name = $3, roles = $4::text[], disabled_at = $5, updated_at = $6
 		WHERE id = $1 AND organization_id = $2
-		RETURNING id, email, name, password_hash, to_json(roles)::text, created_at, updated_at, disabled_at
+		RETURNING `+entitlements.UserColumns+`
 	`, userID, s.organizationID, user.Name, rolesToPostgresArray(user.Roles), disabledAt, user.UpdatedAt.UTC())
-	updated, err := scanUser(row)
+	updated, err := entitlements.ScanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.User{}, control.ErrNotFound
 	}
 	if err != nil {
 		return control.User{}, err
+	}
+	if input.AllowedApplicationIDs != nil {
+		if err := entitlements.Replace(ctx, tx, s.organizationID, &updated, input.AllowedApplicationIDs); err != nil {
+			return control.User{}, err
+		}
 	}
 	rolesChanged := !control.RolesEqual(previousRoles, updated.Roles)
 	var revokedSessionHashes []string
@@ -270,7 +281,7 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 			return control.User{}, err
 		}
 	}
-	if err := s.audit(ctx, tx, actorID, "user.update", updated.ID, map[string]any{"email": updated.Email, "roles": roleStrings(updated.Roles), "disabled": updated.DisabledAt != nil}); err != nil {
+	if err := s.audit(ctx, tx, actorID, "user.update", updated.ID, map[string]any{"email": updated.Email, "roles": control.RoleStrings(updated.Roles), "disabled": updated.DisabledAt != nil}); err != nil {
 		return control.User{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -286,56 +297,11 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 
 func (s *Store) userByEmail(ctx context.Context, email string) (control.User, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, email, name, password_hash, to_json(roles)::text, created_at, updated_at, disabled_at
-		FROM users
+		SELECT `+entitlements.UserColumns+`
+		FROM users u
 		WHERE email = $1 AND disabled_at IS NULL
 	`, strings.TrimSpace(email))
-	return scanUser(row)
-}
-
-func scanUser(row interface {
-	Scan(...any) error
-}) (control.User, error) {
-	var user control.User
-	var rolesJSON string
-	var disabledAt sql.NullTime
-	if err := row.Scan(&user.ID, &user.Email, &user.Name, &user.PasswordHash, &rolesJSON, &user.CreatedAt, &user.UpdatedAt, &disabledAt); err != nil {
-		return control.User{}, err
-	}
-	if disabledAt.Valid {
-		user.DisabledAt = &disabledAt.Time
-	}
-	var roles []string
-	if err := json.Unmarshal([]byte(rolesJSON), &roles); err != nil {
-		return control.User{}, err
-	}
-	for _, role := range roles {
-		user.Roles = append(user.Roles, control.Role(role))
-	}
-	return user, nil
-}
-
-func scanSessionUser(row interface {
-	Scan(...any) error
-}) (control.User, time.Time, error) {
-	var user control.User
-	var rolesJSON string
-	var expiresAt time.Time
-	var disabledAt sql.NullTime
-	if err := row.Scan(&user.ID, &user.Email, &user.Name, &user.PasswordHash, &rolesJSON, &user.CreatedAt, &user.UpdatedAt, &disabledAt, &expiresAt); err != nil {
-		return control.User{}, time.Time{}, err
-	}
-	if disabledAt.Valid {
-		user.DisabledAt = &disabledAt.Time
-	}
-	var roles []string
-	if err := json.Unmarshal([]byte(rolesJSON), &roles); err != nil {
-		return control.User{}, time.Time{}, err
-	}
-	for _, role := range roles {
-		user.Roles = append(user.Roles, control.Role(role))
-	}
-	return user, expiresAt, nil
+	return entitlements.ScanUser(row)
 }
 
 func publicUser(user control.User) control.User {
@@ -343,24 +309,13 @@ func publicUser(user control.User) control.User {
 	return user
 }
 
-func roleStrings(roles []control.Role) []string {
-	out := make([]string, 0, len(roles))
-	for _, role := range roles {
-		out = append(out, string(role))
-	}
-	return out
-}
-
 func rolesToPostgresArray(roles []control.Role) string {
-	values := roleStrings(roles)
+	values := control.RoleStrings(roles)
 	return "{" + strings.Join(values, ",") + "}"
 }
 
-func hasRole(roles []control.Role, role control.Role) bool {
-	for _, candidate := range roles {
-		if candidate == role {
-			return true
-		}
-	}
-	return false
+func (s *Store) HasRestrictedOperators(ctx context.Context) (bool, error) {
+	var restricted bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE organization_id=$1 AND scope_restricted)`, s.organizationID).Scan(&restricted)
+	return restricted, err
 }

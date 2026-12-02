@@ -295,11 +295,13 @@ func (a *Analytics) ListEvents(ctx context.Context, query control.SecurityEventQ
 			hook, algorithm, severity, message, attributes_json, occurred_at
 		FROM security_events
 	`
-	args := []any{}
-	where := []string{}
+	where, args := query.Scope.ClickHouse("application_id", nil, nil)
 	addFilter := func(column string, value any) {
 		args = append(args, value)
 		where = append(where, column+" = ?")
+	}
+	if query.ID != "" {
+		addFilter("id", query.ID)
 	}
 	if query.Type != "" {
 		addFilter("type", query.Type)
@@ -901,8 +903,7 @@ func scanCounts(ctx context.Context, db *sql.DB, query string, target map[string
 }
 
 func observabilityWhere(query control.ObservabilityQuery) (string, []any) {
-	var clauses []string
-	var args []any
+	clauses, args := query.Scope.ClickHouse("application_id", nil, nil)
 	if query.ApplicationID != "" {
 		clauses = append(clauses, "application_id = ?")
 		args = append(args, query.ApplicationID)

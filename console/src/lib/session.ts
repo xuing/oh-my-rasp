@@ -7,6 +7,7 @@ export interface SessionUser {
   email: string;
   name: string;
   roles: Role[];
+  allowed_application_ids?: string[];
 }
 
 export interface Session {

@@ -47,7 +47,7 @@ func main() {
 		server.WithMetricsToken(metricsToken)
 		logger.Info("metrics endpoint authentication enabled")
 	} else {
-		logger.Warn("OHMYRASP_METRICS_TOKEN is not set; /metrics is exposed without authentication")
+		logger.Warn("OHMYRASP_METRICS_TOKEN is unset; anonymous metrics are enabled only while no operator is restricted")
 	}
 	if limiter != nil {
 		server.WithRateLimiter(

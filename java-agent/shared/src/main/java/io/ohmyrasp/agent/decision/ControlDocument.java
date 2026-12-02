@@ -442,14 +442,11 @@ public final class ControlDocument {
     }
     while (true) {
       skipWhitespace();
-      if (peek() == '{') {
-        DeclarativeRule.Condition cond = parseDeclarativeConditionObject(depth + 1);
-        if (cond != null && out.size() < DeclarativeRule.MAX_CONDITIONS) {
-          out.add(cond);
-        }
-      } else {
-        skipValue(depth);
-      }
+      DeclarativeRule.Condition cond = null;
+      if (peek() == '{') cond = parseDeclarativeConditionObject(depth + 1);
+      else skipValue(depth);
+      // Retain one invalid/overflow entry so a malformed rule never becomes a shorter conjunction.
+      if (out.size() <= DeclarativeRule.MAX_CONDITIONS) out.add(cond);
       skipWhitespace();
       if (take(',')) {
         continue;
@@ -498,18 +495,14 @@ public final class ControlDocument {
         continue;
       }
       expect('}');
-      return DeclarativeRule.Condition.compile(field, op, value);
+      return DeclarativeRuleEngine.compilePredicate(field, op, value);
     }
   }
 
   private static void addCompiledCondition(
       List<DeclarativeRule.Condition> out, String field, String op, String value) {
-    if (out.size() >= DeclarativeRule.MAX_CONDITIONS) {
-      return;
-    }
-    DeclarativeRule.Condition cond = DeclarativeRule.Condition.compile(field, op, value);
-    if (cond != null) {
-      out.add(cond);
+    if (out.size() <= DeclarativeRule.MAX_CONDITIONS) {
+      out.add(DeclarativeRuleEngine.compilePredicate(field, op, value));
     }
   }
 

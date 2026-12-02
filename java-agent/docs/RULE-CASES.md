@@ -28,6 +28,8 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [deleteFile_userinput](../rules/cases/deleteFile_userinput.toml) | 3 | 1 | block 2, none 1 | `deleteFile_userinput` | block 2, none 1 | `deleteFile_userinput` |
 | [deserialization_blacklist](../rules/cases/deserialization_blacklist.toml) | 6 | 1 | block 5, none 1 | `deserialization_blacklist` | block 5, none 1 | `deserialization_gadget_class` |
 | [deserialization_gadget](../rules/cases/deserialization_gadget.toml) | 2 | 1 | block 2 | `deserialization_gadget` | block 2 | `deserialization_gadget_class` |
+| [deserialization_rmi_registry_bind](../rules/cases/deserialization_rmi_registry_bind.toml) | 0 | 1 | - | - | - | - |
+| [deserialization_rmi_transport](../rules/cases/deserialization_rmi_transport.toml) | 0 | 1 | - | - | - | - |
 | [directory_userinput](../rules/cases/directory_userinput.toml) | 5 | 1 | block 3, none 2 | `directory_userinput` | block 3, none 2 | `directory_userinput` |
 | [file_generated_plot_script_command](../rules/cases/file_generated_plot_script_command.toml) | 2 | 1 | block 2 | `writeFile_generated_script` | block 2 | `file_generated_plot_script_command` |
 | [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml) | 1 | 1 | block 1 | `fileUpload_webdav` | block 1 | `file_script_write` |
@@ -35,10 +37,15 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [jdbc_derby_code_loading](../rules/cases/jdbc_derby_code_loading.toml) | 2 | 1 | block 2 | `jdbc_derby_code_loading` | block 2 | `jdbc_derby_code_loading` |
 | [jdbc_h2_init](../rules/cases/jdbc_h2_init.toml) | 4 | 1 | block 3, log 1 | `jdbc_h2_init` | block 3, log 1 | `jdbc_h2_code_execution` |
 | [jdbc_mysql_deserialization](../rules/cases/jdbc_mysql_deserialization.toml) | 5 | 1 | block 4, log 1 | `jdbc_mysql_deserialization` | block 4, log 1 | `jdbc_mysql_deserialization` |
+| [jmx_file_write](../rules/cases/jmx_file_write.toml) | 1 | 1 | block 1 | `jmx_file_write` | block 1 | `jmx_script_file_write` |
+| [jmx_remote_config](../rules/cases/jmx_remote_config.toml) | 1 | 1 | block 1 | `jmx_remote_config` | block 1 | `jmx_remote_config_source` |
 | [jndi_disable_all](../rules/cases/jndi_disable_all.toml) | 5 | 1 | block 5 | `jndi_disable_all` | block 5 | `jndi_remote_lookup` |
+| [jndi_jaas_config](../rules/cases/jndi_jaas_config.toml) | 1 | 2 | block 1 | `jndi_jaas_config` | block 1 | `jaas_jndi_remote_provider` |
 | [link_webshell](../rules/cases/link_webshell.toml) | 2 | 1 | block 2 | `link_webshell` | block 2 | `file_script_write` |
 | [readFile_unwanted](../rules/cases/readFile_unwanted.toml) | 5 | 1 | block 4, log 1 | `readFile_unwanted` | block 4, log 1 | `file_sensitive_read` |
 | [readFile_userinput](../rules/cases/readFile_userinput.toml) | 3 | 2 | block 3 | `readFile_userinput` | block 3 | `file_sensitive_read` |
+| [readFile_userinput_http](../rules/cases/readFile_userinput_http.toml) | 0 | 1 | - | - | - | - |
+| [readFile_userinput_unwanted](../rules/cases/readFile_userinput_unwanted.toml) | 0 | 1 | - | - | - | - |
 | [rename_webshell](../rules/cases/rename_webshell.toml) | 2 | 1 | block 2 | `rename_webshell` | block 2 | `file_script_write` |
 | [request_debug_process_launch](../rules/cases/request_debug_process_launch.toml) | 2 | 1 | block 2 | `request_debug_process_launch` | block 2 | `request_debug_process_launch` |
 | [request_default_credential](../rules/cases/request_default_credential.toml) | 1 | 1 | block 1 | `request_default_credential` | block 1 | `request_default_credential` |
@@ -120,7 +127,10 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `jdbc_derby_code_loading` | 2 | 1 | block 2 | [jdbc_derby_code_loading](../rules/cases/jdbc_derby_code_loading.toml) |
 | `jdbc_h2_init` | 4 | 1 | block 3, log 1 | [jdbc_h2_init](../rules/cases/jdbc_h2_init.toml) |
 | `jdbc_mysql_deserialization` | 5 | 1 | block 4, log 1 | [jdbc_mysql_deserialization](../rules/cases/jdbc_mysql_deserialization.toml) |
+| `jmx_file_write` | 1 | 1 | block 1 | [jmx_file_write](../rules/cases/jmx_file_write.toml) |
+| `jmx_remote_config` | 1 | 1 | block 1 | [jmx_remote_config](../rules/cases/jmx_remote_config.toml) |
 | `jndi_disable_all` | 5 | 1 | block 5 | [jndi_disable_all](../rules/cases/jndi_disable_all.toml) |
+| `jndi_jaas_config` | 1 | 2 | block 1 | [jndi_jaas_config](../rules/cases/jndi_jaas_config.toml) |
 | `link_webshell` | 2 | 1 | block 2 | [link_webshell](../rules/cases/link_webshell.toml) |
 | `readFile_unwanted` | 5 | 1 | block 4, log 1 | [readFile_unwanted](../rules/cases/readFile_unwanted.toml) |
 | `readFile_userinput` | 3 | 2 | block 3 | [readFile_userinput](../rules/cases/readFile_userinput.toml) |
@@ -194,11 +204,10 @@ Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml)
 - decided from the frames of a deserializing transport on the stack (cluster messaging, JMS ObjectMessage, logging socket server, WebLogic-style remoting, signed-object remoting, Spring Web Flow state); needs that transport: `deserialization_cluster_message`, `deserialization_jms_object_message`, `deserialization_logging_message`, `deserialization_remoting_transport`, `deserialization_signed_object`, `deserialization_webflow_state`
 - needs a third-party library on the driver's class path whose classes the hook instruments (fastjson, Hessian, a polymorphic JSON or XML binder, ActiveMQ OpenWire, Apache XML-RPC, Spring remoting or Spring context, args4j, MyBatis, Spark or YARN, DataEase): `deserialization_fastjson_resource_url`, `deserialization_hessian_type`, `deserialization_http_invoker`, `deserialization_polymorphic_type`, `deserialization_protocol_class`, `deserialization_xmlrpc_serialized`, `readFile_argument_expansion`, `request_jwt_verification_failure`, `request_remote_job_submission`, `spring_remote_config`, `sql_identifier_injection`
 - decided from a multipart part's file name; the driver's stub request carries no multipart parts yet: `fileUpload_java_archive`, `fileUpload_multipart_exe`, `fileUpload_multipart_expression`, `fileUpload_multipart_html`, `fileUpload_multipart_script`, `fileUpload_path_traversal`
-- reachable with JDK classes, no case yet: needs an RMI registry on loopback and a bind or call through it, so the sun.rmi transport frames are on the stack: `deserialization_rmi_registry_bind`, `deserialization_rmi_transport`
-- reachable with JDK classes, no case yet: needs a JAAS login configuration that names JndiLoginModule, and the per-rule switch the hook checks: `jndi_jaas_config`
-- reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server inside a request: `jmx_file_write`, `jmx_remote_config`
+- ordinary remote registrations have a benign rule case; the primary-only rmi-registration-policy probe asserts the opt-in log and denial outside the cross-engine attack corpus: `deserialization_rmi_registry_bind`
+- the packaged loopback report lookup exercises ordinary RMI traffic; the prohibited-type decision has detector tests but no packaged transport rejection case: `deserialization_rmi_transport`
 - a host lookup the agent lets through outside a request would query DNS off the machine, and the probes send nothing off the machine: `dns_blacklist`
-- not triggered by a protocol-shaped path (file:/etc/passwd, http:/host/x) that a request parameter selects and FileInputStream opens (measured: no event on either engine); the read API that carries the protocol to this rule was not identified: `readFile_userinput_http`, `readFile_userinput_unwanted`
+- FileInputStream opens the local report in the protocol-shaped filename cases. The Tomcat policy playground calls beforeFileRead(String) directly. Neither path establishes an actual URL resource read through this file hook.: `readFile_userinput_http`, `readFile_userinput_unwanted`
 - opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint: `command_semantic_decision`, `deserialization_semantic_decision`, `expression_semantic_decision`, `fileUpload_semantic_decision`, `jndi_semantic_decision`, `readFile_semantic_decision`, `request_semantic_decision`, `sql_semantic_decision`, `ssrf_semantic_decision`, `writeFile_semantic_decision`, `xxe_semantic_decision`
 
 ## Backport rule families (without the line prefix)
@@ -220,10 +229,13 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `file_generated_plot_script_command` | 2 | 1 | block 2 | [file_generated_plot_script_command](../rules/cases/file_generated_plot_script_command.toml) |
 | `file_script_write` | 15 | 8 | block 12, log 1, log (also) 2 | [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml), [link_webshell](../rules/cases/link_webshell.toml), [rename_webshell](../rules/cases/rename_webshell.toml), [webshell_file_put_contents](../rules/cases/webshell_file_put_contents.toml), [writeFile_reflect](../rules/cases/writeFile_reflect.toml), [writeFile_script](../rules/cases/writeFile_script.toml), [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
 | `file_sensitive_read` | 9 | 4 | block 7, log 1, log (also) 1 | [readFile_unwanted](../rules/cases/readFile_unwanted.toml), [readFile_userinput](../rules/cases/readFile_userinput.toml), [xxe_file](../rules/cases/xxe_file.toml) |
+| `jaas_jndi_remote_provider` | 1 | 2 | block 1 | [jndi_jaas_config](../rules/cases/jndi_jaas_config.toml) |
 | `java_compile_runtime_execution` | 7 | 1 | block 6, log 1 | [java_compile_runtime](../rules/cases/java_compile_runtime.toml) |
 | `jdbc_derby_code_loading` | 2 | 1 | block 2 | [jdbc_derby_code_loading](../rules/cases/jdbc_derby_code_loading.toml) |
 | `jdbc_h2_code_execution` | 4 | 1 | block 3, log 1 | [jdbc_h2_init](../rules/cases/jdbc_h2_init.toml) |
 | `jdbc_mysql_deserialization` | 5 | 1 | block 4, log 1 | [jdbc_mysql_deserialization](../rules/cases/jdbc_mysql_deserialization.toml) |
+| `jmx_remote_config_source` | 1 | 1 | block 1 | [jmx_remote_config](../rules/cases/jmx_remote_config.toml) |
+| `jmx_script_file_write` | 1 | 1 | block 1 | [jmx_file_write](../rules/cases/jmx_file_write.toml) |
 | `jndi_remote_lookup` | 5 | 1 | block 5 | [jndi_disable_all](../rules/cases/jndi_disable_all.toml) |
 | `request_debug_process_launch` | 2 | 1 | block 2 | [request_debug_process_launch](../rules/cases/request_debug_process_launch.toml) |
 | `request_default_credential` | 1 | 1 | block 1 | [request_default_credential](../rules/cases/request_default_credential.toml) |
@@ -282,8 +294,6 @@ Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml)
 - needs an expression engine on the driver's class path (a Unified EL implementation, Commons JEXL); the JDK ships neither: `el_runtime_execution`, `jexl_runtime_execution`
 - needs a JSR-223 script engine: JDK 8 and 11 ship Nashorn, JDK 17 and 21 ship none, so one expectation cannot hold on every backport line: `script_engine_runtime_execution`
 - needs a third-party library on the driver's class path whose classes the hook instruments (fastjson, Hessian, ActiveMQ OpenWire, DataEase, Spark or YARN, SkyWalking or MyBatis): `deserialization_fastjson_resource_url`, `deserialization_hessian_type`, `deserialization_protocol_class`, `request_jwt_verification_failure`, `request_remote_job_submission`, `sql_identifier_injection`
-- reachable with JDK classes, no case yet: needs a JAAS login configuration that names JndiLoginModule: `jaas_jndi_remote_provider`
-- reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server: `jmx_remote_config_source`, `jmx_script_file_write`
 - opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint: `command_semantic_decision`, `deserialization_semantic_decision`, `expression_semantic_decision`, `fileUpload_semantic_decision`, `jndi_semantic_decision`, `readFile_semantic_decision`, `request_semantic_decision`, `sql_semantic_decision`, `ssrf_semantic_decision`, `writeFile_semantic_decision`, `xxe_semantic_decision`
 
 ## Where the engines differ

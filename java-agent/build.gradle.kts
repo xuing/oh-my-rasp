@@ -203,6 +203,12 @@ tasks.register<Sync>("stageServletProbe") {
     into(layout.buildDirectory.dir("servlet-probe"))
 }
 
+tasks.register<Sync>("stageReplayJdbc") {
+    val h2 = rootProject.dependencies.create("com.h2database:h2:2.1.214")
+    from(rootProject.configurations.detachedConfiguration(h2))
+    into(layout.buildDirectory.dir("replay-jdbc"))
+}
+
 // A real transport codec for the isolated release check; it is outside the agent classpaths.
 tasks.register<Sync>("stageElasticLz4Probe") {
     val release = rootProject.dependencies.create("org.elasticsearch:elasticsearch:8.19.23")

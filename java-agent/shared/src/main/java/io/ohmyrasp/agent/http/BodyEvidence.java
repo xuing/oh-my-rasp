@@ -98,7 +98,7 @@ public final class BodyEvidence {
     if (bestValue != null) return new String[] {shownName(bestName), shown(bestName, bestValue)};
     for (Map.Entry<?, ?> field : fields.entrySet()) {
       String name = String.valueOf(field.getKey());
-      if (significantName(name) && within(name, lowered)) {
+      if (InputCorrelation.isSignificantParameterName(name) && within(name, lowered)) {
         List<String> values = values(field.getValue());
         String first = values.isEmpty() ? null : values.get(0);
         return new String[] {shownName(name), shown(name, first)};
@@ -138,7 +138,14 @@ public final class BodyEvidence {
   private static String shown(String name, String value) {
     if (value == null) return null;
     if (Redaction.namesCredential(name)) return Redaction.MARKER;
-    return cutValue(withoutUrlCredentials(value));
+    String safe = withoutUrlCredentials(value);
+    if (safe.equals(value)) {
+      // Showing an encoded URL would disclose the same credentials to anyone decoding the event.
+      for (String variant : InputCorrelation.representations(value)) {
+        if (!withoutUrlCredentials(variant).equals(variant)) return Redaction.MARKER;
+      }
+    }
+    return cutValue(safe);
   }
 
   /**
@@ -178,18 +185,8 @@ public final class BodyEvidence {
   }
 
   private static boolean within(String text, String[] lowered) {
-    String needle = text.toLowerCase(Locale.ROOT);
     for (String operand : lowered) {
-      if (operand.contains(needle)) return true;
-    }
-    return false;
-  }
-
-  private static boolean significantName(String name) {
-    if (name == null || name.length() < 8) return false;
-    for (int i = 0; i < name.length(); i++) {
-      char ch = name.charAt(i);
-      if (!Character.isLetterOrDigit(ch) && ch != '_' && ch != '-') return true;
+      if (InputCorrelation.matchesToken(operand, text)) return true;
     }
     return false;
   }

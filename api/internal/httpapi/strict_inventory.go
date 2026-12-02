@@ -8,10 +8,7 @@ import (
 )
 
 func (s *strictServer) GetApiV1Dependencies(ctx context.Context, request generated.GetApiV1DependenciesRequestObject) (generated.GetApiV1DependenciesResponseObject, error) {
-	// TODO(tenant-isolation): limit to the caller's authorized applications rather
-	// than trusting the caller-supplied application_id filter. Tracked as finding
-	// no-application-tenant-isolation (deferred to a dedicated PR).
-	dependencies, err := s.server.store.ListDependencies(ctx, controlDependencyQueryFromParams(dependencyQueryParameterSet(request.Params)))
+	dependencies, err := s.server.store.ListDependencies(ctx, controlDependencyQueryFromParams(ctx, dependencyQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
@@ -21,7 +18,7 @@ func (s *strictServer) GetApiV1Dependencies(ctx context.Context, request generat
 }
 
 func (s *strictServer) GetApiV1DependenciesExport(ctx context.Context, _ generated.GetApiV1DependenciesExportRequestObject) (generated.GetApiV1DependenciesExportResponseObject, error) {
-	dependencies, err := s.server.store.ListDependencies(ctx, control.DependencyQuery{Limit: 1000})
+	dependencies, err := s.server.store.ListDependencies(ctx, control.DependencyQuery{Scope: entitlementScope(ctx), Limit: 1000})
 	if err != nil {
 		return nil, err
 	}
@@ -31,7 +28,7 @@ func (s *strictServer) GetApiV1DependenciesExport(ctx context.Context, _ generat
 }
 
 func (s *strictServer) GetApiV1DependenciesSummary(ctx context.Context, request generated.GetApiV1DependenciesSummaryRequestObject) (generated.GetApiV1DependenciesSummaryResponseObject, error) {
-	summary, err := s.server.store.DependencySummary(ctx, control.DependencyQuery{
+	summary, err := s.server.store.DependencySummary(ctx, control.DependencyQuery{Scope: entitlementScope(ctx),
 		ApplicationID: stringFromPointer(request.Params.ApplicationId),
 		AgentID:       stringFromPointer(request.Params.AgentId),
 	})
@@ -57,7 +54,7 @@ func (s *strictServer) PostApiV1Dependencies(ctx context.Context, request genera
 }
 
 func (s *strictServer) GetApiV1BaselineFindings(ctx context.Context, request generated.GetApiV1BaselineFindingsRequestObject) (generated.GetApiV1BaselineFindingsResponseObject, error) {
-	findings, err := s.server.store.ListBaselineFindings(ctx, controlBaselineFindingQueryFromParams(baselineFindingQueryParameterSet(request.Params)))
+	findings, err := s.server.store.ListBaselineFindings(ctx, controlBaselineFindingQueryFromParams(ctx, baselineFindingQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +107,8 @@ func controlDependencyFromOpenAPI(dependency generated.DependencyInput) control.
 	return output
 }
 
-func controlDependencyQueryFromParams(params dependencyQueryParameterSet) control.DependencyQuery {
-	query := control.DependencyQuery{}
+func controlDependencyQueryFromParams(ctx context.Context, params dependencyQueryParameterSet) control.DependencyQuery {
+	query := control.DependencyQuery{Scope: entitlementScope(ctx)}
 	if params.ApplicationId != nil {
 		query.ApplicationID = *params.ApplicationId
 	}
@@ -255,8 +252,8 @@ func controlBaselineFindingFromOpenAPI(finding generated.BaselineFindingInput) c
 	return output
 }
 
-func controlBaselineFindingQueryFromParams(params baselineFindingQueryParameterSet) control.BaselineFindingQuery {
-	query := control.BaselineFindingQuery{}
+func controlBaselineFindingQueryFromParams(ctx context.Context, params baselineFindingQueryParameterSet) control.BaselineFindingQuery {
+	query := control.BaselineFindingQuery{Scope: entitlementScope(ctx)}
 	if params.ApplicationId != nil {
 		query.ApplicationID = *params.ApplicationId
 	}

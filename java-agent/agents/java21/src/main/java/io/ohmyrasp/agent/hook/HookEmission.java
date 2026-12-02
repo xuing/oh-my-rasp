@@ -152,11 +152,10 @@ final class HookEmission {
    * respecting {@code mode}, per-rule switches, {@code outside_request}, and {@code BodyEvidence}.
    */
   static void emitDeclarative(
-      Detection value, boolean blockRequested, boolean allowOutsideRequest, boolean mayRedirect) {
+      Detection value, boolean blockRequested, boolean allowOutsideRequest, boolean mayRedirect, long started) {
     if (value == null || AgentOwnIo.active()) {
       return;
     }
-    long started = System.nanoTime();
     AgentRuntime.ControlState runtime = AgentRuntime.get().state();
     ControlSnapshot control = runtime.snapshot();
     if (!control.detectionEnabled() || !control.isAlgorithmEnabled(value.algorithm())) {
@@ -168,7 +167,7 @@ final class HookEmission {
             && runtime.blockingAllowed()
             && (legacyBlockEnabled() || forceBlockEnabled())
             && (inReq || (allowOutsideRequest && control.outsideRequestBlocks));
-    recordRuleTiming(value.algorithm(), willBlock, started);
+    RuleTimer.recordDeclarative(value.algorithm(), willBlock, System.nanoTime() - started);
     Detection recorded = value.withAction(willBlock ? "block" : "log");
     if (!willBlock) {
       report(recorded, started, 0L);
@@ -424,7 +423,8 @@ final class HookEmission {
         && !"http_exchange_acquire".equals(basis) && !"http_resolved_route".equals(basis)
         && !"http_direct_connect".equals(basis)) return event;
     var details = new LinkedHashMap<>(event.details());
-    details.computeIfPresent("url", (key, value) -> HttpTransportObservation.recordedAddress(value));
+    String url = details.get("url");
+    if (url != null) details.put("url", HttpTransportObservation.recordedAddress(url));
     var request = new RequestContext(event.request().method(), event.request().uri(), "", Map.of(), Map.of());
     return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
         event.confidence(), event.message(), request, details);

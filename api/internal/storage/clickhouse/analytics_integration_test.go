@@ -170,6 +170,17 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	if len(attacks) != 1 || attacks[0].ID != events[0].ID {
 		t.Fatalf("expected filtered attack event %s in %#v", events[0].ID, attacks)
 	}
+	for _, check := range []struct {
+		scope []string
+		want  int
+	}{
+		{[]string{appID, "other"}, 1}, {[]string{"other"}, 0}, {[]string{}, 0},
+	} {
+		rows, err := analytics.ListEvents(ctx, control.SecurityEventQuery{Scope: check.scope, ID: events[0].ID, IncludeDeleted: true, Limit: 1})
+		if err != nil || len(rows) != check.want {
+			t.Fatalf("scoped ID lookup: %v %v", rows, err)
+		}
+	}
 	overview, err := analytics.EventOverview(ctx)
 	if err != nil {
 		t.Fatalf("overview: %v", err)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"strings"
 	"time"
 
@@ -429,7 +430,7 @@ func (s *Store) ListEvents(ctx context.Context, query control.SecurityEventQuery
 	query = control.NormalizeSecurityEventQuery(query)
 	if s.analytics != nil && !query.DeletedOnly {
 		events, err := s.listEventsFromAnalytics(ctx, query)
-		if err == nil {
+		if err == nil && (query.ID == "" || len(events) > 0) {
 			return events, nil
 		}
 	}
@@ -500,41 +501,7 @@ func (s *Store) listEventsFromAnalytics(ctx context.Context, query control.Secur
 
 func (s *Store) listSoftDeletedEventIDs(ctx context.Context, query control.SecurityEventQuery, capLimit int) ([]string, bool, error) {
 	sqlQuery := `SELECT id FROM event_ingest_outbox`
-	args := []any{}
-	where := []string{"deleted_at IS NOT NULL"}
-	addFilter := func(column string, value any) {
-		args = append(args, value)
-		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
-	}
-	if query.Type != "" {
-		addFilter("type", query.Type)
-	}
-	if query.ApplicationID != "" {
-		addFilter("application_id", query.ApplicationID)
-	}
-	if query.EnvironmentID != "" {
-		addFilter("environment_id", query.EnvironmentID)
-	}
-	if query.AgentID != "" {
-		addFilter("agent_id", query.AgentID)
-	}
-	if query.PolicyID != "" {
-		addFilter("policy_id", query.PolicyID)
-	}
-	if query.Severity != "" {
-		addFilter("severity", query.Severity)
-	}
-	if query.Hook != "" {
-		addFilter("hook", query.Hook)
-	}
-	if !query.OccurredAfter.IsZero() {
-		args = append(args, query.OccurredAfter.UTC())
-		where = append(where, fmt.Sprintf("occurred_at >= $%d", len(args)))
-	}
-	if !query.OccurredBefore.IsZero() {
-		args = append(args, query.OccurredBefore.UTC())
-		where = append(where, fmt.Sprintf("occurred_at <= $%d", len(args)))
-	}
+	where, args := eventFilters(query, "deleted_at IS NOT NULL")
 	sqlQuery += ` WHERE ` + strings.Join(where, " AND ")
 	args = append(args, capLimit+1)
 	sqlQuery += fmt.Sprintf(` ORDER BY occurred_at DESC, id DESC LIMIT $%d`, len(args))
@@ -563,12 +530,8 @@ func (s *Store) listSoftDeletedEventIDs(ctx context.Context, query control.Secur
 // EventFreshness returns the newest non-deleted event timestamp per event type
 // via a single aggregate query instead of scanning full event payloads.
 func (s *Store) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT type, MAX(occurred_at)
-		FROM event_ingest_outbox
-		WHERE deleted_at IS NULL AND type <> ''
-		GROUP BY type
-	`)
+	where, args := tenancy.FromContext(ctx).PostgreSQL("application_id", []string{"deleted_at IS NULL", "type <> ''"}, nil)
+	rows, err := s.db.QueryContext(ctx, `SELECT type, MAX(occurred_at) FROM event_ingest_outbox WHERE `+strings.Join(where, " AND ")+` GROUP BY type`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -593,41 +556,7 @@ func (s *Store) listEventsFromPostgres(ctx context.Context, query control.Securi
 			hook, algorithm, severity, message, attributes::text, occurred_at, deleted_at, COALESCE(deleted_by, '')
 		FROM event_ingest_outbox
 	`
-	args := []any{}
-	where := []string{}
-	addFilter := func(column string, value any) {
-		args = append(args, value)
-		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
-	}
-	if query.Type != "" {
-		addFilter("type", query.Type)
-	}
-	if query.ApplicationID != "" {
-		addFilter("application_id", query.ApplicationID)
-	}
-	if query.EnvironmentID != "" {
-		addFilter("environment_id", query.EnvironmentID)
-	}
-	if query.AgentID != "" {
-		addFilter("agent_id", query.AgentID)
-	}
-	if query.PolicyID != "" {
-		addFilter("policy_id", query.PolicyID)
-	}
-	if query.Severity != "" {
-		addFilter("severity", query.Severity)
-	}
-	if query.Hook != "" {
-		addFilter("hook", query.Hook)
-	}
-	if !query.OccurredAfter.IsZero() {
-		args = append(args, query.OccurredAfter.UTC())
-		where = append(where, fmt.Sprintf("occurred_at >= $%d", len(args)))
-	}
-	if !query.OccurredBefore.IsZero() {
-		args = append(args, query.OccurredBefore.UTC())
-		where = append(where, fmt.Sprintf("occurred_at <= $%d", len(args)))
-	}
+	where, args := eventFilters(query)
 	if len(query.ExcludeIDs) > 0 {
 		start := len(args) + 1
 		for _, id := range query.ExcludeIDs {
@@ -878,4 +807,45 @@ func sqlPlaceholders(start int, count int) string {
 		parts[i] = fmt.Sprintf("$%d", start+i)
 	}
 	return strings.Join(parts, ", ")
+}
+
+func eventFilters(query control.SecurityEventQuery, where ...string) ([]string, []any) {
+	where, args := query.Scope.PostgreSQL("application_id", where, nil)
+	addFilter := func(column string, value any) {
+		args = append(args, value)
+		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
+	}
+	if query.ID != "" {
+		addFilter("id", query.ID)
+	}
+	if query.Type != "" {
+		addFilter("type", query.Type)
+	}
+	if query.ApplicationID != "" {
+		addFilter("application_id", query.ApplicationID)
+	}
+	if query.EnvironmentID != "" {
+		addFilter("environment_id", query.EnvironmentID)
+	}
+	if query.AgentID != "" {
+		addFilter("agent_id", query.AgentID)
+	}
+	if query.PolicyID != "" {
+		addFilter("policy_id", query.PolicyID)
+	}
+	if query.Severity != "" {
+		addFilter("severity", query.Severity)
+	}
+	if query.Hook != "" {
+		addFilter("hook", query.Hook)
+	}
+	if !query.OccurredAfter.IsZero() {
+		args = append(args, query.OccurredAfter.UTC())
+		where = append(where, fmt.Sprintf("occurred_at >= $%d", len(args)))
+	}
+	if !query.OccurredBefore.IsZero() {
+		args = append(args, query.OccurredBefore.UTC())
+		where = append(where, fmt.Sprintf("occurred_at <= $%d", len(args)))
+	}
+	return where, args
 }

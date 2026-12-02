@@ -117,12 +117,7 @@ public final class ProcessDetector {
       return ProcessLaunchIndicators.matches(command, shell, windows, COMMAND_COMMON, FILE_READERS, SENSITIVE_PATHS)
           ? Optional.of(commandCommon(joined, request)) : held;
     }
-    boolean requestSyntax = shell != null && shell.hasOperator()
-        && (request.inputParameters().values().stream().anyMatch(values -> RequestShellSyntax.matches(shell, values))
-            || bodyHasSinkValue(request, shell.source()));
-    boolean windowsSyntax = windows != null && windows.hasControl()
-        && (request.inputParameters().values().stream().anyMatch(windows::controlsFrom) || bodyHasSinkValue(request, windows.source()));
-    if (requestSyntax || windowsSyntax) {
+    if (requestSuppliesSyntax(shell, windows, request)) {
       return Optional.of(
           Detection.log(
               "command",
@@ -162,6 +157,16 @@ public final class ProcessDetector {
           Map.of("command", abbreviate(joined), "decision_basis", "process_dispatch")));
     }
     return Optional.empty();
+  }
+
+  private static boolean requestSuppliesSyntax(PosixShellCommand shell, WindowsShellCommand windows, RequestContext request) {
+    boolean posix = shell != null && shell.hasOperator();
+    boolean cmd = windows != null && windows.hasControl();
+    if (!posix && !cmd) return false;
+    for (var values : request.inputParameters().values()) {
+      if ((posix && RequestShellSyntax.matches(shell, values)) || (cmd && windows.controlsFrom(values))) return true;
+    }
+    return (posix && bodyHasSinkValue(request, shell.source())) || (cmd && bodyHasSinkValue(request, windows.source()));
   }
 
   private static Detection commandCommon(String joined, RequestContext request) {

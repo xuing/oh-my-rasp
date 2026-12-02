@@ -151,8 +151,7 @@ func (s *Store) ListDependencies(ctx context.Context, query control.DependencyQu
 		SELECT id, application_id, COALESCE(agent_id, ''), name, version, ecosystem, package_path, licenses::text, vulnerabilities::text, last_observed_at
 		FROM dependency_inventory
 	`
-	args := []any{}
-	where := []string{}
+	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
 	addFilter := func(column string, value any) {
 		args = append(args, value)
 		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
@@ -257,8 +256,7 @@ func (s *Store) ListBaselineFindings(ctx context.Context, query control.Baseline
 			severity, status, resource, remediation, attributes::text, observed_at
 		FROM baseline_findings
 	`
-	args := []any{}
-	where := []string{}
+	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
 	addFilter := func(column string, value any) {
 		args = append(args, value)
 		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
@@ -364,8 +362,7 @@ func scanBaselineFindingRows(rows *sql.Rows) (control.BaselineFinding, error) {
 }
 
 func dependencySummaryScopeWhere(query control.DependencyQuery) (string, []any) {
-	args := []any{}
-	clauses := []string{}
+	clauses, args := query.Scope.PostgreSQL("application_id", nil, nil)
 	if query.ApplicationID != "" {
 		args = append(args, query.ApplicationID)
 		clauses = append(clauses, fmt.Sprintf("application_id = $%d", len(args)))

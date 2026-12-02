@@ -172,6 +172,19 @@ class RatchetBaselineTest(unittest.TestCase):
         self.assertEqual(updated["code_bytes"]["b.go"], 150)
         self.assertEqual(updated["invariants"]["rule_cases_divergences"], 40)
 
+    def test_corpus_floor_only_increases(self):
+        key = "fp_report_min_inputs"
+        base = {"floors": {key: 12}}
+        for actual in (11, 12, 13):
+            measured = {f"floor:{key}": actual}
+            errors, prunable = rb.evaluate(base, measured)
+            self.assertEqual(bool(errors), actual < 12)
+            self.assertEqual(bool(prunable), actual > 12)
+            updated, _ = rb.prune_baseline(base, measured)
+            self.assertEqual(updated["floors"][key], max(12, actual))
+            self.assertEqual(bool(rb.check_monotonic_against(base, {"floors": {key: actual}})), actual < 12)
+        self.assertTrue(rb.check_monotonic_against(base, {}))
+
     def test_live_repo_ratchets_are_green(self):
         import json
         baseline = json.loads(rb.RATCHETS_FILE.read_text(encoding="utf-8"))

@@ -130,9 +130,9 @@ func (s *chCaptureStmt) Query([]driver.Value) (driver.Rows, error) {
 
 type chEmptyRows struct{}
 
-func (chEmptyRows) Columns() []string              { return []string{"id"} }
-func (chEmptyRows) Close() error                   { return nil }
-func (chEmptyRows) Next([]driver.Value) error      { return io.EOF }
+func (chEmptyRows) Columns() []string         { return []string{"id"} }
+func (chEmptyRows) Close() error              { return nil }
+func (chEmptyRows) Next([]driver.Value) error { return io.EOF }
 
 var (
 	registerCHCapture sync.Once
@@ -251,6 +251,7 @@ func TestListEventsIncludesExcludeIDsAndKeysetCursor(t *testing.T) {
 	cursorAt := now.Add(-time.Minute)
 
 	_, err := analytics.ListEvents(context.Background(), control.SecurityEventQuery{
+		ID:               "evt_target",
 		Type:             "attack",
 		ExcludeIDs:       []string{"evt_del_1", "evt_del_2"},
 		CursorOccurredAt: cursorAt,
@@ -265,6 +266,7 @@ func TestListEventsIncludesExcludeIDsAndKeysetCursor(t *testing.T) {
 	}
 	q := chDriver.queries[0]
 	for _, want := range []string{
+		"where id = ?",
 		"id not in (?, ?)",
 		"(occurred_at < fromunixtimestamp64milli(?) or (occurred_at = fromunixtimestamp64milli(?) and id < ?))",
 		"order by occurred_at desc, id desc limit ?",

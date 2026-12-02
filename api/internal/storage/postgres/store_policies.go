@@ -49,7 +49,7 @@ func (s *Store) CreatePolicy(ctx context.Context, actorID string, input control.
 		return control.PolicySet{}, fmt.Errorf("%w: policy name is required", control.ErrInvalid)
 	}
 	policy := control.PolicySet{
-		ID:          control.NewID("pol"),
+		ID: control.NewID("pol"), ApplicationID: input.ApplicationID,
 		Name:        strings.TrimSpace(input.Name),
 		Description: input.Description,
 		CreatedAt:   s.now().UTC(),
@@ -60,10 +60,13 @@ func (s *Store) CreatePolicy(ctx context.Context, actorID string, input control.
 		return control.PolicySet{}, err
 	}
 	defer rollback(tx)
+	if err := s.requireApplication(ctx, tx, input.ApplicationID); err != nil {
+		return control.PolicySet{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO policies (id, organization_id, name, description, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $5)
-	`, policy.ID, s.organizationID, policy.Name, policy.Description, policy.CreatedAt); err != nil {
+		INSERT INTO policies (id, organization_id, name, description, created_at, updated_at, application_id)
+		VALUES ($1, $2, $3, $4, $5, $5, NULLIF($6,''))
+	`, policy.ID, s.organizationID, policy.Name, policy.Description, policy.CreatedAt, policy.ApplicationID); err != nil {
 		return control.PolicySet{}, mapConstraintError(err)
 	}
 	if err := s.audit(ctx, tx, actorID, "policy.create", policy.ID, map[string]any{"name": policy.Name}); err != nil {
@@ -247,6 +250,16 @@ func (s *Store) RolloutPolicy(ctx context.Context, actorID string, policyID stri
 	if err := s.validatePolicyRolloutScope(ctx, tx, &rollout); err != nil {
 		return control.PolicySet{}, err
 	}
+	var owner string
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(application_id,'') FROM policies WHERE id=$1 AND organization_id=$2`, policyID, s.organizationID).Scan(&owner); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return control.PolicySet{}, control.ErrNotFound
+		}
+		return control.PolicySet{}, err
+	}
+	if owner != "" && owner != rollout.ApplicationID {
+		return control.PolicySet{}, control.ErrForbidden
+	}
 	exists, err := rowExists(ctx, tx, `SELECT 1 FROM policy_versions WHERE policy_id = $1 AND version = $2`, policyID, rollout.Version)
 	if err != nil {
 		return control.PolicySet{}, err
@@ -302,8 +315,12 @@ func (s *Store) validatePolicyRolloutScope(ctx context.Context, q queryer, rollo
 		}
 		rollout.ApplicationID = environmentAppID
 	}
-	if rollout.ApplicationID != "" {
-		exists, err := rowExists(ctx, q, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, rollout.ApplicationID, s.organizationID)
+	return s.requireApplication(ctx, q, rollout.ApplicationID)
+}
+
+func (s *Store) requireApplication(ctx context.Context, q queryer, appID string) error {
+	if appID != "" {
+		exists, err := rowExists(ctx, q, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, appID, s.organizationID)
 		if err != nil {
 			return err
 		}
@@ -475,10 +492,10 @@ func (s *Store) RollbackPolicy(ctx context.Context, actorID string, policyID str
 func (s *Store) policyByID(ctx context.Context, q queryer, policyID string) (control.PolicySet, error) {
 	var policy control.PolicySet
 	err := q.QueryRowContext(ctx, `
-		SELECT id, name, description, created_at
+		SELECT id, name, description, created_at, COALESCE(application_id, '')
 		FROM policies
 		WHERE id = $1 AND organization_id = $2
-	`, policyID, s.organizationID).Scan(&policy.ID, &policy.Name, &policy.Description, &policy.CreatedAt)
+	`, policyID, s.organizationID).Scan(&policy.ID, &policy.Name, &policy.Description, &policy.CreatedAt, &policy.ApplicationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.PolicySet{}, control.ErrNotFound
 	}

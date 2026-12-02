@@ -275,19 +275,23 @@ public final class AgentRuntime {
         return;
       }
       ControlState current = state;
+      AgentPolicy installed = policy == null ? AgentPolicy.empty() : policy;
+      DeclarativeRuleEngine rules = DeclarativeRuleEngine.mergeControlRules(
+          current.appliedContent == null ? null : ControlDocument.parse(current.appliedContent).customRules,
+          installed.declarativeRules());
       state =
           new ControlState(
               current.mode,
               current.outsideRequestBlocks,
               current.algorithms,
               current.revision,
-              policy == null ? AgentPolicy.empty() : policy,
+              installed,
               agentKey == null ? "" : agentKey,
               PolicySource.DIRECT,
               current.appliedContent,
               current.controlPolicyJson,
               current.decisionModel,
-              current.declarativeRules,
+              rules,
               current.generation() + 1L);
     }
   }
@@ -672,13 +676,15 @@ public final class AgentRuntime {
       ControlState current = state;
       boolean ownsPolicy = current.policySource == PolicySource.CONTROL_FILE;
       boolean transportChanged = !current.decisionModel.sameTransport(startUpDecisionModel);
+      DeclarativeRuleEngine restored = ownsPolicy ? DeclarativeRuleEngine.EMPTY
+          : current.policy.declarativeRules();
       boolean changed =
           current.mode != startUpMode
               || current.outsideRequestBlocks != startUpOutsideRequestBlocks
               || !current.algorithms.isEmpty()
               || ownsPolicy
               || !current.decisionModel.samePolicy(startUpDecisionModel)
-              || current.declarativeRules.isActive();
+              || !current.declarativeRules.sameRules(restored);
       long nextGen = changed ? current.generation() + 1L : current.generation();
       appliedBootstrapSignature = "";
       state =
@@ -693,7 +699,7 @@ public final class AgentRuntime {
               null,
               null,
               startUpDecisionModel,
-              DeclarativeRuleEngine.EMPTY,
+              restored,
               nextGen);
       if (transportChanged) {
         SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
@@ -786,7 +792,7 @@ public final class AgentRuntime {
           SemanticConfig.resolveManaged(
               parsed.decisionModel, startUpDecisionModel, true, liveBootstrap);
       DeclarativeRuleEngine nextDeclarative =
-          DeclarativeRuleEngine.fromControlAndPolicy(parsed.customRules, nextPolicyJson);
+          DeclarativeRuleEngine.mergeControlRules(parsed.customRules, nextPolicy.declarativeRules());
       boolean stateChanged =
           nextMode != current.mode
               || nextOutside != current.outsideRequestBlocks

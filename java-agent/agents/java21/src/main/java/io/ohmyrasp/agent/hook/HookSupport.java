@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
+import java.util.function.Function;
 
 /**
  * Shared reflection, stack inspection, value extraction, and archive-entry bookkeeping used by
@@ -30,6 +31,9 @@ final class HookSupport {
   // nested container counts as one), so an endless Iterable of empty values ends too.
   private static final int JAVA_BEANS_ARGUMENT_DEPTH = 3;
   private static final int JAVA_BEANS_ARGUMENT_ITEMS = 64;
+
+  private static final Function<Stream<StackFrame>, Boolean> XML_STACK = HookSupport::containsXmlParser;
+  private static final Function<Stream<StackFrame>, List<String>> STACK_NAMES = HookSupport::classNames;
 
   private HookSupport() {}
 
@@ -286,7 +290,7 @@ final class HookSupport {
 
   static boolean isXmlParserStack() {
     try {
-      return STACK_WALKER.walk(HookSupport::containsXmlParser);
+      return STACK_WALKER.walk(XML_STACK);
     } catch (Throwable ignored) {
       return false;
     }
@@ -294,17 +298,26 @@ final class HookSupport {
 
   static List<String> stackTraceClassNames() {
     try {
-      return STACK_WALKER.walk(
-          frames -> frames.map(frame -> frame.getDeclaringClass().getName()).limit(48).toList());
+      return STACK_WALKER.walk(STACK_NAMES);
     } catch (Throwable ignored) {
       return Collections.emptyList();
     }
   }
 
   private static boolean containsXmlParser(Stream<StackFrame> frames) {
-    return frames
-        .map(frame -> frame.getDeclaringClass().getName())
-        .anyMatch(name -> name.startsWith("com.sun.org.apache.xerces") || name.contains(".xerces."));
+    var it = frames.iterator();
+    while (it.hasNext()) {
+      String name = it.next().getClassName();
+      if (name.startsWith("com.sun.org.apache.xerces") || name.contains(".xerces.")) return true;
+    }
+    return false;
+  }
+
+  private static List<String> classNames(Stream<StackFrame> frames) {
+    var names = new ArrayList<String>();
+    var it = frames.iterator();
+    while (names.size() < 48 && it.hasNext()) names.add(it.next().getClassName());
+    return List.copyOf(names);
   }
 
   static boolean stackLooksCxfAegisAttachment(List<String> classNames) {

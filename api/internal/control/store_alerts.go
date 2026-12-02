@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/declarative"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *MemoryStore) ListAlertRules(_ context.Context, queries ...AlertRuleQuery) ([]AlertRule, error) {
@@ -44,7 +46,7 @@ func (s *MemoryStore) CreateAlertRule(_ context.Context, actorID string, input A
 	return rule, nil
 }
 
-func (s *MemoryStore) UpdateAlertRule(_ context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error) {
+func (s *MemoryStore) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error) {
 	rule, err := PrepareAlertRule(input, s.now())
 	if err != nil {
 		return AlertRule{}, err
@@ -54,6 +56,9 @@ func (s *MemoryStore) UpdateAlertRule(_ context.Context, actorID string, alertRu
 	current, ok := s.alertRules[alertRuleID]
 	if !ok {
 		return AlertRule{}, ErrNotFound
+	}
+	if scope := tenancy.FromContext(ctx); !scope.Allows(current.ApplicationID) || !scope.Allows(rule.ApplicationID) {
+		return AlertRule{}, ErrForbidden
 	}
 	if rule.ApplicationID != "" {
 		if _, ok := s.applications[rule.ApplicationID]; !ok {
@@ -73,7 +78,7 @@ func (s *MemoryStore) ListAlertDeliveries(_ context.Context, queries ...AlertDel
 	defer s.mu.RUnlock()
 	deliveries := make([]AlertDelivery, 0, len(s.alertDeliveries))
 	for _, delivery := range s.alertDeliveries {
-		if query.ApplicationID != "" && delivery.ApplicationID != query.ApplicationID {
+		if !query.Scope.Matches(delivery.ApplicationID, query.ApplicationID) {
 			continue
 		}
 		deliveries = append(deliveries, delivery)
@@ -160,7 +165,7 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 	if workerID == "" {
 		return AlertDelivery{}, fmt.Errorf("%w: worker_id is required", ErrInvalid)
 	}
-	if !contains([]string{"delivered", "failed", "queued"}, status) {
+	if !slices.Contains([]string{"delivered", "failed", "queued"}, status) {
 		return AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", ErrInvalid)
 	}
 	s.mu.Lock()
@@ -190,7 +195,7 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 }
 
 func (s *MemoryStore) RecordAlertDeliveryAttempt(_ context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error) {
-	if !contains([]string{"delivered", "failed"}, status) {
+	if !slices.Contains([]string{"delivered", "failed"}, status) {
 		return AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", ErrInvalid)
 	}
 	s.mu.Lock()
@@ -252,13 +257,13 @@ func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
 	if input.EventType == "" {
 		return AlertRule{}, fmt.Errorf("%w: alert rule event type is required", ErrInvalid)
 	}
-	if !contains([]string{"attack", "hook", "performance", "crash", "error", "dependency"}, input.EventType) {
+	if !slices.Contains([]string{"attack", "hook", "performance", "crash", "error", "dependency"}, input.EventType) {
 		return AlertRule{}, fmt.Errorf("%w: alert rule event type is not supported", ErrInvalid)
 	}
 	if input.Severity == "" {
 		input.Severity = "high"
 	}
-	if !contains([]string{"critical", "high", "medium", "low"}, input.Severity) {
+	if !slices.Contains([]string{"critical", "high", "medium", "low"}, input.Severity) {
 		return AlertRule{}, fmt.Errorf("%w: alert rule severity is not supported", ErrInvalid)
 	}
 	if input.Condition == "" {
@@ -275,6 +280,9 @@ func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
 }
 
 func alertRuleMatchesQuery(rule AlertRule, query AlertRuleQuery) bool {
+	if !query.Scope.Allows(rule.ApplicationID) {
+		return false
+	}
 	if query.ApplicationID == "" {
 		return true
 	}
@@ -302,7 +310,7 @@ func MatchAlertRule(rule AlertRule, event SecurityEvent) bool {
 }
 
 func matchAlertClause(clause string, event SecurityEvent) bool {
-	matches := ruleConditionPattern.FindStringSubmatch(strings.TrimSpace(clause))
+	matches := declarative.ConditionPattern.FindStringSubmatch(strings.TrimSpace(clause))
 	if matches == nil {
 		return false
 	}

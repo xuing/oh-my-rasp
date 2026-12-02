@@ -160,15 +160,9 @@ public final class RemoteResourceDetector {
       return Optional.empty();
     }
     List<String> safeArguments = arguments == null ? List.of() : arguments;
-    Optional<String> remoteConfig =
-        safeArguments.stream()
-            .filter(argument -> argument != null && looksLikeRemoteJmxConfig(argument))
-            .findFirst();
-    if (!isMutatingJmxOperation(operationName)) {
-      return Optional.empty();
-    }
-    if (remoteConfig.isPresent()) {
-      String matched = remoteConfig.orElseThrow();
+    if (!isMutatingJmxOperation(operationName)) return Optional.empty();
+    for (String matched : safeArguments) {
+      if (matched == null || !looksLikeRemoteJmxConfig(matched)) continue;
       int confidence = request.hasParameterIn(matched) ? 100 : 90;
       return Optional.of(
           Detection.log(

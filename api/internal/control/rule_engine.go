@@ -1,9 +1,9 @@
 package control
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,15 +30,15 @@ func ValidateRules(rules []Rule) RuleValidation {
 		if !isSupportedPolicyHook(rule.Hook) {
 			errors = append(errors, fmt.Sprintf("rules[%d].hook is not supported", i))
 		}
-		if strings.TrimSpace(rule.Expression) == "" {
+		if strings.TrimSpace(rule.Expression) == "" && len(rule.When) == 0 {
 			errors = append(errors, fmt.Sprintf("rules[%d].expression is required", i))
-		} else if _, err := compileRuleExpression(rule.Expression); err != nil {
+		} else if _, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When); err != nil {
 			errors = append(errors, fmt.Sprintf("rules[%d].expression %s", i, err.Error()))
 		}
-		if rule.Action != "" && !contains([]string{"log", "block", "ignore"}, rule.Action) {
+		if rule.Action != "" && !slices.Contains([]string{"log", "block", "ignore"}, rule.Action) {
 			errors = append(errors, fmt.Sprintf("rules[%d].action must be log, block, or ignore", i))
 		}
-		if rule.Severity != "" && !contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
+		if rule.Severity != "" && !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
 			errors = append(errors, fmt.Sprintf("rules[%d].severity is not supported", i))
 		}
 		if rule.Algorithm != "" && !isSupportedPolicyAlgorithm(rule.Hook, rule.Algorithm) {
@@ -49,7 +49,7 @@ func ValidateRules(rules []Rule) RuleValidation {
 }
 
 func TestRule(rule Rule, event SecurityEvent) RuleTestResult {
-	conditions, err := compileRuleExpression(rule.Expression)
+	conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When)
 	if err != nil {
 		return RuleTestResult{Matched: false, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: 0}
 	}
@@ -58,71 +58,7 @@ func TestRule(rule Rule, event SecurityEvent) RuleTestResult {
 	return RuleTestResult{Matched: matched, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: confidence}
 }
 
-type ruleCondition struct {
-	field    string
-	operator string
-	value    string
-	regex    *regexp.Regexp
-}
-
-var ruleConditionPattern = regexp.MustCompile(`^\s*([a-zA-Z0-9_.-]+)\s*(==|!=|not_contains|starts_with|ends_with|contains|matches|prefix)\s*(.+?)\s*$`)
-
-func compileRuleExpression(expression string) ([]ruleCondition, error) {
-	trimmed := strings.TrimSpace(expression)
-	if trimmed == "" {
-		return nil, errors.New("is required")
-	}
-	if strings.Contains(strings.ToLower(strings.ReplaceAll(trimmed, " ", "")), "while(true)") {
-		return nil, errors.New("contains a forbidden endless loop")
-	}
-	parts := strings.Split(trimmed, "&&")
-	conditions := make([]ruleCondition, 0, len(parts))
-	for _, part := range parts {
-		condition, err := compileRuleCondition(part)
-		if err != nil {
-			return nil, err
-		}
-		conditions = append(conditions, condition)
-	}
-	return conditions, nil
-}
-
-func compileRuleCondition(input string) (ruleCondition, error) {
-	trimmed := strings.TrimSpace(input)
-	if trimmed == "" {
-		return ruleCondition{}, errors.New("contains an empty condition")
-	}
-	matches := ruleConditionPattern.FindStringSubmatch(trimmed)
-	if matches == nil {
-		return ruleCondition{field: "any", operator: "contains", value: declarative.Unquote(trimmed)}, nil
-	}
-	value := declarative.Unquote(matches[3])
-	if value == "" {
-		return ruleCondition{}, errors.New("condition value is required")
-	}
-	condition := ruleCondition{
-		field:    strings.ToLower(matches[1]),
-		operator: strings.ToLower(matches[2]),
-		value:    value,
-	}
-	if declarative.IsField(condition.field) {
-		if err := declarative.ValidatePredicate(condition.field, condition.operator, condition.value); err != nil {
-			return ruleCondition{}, err
-		}
-	} else if !declarative.IsEventField(condition.field) {
-		return ruleCondition{}, fmt.Errorf("field %q is not supported", condition.field)
-	}
-	if condition.operator == "matches" || condition.field == "arg.matches" {
-		regex, err := regexp.Compile(value)
-		if err != nil {
-			return ruleCondition{}, fmt.Errorf("regex is invalid: %v", err)
-		}
-		condition.regex = regex
-	}
-	return condition, nil
-}
-
-func ruleMatchesEvent(rule Rule, conditions []ruleCondition, event SecurityEvent) bool {
+func ruleMatchesEvent(rule Rule, conditions []declarative.Condition, event SecurityEvent) bool {
 	if rule.Hook != "" && event.Hook != "" && !strings.EqualFold(rule.Hook, event.Hook) {
 		return false
 	}
@@ -136,45 +72,45 @@ func ruleMatchesEvent(rule Rule, conditions []ruleCondition, event SecurityEvent
 		}
 	}
 	for _, condition := range conditions {
-		if !condition.matches(event) {
+		if !conditionMatches(condition, event) {
 			return false
 		}
 	}
 	return true
 }
 
-func (c ruleCondition) matches(event SecurityEvent) bool {
-	if declarative.IsField(c.field) {
-		return declarative.MatchAttributes(c.field, c.operator, c.value, c.regex, event.Message, event.Attributes)
+func conditionMatches(c declarative.Condition, event SecurityEvent) bool {
+	if declarative.IsField(c.Field) {
+		return declarative.MatchAttributes(c.Field, c.Operator, c.Value, c.Regex, event.Message, event.Attributes)
 	}
-	if c.field == "algorithm" || c.field == "event.algorithm" {
-		return matchAlgorithmCondition(event.Algorithm, c.operator, c.value, c.regex)
+	if c.Field == "algorithm" || c.Field == "event.algorithm" {
+		return matchAlgorithmCondition(event.Algorithm, c.Operator, c.Value, c.Regex)
 	}
-	values := ruleEventValues(event, c.field)
-	switch c.operator {
+	values := ruleEventValues(event, c.Field)
+	switch c.Operator {
 	case "==":
-		if c.field == "any" && IsKnownAlgorithm(c.value) {
-			canonical := CanonicalAlgorithm(c.value)
+		if c.Field == "any" && IsKnownAlgorithm(c.Value) {
+			canonical := CanonicalAlgorithm(c.Value)
 			return anyString(values, func(value string) bool {
-				return strings.EqualFold(value, c.value) || strings.EqualFold(value, canonical)
+				return strings.EqualFold(value, c.Value) || strings.EqualFold(value, canonical)
 			})
 		}
-		return anyString(values, func(value string) bool { return strings.EqualFold(value, c.value) })
+		return anyString(values, func(value string) bool { return strings.EqualFold(value, c.Value) })
 	case "!=":
-		if c.field == "any" && IsKnownAlgorithm(c.value) {
-			canonical := CanonicalAlgorithm(c.value)
+		if c.Field == "any" && IsKnownAlgorithm(c.Value) {
+			canonical := CanonicalAlgorithm(c.Value)
 			return !anyString(values, func(value string) bool {
-				return strings.EqualFold(value, c.value) || strings.EqualFold(value, canonical)
+				return strings.EqualFold(value, c.Value) || strings.EqualFold(value, canonical)
 			})
 		}
-		return !anyString(values, func(value string) bool { return strings.EqualFold(value, c.value) })
+		return !anyString(values, func(value string) bool { return strings.EqualFold(value, c.Value) })
 	case "matches":
-		return anyString(values, func(value string) bool { return c.regex.MatchString(value) })
+		return anyString(values, func(value string) bool { return c.Regex.MatchString(value) })
 	default:
-		needle := strings.ToLower(c.value)
+		needle := strings.ToLower(c.Value)
 		canonicalNeedle := ""
-		if c.field == "any" && IsKnownAlgorithm(c.value) {
-			canonicalNeedle = strings.ToLower(CanonicalAlgorithm(c.value))
+		if c.Field == "any" && IsKnownAlgorithm(c.Value) {
+			canonicalNeedle = strings.ToLower(CanonicalAlgorithm(c.Value))
 		}
 		return anyString(values, func(value string) bool {
 			lower := strings.ToLower(value)
@@ -262,7 +198,7 @@ func ruleEventValues(event SecurityEvent, field string) []string {
 	}
 }
 
-func ruleMatchConfidence(rule Rule, conditions []ruleCondition, event SecurityEvent, matched bool) int {
+func ruleMatchConfidence(rule Rule, conditions []declarative.Condition, event SecurityEvent, matched bool) int {
 	if !matched {
 		return 0
 	}
@@ -270,7 +206,7 @@ func ruleMatchConfidence(rule Rule, conditions []ruleCondition, event SecurityEv
 		return 95
 	}
 	for _, condition := range conditions {
-		if condition.operator == "==" || condition.operator == "matches" {
+		if condition.Operator == "==" || condition.Operator == "matches" {
 			return 90
 		}
 	}

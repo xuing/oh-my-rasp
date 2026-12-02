@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use serde_json::Value;
 
+#[cfg(test)]
 use crate::control::{ControlState, Controller};
 
 /// Maximum declarative custom rules accepted in one control document (mirrors Java
@@ -103,12 +104,13 @@ pub fn validate_custom_rules(rules: &[Value]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 impl Controller {
     /// Replace declarative `custom_rules` in `control.json`, enforcing validation and
     /// `MAX_CONTROL_BYTES`.
     pub fn set_custom_rules(&self, rules: Vec<Value>) -> Result<ControlState> {
         validate_custom_rules(&rules)?;
-        self.apply_custom_rules(rules)
+        self.update_with(None, None, None, Some(rules))
     }
 }
 

@@ -458,7 +458,7 @@ impl Controller {
         mode: Option<Mode>,
         algorithms: Option<BTreeMap<String, bool>>,
     ) -> Result<ControlState> {
-        self.update_with(mode, None, algorithms)
+        self.update_with(mode, None, algorithms, None)
     }
 
     /// Apply a partial update from the console: the mode, the host's `outside_request` and
@@ -471,6 +471,7 @@ impl Controller {
         mode: Option<Mode>,
         outside_request: Option<Option<OutsideRequest>>,
         algorithms: Option<BTreeMap<String, bool>>,
+        custom_rules: Option<Vec<serde_json::Value>>,
     ) -> Result<ControlState> {
         let mut guard = self.state.lock().expect("control mutex");
         let mut next = guard.clone();
@@ -482,21 +483,11 @@ impl Controller {
                 outside_request.map(|value| serde_json::Value::from(value.as_str()));
         }
         if let Some(updates) = algorithms {
-            for (name, enabled) in updates {
-                next.algorithms.insert(name, enabled);
-            }
+            next.algorithms.extend(updates);
         }
-        next.revision += 1;
-        next.updated_at = now_rfc3339();
-        self.write(&next, "update")?;
-        *guard = next.clone();
-        Ok(next)
-    }
-
-    pub(crate) fn apply_custom_rules(&self, rules: Vec<serde_json::Value>) -> Result<ControlState> {
-        let mut guard = self.state.lock().expect("control mutex");
-        let mut next = guard.clone();
-        next.custom_rules = rules;
+        if let Some(rules) = custom_rules {
+            next.custom_rules = rules;
+        }
         next.revision += 1;
         next.updated_at = now_rfc3339();
         self.write(&next, "update")?;
@@ -1466,7 +1457,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.json");
         let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
-        ctrl.update_with(None, Some(Some(OutsideRequest::Log)), None)
+        ctrl.update_with(None, Some(Some(OutsideRequest::Log)), None, None)
             .unwrap();
         let rules = r#"{"version":1,"rules":[{"algorithm":"readFile_unwanted","action":"block"}]}"#;
         assert!(ctrl.set_policy(Some(rules.into())).unwrap());
@@ -1485,7 +1476,7 @@ mod tests {
             (Some("log"), "log", "host")
         );
 
-        ctrl.update_with(None, Some(Some(OutsideRequest::Block)), None)
+        ctrl.update_with(None, Some(Some(OutsideRequest::Block)), None, None)
             .unwrap();
         assert!(ctrl.set_policy(Some(POLICY_LOG.into())).unwrap());
         let view = ctrl.snapshot().outside_request_view();
@@ -1502,7 +1493,7 @@ mod tests {
             "the host's again"
         );
 
-        ctrl.update_with(None, Some(None), None).unwrap();
+        ctrl.update_with(None, Some(None), None, None).unwrap();
         assert_eq!(
             ctrl.snapshot().host_outside_request(),
             HostOutsideRequest::Unset,
@@ -1513,7 +1504,7 @@ mod tests {
         assert!(written.get("outside_request").is_none(), "{written}");
 
         // A restart reads the host's value back unchanged.
-        ctrl.update_with(None, Some(Some(OutsideRequest::Log)), None)
+        ctrl.update_with(None, Some(Some(OutsideRequest::Log)), None, None)
             .unwrap();
         let reloaded = Controller::load_or_init(&path, Mode::Off).unwrap();
         assert_eq!(

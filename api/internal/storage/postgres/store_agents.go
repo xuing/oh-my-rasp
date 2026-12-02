@@ -19,8 +19,7 @@ func (s *Store) ListAgents(ctx context.Context, queries ...control.AgentQuery) (
 			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 		FROM agents
 	`
-	args := []any{}
-	where := []string{}
+	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
 	if query.ApplicationID != "" {
 		args = append(args, query.ApplicationID)
 		where = append(where, fmt.Sprintf("application_id = $%d", len(args)))

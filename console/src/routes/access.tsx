@@ -3,7 +3,7 @@ import { BellRing, Info, Plus, ScrollText, UsersRound } from "lucide-react";
 import { api, type AlertRule, type AlertRuleInput, type User, type UserRole } from "../lib/api";
 import { useAppScope } from "../lib/app-context";
 import { focusStoredSection, pendingFocusTarget } from "../lib/focus";
-import { useAlertDeliveries, useAlertRules, useAuditLogs, useEdition, useInvalidator, useMutation, useUsers, useVersion } from "../lib/queries";
+import { useApplications, useAlertDeliveries, useAlertRules, useAuditLogs, useEdition, useInvalidator, useMutation, useUsers, useVersion } from "../lib/queries";
 import { canViewAccessTab, canWriteAccessTab, defaultAccessTab, visibleAccessTabs, type AccessTab } from "../lib/rbac";
 import { useSession } from "../lib/session";
 import { PageHeader, Grid } from "../components/page";
@@ -65,6 +65,38 @@ export function AccessPage() {
   );
 }
 
+function ScopeFields({ value, onChange }: {value: string[] | undefined; onChange: (value: string[] | undefined) => void}) {
+  const t = useT();
+  const apps = useApplications();
+  return <div className="space-y-2">
+    <Field label={t("Application access")}>
+      <SelectInput aria-label={t("Application access")} value={value === undefined ? "all" : "restricted"} onChange={e => onChange(e.target.value === "all" ? undefined : [])}>
+        <option value="all">{t("Organization-wide")}</option><option value="restricted">{t("Selected applications")}</option>
+      </SelectInput>
+    </Field>
+    {value !== undefined && <Field label={t("Selected applications")}>
+      <SelectInput aria-label={t("Selected applications")} multiple value={value} onChange={e => onChange(Array.from(e.currentTarget.selectedOptions, option => option.value))}>
+        {(apps.data ?? []).map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
+      </SelectInput>
+    </Field>}
+  </div>;
+}
+
+function UserScopeEditor({user}: {user: User}) {
+  const t = useT();
+  const invalidate = useInvalidator();
+  const [ids,setIds] = useState(user.allowed_application_ids);
+  const update = useMutation({
+    mutationFn: () => api.updateUser(user.id, { name:user.name, roles:user.roles.filter(isUserRole),
+      disabled: Boolean(user.disabled_at), allowed_application_ids: ids ?? [] }),
+    onSuccess: () => invalidate("users", "audit-logs")
+  });
+  return <details><summary>{t("Application access")}</summary>
+    <ScopeFields value={ids} onChange={setIds}/>
+    <Button size="sm" disabled={update.isPending || ids?.length === 0} onClick={() => update.mutate()}>{t("Save")}</Button>
+  </details>;
+}
+
 function Users() {
   const t = useT();
   const users = useUsers();
@@ -112,6 +144,7 @@ function Users() {
                   <Td>{u.disabled_at ? <Badge tone="danger">{t("disabled")}</Badge> : <Badge tone="signal">{t("active")}</Badge>}</Td>
                   <Td>{shortDateTime(u.created_at)}</Td>
                   <Td>
+                    {!u.roles.includes("admin") && <UserScopeEditor key={JSON.stringify([u.id,u.allowed_application_ids])} user={u}/>}
                     <Button size="sm" variant="subtle" disabled={update.isPending} onClick={() => update.mutate({ user: u, disabled: !u.disabled_at })}>
                       {u.disabled_at ? t("Enable") : t("Disable")}
                     </Button>
@@ -133,13 +166,15 @@ function CreateUserForm() {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<UserRole>("viewer");
+  const [ids,setIds] = useState<string[] | undefined>(undefined);
   const create = useMutation({
-    mutationFn: () => api.createUser({ email: email.trim(), name: name.trim(), password, roles: [role] }),
+    mutationFn: () => api.createUser({ email: email.trim(), name: name.trim(), password, roles: [role], allowed_application_ids: role === "admin" ? undefined : ids }),
     onSuccess: () => {
       setEmail("");
       setName("");
       setPassword("");
       setRole("viewer");
+      setIds(undefined);
       invalidate("users", "audit-logs");
     }
   });
@@ -168,7 +203,8 @@ function CreateUserForm() {
             <option value="admin">{t("Admin")}</option>
           </SelectInput>
         </Field>
-        <Button type="submit" variant="primary" disabled={create.isPending || !email.trim() || !name.trim() || !password}>
+        {role !== "admin" && <ScopeFields value={ids} onChange={setIds}/>}
+        <Button type="submit" variant="primary" disabled={create.isPending || (role !== "admin" && ids?.length === 0) || !email.trim() || !name.trim() || !password}>
           <Plus className="h-3.5 w-3.5" /> {t("Create")}
         </Button>
       </form>

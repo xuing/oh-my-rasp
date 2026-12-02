@@ -6,11 +6,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 func TestExportEventCaseSanitizesSecretsAndEnforcesRBAC(t *testing.T) {
@@ -39,6 +42,12 @@ func TestExportEventCaseSanitizesSecretsAndEnforcesRBAC(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("seed event: %v", err)
+	}
+
+	for range 1001 {
+		if _, err := store.IngestEvent(t.Context(), control.SecurityEvent{Type: "attack", OccurredAt: seeded.OccurredAt.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// 1. Unauthenticated caller must get 401.
@@ -116,5 +125,35 @@ func TestExportEventCaseSanitizesSecretsAndEnforcesRBAC(t *testing.T) {
 	handler.ServeHTTP(rec404, req404)
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown event, got %d", rec404.Code)
+	}
+}
+
+func TestExportRedactionCorpus(t *testing.T) {
+	data, err := os.ReadFile("testdata/case_export_redaction.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples [][2]string
+	if err := json.Unmarshal(data, &samples); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range samples {
+		event := control.SecurityEvent{ID: "evt_sample", Hook: "request", Algorithm: "request_scanner", Message: pair[0],
+			Attributes: map[string]any{"query": pair[0]}}
+		exported, err := buildEventCaseExport(event, generated.EventCaseExportRequest{Kind: "benign"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := exported.SanitizedCase["message"]; got != pair[1] {
+			t.Fatalf("redacted %q, want %q", got, pair[1])
+		}
+		if !slices.Contains(exported.RedactedFields, "message") {
+			t.Fatal("missing field receipt")
+		}
+		data, err := json.Marshal(exported)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("EXPORT_SAMPLE %s", data)
 	}
 }

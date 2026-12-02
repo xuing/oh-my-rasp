@@ -214,6 +214,8 @@ export const api = {
 
   events: (type: "attack" | "error" | "crash", query?: SecurityEventQuery) =>
     items<SecurityEvent>(request("GET", `/events/${type}${qs(query as Query)}`)),
+  exportEventCase: (id: string, input: paths["/api/v1/events/{event_id}/export-case"]["post"]["requestBody"]) =>
+    request<Schemas["EventCaseExportResponse"]>("POST", `/events/${enc(id)}/export-case`, input),
   recycleBin: (query?: SecurityEventQuery) =>
     items<SecurityEvent>(request("GET", `/events/recycle-bin${qs(query as Query)}`)),
   moveEventsToRecycleBin: (ids: string[]) =>

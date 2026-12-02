@@ -129,7 +129,7 @@ fn control_documents() -> Vec<(&'static str, String, ControlState)> {
     // the cloud, whose value travels in the policy and leaves with it.
     let path = dir.path().join("outside.json");
     let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
-    ctrl.update_with(None, Some(Some(OutsideRequest::Log)), None)
+    ctrl.update_with(None, Some(Some(OutsideRequest::Log)), None, None)
         .unwrap();
     docs.push((
         "outside-request-log",
@@ -157,7 +157,7 @@ fn control_documents() -> Vec<(&'static str, String, ControlState)> {
     // host's member stays for when the cloud's policy no longer says log.
     let path = dir.path().join("outside-both.json");
     let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
-    ctrl.update_with(None, Some(Some(OutsideRequest::Block)), None)
+    ctrl.update_with(None, Some(Some(OutsideRequest::Block)), None, None)
         .unwrap();
     assert!(
         ctrl.set_policy(Some(POLICY_OUTSIDE_LOG.to_string()))

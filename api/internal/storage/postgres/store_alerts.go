@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *Store) ListAlertRules(ctx context.Context, queries ...control.AlertRuleQuery) ([]control.AlertRule, error) {
@@ -18,7 +19,10 @@ func (s *Store) ListAlertRules(ctx context.Context, queries ...control.AlertRule
 		FROM alert_rules
 		WHERE organization_id = $1
 	`
-	args := []any{s.organizationID}
+	filters, args := query.Scope.PostgreSQL("application_id", nil, []any{s.organizationID})
+	if len(filters) > 0 {
+		sqlQuery += " AND " + filters[0]
+	}
 	if query.ApplicationID != "" {
 		args = append(args, strings.TrimSpace(query.ApplicationID))
 		sqlQuery += fmt.Sprintf(" AND (application_id IS NULL OR application_id = $%d)", len(args))
@@ -51,15 +55,10 @@ func (s *Store) CreateAlertRule(ctx context.Context, actorID string, input contr
 		return control.AlertRule{}, err
 	}
 	defer rollback(tx)
-	if rule.ApplicationID != "" {
-		exists, err := rowExists(ctx, tx, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, rule.ApplicationID, s.organizationID)
-		if err != nil {
-			return control.AlertRule{}, err
-		}
-		if !exists {
-			return control.AlertRule{}, control.ErrNotFound
-		}
+	if err := s.requireApplication(ctx, tx, rule.ApplicationID); err != nil {
+		return control.AlertRule{}, err
 	}
+
 	row := tx.QueryRowContext(ctx, `
 		INSERT INTO alert_rules (
 			id, organization_id, application_id, name, description, enabled, event_type, severity,
@@ -91,13 +90,21 @@ func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID
 		return control.AlertRule{}, err
 	}
 	defer rollback(tx)
-	if rule.ApplicationID != "" {
-		exists, err := rowExists(ctx, tx, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, rule.ApplicationID, s.organizationID)
+	if err := s.requireApplication(ctx, tx, rule.ApplicationID); err != nil {
+		return control.AlertRule{}, err
+	}
+
+	if scope := tenancy.FromContext(ctx); scope != nil {
+		var previous string
+		err := tx.QueryRowContext(ctx, `SELECT coalesce(application_id,'') FROM alert_rules WHERE id=$1 AND organization_id=$2 FOR UPDATE`, alertRuleID, s.organizationID).Scan(&previous)
+		if errors.Is(err, sql.ErrNoRows) {
+			return control.AlertRule{}, control.ErrNotFound
+		}
 		if err != nil {
 			return control.AlertRule{}, err
 		}
-		if !exists {
-			return control.AlertRule{}, control.ErrNotFound
+		if !scope.Allows(previous) || !scope.Allows(rule.ApplicationID) {
+			return control.AlertRule{}, control.ErrForbidden
 		}
 	}
 	row := tx.QueryRowContext(ctx, `
@@ -131,7 +138,10 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.Aler
 		FROM alert_deliveries
 		WHERE organization_id = $1
 	`
-	args := []any{s.organizationID}
+	filters, args := query.Scope.PostgreSQL("application_id", nil, []any{s.organizationID})
+	if len(filters) > 0 {
+		sqlQuery += " AND " + filters[0]
+	}
 	if query.ApplicationID != "" {
 		args = append(args, strings.TrimSpace(query.ApplicationID))
 		sqlQuery += fmt.Sprintf(" AND application_id = $%d", len(args))

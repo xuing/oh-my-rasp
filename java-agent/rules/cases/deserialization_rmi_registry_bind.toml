@@ -1,0 +1,11 @@
+[[case]]
+name = "register-and-lookup-ordinary-report-stub"
+kind = "benign"
+via = "sink"
+op = "registry.register"
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

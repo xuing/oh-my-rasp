@@ -120,6 +120,14 @@ final class SemanticHooks {
         request);
   }
 
+  static void probeRequestBody(RequestContext request, String body) {
+    AgentRuntime.ControlState state = AgentRuntime.get().state();
+    if (state.declarativeRules().hasHook(SemanticConfig.HOOK_REQUEST)) {
+      evaluateDeclarative(state.declarativeRules(), state, SemanticConfig.HOOK_REQUEST,
+          "request", "HttpServlet.requestBody", body, request, false);
+    }
+  }
+
   static void probeSql(String operation, String query, RequestContext request) {
     probe(SemanticConfig.HOOK_SQL, "sql", "sql_semantic_decision", operation, query, request);
   }
@@ -295,6 +303,7 @@ final class SemanticHooks {
         || Thread.currentThread() instanceof Warmup.Worker) {
       return false;
     }
+    long started = System.nanoTime();
     RequestContext effectiveRequest = request != null ? request : OhMyRaspHooks.currentRequest();
     boolean inReq = effectiveRequest != null && effectiveRequest.active();
     DeclarativeRule.Context ctx =
@@ -313,10 +322,12 @@ final class SemanticHooks {
     if (match == null) {
       return false;
     }
+    if (hookIndex == SemanticConfig.HOOK_REQUEST && inReq
+        && !RequestHooks.dispatch().firstRequestRule(state.generation(), match.ruleId, RequestHooks.dispatch().servletRequest())) return true;
     Map<String, String> details = new LinkedHashMap<>();
     details.put("decision_basis", "declarative_rule");
     details.put("operation", operation == null ? "" : operation);
-    if (sinkPayload != null && !sinkPayload.isEmpty()) {
+    if (!"HttpServlet.requestBody".equals(operation) && sinkPayload != null && !sinkPayload.isEmpty()) {
       details.put(
           "payload",
           sinkPayload.length() <= 1200 ? sinkPayload : sinkPayload.substring(0, 1200));
@@ -331,7 +342,7 @@ final class SemanticHooks {
             match.message,
             effectiveRequest,
             details);
-    HookEmission.emitDeclarative(detection, match.blocksByRule, match.outsideRequest, mayRedirect);
+    HookEmission.emitDeclarative(detection, match.blocksByRule, match.outsideRequest, mayRedirect, started);
     return true;
   }
 

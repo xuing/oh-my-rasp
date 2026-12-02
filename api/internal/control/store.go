@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -22,12 +23,7 @@ var (
 )
 
 type Store interface {
-	Login(ctx context.Context, email string, password string) (Session, User, error)
-	Logout(ctx context.Context, token string) error
-	UserForToken(ctx context.Context, token string) (User, error)
-	ListUsers(ctx context.Context, queries ...UserQuery) ([]User, error)
-	CreateUser(ctx context.Context, actorID string, input User, password string) (User, error)
-	UpdateUser(ctx context.Context, actorID string, userID string, input User) (User, error)
+	OperatorStore
 	ListApplications(ctx context.Context) ([]Application, error)
 	CreateApplication(ctx context.Context, actorID string, input Application) (Application, error)
 	DeleteApplication(ctx context.Context, actorID string, appID string) error
@@ -259,20 +255,9 @@ func (s *MemoryStore) audit(actorID string, action string, resource string, deta
 	})
 }
 
-func contains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
 func copyStringAnyMap(values map[string]any) map[string]any {
 	copied := make(map[string]any, len(values))
-	for key, value := range values {
-		copied[key] = value
-	}
+	maps.Copy(copied, values)
 	return copied
 }
 

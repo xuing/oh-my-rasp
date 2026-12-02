@@ -203,22 +203,16 @@ public final class RequestTextUtil {
   }
 
   public static List<String> pathVariants(String rawPath) {
-    Set<String> variants = new LinkedHashSet<String>();
-    if (rawPath == null) {
-      return Collections.emptyList();
-    }
+    if (rawPath == null) return Collections.emptyList();
+    List<String> paths = RequestPaths.pathVariants(rawPath);
     String current = rawPath;
-    variants.add(current);
     for (int i = 0; i < 3; i++) {
       String decoded = PercentEncodedText.decode(current, false);
-      if (!decoded.equals(current)) {
-        variants.add(decoded);
-        current = decoded;
-      } else {
-        break;
-      }
+      if (decoded.equals(current)) break;
+      RequestPaths.addVariant(paths, decoded);
+      current = decoded;
     }
-    return new ArrayList<String>(variants);
+    return paths;
   }
 
   public static String decodeJavaUnicodeEscapes(String value) {
@@ -229,10 +223,12 @@ public final class RequestTextUtil {
     int i = 0;
     while (i < value.length()) {
       if (value.charAt(i) == '\\' && i + 5 < value.length() && value.charAt(i + 1) == 'u') {
-        int cp = parseHex(value, i + 2, 4);
+        int digits = i + 2;
+        while (digits < value.length() && value.charAt(digits) == 'u') digits++;
+        int cp = digits + 4 <= value.length() ? parseHex(value, digits, 4) : -1;
         if (cp >= 0) {
           out.append((char) cp);
-          i += 6;
+          i = digits + 4;
           continue;
         }
       }
@@ -242,26 +238,9 @@ public final class RequestTextUtil {
     return out.toString();
   }
 
-  public static String decodeUnicodeEscapes(String value) {
-    if (value == null || value.indexOf("%u") < 0) {
-      return value == null ? "" : value;
-    }
-    StringBuilder out = new StringBuilder(value.length());
-    int i = 0;
-    while (i < value.length()) {
-      if (value.charAt(i) == '%' && i + 5 < value.length() && (value.charAt(i + 1) == 'u' || value.charAt(i + 1) == 'U')) {
-        int cp = parseHex(value, i + 2, 4);
-        if (cp >= 0) {
-          out.append((char) cp);
-          i += 6;
-          continue;
-        }
-      }
-      out.append(value.charAt(i));
-      i++;
-    }
-    return out.toString();
-  }
+  public static String decodeUnicodeEscapes(String value) { return RequestPaths.decodeUnicodeEscapes(value); }
+
+  public static String bodyField(String name) { return "body." + (isBlank(name) ? "<unnamed>" : name); }
 
   public static String decodeXmlCharacterReferences(String value) {
     if (value == null || value.indexOf("&#") < 0) {
@@ -331,7 +310,7 @@ public final class RequestTextUtil {
     }
   }
 
-  public static boolean jsonConfigBody(HttpRequestInput request) {
+  public static boolean jsonConfigBody(HttpRequestView request) {
     if (request == null || isBlank(request.body())) {
       return false;
     }
@@ -343,7 +322,7 @@ public final class RequestTextUtil {
     if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
       return false;
     }
-    String contentType = lower(request.header("content-type"));
+    String contentType = lower(request.headerValue("content-type"));
     return isBlank(contentType) || contentType.indexOf("json") >= 0;
   }
 

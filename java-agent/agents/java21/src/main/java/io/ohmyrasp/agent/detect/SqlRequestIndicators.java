@@ -85,12 +85,18 @@ public final class SqlRequestIndicators {
   public static List<Detection> sqlRequestMetadata(RequestContext request, java.util.function.Predicate<String> selected) {
     List<Detection> candidates = new ArrayList<>();
     if (selected.test("request_sql_sort_injection")) {
-      sqlSortInjection(request).ifPresent(match -> candidates.add(sqlMetadataFinding(request,
-          "request_sql_sort_injection", match.field(), match.valueLength())));
+      var found = sqlSortInjection(request);
+      if (found.isPresent()) {
+        var match = found.get();
+        candidates.add(sqlMetadataFinding(request, "request_sql_sort_injection", match.field(), match.valueLength()));
+      }
     }
     if (selected.test("request_sql_identifier_injection")) {
-      sqlIdentifierInjection(request).ifPresent(match -> candidates.add(sqlMetadataFinding(request,
-          "request_sql_identifier_injection", match.field(), match.valueLength())));
+      var found = sqlIdentifierInjection(request);
+      if (found.isPresent()) {
+        var match = found.get();
+        candidates.add(sqlMetadataFinding(request, "request_sql_identifier_injection", match.field(), match.valueLength()));
+      }
     }
     return candidates;
   }

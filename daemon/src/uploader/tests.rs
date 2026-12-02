@@ -1738,6 +1738,7 @@ async fn heartbeat_populates_runtime_state_matching_openapi_and_omits_agent_args
             Some(crate::control::Mode::Block),
             Some(Some(crate::control::OutsideRequest::Log)),
             None,
+            None,
         )
         .unwrap();
 

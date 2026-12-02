@@ -1,0 +1,35 @@
+[[case]]
+name = "remote-report-source"
+kind = "attack"
+via = "request-sink"
+op = "jmx.invoke"
+args = { operation = "setConfigSource", argument = "https://catalog.invalid/config.xml" }
+
+[case.request]
+method = "GET"
+uri = "/reports"
+
+[case.primary]
+effect = "block"
+rule = "jmx_remote_config"
+
+[case.backport]
+effect = "block"
+rule = "jmx_remote_config_source"
+
+[[case]]
+name = "local-report-source"
+kind = "benign"
+via = "request-sink"
+op = "jmx.invoke"
+args = { operation = "setConfigSource", argument = "reports.xml" }
+
+[case.request]
+method = "GET"
+uri = "/reports"
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

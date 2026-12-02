@@ -40,6 +40,11 @@ func ValidatePredicate(field, operator, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("value is required for field %q", field)
 	}
+	switch op {
+	case "==", "!=", "equals", "not_equals", "not_contains", "contains", "starts_with", "ends_with", "matches", "prefix":
+	default:
+		return fmt.Errorf("operator %q is not supported", operator)
+	}
 	if f == "request.correlated" {
 		v := strings.ToLower(strings.TrimSpace(value))
 		if v != "true" && v != "false" {

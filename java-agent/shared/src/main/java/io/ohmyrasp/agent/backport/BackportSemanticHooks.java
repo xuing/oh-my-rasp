@@ -178,6 +178,13 @@ final class BackportSemanticHooks {
     emitSemanticFinding(finding, outcome, operation, "file read");
   }
 
+  static void probeRequestBody(String payload, Object servletRequest) {
+    ControlSnapshot control = RaspRuntime.controlSnapshot();
+    if (control.declarativeRules.hasHook(SemanticConfig.HOOK_REQUEST)) {
+      evaluateDeclarative(control, SemanticConfig.HOOK_REQUEST, "HttpServlet.requestBody", payload, servletRequest);
+    }
+  }
+
   static void probeRequest(String operation, Object servletRequest) {
     // Fast path: single atomic snapshot read before ANY ThreadLocal.get() or servlet access.
     ControlSnapshot control = RaspRuntime.controlSnapshot();
@@ -551,6 +558,7 @@ final class BackportSemanticHooks {
     if (!engine.hasHook(hookIndex) || RaspRuntime.inOwnIo() || !control.detectionEnabled()) {
       return false;
     }
+    long started = System.nanoTime();
     boolean inReq = explicitServletRequest != null || DISPATCH.inRequest();
     DeclarativeRule.Context ctx =
         buildDeclarativeContextSafe(
@@ -561,6 +569,8 @@ final class BackportSemanticHooks {
     if (match == null) {
       return false;
     }
+    if (hookIndex == SemanticConfig.HOOK_REQUEST && !DISPATCH.firstRequestRule(
+        control.generation, match.ruleId, explicitServletRequest)) return true;
     boolean willBlock =
         match.blocksByRule
             && control.blockingAllowed(RaspRuntime.legacyBlockFlag())
@@ -571,8 +581,9 @@ final class BackportSemanticHooks {
             match.confidence,
             match.message,
             "payload",
-            BackportEventWriter.abbreviate(sinkPayload == null ? "" : sinkPayload, 1200),
+            BackportEventWriter.abbreviate("HttpServlet.requestBody".equals(operation) || sinkPayload == null ? "" : sinkPayload, 1200),
             "declarative_rule");
+    io.ohmyrasp.agent.telemetry.RuleTimer.recordDeclarative(match.ruleId, willBlock, System.nanoTime() - started);
     appendEvent(finding, operation, willBlock ? "block" : "log");
     if (willBlock) {
       throw line().block(
@@ -604,12 +615,15 @@ final class BackportSemanticHooks {
           query = requestQuery(servletRequest);
           headers = BackportRequestClassifier.readRequestHeaders(servletRequest);
         }
+        RequestBodySnapshot body = BackportRequestBody.current();
         RequestSnapshot snap = CURRENT_REQUEST.get();
         if (snap != null) {
           flatValues = snap.inputValues();
-          if (snap.entryParameters != null && !snap.entryParameters.isEmpty()) {
+          Map<?, ?> inputs = body == null ? snap.entryParameters
+              : BackportRequestBody.withParameters(snap.entryParameters, body.values());
+          if (inputs != null && !inputs.isEmpty()) {
             params = new LinkedHashMap<String, List<String>>();
-            for (Map.Entry<?, ?> entry : snap.entryParameters.entrySet()) {
+            for (Map.Entry<?, ?> entry : inputs.entrySet()) {
               if (entry.getKey() == null) {
                 continue;
               }
@@ -619,7 +633,6 @@ final class BackportSemanticHooks {
             }
           }
         }
-        RequestBodySnapshot body = BackportRequestBody.current();
         if (body != null && body.text() != null) {
           rawBody = body.text();
         }

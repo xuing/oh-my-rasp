@@ -65,23 +65,19 @@ ids = ["fileUpload_java_archive", "fileUpload_multipart_exe", "fileUpload_multip
        "fileUpload_multipart_html", "fileUpload_multipart_script", "fileUpload_path_traversal"]
 
 [[primary]]
-reason = "reachable with JDK classes, no case yet: needs an RMI registry on loopback and a bind or call through it, so the sun.rmi transport frames are on the stack"
-ids = ["deserialization_rmi_registry_bind", "deserialization_rmi_transport"]
+reason = "ordinary remote registrations have a benign rule case; the primary-only rmi-registration-policy probe asserts the opt-in log and denial outside the cross-engine attack corpus"
+ids = ["deserialization_rmi_registry_bind"]
 
 [[primary]]
-reason = "reachable with JDK classes, no case yet: needs a JAAS login configuration that names JndiLoginModule, and the per-rule switch the hook checks"
-ids = ["jndi_jaas_config"]
-
-[[primary]]
-reason = "reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server inside a request"
-ids = ["jmx_file_write", "jmx_remote_config"]
+reason = "the packaged loopback report lookup exercises ordinary RMI traffic; the prohibited-type decision has detector tests but no packaged transport rejection case"
+ids = ["deserialization_rmi_transport"]
 
 [[primary]]
 reason = "a host lookup the agent lets through outside a request would query DNS off the machine, and the probes send nothing off the machine"
 ids = ["dns_blacklist"]
 
 [[primary]]
-reason = "not triggered by a protocol-shaped path (file:/etc/passwd, http:/host/x) that a request parameter selects and FileInputStream opens (measured: no event on either engine); the read API that carries the protocol to this rule was not identified"
+reason = "FileInputStream opens the local report in the protocol-shaped filename cases. The Tomcat policy playground calls beforeFileRead(String) directly. Neither path establishes an actual URL resource read through this file hook."
 ids = ["readFile_userinput_http", "readFile_userinput_unwanted"]
 
 [[primary]]
@@ -110,14 +106,6 @@ ids = ["script_engine_runtime_execution"]
 reason = "needs a third-party library on the driver's class path whose classes the hook instruments (fastjson, Hessian, ActiveMQ OpenWire, DataEase, Spark or YARN, SkyWalking or MyBatis)"
 ids = ["deserialization_fastjson_resource_url", "deserialization_hessian_type", "deserialization_protocol_class",
        "request_jwt_verification_failure", "request_remote_job_submission", "sql_identifier_injection"]
-
-[[backport]]
-reason = "reachable with JDK classes, no case yet: needs a JAAS login configuration that names JndiLoginModule"
-ids = ["jaas_jndi_remote_provider"]
-
-[[backport]]
-reason = "reachable with JDK classes, no case yet: needs an MBean whose operation the rule lists, invoked through the platform MBean server"
-ids = ["jmx_remote_config_source", "jmx_script_file_write"]
 
 [[backport]]
 reason = "opt-in semantic decision model probe; disabled by default and requires an active decision model broker endpoint"

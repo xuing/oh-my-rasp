@@ -18,6 +18,16 @@ import org.junit.jupiter.api.Test;
 final class DeclarativeRuleEngineTest {
 
   @Test
+  void invalidConjunctionNeverTurnsIntoAPartialMatch() {
+    String prefix = "{\"rules\":[{\"id\":\"sample_rule\",\"hook\":\"request\",\"type\":\"declarative\",";
+    String valid = "{\"field\":\"arg.contains\",\"op\":\"==\",\"value\":\"sample\"}";
+    assertEquals(1, DeclarativeRuleEngine.fromControlAndPolicy(null, prefix + "\"when\":[" + valid + "]}]}").size());
+    assertFalse(DeclarativeRuleEngine.fromControlAndPolicy(null, prefix + "\"when\":[" + valid + ",{}]}]}").isActive());
+    assertFalse(DeclarativeRuleEngine.fromControlAndPolicy(null, prefix + "\"when\":[" + valid
+        + "],\"expression\":\"missing.field == 1\"}]}").isActive());
+  }
+
+  @Test
   void emptyEngineHasZeroHookMaskAndNeverMatches() {
     assertFalse(DeclarativeRuleEngine.EMPTY.isActive());
     assertEquals(0, DeclarativeRuleEngine.EMPTY.hookMask);

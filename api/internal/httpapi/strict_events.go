@@ -113,10 +113,7 @@ func (s *strictServer) PostApiV1EventsBatch(ctx context.Context, request generat
 }
 
 func (s *strictServer) GetApiV1EventsAttack(ctx context.Context, request generated.GetApiV1EventsAttackRequestObject) (generated.GetApiV1EventsAttackResponseObject, error) {
-	// TODO(tenant-isolation): constrain events to the caller's authorized
-	// applications; application_id is a caller-supplied filter, not an enforced
-	// boundary. Tracked as finding no-application-tenant-isolation (deferred).
-	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams("attack", eventQueryParameterSet(request.Params)))
+	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "attack", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +123,7 @@ func (s *strictServer) GetApiV1EventsAttack(ctx context.Context, request generat
 }
 
 func (s *strictServer) GetApiV1EventsHook(ctx context.Context, request generated.GetApiV1EventsHookRequestObject) (generated.GetApiV1EventsHookResponseObject, error) {
-	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams("hook", eventQueryParameterSet(request.Params)))
+	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "hook", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +133,7 @@ func (s *strictServer) GetApiV1EventsHook(ctx context.Context, request generated
 }
 
 func (s *strictServer) GetApiV1EventsPerformance(ctx context.Context, request generated.GetApiV1EventsPerformanceRequestObject) (generated.GetApiV1EventsPerformanceResponseObject, error) {
-	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams("performance", eventQueryParameterSet(request.Params)))
+	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "performance", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +143,7 @@ func (s *strictServer) GetApiV1EventsPerformance(ctx context.Context, request ge
 }
 
 func (s *strictServer) GetApiV1EventsCrash(ctx context.Context, request generated.GetApiV1EventsCrashRequestObject) (generated.GetApiV1EventsCrashResponseObject, error) {
-	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams("crash", eventQueryParameterSet(request.Params)))
+	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "crash", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +153,7 @@ func (s *strictServer) GetApiV1EventsCrash(ctx context.Context, request generate
 }
 
 func (s *strictServer) GetApiV1EventsError(ctx context.Context, request generated.GetApiV1EventsErrorRequestObject) (generated.GetApiV1EventsErrorResponseObject, error) {
-	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams("error", eventQueryParameterSet(request.Params)))
+	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "error", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
@@ -169,25 +166,22 @@ func (s *strictServer) PostApiV1EventsEventIdExportCase(ctx context.Context, req
 	if request.Body == nil || strings.TrimSpace(request.EventId) == "" {
 		return nil, control.ErrInvalid
 	}
-	events, err := s.server.store.ListEvents(ctx, control.SecurityEventQuery{IncludeDeleted: true, Limit: 1000})
+	events, err := s.server.store.ListEvents(ctx, control.SecurityEventQuery{Scope: entitlementScope(ctx), ID: strings.TrimSpace(request.EventId), IncludeDeleted: true, Limit: 1})
 	if err != nil {
 		return nil, err
 	}
-	targetID := strings.TrimSpace(request.EventId)
-	for _, ev := range events {
-		if ev.ID == targetID {
-			exported, buildErr := buildEventCaseExport(ev, *request.Body)
-			if buildErr != nil {
-				return nil, buildErr
-			}
-			return generated.PostApiV1EventsEventIdExportCase200JSONResponse(exported), nil
-		}
+	if len(events) == 0 {
+		return nil, control.ErrNotFound
 	}
-	return nil, control.ErrNotFound
+	exported, err := buildEventCaseExport(events[0], *request.Body)
+	if err != nil {
+		return nil, err
+	}
+	return generated.PostApiV1EventsEventIdExportCase200JSONResponse(exported), nil
 }
 
 func (s *strictServer) GetApiV1EventsRecycleBin(ctx context.Context, request generated.GetApiV1EventsRecycleBinRequestObject) (generated.GetApiV1EventsRecycleBinResponseObject, error) {
-	events, err := s.server.store.ListEvents(ctx, controlRecycleBinEventQueryFromParams(request.Params))
+	events, err := s.server.store.ListEvents(ctx, controlRecycleBinEventQueryFromParams(ctx, request.Params))
 	if err != nil {
 		return nil, err
 	}
@@ -304,8 +298,8 @@ func (s *strictServer) PostApiV1EventsError(ctx context.Context, request generat
 	return generated.PostApiV1EventsError202JSONResponse(openAPISecurityEvent(event)), nil
 }
 
-func controlSecurityEventQueryFromParams(eventType string, params eventQueryParameterSet) control.SecurityEventQuery {
-	query := control.SecurityEventQuery{Type: eventType}
+func controlSecurityEventQueryFromParams(ctx context.Context, eventType string, params eventQueryParameterSet) control.SecurityEventQuery {
+	query := control.SecurityEventQuery{Scope: entitlementScope(ctx), Type: eventType}
 	if params.ApplicationId != nil {
 		query.ApplicationID = *params.ApplicationId
 	}
@@ -336,8 +330,8 @@ func controlSecurityEventQueryFromParams(eventType string, params eventQueryPara
 	return query
 }
 
-func controlRecycleBinEventQueryFromParams(params generated.GetApiV1EventsRecycleBinParams) control.SecurityEventQuery {
-	query := control.SecurityEventQuery{DeletedOnly: true}
+func controlRecycleBinEventQueryFromParams(ctx context.Context, params generated.GetApiV1EventsRecycleBinParams) control.SecurityEventQuery {
+	query := control.SecurityEventQuery{Scope: entitlementScope(ctx), DeletedOnly: true}
 	if params.Type != nil {
 		query.Type = string(*params.Type)
 	}

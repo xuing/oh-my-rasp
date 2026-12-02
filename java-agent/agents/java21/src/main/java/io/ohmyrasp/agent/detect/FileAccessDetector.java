@@ -35,6 +35,15 @@ import java.util.regex.Pattern;
 
 /** Local file access: reads, directory listings, @file argument expansion, includes and forged include attributes. */
 public final class FileAccessDetector {
+  private static final java.util.function.BooleanSupplier PARSER = () -> true;
+  private static final java.util.function.BooleanSupplier NOT_PARSER = () -> false;
+  private static final java.util.function.Predicate<String> NO_DIRECTORY_POLICY = ignored -> false;
+
+  /** A caller-supplied stack for the directory decision. */
+  public record SuppliedStack(List<String> frames) implements java.util.function.Supplier<List<String>> {
+    public List<String> get() { return frames; }
+  }
+
   private FileAccessDetector() {}
 
   private static final Pattern SENSITIVE_HOST_READ = Pattern.compile("^(?:/(?:" + UNIX_READ_TARGET
@@ -140,7 +149,7 @@ public final class FileAccessDetector {
 
   public static Optional<Detection> detectFileRead(String path, RequestContext request, boolean xmlParserStack,
       boolean includeLocationPolicy) {
-    return detectFileRead(path, request, () -> xmlParserStack, includeLocationPolicy);
+    return detectFileRead(path, request, xmlParserStack ? PARSER : NOT_PARSER, includeLocationPolicy);
   }
 
   public static Optional<Detection> detectFileRead(String path, RequestContext request,
@@ -215,7 +224,7 @@ public final class FileAccessDetector {
               Map.of("path", location)));
     }
     if ((includeLocationPolicy || links != HostReadPath.OpenPolicy.PATH_ONLY) && protocol.isEmpty()
-        && (request.inputParameters().values().stream().anyMatch(values -> HostReadPath.selected(path, values))
+        && (selectsHostFile(request, path)
         || (isAbsolutePathLike(path) && bodyHasSinkValue(request, path)))) {
       String resolved = links.resolvedLocation(path);
       if (!resolved.isEmpty() && !resolved.equals(location)
@@ -253,13 +262,23 @@ public final class FileAccessDetector {
 
   public static Optional<Detection> detectDirectoryList(
       String path, RequestContext request, List<String> stackClassNames) {
-    return directoryListings(path, request, null, false, false, false, algorithm -> false, () -> stackClassNames)
+    return directoryListings(path, request, null, false, false, false, NO_DIRECTORY_POLICY, new SuppliedStack(stackClassNames))
         .stream().findFirst();
   }
 
+  private static boolean selectsHostFile(RequestContext request, String path) {
+    for (var values : request.inputParameters().values()) {
+      if (HostReadPath.selected(path, values)) return true;
+    }
+    return false;
+  }
+
   public static boolean requestSelectsDirectory(String path, RequestContext request, boolean descriptorRelative) {
-    return request.active() && (request.inputParameters().values().stream()
-        .anyMatch(values -> HostDirectory.selected(path, values, descriptorRelative)) || bodyHasSinkValue(request, path));
+    if (!request.active()) return false;
+    for (var values : request.inputParameters().values()) {
+      if (HostDirectory.selected(path, values, descriptorRelative)) return true;
+    }
+    return bodyHasSinkValue(request, path);
   }
 
   public static List<Detection> directoryListings(String path, RequestContext request, java.nio.file.DirectoryStream<?> opened,

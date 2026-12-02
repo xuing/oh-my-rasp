@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -81,30 +83,22 @@ func (s *MemoryStore) IngestEventsBatch(_ context.Context, events []SecurityEven
 
 func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([]SecurityEvent, error) {
 	query = NormalizeSecurityEventQuery(query)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if query.ID != "" {
+		if event, ok := s.events[query.ID]; ok && SecurityEventMatchesQuery(event, query) && !slices.Contains(query.ExcludeIDs, event.ID) {
+			return []SecurityEvent{event}, nil
+		}
+		return nil, nil
+	}
 	excluded := make(map[string]struct{}, len(query.ExcludeIDs))
 	for _, id := range query.ExcludeIDs {
 		excluded[id] = struct{}{}
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	events := make([]SecurityEvent, 0, len(s.events))
+	events := make([]SecurityEvent, 0)
 	for _, event := range s.events {
-		if query.DeletedOnly && event.DeletedAt == nil {
-			continue
-		}
-		if !query.DeletedOnly && !query.IncludeDeleted && event.DeletedAt != nil {
-			continue
-		}
 		if _, skip := excluded[event.ID]; skip {
 			continue
-		}
-		if !query.CursorOccurredAt.IsZero() {
-			if event.OccurredAt.After(query.CursorOccurredAt) {
-				continue
-			}
-			if event.OccurredAt.Equal(query.CursorOccurredAt) && (query.CursorID == "" || event.ID >= query.CursorID) {
-				continue
-			}
 		}
 		if SecurityEventMatchesQuery(event, query) {
 			events = append(events, event)
@@ -122,12 +116,13 @@ func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([
 	return events, nil
 }
 
-func (s *MemoryStore) EventFreshness(_ context.Context) (map[string]time.Time, error) {
+func (s *MemoryStore) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	latest := make(map[string]time.Time)
+	scope := tenancy.FromContext(ctx)
 	for _, event := range s.events {
-		if event.DeletedAt != nil || event.Type == "" || event.OccurredAt.IsZero() {
+		if !scope.Allows(event.ApplicationID) || event.DeletedAt != nil || event.Type == "" || event.OccurredAt.IsZero() {
 			continue
 		}
 		if prev, ok := latest[event.Type]; !ok || prev.Before(event.OccurredAt) {
@@ -214,29 +209,12 @@ func (s *MemoryStore) PurgeDeletedEvents(_ context.Context, actorID string, requ
 }
 
 func NormalizeSecurityEventQuery(query SecurityEventQuery) SecurityEventQuery {
-	if query.Limit <= 0 {
-		query.Limit = 500
-	}
-	if query.Limit > 1000 {
-		query.Limit = 1000
-	}
+	query.Limit = listLimit(query.Limit)
 	return query
 }
 
 func NormalizeEventRecycleBinIDs(ids []string) ([]string, error) {
-	seen := map[string]struct{}{}
-	normalized := make([]string, 0, len(ids))
-	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		normalized = append(normalized, id)
-	}
+	normalized := normalizedIDs(ids)
 	if len(normalized) == 0 {
 		return nil, fmt.Errorf("%w: event id is required", ErrInvalid)
 	}
@@ -247,32 +225,28 @@ func NormalizeEventRecycleBinIDs(ids []string) ([]string, error) {
 }
 
 func SecurityEventMatchesQuery(event SecurityEvent, query SecurityEventQuery) bool {
-	if query.Type != "" && event.Type != query.Type {
+	if query.DeletedOnly && event.DeletedAt == nil || !query.IncludeDeleted && !query.DeletedOnly && event.DeletedAt != nil {
 		return false
 	}
-	if query.ApplicationID != "" && event.ApplicationID != query.ApplicationID {
+	if !query.CursorOccurredAt.IsZero() && (event.OccurredAt.After(query.CursorOccurredAt) ||
+		event.OccurredAt.Equal(query.CursorOccurredAt) && (query.CursorID == "" || event.ID >= query.CursorID)) {
 		return false
 	}
-	if query.EnvironmentID != "" && event.EnvironmentID != query.EnvironmentID {
-		return false
+	return query.Scope.Allows(event.ApplicationID) && (query.ID == "" || query.ID == event.ID) &&
+		(query.Type == "" || query.Type == event.Type) &&
+		(query.ApplicationID == "" || query.ApplicationID == event.ApplicationID) &&
+		(query.EnvironmentID == "" || query.EnvironmentID == event.EnvironmentID) &&
+		(query.AgentID == "" || query.AgentID == event.AgentID) &&
+		(query.PolicyID == "" || query.PolicyID == event.PolicyID) &&
+		(query.Severity == "" || query.Severity == event.Severity) &&
+		(query.Hook == "" || query.Hook == event.Hook) &&
+		(query.OccurredAfter.IsZero() || !event.OccurredAt.Before(query.OccurredAfter)) &&
+		(query.OccurredBefore.IsZero() || !event.OccurredAt.After(query.OccurredBefore))
+}
+
+func listLimit(limit int) int {
+	if limit <= 0 {
+		return 500
 	}
-	if query.AgentID != "" && event.AgentID != query.AgentID {
-		return false
-	}
-	if query.PolicyID != "" && event.PolicyID != query.PolicyID {
-		return false
-	}
-	if query.Severity != "" && event.Severity != query.Severity {
-		return false
-	}
-	if query.Hook != "" && event.Hook != query.Hook {
-		return false
-	}
-	if !query.OccurredAfter.IsZero() && event.OccurredAt.Before(query.OccurredAfter) {
-		return false
-	}
-	if !query.OccurredBefore.IsZero() && event.OccurredAt.After(query.OccurredBefore) {
-		return false
-	}
-	return true
+	return min(limit, 1000)
 }

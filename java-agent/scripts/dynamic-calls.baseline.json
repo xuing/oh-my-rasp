@@ -5,16 +5,7 @@
   "java11": {},
   "java17": {},
   "java21": {
-   "io/ohmyrasp/agent/detect/CredentialDetector": {
-    "lambda": 3
-   },
-   "io/ohmyrasp/agent/detect/CredentialDetector$DefaultCredentialMatch": {
-    "record": 3
-   },
    "io/ohmyrasp/agent/detect/CredentialDetector$DefaultEncryptedCookieMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/CredentialDetector$EmptyCredentialBypassMatch": {
     "record": 3
    },
    "io/ohmyrasp/agent/detect/CredentialDetector$JwtDefaultSecretMatch": {
@@ -23,106 +14,31 @@
    "io/ohmyrasp/agent/detect/CredentialDetector$JwtTokenSource": {
     "record": 3
    },
-   "io/ohmyrasp/agent/detect/DeserializationDetector": {
-    "lambda": 1
-   },
-   "io/ohmyrasp/agent/detect/DetectorEngine": {
-    "lambda": 4
-   },
    "io/ohmyrasp/agent/detect/DetectorEngine$InternalResourceMatch": {
     "record": 3
    },
-   "io/ohmyrasp/agent/detect/DetectorEngine$ServerSideScriptPutMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/DetectorEngine$SetupStateResetMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/DetectorEngine$UploadFilenameOverrideMatch": {
-    "record": 3
-   },
    "io/ohmyrasp/agent/detect/FileAccessDetector": {
-    "lambda": 5
+    "lambda": 3
    },
    "io/ohmyrasp/agent/detect/FileAccessDetector$IncludeAttributeTarget": {
     "record": 3
    },
-   "io/ohmyrasp/agent/detect/HostFileMutationDetector": {
-    "lambda": 1
-   },
-   "io/ohmyrasp/agent/detect/JdbcDetector": {
-    "lambda": 3
-   },
-   "io/ohmyrasp/agent/detect/NetworkDestinationDetector": {
-    "lambda": 1
-   },
-   "io/ohmyrasp/agent/detect/ProcessDetector": {
-    "lambda": 2
-   },
-   "io/ohmyrasp/agent/detect/RemoteResourceDetector": {
-    "lambda": 1
-   },
-   "io/ohmyrasp/agent/detect/RequestConfigurationDetector": {
-    "lambda": 8
-   },
-   "io/ohmyrasp/agent/detect/RequestConfigurationDetector$DebugProcessLaunchMatch": {
+   "io/ohmyrasp/agent/detect/FileAccessDetector$SuppliedStack": {
     "record": 3
    },
-   "io/ohmyrasp/agent/detect/RequestConfigurationDetector$DynamicScriptConfigMatch": {
+   "io/ohmyrasp/agent/detect/RequestConfigurationDetector$DebugProcessLaunchMatch": {
     "record": 3
    },
    "io/ohmyrasp/agent/detect/RequestConfigurationDetector$DynamicScriptConfigValue": {
     "record": 3
    },
-   "io/ohmyrasp/agent/detect/RequestConfigurationDetector$MessageSelectorExpressionMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestConfigurationDetector$RequestJndiLookupMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestConfigurationDetector$SchedulerShellJobMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestDecoding": {
-    "lambda": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestExpressionDetector": {
-    "lambda": 4
-   },
-   "io/ohmyrasp/agent/detect/RequestExpressionDetector$ExpressionHeaderMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestExpressionDetector$JsonPatchExpressionMatch": {
-    "record": 3
-   },
    "io/ohmyrasp/agent/detect/RequestExpressionDetector$OgcFilterSqlInjectionMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestExpressionDetector$RequestExpressionParameterMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestExpressionDetector$RequestExpressionParameterNameMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestExpressionDetector$RequestExpressionPathMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestExpressionDetector$XmlTextField": {
     "record": 3
    },
    "io/ohmyrasp/agent/detect/RequestJson$JsonStringField": {
     "record": 3
    },
    "io/ohmyrasp/agent/detect/RequestJson$JsonStringToken": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestPayloadDetector": {
-    "lambda": 4
-   },
-   "io/ohmyrasp/agent/detect/RequestPayloadDetector$RequestXxePayloadMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestPayloadDetector$TypedParameterDeserializationMatch": {
     "record": 3
    },
    "io/ohmyrasp/agent/detect/RequestPayloadDetector$TypedParameterName": {
@@ -134,50 +50,8 @@
    "io/ohmyrasp/agent/detect/RequestPayloadDetector$TypedPayloadValue": {
     "record": 3
    },
-   "io/ohmyrasp/agent/detect/RequestPayloadDetector$XmlPolymorphicGadgetPayloadMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestPayloadDetector$XmlTypeCandidate": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestResourceDetector": {
-    "lambda": 4
-   },
-   "io/ohmyrasp/agent/detect/RequestResourceDetector$PlotCommandInjectionMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestResourceDetector$RemoteContentStreamMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestResourceDetector$RemoteImportScriptWriteMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestResourceDetector$RepositoryWebrootWriteMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestTemplateDetector": {
-    "lambda": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestTemplateDetector$TemplateLoaderEnableMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestTemplateDetector$TemplateParameterMatch": {
-    "record": 3
-   },
    "io/ohmyrasp/agent/detect/RequestTemplateDetector$TemplateSourceMatch": {
     "record": 3
-   },
-   "io/ohmyrasp/agent/detect/SerializedRequestState": {
-    "lambda": 1
-   },
-   "io/ohmyrasp/agent/detect/SerializedRequestState$SerializedClientStateMatch": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/SerializedRequestState$SerializedClientStatePayload": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/SqlRequestIndicators": {
-    "lambda": 2
    },
    "io/ohmyrasp/agent/detect/SqlRequestIndicators$SqlIdentifierInjectionMatch": {
     "record": 3
@@ -191,8 +65,29 @@
    "io/ohmyrasp/agent/hook/DeserializationGuard": {
     "lambda": 1
    },
-   "io/ohmyrasp/agent/hook/OhMyRaspHooks": {
-    "lambda": 22
+   "io/ohmyrasp/agent/hook/FileHooks": {
+    "lambda": 3
+   },
+   "io/ohmyrasp/agent/hook/FileHooks$GeneratedObservation": {
+    "record": 3
+   },
+   "io/ohmyrasp/agent/hook/FileHooks$ReadObservation": {
+    "record": 3
+   },
+   "io/ohmyrasp/agent/hook/FileHooks$UploadObservation": {
+    "record": 3
+   },
+   "io/ohmyrasp/agent/hook/HookSupport": {
+    "lambda": 2
+   },
+   "io/ohmyrasp/agent/hook/NetworkHooks$TransportObservation": {
+    "record": 3
+   },
+   "io/ohmyrasp/agent/hook/RequestHooks": {
+    "lambda": 1
+   },
+   "io/ohmyrasp/agent/hook/SqlHooks$SqlObservation": {
+    "record": 3
    },
    "io/ohmyrasp/agent/hook/Warmup": {
     "lambda": 1
@@ -206,11 +101,8 @@
    "io/ohmyrasp/agent/model/Detection": {
     "record": 3
    },
-   "io/ohmyrasp/agent/model/RequestContext": {
-    "lambda": 2
-   },
    "io/ohmyrasp/agent/policy/AgentPolicy": {
-    "lambda": 2
+    "lambda": 1
    },
    "io/ohmyrasp/agent/policy/AgentPolicy$PolicyConfig": {
     "record": 3
@@ -218,15 +110,11 @@
    "io/ohmyrasp/agent/policy/PolicyEvaluation": {
     "record": 3
    },
-   "io/ohmyrasp/agent/policy/PolicyRule": {
-    "lambda": 1
-   },
    "io/ohmyrasp/agent/policy/PolicyRule$PolicyCondition": {
-    "lambda": 8,
     "record": 3
    },
    "io/ohmyrasp/agent/runtime/AgentRuntime": {
-    "lambda": 6
+    "lambda": 1
    }
   }
  }

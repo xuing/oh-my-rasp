@@ -16,14 +16,15 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 36 {
-		t.Fatalf("expected 36 postgres migrations, got %d", len(got))
+	if len(got) != 37 {
+		t.Fatalf("expected 37 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
 		"CREATE EXTENSION IF NOT EXISTS citext",
 		"CREATE TABLE IF NOT EXISTS organizations",
 		"CREATE TABLE IF NOT EXISTS users",
+		"CREATE TABLE IF NOT EXISTS user_application_scopes",
 		"CREATE TABLE IF NOT EXISTS sessions",
 		"CREATE TABLE IF NOT EXISTS applications",
 		"CREATE TABLE IF NOT EXISTS environments",

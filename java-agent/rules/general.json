@@ -11,7 +11,7 @@
     "deleteFile_userinput": "A request-selected host entry escapes the configured deletion root. Exact absolute-path matches can also be selected explicitly by policy.",
     "deserialization_http_object_stream": "An explicitly selected policy governs reads from an ObjectInputStream constructed directly over a servlet input stream.",
     "deserialization_jms_object_message": "Object deserialization is correlated with a particular messaging or RPC transport.",
-    "deserialization_rmi_registry_bind": "The registry bind is observed in an RMI transport context with a proxy or reference type.",
+    "deserialization_rmi_registry_bind": "An explicit policy governs remote RMI Registry bind and rebind operations carrying a proxy or reference type.",
     "deserialization_rmi_transport": "Object deserialization is correlated with a particular messaging or RPC transport.",
     "deserialization_semantic_decision": "Optional semantic decision model evaluated suspicious deserialization context via the daemon broker.",
     "directory_reflect": "Explicit directory policy selects a dispatch mechanism or a filesystem location.",

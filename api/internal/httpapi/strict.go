@@ -18,7 +18,7 @@ type strictServer struct {
 }
 
 func (s *Server) openAPIStrictHandler() generated.ServerInterface {
-	return generated.NewStrictHandlerWithOptions(&strictServer{server: s}, nil, generated.StrictHTTPServerOptions{
+	return s.tenantHandler(generated.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {

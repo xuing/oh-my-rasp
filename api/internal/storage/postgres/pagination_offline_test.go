@@ -294,3 +294,10 @@ func TestPostgresDerivedOfflineAndFreshnessSQL(t *testing.T) {
 		t.Fatalf("unexpected attack freshness: %v", got)
 	}
 }
+
+func TestEventIDPredicate(t *testing.T) {
+	where, args := eventFilters(control.SecurityEventQuery{ID: "evt_old"})
+	if len(where) != 1 || where[0] != "id = $1" || len(args) != 1 || args[0] != "evt_old" {
+		t.Fatalf("unexpected id predicate %v with %v", where, args)
+	}
+}

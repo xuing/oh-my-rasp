@@ -1,0 +1,19 @@
+# A FileInputStream opens the fixture on the local filesystem, including the colon in its directory name.
+[[case]]
+name = "local-report-under-file-directory"
+kind = "benign"
+via = "request-sink"
+op = "file.read"
+args = { path = "file://reports/weekly.txt" }
+setup = { files = ["{tmp}/file:/reports/weekly.txt"] }
+
+[case.request]
+method = "GET"
+uri = "/reports/download"
+params = { file = ["file://reports/weekly.txt"] }
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

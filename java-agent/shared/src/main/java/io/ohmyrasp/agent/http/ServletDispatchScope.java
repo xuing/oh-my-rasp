@@ -66,6 +66,20 @@ public final class ServletDispatchScope<R, C> {
     return false;
   }
 
+  /** The two service overloads and the body reader may all decide the same request rule. */
+  public boolean firstRequestRule(long generation, String id, Object servletRequest) {
+    Saved<R, C> frame = active.get();
+    if (frame == null || servletRequest == null) return true;
+    frame.ruleRequest = servletRequest;
+    while (frame.parent != null && (frame.parent.ruleRequest == servletRequest
+        || frame.parent.servletRequest == servletRequest)) frame = frame.parent;
+    if (frame.reportedRules == null || frame.ruleGeneration != generation) {
+      frame.reportedRules = new java.util.HashSet<String>();
+      frame.ruleGeneration = generation;
+    }
+    return frame.reportedRules.add(id);
+  }
+
   /** Returns the lazily-attached semantic request trace for this servlet dispatch, or {@code null}. */
   public Object semanticTrace() {
     Saved<R, C> frame = active.get();
@@ -177,6 +191,9 @@ public final class ServletDispatchScope<R, C> {
     }
     java.util.List<Object> observations;
     Object semanticTrace;
+    Object ruleRequest;
+    long ruleGeneration;
+    java.util.Set<String> reportedRules;
     boolean genericService;
     boolean inspecting = true;
     final Object servletRequest;

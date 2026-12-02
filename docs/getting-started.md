@@ -104,7 +104,7 @@ GRAFANA_ADMIN_PASSWORD=
 OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD=
 ```
 
-Optional fields in `.env.example` include `OHMYRASP_BOOTSTRAP_APP_SECRET` and `OHMYRASP_METRICS_TOKEN` (when unset, `/metrics` is served unauthenticated and logs a startup warning).
+Optional fields in `.env.example` include `OHMYRASP_BOOTSTRAP_APP_SECRET` and `OHMYRASP_METRICS_TOKEN` (see [scrape access](subsystems/control-plane.md#application-entitlements)).
 
 ### Start the stack
 

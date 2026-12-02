@@ -12,8 +12,8 @@ import static io.ohmyrasp.agent.detect.RequestDecoding.addVariant;
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodeUnicodeEscapes;
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodedVariants;
 import static io.ohmyrasp.agent.detect.RequestExpressionDetector.dangerousParserHeaderExpression;
-import static io.ohmyrasp.agent.detect.RequestExpressionDetector.dangerousRequestExpressionValue;
-import static io.ohmyrasp.agent.detect.RequestExpressionDetector.requestExpressionParameterEngine;
+import static io.ohmyrasp.agent.rules.request.RequestExpressionRules.dangerousRequestExpressionValue;
+import static io.ohmyrasp.agent.rules.request.RequestExpressionRules.requestExpressionParameterEngine;
 
 import io.ohmyrasp.agent.http.ArchiveUploadPolicy;
 import io.ohmyrasp.agent.model.Detection;

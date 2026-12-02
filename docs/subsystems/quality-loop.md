@@ -11,6 +11,8 @@ OhMyRASP treats security precision, recall, runtime overhead, and structural hyg
 | Runtime performance and footprint | `0` backport `invokedynamic` sites, `0` lazy agent classloads in hooks, valid preloads, non-regressing startup and per-rule latency | [check-dynamic-calls.py](../../java-agent/scripts/check-dynamic-calls.py), [verify-preload.sh](../../deploy/shirudo/lib/verify-preload.sh), [bench-agent-startup.py](../../scripts/bench-agent-startup.py), [RuleTimer.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/telemetry/RuleTimer.java) |
 | Architecture and doc integrity | `0` doc drift, `0` schema/RBAC drift, and all shrink-only ratchets within ceiling | [gates.py](../../scripts/gates.py), [check-docs.py](../../scripts/check-docs.py), [ratchet_baseline.py](../../scripts/ratchet_baseline.py), [rbac-parity.ts](../../console/scripts/rbac-parity.ts) |
 
+The [nightly quality workflow](../../.github/workflows/quality-nightly.yml) runs the standard verifier and scorecard with benign rule-case selection. The [Spring Boot replay](../../java-agent/acceptance/benign/replay.sh) checks CRUD, search, multipart receipts and rendered reports against an uninstrumented baseline. The same acceptance runner exercises owner creation, lookup, update, search and deletion on the pinned upstream [Spring PetClinic REST image](https://github.com/spring-petclinic/spring-petclinic-rest). Both JSON reports record request counts, latency percentiles and differences from their corresponding baselines.
+
 ## Agent iteration workflow
 
 1. Capture a baseline scorecard before editing.

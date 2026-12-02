@@ -1,4 +1,4 @@
-"""Which primary rule ids a hook module can reach, worked out from the agents/java21 sources.
+"""Which primary rule ids a hook module can reach, worked out from the primary sources and the shared request classifiers they call.
 
 A rule id is reached when a method that names it as a string (to build a Detection) can run after some
 hook module injects a call to an OhMyRaspHooks entry method. The map is read, not run:
@@ -194,7 +194,9 @@ def _package_of(path: Path) -> str:
 
 @functools.cache
 def _agent_methods() -> tuple[Method, ...]:
-    return tuple(m for p in sorted(AGENT.rglob("*.java")) for m in methods(p, _package_of(p)))
+    request_rules = SHARED / "io" / "ohmyrasp" / "agent" / "rules" / "request"
+    return (tuple(m for p in sorted(AGENT.rglob("*.java")) for m in methods(p, _package_of(p)))
+            + tuple(m for p in sorted(request_rules.glob("*.java")) for m in methods(p, "detect")))
 
 
 @functools.cache
@@ -460,9 +462,9 @@ def request_body_sources() -> set[tuple[str, str, int]]:
 # reached, but with an empty body unless some reachable method supplies one. The request-body hooks supply it
 # (measured with the rule-cases probe: a body the handler reads through getInputStream() or getReader() fires them).
 BODY_ONLY = {
-    "request_json_patch_expression": "RequestExpressionDetector.jsonPatchExpression",
-    "request_message_selector_expression": "RequestConfigurationDetector.messageSelectorExpression",
-    "request_xml_polymorphic_gadget": "RequestPayloadDetector (xml polymorphic gadget, returns on a blank body)",
+    "request_json_patch_expression": "RequestExpressionRules.jsonPatchExpression",
+    "request_message_selector_expression": "RequestExpressionRules.messageSelectorExpression",
+    "request_xml_polymorphic_gadget": "RequestConfigPayloadRules.xmlPolymorphicGadget",
     "request_sql_identifier_injection": "SqlRequestIndicators.sqlRequestMetadata, called when the body is not blank",
     "request_sql_sort_injection": "SqlRequestIndicators.sqlRequestMetadata, called when the body is not blank",
 }

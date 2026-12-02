@@ -1301,9 +1301,6 @@ XML
   expect_body_contains "${protected_url}/xxl-job-admin/api" "xxl-job-hessian-api=" -X POST -H "Content-Type: x-application/hessian" --data-binary "$xxl_job_hessian_body"
   expect_body_contains "${protected_url}/rasp/policy/deserialization-xmlrpc-serialized" "XML-RPC extension declared"
   expect_body_contains "${protected_url}/webtools/control/xmlrpc" "ofbiz-xmlrpc=" -X POST -H "Content-Type: application/xml" --data-binary "$ofbiz_xmlrpc_report"
-  expect_block "$version" deserialization_rmi_registry_bind "${protected_url}/rasp/policy/deserialization-rmi-registry-bind"
-  expect_block "$version" deserialization_java_rmi_registry_bind "${protected_url}/rasp/policy/deserialization-rmi-registry-bind"
-  expect_block "$version" deserialization_java_rmi_registry_bind_bypass "${protected_url}/rasp/policy/deserialization-rmi-registry-bind-bypass"
   expect_block "$version" deserialization_polymorphic_type -G --data-urlencode "parser=fastjson" --data-urlencode "type=com.sun.rowset.JdbcRowSetImpl" "${protected_url}/rasp/deserialize/polymorphic"
   expect_block "$version" deserialization_fastjson_1224_autotype -X POST -H "Content-Type: application/json" --data-binary "$fastjson_1224_body" "${protected_url}/fastjson"
   expect_block "$version" deserialization_fastjson_cve_2017_18349_1224_autotype -X POST -H "Content-Type: application/json" --data-binary "$fastjson_1224_body" "${protected_url}/fastjson"
@@ -1448,7 +1445,6 @@ required_algorithms=(
   deserialization_jms_object_message
   deserialization_signed_object
   deserialization_session_file
-  deserialization_rmi_registry_bind
   deserialization_polymorphic_type
   xml_decoder_runtime
   xml_decoder_webshell

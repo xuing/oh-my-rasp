@@ -42,7 +42,7 @@ func (s *MemoryStore) ListAgents(_ context.Context, queries ...AgentQuery) ([]Ag
 	now := s.now().UTC()
 	agents := make([]Agent, 0, len(s.agents))
 	for _, agent := range s.agents {
-		if query.ApplicationID != "" && agent.ApplicationID != query.ApplicationID {
+		if !query.Scope.Matches(agent.ApplicationID, query.ApplicationID) {
 			continue
 		}
 		if query.EnvironmentID != "" && agent.EnvironmentID != query.EnvironmentID {
@@ -116,7 +116,7 @@ func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret s
 		return Agent{}, ErrUnauthorized
 	}
 	env, ok := s.environments[input.EnvironmentID]
-	if !ok {
+	if !ok || env.ApplicationID != appID {
 		return Agent{}, ErrNotFound
 	}
 	if env.PolicyID != "" && env.PolicyVersion > 0 {
@@ -229,7 +229,9 @@ func NormalizeAgentQuery(query AgentQuery) AgentQuery {
 	return query
 }
 
-func NormalizeAgentIDs(ids []string) []string {
+func NormalizeAgentIDs(ids []string) []string { return normalizedIDs(ids) }
+
+func normalizedIDs(ids []string) []string {
 	seen := map[string]struct{}{}
 	result := make([]string, 0, len(ids))
 	for _, id := range ids {

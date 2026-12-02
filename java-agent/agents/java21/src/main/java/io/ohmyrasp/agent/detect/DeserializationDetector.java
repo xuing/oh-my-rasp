@@ -76,8 +76,8 @@ public final class DeserializationDetector {
 	        Map<String, String> details = new LinkedHashMap<>();
 	        details.put("class", normalized);
 	        details.put("transport", clusterTransport.orElseThrow());
-	        clusterSecurityInterceptorFrame(stackClassNames)
-	            .ifPresent(interceptor -> details.put("securityInterceptor", interceptor));
+	        var interceptor = clusterSecurityInterceptorFrame(stackClassNames);
+                if (interceptor.isPresent()) details.put("securityInterceptor", interceptor.get());
 	        return Optional.of(
 	            Detection.log(
 	                "deserialization",

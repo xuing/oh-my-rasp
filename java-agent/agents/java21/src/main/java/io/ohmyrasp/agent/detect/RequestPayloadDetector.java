@@ -1,14 +1,15 @@
 package io.ohmyrasp.agent.detect;
 
+import io.ohmyrasp.agent.rules.request.RequestExpressionRules;
+import io.ohmyrasp.agent.rules.request.RequestConfigPayloadRules;
+import static io.ohmyrasp.agent.rules.request.RequestExpressionRules.xxePayloadScheme;
 import static io.ohmyrasp.agent.detect.DeserializationTypes.dangerousPolymorphicType;
 import static io.ohmyrasp.agent.detect.DeserializationTypes.normalizeJavaTypeName;
-import static io.ohmyrasp.agent.detect.DeserializationTypes.xmlGadgetClassPriority;
 import static io.ohmyrasp.agent.detect.DetectorStrings.abbreviate;
 import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
 import static io.ohmyrasp.agent.detect.DetectorStrings.percentDecode;
 import static io.ohmyrasp.agent.detect.JdbcDetector.h2JdbcInitConfig;
 import static io.ohmyrasp.agent.detect.RemoteResourceDetector.JNDI_LOOKUP_PROTOCOLS;
-import static io.ohmyrasp.agent.detect.RequestDecoding.decodeXmlCharacterReferences;
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodedVariants;
 import static io.ohmyrasp.agent.detect.RequestValues.redactBodyRequest;
 
@@ -19,14 +20,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /** XML entity and polymorphic binding request rules. */
 final class RequestPayloadDetector {
-  private static final Pattern REQUEST_XXE_EXTERNAL_ENTITY =
-      Pattern.compile(
-          "(?is)<!\\s*DOCTYPE\\b.{0,4096}<!\\s*ENTITY\\b.{0,1024}\\b(?:SYSTEM|PUBLIC)\\b.{0,512}['\"]\\s*([a-z][a-z0-9.+-]{0,20}):");
 
   private static final Pattern REQUEST_TYPED_PARAMETER_CLASS =
       Pattern.compile(
@@ -46,81 +43,15 @@ final class RequestPayloadDetector {
   private static final Pattern TYPED_PAYLOAD_REMOTE_NAMING_URL =
       Pattern.compile("(?is)\\b(ldap|ldaps|rmi|iiop|corba|corbaname|corbaloc)://[^\\s\"'<>]+");
 
-  private static final Pattern XML_PAYLOAD_CLASS_ATTRIBUTE =
-      Pattern.compile(
-          "(?is)\\b(?:class|type|classname|className|javaClass)\\s*=\\s*['\"]([^'\"<>]{1,512})['\"]");
-
-  private static final Pattern XML_PAYLOAD_CLASS_ELEMENT =
-      Pattern.compile(
-          "(?is)<\\s*(?:[A-Za-z0-9_.-]+:)?(?:class|type|classname|className|javaClass)\\b[^>]*>"
-              + "\\s*([^<\\s]{1,512})\\s*</\\s*(?:[A-Za-z0-9_.-]+:)?"
-              + "(?:class|type|classname|className|javaClass)\\s*>");
-
-  private static final Pattern XML_PAYLOAD_JAVA_TYPE_TAG =
-      Pattern.compile("(?is)<\\s*/?\\s*([A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*){1,80})\\b");
-
-  private static final Set<String> XXE_EXTERNAL_ENTITY_PROTOCOLS =
-      Set.of("file", "jar", "http", "https", "ftp", "gopher", "ldap", "rmi", "netdoc");
-
   private RequestPayloadDetector() {}
 
   static Optional<Detection> binding(RequestContext request) {
-    Optional<RequestXxePayloadMatch> xxePayload = requestXxePayload(request);
-    if (xxePayload.isPresent()) {
-      RequestXxePayloadMatch match = xxePayload.orElseThrow();
-      RequestContext redactedRequest = redactXxePayloadRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_xxe_payload",
-              90,
-              "Request parameter carries an external XML entity payload",
-              redactedRequest,
-              Map.of(
-                  "parameter", match.parameter(),
-                  "scheme", match.scheme(),
-                  "xmlLength", String.valueOf(match.xmlLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
-    Optional<TypedParameterDeserializationMatch> typedParameter =
-        typedParameterDeserialization(request);
-    if (typedParameter.isPresent()) {
-      TypedParameterDeserializationMatch match = typedParameter.orElseThrow();
-      RequestContext redactedRequest = redactTypedParameterDeserializationRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_typed_parameter_deserialization",
-              92,
-              "Request parameter declares a dangerous Java binding type",
-              redactedRequest,
-              Map.of(
-                  "parameter", match.parameter(),
-                  "class", match.className(),
-                  "valueLength", String.valueOf(match.valueLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
-    Optional<XmlPolymorphicGadgetPayloadMatch> xmlGadgetPayload =
-        xmlPolymorphicGadgetPayload(request);
-    if (xmlGadgetPayload.isPresent()) {
-      XmlPolymorphicGadgetPayloadMatch match = xmlGadgetPayload.orElseThrow();
-      RequestContext redactedRequest = redactBodyRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_xml_polymorphic_gadget",
-              93,
-              "XML request payload declares a dangerous polymorphic gadget type",
-              redactedRequest,
-              Map.of(
-                  "class", match.className(),
-                  "source", match.source(),
-                  "bodyLength", String.valueOf(match.bodyLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
+    var xxePayload = RequestExpressionRules.xxePayload(request);
+    if (xxePayload != null) return Optional.of(RequestValues.finding(xxePayload, redactXxePayloadRequest(request)));
+    var typedParameter = RequestConfigPayloadRules.typedParameterDeserialization(request);
+    if (typedParameter != null) return Optional.of(RequestValues.finding(typedParameter, redactTypedParameterDeserializationRequest(request)));
+    var xmlGadgetPayload = RequestConfigPayloadRules.xmlPolymorphicGadget(request);
+    if (xmlGadgetPayload != null) return Optional.of(RequestValues.finding(xmlGadgetPayload, redactBodyRequest(request)));
     Optional<TypedPayloadDeserializationMatch> typedPayload =
         typedPayloadDeserialization(request);
     if (typedPayload.isPresent()) {
@@ -145,11 +76,6 @@ final class RequestPayloadDetector {
     return Optional.empty();
   }
 
-  private record RequestXxePayloadMatch(String parameter, String scheme, int xmlLength) {}
-
-  private record TypedParameterDeserializationMatch(
-      String parameter, String className, int valueLength) {}
-
   private record TypedParameterName(String parameter, String className) {}
 
   private record TypedPayloadDeserializationMatch(
@@ -157,58 +83,20 @@ final class RequestPayloadDetector {
 
   private record TypedPayloadValue(String className, String trigger) {}
 
-  private record XmlPolymorphicGadgetPayloadMatch(
-      String className, String source, int bodyLength) {}
-
-  private record XmlTypeCandidate(String className, String source) {}
-
-  private static Optional<RequestXxePayloadMatch> requestXxePayload(RequestContext request) {
-    if (request == null || !request.active() || request.parameters().isEmpty()) {
-      return Optional.empty();
-    }
-    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      for (String value : entry.getValue() == null ? List.<String>of() : entry.getValue()) {
-        String scheme = xxePayloadScheme(value);
-        if (!scheme.isBlank()) {
-          return Optional.of(
-              new RequestXxePayloadMatch(
-                  entry.getKey(), scheme, value == null ? 0 : value.length()));
-        }
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static String xxePayloadScheme(String value) {
-    if (value == null || value.isBlank()) {
-      return "";
-    }
-    String decoded = decodeXmlCharacterReferences(percentDecode(value));
-    var matcher = REQUEST_XXE_EXTERNAL_ENTITY.matcher(decoded);
-    while (matcher.find()) {
-      String scheme = lower(matcher.group(1));
-      if (XXE_EXTERNAL_ENTITY_PROTOCOLS.contains(scheme)) {
-        return scheme;
-      }
-    }
-    return "";
-  }
-
   private static RequestContext redactXxePayloadRequest(RequestContext request) {
     if (request == null) {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                redactedValues.add(xxePayloadScheme(value).isBlank() ? value : "[redacted]");
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        redactedValues.add(xxePayloadScheme(value).isBlank() ? value : "[redacted]");
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -233,28 +121,6 @@ final class RequestPayloadDetector {
       }
     }
     return String.join("&", parts);
-  }
-
-  private static Optional<TypedParameterDeserializationMatch> typedParameterDeserialization(
-      RequestContext request) {
-    if (request == null || !request.active() || request.parameters().isEmpty()) {
-      return Optional.empty();
-    }
-    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      Optional<TypedParameterName> typedName = typedParameterName(entry.getKey());
-      if (typedName.isEmpty()) {
-        continue;
-      }
-      for (String value : entry.getValue() == null ? List.<String>of() : entry.getValue()) {
-        if (value != null && !value.isBlank()) {
-          TypedParameterName match = typedName.orElseThrow();
-          return Optional.of(
-              new TypedParameterDeserializationMatch(
-                  match.parameter(), match.className(), value.length()));
-        }
-      }
-    }
-    return Optional.empty();
   }
 
   private static Optional<TypedParameterName> typedParameterName(String rawName) {
@@ -288,20 +154,19 @@ final class RequestPayloadDetector {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              if (typedParameterName(name).isEmpty()) {
-                parameters.put(name, values == null ? List.of() : values);
-                return;
-              }
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                redactedValues.add(value == null || value.isBlank() ? value : "[redacted]");
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      if (typedParameterName(name).isEmpty()) {
+        parameters.put(name, values == null ? List.of() : values);
+        continue;
+      }
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        redactedValues.add(value == null || value.isBlank() ? value : "[redacted]");
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -346,10 +211,10 @@ final class RequestPayloadDetector {
       }
     }
     Optional<TypedPayloadValue> bodyPayload = typedPayloadValue(request.body());
-    return bodyPayload.map(
-        match ->
-            new TypedPayloadDeserializationMatch(
-                "body", "body", match.className(), match.trigger(), request.body().length()));
+    if (bodyPayload.isEmpty()) return Optional.empty();
+    var match = bodyPayload.get();
+    return Optional.of(new TypedPayloadDeserializationMatch(
+        "body", "body", match.className(), match.trigger(), request.body().length()));
   }
 
   private static Optional<TypedPayloadValue> typedPayloadValue(String value) {
@@ -446,79 +311,6 @@ final class RequestPayloadDetector {
     return Optional.empty();
   }
 
-  private static Optional<XmlPolymorphicGadgetPayloadMatch> xmlPolymorphicGadgetPayload(
-      RequestContext request) {
-    if (request == null || !request.active() || request.body().isBlank()) {
-      return Optional.empty();
-    }
-    String body = request.body();
-    String contentType = lower(request.header("content-type").orElse(""));
-    for (String variant : decodedVariants(body)) {
-      if (!looksLikeXmlPayload(variant, contentType)) {
-        continue;
-      }
-      XmlPolymorphicGadgetPayloadMatch best = null;
-      int bestPriority = Integer.MAX_VALUE;
-      for (XmlTypeCandidate candidate : xmlTypeCandidates(variant)) {
-        Optional<String> className = dangerousTypedPayloadClassCandidate(candidate.className());
-        if (className.isPresent()) {
-          String matchedClass = className.orElseThrow();
-          int priority = xmlGadgetClassPriority(matchedClass);
-          if (priority < bestPriority) {
-            bestPriority = priority;
-            best =
-                new XmlPolymorphicGadgetPayloadMatch(
-                    matchedClass, candidate.source(), body.length());
-            if (bestPriority == 0) {
-              return Optional.of(best);
-            }
-          }
-        }
-      }
-      if (best != null) {
-        return Optional.of(best);
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static boolean looksLikeXmlPayload(String value, String contentType) {
-    if (value == null || value.isBlank()) {
-      return false;
-    }
-    String trimmed = value.stripLeading();
-    if (!trimmed.startsWith("<")) {
-      return false;
-    }
-    return contentType.isBlank()
-        || contentType.contains("xml")
-        || trimmed.startsWith("<?xml")
-        || trimmed.regionMatches(true, 0, "<map", 0, "<map".length())
-        || trimmed.regionMatches(true, 0, "<list", 0, "<list".length())
-        || trimmed.regionMatches(true, 0, "<set", 0, "<set".length())
-        || trimmed.regionMatches(true, 0, "<object", 0, "<object".length());
-  }
-
-  private static List<XmlTypeCandidate> xmlTypeCandidates(String xml) {
-    if (xml == null || xml.isBlank()) {
-      return List.of();
-    }
-    var candidates = new ArrayList<XmlTypeCandidate>();
-    var attributeMatcher = XML_PAYLOAD_CLASS_ATTRIBUTE.matcher(xml);
-    while (attributeMatcher.find()) {
-      candidates.add(new XmlTypeCandidate(attributeMatcher.group(1), "xml-class-attribute"));
-    }
-    var elementMatcher = XML_PAYLOAD_CLASS_ELEMENT.matcher(xml);
-    while (elementMatcher.find()) {
-      candidates.add(new XmlTypeCandidate(elementMatcher.group(1), "xml-class-element"));
-    }
-    var tagMatcher = XML_PAYLOAD_JAVA_TYPE_TAG.matcher(xml);
-    while (tagMatcher.find()) {
-      candidates.add(new XmlTypeCandidate(tagMatcher.group(1), "xml-java-tag"));
-    }
-    return List.copyOf(candidates);
-  }
-
   private static Optional<String> typedPayloadTrigger(String value) {
     Optional<String> namingScheme = remoteNamingUrlScheme(value);
     if (namingScheme.isPresent()) {
@@ -553,17 +345,16 @@ final class RequestPayloadDetector {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                redactedValues.add(
-                    typedPayloadValue(value).isPresent() ? "[redacted]" : value);
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        redactedValues.add(
+            typedPayloadValue(value).isPresent() ? "[redacted]" : value);
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),

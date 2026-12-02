@@ -3,12 +3,23 @@ package control
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
+
+type OperatorStore interface {
+	Login(ctx context.Context, email string, password string) (Session, User, error)
+	Logout(ctx context.Context, token string) error
+	UserForToken(ctx context.Context, token string) (User, error)
+	ListUsers(ctx context.Context, queries ...UserQuery) ([]User, error)
+	CreateUser(ctx context.Context, actorID string, input User, password string) (User, error)
+	UpdateUser(ctx context.Context, actorID string, userID string, input User) (User, error)
+	HasRestrictedOperators(context.Context) (bool, error)
+}
 
 func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
 	s.mu.Lock()
@@ -22,7 +33,7 @@ func (s *MemoryStore) Login(_ context.Context, email string, password string) (S
 			}
 			s.sessions[session.Token] = session
 			s.audit(user.ID, "auth.login", "session", map[string]any{"email": email})
-			return session, user, nil
+			return session, publicUser(user), nil
 		}
 	}
 	return Session{}, User{}, ErrUnauthorized
@@ -54,7 +65,7 @@ func (s *MemoryStore) UserForToken(_ context.Context, token string) (User, error
 	if !ok || user.DisabledAt != nil {
 		return User{}, ErrUnauthorized
 	}
-	return user, nil
+	return publicUser(user), nil
 }
 
 func (s *MemoryStore) ListUsers(_ context.Context, queries ...UserQuery) ([]User, error) {
@@ -87,6 +98,12 @@ func (s *MemoryStore) CreateUser(_ context.Context, actorID string, input User, 
 			return User{}, fmt.Errorf("%w: user email already exists", ErrInvalid)
 		}
 	}
+	if err := s.validateScopes(user.AllowedApplicationIDs); err != nil {
+		return User{}, err
+	}
+	if len(user.AllowedApplicationIDs) == 0 {
+		user.AllowedApplicationIDs = nil
+	}
 	user.ID = newID("usr")
 	passwordHash, err := hashMemoryPassword(password)
 	if err != nil {
@@ -94,7 +111,7 @@ func (s *MemoryStore) CreateUser(_ context.Context, actorID string, input User, 
 	}
 	user.PasswordHash = passwordHash
 	s.users[user.ID] = user
-	s.audit(actorID, "user.create", user.ID, map[string]any{"email": user.Email, "roles": rolesAsStrings(user.Roles)})
+	s.audit(actorID, "user.create", user.ID, map[string]any{"email": user.Email, "roles": RoleStrings(user.Roles)})
 	return publicUser(user), nil
 }
 
@@ -113,9 +130,16 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actorID string, userID strin
 		if user.DisabledAt != nil {
 			return User{}, fmt.Errorf("%w: cannot disable your own user", ErrInvalid)
 		}
-		if !hasRole(user.Roles, RoleAdmin) {
+		if !slices.Contains(user.Roles, RoleAdmin) {
 			return User{}, fmt.Errorf("%w: cannot remove your own admin role", ErrInvalid)
 		}
+	}
+	if user.AllowedApplicationIDs == nil {
+		user.AllowedApplicationIDs = current.AllowedApplicationIDs
+	} else if err := s.validateScopes(user.AllowedApplicationIDs); err != nil {
+		return User{}, err
+	} else if len(user.AllowedApplicationIDs) == 0 {
+		user.AllowedApplicationIDs = nil
 	}
 	rolesChanged := !RolesEqual(current.Roles, user.Roles)
 	user.ID = userID
@@ -130,34 +154,29 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actorID string, userID strin
 			}
 		}
 	}
-	s.audit(actorID, "user.update", userID, map[string]any{"email": user.Email, "roles": rolesAsStrings(user.Roles), "disabled": user.DisabledAt != nil})
+	s.audit(actorID, "user.update", userID, map[string]any{"email": user.Email, "roles": RoleStrings(user.Roles), "disabled": user.DisabledAt != nil})
 	return publicUser(user), nil
 }
 
 func PrepareUser(input User, password string, now time.Time) (User, string, error) {
 	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
-	input.Name = strings.TrimSpace(input.Name)
 	password = strings.TrimSpace(password)
-	if input.Email == "" || !strings.Contains(input.Email, "@") {
+	if !strings.Contains(input.Email, "@") {
 		return User{}, "", fmt.Errorf("%w: user email is required", ErrInvalid)
-	}
-	if input.Name == "" {
-		return User{}, "", fmt.Errorf("%w: user name is required", ErrInvalid)
 	}
 	if len(password) < 8 {
 		return User{}, "", fmt.Errorf("%w: user password must be at least 8 characters", ErrInvalid)
 	}
-	roles, err := NormalizeUserRoles(input.Roles)
+	input, err := PrepareUserUpdate(input, now)
 	if err != nil {
 		return User{}, "", err
 	}
-	input.Roles = roles
 	input.CreatedAt = now
-	input.UpdatedAt = now
 	return input, password, nil
 }
 
 func PrepareUserUpdate(input User, now time.Time) (User, error) {
+	input.AllowedApplicationIDs = slices.Clone(input.AllowedApplicationIDs)
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" {
 		return User{}, fmt.Errorf("%w: user name is required", ErrInvalid)
@@ -200,10 +219,10 @@ func NormalizeUserQuery(input UserQuery) (UserQuery, error) {
 	input.Search = strings.ToLower(strings.TrimSpace(input.Search))
 	input.Role = strings.ToLower(strings.TrimSpace(input.Role))
 	input.Status = strings.ToLower(strings.TrimSpace(input.Status))
-	if input.Role != "" && !contains([]string{"admin", "security_engineer", "viewer"}, input.Role) {
+	if input.Role != "" && !validHumanRole(Role(input.Role)) {
 		return UserQuery{}, fmt.Errorf("%w: user role filter is not supported", ErrInvalid)
 	}
-	if input.Status != "" && !contains([]string{"active", "disabled"}, input.Status) {
+	if input.Status != "" && !slices.Contains([]string{"active", "disabled"}, input.Status) {
 		return UserQuery{}, fmt.Errorf("%w: user status filter is not supported", ErrInvalid)
 	}
 	return input, nil
@@ -216,7 +235,7 @@ func userMatchesQuery(user User, query UserQuery) bool {
 			return false
 		}
 	}
-	if query.Role != "" && !hasRole(user.Roles, Role(query.Role)) {
+	if query.Role != "" && !slices.Contains(user.Roles, Role(query.Role)) {
 		return false
 	}
 	if query.Status == "active" && user.DisabledAt != nil {
@@ -233,33 +252,12 @@ func validHumanRole(role Role) bool {
 }
 
 func RolesEqual(a []Role, b []Role) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	counts := make(map[Role]int, len(a))
-	for _, r := range a {
-		counts[r]++
-	}
-	for _, r := range b {
-		if counts[r] == 0 {
-			return false
-		}
-		counts[r]--
-	}
-	return true
-}
-
-func hasRole(roles []Role, role Role) bool {
-	for _, candidate := range roles {
-		if candidate == role {
-			return true
-		}
-	}
-	return false
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 func publicUser(user User) User {
 	user.PasswordHash = ""
+	user.AllowedApplicationIDs = slices.Clone(user.AllowedApplicationIDs)
 	return user
 }
 
@@ -283,10 +281,30 @@ func verifyMemoryPassword(passwordHash string, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) == nil
 }
 
-func rolesAsStrings(roles []Role) []string {
+func RoleStrings(roles []Role) []string {
 	out := make([]string, 0, len(roles))
 	for _, role := range roles {
 		out = append(out, string(role))
 	}
 	return out
+}
+
+func (s *MemoryStore) validateScopes(ids []string) error {
+	for _, id := range ids {
+		if _, ok := s.applications[id]; !ok {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+func (s *MemoryStore) HasRestrictedOperators(context.Context) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, u := range s.users {
+		if u.AllowedApplicationIDs != nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }

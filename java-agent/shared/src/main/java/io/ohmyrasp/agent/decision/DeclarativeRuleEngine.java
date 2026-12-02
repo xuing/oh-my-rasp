@@ -76,29 +76,26 @@ public final class DeclarativeRuleEngine {
    */
   public static DeclarativeRuleEngine fromControlAndPolicy(
       List<DeclarativeRule> controlRules, String rawPolicyJson) {
-    List<DeclarativeRule> policyRules = parsePolicyDeclarativeRules(rawPolicyJson);
-    boolean hasControl = controlRules != null && !controlRules.isEmpty();
-    boolean hasPolicy = !policyRules.isEmpty();
-    if (!hasControl && !hasPolicy) {
-      return EMPTY;
-    }
+    return mergeLists(controlRules, parsePolicyDeclarativeRules(rawPolicyJson));
+  }
+
+  public static DeclarativeRuleEngine mergeControlRules(List<DeclarativeRule> controlRules, DeclarativeRuleEngine policy) {
+    if (controlRules == null || controlRules.isEmpty()) return policy;
+    return mergeLists(controlRules, policy.rules());
+  }
+
+  private static DeclarativeRuleEngine mergeLists(List<DeclarativeRule> controlRules, List<DeclarativeRule> policyRules) {
+    if (controlRules == null) controlRules = Collections.emptyList();
+    if (controlRules.isEmpty() && policyRules.isEmpty()) return EMPTY;
     List<DeclarativeRule> merged = new ArrayList<DeclarativeRule>();
     Set<String> seen = new HashSet<String>();
-    if (hasControl) {
-      for (int i = 0; i < controlRules.size() && merged.size() < MAX_RULES; i++) {
-        DeclarativeRule r = controlRules.get(i);
-        if (r != null && seen.add(r.id)) {
-          merged.add(r);
-        }
-      }
+    for (int i = 0; i < controlRules.size() && merged.size() < MAX_RULES; i++) {
+      DeclarativeRule r = controlRules.get(i);
+      if (r != null && seen.add(r.id)) merged.add(r);
     }
-    if (hasPolicy) {
-      for (int i = 0; i < policyRules.size() && merged.size() < MAX_RULES; i++) {
-        DeclarativeRule r = policyRules.get(i);
-        if (r != null && seen.add(r.id)) {
-          merged.add(r);
-        }
-      }
+    for (int i = 0; i < policyRules.size() && merged.size() < MAX_RULES; i++) {
+      DeclarativeRule r = policyRules.get(i);
+      if (r != null && seen.add(r.id)) merged.add(r);
     }
     return merged.isEmpty() ? EMPTY : new DeclarativeRuleEngine(merged);
   }
@@ -214,28 +211,22 @@ public final class DeclarativeRuleEngine {
     }
     List<DeclarativeRule.Condition> all = new ArrayList<DeclarativeRule.Condition>();
     if (explicitConditions != null) {
-      for (int i = 0; i < explicitConditions.size() && all.size() < DeclarativeRule.MAX_CONDITIONS; i++) {
-        if (explicitConditions.get(i) != null) {
-          all.add(explicitConditions.get(i));
-        }
+      for (int i = 0; i < explicitConditions.size(); i++) {
+        if (explicitConditions.get(i) == null || all.size() >= DeclarativeRule.MAX_CONDITIONS) return null;
+        all.add(explicitConditions.get(i));
       }
     }
     if (expression != null && !expression.trim().isEmpty()) {
       List<DeclarativeRule.Condition> fromExpr = parseExpression(expression);
-      for (int i = 0; i < fromExpr.size() && all.size() < DeclarativeRule.MAX_CONDITIONS; i++) {
+      if (fromExpr.isEmpty() || fromExpr.size() + all.size() > DeclarativeRule.MAX_CONDITIONS) return null;
+      for (int i = 0; i < fromExpr.size(); i++) {
         all.add(fromExpr.get(i));
       }
     }
     if (all.isEmpty()) {
       return null;
     }
-    if (requireDeclarativeHint
-        && !"declarative".equalsIgnoreCase(rawType == null ? "" : rawType.trim())
-        && (explicitConditions == null || explicitConditions.isEmpty())) {
-      // Cloud policy rules without type="declarative" or "when" still activate when their
-      // expression compiled cleanly into declarative predicates (arg/stack/request.*).
-      // (Non-declarative built-in rules like `algorithm == "sql_userinput"` return empty from parseExpression.)
-    }
+    if (requireDeclarativeHint && "builtin".equalsIgnoreCase(rawType)) return null;
     String id = sanitizeId(rawId, hookIndex);
     if (id == null) {
       return null;
@@ -374,7 +365,11 @@ public final class DeclarativeRuleEngine {
     if (valuePart.isEmpty()) {
       return null;
     }
-    String unquoted = unquoteValue(valuePart);
+    return compilePredicate(fieldToken, opToken, unquoteValue(valuePart));
+  }
+
+  static DeclarativeRule.Condition compilePredicate(String fieldToken, String opToken, String unquoted) {
+    if (fieldToken == null) return null;
     String lowerField = fieldToken.toLowerCase(Locale.ROOT);
     // Normalize dotted shorthand fields (arg.contains, arg.starts_with, arg.matches, stack.contains, stack.prefix)
     if (lowerField.startsWith("arg.")) {

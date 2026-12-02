@@ -29,6 +29,7 @@ export interface components {
       items: components["schemas"]["User"][];
     };
     User: {
+      allowed_application_ids?: string[];
       id: string;
       email: string;
       name: string;
@@ -38,12 +39,14 @@ export interface components {
       disabled_at?: string;
     };
     UserCreate: {
+      allowed_application_ids?: string[];
       email: string;
       name: string;
       password: string;
       roles: ("admin" | "security_engineer" | "viewer")[];
     };
     UserUpdate: {
+      allowed_application_ids?: string[];
       name: string;
       roles: ("admin" | "security_engineer" | "viewer")[];
       disabled: boolean;
@@ -132,6 +135,7 @@ export interface components {
       runtime_state?: components["schemas"]["AgentRuntimeState"];
     };
     PolicySetInput: {
+      application_id?: string;
       name: string;
       description?: string;
     };
@@ -139,6 +143,7 @@ export interface components {
       items: components["schemas"]["PolicySet"][];
     };
     PolicySet: {
+      application_id?: string;
       id: string;
       name: string;
       description: string;
@@ -162,7 +167,16 @@ export interface components {
       published_at?: string;
       config?: components["schemas"]["ApplicationConfig"];
     };
+    RuleType: "builtin" | "declarative";
+    RulePredicate: {
+      field: string;
+      op: string;
+      value: string;
+    };
     Rule: {
+      type?: components["schemas"]["RuleType"];
+      outside_request?: boolean;
+      when?: components["schemas"]["RulePredicate"][];
       id: string;
       name: string;
       hook: string;
@@ -180,6 +194,9 @@ export interface components {
       rules: components["schemas"]["RuleInput"][];
     };
     RuleInput: {
+      type?: components["schemas"]["RuleType"];
+      outside_request?: boolean;
+      when?: components["schemas"]["RulePredicate"][];
       id?: string;
       name: string;
       hook: string;

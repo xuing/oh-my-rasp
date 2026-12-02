@@ -5,14 +5,12 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/declarative"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 func (s *strictServer) GetApiV1Policies(ctx context.Context, _ generated.GetApiV1PoliciesRequestObject) (generated.GetApiV1PoliciesResponseObject, error) {
-	// TODO(tenant-isolation): scope policies to the caller's tenant instead of
-	// listing all policy sets. Tracked as finding no-application-tenant-isolation
-	// (deferred to a dedicated PR).
-	policies, err := s.server.store.ListPolicies(ctx)
+	policies, err := s.visiblePolicies(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +27,7 @@ func (s *strictServer) PostApiV1Policies(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
-	input := control.PolicySet{Name: request.Body.Name}
+	input := control.PolicySet{ApplicationID: stringFromPointer(request.Body.ApplicationId), Name: request.Body.Name}
 	if request.Body.Description != nil {
 		input.Description = *request.Body.Description
 	}
@@ -141,7 +139,7 @@ func openAPIPolicySet(policy control.PolicySet) generated.PolicySet {
 		active = &converted
 	}
 	return generated.PolicySet{
-		Id:          policy.ID,
+		ApplicationId: optionalString(policy.ApplicationID), Id: policy.ID,
 		Name:        policy.Name,
 		Description: policy.Description,
 		CreatedAt:   policy.CreatedAt,
@@ -182,7 +180,21 @@ func openAPIPolicyVersion(version control.PolicyVersion) generated.PolicyVersion
 func openAPIRules(rules []control.Rule) []generated.Rule {
 	result := make([]generated.Rule, 0, len(rules))
 	for _, rule := range rules {
+		var kind *generated.RuleType
+		if rule.Type != "" {
+			value := generated.RuleType(rule.Type)
+			kind = &value
+		}
+		var when *[]generated.RulePredicate
+		if rule.When != nil {
+			predicates := make([]generated.RulePredicate, len(rule.When))
+			for i, p := range rule.When {
+				predicates[i] = generated.RulePredicate(p)
+			}
+			when = &predicates
+		}
 		result = append(result, generated.Rule{
+			Type: kind, OutsideRequest: rule.OutsideRequest, When: when,
 			Id:          rule.ID,
 			Name:        rule.Name,
 			Hook:        rule.Hook,
@@ -210,6 +222,15 @@ func controlRuleFromOpenAPI(rule generated.RuleInput) control.Rule {
 		Name:       rule.Name,
 		Hook:       rule.Hook,
 		Expression: rule.Expression,
+	}
+	output.OutsideRequest = rule.OutsideRequest
+	if rule.Type != nil {
+		output.Type = string(*rule.Type)
+	}
+	if rule.When != nil {
+		for _, p := range *rule.When {
+			output.When = append(output.When, declarative.Predicate(p))
+		}
 	}
 	if rule.Id != nil {
 		output.ID = *rule.Id
