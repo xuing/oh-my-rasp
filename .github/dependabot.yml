@@ -155,7 +155,6 @@ updates:
       - /java-agent/playgrounds/jakarta
       - /java-agent/playgrounds/java11-jakarta
       - /java-agent/playgrounds/java17-jakarta
-      - /java-agent/playgrounds/spring-body
     schedule:
       interval: daily
       time: "03:45"
@@ -166,6 +165,23 @@ updates:
         versions: [">=6.1.0"]
     groups:
       servlet6-compatible:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # Spring Boot 4.x requires Servlet 6.1 and removed spring-boot-starter-undertow.
+  # Keep the Tomcat/Jetty/Undertow request-body playground on Spring Boot 3.x patches.
+  - package-ecosystem: gradle
+    directory: /java-agent/playgrounds/spring-body
+    schedule:
+      interval: daily
+      time: "03:47"
+      timezone: Asia/Tokyo
+    labels: [dependencies, java]
+    ignore:
+      - dependency-name: "org.springframework.boot:*"
+        versions: [">=4.0.0"]
+    groups:
+      spring-body-compatible:
         patterns: ["*"]
         update-types: [minor, patch]
 
@@ -247,7 +263,6 @@ updates:
   - package-ecosystem: docker-compose
     directories:
       - /
-      - /.github
       - /deploy
       - /java-agent
       - /java-agent/docker

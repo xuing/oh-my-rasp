@@ -205,13 +205,13 @@ GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)
 docker run --rm -v "$PWD":/src -w /src "$GO_IMAGE" go test ./...
 ```
 
-The integration tests use the PostgreSQL, ClickHouse, and Valkey service containers from [`.github/docker-compose.ci-services.yml`](../.github/docker-compose.ci-services.yml) (images pinned there; host ports `55432`, `59000`, and `56379`, with the credentials defined in that file). The commands below run from `api/`.
+The integration tests use the PostgreSQL, ClickHouse, and Valkey service containers from [`deploy/docker-compose.ci-services.yml`](../deploy/docker-compose.ci-services.yml) (images pinned there; host ports `55432`, `59000`, and `56379`, with the credentials defined in that file). The commands below run from `api/`.
 
 PostgreSQL integration test:
 
 ```bash
 GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)"   # run from api/
-docker compose -f ../.github/docker-compose.ci-services.yml up -d --wait postgres
+docker compose -f ../deploy/docker-compose.ci-services.yml up -d --wait postgres
 
 docker run --rm --network host \
   -e OHMYRASP_POSTGRES_TEST_DSN='postgres://ohmyrasp:ohmyrasp@localhost:55432/ohmyrasp?sslmode=disable' \
@@ -223,7 +223,7 @@ ClickHouse integration test:
 
 ```bash
 GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)"   # run from api/
-docker compose -f ../.github/docker-compose.ci-services.yml up -d --wait clickhouse
+docker compose -f ../deploy/docker-compose.ci-services.yml up -d --wait clickhouse
 
 docker run --rm --network host \
   -e OHMYRASP_CLICKHOUSE_TEST_DSN='clickhouse://ohmyrasp:ohmyrasp@localhost:59000?database=default' \
@@ -235,7 +235,7 @@ Valkey integration test:
 
 ```bash
 GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)"   # run from api/
-docker compose -f ../.github/docker-compose.ci-services.yml up -d --wait valkey
+docker compose -f ../deploy/docker-compose.ci-services.yml up -d --wait valkey
 
 docker run --rm --network host \
   -e OHMYRASP_VALKEY_TEST_ADDR='localhost:56379' \
@@ -243,4 +243,4 @@ docker run --rm --network host \
   go test ./internal/storage/valkey -run TestCacheIntegrationValkeyWorkflow -count=1 -v
 ```
 
-Stop the service containers afterwards with `docker compose -f ../.github/docker-compose.ci-services.yml down`.
+Stop the service containers afterwards with `docker compose -f ../deploy/docker-compose.ci-services.yml down`.

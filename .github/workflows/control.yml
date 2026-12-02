@@ -7,7 +7,7 @@ on:
       - "console/**"
       - "deploy/**"
       - "docker-compose.yml"
-      - ".github/docker-compose.ci-services.yml"
+      - "deploy/docker-compose.ci-services.yml"
       - ".github/workflows/control.yml"
       - ".github/workflows/release.yml"
   pull_request:
@@ -16,7 +16,7 @@ on:
       - "console/**"
       - "deploy/**"
       - "docker-compose.yml"
-      - ".github/docker-compose.ci-services.yml"
+      - "deploy/docker-compose.ci-services.yml"
       - ".github/workflows/control.yml"
       - ".github/workflows/release.yml"
   schedule:
@@ -41,16 +41,16 @@ jobs:
           check-latest: true
           cache-dependency-path: api/go.sum
       - name: Start integration-test services
-        run: docker compose -f .github/docker-compose.ci-services.yml up -d --wait
+        run: docker compose -f deploy/docker-compose.ci-services.yml up -d --wait
       - name: Run API tests
         working-directory: api
         run: go test ./...
       - name: Dump integration-service logs
         if: failure()
-        run: docker compose -f .github/docker-compose.ci-services.yml logs --no-color
+        run: docker compose -f deploy/docker-compose.ci-services.yml logs --no-color
       - name: Stop integration-test services
         if: always()
-        run: docker compose -f .github/docker-compose.ci-services.yml down -v
+        run: docker compose -f deploy/docker-compose.ci-services.yml down -v
 
   console:
     runs-on: ubuntu-latest

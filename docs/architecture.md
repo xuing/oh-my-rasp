@@ -81,7 +81,7 @@ When the cloud uplink is unreachable or disabled, `outbox.rs` persists detection
 
 ## Storage Boundaries
 
-The control plane splits durable state, analytics, and volatile cache across three backing stores (images pinned in `docker-compose.yml` and `.github/docker-compose.ci-services.yml`; storage code in `api/internal/storage/`):
+The control plane splits durable state, analytics, and volatile cache across three backing stores (images pinned in `docker-compose.yml` and `deploy/docker-compose.ci-services.yml`; storage code in `api/internal/storage/`):
 
 | Store | Image | Owns | Durability & Failure Behavior |
 |---|---|---|---|
