@@ -525,6 +525,8 @@ test("access workflows scope alerts, manage users, and confirm maintenance clean
   await userForm.getByLabel("Email").fill("viewer@example.test");
   await userForm.getByLabel("Name").fill("Viewer");
   await userForm.getByLabel("Password").fill("password-123");
+  await userForm.getByLabel("Application access").selectOption("restricted");
+  await userForm.getByLabel("Selected applications").selectOption("app_main");
   await userForm.getByRole("button", { name: "Create" }).click();
   await page.getByRole("button", { name: "Disable" }).click();
 
@@ -536,7 +538,8 @@ test("access workflows scope alerts, manage users, and confirm maintenance clean
   await expect(page.getByText("Cleanup applied: 3 records.")).toBeVisible();
 
   expect(requests.some((request) => request.path === "/alert-rules" && request.query.includes("application_id=app_main"))).toBeTruthy();
-  expect(requests.some((request) => request.path === "/users" && request.method === "POST")).toBeTruthy();
+  expect(requests.find(request => request.path === "/users" && request.method === "POST")?.body)
+    .toMatchObject({ allowed_application_ids: ["app_main"] });
   expect(requests.some((request) => request.path.startsWith("/users/") && request.method === "PUT")).toBeTruthy();
   expect(requests.some((request) => request.path === "/maintenance/cleanup" && (request.body as { confirmation?: string }).confirmation === "CLEAR_OPERATIONAL_DATA")).toBeTruthy();
 });
@@ -742,13 +745,16 @@ test("declarative rule editor simulates operator-provided attributes", async ({p
   await page.getByLabel("Rule type").selectOption("declarative");
   await page.getByLabel("Rule", {exact:true}).fill("Report preview");
   await page.getByRole("button", {name:"request.uri", exact:true}).click();
+  await page.getByLabel("Rule ID (optional)").fill("report-preview");
+  await page.getByRole("button", {name:"Add condition"}).click();
+  await page.getByLabel("Condition 1 value").fill("preview");
   await page.getByRole("button", {name:"Validate",exact:true}).click();
   await expect(page.getByText("Rule validation passed.")).toBeVisible();
   await page.getByLabel("Simulation attributes (JSON)").fill('{"payload":"report-preview","request.uri":"/reports"}');
   await page.getByRole("button", {name:"Test rule"}).click();
   await expect(page.getByText(/Rule test:/)).toBeVisible();
   expect(requests.find(r => r.path === "/policies/test")?.body).toMatchObject({
-    rule:{type:"declarative",action:"log",expression:'arg contains "report-preview" && request.uri == "/reports"'},
+    rule:{id:"report-preview",type:"declarative",action:"log",when:[{field:"arg",op:"contains",value:"preview"}],expression:'arg contains "report-preview" && request.uri == "/reports"'},
     event:{attributes:{payload:"report-preview","request.uri":"/reports"}}
   });
 });

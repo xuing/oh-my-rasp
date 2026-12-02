@@ -274,6 +274,7 @@ function PolicyEditorPanel({
   useEffect(() => setVersion(String(latestVersion || 1)), [latestVersion]);
 
   const custom = rule.type === "declarative";
+  const [editingId, setEditingId] = useState("");
   const [sample, setSample] = useState(JSON.stringify({
     payload: "report-preview", stack: ["com.example.Report"], "request.uri": "/reports", "request.correlated": true
   }, null, 2));
@@ -296,9 +297,11 @@ function PolicyEditorPanel({
     onSuccess: (result) => setMessage(t("Rule test: {matched} · {action}", { matched: result.matched ? t("matched") : t("not matched"), action: result.action || "—" }))
   });
   const addVersion = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const next = versionRules.map(asInput);
-      const index = next.findIndex(r => r.id && r.id === rule.id);
+      if (!editingId && rule.id && next.some(r => r.id === rule.id)) throw new Error(t("This rule ID already exists."));
+      const index = editingId ? next.findIndex(r => r.id === editingId) : -1;
+      if (editingId && index < 0) throw new Error(t("The selected rule has changed. Reload the policy."));
       if (index === -1) next.push(rule);
       else next[index] = rule;
       return api.addPolicyVersion(selectedPolicy!.id, next);
@@ -346,6 +349,7 @@ function PolicyEditorPanel({
         <Field label={t("Rule type")}>
           <SelectInput value={custom ? "declarative" : "builtin"} onChange={e => {
             const declarative = e.target.value === "declarative";
+            setEditingId("");
             setRule({ name: "", hook: declarative ? "request" : "sql", type: declarative ? "declarative" : "builtin",
               action: "log", severity: "medium", expression: declarative ? 'arg contains "report-preview"' : 'algorithm == "sql_userinput"' });
           }}>
@@ -353,7 +357,8 @@ function PolicyEditorPanel({
           </SelectInput>
         </Field>
         {custom && <Field label={t("Edit declarative rule")}>
-          <SelectInput value={rule.id ?? ""} onChange={e => {
+          <SelectInput value={editingId} onChange={e => {
+            setEditingId(e.target.value);
             const existing = versionRules.find(r => r.id === e.target.value);
             setRule(existing ? asInput(existing) : { type: "declarative", name: "", hook: "request", action: "log", expression: "" });
           }}>
@@ -368,9 +373,11 @@ function PolicyEditorPanel({
           <Field label={t("Hook")}>
             <TextInput value={rule.hook} onChange={(e) => setRule({ ...rule, hook: e.target.value })} />
           </Field>
-          <Field label={t("Algorithm")}>
+          {custom ? <Field label={t("Rule ID (optional)")}>
+            <TextInput value={rule.id ?? ""} disabled={Boolean(editingId)} onChange={e => setRule({ ...rule, id: e.target.value || undefined })}/>
+          </Field> : <Field label={t("Algorithm")}>
             <TextInput value={rule.algorithm ?? ""} onChange={(e) => setRule({ ...rule, algorithm: e.target.value })} />
-          </Field>
+          </Field>}
           <Field label={t("Action")}>
             <SelectInput value={rule.action ?? "block"} onChange={(e) => setRule({ ...rule, action: e.target.value as RuleInput["action"] })}>
               <option value="block">{t("Block")}</option>

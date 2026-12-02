@@ -8,6 +8,9 @@ import type { Lang } from "./index";
 type Table = Record<string, string>;
 
 const zh: Table = {
+  "This rule ID already exists.": "规则 ID 已存在。",
+  "The selected rule has changed. Reload the policy.": "所选规则已更改。请重新加载策略。",
+  "Rule ID (optional)": "规则 ID（可选）",
   "Structured conditions": "结构化条件",
   "Condition {index} {key}": "条件 {index} {key}",
   "Remove condition": "移除条件",
@@ -509,6 +512,9 @@ const zh: Table = {
 };
 
 const ja: Table = {
+  "This rule ID already exists.": "このルール ID は既に存在します。",
+  "The selected rule has changed. Reload the policy.": "選択したルールは変更されています。ポリシーを再読み込みしてください。",
+  "Rule ID (optional)": "ルール ID（任意）",
   "Structured conditions": "構造化条件",
   "Condition {index} {key}": "条件 {index} {key}",
   "Remove condition": "条件を削除",
