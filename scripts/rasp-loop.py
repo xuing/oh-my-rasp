@@ -145,6 +145,9 @@ def run_scorecard(
         rc_rc, out_rc, secs_rc = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "rule-cases"], env=env)
         steps.append({"name": "rule-cases-recall", "ok": rc_rc == 0, "seconds": secs_rc, "lines": lines, "tail": out_rc.splitlines()[-10:]})
 
+        rc_br, out_br, secs_br = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "benign-app-replay"], env=env)
+        steps.append({"name": "benign-app-replay", "ok": rc_br == 0, "seconds": secs_br, "lines": lines, "tail": out_br.splitlines()[-10:]})
+
     # 4. Full real-container runtime + Vulhub replay (full mode)
     if mode == "full":
         rc_rb, out_rb, secs_rb = run_cmd(["bash", "java-agent/acceptance/runtime/request-body.sh"], env=env)

@@ -147,6 +147,10 @@ public final class FpReport {
             Case.tainted("<p>&lt;script&gt;</p>", "<script>")),
             (c, r) -> ResponseContentDetector.detectXssEcho(c.payload(), r)),
         new Category("Request parameters", requestParamCorpus(), (c, r) -> ENGINE.detectRequest(r)),
+        new Category("CMS rich text & security docs", cmsRichTextCorpus(), (c, r) -> cmsRichText(c)),
+        new Category("Short-parameter collision resistance", shortParamCollisionCorpus(), (c, r) -> shortParamCollision(c)),
+        new Category("XPath queries", xpathCorpus(), (c, r) -> CodeExecutionDetector.detectExpression("xpath", c.payload(), r)),
+        new Category("Framework startup & classloading", frameworkStartupCorpus(), (c, r) -> frameworkStartup(c)),
         new Category("Request bodies", requestBodyCorpus(), (c, r) -> requestBody(c)),
         new Category(
             "Base64 decoding",
@@ -283,7 +287,28 @@ public final class FpReport {
         Case.of("select count(*) from orders where created_at > now() - interval '1 day'"),
         Case.tainted("select * from cities where name = 'Côte d''Or'", "Côte d'Or"),
         Case.tainted("select id, name from test_case where project_id = 'p1' order by name asc", "asc"),
-        Case.tainted("select id, name from test_case where project_id = 'p1' order by update_time desc", "desc"));
+        Case.tainted("select id, name from test_case where project_id = 'p1' order by update_time desc", "desc"),
+        // Complex ORM / MyBatis / Hibernate CTEs, window functions, JSONB, DDL migrations, benign H2/Derby
+        Case.tainted("WITH recent AS (SELECT id, user_id, total FROM orders WHERE created_at >= '2026-01-01') SELECT user_id, SUM(total) FROM recent GROUP BY user_id", "2026-01-01"),
+        Case.tainted("SELECT id, dept, salary, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC) AS rn FROM employees WHERE dept = 'engineering'", "engineering"),
+        Case.tainted("SELECT id, payload->>'status' AS status FROM jobs WHERE payload @> '{\"queue\":\"default\"}'::jsonb ORDER BY id DESC LIMIT 50", "default"),
+        Case.of("WITH RECURSIVE tree AS (SELECT id, parent_id FROM categories WHERE parent_id IS NULL UNION ALL SELECT c.id, c.parent_id FROM categories c JOIN tree t ON c.parent_id = t.id) SELECT * FROM tree"),
+        Case.of("CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(64) PRIMARY KEY, applied_at TIMESTAMP NOT NULL)"),
+        Case.of("ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_code VARCHAR(128)"),
+        Case.of("SELECT H2VERSION()"),
+        Case.of("CALL SYSCS_UTIL.SYSCS_COMPRESS_TABLE('APP', 'ORDERS', 1)"),
+        Case.tainted("SELECT o.id, c.name FROM orders o LEFT JOIN customers c ON o.customer_id = c.id WHERE c.region = 'APAC' AND o.status IN ('PAID', 'SHIPPED')", "APAC"),
+        Case.tainted("SELECT id, title FROM articles WHERE body LIKE '%SELECT * FROM users%' AND published = true", "SELECT * FROM users"),
+        Case.tainted("INSERT INTO audit_log (actor, note) VALUES ('alice', 'reviewed UNION SELECT mitigation') RETURNING id", "alice"),
+        Case.tainted("UPDATE feature_flags SET enabled = false WHERE key = 'legacy_export' AND env = 'staging'", "staging"),
+        Case.tainted("SELECT COALESCE(nickname, full_name) AS display_name FROM users WHERE id = 10", "10"),
+        Case.tainted("SELECT id, amount FROM grid_orders WHERE state = 'OPEN' ORDER BY created_at DESC LIMIT 1024", "id"),
+        Case.tainted("SELECT id, amount FROM grid_orders WHERE state = 'OPEN' ORDER BY created_at DESC LIMIT 1024", "or"),
+        Case.tainted("SELECT id, amount FROM grid_orders WHERE state = 'OPEN' ORDER BY created_at DESC LIMIT 1024", "10"),
+        Case.of("MERGE INTO inventory AS target USING staging_inventory AS src ON target.sku = src.sku WHEN MATCHED THEN UPDATE SET qty = src.qty"),
+        Case.of("SELECT DATE_TRUNC('day', created_at) AS day, COUNT(*) FROM events GROUP BY 1 HAVING COUNT(*) > 5"),
+        Case.tainted("SELECT id, tags FROM docs WHERE 'union' = ANY(tags) AND lang = 'en'", "en"),
+        Case.tainted("SELECT * FROM invoices WHERE description = 'Credit memo -- Q2 adjustment' AND year = 2026", "2026"));
   }
 
   private static List<Case> commandCorpus() {
@@ -305,7 +330,26 @@ public final class FpReport {
         Case.tainted("python3 /opt/app/report.py --month 2026-05", "2026-05"),
         Case.of("tar czf backup.tgz /var/app/uploads"),
         Case.of("node /srv/app/index.js"),
-        Case.of("/usr/bin/pdftoppm -png /tmp/in.pdf /tmp/out"));
+        Case.of("/usr/bin/pdftoppm -png /tmp/in.pdf /tmp/out"),
+        // DevOps / CI / Media / Document pipeline commands
+        Case.of("git log -n 20 --oneline"),
+        Case.of("git diff --stat HEAD~1 HEAD"),
+        Case.of("mvn -B -DskipTests package"),
+        Case.of("./gradlew --no-daemon test"),
+        Case.of("openssl x509 -in /etc/ssl/certs/app.pem -noout -dates"),
+        Case.of("gs -sDEVICE=pdfwrite -dNOPAUSE -dBATCH -sOutputFile=/tmp/out.pdf /tmp/in.pdf"),
+        Case.of("wkhtmltopdf --quiet /tmp/invoice.html /tmp/invoice.pdf"),
+        Case.of("unzip -l /srv/app/releases/assets.zip"),
+        Case.of("gzip -k /var/log/app/archive-2026.log"),
+        Case.of("rsync -az /srv/static/ /var/www/static/"),
+        Case.of("curl -sS https://api.github.com/repos/example/project/releases/latest"),
+        Case.of("docker inspect --format {{.State.Status}} web-worker"),
+        Case.of("kubectl get pods -n production -o json"),
+        Case.of("jq .version /opt/app/package.json"),
+        Case.tainted("python3 /opt/app/export.py --tenant acme --page 10", "10"),
+        Case.tainted("ffmpeg -i /srv/media/clip-1024.mp4 -vf scale=1280:-1 /srv/media/out.mp4", "10"),
+        Case.tainted("/usr/bin/openssl dgst -sha256 /srv/app/artifacts/order-grid.bin", "id"),
+        Case.tainted("git show --stat 2026-release-notes", "or"));
   }
 
   private static List<Case> urlCorpus() {
@@ -332,7 +376,23 @@ public final class FpReport {
         Case.of("https://www.googleapis.com/oauth2/v3/certs"),
         Case.of("https://cdn.example.com/assets/logo.png"),
         Case.of("https://payments.partner.example.com/api/charge"),
-        Case.of("https://graph.microsoft.com/v1.0/me"));
+        Case.of("https://graph.microsoft.com/v1.0/me"),
+        // Cloud APIs, package registries, OAuth JWKS, webhooks, framework jar/file URLs
+        Case.of("https://login.microsoftonline.com/common/discovery/v2.0/keys"),
+        Case.of("https://sts.ap-northeast-1.amazonaws.com/"),
+        Case.of("https://s3.us-east-1.amazonaws.com/public-assets/logo.svg"),
+        Case.of("https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.pom"),
+        Case.of("https://registry.npmjs.org/@types/node"),
+        Case.of("https://api.openai.com/v1/models"),
+        Case.of("https://api.sendgrid.com/v3/mail/send"),
+        Case.of("https://api.twilio.com/2010-04-01/Accounts"),
+        Case.of("https://sentry.io/api/42/envelope/"),
+        Case.of("https://collector.otel.example.com:4318/v1/traces"),
+        Case.of("jar:file:/opt/tomcat/lib/catalina.jar!/org/apache/catalina/Server.class"),
+        Case.of("jar:file:/app/service.jar!/BOOT-INF/classes/application.yml"),
+        Case.tainted("https://api.partner.example.com/v2/invoices?order_id=1024&lang=en", "id"),
+        Case.tainted("https://api.partner.example.com/v2/invoices?order_id=1024&lang=en", "en"),
+        Case.tainted("https://maps.googleapis.com/maps/api/geocode/json?address=Tokyo", "Tokyo"));
   }
 
   private static List<Case> fileReadCorpus() {
@@ -351,7 +411,21 @@ public final class FpReport {
         Case.of("/opt/app/config/application.yml"),
         Case.of("/srv/data/reports/2026-05.csv"),
         Case.of("/home/appuser/.config/app/settings.json"),
-        Case.of("/var/app/templates/invoice.html"));
+        Case.of("/var/app/templates/invoice.html"),
+        // JVM / Tomcat / Spring / container runtime benign file reads
+        Case.of("/etc/localtime"),
+        Case.of("/etc/resolv.conf"),
+        Case.of("/usr/share/zoneinfo/UTC"),
+        Case.of("/proc/self/cgroup"),
+        Case.of("/proc/cpuinfo"),
+        Case.of("/opt/tomcat/conf/logging.properties"),
+        Case.of("/opt/tomcat/work/Catalina/localhost/ROOT/org/apache/jsp/index_jsp.class"),
+        Case.of("/app/BOOT-INF/classes/META-INF/spring.factories"),
+        Case.of("/app/BOOT-INF/lib/jackson-databind-2.18.0.jar"),
+        Case.of("/var/cache/app/i18n/messages_ja.properties"),
+        Case.tainted("/srv/orders/grid/order-1024.pdf", "id"),
+        Case.tainted("/srv/orders/grid/order-1024.pdf", "or"),
+        Case.tainted("/srv/orders/grid/order-1024.pdf", "10"));
   }
 
   private static List<Case> fileWriteCorpus() {
@@ -361,7 +435,15 @@ public final class FpReport {
         Case.of("/srv/data/cache/thumb-42.jpg"),
         Case.of("weekly.txt::$DATA"),
         Case.of("index.txt::$INDEX"),
-        Case.of("/var/app/logs/audit-2026-06-06.log"));
+        Case.of("/var/app/logs/audit-2026-06-06.log"),
+        Case.of("/tmp/tomcat-docbase/export-2026.xlsx"),
+        Case.of("/var/cache/app/thumbnails/item-99.webp"),
+        Case.of("/srv/app/reports/q2-summary.pdf"),
+        Case.of("/srv/app/exports/customers.json"),
+        Case.of("/var/lib/app/lucene/segments_3"),
+        Case.of("/tmp/chart-2026.svg"),
+        Case.of("/var/app/tmp/upload-part-001.tmp"),
+        Case.of("/srv/app/static/bundle.min.css"));
   }
 
   private static List<Case> deserializationCorpus() {
@@ -383,7 +465,20 @@ public final class FpReport {
         Case.of("org.codehaus.groovy.runtime.NumberAwareComparator"),
         Case.of("org.apache.commons.beanutils.BasicDynaBean"),
         Case.of("org.apache.commons.beanutils.BasicDynaClass"),
-        Case.of("org.apache.commons.beanutils.DynaProperty"));
+        Case.of("org.apache.commons.beanutils.DynaProperty"),
+        // Framework & business serializable types (Spring, Jackson, Hibernate, Kafka, Netty, gRPC)
+        Case.of("java.util.UUID"),
+        Case.of("java.math.BigDecimal"),
+        Case.of("java.time.LocalDateTime"),
+        Case.of("java.time.ZonedDateTime"),
+        Case.of("java.util.concurrent.ConcurrentHashMap"),
+        Case.of("org.springframework.security.core.userdetails.User"),
+        Case.of("org.springframework.session.MapSession"),
+        Case.of("com.fasterxml.jackson.databind.node.ObjectNode"),
+        Case.of("org.hibernate.collection.spi.PersistentBag"),
+        Case.of("io.netty.handler.codec.http.DefaultHttpHeaders"),
+        Case.of("org.apache.kafka.clients.consumer.ConsumerRecord"),
+        Case.of("io.opentelemetry.api.trace.SpanContext"));
   }
 
   private static List<Case> expressionCorpus() {
@@ -392,14 +487,26 @@ public final class FpReport {
         Case.of("order.total > 100 ? 'priority' : 'standard'"),
         Case.of("items[0].price * quantity"),
         Case.of("customer.firstName + ' ' + customer.lastName"),
-        Case.of("#{T(java.lang.Math).max(a, b)}"));
+        Case.of("#{T(java.lang.Math).max(a, b)}"),
+        Case.of("#{#root.methodName + ':' + #args[0]}"),
+        Case.of("hasRole('ROLE_USER') and #accountId == authentication.principal.id"),
+        Case.of("T(java.time.LocalDate).now().plusDays(7)"),
+        Case.of("items.?[price > 10].![name]"),
+        Case.of("${app.feature.enabled:false}"),
+        Case.of("${spring.application.name:orders-service}"),
+        Case.of("status == 'ACTIVE' && count > 0"));
   }
 
   private static List<Case> jndiCorpus() {
     return List.of(
         Case.of("java:comp/env/jdbc/AppDataSource"),
         Case.of("java:comp/env/jms/QueueConnectionFactory"),
-        Case.of("java:global/AppEjb/UserService"));
+        Case.of("java:global/AppEjb/UserService"),
+        Case.of("java:comp/UserTransaction"),
+        Case.of("java:comp/env/mail/NotificationSession"),
+        Case.of("java:app/billing/InvoiceRepository"),
+        Case.of("java:module/AuditLogger"),
+        Case.of("java:comp/env/cache/SessionStore"));
   }
 
   private static List<Case> dnsCorpus() {
@@ -409,7 +516,13 @@ public final class FpReport {
         Case.of("notdnslog.cn"),
         Case.of("catalog.nonceye.io."),
         Case.of("smtp.example.com"),
-        Case.of("storage.googleapis.com"));
+        Case.of("storage.googleapis.com"),
+        Case.of("redis-cluster.prod.svc.cluster.local"),
+        Case.of("kafka-0.kafka-headless.prod.svc.cluster.local"),
+        Case.of("s3.ap-northeast-1.amazonaws.com"),
+        Case.of("hooks.slack.com"),
+        Case.of("cdn.jsdelivr.net"),
+        Case.of("registry.hub.docker.com"));
   }
 
   private static List<Case> ognlCorpus() {
@@ -422,7 +535,12 @@ public final class FpReport {
         Case.of("address.city"),
         Case.of("person.age > 18"),
         Case.of("%{getText('label.welcome')}"),
-        Case.of("order.items.size()"));
+        Case.of("order.items.size()"),
+        Case.of("#request.locale.language"),
+        Case.of("invoices.{? #this.paid == true}"),
+        Case.of("customer.tier == 'GOLD' ? 0.15 : 0.0"),
+        Case.of("pagination.currentPage + 1"),
+        Case.of("categories.{name}"));
   }
 
   private static List<Case> uploadCorpus() {
@@ -433,7 +551,13 @@ public final class FpReport {
         Case.of("avatar.png"),
         Case.of("export-2026-06.csv"),
         Case.of("slides.pptx"),
-        Case.of("resume.docx"));
+        Case.of("resume.docx"),
+        Case.of("product-spec.xlsx"),
+        Case.of("diagram.svg"),
+        Case.of("archive-2026.zip"),
+        Case.of("recording.mp4"),
+        Case.of("banner.webp"),
+        Case.of("dataset.parquet"));
   }
 
   private static List<Case> jdbcCorpus() {
@@ -444,7 +568,13 @@ public final class FpReport {
         Case.of("jdbc:mysql://db.internal:3306/app?useSSL=true&serverTimezone=UTC"),
         Case.of("jdbc:h2:mem:testdb"),
         Case.of("jdbc:oracle:thin:@db.internal:1521:orcl"),
-        Case.of("jdbc:sqlserver://db.internal;databaseName=app;encrypt=true"));
+        Case.of("jdbc:sqlserver://db.internal;databaseName=app;encrypt=true"),
+        Case.of("jdbc:postgresql://pg-ro.internal:5432/analytics?sslmode=verify-full&ApplicationName=reporting"),
+        Case.of("jdbc:mariadb://db.internal:3306/billing?useUnicode=true&characterEncoding=utf8mb4"),
+        Case.of("jdbc:h2:file:/var/lib/app/localdb;DB_CLOSE_DELAY=-1;MODE=PostgreSQL"),
+        Case.of("jdbc:derby:memory:appdb;create=true"),
+        Case.of("jdbc:sqlite:/var/lib/app/cache.db"),
+        Case.of("jdbc:clickhouse://ch.internal:8123/telemetry?compress=1"));
   }
 
   private static List<Case> requestParamCorpus() {
@@ -457,7 +587,138 @@ public final class FpReport {
         Case.tainted("<div class=\"card\">welcome home</div>", "<div class=\"card\">welcome home</div>"),
         Case.tainted("<ul><li>one</li><li>two</li></ul>", "<ul><li>one</li><li>two</li></ul>"),
         Case.tainted("prices: a < b, c > d", "prices: a < b, c > d"),
-        Case.tainted("online surveys and onboarding tips", "online surveys and onboarding tips"));
+        Case.tainted("online surveys and onboarding tips", "online surveys and onboarding tips"),
+        Case.tainted("SELECT * FROM users WHERE active = 1", "SELECT * FROM users WHERE active = 1"),
+        Case.tainted("Use `git status && git diff` before opening a PR", "Use `git status && git diff` before opening a PR"),
+        Case.tainted("Configure Spring with ${app.timeout:30s}", "Configure Spring with ${app.timeout:30s}"),
+        Case.tainted("Order #1024 shipped via Express (Tokyo -> Osaka)", "Order #1024 shipped via Express (Tokyo -> Osaka)"),
+        Case.tainted("mailto:support@example.com?subject=Help", "mailto:support@example.com?subject=Help"),
+        Case.tainted("Filter: status IN ('OPEN','PENDING') AND priority >= 2", "Filter: status IN ('OPEN','PENDING') AND priority >= 2"),
+        Case.tainted("eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9", "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9"),
+        Case.tainted("JSESSIONID=9F8E7D6C5B4A.node1", "JSESSIONID=9F8E7D6C5B4A.node1"));
+  }
+
+  private static Optional<Detection> cmsRichText(Case c) {
+    RequestContext req =
+        new RequestContext(
+            "POST",
+            "/api/cms/articles",
+            "lang=en&id=10",
+            Map.of("lang", List.of("en"), "id", List.of("10")),
+            Map.of("content-type", "application/json", "user-agent", "Mozilla/5.0"),
+            c.payload());
+    return ENGINE.detectRequest(req.withBodyParameters());
+  }
+
+  private static List<Case> cmsRichTextCorpus() {
+    return List.of(
+        Case.of("{\"title\":\"SQL Injection Defense\",\"markdown\":\"Always use PreparedStatement instead of `' OR 1=1 --`.\"}"),
+        Case.of("{\"title\":\"Linux CLI Cheatsheet\",\"markdown\":\"Run `grep -rn error /var/log/app/ | head -n 20` to inspect logs.\"}"),
+        Case.of("{\"title\":\"Docker Build Guide\",\"markdown\":\"```bash\\ndocker build -t myapp:latest . && docker push myapp:latest\\n```\"}"),
+        Case.of("{\"title\":\"Spring Expression Basics\",\"markdown\":\"Use `#{user.name}` and `${server.port}` in templates.\"}"),
+        Case.of("{\"title\":\"XML Security Notes\",\"markdown\":\"Disable external DTDs in DocumentBuilderFactory to prevent XXE.\"}"),
+        Case.of("{\"title\":\"JNDI DataSource Setup\",\"markdown\":\"Look up `java:comp/env/jdbc/AppDataSource` from Tomcat context.xml.\"}"),
+        Case.of("{\"title\":\"GraphQL Query Example\",\"markdown\":\"query { orders(limit: 10) { id total customer { name } } }\"}"),
+        Case.of("{\"title\":\"Markdown Table\",\"markdown\":\"| Env | Endpoint |\\n|---|---|\\n| Prod | https://api.example.com/v1 |\"}"),
+        Case.of("{\"title\":\"Release Notes v2.4\",\"markdown\":\"Fixed null pointer in OrderController.java and improved SQL CTE latency.\"}"),
+        Case.of("{\"title\":\"Incident Postmortem\",\"markdown\":\"Root cause: timeout calling https://payments.partner.example.com/v1/charge.\"}"),
+        Case.of("{\"title\":\"Onboarding Checklist\",\"markdown\":\"1. Clone repo\\n2. Run `./gradlew test`\\n3. Open PR\"}"),
+        Case.of("{\"title\":\"Gnuplot Chart Notes\",\"markdown\":\"Use `set title 'Revenue'` and `plot 'data.csv' with lines` for reports.\"}"),
+        Case.of("{\"title\":\"Base64 JWT Walkthrough\",\"markdown\":\"Header `eyJhbGciOiJSUzI1NiJ9` decodes to `{alg: RS256}`.\"}"),
+        Case.of("{\"title\":\"Regex Reference\",\"markdown\":\"Match semantic versions with `^[0-9]+\\\\.[0-9]+\\\\.[0-9]+$`.\"}"),
+        Case.of("{\"title\":\"HTML Email Template\",\"markdown\":\"<p>Hi <strong>Ada</strong>, your invoice #4981 is ready.</p>\"}"),
+        Case.of("{\"title\":\"Velocity Template Sample\",\"markdown\":\"#foreach($item in $cart) $item.name #end\"}"),
+        Case.of("{\"title\":\"Jira Ticket #8821\",\"markdown\":\"Customer O'Brien reported 404 on /docs/web-inf-guide.html\"}"),
+        Case.of("{\"title\":\"Nginx Config Snippet\",\"markdown\":\"location /api/ { proxy_pass http://127.0.0.1:8080; }\"}"));
+  }
+
+  private static Optional<Detection> shortParamCollision(Case c) {
+    RequestContext req =
+        new RequestContext(
+            "GET",
+            "/api/orders",
+            "id=10&or=asc&in=us&en=true&sh=1",
+            Map.of(
+                "id", List.of("10"),
+                "or", List.of("asc"),
+                "in", List.of("us"),
+                "en", List.of("true"),
+                "sh", List.of("1")),
+            Map.of("cookie", "JSESSIONID=ABCD1234EF56.node1", "user-agent", "Mozilla/5.0"));
+    String kind = c.userParam();
+    if ("sql".equals(kind)) return JdbcDetector.detectSql(c.payload(), req);
+    if ("cmd".equals(kind)) return ProcessDetector.detectCommand(splitCommand(c.payload()), req);
+    if ("url".equals(kind)) return NetworkDestinationDetector.detectUrl(c.payload(), req);
+    if ("file".equals(kind)) return FileAccessDetector.detectFileRead(c.payload(), req, false);
+    if ("expr".equals(kind)) return CodeExecutionDetector.detectExpression("spel", c.payload(), req);
+    return ENGINE.detectRequest(req);
+  }
+
+  private static List<Case> shortParamCollisionCorpus() {
+    return List.of(
+        Case.tainted("SELECT order_id, invoice_no FROM grid_orders ORDER BY created_at ASC LIMIT 1024", "sql"),
+        Case.tainted("SELECT id, name FROM entries WHERE region = 'us-east' AND enabled = true", "sql"),
+        Case.tainted("SELECT * FROM shipments WHERE tracking_id = 'SH102499'", "sql"),
+        Case.tainted("SELECT * FROM inventory WHERE category IN ('books', 'music') ORDER BY title", "sql"),
+        Case.tainted("/usr/bin/openssl enc -aes-256-cbc -in /srv/data/grid.dat -out /srv/data/grid.enc", "cmd"),
+        Case.tainted("python3 /opt/app/grid_sync.py --region us --batch 1024", "cmd"),
+        Case.tainted("git show --oneline origin/main", "cmd"),
+        Case.tainted("/usr/bin/convert /srv/media/grid-1024.png /srv/media/thumb-1024.webp", "cmd"),
+        Case.tainted("https://api.example.com/v1/orders/1024?include=items&lang=en", "url"),
+        Case.tainted("https://cdn.example.com/assets/grid-1024.png", "url"),
+        Case.tainted("https://inventory.internal.example.com/shipments/1024", "url"),
+        Case.tainted("/srv/app/grid/orders-1024.json", "file"),
+        Case.tainted("/srv/app/i18n/messages_en.properties", "file"),
+        Case.tainted("/var/cache/app/shipment-1024.html", "file"),
+        Case.tainted("order.shippingInfo.enabled && items.size() > 1024", "expr"),
+        Case.tainted("grid.origin.indexOf('en') >= 0", "expr"),
+        Case.tainted("/api/orders", "request"));
+  }
+
+  private static List<Case> xpathCorpus() {
+    return List.of(
+        Case.of("count(/orders/item)"),
+        Case.of("/orders/item[@id='10']/name"),
+        Case.of("normalize-space(/orders/note)"),
+        Case.of("sum(/orders/item/price)"),
+        Case.of("/catalog/book[price > 20]/title"),
+        Case.of("string(/invoice/@number)"),
+        Case.of("boolean(/response/errors/error)"),
+        Case.of("//product[category='electronics']/sku"),
+        Case.of("concat(/user/firstName, ' ', /user/lastName)"),
+        Case.of("substring(/event/timestamp, 1, 10)"),
+        Case.of("translate(/code, 'abc', 'ABC')"),
+        Case.of("/report/rows/row[position() <= 50]"));
+  }
+
+  private static Optional<Detection> frameworkStartup(Case c) {
+    RequestContext empty = RequestContext.empty();
+    String kind = c.userParam();
+    if ("read".equals(kind)) return FileAccessDetector.detectFileRead(c.payload(), empty, false);
+    if ("url".equals(kind)) return NetworkDestinationDetector.detectUrl(c.payload(), empty);
+    if ("deser".equals(kind)) return DeserializationDetector.detectDeserialization(c.payload(), empty);
+    if ("write".equals(kind)) return HostFileMutationDetector.detectFileWrite(c.payload(), empty);
+    return HostFileMutationDetector.detectGeneratedScriptFileWrite("/tmp/reports/chart.plot", c.payload(), empty);
+  }
+
+  private static List<Case> frameworkStartupCorpus() {
+    return List.of(
+        Case.tainted("/opt/tomcat/conf/server.xml", "read"),
+        Case.tainted("/opt/tomcat/conf/catalina.properties", "read"),
+        Case.tainted("/opt/tomcat/webapps/ROOT/WEB-INF/web.xml", "read"),
+        Case.tainted("/usr/lib/jvm/java-21/lib/security/cacerts", "read"),
+        Case.tainted("/etc/nsswitch.conf", "read"),
+        Case.tainted("file:/opt/tomcat/lib/servlet-api.jar", "url"),
+        Case.tainted("jar:file:/app/app.jar!/BOOT-INF/classes/logback-spring.xml", "url"),
+        Case.tainted("https://repo.spring.io/release/org/springframework/boot/", "url"),
+        Case.tainted("org.apache.catalina.session.StandardSession", "deser"),
+        Case.tainted("org.springframework.web.servlet.DispatcherServlet", "deser"),
+        Case.tainted("com.zaxxer.hikari.HikariConfig", "deser"),
+        Case.tainted("ch.qos.logback.classic.LoggerContext", "deser"),
+        Case.tainted("/opt/tomcat/work/Catalina/localhost/ROOT/SESSIONS.ser", "write"),
+        Case.tainted("/var/log/tomcat/catalina.2026-12-02.log", "write"),
+        Case.tainted("set title 'Monthly Revenue'; set xlabel 'Month'; plot 'sales.dat' with lines", "plot"),
+        Case.tainted("set terminal png size 800,600; set output 'chart.png'; plot sin(x)", "plot"));
   }
 
   /**
@@ -510,7 +771,11 @@ public final class FpReport {
         Case.of("A".repeat(64) + "AAAA"),
         Case.tainted("A".repeat(64) + "AA==", "urlsafe"),
         Case.tainted("A".repeat(66), "urlsafe"),
-        Case.tainted("A".repeat(64) + "A=\\nA=", "mime"));
+        Case.tainted("A".repeat(64) + "A=\\nA=", "mime"),
+        Case.of("eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9"),
+        Case.tainted("eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFkYSBMb3ZlbGFjZSJ9", "urlsafe"),
+        Case.of("dXNlcm5hbWU9YWRhJmZvcm1hdD1qc29u"),
+        Case.of("PG9yZGVyPjxpZD4xMDwvaWQ+PC9vcmRlcj4="));
   }
 
   private static String abbreviate(String value) {

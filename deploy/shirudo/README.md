@@ -40,7 +40,7 @@ A second OhMyRASP package on the same host is harmless. One line starts per JVM,
 - **A per-line package** is for a host pinned to one Java version, or for an operator who wants only one line's JAR to sign. It holds that line only and starts it on every Java the line supports: `ohmyrasp-java11` starts the Java 11 line on a Java 17 or 21 JVM too, where `ohmyrasp` would start the Java 17 or the primary line. On a Java the line does not support it writes the `ohmyrasp-agent-skipped` line and the JVM starts unprotected. `ohmyrasp-java21` covers Java 21 and later (including Java 25).
 - **Mixed installs** are safe. Each JVM starts one line, whichever JAR comes first and fits.
 
-Benign-traffic precision across the curated engine corpus: **0 / 220** false positives across **29** categories (0.0%; see [FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md)).
+Benign-traffic precision across the curated engine corpus: **0 / 416** false positives across **30** categories (0.0%; see [FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md)).
 
 ## Check that it is active
 

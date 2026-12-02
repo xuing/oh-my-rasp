@@ -283,6 +283,13 @@ def main(argv: list[str] | None = None) -> int:
                 if args.tier == "standard"
                 else "java-agent/scripts/check-agent.sh --line java21,java8,java11,java17 rule-cases",
             ),
+            Step(
+                "benign-app-replay",
+                "Real-JVM benign multi-endpoint traffic replay in BLOCK mode (0 FP, 0 app errors)",
+                "java-agent/scripts/check-agent.sh --line java21,java8 benign-app-replay"
+                if args.tier == "standard"
+                else "java-agent/scripts/check-agent.sh --line java21,java8,java11,java17 benign-app-replay",
+            ),
         ])
         if args.tier == "standard" and args.with_vulhub_smoke:
             sequential_steps.append(
