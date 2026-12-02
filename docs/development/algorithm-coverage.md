@@ -1963,14 +1963,7 @@ How some of these rules decide:
   extension read. The resolved Java type policy applies independently. [Deserialization defenses](../detection.md#deserialization-defenses)
   The [Vulhub ledger](vulhub-coverage.md) records the earlier OFBiz application outcomes for
   CVE-2020-9496 and CVE-2023-49070.
-- `deserialization_rmi_registry_bind` covers RMI Registry `bind`/`rebind`
-  calls that arrive through RMI transport dispatch and carry a proxy or
-  UnicastRef-style remote reference. This targets Java RMI Registry
-  deserialization and JRMP listener bypass shapes while ignoring ordinary local
-  application registry binds and logging only operation, binding name, remote
-  object class, and transport source. The playground and acceptance suite
-  include both the Vulhub proxy-bind payload and the UnicastRef/JRMP listener
-  bypass shape.
+- The [RMI registration policy](../detection.md#deserialization-defenses) governs remote proxy and reference registrations on the primary agent. The [packaged probe](../../java-agent/probes/rmi-registration-policy/check.py) exercises an ordinary report service with and without explicit operator selection.
 - `deserialization_polymorphic_type` covers parser-supplied dangerous class
   resolution in Fastjson, Jackson, XStream, and SnakeYAML. This includes
   Fastjson autoType `JdbcRowSetImpl` JNDI chains, Fastjson 1.2.47-style

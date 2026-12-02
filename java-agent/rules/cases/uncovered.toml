@@ -65,7 +65,7 @@ ids = ["fileUpload_java_archive", "fileUpload_multipart_exe", "fileUpload_multip
        "fileUpload_multipart_html", "fileUpload_multipart_script", "fileUpload_path_traversal"]
 
 [[primary]]
-reason = "a transport bind of an ordinary exported JDK report stub also blocks on the primary agent; treating that registration as an attack would count a false positive as coverage"
+reason = "ordinary remote registrations have a benign rule case; the primary-only rmi-registration-policy probe asserts the opt-in log and denial outside the cross-engine attack corpus"
 ids = ["deserialization_rmi_registry_bind"]
 
 [[primary]]

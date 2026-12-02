@@ -38,10 +38,15 @@ final class DeserializationHooks {
   private DeserializationHooks() {}
 
   static void beforeRmiRegistryBind(String operation, String bindingName, Object remote) {
-    if (HookEmission.detectionDisabled()) {
+    if (HookEmission.detectionDisabled() || !HookEmission.policy().selectsAlgorithm("deserialization_rmi_registry_bind")) {
       return;
     }
-    beforeRmiRegistryBind(operation, bindingName, remote, HookSupport.stackTraceClassNames());
+    try {
+      beforeRmiRegistryBind(operation, bindingName, remote, HookSupport.stackTraceClassNames());
+    } catch (OhMyRaspBlockException denied) {
+      // RMI serializes the thrown exception. Keep the agent's Detection and classes off the wire.
+      throw new SecurityException("Registry registration denied by policy");
+    }
   }
 
   static void beforeRmiRegistryBind(

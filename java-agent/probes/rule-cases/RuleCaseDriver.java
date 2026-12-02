@@ -306,6 +306,7 @@ public class RuleCaseDriver extends HttpServlet {
 
   private static String run(String op) throws Exception {
     if ("process.exec".equals(op)) return processExec();
+    if ("registry.register".equals(op)) return RegistryReports.register();
     if ("registry.report".equals(op)) return RegistryReports.lookup();
     if ("jmx.invoke".equals(op)) return ManagementCases.jmx(spec("operation"), spec("argument"));
     if ("jaas.directory".equals(op)) return ManagementCases.directory(spec("operation"));

@@ -70,6 +70,7 @@ EFFECTS = ("block", "log", "none", "unreachable")
 # op -> (required args, optional args)
 OPS = {
     "process.exec": ({"argv"}, {"api", "env"}),
+    "registry.register": (set(), set()),
     "registry.report": (set(), set()),
     "jmx.invoke": ({"operation", "argument"}, set()),
     "jaas.directory": ({"operation"}, set()),
