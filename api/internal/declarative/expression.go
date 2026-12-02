@@ -42,7 +42,7 @@ func CompileRule(expression, kind, action string, when []Predicate) ([]Condition
 	}
 	var parts []string
 	if trimmed != "" {
-		parts = strings.Split(trimmed, "&&")
+		parts = splitConjunction(trimmed)
 	}
 	if isCustom && len(parts)+len(when) > 16 {
 		return nil, errors.New("too many declarative predicates")
@@ -65,6 +65,34 @@ func CompileRule(expression, kind, action string, when []Predicate) ([]Condition
 		conditions = append(conditions, condition)
 	}
 	return conditions, nil
+}
+
+// Split only between predicates. Operators inside a quoted sample are literal text.
+func splitConjunction(input string) []string {
+	var parts []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(input); i++ {
+		ch := input[i]
+		if quote != 0 {
+			if ch == '\\' {
+				i++
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '&' && i+1 < len(input) && input[i+1] == '&' {
+			parts = append(parts, input[start:i])
+			i++
+			start = i + 1
+		}
+	}
+	return append(parts, input[start:])
 }
 
 func compileCondition(input string) (Condition, error) {

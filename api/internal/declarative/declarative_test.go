@@ -45,3 +45,10 @@ func TestValidateAndMatchDeclarativePredicates(t *testing.T) {
 		t.Fatalf("expected arg not_contains to return false")
 	}
 }
+
+func TestQuotedConjunctionInRule(t *testing.T) {
+	compiled, err := CompileRule(`arg contains "research && reports" && request.uri == "/reports"`, "declarative", "log", nil)
+	if err != nil || len(compiled) != 2 || compiled[0].Value != "research && reports" {
+		t.Fatalf("%+v %v", compiled, err)
+	}
+}

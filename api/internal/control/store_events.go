@@ -95,7 +95,7 @@ func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([
 	for _, id := range query.ExcludeIDs {
 		excluded[id] = struct{}{}
 	}
-	var events []SecurityEvent
+	events := make([]SecurityEvent, 0)
 	for _, event := range s.events {
 		if _, skip := excluded[event.ID]; skip {
 			continue
