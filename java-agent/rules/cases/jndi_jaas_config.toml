@@ -33,3 +33,20 @@ effect = "none"
 
 [case.backport]
 effect = "none"
+
+[[case]]
+name = "local-operating-system-login"
+kind = "benign"
+via = "request-sink"
+op = "jaas.directory"
+args = { operation = "local" }
+
+[case.request]
+method = "GET"
+uri = "/reports"
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

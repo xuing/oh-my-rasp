@@ -1,0 +1,11 @@
+[[case]]
+name = "ordinary-rmi-report-lookup"
+kind = "benign"
+via = "sink"
+op = "registry.report"
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

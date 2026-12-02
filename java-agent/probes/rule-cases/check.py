@@ -521,7 +521,7 @@ def main():
         work = Path(directory)
         classes, remote = work / "classes", work / "remote"
         api = api_jar("javax", work, args.api_dir)
-        for output, sources, extra in ((classes, ["RuleCaseDriver.java", "StubStatement.java", "ManagementCases.java",
+        for output, sources, extra in ((classes, ["RuleCaseDriver.java", "StubStatement.java", "ManagementCases.java", "RegistryReports.java",
                                                   "fixture/ldap/ldapURLContextFactory.java"], ["-cp", str(api)]),
                                        (remote, ["RemoteGreeting.java"], [])):
             output.mkdir()

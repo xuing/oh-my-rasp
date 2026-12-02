@@ -42,13 +42,29 @@ public final class ManagementCases {
     }
   }
 
-  static String directory(boolean login) throws Exception {
+  static String directory(String operation) throws Exception {
+    if ("local".equals(operation)) {
+      String module = System.getProperty("os.name").startsWith("Windows") ? "NTLoginModule" : "UnixLoginModule";
+      final AppConfigurationEntry local = new AppConfigurationEntry("com.sun.security.auth.module." + module,
+          AppConfigurationEntry.LoginModuleControlFlag.REQUIRED, Collections.<String,Object>emptyMap());
+      LoginContext login = new LoginContext("fixture", new Subject(), null, new Configuration() {
+        public AppConfigurationEntry[] getAppConfigurationEntry(String name) { return new AppConfigurationEntry[]{local}; }
+      });
+      login.login();
+      try {
+        if (login.getSubject().getPrincipals().isEmpty()) throw new AssertionError("missing OS principal");
+        return "local login";
+      } finally {
+        login.logout();
+      }
+    }
     Map<String, String> options = new HashMap<String, String>();
     options.put("user.provider.url", "ldap://127.0.0.1/empty");
     options.put("group.provider.url", "ldap://127.0.0.1/empty");
     AppConfigurationEntry entry = new AppConfigurationEntry(JndiLoginModule.class.getName(),
         AppConfigurationEntry.LoginModuleControlFlag.REQUIRED, options);
-    if (!login) return entry.getLoginModuleName();
+    if ("declare".equals(operation)) return entry.getLoginModuleName();
+    if (!"login".equals(operation)) throw new IllegalArgumentException(operation);
     System.setProperty(Context.URL_PKG_PREFIXES, "fixture");
     System.setProperty(Context.INITIAL_CONTEXT_FACTORY, "fixture.ldap.ldapURLContextFactory");
     JndiLoginModule module = new JndiLoginModule();

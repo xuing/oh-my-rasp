@@ -65,8 +65,12 @@ ids = ["fileUpload_java_archive", "fileUpload_multipart_exe", "fileUpload_multip
        "fileUpload_multipart_html", "fileUpload_multipart_script", "fileUpload_path_traversal"]
 
 [[primary]]
-reason = "reachable with JDK classes, no case yet: needs an RMI registry on loopback and a bind or call through it, so the sun.rmi transport frames are on the stack"
-ids = ["deserialization_rmi_registry_bind", "deserialization_rmi_transport"]
+reason = "a transport bind of an ordinary exported JDK report stub also blocks on the primary agent; treating that registration as an attack would count a false positive as coverage"
+ids = ["deserialization_rmi_registry_bind"]
+
+[[primary]]
+reason = "the packaged loopback report lookup exercises ordinary RMI traffic; the prohibited-type decision has detector tests but no packaged transport rejection case"
+ids = ["deserialization_rmi_transport"]
 
 [[primary]]
 reason = "a host lookup the agent lets through outside a request would query DNS off the machine, and the probes send nothing off the machine"
