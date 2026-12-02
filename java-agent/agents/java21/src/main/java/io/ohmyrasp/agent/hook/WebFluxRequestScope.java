@@ -103,14 +103,18 @@ public final class WebFluxRequestScope {
 
   public static Object enter(Object request) {
     if (HookActivation.inactive()) return null;
+    Object lifetime = HookActivation.lifetime();
     Snapshot previous = installed ? CURRENT.get() : null;
     try {
       if (request != null && !HookEmission.detectionDisabled()) {
         Bridge bridge = BRIDGES.get(request.getClass());
         if (bridge != null && bridge.enabled()) {
-          Snapshot captured = new Snapshot(HookActivation.lifetime(), bridge.snapshot(request));
-          CURRENT.set(captured);
-          return new Scope(previous, captured, bridge);
+          Snapshot captured = new Snapshot(lifetime, bridge.snapshot(request));
+          if (HookActivation.active() && lifetime == HookActivation.lifetime()) {
+            Scope scope = new Scope(previous, captured, bridge);
+            CURRENT.set(captured);
+            return scope;
+          }
         }
       }
     } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
@@ -123,7 +127,8 @@ public final class WebFluxRequestScope {
 
   public static Object attach(Object publisher, Object token) {
     if (HookActivation.inactive()) return publisher;
-    if (!(token instanceof Scope scope) || scope.captured == null || publisher == null) return publisher;
+    if (!(token instanceof Scope scope) || scope.captured == null || scope.captured.lifetime != HookActivation.lifetime()
+        || publisher == null) return publisher;
     try {
       return scope.bridge.contextWrite.invoke(publisher, scope.bridge.contextOf.invoke(null, KEY, scope.captured));
     } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
@@ -164,7 +169,7 @@ public final class WebFluxRequestScope {
 
   private static final class Bridge {
     final Method autoEnabled, requestUri, httpMethod, methodName, queryParams, headers, firstHeader, contextOf, contextWrite;
-    final Registration registration;
+    final Class<?> registryType;
 
     Bridge(ClassLoader loader) throws ReflectiveOperationException {
       Class<?> request = loader.loadClass("org.springframework.http.server.reactive.ServerHttpRequest");
@@ -175,14 +180,16 @@ public final class WebFluxRequestScope {
       headers = request.getMethod("getHeaders");
       firstHeader = headers.getReturnType().getMethod("getFirst", String.class);
       autoEnabled = loader.loadClass("reactor.core.publisher.Hooks").getMethod("isAutomaticContextPropagationEnabled");
-      registration = ACCESSORS.get(loader.loadClass("io.micrometer.context.ContextRegistry"));
+      registryType = loader.loadClass("io.micrometer.context.ContextRegistry");
       contextOf = loader.loadClass("reactor.util.context.Context").getMethod("of", Object.class, Object.class);
       contextWrite = loader.loadClass("reactor.core.publisher.Mono")
           .getMethod("contextWrite", loader.loadClass("reactor.util.context.ContextView"));
     }
 
     boolean enabled() throws ReflectiveOperationException {
-      return registration != null && Boolean.TRUE.equals(autoEnabled.invoke(null)) && registration.install();
+      if (!Boolean.TRUE.equals(autoEnabled.invoke(null))) return false;
+      Registration registration = ACCESSORS.get(registryType);
+      return registration != null && registration.install();
     }
 
     RequestContext snapshot(Object request) throws ReflectiveOperationException {
