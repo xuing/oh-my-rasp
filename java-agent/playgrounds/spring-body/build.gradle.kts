@@ -21,7 +21,7 @@ tasks.withType<JavaCompile>().configureEach {
 // application's read: Spring Boot runs the server it finds on the class path. installJetty and installUndertow
 // lay out build/install-jetty/lib and build/install-undertow/lib as installDist lays out the Tomcat one.
 val springBootServers = mapOf(
-    "jetty" to "org.springframework.boot:spring-boot-starter-jetty:3.5.16",
+    "jetty" to "org.springframework.boot:spring-boot-starter-jetty:4.2.0",
     "undertow" to "org.springframework.boot:spring-boot-starter-undertow:3.5.16",
 )
 springBootServers.forEach { (server, starter) ->
