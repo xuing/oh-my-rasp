@@ -231,9 +231,27 @@ mod tests {
         ))
         .unwrap();
         for [input, expected] in samples {
-            let mut fields = BTreeSet::new();
-            assert_eq!(redact_string(&input, "message", &mut fields), expected);
-            assert!(fields.contains("message"));
+            let line = json!({"kind":"detection","hook":"request","algorithm":"request_scanner",
+                "message":input,"details":{"query":input}})
+            .to_string();
+            let event = AgentEvent::parse_line(1, "2026-12-02T00:00:00Z".into(), &line).unwrap();
+            let export = export_cases(
+                &[event],
+                &ExportCasesQuery {
+                    kind: Some("benign".into()),
+                    limit: None,
+                    source: None,
+                    hook: None,
+                },
+            );
+            assert_eq!(export["cases"][0]["message"], expected);
+            assert!(
+                export["cases"][0]["redacted_fields"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("message"))
+            );
+            println!("EXPORT_SAMPLE {export}");
         }
     }
 

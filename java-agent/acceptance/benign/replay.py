@@ -1,12 +1,13 @@
 """Run the same verified report workflow against baseline and protected Spring Boot servers."""
 import http.client
 import json
-import math
 from pathlib import Path
 import subprocess
 import tempfile
 import time
 
+
+from measurements import latency_summary, verify_block_mode
 
 def run(protected, work):
     log = work / "events.jsonl"
@@ -64,11 +65,8 @@ def run(protected, work):
             proc.kill()
             proc.wait()
     if protected:
-        events = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
-        if not events or any(e.get("algorithm") for e in events):
-            raise RuntimeError(f"unexpected agent event stream: {[e.get('algorithm') for e in events if e.get('algorithm')]}")
-    timings.sort()
-    return {"requests": len(timings), **{f"p{p}_ms": timings[math.ceil(len(timings)*p/100)-1] for p in (50, 95, 99)}}
+        verify_block_mode(log)
+    return latency_summary(timings)
 
 
 if __name__ == "__main__":

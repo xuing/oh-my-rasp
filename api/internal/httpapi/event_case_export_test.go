@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 func TestExportEventCaseSanitizesSecretsAndEnforcesRBAC(t *testing.T) {
@@ -136,12 +138,22 @@ func TestExportRedactionCorpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, pair := range samples {
-		fields := map[string]struct{}{}
-		if got := redactExportString(pair[0], "message", fields); got != pair[1] {
-			t.Errorf("redacted %q, want %q", got, pair[1])
+		event := control.SecurityEvent{ID: "evt_sample", Hook: "request", Algorithm: "request_scanner", Message: pair[0],
+			Attributes: map[string]any{"query": pair[0]}}
+		exported, err := buildEventCaseExport(event, generated.EventCaseExportRequest{Kind: "benign"})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if _, ok := fields["message"]; !ok {
-			t.Error("missing field receipt")
+		if got := exported.SanitizedCase["message"]; got != pair[1] {
+			t.Fatalf("redacted %q, want %q", got, pair[1])
 		}
+		if !slices.Contains(exported.RedactedFields, "message") {
+			t.Fatal("missing field receipt")
+		}
+		data, err := json.Marshal(exported)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("EXPORT_SAMPLE %s", data)
 	}
 }

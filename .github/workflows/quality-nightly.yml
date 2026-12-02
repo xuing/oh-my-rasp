@@ -25,6 +25,8 @@ jobs:
           ohmyrasp_build :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar :agents:java21:agentJava21Jar
       - name: Verify packaged agents on normal operations
         run: python3 scripts/cve_loop.py verify --mode standard --benign-only --json-out verifier.json
+      - name: Check sanitized exporter responses with the feedback importer
+        run: python3 scripts/check-case-export-contract.py
       - name: Run application replay
         run: java-agent/acceptance/benign/replay.sh
       - name: Generate quality scorecard
@@ -37,5 +39,5 @@ jobs:
           path: |
             scorecard.json
             verifier.json
-            java-agent/logs/benign/spring-replay.json
+            java-agent/logs/benign/*.json
           if-no-files-found: error
