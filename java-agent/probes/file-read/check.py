@@ -28,7 +28,7 @@ def main():
         checks = ["FileReadCheck", "LinkedReadCheck", "DirectoryCheck", "DirectoryWalkCheck", "DeleteEntryCheck"]
         if args.delete_only:
             checks = ["DeleteEntryCheck"]
-        programs = checks if args.delete_only else [*checks, "DirectoryPolicyCheck"]
+        programs = checks if args.delete_only else [*checks, "DirectoryPolicyCheck", "FileCallbackCheck"]
         subprocess.run(["javac", "-d", tmp, COMMON / "HttpTransportCheck.java", *(src / (c + ".java") for c in programs)], check=True)
         for name in checks:
             # carried: block mode with outside_request=log, the walk consumed on a thread that serves no request.
@@ -107,6 +107,15 @@ def main():
 
             if args.delete_only:
                 return
+            for mode in ("block", "monitor"):
+                log = Path(tmp) / f"file-callback-{mode}.jsonl"
+                subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
+                                "-Dohmyrasp.control=none", f"-Dohmyrasp.mode={mode}", "-Dohmyrasp.log.sync=true",
+                                f"-Dohmyrasp.log={log}", "-cp", tmp, "FileCallbackCheck", mode], check=True, timeout=45)
+                events = [e for line in log.read_text().splitlines() if (e := json.loads(line)).get("algorithm")]
+                if [(e["algorithm"], e["action"] == "block") for e in events] != [
+                    (rule, mode == "block") for rule in ("readFile_userinput_http", "readFile_userinput_unwanted")]:
+                    raise SystemExit(f"unexpected file callback decisions in {mode}: {events}")
             log = Path(tmp) / "directory-policy.jsonl"
             subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
                             "-Dohmyrasp.mode=block", "-Dohmyrasp.force_block=true", "-Dohmyrasp.log.sync=true",

@@ -69,7 +69,7 @@ reason = "ordinary remote registrations have a benign rule case; the primary-onl
 ids = ["deserialization_rmi_registry_bind"]
 
 [[primary]]
-reason = "the packaged loopback report lookup exercises ordinary RMI traffic; the prohibited-type decision has detector tests but no packaged transport rejection case"
+reason = "rmi-registration-policy verifies RMI rejection of a Class literal before the report receiver runs, and monitor-mode delivery; the ordinary lookup is in this corpus. The transport check contains only schema metadata."
 ids = ["deserialization_rmi_transport"]
 
 [[primary]]
@@ -77,7 +77,7 @@ reason = "a host lookup the agent lets through outside a request would query DNS
 ids = ["dns_blacklist"]
 
 [[primary]]
-reason = "FileInputStream opens the local report in the protocol-shaped filename cases. The Tomcat policy playground calls beforeFileRead(String) directly. Neither path establishes an actual URL resource read through this file hook."
+reason = "file-read verifies the explicit primary callback with correlated and unrelated URI strings. FileInputStream opens a local report in the real filesystem cases. The Tomcat playground calls the callback directly."
 ids = ["readFile_userinput_http", "readFile_userinput_unwanted"]
 
 [[primary]]
