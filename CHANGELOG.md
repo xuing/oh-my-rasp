@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Highlights
+- **100% upstream Vulhub Java/JVM coverage and full real-container verification (zero false negatives, zero false positives):** live-verified all Java 8+ real-container Vulhub acceptance targets and all Java 6/7 legacy boundary targets (plus full 6-line agent probes, 0.0% benign FP corpus check, Tomcat Java 8/11/17 runtime matrices, and universal `ohmyrasp-agent-all.jar` replay of all shirudo `fixes.toml` advisories).
+
 ### Fixed
 - **Framework startup XML DTD provenance (all 4 agent lines):** `XmlCatalogResolution` now recognizes sibling/subdirectory canonical local `file:` `.dtd` references from parser-observed local XML documents (ColdFusion 11u3 `configure_9_0.dtd`), nested parameter-entity `.dtd` modules inside proven packaged/local catalog DTDs (OFBiz embedded Tomcat `XMLSchema.dtd` -> `datatypes.dtd` and GlassFish 4.1 local schemas), shadowed/resource-only `java -jar` `MANIFEST.MF Class-Path` JARs via local-only `ClassLoader.getResources` verification, and two-level Spring Boot fat-JAR nested archives (`jar:file:...!/BOOT-INF/lib/...!/...dtd`, verified live on Nacos 1.4.0) while strictly rejecting parent traversal, absolute/remote paths, non-DTD files, cross-archive jumps, and unlisted archives.
 - **Framework startup loopback JNDI exemptions (all 4 agent lines):** `LookupRoute` now exempts bare loopback `rmi://127.0.0.1:<port>` / `localhost` / `[::1]` (no object path) strictly outside HTTP requests during `InitialContext` `RegistryContextFactory` handle creation and startup `java:comp/...` (`java:comp/env/solr/home`) fallback lookups (verified live on OFBiz 17/18).
@@ -14,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Fast framework startup probes & Vulhub verification runner:** added packaged `xml-resolution` and `jndi-route` probe scenarios reproducing real ColdFusion, OFBiz Tomcat, GlassFish, and Solr startup paths alongside security counterfactuals; upgraded `scripts/vulhub_runner.py` with image-clustered duration-weighted sharding, lookahead image retention, rule-family impact selection (`--tag`, `--impacted`), and SHA-256 verified-state tracking (`verified-state.json`).
-- **Full real-container Vulhub verification:** live-verified all Java 8+ real-container Vulhub acceptance targets and all Java 6/7 legacy boundary targets with zero false negatives and zero false positives, plus full 6-line agent probes, 0.0% benign FP report check, and Tomcat Java 8/11/17 runtime matrices.
+- **Shirudo universal advisory replay:** replayed all `deploy/shirudo/fixes.toml` advisories against the freshly built universal `ohmyrasp-agent-all.jar` on `2026-12-02` and refreshed generated Shirudo package READMEs.
 
 ## [0.2.0-alpha.2] - 2026-12-01
 

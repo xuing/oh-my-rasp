@@ -46,7 +46,7 @@ OhMyRASP 适合运行在 JDK 8 至 25 各 LTS 版本（以及 JDK 11 以上的�
 
 ## 实测数据与漏洞覆盖
 
-全部 hook、检测器与 Vulhub 回放脚本均在仓库内开源，并由 CI 持续回归。
+上游 [Vulhub](https://github.com/vulhub/vulhub) 全部 Java/JVM 漏洞已实现 **100% 覆盖与真实容器全量实测验收（0 漏报、0 误报）**，详见 [vulhub-coverage.md](docs/development/vulhub-coverage.md)。全部 hook、检测器与 Vulhub 回放脚本均在仓库内开源，并由 CI 持续回归。
 
 <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) — do not edit between markers -->
 | 维度 | 当前状态 | 依据 |

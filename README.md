@@ -46,7 +46,7 @@ OhMyRASP fits self-hosted Java services on JDK 8–25 LTS (and intermediate JDK 
 
 ## By the numbers
 
-Every hook, detector, and Vulhub replay script lives in this repository and runs in CI.
+All Java/JVM vulnerabilities in upstream [Vulhub](https://github.com/vulhub/vulhub) achieve **100% coverage and full real-container acceptance verification (zero false negatives, zero false positives)** — see the full matrix in [vulhub-coverage.md](docs/development/vulhub-coverage.md). Every hook, detector, and Vulhub replay script lives in this repository and runs in CI.
 
 <!-- BEGIN GENERATED metrics (java-agent/scripts/gen-detection-coverage.py) — do not edit between markers -->
 | Metric | Value | Source |
