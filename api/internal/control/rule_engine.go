@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/ohmyrasp/control-plane/internal/declarative"
 )
 
 func ensureRuleIDs(rules []Rule) {
@@ -63,7 +65,7 @@ type ruleCondition struct {
 	regex    *regexp.Regexp
 }
 
-var ruleConditionPattern = regexp.MustCompile(`^\s*([a-zA-Z0-9_.-]+)\s*(==|!=|contains|matches)\s*(.+?)\s*$`)
+var ruleConditionPattern = regexp.MustCompile(`^\s*([a-zA-Z0-9_.-]+)\s*(==|!=|not_contains|starts_with|ends_with|contains|matches|prefix)\s*(.+?)\s*$`)
 
 func compileRuleExpression(expression string) ([]ruleCondition, error) {
 	trimmed := strings.TrimSpace(expression)
@@ -92,9 +94,9 @@ func compileRuleCondition(input string) (ruleCondition, error) {
 	}
 	matches := ruleConditionPattern.FindStringSubmatch(trimmed)
 	if matches == nil {
-		return ruleCondition{field: "any", operator: "contains", value: unquoteRuleValue(trimmed)}, nil
+		return ruleCondition{field: "any", operator: "contains", value: declarative.Unquote(trimmed)}, nil
 	}
-	value := unquoteRuleValue(matches[3])
+	value := declarative.Unquote(matches[3])
 	if value == "" {
 		return ruleCondition{}, errors.New("condition value is required")
 	}
@@ -103,10 +105,14 @@ func compileRuleCondition(input string) (ruleCondition, error) {
 		operator: strings.ToLower(matches[2]),
 		value:    value,
 	}
-	if !isSupportedRuleField(condition.field) {
+	if declarative.IsField(condition.field) {
+		if err := declarative.ValidatePredicate(condition.field, condition.operator, condition.value); err != nil {
+			return ruleCondition{}, err
+		}
+	} else if !declarative.IsEventField(condition.field) {
 		return ruleCondition{}, fmt.Errorf("field %q is not supported", condition.field)
 	}
-	if condition.operator == "matches" {
+	if condition.operator == "matches" || condition.field == "arg.matches" {
 		regex, err := regexp.Compile(value)
 		if err != nil {
 			return ruleCondition{}, fmt.Errorf("regex is invalid: %v", err)
@@ -138,6 +144,9 @@ func ruleMatchesEvent(rule Rule, conditions []ruleCondition, event SecurityEvent
 }
 
 func (c ruleCondition) matches(event SecurityEvent) bool {
+	if declarative.IsField(c.field) {
+		return declarative.MatchAttributes(c.field, c.operator, c.value, c.regex, event.Message, event.Attributes)
+	}
 	if c.field == "algorithm" || c.field == "event.algorithm" {
 		return matchAlgorithmCondition(event.Algorithm, c.operator, c.value, c.regex)
 	}
@@ -268,10 +277,6 @@ func ruleMatchConfidence(rule Rule, conditions []ruleCondition, event SecurityEv
 	return 80
 }
 
-func unquoteRuleValue(value string) string {
-	return strings.Trim(strings.TrimSpace(value), `"'`)
-}
-
 func anyString(values []string, match func(string) bool) bool {
 	for _, value := range values {
 		if match(value) {
@@ -279,13 +284,6 @@ func anyString(values []string, match func(string) bool) bool {
 		}
 	}
 	return false
-}
-
-func isSupportedRuleField(field string) bool {
-	if strings.HasPrefix(field, "attributes.") || strings.HasPrefix(field, "event.attributes.") {
-		return true
-	}
-	return contains([]string{"any", "message", "event.message", "hook", "event.hook", "algorithm", "event.algorithm", "severity", "event.severity"}, field)
 }
 
 func isSupportedPolicyHook(hook string) bool {
@@ -337,7 +335,7 @@ func DefaultPolicyRules() []Rule {
 				Hook:        hook,
 				Algorithm:   algorithm,
 				Action:      "block",
-				Severity:    defaultPolicySeverity(hook),
+				Severity:    declarative.DefaultHookSeverity(hook),
 				Expression:  fmt.Sprintf(`algorithm == "%s"`, algorithm),
 				Tags:        []string{"default", hook},
 				Description: "Built-in default detector rule restored from the algorithm catalog.",
@@ -348,19 +346,5 @@ func DefaultPolicyRules() []Rule {
 }
 
 func defaultPolicyRuleName(algorithm string) string {
-	name := strings.ReplaceAll(algorithm, "_", " ")
-	return "Default " + name
-}
-
-func defaultPolicySeverity(hook string) string {
-	switch hook {
-	case "base64", "jndi", "sql", "command", "deserialization", "webshell", "xxe":
-		return "critical"
-	case "ssrf", "fileupload", "include", "writefile", "loadlibrary", "eval", "ognl":
-		return "high"
-	case "request", "response", "readfile", "directory", "dns", "rename", "link", "deletefile":
-		return "medium"
-	default:
-		return "high"
-	}
+	return "Default " + strings.ReplaceAll(algorithm, "_", " ")
 }

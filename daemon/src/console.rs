@@ -709,6 +709,8 @@ struct ControlUpdate {
     outside_request: Option<Value>,
     #[serde(default)]
     algorithms: Option<BTreeMap<String, bool>>,
+    #[serde(default)]
+    custom_rules: Option<Vec<Value>>,
 }
 
 /// A member that is present, null included: `Some(Value::Null)` for null, `None` only when absent
@@ -757,26 +759,40 @@ async fn control_post(
             }
         },
     };
-    state
+    if let Some(rules) = &update.custom_rules
+        && let Err(err) = crate::declarative::validate_custom_rules(rules)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiError {
+                error: err.to_string(),
+            }),
+        ));
+    }
+    let map_write_err = |err: anyhow::Error| {
+        let status = if err.downcast_ref::<ControlTooLarge>().is_some() {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        (
+            status,
+            Json(ApiError {
+                error: err.to_string(),
+            }),
+        )
+    };
+    let mut updated = state
         .controller
         .update_with(mode, outside_request, update.algorithms)
-        .map(redact_control_for_console)
-        .map(Json)
-        .map_err(|err| {
-            // A change that would make the document larger than the agents read conflicts with
-            // the state the file is in; it is not a server fault.
-            let status = if err.downcast_ref::<ControlTooLarge>().is_some() {
-                StatusCode::CONFLICT
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            (
-                status,
-                Json(ApiError {
-                    error: err.to_string(),
-                }),
-            )
-        })
+        .map_err(map_write_err)?;
+    if let Some(rules) = update.custom_rules {
+        updated = state
+            .controller
+            .set_custom_rules(rules)
+            .map_err(map_write_err)?;
+    }
+    Ok(Json(redact_control_for_console(updated)))
 }
 
 async fn decision_config_get(State(state): State<Arc<AppState>>) -> Json<Value> {

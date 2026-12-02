@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.runtime;
 import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.decision.ControlDocument;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
+import io.ohmyrasp.agent.decision.DeclarativeRuleEngine;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
@@ -78,6 +79,7 @@ public final class AgentRuntime {
     private final String appliedContent;
     private final String controlPolicyJson;
     private final SemanticConfig decisionModel;
+    private final DeclarativeRuleEngine declarativeRules;
     private final ControlSnapshot snapshot;
 
     private ControlState(
@@ -91,6 +93,7 @@ public final class AgentRuntime {
         String appliedContent,
         String controlPolicyJson,
         SemanticConfig decisionModel,
+        DeclarativeRuleEngine declarativeRules,
         long generation) {
       this.mode = mode;
       this.outsideRequestBlocks = outsideRequestBlocks;
@@ -102,6 +105,8 @@ public final class AgentRuntime {
       this.appliedContent = appliedContent;
       this.controlPolicyJson = controlPolicyJson;
       this.decisionModel = decisionModel == null ? SemanticConfig.DISABLED : decisionModel;
+      this.declarativeRules =
+          declarativeRules == null ? DeclarativeRuleEngine.EMPTY : declarativeRules;
       this.snapshot =
           new ControlSnapshot(
               fromDetectionMode(mode),
@@ -113,6 +118,7 @@ public final class AgentRuntime {
               controlPolicyJson,
               policyAgentKey,
               this.decisionModel,
+              this.declarativeRules,
               generation);
     }
 
@@ -128,6 +134,7 @@ public final class AgentRuntime {
           null,
           null,
           SemanticConfig.DISABLED,
+          DeclarativeRuleEngine.EMPTY,
           1L);
     }
 
@@ -137,6 +144,10 @@ public final class AgentRuntime {
 
     public SemanticConfig decisionModel() {
       return decisionModel;
+    }
+
+    public DeclarativeRuleEngine declarativeRules() {
+      return declarativeRules;
     }
 
     public ControlSnapshot snapshot() {
@@ -276,6 +287,7 @@ public final class AgentRuntime {
               current.appliedContent,
               current.controlPolicyJson,
               current.decisionModel,
+              current.declarativeRules,
               current.generation() + 1L);
     }
   }
@@ -303,11 +315,17 @@ public final class AgentRuntime {
               current.appliedContent,
               current.controlPolicyJson,
               resolved,
+              current.declarativeRules,
               policyChanged ? current.generation() + 1L : current.generation());
       if (transportChanged) {
         SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
       }
     }
+  }
+
+  /** Active hot-updatable declarative rule engine. */
+  public DeclarativeRuleEngine declarativeRules() {
+    return state.declarativeRules();
   }
 
   /** Monotonic generation embedded atomically in the active immutable {@link ControlState}. */
@@ -377,6 +395,7 @@ public final class AgentRuntime {
               current.appliedContent,
               current.controlPolicyJson,
               resolvedDecision,
+              current.declarativeRules,
               current.generation() + 1L);
     }
 
@@ -658,7 +677,8 @@ public final class AgentRuntime {
               || current.outsideRequestBlocks != startUpOutsideRequestBlocks
               || !current.algorithms.isEmpty()
               || ownsPolicy
-              || !current.decisionModel.samePolicy(startUpDecisionModel);
+              || !current.decisionModel.samePolicy(startUpDecisionModel)
+              || current.declarativeRules.isActive();
       long nextGen = changed ? current.generation() + 1L : current.generation();
       appliedBootstrapSignature = "";
       state =
@@ -673,6 +693,7 @@ public final class AgentRuntime {
               null,
               null,
               startUpDecisionModel,
+              DeclarativeRuleEngine.EMPTY,
               nextGen);
       if (transportChanged) {
         SemanticDecisionEngine.sharedClient().resetCircuitBreaker();
@@ -764,12 +785,15 @@ public final class AgentRuntime {
       SemanticConfig nextDecision =
           SemanticConfig.resolveManaged(
               parsed.decisionModel, startUpDecisionModel, true, liveBootstrap);
+      DeclarativeRuleEngine nextDeclarative =
+          DeclarativeRuleEngine.fromControlAndPolicy(parsed.customRules, nextPolicyJson);
       boolean stateChanged =
           nextMode != current.mode
               || nextOutside != current.outsideRequestBlocks
               || !nextAlgorithms.equals(current.algorithms)
               || nextPolicy != current.policy
-              || !current.decisionModel.samePolicy(nextDecision);
+              || !current.decisionModel.samePolicy(nextDecision)
+              || !current.declarativeRules.sameRules(nextDeclarative);
       boolean transportChanged = !current.decisionModel.sameTransport(nextDecision);
       long nextGen = stateChanged ? current.generation() + 1L : current.generation();
       state =
@@ -784,6 +808,7 @@ public final class AgentRuntime {
               json,
               nextPolicyJson,
               nextDecision,
+              nextDeclarative,
               nextGen);
       if (transportChanged) {
         SemanticDecisionEngine.sharedClient().resetCircuitBreaker();

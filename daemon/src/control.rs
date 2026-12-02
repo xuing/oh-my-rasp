@@ -9,7 +9,6 @@
 //! by hand when no daemon console is running.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,6 +17,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{AgentDecisionControl, DecisionBroker};
+pub use crate::declarative::{ControlStatus, ControlTooLarge, OversizedFileReplaced, WriteRefused};
 use crate::util::now_rfc3339;
 pub use crate::util::{backup_path, default_file_mode, parse_file_mode};
 
@@ -27,69 +27,6 @@ pub use crate::util::{backup_path, default_file_mode, parse_file_mode};
 /// value: `java-agent/contracts/agent-daemon/control/limits.properties` holds it, and the tests
 /// of the daemon and of both agent engines compare their own constant with that file.
 pub const MAX_CONTROL_BYTES: usize = 1 << 20;
-
-/// The control document the daemon was asked to write is larger than the agents read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ControlTooLarge {
-    pub size_bytes: usize,
-    pub limit_bytes: usize,
-}
-
-impl fmt::Display for ControlTooLarge {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the control document would be {} bytes, more than the {} bytes the agents read",
-            self.size_bytes, self.limit_bytes
-        )
-    }
-}
-
-impl std::error::Error for ControlTooLarge {}
-
-/// The write the daemon last refused, for the status views. Cleared by the next write that
-/// succeeds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct WriteRefused {
-    /// What was being written: `policy` (a cloud policy), `update` (a console change) or
-    /// `existing` (the file found at start-up).
-    pub change: &'static str,
-    pub size_bytes: usize,
-    pub limit_bytes: usize,
-    pub at: String,
-    pub message: String,
-    /// Whether the agents are applying the document the daemon holds in memory. True for a
-    /// refused change: the file still holds that document and the agents read it. False for an
-    /// `existing` file found larger than the agents read: they ignore it, so they apply neither
-    /// it nor the daemon's in-memory state, and keep the mode they had.
-    pub agents_apply_state: bool,
-    /// What the refusal is about, so that the same one is logged once: the policy assignment
-    /// (its id and version, else a hash of its text). `None` for a change that has no repeat.
-    #[serde(skip)]
-    pub identity: Option<String>,
-}
-
-/// A control file found at start-up that was larger than the agents read, which the daemon
-/// rewrote smaller. The agents had been ignoring it; they apply it from this write on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct OversizedFileReplaced {
-    pub found_bytes: usize,
-    pub written_bytes: usize,
-    pub limit_bytes: usize,
-    pub at: String,
-    pub message: String,
-}
-
-/// What the daemon reports about writing the control file, next to the document itself.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct ControlStatus {
-    /// Set while the last attempt to write the control file was refused; the file still holds
-    /// the previous document, and the agents are not following the change that was refused.
-    pub write_refused: Option<WriteRefused>,
-    /// Set when the control file found at start-up was larger than the agents read and the
-    /// daemon wrote it again within the limit.
-    pub oversized_file_replaced: Option<OversizedFileReplaced>,
-}
 
 /// Detection mode. Ordered from least to most intrusive.
 ///
@@ -258,6 +195,9 @@ pub struct ControlState {
     /// daemon's local evaluate-only broker endpoint. Omitted when disabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_model: Option<AgentDecisionControl>,
+    /// Hot-updatable declarative custom rules passed through verbatim to the Java agents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_rules: Vec<serde_json::Value>,
     /// Monotonic revision; bumped on every change so the agent can cheaply
     /// detect updates.
     #[serde(default)]
@@ -274,6 +214,7 @@ impl ControlState {
             algorithms: BTreeMap::new(),
             policy: None,
             decision_model: None,
+            custom_rules: Vec::new(),
             revision: 1,
             updated_at: now_rfc3339(),
         }
@@ -545,6 +486,17 @@ impl Controller {
                 next.algorithms.insert(name, enabled);
             }
         }
+        next.revision += 1;
+        next.updated_at = now_rfc3339();
+        self.write(&next, "update")?;
+        *guard = next.clone();
+        Ok(next)
+    }
+
+    pub(crate) fn apply_custom_rules(&self, rules: Vec<serde_json::Value>) -> Result<ControlState> {
+        let mut guard = self.state.lock().expect("control mutex");
+        let mut next = guard.clone();
+        next.custom_rules = rules;
         next.revision += 1;
         next.updated_at = now_rfc3339();
         self.write(&next, "update")?;
@@ -934,6 +886,7 @@ mod tests {
             algorithms: BTreeMap::new(),
             policy: Some(String::new()),
             decision_model: None,
+            custom_rules: Vec::new(),
             revision: 2,
             updated_at: "2026-01-01T00:00:00Z".into(),
         };

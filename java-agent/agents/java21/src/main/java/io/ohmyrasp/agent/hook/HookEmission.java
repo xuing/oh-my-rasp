@@ -147,6 +147,49 @@ final class HookEmission {
     emitInternal(value, null, false, -1L, true);
   }
 
+  /**
+   * Emits a finding from a hot-updatable {@link io.ohmyrasp.agent.decision.DeclarativeRule},
+   * respecting {@code mode}, per-rule switches, {@code outside_request}, and {@code BodyEvidence}.
+   */
+  static void emitDeclarative(
+      Detection value, boolean blockRequested, boolean allowOutsideRequest, boolean mayRedirect) {
+    if (value == null || AgentOwnIo.active()) {
+      return;
+    }
+    long started = System.nanoTime();
+    AgentRuntime.ControlState runtime = AgentRuntime.get().state();
+    ControlSnapshot control = runtime.snapshot();
+    if (!control.detectionEnabled() || !control.isAlgorithmEnabled(value.algorithm())) {
+      return;
+    }
+    boolean inReq = activeRequest(value);
+    boolean willBlock =
+        blockRequested
+            && runtime.blockingAllowed()
+            && (legacyBlockEnabled() || forceBlockEnabled())
+            && (inReq || (allowOutsideRequest && control.outsideRequestBlocks));
+    recordRuleTiming(value.algorithm(), willBlock, started);
+    Detection recorded = value.withAction(willBlock ? "block" : "log");
+    if (!willBlock) {
+      report(recorded, started, 0L);
+      return;
+    }
+    Detection blocked = withoutEvidence(recorded);
+    try {
+      blocked = reportable(recorded);
+      record(blocked, started, 0L);
+    } catch (Throwable reportingFailure) {
+      // The block below stands.
+    }
+    boolean redirected = false;
+    try {
+      redirected = mayRedirect && redirectToBlockPage(blocked);
+    } catch (Throwable redirectFailure) {
+      // Block without the redirect.
+    }
+    throw new OhMyRaspBlockException(blocked, redirected);
+  }
+
   private static void emitInternal(
       Detection value,
       Predicate<String> repeatedObservation,

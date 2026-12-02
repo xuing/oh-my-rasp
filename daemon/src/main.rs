@@ -21,6 +21,7 @@ mod console;
 mod contract_tests;
 mod control;
 mod decision;
+mod declarative;
 mod model;
 mod outbox;
 mod store;

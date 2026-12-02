@@ -25,6 +25,8 @@ public final class ControlSnapshot {
   public final String rawPolicyJson;
   public final String agentId;
   public final SemanticConfig decisionModel;
+  /** Hot-updatable declarative rules compiled from {@code custom_rules} and cloud {@code policy}. */
+  public final DeclarativeRuleEngine declarativeRules;
   /** Monotonic state generation embedded atomically in every published snapshot. */
   public final long generation;
 
@@ -84,6 +86,32 @@ public final class ControlSnapshot {
       String agentId,
       SemanticConfig decisionModel,
       long generation) {
+    this(
+        mode,
+        standalone,
+        hostOutsideRequestBlocks,
+        policyPermitsOutsideBlock,
+        algorithms,
+        revision,
+        rawPolicyJson,
+        agentId,
+        decisionModel,
+        DeclarativeRuleEngine.EMPTY,
+        generation);
+  }
+
+  public ControlSnapshot(
+      StartupSettings.Mode mode,
+      boolean standalone,
+      boolean hostOutsideRequestBlocks,
+      boolean policyPermitsOutsideBlock,
+      Map<String, Boolean> algorithms,
+      long revision,
+      String rawPolicyJson,
+      String agentId,
+      SemanticConfig decisionModel,
+      DeclarativeRuleEngine declarativeRules,
+      long generation) {
     this.mode = mode;
     this.standalone = standalone;
     this.hostOutsideRequestBlocks = hostOutsideRequestBlocks;
@@ -94,6 +122,8 @@ public final class ControlSnapshot {
     this.rawPolicyJson = rawPolicyJson;
     this.agentId = agentId;
     this.decisionModel = decisionModel == null ? SemanticConfig.DISABLED : decisionModel;
+    this.declarativeRules =
+        declarativeRules == null ? DeclarativeRuleEngine.EMPTY : declarativeRules;
     this.generation = generation;
   }
 
@@ -229,13 +259,16 @@ public final class ControlSnapshot {
     SemanticConfig nextDecision =
         SemanticConfig.resolveManaged(
             parsed.decisionModel, startup.decisionModel, true, liveBootstrap);
+    DeclarativeRuleEngine nextDeclarative =
+        DeclarativeRuleEngine.fromControlAndPolicy(parsed.customRules, nextPolicyJson);
     boolean changed =
         nextMode != this.mode
             || nextHostOutside != this.hostOutsideRequestBlocks
             || nextPolicyPermitsOutside != this.policyPermitsOutsideBlock
             || !nextAlgorithms.equals(this.algorithms)
             || (nextPolicyJson == null ? this.rawPolicyJson != null : !nextPolicyJson.equals(this.rawPolicyJson))
-            || !this.decisionModel.samePolicy(nextDecision);
+            || !this.decisionModel.samePolicy(nextDecision)
+            || !this.declarativeRules.sameRules(nextDeclarative);
     long nextGen = changed ? this.generation + 1L : this.generation;
     return new ControlSnapshot(
         nextMode,
@@ -247,6 +280,7 @@ public final class ControlSnapshot {
         nextPolicyJson,
         nextAgentId,
         nextDecision,
+        nextDeclarative,
         nextGen);
   }
 
@@ -264,6 +298,7 @@ public final class ControlSnapshot {
         this.rawPolicyJson,
         this.agentId,
         resolved,
+        this.declarativeRules,
         changed ? this.generation + 1L : this.generation);
   }
 
@@ -279,6 +314,7 @@ public final class ControlSnapshot {
         this.rawPolicyJson,
         this.agentId,
         this.decisionModel,
+        this.declarativeRules,
         nextGeneration);
   }
 }

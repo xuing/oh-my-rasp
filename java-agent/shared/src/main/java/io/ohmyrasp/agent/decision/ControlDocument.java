@@ -70,6 +70,8 @@ public final class ControlDocument {
     public final String agentId;
     /** Optional non-secret {@code decision_model} projection from daemon, or {@code null}. */
     public final SemanticConfig decisionModel;
+    /** Parsed declarative rules from top-level {@code custom_rules}, never null. */
+    public final List<DeclarativeRule> customRules;
 
     Parsed(
         StartupSettings.Mode mode,
@@ -81,7 +83,8 @@ public final class ControlDocument {
         String rawPolicyJson,
         boolean policyPermitsOutsideBlock,
         String agentId,
-        SemanticConfig decisionModel) {
+        SemanticConfig decisionModel,
+        List<DeclarativeRule> customRules) {
       this.mode = mode;
       this.outsideRequestState = outsideRequestState;
       this.hasAlgorithms = hasAlgorithms;
@@ -92,6 +95,8 @@ public final class ControlDocument {
       this.policyPermitsOutsideBlock = policyPermitsOutsideBlock;
       this.agentId = agentId;
       this.decisionModel = decisionModel;
+      this.customRules =
+          customRules == null ? Collections.<DeclarativeRule>emptyList() : customRules;
     }
   }
 
@@ -135,11 +140,22 @@ public final class ControlDocument {
     String rawPolicyJson = null;
     String agentId = null;
     SemanticConfig decisionModel = null;
+    List<DeclarativeRule> customRules = Collections.emptyList();
 
     skipWhitespace();
     if (take('}')) {
       return new Parsed(
-          null, OUTSIDE_ABSENT, false, null, null, POLICY_ABSENT, null, true, null, null);
+          null,
+          OUTSIDE_ABSENT,
+          false,
+          null,
+          null,
+          POLICY_ABSENT,
+          null,
+          true,
+          null,
+          null,
+          Collections.<DeclarativeRule>emptyList());
     }
 
     while (true) {
@@ -225,6 +241,16 @@ public final class ControlDocument {
           decisionModel = null;
           skipValue(1);
         }
+      } else if ("custom_rules".equals(key)) {
+        if (peek() == '[') {
+          customRules = parseDeclarativeRuleArray(2, false);
+        } else if (peek() == 'n') {
+          literal("null");
+          customRules = Collections.emptyList();
+        } else {
+          customRules = Collections.emptyList();
+          skipValue(1);
+        }
       } else {
         skipValue(1);
       }
@@ -246,7 +272,244 @@ public final class ControlDocument {
           rawPolicyJson,
           policyPermitsOutside,
           agentId,
-          decisionModel);
+          decisionModel,
+          customRules);
+    }
+  }
+
+  /** Extracts declarative rules from a cloud policy JSON document ({@code {"rules":[...]}}). */
+  static List<DeclarativeRule> parseDeclarativeRulesFromPolicy(String rawPolicyJson) {
+    ControlDocument parser = new ControlDocument(rawPolicyJson);
+    parser.skipWhitespace();
+    parser.expect('{');
+    parser.skipWhitespace();
+    if (parser.take('}')) {
+      return Collections.emptyList();
+    }
+    String status = "";
+    List<DeclarativeRule> rules = Collections.emptyList();
+    while (true) {
+      parser.skipWhitespace();
+      String key = parser.string();
+      parser.skipWhitespace();
+      parser.expect(':');
+      parser.skipWhitespace();
+      if ("status".equals(key) && parser.peek() == '"') {
+        status = parser.string();
+      } else if ("rules".equals(key) && parser.peek() == '[') {
+        rules = parser.parseDeclarativeRuleArray(2, true);
+      } else {
+        parser.skipValue(1);
+      }
+      parser.skipWhitespace();
+      if (parser.take(',')) {
+        continue;
+      }
+      parser.expect('}');
+      break;
+    }
+    if ("empty".equalsIgnoreCase(status.trim())) {
+      return Collections.emptyList();
+    }
+    return rules;
+  }
+
+  private List<DeclarativeRule> parseDeclarativeRuleArray(int depth, boolean fromPolicy) {
+    if (depth > MAX_DEPTH) {
+      throw new IllegalArgumentException("control document nested too deeply");
+    }
+    expect('[');
+    skipWhitespace();
+    if (take(']')) {
+      return Collections.emptyList();
+    }
+    List<DeclarativeRule> rules = new ArrayList<DeclarativeRule>();
+    while (true) {
+      skipWhitespace();
+      if (peek() == '{') {
+        DeclarativeRule rule = parseDeclarativeRuleObject(depth + 1, fromPolicy);
+        if (rule != null && rules.size() < DeclarativeRuleEngine.MAX_RULES) {
+          rules.add(rule);
+        }
+      } else {
+        skipValue(depth);
+      }
+      skipWhitespace();
+      if (take(',')) {
+        continue;
+      }
+      expect(']');
+      return rules.isEmpty()
+          ? Collections.<DeclarativeRule>emptyList()
+          : Collections.unmodifiableList(rules);
+    }
+  }
+
+  private DeclarativeRule parseDeclarativeRuleObject(int depth, boolean fromPolicy) {
+    if (depth > MAX_DEPTH) {
+      throw new IllegalArgumentException("control document nested too deeply");
+    }
+    expect('{');
+    skipWhitespace();
+    if (take('}')) {
+      return null;
+    }
+    String id = null;
+    String name = null;
+    String hook = null;
+    String action = null;
+    Integer confidence = null;
+    String message = null;
+    Boolean enabled = null;
+    Boolean outsideRequest = null;
+    String type = null;
+    String expression = null;
+    List<DeclarativeRule.Condition> conditions = new ArrayList<DeclarativeRule.Condition>();
+    while (true) {
+      skipWhitespace();
+      String key = string();
+      skipWhitespace();
+      expect(':');
+      skipWhitespace();
+      char next = peek();
+      if ("id".equals(key) && next == '"') {
+        id = string();
+      } else if ("name".equals(key) && next == '"') {
+        name = string();
+      } else if ("hook".equals(key) && next == '"') {
+        hook = string();
+      } else if ("action".equals(key) && next == '"') {
+        action = string();
+      } else if ("confidence".equals(key) && (next == '-' || (next >= '0' && next <= '9'))) {
+        confidence = Integer.valueOf((int) parseNumberAsLong().longValue());
+      } else if ("message".equals(key) && next == '"') {
+        message = string();
+      } else if ("enabled".equals(key) && (next == 't' || next == 'f')) {
+        enabled = Boolean.valueOf(parseBoolLiteral());
+      } else if ("outside_request".equals(key) && (next == 't' || next == 'f')) {
+        outsideRequest = Boolean.valueOf(parseBoolLiteral());
+      } else if ("type".equals(key) && next == '"') {
+        type = string();
+      } else if ("expression".equals(key) && next == '"') {
+        expression = string();
+      } else if ("when".equals(key) && next == '[') {
+        parseDeclarativeConditionArray(depth + 1, conditions);
+      } else if ("arg_contains".equals(key) && next == '"') {
+        addCompiledCondition(conditions, "arg", "contains", string());
+      } else if ("arg_regex".equals(key) && next == '"') {
+        addCompiledCondition(conditions, "arg", "matches", string());
+      } else if ("stack_contains".equals(key) && next == '"') {
+        addCompiledCondition(conditions, "stack", "contains", string());
+      } else if ("stack_prefix".equals(key) && next == '"') {
+        addCompiledCondition(conditions, "stack", "prefix", string());
+      } else if ("request_uri_prefix".equals(key) && next == '"') {
+        addCompiledCondition(conditions, "request.uri", "starts_with", string());
+      } else if ("request_correlated".equals(key) && (next == 't' || next == 'f')) {
+        addCompiledCondition(
+            conditions, "request.correlated", "equals", parseBoolLiteral() ? "true" : "false");
+      } else {
+        skipValue(depth);
+      }
+      skipWhitespace();
+      if (take(',')) {
+        continue;
+      }
+      expect('}');
+      String resolvedId = (id != null && !id.trim().isEmpty()) ? id : name;
+      return DeclarativeRuleEngine.buildRule(
+          resolvedId,
+          hook,
+          action,
+          confidence,
+          message,
+          enabled,
+          outsideRequest,
+          conditions,
+          expression,
+          fromPolicy,
+          type);
+    }
+  }
+
+  private void parseDeclarativeConditionArray(int depth, List<DeclarativeRule.Condition> out) {
+    if (depth > MAX_DEPTH) {
+      throw new IllegalArgumentException("control document nested too deeply");
+    }
+    expect('[');
+    skipWhitespace();
+    if (take(']')) {
+      return;
+    }
+    while (true) {
+      skipWhitespace();
+      if (peek() == '{') {
+        DeclarativeRule.Condition cond = parseDeclarativeConditionObject(depth + 1);
+        if (cond != null && out.size() < DeclarativeRule.MAX_CONDITIONS) {
+          out.add(cond);
+        }
+      } else {
+        skipValue(depth);
+      }
+      skipWhitespace();
+      if (take(',')) {
+        continue;
+      }
+      expect(']');
+      return;
+    }
+  }
+
+  private DeclarativeRule.Condition parseDeclarativeConditionObject(int depth) {
+    if (depth > MAX_DEPTH) {
+      throw new IllegalArgumentException("control document nested too deeply");
+    }
+    expect('{');
+    skipWhitespace();
+    if (take('}')) {
+      return null;
+    }
+    String field = null;
+    String op = null;
+    String value = null;
+    while (true) {
+      skipWhitespace();
+      String key = string();
+      skipWhitespace();
+      expect(':');
+      skipWhitespace();
+      char next = peek();
+      if ("field".equals(key) && next == '"') {
+        field = string();
+      } else if (("op".equals(key) || "operator".equals(key)) && next == '"') {
+        op = string();
+      } else if ("value".equals(key)) {
+        if (next == '"') {
+          value = string();
+        } else if (next == 't' || next == 'f') {
+          value = parseBoolLiteral() ? "true" : "false";
+        } else {
+          skipValue(depth);
+        }
+      } else {
+        skipValue(depth);
+      }
+      skipWhitespace();
+      if (take(',')) {
+        continue;
+      }
+      expect('}');
+      return DeclarativeRule.Condition.compile(field, op, value);
+    }
+  }
+
+  private static void addCompiledCondition(
+      List<DeclarativeRule.Condition> out, String field, String op, String value) {
+    if (out.size() >= DeclarativeRule.MAX_CONDITIONS) {
+      return;
+    }
+    DeclarativeRule.Condition cond = DeclarativeRule.Condition.compile(field, op, value);
+    if (cond != null) {
+      out.add(cond);
     }
   }
 

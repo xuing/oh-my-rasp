@@ -1,0 +1,155 @@
+package io.ohmyrasp.agent.hook;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.runtime.AgentRuntime;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+public final class DeclarativeHotPushTest {
+
+  @AfterEach
+  void cleanup() throws Exception {
+    restoreStartUpSettings();
+    OhMyRaspHooks.reportTo(null);
+    OhMyRaspHooks.exitHttpRequest();
+    System.clearProperty("ohmyrasp.block");
+  }
+
+  private static void applyControl(String controlJson) throws Exception {
+    java.lang.reflect.Method apply = AgentRuntime.class.getDeclaredMethod("apply", String.class);
+    apply.setAccessible(true);
+    assertTrue((Boolean) apply.invoke(AgentRuntime.get(), controlJson));
+  }
+
+  private static void restoreStartUpSettings() throws Exception {
+    java.lang.reflect.Method restore =
+        AgentRuntime.class.getDeclaredMethod("restoreStartUpSettings");
+    restore.setAccessible(true);
+    restore.invoke(AgentRuntime.get());
+  }
+
+  @SuppressWarnings("unused")
+  public static final class StubServletRequest {
+    public String getMethod() {
+      return "POST";
+    }
+
+    public String getRequestURI() {
+      return "/api/v1/render";
+    }
+
+    public String getQueryString() {
+      return "target=acme-0day-marker";
+    }
+
+    public Map<String, String[]> getParameterMap() {
+      return Map.of("target", new String[] {"acme-0day-marker"});
+    }
+
+    public Enumeration<String> getHeaderNames() {
+      return Collections.enumeration(List.of("X-Tenant"));
+    }
+
+    public String getHeader(String name) {
+      return "X-Tenant".equalsIgnoreCase(name) ? "prod" : null;
+    }
+  }
+
+  @Test
+  void hotPushedRuleBlocksInBlockModeLogsInMonitorModeAndWithdrawsOnRemoval(@TempDir Path dir)
+      throws Exception {
+    Path logFile = dir.resolve("events.jsonl");
+    PrintStream sink = new PrintStream(new ByteArrayOutputStream());
+    OhMyRaspHooks.reportTo(
+        JsonEventLogger.newForTesting(null, logFile.toString(), 0, true, sink, sink));
+    System.setProperty("ohmyrasp.block", "true");
+
+    RequestHooks.enterHttpRequest(new StubServletRequest(), null, false);
+
+    // 1. Before hot-push: benign marker command passes with zero detections.
+    assertDoesNotThrow(
+        () -> ProcessHooks.beforeProcessLaunch(new String[] {"printf", "%s", "acme-0day-marker"}));
+    assertFalse(Files.exists(logFile) && Files.size(logFile) > 0);
+
+    // 2. Hot-push default-action declarative rule (action omitted -> safe default "log").
+    applyControl(
+        "{"
+            + "\"mode\":\"block\","
+            + "\"revision\":10,"
+            + "\"custom_rules\":[{"
+            + "  \"id\":\"cve_2026_9999_canary\","
+            + "  \"hook\":\"command\","
+            + "  \"arg_contains\":\"acme-0day-marker\","
+            + "  \"request_uri_prefix\":\"/api/v1/render\","
+            + "  \"request_correlated\":true"
+            + "}]"
+            + "}");
+    assertDoesNotThrow(
+        () -> ProcessHooks.beforeProcessLaunch(new String[] {"printf", "%s", "acme-0day-marker"}));
+    String logged = Files.readString(logFile, StandardCharsets.UTF_8);
+    assertTrue(logged.contains("\"algorithm\":\"cve_2026_9999_canary\""), logged);
+    assertTrue(logged.contains("\"action\":\"log\""), logged);
+
+    // 3. Promote declarative rule to action="block" -> immediate block in BLOCK mode without restart.
+    Files.writeString(logFile, "", StandardCharsets.UTF_8);
+    applyControl(
+        "{"
+            + "\"mode\":\"block\","
+            + "\"revision\":11,"
+            + "\"custom_rules\":[{"
+            + "  \"id\":\"cve_2026_9999_canary\","
+            + "  \"hook\":\"command\","
+            + "  \"action\":\"block\","
+            + "  \"arg_contains\":\"acme-0day-marker\","
+            + "  \"request_uri_prefix\":\"/api/v1/render\","
+            + "  \"request_correlated\":true"
+            + "}]"
+            + "}");
+    assertThrows(
+        OhMyRaspBlockException.class,
+        () -> ProcessHooks.beforeProcessLaunch(new String[] {"printf", "%s", "acme-0day-marker"}));
+    String blocked = Files.readString(logFile, StandardCharsets.UTF_8);
+    assertTrue(blocked.contains("\"algorithm\":\"cve_2026_9999_canary\""), blocked);
+    assertTrue(blocked.contains("\"action\":\"block\""), blocked);
+
+    // 4. Switch mode to monitor -> logs, does NOT block.
+    Files.writeString(logFile, "", StandardCharsets.UTF_8);
+    applyControl(
+        "{"
+            + "\"mode\":\"monitor\","
+            + "\"revision\":12,"
+            + "\"custom_rules\":[{"
+            + "  \"id\":\"cve_2026_9999_canary\","
+            + "  \"hook\":\"command\","
+            + "  \"action\":\"block\","
+            + "  \"arg_contains\":\"acme-0day-marker\""
+            + "}]"
+            + "}");
+    assertDoesNotThrow(
+        () -> ProcessHooks.beforeProcessLaunch(new String[] {"printf", "%s", "acme-0day-marker"}));
+    assertTrue(Files.readString(logFile, StandardCharsets.UTF_8).contains("\"action\":\"log\""));
+
+    // 5. Withdraw custom_rules -> hook returns to inactive zero-overhead state.
+    Files.writeString(logFile, "", StandardCharsets.UTF_8);
+    applyControl("{\"mode\":\"block\",\"revision\":13}");
+    assertFalse(AgentRuntime.get().declarativeRules().isActive());
+    assertDoesNotThrow(
+        () -> ProcessHooks.beforeProcessLaunch(new String[] {"printf", "%s", "acme-0day-marker"}));
+    assertTrue(Files.readString(logFile, StandardCharsets.UTF_8).isEmpty());
+  }
+}

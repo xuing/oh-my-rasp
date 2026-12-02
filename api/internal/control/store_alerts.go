@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/declarative"
 )
 
 func (s *MemoryStore) ListAlertRules(_ context.Context, queries ...AlertRuleQuery) ([]AlertRule, error) {
@@ -306,7 +308,7 @@ func matchAlertClause(clause string, event SecurityEvent) bool {
 	}
 	left := strings.ToLower(strings.TrimSpace(matches[1]))
 	operator := strings.ToLower(strings.TrimSpace(matches[2]))
-	right := unquoteRuleValue(matches[3])
+	right := declarative.Unquote(matches[3])
 	if right == "" {
 		return false
 	}

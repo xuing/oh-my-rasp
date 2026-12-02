@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.decision.DeclarativeRule;
+import io.ohmyrasp.agent.decision.DeclarativeRuleEngine;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
 import io.ohmyrasp.agent.http.ServletDispatchScope;
@@ -48,7 +50,8 @@ final class SemanticHooks {
 
   /** Single volatile-read fast check so disabled hooks avoid any payload string allocations. */
   static boolean isActive() {
-    return AgentRuntime.get().decisionModel().enabled;
+    AgentRuntime.ControlState state = AgentRuntime.get().state();
+    return state.decisionModel().enabled || state.declarativeRules().isActive();
   }
 
   static void probeCommand(String operation, String command, RequestContext request) {
@@ -278,6 +281,60 @@ final class SemanticHooks {
     }
   }
 
+  private static boolean evaluateDeclarative(
+      DeclarativeRuleEngine engine,
+      AgentRuntime.ControlState state,
+      int hookIndex,
+      String hookName,
+      String operation,
+      String sinkPayload,
+      RequestContext request,
+      boolean mayRedirect) {
+    if (AgentOwnIo.active()
+        || !state.detectionEnabled()
+        || Thread.currentThread() instanceof Warmup.Worker) {
+      return false;
+    }
+    RequestContext effectiveRequest = request != null ? request : OhMyRaspHooks.currentRequest();
+    boolean inReq = effectiveRequest != null && effectiveRequest.active();
+    DeclarativeRule.Context ctx =
+        new DeclarativeRule.Context(
+            sinkPayload,
+            inReq,
+            inReq ? effectiveRequest.method() : "",
+            inReq ? effectiveRequest.uri() : "",
+            inReq ? effectiveRequest.query() : "",
+            inReq ? effectiveRequest.headers() : Map.of(),
+            inReq ? effectiveRequest.inputParameters() : Map.of(),
+            inReq ? effectiveRequest.body() : "",
+            null,
+            null);
+    DeclarativeRule.Match match = engine.evaluate(hookIndex, ctx, state.snapshot());
+    if (match == null) {
+      return false;
+    }
+    Map<String, String> details = new LinkedHashMap<>();
+    details.put("decision_basis", "declarative_rule");
+    details.put("operation", operation == null ? "" : operation);
+    if (sinkPayload != null && !sinkPayload.isEmpty()) {
+      details.put(
+          "payload",
+          sinkPayload.length() <= 1200 ? sinkPayload : sinkPayload.substring(0, 1200));
+    }
+    Detection detection =
+        new Detection(
+            Instant.now(),
+            hookName,
+            match.ruleId,
+            match.blocksByRule ? "block" : "log",
+            match.confidence,
+            match.message,
+            effectiveRequest,
+            details);
+    HookEmission.emitDeclarative(detection, match.blocksByRule, match.outsideRequest, mayRedirect);
+    return true;
+  }
+
   private static void probe(
       int hookIndex,
       String hookName,
@@ -299,6 +356,13 @@ final class SemanticHooks {
     // Fast path: single atomic snapshot read before ANY ThreadLocal.get() or Thread.currentThread().
     AgentRuntime runtime = AgentRuntime.get();
     AgentRuntime.ControlState state = runtime.state();
+    DeclarativeRuleEngine declarative = state.declarativeRules();
+    if (declarative.hasHook(hookIndex)) {
+      if (evaluateDeclarative(
+          declarative, state, hookIndex, hookName, operation, sinkPayload, request, mayRedirect)) {
+        return;
+      }
+    }
     SemanticConfig cfg = state.decisionModel();
     if (!cfg.enabled || !cfg.isHookEnabled(hookIndex) || !cfg.runsOnSuspiciousMiss()) {
       return;

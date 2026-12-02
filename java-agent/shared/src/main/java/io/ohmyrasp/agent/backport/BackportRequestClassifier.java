@@ -191,7 +191,7 @@ final class BackportRequestClassifier {
     return new HttpRequestInput(method, uri, query, params, headers, body);
   }
 
-  private static Map<String, String> readRequestHeaders(Object request) {
+  static Map<String, String> readRequestHeaders(Object request) {
     Map<String, String> headers = new java.util.LinkedHashMap<String, String>();
     if (request == null) {
       return headers;
