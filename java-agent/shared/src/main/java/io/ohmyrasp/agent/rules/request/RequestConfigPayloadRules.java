@@ -209,7 +209,7 @@ public final class RequestConfigPayloadRules {
 
   private RequestConfigPayloadRules() {}
 
-  public static RequestRuleMatch schedulerShellJob(HttpRequestInput request) {
+  public static RequestRuleMatch schedulerShellJob(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -225,7 +225,8 @@ public final class RequestConfigPayloadRules {
             "job",
             abbreviate(
                 "uri=" + request.uri() + " type=" + type[1] + " sourceParameter=" + source[0],
-                1200));
+                1200),
+            "typeParameter", type[0], "typeValue", abbreviate(type[1], 300), "sourceParameter", source[0], "sourceLength", String.valueOf(source[1].length()));
       }
     }
     if (!jsonConfigBody(request)) {
@@ -256,12 +257,13 @@ public final class RequestConfigPayloadRules {
           "job",
           abbreviate(
               "uri=" + request.uri() + " type=" + typeField.value + " sourceParameter=body." + sourceField.name,
-              1200));
+              1200),
+            "typeParameter", RequestTextUtil.bodyField(typeField.name), "typeValue", abbreviate(typeField.value, 300), "sourceParameter", RequestTextUtil.bodyField(sourceField.name), "sourceLength", String.valueOf(sourceField.value.length()));
     }
     return null;
   }
 
-  public static RequestRuleMatch dynamicScriptConfig(HttpRequestInput request) {
+  public static RequestRuleMatch dynamicScriptConfig(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -282,7 +284,8 @@ public final class RequestConfigPayloadRules {
               "config",
               abbreviate(
                   "uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=" + engine,
-                  1200));
+                  1200),
+            "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(matched.length()));
         }
       }
     }
@@ -290,23 +293,26 @@ public final class RequestConfigPayloadRules {
       return null;
     }
     List<JsonStringField> fields = jsonStringFields(request.body());
+    String bodyEngine = dynamicScriptBodyEngineSignal(fields);
     for (int i = 0; i < fields.size(); i++) {
       JsonStringField f = fields.get(i);
       String matched = dangerousDynamicScriptConfigValue(request.uri(), f.name, f.value, controlPath);
       if (matched != null) {
-        String engine = dynamicScriptConfigEngine(request.uri(), f.name, matched);
+        String engine = !isBlank(bodyEngine) && isDynamicScriptSourceField(f.name) ? bodyEngine
+            : dynamicScriptConfigEngine(request.uri(), f.name, matched);
         return new RequestRuleMatch(
             "request_dynamic_script_config",
             90,
             "Request submits dynamic script configuration with runtime execution",
             "config",
-            abbreviate("uri=" + request.uri() + " parameter=body." + f.name + " engine=" + engine, 1200));
+            abbreviate("uri=" + request.uri() + " parameter=body." + f.name + " engine=" + engine, 1200),
+            "parameter", RequestTextUtil.bodyField(f.name), "engine", engine, "sourceLength", String.valueOf(matched.length()));
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch templateLoaderEnable(HttpRequestInput request) {
+  public static RequestRuleMatch templateLoaderEnable(HttpRequestView request) {
     if (request == null || !request.active() || !isMutatingHttpMethod(request.method())) {
       return null;
     }
@@ -330,7 +336,8 @@ public final class RequestConfigPayloadRules {
                 "template",
                 abbreviate(
                     "uri=" + request.uri() + " source=parameter parameter=" + entry.getKey() + " engine=" + engine,
-                    1200));
+                    1200),
+            "source", "parameter", "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(val.length()));
           }
         }
       }
@@ -351,10 +358,11 @@ public final class RequestConfigPayloadRules {
         88,
         "Request enables parameter-loaded template resources",
         "template",
-        abbreviate("uri=" + request.uri() + " source=body parameter=body." + bodyField + " engine=" + engine, 1200));
+        abbreviate("uri=" + request.uri() + " source=body parameter=body." + bodyField + " engine=" + engine, 1200),
+            "source", "body", "parameter", RequestTextUtil.bodyField(bodyField), "engine", engine, "sourceLength", String.valueOf(request.body().length()));
   }
 
-  public static RequestRuleMatch templateParameter(HttpRequestInput request) {
+  public static RequestRuleMatch templateParameter(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -384,7 +392,8 @@ public final class RequestConfigPayloadRules {
               90,
               "Request parameter carries a runtime template payload",
               "template",
-              abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=" + engine, 1200));
+              abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=" + engine, 1200),
+            "parameter", entry.getKey(), "engine", engine, "sourceLength", String.valueOf(value.length()));
         }
       }
     }
@@ -410,13 +419,14 @@ public final class RequestConfigPayloadRules {
             90,
             "Request parameter carries a runtime template payload",
             "template",
-            abbreviate("uri=" + request.uri() + " parameter=body." + f.name + " engine=" + engine, 1200));
+            abbreviate("uri=" + request.uri() + " parameter=body." + f.name + " engine=" + engine, 1200),
+            "parameter", RequestTextUtil.bodyField(f.name), "engine", engine, "sourceLength", String.valueOf(f.value.length()));
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch typedParameterDeserialization(HttpRequestInput request) {
+  public static RequestRuleMatch typedParameterDeserialization(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
@@ -439,19 +449,20 @@ public final class RequestConfigPayloadRules {
               "parameter",
               abbreviate(
                   "uri=" + request.uri() + " parameter=" + typed[0] + " class=" + typed[1],
-                  1200));
+                  1200),
+            "parameter", typed[0], "class", typed[1], "valueLength", String.valueOf(value.length()));
         }
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch xmlPolymorphicGadget(HttpRequestInput request) {
+  public static RequestRuleMatch xmlPolymorphicGadget(HttpRequestView request) {
     if (request == null || !request.active() || isBlank(request.body())) {
       return null;
     }
     String body = request.body();
-    String contentType = lower(request.header("content-type"));
+    String contentType = lower(request.headerValue("content-type"));
     List<String> variants = decodedVariants(body);
     for (int i = 0; i < variants.size(); i++) {
       String variant = variants.get(i);
@@ -485,13 +496,14 @@ public final class RequestConfigPayloadRules {
             "xml",
             abbreviate(
                 "uri=" + request.uri() + " class=" + bestClass + " source=" + bestSource + " bodyLength=" + body.length(),
-                1200));
+                1200),
+            "class", bestClass, "source", bestSource, "bodyLength", String.valueOf(body.length()));
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch remoteContentStream(HttpRequestInput request) {
+  public static RequestRuleMatch remoteContentStream(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -513,7 +525,8 @@ public final class RequestConfigPayloadRules {
               "stream",
               abbreviate(
                   "uri=" + request.uri() + " mode=stream-url parameter=" + entry.getKey() + " scheme=" + scheme,
-                  1200));
+                  1200),
+            "mode", "stream-url", "parameter", entry.getKey(), "scheme", scheme, "sourceLength", String.valueOf(values.get(i).length()));
         }
       }
     }
@@ -526,7 +539,8 @@ public final class RequestConfigPayloadRules {
           88,
           "Request enables or uses unsafe remote content streaming",
           "stream",
-          abbreviate("uri=" + request.uri() + " mode=enable-config parameter=body", 1200));
+          abbreviate("uri=" + request.uri() + " mode=enable-config parameter=body", 1200),
+            "mode", "enable-config", "parameter", "body", "scheme", "remote-streaming", "sourceLength", String.valueOf(request.body().length()));
     }
     for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
       String norm = normalizeParameterName(entry.getKey());
@@ -547,18 +561,20 @@ public final class RequestConfigPayloadRules {
               88,
               "Request enables or uses unsafe remote content streaming",
               "stream",
-              abbreviate("uri=" + request.uri() + " mode=enable-config parameter=" + entry.getKey(), 1200));
+              abbreviate("uri=" + request.uri() + " mode=enable-config parameter=" + entry.getKey(), 1200),
+            "mode", "enable-config", "parameter", entry.getKey(), "scheme", "remote-streaming", "sourceLength", String.valueOf(val.length()));
         }
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch remoteImportScriptWrite(HttpRequestInput request) {
+  public static RequestRuleMatch remoteImportScriptWrite(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
     String sourceParam = null;
+    int remoteSources = 0;
     for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
       if (!isRemoteImportSourceName(entry.getKey())) {
         continue;
@@ -569,12 +585,9 @@ public final class RequestConfigPayloadRules {
       }
       for (int i = 0; i < values.size(); i++) {
         if (remoteImportSourceScheme(values.get(i)).length() > 0) {
-          sourceParam = entry.getKey();
-          break;
+          remoteSources++;
+          if (sourceParam == null) sourceParam = entry.getKey();
         }
-      }
-      if (sourceParam != null) {
-        break;
       }
     }
     if (sourceParam == null) {
@@ -626,10 +639,11 @@ public final class RequestConfigPayloadRules {
                 + targetParam
                 + " targetType="
                 + targetType,
-            1200));
+            1200),
+            "sourceParameter", sourceParam, "targetParameter", targetParam, "targetType", targetType, "remoteSourceCount", String.valueOf(remoteSources));
   }
 
-  public static RequestRuleMatch repositoryWebrootWrite(HttpRequestInput request) {
+  public static RequestRuleMatch repositoryWebrootWrite(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -661,7 +675,8 @@ public final class RequestConfigPayloadRules {
               "repository",
               abbreviate(
                   "uri=" + request.uri() + " targetParameter=" + entry.getKey() + " targetType=" + scriptType,
-                  1200));
+                  1200),
+            "targetParameter", entry.getKey(), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(values.get(i).length()));
         }
       }
     }
@@ -677,7 +692,8 @@ public final class RequestConfigPayloadRules {
               "repository",
               abbreviate(
                   "uri=" + request.uri() + " targetParameter=body." + f.name + " targetType=" + scriptType,
-                  1200));
+                  1200),
+            "targetParameter", RequestTextUtil.bodyField(f.name), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(f.value.length()));
         }
       }
     }
@@ -702,7 +718,7 @@ public final class RequestConfigPayloadRules {
     return null;
   }
 
-  private static boolean isShellSchedulerType(String value) {
+  public static boolean isShellSchedulerType(String value) {
     String norm = value == null ? "" : value.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
     return "glueshell".equals(norm)
         || "shell".equals(norm)
@@ -722,6 +738,55 @@ public final class RequestConfigPayloadRules {
       }
     }
     return count;
+  }
+
+  private static String dynamicScriptBodyEngineSignal(List<JsonStringField> fields) {
+    for (JsonStringField field : fields) {
+      String normalizedName = normalizeParameterName(field.name);
+      if (!normalizedName.equals("lang")
+          && !normalizedName.equals("language")
+          && !normalizedName.endsWith("lang")
+          && !normalizedName.endsWith("language")) {
+        continue;
+      }
+      String engine = dynamicScriptLanguageEngineName(field.value);
+      if (!isBlank(engine)) {
+        return engine;
+      }
+    }
+    return "";
+  }
+
+  private static String dynamicScriptLanguageEngineName(String value) {
+    String normalized = normalizeParameterName(value);
+    if (normalized.equals("mvel")) {
+      return "mvel";
+    }
+    if (normalized.equals("groovy") || normalized.equals("gremlingroovy")) {
+      return "groovy";
+    }
+    if (normalized.equals("javascript") || normalized.equals("js")) {
+      return "javascript";
+    }
+    if (normalized.equals("spel") || normalized.equals("springel")) {
+      return "spel";
+    }
+    if (normalized.equals("ognl")) {
+      return "ognl";
+    }
+    return "";
+  }
+
+  private static boolean isDynamicScriptSourceField(String name) {
+    String normalized = normalizeParameterName(name);
+    return normalized.equals("script")
+        || normalized.equals("source")
+        || normalized.equals("code")
+        || normalized.equals("expression")
+        || normalized.endsWith("script")
+        || normalized.endsWith("source")
+        || normalized.endsWith("code")
+        || normalized.endsWith("expression");
   }
 
   private static String dangerousDynamicScriptConfigValue(
@@ -808,7 +873,7 @@ public final class RequestConfigPayloadRules {
     return false;
   }
 
-  private static boolean dynamicScriptJsonConfigBody(HttpRequestInput request, boolean controlPath) {
+  private static boolean dynamicScriptJsonConfigBody(HttpRequestView request, boolean controlPath) {
     if (jsonConfigBody(request)) {
       return true;
     }
@@ -823,7 +888,7 @@ public final class RequestConfigPayloadRules {
     if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
       return false;
     }
-    String ct = lower(request.header("content-type"));
+    String ct = lower(request.headerValue("content-type"));
     return ct.indexOf("text") >= 0 || ct.indexOf("x-www-form-urlencoded") >= 0;
   }
 
@@ -919,7 +984,7 @@ public final class RequestConfigPayloadRules {
     return templateParameterLoaderEnableName(body);
   }
 
-  private static String templateLoaderEnableEngine(HttpRequestInput request, String source) {
+  private static String templateLoaderEnableEngine(HttpRequestView request, String source) {
     String engine = templateEngineSignal(request.parameters());
     if (engine.length() > 0) {
       return engine;
@@ -948,7 +1013,7 @@ public final class RequestConfigPayloadRules {
     return "";
   }
 
-  static String templateParameterEngine(HttpRequestInput request, String parameter, String value) {
+  static String templateParameterEngine(HttpRequestView request, String parameter, String value) {
     String normParam = normalizeParameterName(parameter);
     String normVal = lower(value);
     String signal = request == null ? "" : templateEngineSignal(request.parameters());
@@ -999,7 +1064,7 @@ public final class RequestConfigPayloadRules {
         || compact.indexOf("?new()") >= 0;
   }
 
-  private static boolean looksLikeVelocityTemplateSyntax(String value) {
+  public static boolean looksLikeVelocityTemplateSyntax(String value) {
     String compact = lower(value).replaceAll("\\s+", "");
     return compact.indexOf("#set(") >= 0
         || compact.indexOf("#if(") >= 0
@@ -1009,7 +1074,7 @@ public final class RequestConfigPayloadRules {
         || (compact.indexOf('$') >= 0 && compact.indexOf(".getclass().forname(") >= 0);
   }
 
-  private static boolean isTemplateParameterName(String name) {
+  public static boolean isTemplateParameterName(String name) {
     String normalized = normalizeParameterName(name);
     return TEMPLATE_PARAMETER_NAMES.contains(normalized)
         || normalized.startsWith("v.template.")
@@ -1171,7 +1236,7 @@ public final class RequestConfigPayloadRules {
     return "";
   }
 
-  private static boolean isRemoteImportSourceName(String name) {
+  public static boolean isRemoteImportSourceName(String name) {
     String norm = normalizeParameterName(name);
     if (REMOTE_IMPORT_URL_FLAG_PARAMETERS.contains(norm) || norm.endsWith("isurl")) {
       return false;
@@ -1182,7 +1247,7 @@ public final class RequestConfigPayloadRules {
         || norm.endsWith("uri");
   }
 
-  private static boolean isRemoteImportTargetName(String name) {
+  public static boolean isRemoteImportTargetName(String name) {
     String norm = normalizeParameterName(name);
     return REMOTE_IMPORT_TARGET_PARAMETERS.contains(norm)
         || norm.indexOf("save") >= 0
@@ -1237,7 +1302,7 @@ public final class RequestConfigPayloadRules {
         || norm.endsWith("path");
   }
 
-  private static String repositoryWebrootScriptTargetType(HttpRequestInput request) {
+  private static String repositoryWebrootScriptTargetType(HttpRequestView request) {
     String uriType = scriptFileType(request.uri());
     if (uriType != null) {
       return uriType;
@@ -1288,7 +1353,7 @@ public final class RequestConfigPayloadRules {
     return null;
   }
 
-  private static boolean repositoryWebDeploymentPath(String value) {
+  public static boolean repositoryWebDeploymentPath(String value) {
     if (isBlank(value)) {
       return false;
     }

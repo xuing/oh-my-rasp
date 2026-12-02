@@ -223,40 +223,27 @@ public final class PolicyRule {
     boolean matches(Detection detection) {
       List<String> values = valuesFor(detection, field);
       boolean isAlgorithmField = field.equals("algorithm") || field.equals("event.algorithm");
-      return switch (operator) {
-        case "==" -> isAlgorithmField
-            ? any(values, item -> PolicyRule.sameAlgorithm(item, value))
-            : any(values, item -> item.equalsIgnoreCase(value));
-        case "!=" -> isAlgorithmField
-            ? !any(values, item -> PolicyRule.sameAlgorithm(item, value))
-            : !any(values, item -> item.equalsIgnoreCase(value));
-        case "matches" -> isAlgorithmField
-            ? any(values, item -> regex.matcher(item).find()
-                || (RuleIds.isKnown(item) && regex.matcher(RuleIds.canonical(item)).find()))
-            : any(values, item -> regex.matcher(item).find());
-        default -> {
-          String needle = value.toLowerCase(Locale.ROOT);
-          String canonicalNeedle =
-              isAlgorithmField && RuleIds.isKnown(value)
-                  ? RuleIds.canonical(value).toLowerCase(Locale.ROOT)
-                  : "";
-          yield any(values, item -> {
-            String lower = item.toLowerCase(Locale.ROOT);
-            if (lower.contains(needle)) {
-              return true;
-            }
-            if (!canonicalNeedle.isEmpty() && lower.contains(canonicalNeedle)) {
-              return true;
-            }
-            if (isAlgorithmField && RuleIds.isKnown(item)) {
-              String canonicalItem = RuleIds.canonical(item).toLowerCase(Locale.ROOT);
-              return canonicalItem.contains(needle)
-                  || (!canonicalNeedle.isEmpty() && canonicalItem.contains(canonicalNeedle));
-            }
-            return false;
-          });
-        }
-      };
+      boolean negative = "!=".equals(operator);
+      String needle = value.toLowerCase(Locale.ROOT);
+      String canonicalNeedle = isAlgorithmField && RuleIds.isKnown(value) ? lowerCanonical(value) : "";
+      for (String item : values) {
+        if (item == null || item.isBlank()) continue;
+        boolean matched = switch (operator) {
+          case "==", "!=" -> isAlgorithmField ? PolicyRule.sameAlgorithm(item, value) : item.equalsIgnoreCase(value);
+          case "matches" -> regex.matcher(item).find()
+              || (isAlgorithmField && RuleIds.isKnown(item) && regex.matcher(RuleIds.canonical(item)).find());
+          default -> contains(item.toLowerCase(Locale.ROOT), needle, canonicalNeedle)
+              || (isAlgorithmField && RuleIds.isKnown(item) && contains(lowerCanonical(item), needle, canonicalNeedle));
+        };
+        if (matched) return !negative;
+      }
+      return negative;
+    }
+
+    private static String lowerCanonical(String value) { return RuleIds.canonical(value).toLowerCase(Locale.ROOT); }
+
+    private static boolean contains(String text, String needle, String canonicalNeedle) {
+      return text.contains(needle) || (!canonicalNeedle.isEmpty() && text.contains(canonicalNeedle));
     }
 
     private static List<String> valuesFor(Detection detection, String field) {
@@ -268,24 +255,21 @@ public final class PolicyRule {
           values.add(detection.hook());
           values.add(detection.algorithm());
           values.add(severity(detection.confidence()));
-          detection.details().forEach(
-              (key, value) -> {
-                values.add(key);
-                values.add(value);
-              });
+          for (var entry : detection.details().entrySet()) {
+            values.add(entry.getKey());
+            values.add(entry.getValue());
+          }
           values.add(request.method());
           values.add(request.uri());
           values.add(request.query());
-          request.headers().forEach(
-              (key, value) -> {
-                values.add(key);
-                values.add(value);
-              });
-          request.parameters().forEach(
-              (key, items) -> {
-                values.add(key);
-                values.addAll(items);
-              });
+          for (var entry : request.headers().entrySet()) {
+            values.add(entry.getKey());
+            values.add(entry.getValue());
+          }
+          for (var entry : request.parameters().entrySet()) {
+            values.add(entry.getKey());
+            values.addAll(entry.getValue());
+          }
         }
         case "message", "event.message" -> values.add(detection.message());
         case "hook", "event.hook" -> values.add(detection.hook());
@@ -293,7 +277,6 @@ public final class PolicyRule {
         case "severity", "event.severity" -> values.add(severity(detection.confidence()));
         default -> values.addAll(attributeValues(detection, request, field));
       }
-      values.removeIf(item -> item == null || item.isBlank());
       return values;
     }
 
@@ -378,18 +361,5 @@ public final class PolicyRule {
       return "low";
     }
 
-    private static boolean any(List<String> values, Matcher matcher) {
-      for (String item : values) {
-        if (matcher.matches(item)) {
-          return true;
-        }
-      }
-      return false;
-    }
-  }
-
-  @FunctionalInterface
-  private interface Matcher {
-    boolean matches(String value);
   }
 }

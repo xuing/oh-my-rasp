@@ -26,6 +26,10 @@ final class SqlHooks {
   private static final ThreadLocal<String> LAST_DB_SERVER = new ThreadLocal<>();
   private static final ThreadLocal<Boolean> IN_SQL_EXCEPTION = new ThreadLocal<>();
 
+  private record SqlObservation(String query) implements java.util.function.Predicate<String> {
+    public boolean test(String algorithm) { return MyBatisSqlTrace.repeatedObservation(query, algorithm); }
+  }
+
   private SqlHooks() {}
 
   static void clearRequestSql() {
@@ -64,7 +68,7 @@ final class SqlHooks {
         var finding = Detection.log("sql", "sql_identifier_injection", 95,
             "A raw mapper substitution introduced SQL control at JDBC", redacted,
             Map.of("source", "MyBatis", "reason", reason, "decision_basis", "mapper_substitution_at_jdbc"));
-        HookEmission.emitTimed(Optional.of(finding), algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm),
+        HookEmission.emitTimed(Optional.of(finding), new SqlObservation(query),
             ORD_SQL_IDENTIFIER, started);
         // A managed policy may independently select the existing JDBC classifier.
         if (!policy.loaded()) return;
@@ -74,7 +78,7 @@ final class SqlHooks {
         sqlFinding = JdbcDetector.detectSqlRegex(query, policy.compiledPatternsFor("sql_regex"), request);
       }
       HookEmission.emitTimed(sqlFinding,
-          algorithm -> MyBatisSqlTrace.repeatedObservation(query, algorithm), ORD_SQL_USERINPUT, started);
+          new SqlObservation(query), ORD_SQL_USERINPUT, started);
       if (sqlFinding.isEmpty() && SemanticHooks.isActive()) {
         SemanticHooks.probeSql("Jdbc.execute", query, request);
       }

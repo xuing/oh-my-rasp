@@ -4,8 +4,9 @@ import static io.ohmyrasp.agent.detect.DetectorStrings.abbreviate;
 import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
 import static io.ohmyrasp.agent.detect.DetectorStrings.normalizeParameterName;
 import static io.ohmyrasp.agent.detect.DetectorStrings.percentDecode;
-import static io.ohmyrasp.agent.detect.RequestValues.firstNonBlankParameter;
-import static io.ohmyrasp.agent.detect.SerializedRequestState.startsWithJavaSerializationStream;
+import io.ohmyrasp.agent.rules.request.RequestCredentialRules;
+import static io.ohmyrasp.agent.rules.request.RequestCredentialRules.isCredentialPasswordName;
+import static io.ohmyrasp.agent.rules.request.RequestCredentialRules.startsWithJavaSerializationStream;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.rules.general.SessionIdRules;
@@ -38,35 +39,6 @@ public final class CredentialDetector {
       Pattern.compile(
           "(?i)(?:^|/)(?:api|de2api|auth|token|tokens|admin|console|manage|management|user|users|datasource|dashboard|system|settings)(?:[;/]|/|$)");
 
-  private static final Pattern EMPTY_CREDENTIAL_CONTROL_PATH =
-      Pattern.compile(
-          "(?i)(?:^|/)(?:webtools|control|admin|admins|console|manage|management|account|accounts|user|users)(?:[;/]|/|$)");
-
-  private static final Pattern DEFAULT_CREDENTIAL_CONTROL_PATH =
-      Pattern.compile(
-          "(?i)(?:^|/)(?:admin|console|manager|host-manager|manage|management|api|jolokia|login|cas|oauth|securityrealm|webtools|accounting)(?:[;/]|/|$)");
-
-  private static final Set<String> EMPTY_CREDENTIAL_USERNAME_PARAMETERS =
-      Set.of("username", "user", "userid", "login", "loginid", "account");
-
-  private static final Set<String> EMPTY_CREDENTIAL_PASSWORD_PARAMETERS =
-      Set.of("password", "passwd", "pwd", "pass");
-
-  private static final Set<String> EMPTY_CREDENTIAL_BYPASS_PARAMETERS =
-      Set.of(
-          "requirepasswordchange",
-          "passwordchange",
-          "changepassword",
-          "forcepasswordchange",
-          "externalloginkey",
-          "securitygroupid");
-
-  private static final Set<String> DEFAULT_CREDENTIAL_USERNAME_PARAMETERS =
-      Set.of("username", "user", "userid", "login", "loginid", "account", "jusername");
-
-  private static final Set<String> DEFAULT_CREDENTIAL_PASSWORD_PARAMETERS =
-      Set.of("password", "passwd", "pwd", "pass", "jpassword");
-
   private static final Map<String, String> DEFAULT_JWT_HMAC_SECRETS =
       Map.of("hugegraph-default-token-secret", "FXQXbJtbCLxODc6tGci732pkH1cyf8Qg");
 
@@ -74,14 +46,6 @@ public final class CredentialDetector {
 
   private static final Map<String, String> DEFAULT_COOKIE_AES_KEYS =
       Map.of("shiro-default-aes-key", "kPH+bIxk5D2deZiIxcaaaA==");
-
-  private static final Map<String, String> DEFAULT_CREDENTIAL_PAIRS =
-      Map.ofEntries(
-          Map.entry("admin\nadmin", "activemq-admin-default"),
-          Map.entry("tomcat\ntomcat", "tomcat-manager-default"),
-          Map.entry("weblogic\noracle@123", "weblogic-lab-default"),
-          Map.entry("weblogic\nweblogic", "weblogic-common-default"),
-          Map.entry("admin\nvulhub", "jenkins-lab-default"));
 
   static Optional<Detection> defaultSignedTokenFinding(RequestContext request) {
     Optional<JwtDefaultSecretMatch> defaultJwt = defaultJwtSecretMatch(request);
@@ -165,9 +129,9 @@ public final class CredentialDetector {
   }
 
   static Optional<Detection> defaultCredentialFinding(RequestContext request) {
-    Optional<DefaultCredentialMatch> defaultCredential = defaultCredentialAttempt(request);
-    if (defaultCredential.isPresent()) {
-      DefaultCredentialMatch match = defaultCredential.orElseThrow();
+    if (request == null || !request.active()) return Optional.empty();
+    var match = RequestCredentialRules.defaultCredential(request.uri(), request.parameters(), request.header("authorization").orElse(""));
+    if (match != null) {
       RequestContext redactedRequest = redactCredentialRequest(request);
       return Optional.of(
           Detection.log(
@@ -177,10 +141,10 @@ public final class CredentialDetector {
               "Request uses a known default administrative credential on a control path",
               redactedRequest,
               Map.of(
-                  "credentialId", match.credentialId(),
-                  "mechanism", match.mechanism(),
-                  "username", match.username(),
-                  "usernameSource", match.usernameSource(),
+                  "credentialId", match.credentialId,
+                  "mechanism", match.mechanism,
+                  "username", match.username,
+                  "usernameSource", match.usernameSource,
                   "uri", abbreviate(request.uri()),
                   "method", request.method())));
     }
@@ -188,9 +152,9 @@ public final class CredentialDetector {
   }
 
   static Optional<Detection> emptyCredentialFinding(RequestContext request) {
-    Optional<EmptyCredentialBypassMatch> emptyCredentials = emptyCredentialBypass(request);
-    if (emptyCredentials.isPresent()) {
-      EmptyCredentialBypassMatch match = emptyCredentials.orElseThrow();
+    if (request == null || !request.active()) return Optional.empty();
+    var match = RequestCredentialRules.emptyCredential(request.uri(), request.parameters());
+    if (match != null) {
       return Optional.of(
           Detection.log(
               "request",
@@ -199,9 +163,9 @@ public final class CredentialDetector {
               "Request attempts control access with empty credentials and a bypass flag",
               request,
               Map.of(
-                  "usernameParameter", match.usernameParameter(),
-                  "passwordParameter", match.passwordParameter(),
-                  "bypassParameter", match.bypassParameter(),
+                  "usernameParameter", match.usernameParameter,
+                  "passwordParameter", match.passwordParameter,
+                  "bypassParameter", match.bypassParameter,
                   "uri", abbreviate(request.uri()),
                   "method", request.method())));
     }
@@ -241,12 +205,6 @@ public final class CredentialDetector {
 
   private record DefaultEncryptedCookieMatch(String cookieName, String keyId, String cipher) {}
 
-  private record DefaultCredentialMatch(
-      String credentialId, String mechanism, String username, String usernameSource) {}
-
-  private record EmptyCredentialBypassMatch(
-      String usernameParameter, String passwordParameter, String bypassParameter) {}
-
   private record JwtTokenSource(String source, String token) {}
 
   private static boolean jwtVerificationFailureType(String exceptionClass) {
@@ -255,10 +213,9 @@ public final class CredentialDetector {
   }
 
   private static Optional<JwtTokenSource> jwtTokenSource(RequestContext request) {
-    Optional<String> authorization = request.header("authorization").map(String::trim);
-    if (authorization.isPresent()
-        && authorization.orElseThrow().regionMatches(true, 0, "Bearer ", 0, "Bearer ".length())) {
-      String token = authorization.orElseThrow().substring("Bearer ".length()).trim();
+    String authorization = request.header("authorization").orElse("").trim();
+    if (authorization.regionMatches(true, 0, "Bearer ", 0, "Bearer ".length())) {
+      String token = authorization.substring("Bearer ".length()).trim();
       if (COMPACT_JWT.matcher(token).matches()) {
         return Optional.of(new JwtTokenSource("authorization", token));
       }
@@ -400,90 +357,20 @@ public final class CredentialDetector {
     }
   }
 
-  private static Optional<DefaultCredentialMatch> defaultCredentialAttempt(
-      RequestContext request) {
-    if (request == null || !request.active() || !defaultCredentialControlContext(request)) {
-      return Optional.empty();
-    }
-    Optional<DefaultCredentialMatch> basic = defaultBasicCredential(request);
-    if (basic.isPresent()) {
-      return basic;
-    }
-    Optional<Map.Entry<String, String>> username =
-        firstNonBlankParameter(request.parameters(), DEFAULT_CREDENTIAL_USERNAME_PARAMETERS);
-    Optional<Map.Entry<String, String>> password =
-        firstNonBlankParameter(request.parameters(), DEFAULT_CREDENTIAL_PASSWORD_PARAMETERS);
-    if (username.isEmpty() || password.isEmpty()) {
-      return Optional.empty();
-    }
-    return defaultCredentialMatch(
-        username.orElseThrow().getValue(),
-        password.orElseThrow().getValue(),
-        "form",
-        username.orElseThrow().getKey());
-  }
-
-  private static Optional<DefaultCredentialMatch> defaultBasicCredential(RequestContext request) {
-    String authorization = request.header("authorization").orElse("").trim();
-    if (!authorization.regionMatches(true, 0, "Basic ", 0, "Basic ".length())) {
-      return Optional.empty();
-    }
-    String encoded = authorization.substring("Basic ".length()).trim();
-    if (encoded.isBlank() || encoded.length() > 2048) {
-      return Optional.empty();
-    }
-    String decoded;
-    try {
-      decoded = new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
-    } catch (IllegalArgumentException e) {
-      return Optional.empty();
-    }
-    int separator = decoded.indexOf(':');
-    if (separator <= 0) {
-      return Optional.empty();
-    }
-    return defaultCredentialMatch(
-        decoded.substring(0, separator), decoded.substring(separator + 1), "basic", "authorization");
-  }
-
-  private static Optional<DefaultCredentialMatch> defaultCredentialMatch(
-      String username, String password, String mechanism, String usernameSource) {
-    if (username == null || password == null) {
-      return Optional.empty();
-    }
-    String normalizedUsername = username.trim().toLowerCase(Locale.ROOT);
-    String normalizedPassword = password.trim().toLowerCase(Locale.ROOT);
-    if (normalizedUsername.isBlank() || normalizedPassword.isBlank()) {
-      return Optional.empty();
-    }
-    String credentialId = DEFAULT_CREDENTIAL_PAIRS.get(normalizedUsername + "\n" + normalizedPassword);
-    if (credentialId == null) {
-      return Optional.empty();
-    }
-    return Optional.of(
-        new DefaultCredentialMatch(credentialId, mechanism, normalizedUsername, usernameSource));
-  }
-
-  private static boolean defaultCredentialControlContext(RequestContext request) {
-    String uri = request.uri() == null ? "" : request.uri();
-    return DEFAULT_CREDENTIAL_CONTROL_PATH.matcher(uri).find();
-  }
-
   private static RequestContext redactCredentialRequest(RequestContext request) {
     if (request == null) {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              if (isCredentialPasswordName(name)) {
-                parameters.put(name, List.of("[redacted]"));
-              } else {
-                parameters.put(name, values == null ? List.of() : values);
-              }
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      if (isCredentialPasswordName(name)) {
+        parameters.put(name, List.of("[redacted]"));
+      } else {
+        parameters.put(name, values == null ? List.of() : values);
+      }
+    }
     var headers = new LinkedHashMap<String, String>(request.headers());
     String authorization = headers.getOrDefault("authorization", "");
     if (authorization.regionMatches(true, 0, "Basic ", 0, "Basic ".length())) {
@@ -509,62 +396,6 @@ public final class CredentialDetector {
       }
     }
     return String.join("&", parts);
-  }
-
-  private static boolean isCredentialPasswordName(String name) {
-    return DEFAULT_CREDENTIAL_PASSWORD_PARAMETERS.contains(normalizeParameterName(name));
-  }
-
-  private static Optional<EmptyCredentialBypassMatch> emptyCredentialBypass(
-      RequestContext request) {
-    if (request == null || !request.active() || request.parameters().isEmpty()) {
-      return Optional.empty();
-    }
-    String uri = request.uri() == null ? "" : request.uri();
-    if (!EMPTY_CREDENTIAL_CONTROL_PATH.matcher(uri).find()) {
-      return Optional.empty();
-    }
-    Optional<String> username =
-        firstEmptyParameter(request.parameters(), EMPTY_CREDENTIAL_USERNAME_PARAMETERS);
-    Optional<String> password =
-        firstEmptyParameter(request.parameters(), EMPTY_CREDENTIAL_PASSWORD_PARAMETERS);
-    Optional<String> bypass =
-        firstPresentParameter(request.parameters(), EMPTY_CREDENTIAL_BYPASS_PARAMETERS);
-    if (username.isPresent() && password.isPresent() && bypass.isPresent()) {
-      return Optional.of(
-          new EmptyCredentialBypassMatch(
-              username.orElseThrow(), password.orElseThrow(), bypass.orElseThrow()));
-    }
-    return Optional.empty();
-  }
-
-  private static Optional<String> firstEmptyParameter(
-      Map<String, List<String>> parameters, Set<String> candidateNames) {
-    for (Map.Entry<String, List<String>> entry : parameters.entrySet()) {
-      String normalized = normalizeParameterName(entry.getKey());
-      if (!candidateNames.contains(normalized)) {
-        continue;
-      }
-      List<String> values = entry.getValue();
-      if (values == null || values.isEmpty() || values.stream().allMatch(CredentialDetector::isBlank)) {
-        return Optional.of(entry.getKey());
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static Optional<String> firstPresentParameter(
-      Map<String, List<String>> parameters, Set<String> candidateNames) {
-    for (String name : parameters.keySet()) {
-      if (candidateNames.contains(normalizeParameterName(name))) {
-        return Optional.of(name);
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static boolean isBlank(String value) {
-    return value == null || value.isBlank();
   }
 
   private static Optional<String> jwtHmacAlgorithm(String headerPart) {

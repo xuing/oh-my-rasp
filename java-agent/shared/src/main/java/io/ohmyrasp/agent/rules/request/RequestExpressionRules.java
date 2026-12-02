@@ -149,7 +149,7 @@ public final class RequestExpressionRules {
 
   private RequestExpressionRules() {}
 
-  public static RequestRuleMatch expressionHeader(HttpRequestInput request) {
+  public static RequestRuleMatch expressionHeader(HttpRequestView request) {
     if (request == null || !request.active() || request.headers().isEmpty()) {
       return null;
     }
@@ -174,12 +174,13 @@ public final class RequestExpressionRules {
                   + engine
                   + " expressionLength="
                   + (value == null ? 0 : value.length()),
-              1200));
+              1200),
+            "header", header, "engine", engine, "expressionLength", String.valueOf(value.length()));
     }
     return null;
   }
 
-  public static RequestRuleMatch jndiLookup(HttpRequestInput request) {
+  public static RequestRuleMatch jndiLookup(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -207,7 +208,8 @@ public final class RequestExpressionRules {
                       + protocol
                       + " valueLength="
                       + (value == null ? 0 : value.length()),
-                  1200));
+                  1200),
+            "source", "parameter", "name", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
         }
       }
     }
@@ -229,13 +231,14 @@ public final class RequestExpressionRules {
                     + protocol
                     + " valueLength="
                     + (value == null ? 0 : value.length()),
-                1200));
+                1200),
+            "source", "header", "name", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch messageSelectorExpression(HttpRequestInput request) {
+  public static RequestRuleMatch messageSelectorExpression(HttpRequestView request) {
     if (request == null || !request.active() || isBlank(request.body())) {
       return null;
     }
@@ -265,14 +268,15 @@ public final class RequestExpressionRules {
                       + engine
                       + " selectorLength="
                       + selector.length(),
-                  1200));
+                  1200),
+            "engine", engine, "selectorLength", String.valueOf(selector.length()));
         }
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch expressionParameter(HttpRequestInput request) {
+  public static RequestRuleMatch expressionParameter(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -304,7 +308,8 @@ public final class RequestExpressionRules {
                       + engine
                       + " expressionLength="
                       + value.length(),
-                  1200));
+                  1200),
+            "parameter", entry.getKey(), "engine", engine, "expressionLength", String.valueOf(value.length()));
         }
       }
     }
@@ -319,14 +324,14 @@ public final class RequestExpressionRules {
     return expressionXmlBody(request);
   }
 
-  public static RequestRuleMatch jsonPatchExpression(HttpRequestInput request) {
+  public static RequestRuleMatch jsonPatchExpression(HttpRequestView request) {
     if (request == null || !request.active() || isBlank(request.body())) {
       return null;
     }
     if (!"patch".equalsIgnoreCase(request.method())) {
       return null;
     }
-    String contentType = lower(request.header("content-type"));
+    String contentType = lower(request.headerValue("content-type"));
     if (contentType.indexOf("application/json-patch+json") < 0) {
       return null;
     }
@@ -356,13 +361,14 @@ public final class RequestExpressionRules {
                     + field.value.length()
                     + " bodyLength="
                     + body.length(),
-                1200));
+                1200),
+            "field", "path", "engine", engine, "expressionLength", String.valueOf(field.value.length()), "bodyLength", String.valueOf(body.length()));
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch expressionParameterName(HttpRequestInput request) {
+  public static RequestRuleMatch expressionParameterName(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
@@ -383,13 +389,14 @@ public final class RequestExpressionRules {
                     + engine
                     + " expressionLength="
                     + percentDecode(name).length(),
-                1200));
+                1200),
+            "parameter", safeExpressionParameterNamePrefix(name), "engine", engine, "expressionLength", String.valueOf(percentDecode(name).length()));
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch expressionPath(HttpRequestInput request) {
+  public static RequestRuleMatch expressionPath(HttpRequestView request) {
     if (request == null || !request.active() || isBlank(request.uri())) {
       return null;
     }
@@ -403,13 +410,14 @@ public final class RequestExpressionRules {
             90,
             "Request path carries a runtime expression payload",
             "path",
-            abbreviate("engine=" + engine + " expressionLength=" + variant.length(), 1200));
+            abbreviate("engine=" + engine + " expressionLength=" + variant.length(), 1200),
+            "engine", engine, "expressionLength", String.valueOf(variant.length()));
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch xxePayload(HttpRequestInput request) {
+  public static RequestRuleMatch xxePayload(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
@@ -436,14 +444,15 @@ public final class RequestExpressionRules {
                       + scheme
                       + " xmlLength="
                       + (value == null ? 0 : value.length()),
-                  1200));
+                  1200),
+            "parameter", entry.getKey(), "scheme", scheme, "xmlLength", String.valueOf(value.length()));
         }
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch plotCommandInjection(HttpRequestInput request) {
+  public static RequestRuleMatch plotCommandInjection(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
@@ -484,14 +493,15 @@ public final class RequestExpressionRules {
                       + entry.getKey()
                       + " valueLength="
                       + value.length(),
-                  1200));
+                  1200),
+            "parameter", entry.getKey(), "valueLength", String.valueOf(value.length()));
         }
       }
     }
     return null;
   }
 
-  static String requestExpressionParameterEngine(String value) {
+  public static String requestExpressionParameterEngine(String value) {
     String normalized = lower(expressionDecodedValue(value));
     String compact = normalized.replaceAll("\\s+", "");
     if (compact.indexOf("@java.lang.runtime@") >= 0
@@ -526,7 +536,7 @@ public final class RequestExpressionRules {
     return "";
   }
 
-  static boolean dangerousRequestExpressionValue(String engine, String value) {
+  public static boolean dangerousRequestExpressionValue(String engine, String value) {
     if (isBlank(engine)) {
       return false;
     }
@@ -581,7 +591,7 @@ public final class RequestExpressionRules {
     return EXPRESSION_PARSER_HEADER_NAMES.contains(normalizeHeaderName(name));
   }
 
-  private static String expressionHeaderEngine(String name, String value) {
+  public static String expressionHeaderEngine(String name, String value) {
     String normalizedName = normalizeHeaderName(name);
     String valueEngine = requestExpressionParameterEngine(value);
     if (valueEngine.length() > 0) {
@@ -608,7 +618,7 @@ public final class RequestExpressionRules {
     return "expression";
   }
 
-  private static boolean dangerousExpressionHeader(String name, String value) {
+  public static boolean dangerousExpressionHeader(String name, String value) {
     if (isBlank(value)) {
       return false;
     }
@@ -636,7 +646,7 @@ public final class RequestExpressionRules {
             || compact.indexOf("runtime") >= 0);
   }
 
-  private static RequestRuleMatch delegatedExpressionParameter(HttpRequestInput request) {
+  private static RequestRuleMatch delegatedExpressionParameter(HttpRequestView request) {
     for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
       List<String> values = entry.getValue();
       if (values == null) {
@@ -667,7 +677,8 @@ public final class RequestExpressionRules {
                 90,
                 "Request parameter carries a runtime expression payload",
                 "parameter",
-                abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=ognl", 1200));
+                abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=ognl", 1200),
+            "parameter", entry.getKey(), "engine", "ognl", "expressionLength", String.valueOf(value.length()));
           }
         }
       }
@@ -688,7 +699,7 @@ public final class RequestExpressionRules {
     return null;
   }
 
-  private static RequestRuleMatch expressionJsonBody(HttpRequestInput request) {
+  private static RequestRuleMatch expressionJsonBody(HttpRequestView request) {
     if (!jsonConfigBody(request)) {
       return null;
     }
@@ -719,7 +730,8 @@ public final class RequestExpressionRules {
                     + engine
                     + " expressionLength="
                     + field.value.length(),
-                1200));
+                1200),
+            "parameter", RequestTextUtil.bodyField(field.name), "engine", engine, "expressionLength", String.valueOf(field.value.length()));
       }
     }
     if (!controlPath) {
@@ -749,7 +761,8 @@ public final class RequestExpressionRules {
                     + bodyEngine
                     + " expressionLength="
                     + field.value.length(),
-                1200));
+                1200),
+            "parameter", RequestTextUtil.bodyField(field.name), "engine", bodyEngine, "expressionLength", String.valueOf(field.value.length()));
       }
     }
     return null;
@@ -809,7 +822,7 @@ public final class RequestExpressionRules {
     return "";
   }
 
-  private static boolean isExpressionBodyRuntimeValueField(String name) {
+  public static boolean isExpressionBodyRuntimeValueField(String name) {
     String normalized = normalizeParameterName(name);
     return REQUEST_EXPRESSION_PARAMETER_NAMES.contains(normalized)
         || "value".equals(normalized)
@@ -819,12 +832,12 @@ public final class RequestExpressionRules {
         || normalized.endsWith("script");
   }
 
-  private static RequestRuleMatch expressionXmlBody(HttpRequestInput request) {
+  private static RequestRuleMatch expressionXmlBody(HttpRequestView request) {
     String body = request.body();
     if (isBlank(body) || body.length() > 65536) {
       return null;
     }
-    String contentType = lower(request.header("content-type"));
+    String contentType = lower(request.headerValue("content-type"));
     if (contentType.indexOf("xml") < 0 && !body.trim().startsWith("<")) {
       return null;
     }
@@ -852,14 +865,15 @@ public final class RequestExpressionRules {
             90,
             "Request parameter carries a runtime expression payload",
             "parameter",
-            abbreviate("uri=" + request.uri() + " parameter=body." + name + " engine=" + engine, 1200));
+            abbreviate("uri=" + request.uri() + " parameter=body." + name + " engine=" + engine, 1200),
+            "parameter", RequestTextUtil.bodyField(name), "engine", engine, "expressionLength", String.valueOf(value.length()));
       }
     }
     return null;
   }
 
   private static boolean isRequestExpressionParameterContext(
-      HttpRequestInput request, String name, String engine) {
+      HttpRequestView request, String name, String engine) {
     if ("xpath".equals(engine)) {
       return OGC_XPATH_EXPRESSION_PARAMETERS.contains(normalizeParameterName(name))
           && ogcXPathRequestContext(request);
@@ -873,7 +887,7 @@ public final class RequestExpressionRules {
         || normalized.endsWith("script");
   }
 
-  private static boolean ogcXPathRequestContext(HttpRequestInput request) {
+  private static boolean ogcXPathRequestContext(HttpRequestView request) {
     if (request == null || !request.active()) {
       return false;
     }
@@ -924,7 +938,7 @@ public final class RequestExpressionRules {
     return frames;
   }
 
-  private static boolean stompSelectorContext(HttpRequestInput request, String frame) {
+  private static boolean stompSelectorContext(HttpRequestView request, String frame) {
     if (isBlank(frame)) {
       return false;
     }
@@ -934,10 +948,10 @@ public final class RequestExpressionRules {
         STOMP_COMMAND.matcher(frame).find()
             && lowerFrame.indexOf("destination:") >= 0
             && lowerFrame.indexOf("selector:") >= 0;
-    return stompFrame && (messagePath || lower(request.header("content-type")).indexOf("json") >= 0);
+    return stompFrame && (messagePath || lower(request.headerValue("content-type")).indexOf("json") >= 0);
   }
 
-  private static String messageSelectorEngine(String selector) {
+  public static String messageSelectorEngine(String selector) {
     String engine = requestExpressionParameterEngine(selector);
     if (engine.length() > 0) {
       return engine;
@@ -994,7 +1008,7 @@ public final class RequestExpressionRules {
     return "";
   }
 
-  private static boolean requestHasJndiDriverSelector(HttpRequestInput request) {
+  private static boolean requestHasJndiDriverSelector(HttpRequestView request) {
     for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
       if (!JNDI_DRIVER_PARAMETER_NAMES.contains(normalizeParameterName(entry.getKey()).replace(".", ""))) {
         continue;
@@ -1018,7 +1032,7 @@ public final class RequestExpressionRules {
     return false;
   }
 
-  private static String deobfuscateLog4jLookup(String value) {
+  public static String deobfuscateLog4jLookup(String value) {
     String normalized = lower(value);
     for (int i = 0; i < 3; i++) {
       normalized = LOG4J_DEFAULT_LOOKUP.matcher(normalized).replaceAll("$1");
@@ -1028,7 +1042,7 @@ public final class RequestExpressionRules {
     return normalized;
   }
 
-  private static String xxePayloadScheme(String value) {
+  public static String xxePayloadScheme(String value) {
     if (isBlank(value)) {
       return "";
     }
@@ -1043,7 +1057,7 @@ public final class RequestExpressionRules {
     return "";
   }
 
-  private static String safeExpressionParameterNamePrefix(String name) {
+  public static String safeExpressionParameterNamePrefix(String name) {
     String decoded = percentDecode(name);
     if (decoded.startsWith("_(")) {
       return "_";

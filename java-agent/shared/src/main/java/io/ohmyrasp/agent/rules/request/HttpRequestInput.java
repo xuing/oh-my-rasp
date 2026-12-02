@@ -9,7 +9,7 @@ import java.util.Map;
  * Plain Java 8 immutable HTTP request snapshot shared across primary and backport request
  * classifiers. Zero {@code invokedynamic}.
  */
-public final class HttpRequestInput {
+public final class HttpRequestInput implements HttpRequestView {
   private final String method;
   private final String uri;
   private final String query;
@@ -60,7 +60,9 @@ public final class HttpRequestInput {
     return method.length() > 0 || uri.length() > 0;
   }
 
-  public String header(String name) {
+  public String header(String name) { return headerValue(name); }
+
+  public String headerValue(String name) {
     if (name == null || headers.isEmpty()) {
       return "";
     }

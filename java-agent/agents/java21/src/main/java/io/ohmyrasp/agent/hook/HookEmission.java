@@ -423,7 +423,8 @@ final class HookEmission {
         && !"http_exchange_acquire".equals(basis) && !"http_resolved_route".equals(basis)
         && !"http_direct_connect".equals(basis)) return event;
     var details = new LinkedHashMap<>(event.details());
-    details.computeIfPresent("url", (key, value) -> HttpTransportObservation.recordedAddress(value));
+    String url = details.get("url");
+    if (url != null) details.put("url", HttpTransportObservation.recordedAddress(url));
     var request = new RequestContext(event.request().method(), event.request().uri(), "", Map.of(), Map.of());
     return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
         event.confidence(), event.message(), request, details);

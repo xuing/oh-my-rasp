@@ -1,5 +1,8 @@
 package io.ohmyrasp.agent.detect;
 
+import io.ohmyrasp.agent.rules.request.RequestCredentialRules;
+import static io.ohmyrasp.agent.rules.request.RequestCredentialRules.looksLikeJavaBeanPollution;
+import static io.ohmyrasp.agent.rules.request.RequestTextUtil.normalizeBindingPath;
 import static io.ohmyrasp.agent.detect.DetectorStrings.abbreviate;
 import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
 import static io.ohmyrasp.agent.detect.DetectorStrings.percentDecode;
@@ -30,9 +33,6 @@ import java.util.regex.Pattern;
  * steps only this chain uses. Every other hook calls the detector class of its family directly.
  */
 public final class DetectorEngine {
-  private static final Pattern SCRIPT_FILE_REQUEST_PATH =
-      Pattern.compile(
-          "(?is).+\\.(?:aspx?|jspx?|php[345]?|phar|phtml|sh|py|pl|rb|so|dll|dylib|ashx|cer|asa)(?:[;/\\\\].*|\\.*$)");
 
   private static final Pattern SENSITIVE_CONTROL_PATH =
       Pattern.compile(
@@ -44,10 +44,6 @@ public final class DetectorEngine {
   private static final Pattern INTERNAL_FORWARD_CONTROL_PATH =
       Pattern.compile(
           "(?i)(?:^|/)(?:auth|admin|user|users|role|roles|permission|permissions|token|tokens|debug|config|ops|manage|management|console)(?:/|$)");
-
-  private static final Pattern SETUP_STATE_CONTROL_PATH =
-      Pattern.compile(
-          "(?i)(?:^|/)(?:server-info\\.action|setup|install|bootstrap|setupadministrator\\.action|finishsetup\\.action)(?:[;/]|/|$)");
 
   private static final Set<String> SCANNER_MARKERS =
       Set.of(
@@ -70,14 +66,6 @@ public final class DetectorEngine {
   private static final Set<String> INTERNAL_FORWARD_PARAMETERS =
       Set.of(
           "jsp", "view", "viewname", "forward", "forwardto", "dispatch", "dispatcher", "template");
-
-  private static final Set<String> BEAN_POLLUTION_TARGETS =
-      Set.of(
-          "resources.context.parent.pipeline",
-          "protectiondomain.codesource.location",
-          "ucp.path",
-          "urlclassloader",
-          "systemclassloader");
 
   public Optional<Detection> detectRequest(RequestContext request) {
     List<Detection> out = new ArrayList<>(1);
@@ -127,20 +115,8 @@ public final class DetectorEngine {
     if (credentialFinding.isPresent() && add(out, firstOnly, credentialFinding.orElseThrow())) return;
     Optional<Detection> emptyFinding = CredentialDetector.emptyCredentialFinding(request);
     if (emptyFinding.isPresent() && add(out, firstOnly, emptyFinding.orElseThrow())) return;
-    Optional<String> beanPollution = request.parameters().keySet().stream()
-        .filter(DetectorEngine::looksLikeJavaBeanPollution)
-        .findFirst();
-    if (beanPollution.isPresent()) {
-      RequestContext redactedRequest = redactJavaBeanPollutionRequest(request);
-      if (add(out, firstOnly, 
-          Detection.log(
-              "request",
-              "request_java_bean_pollution",
-              95,
-              "Request parameter attempts to bind Java classloader metadata",
-              redactedRequest,
-              Map.of("parameter", abbreviate(beanPollution.orElseThrow()))))) return;
-    }
+    var pollution = RequestCredentialRules.javaBeanPollution(request);
+    if (pollution != null && add(out, firstOnly, RequestValues.finding(pollution, redactJavaBeanPollutionRequest(request)))) return;
     Optional<Detection> configurationFinding = RequestConfigurationDetector.configuration(request);
     if (configurationFinding.isPresent() && add(out, firstOnly, configurationFinding.orElseThrow())) return;
     Optional<Detection> loaderFinding = RequestTemplateDetector.loader(request);
@@ -161,56 +137,12 @@ public final class DetectorEngine {
     if (resourceFinding.isPresent() && add(out, firstOnly, resourceFinding.orElseThrow())) return;
     Optional<Detection> spatialFilterFinding = RequestExpressionDetector.spatialFilter(request);
     if (spatialFilterFinding.isPresent() && add(out, firstOnly, spatialFilterFinding.orElseThrow())) return;
-    Optional<SetupStateResetMatch> setupStateReset = setupStateReset(request);
-    if (setupStateReset.isPresent()) {
-      SetupStateResetMatch match = setupStateReset.orElseThrow();
-      if (add(out, firstOnly, 
-          Detection.log(
-              "request",
-              "request_setup_state_reset",
-              90,
-              "Request parameter attempts to reset application setup completion state",
-              request,
-              Map.of(
-                  "parameter", abbreviate(match.parameter()),
-                  "value", match.value(),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())))) return;
-    }
-    Optional<ServerSideScriptPutMatch> scriptPut = serverSideScriptPut(request);
-    if (scriptPut.isPresent()) {
-      ServerSideScriptPutMatch match = scriptPut.orElseThrow();
-      if (add(out, firstOnly, 
-          Detection.log(
-              "request",
-              "request_server_side_script_put",
-              90,
-              "HTTP PUT targets a server-side script path",
-              request,
-              Map.of(
-                  "path", abbreviate(match.path()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())))) return;
-    }
-    Optional<UploadFilenameOverrideMatch> uploadFilenameOverride =
-        uploadFilenameOverride(request);
-    if (uploadFilenameOverride.isPresent()) {
-      UploadFilenameOverrideMatch match = uploadFilenameOverride.orElseThrow();
-      RequestContext redactedRequest = redactUploadFilenameOverrideRequest(request);
-      if (add(out, firstOnly, 
-          Detection.log(
-              "request",
-              "request_upload_filename_override",
-              90,
-              "Multipart request overrides upload filename binding with an unsafe path",
-              redactedRequest,
-              Map.of(
-                  "parameter", match.parameter(),
-                  "targetType", match.targetType(),
-                  "valueLength", String.valueOf(match.valueLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())))) return;
-    }
+    var reset = RequestCredentialRules.setupStateReset(request);
+    if (reset != null && add(out, firstOnly, RequestValues.finding(reset, request))) return;
+    var script = RequestCredentialRules.serverSideScriptPut(request);
+    if (script != null && add(out, firstOnly, RequestValues.finding(script, request))) return;
+    var upload = RequestCredentialRules.uploadFilenameOverride(request);
+    if (upload != null && add(out, firstOnly, RequestValues.finding(upload, redactUploadFilenameOverrideRequest(request)))) return;
     Optional<Map.Entry<String, String>> internalForward = requestControlledInternalForward(request);
     if (internalForward.isPresent()) {
       Map.Entry<String, String> forward = internalForward.orElseThrow();
@@ -278,49 +210,24 @@ public final class DetectorEngine {
     return Optional.empty();
   }
 
-  private static boolean looksLikeJavaBeanPollution(String parameterName) {
-    if (parameterName == null || parameterName.isBlank()) {
-      return false;
-    }
-    String normalized = normalizeBindingPath(parameterName);
-    boolean reachesClassLoader =
-        normalized.contains("class.module.classloader")
-            || normalized.contains("class.classloader")
-            || normalized.startsWith("classloader.")
-            || normalized.contains(".classloader.");
-    if (!reachesClassLoader) {
-      return false;
-    }
-    for (String target : BEAN_POLLUTION_TARGETS) {
-      if (normalized.contains(target)) {
-        return true;
-      }
-    }
-    return normalized.contains("pipeline.first.")
-        && (normalized.endsWith(".pattern")
-            || normalized.endsWith(".suffix")
-            || normalized.endsWith(".directory")
-            || normalized.endsWith(".prefix")
-            || normalized.endsWith(".filedateformat"));
-  }
-
   private static RequestContext redactJavaBeanPollutionRequest(RequestContext request) {
     if (request == null) {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request.parameters().forEach(
-        (name, values) -> {
-          if (!looksLikeJavaBeanPollution(name)) {
-            parameters.put(name, values);
-            return;
-          }
-          var redactedValues = new ArrayList<String>();
-          for (int i = 0; i < values.size(); i++) {
-            redactedValues.add("[redacted]");
-          }
-          parameters.put(name, List.copyOf(redactedValues));
-        });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      if (!looksLikeJavaBeanPollution(name)) {
+        parameters.put(name, values);
+        continue;
+      }
+      var redactedValues = new ArrayList<String>();
+      for (int i = 0; i < values.size(); i++) {
+        redactedValues.add("[redacted]");
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -343,126 +250,6 @@ public final class DetectorEngine {
       }
     }
     return String.join("&", parts);
-  }
-
-  private static Optional<SetupStateResetMatch> setupStateReset(RequestContext request) {
-    if (request == null || !request.active() || request.parameters().isEmpty()) {
-      return Optional.empty();
-    }
-    boolean setupContext = setupStateControlPath(request.uri());
-    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      String normalized = normalizeBindingPath(entry.getKey());
-      if (!looksLikeSetupCompletionBinding(normalized, setupContext)) {
-        continue;
-      }
-      Optional<String> resetValue = setupResetValue(entry.getValue());
-      if (resetValue.isPresent()) {
-        return Optional.of(new SetupStateResetMatch(entry.getKey(), resetValue.orElseThrow()));
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static boolean looksLikeSetupCompletionBinding(
-      String normalizedParameterName, boolean setupContext) {
-    if (!normalizedParameterName.equals("setupcomplete")
-        && !normalizedParameterName.endsWith(".setupcomplete")) {
-      return false;
-    }
-    boolean setupBindingChain =
-        normalizedParameterName.contains("bootstrap")
-            || normalizedParameterName.contains("statusprovider")
-            || normalizedParameterName.contains("applicationconfig");
-    return setupBindingChain || setupContext;
-  }
-
-  private static boolean setupStateControlPath(String uri) {
-    String path = uri == null ? "" : uri.split("\\?", 2)[0];
-    return SETUP_STATE_CONTROL_PATH.matcher(path).find();
-  }
-
-  private static Optional<String> setupResetValue(List<String> values) {
-    for (String value : values == null ? List.<String>of() : values) {
-      String normalized = lower(percentDecode(value)).trim();
-      if (normalized.equals("false")
-          || normalized.equals("0")
-          || normalized.equals("off")
-          || normalized.equals("no")) {
-        return Optional.of(normalized);
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static String normalizeBindingPath(String parameterName) {
-    String normalized =
-        percentDecode(parameterName == null ? "" : parameterName)
-            .toLowerCase(Locale.ROOT)
-            .replace('[', '.')
-            .replace(']', '.')
-            .replace('/', '.')
-            .replace('\\', '.');
-    while (normalized.contains("..")) {
-      normalized = normalized.replace("..", ".");
-    }
-    while (normalized.startsWith(".")) {
-      normalized = normalized.substring(1);
-    }
-    while (normalized.endsWith(".")) {
-      normalized = normalized.substring(0, normalized.length() - 1);
-    }
-    return normalized;
-  }
-
-  private static Optional<ServerSideScriptPutMatch> serverSideScriptPut(RequestContext request) {
-    if (request == null || !request.active()) {
-      return Optional.empty();
-    }
-    String method = lower(request.method()).replaceAll("[^a-z]", "");
-    if (!method.equals("put")) {
-      return Optional.empty();
-    }
-    String rawPath = request.uri() == null ? "" : request.uri().split("\\?", 2)[0];
-    for (String variant : pathVariants(rawPath)) {
-      String normalized = variant.replace('\\', '/').toLowerCase(Locale.ROOT);
-      if (SCRIPT_FILE_REQUEST_PATH.matcher(normalized).matches()) {
-        return Optional.of(new ServerSideScriptPutMatch(normalized));
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static Optional<UploadFilenameOverrideMatch> uploadFilenameOverride(
-      RequestContext request) {
-    if (request == null || !request.active() || request.parameters().isEmpty()) {
-      return Optional.empty();
-    }
-    if (!multipartUploadBindingContext(request)) {
-      return Optional.empty();
-    }
-    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      if (!uploadFilenameOverrideParameter(entry.getKey())) {
-        continue;
-      }
-      for (String value : entry.getValue() == null ? List.<String>of() : entry.getValue()) {
-        Optional<String> targetType = uploadFilenameOverrideTarget(value);
-        if (targetType.isPresent()) {
-          return Optional.of(
-              new UploadFilenameOverrideMatch(
-                  entry.getKey(), targetType.orElseThrow(), value == null ? 0 : value.length()));
-        }
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static boolean multipartUploadBindingContext(RequestContext request) {
-    String method = lower(request.method()).replaceAll("[^a-z]", "");
-    if (!Set.of("post", "put", "patch").contains(method)) {
-      return false;
-    }
-    String contentType = lower(request.header("content-type").orElse(""));
-    return contentType.contains("multipart/form-data");
   }
 
   private static boolean uploadFilenameOverrideParameter(String parameterName) {
@@ -501,20 +288,19 @@ public final class DetectorEngine {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                redactedValues.add(
-                    uploadFilenameOverrideParameter(name)
-                            && uploadFilenameOverrideTarget(value).isPresent()
-                        ? "[redacted]"
-                        : value);
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        redactedValues.add(
+            uploadFilenameOverrideParameter(name)
+                    && uploadFilenameOverrideTarget(value).isPresent()
+                ? "[redacted]"
+                : value);
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -551,10 +337,13 @@ public final class DetectorEngine {
       return false;
     }
     String normalizedAgent = userAgent.trim().toLowerCase(Locale.ROOT);
-    boolean internalIdentity =
-        INTERNAL_SERVICE_USER_AGENTS.stream()
-            .anyMatch(
-                agent -> normalizedAgent.equals(agent) || normalizedAgent.startsWith(agent + "/"));
+    boolean internalIdentity = false;
+    for (String agent : INTERNAL_SERVICE_USER_AGENTS) {
+      if (normalizedAgent.equals(agent) || normalizedAgent.startsWith(agent + "/")) {
+        internalIdentity = true;
+        break;
+      }
+    }
     if (!internalIdentity) {
       return false;
     }
@@ -570,13 +359,6 @@ public final class DetectorEngine {
     return normalized.equals("/nacos/v1/cs/ops/data/removal")
         || normalized.startsWith("/nacos/v1/cs/ops/data/removal/");
   }
-
-  private record SetupStateResetMatch(String parameter, String value) {}
-
-  private record ServerSideScriptPutMatch(String path) {}
-
-  private record UploadFilenameOverrideMatch(
-      String parameter, String targetType, int valueLength) {}
 
   private record InternalResourceMatch(String component, String resource, String variant) {}
 
@@ -708,7 +490,4 @@ public final class DetectorEngine {
     return false;
   }
 
-  private static String archivePath(String path) {
-    return path == null ? "" : path.trim().replace('\\', '/');
-  }
 }

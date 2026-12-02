@@ -276,8 +276,8 @@ public final class NetworkDestinationDetector {
     if (request == null || !request.active() || destination == null) return false;
     String path = destination.getRawPath();
     if (path == null || !path.startsWith("/")) return false;
-    return request.inputParameters().values().stream().anyMatch(values -> values.contains(path))
-        || bodyHasSinkValue(request, path);
+    for (var values : request.inputParameters().values()) if (values.contains(path)) return true;
+    return bodyHasSinkValue(request, path);
   }
 
   private static boolean requestControlsUrl(URI destination, String rawUrl, String host, RequestContext request) {

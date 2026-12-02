@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.function.Predicate;
 import java.util.zip.ZipEntry;
 import org.xml.sax.InputSource;
 
@@ -60,6 +61,25 @@ final class FileHooks {
   private static final int ORD_XXE_PROTOCOL = RuleIds.ordinalOf("xxe_protocol");
   private static final int ORD_XXE_FILE = RuleIds.ordinalOf("xxe_file");
   private static final int ORD_SSRF_PROTOCOL = RuleIds.ordinalOf("ssrf_protocol");
+
+  private static final java.util.function.BooleanSupplier XML_PARSER_STACK = HookSupport::isXmlParserStack;
+  private static final Supplier<List<String>> CURRENT_STACK = HookSupport::stackTraceClassNames;
+
+  private static final Predicate<String> ATTACHMENT_REPEAT = ignored -> AttachmentFileRead.repeated();
+
+  private record ReadObservation(String path, String basis) implements Predicate<String> {
+    public boolean test(String algorithm) { return HostReadPath.repeated(path, algorithm + ":" + basis); }
+  }
+
+  private record UploadObservation(String filename, String basis, String digest) implements Predicate<String> {
+    public boolean test(String algorithm) {
+      return MultipartFilename.repeated(RequestHooks.dispatch().servletRequest(), filename, algorithm, basis, digest);
+    }
+  }
+
+  private record GeneratedObservation(GeneratedLineWrite output) implements Predicate<String> {
+    public boolean test(String ignored) { return output.repeated(); }
+  }
 
   private FileHooks() {}
 
@@ -132,12 +152,12 @@ final class FileHooks {
             "External attachment reference opened a host file", request,
             Map.of("scheme", "file", "mechanism", "cxf-aegis-xop", "path", path,
                 "decision_basis", "attachment_file_open"))),
-            ignored -> AttachmentFileRead.repeated(),
+            ATTACHMENT_REPEAT,
             request.active() && request == OhMyRaspHooks.currentRequest(),
             ORD_SSRF_PROTOCOL, started);
       } else {
         var finding = FileAccessDetector.detectFileRead(
-            path, OhMyRaspHooks.currentRequest(), HookSupport::isXmlParserStack, HookEmission.policy().loaded(), links);
+            path, OhMyRaspHooks.currentRequest(), XML_PARSER_STACK, HookEmission.policy().loaded(), links);
         if (finding.isPresent()) {
           Detection observed = finding.get();
           String basis = observed.details().getOrDefault("decision_basis", "");
@@ -147,7 +167,7 @@ final class FileHooks {
             observed = new Detection(observed.timestamp(), observed.hook(), observed.algorithm(), observed.action(),
                 observed.confidence(), observed.message(), observed.request(), details);
           }
-          HookEmission.emitTimed(Optional.of(observed), algorithm -> HostReadPath.repeated(path, algorithm + ":" + basis),
+          HookEmission.emitTimed(Optional.of(observed), new ReadObservation(path, basis),
               ORD_READFILE_UNWANTED, started);
         } else {
           HookEmission.recordRuleTiming(ORD_READFILE_UNWANTED, false, started);
@@ -287,19 +307,19 @@ final class FileHooks {
 
   static void beforeDirectoryList(Object file) {
     if (!HookEmission.detectionDisabled() && HostReadPath.isHostPath(file)) {
-      inspectDirectory(HookSupport.pathFrom(file), null, false, false, null, HookSupport::stackTraceClassNames);
+      inspectDirectory(HookSupport.pathFrom(file), null, false, false, null, CURRENT_STACK);
     }
   }
 
   static void beforeDirectoryList(Object file, List<String> stackClassNames) {
     if (!HookEmission.detectionDisabled() && HostReadPath.isHostPath(file)) {
-      inspectDirectory(HookSupport.pathFrom(file), null, false, false, null, () -> stackClassNames);
+      inspectDirectory(HookSupport.pathFrom(file), null, false, false, null, new FileAccessDetector.SuppliedStack(stackClassNames));
     }
   }
 
   static void afterFileList(String[] entries, String path) {
     if (entries != null && !HookEmission.detectionDisabled()) {
-      inspectDirectory(path, null, false, true, null, HookSupport::stackTraceClassNames);
+      inspectDirectory(path, null, false, true, null, CURRENT_STACK);
     }
   }
 
@@ -307,7 +327,7 @@ final class FileHooks {
     if (opened == null || HookEmission.detectionDisabled()) return;
     try {
       inspectDirectory(path.toString(), opened, relativeApi && !path.isAbsolute(), true,
-          HostDirectory.origin(path), HookSupport::stackTraceClassNames);
+          HostDirectory.origin(path), CURRENT_STACK);
     } catch (OhMyRaspBlockException denied) {
       HostDirectory.closeDenied(opened, denied);
       throw denied;
@@ -327,7 +347,7 @@ final class FileHooks {
       RequestContext origin = walk == null ? current
           : walk.origin instanceof RequestContext source ? source : RequestContext.empty();
       List<Detection> findings = FileAccessDetector.directoryListings(path, origin, opened, relative, observed,
-          walk != null && walk.selected, HookEmission.policy()::selectsAlgorithm, stack);
+          walk != null && walk.selected, new RequestHooks.SelectedBy(HookEmission.policy()), stack);
       if (findings.isEmpty()) {
         HookEmission.recordRuleTiming(ORD_DIRECTORY_USERINPUT, false, started);
         return;
@@ -475,8 +495,7 @@ final class FileHooks {
           event = new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
               event.message(), event.request(), details);
         }
-        HookEmission.emitTimed(Optional.of(event), algorithm -> MultipartFilename.repeated(
-            RequestHooks.dispatch().servletRequest(), filename, algorithm, basis, evaluation.policyDigest),
+        HookEmission.emitTimed(Optional.of(event), new UploadObservation(filename, basis, evaluation.policyDigest),
             fallbackOrdinal, started);
       } else {
         HookEmission.recordRuleTiming(fallbackOrdinal, false, started);
@@ -641,7 +660,7 @@ final class FileHooks {
         HookEmission.emitTimed(
             HostFileMutationDetector.detectGeneratedScriptFileWrite(
                 output.path, content, OhMyRaspHooks.currentRequest()),
-            ignored -> output.repeated(), ORD_WRITEFILE_GENERATED_SCRIPT, started);
+            new GeneratedObservation(output), ORD_WRITEFILE_GENERATED_SCRIPT, started);
       }
     } catch (OhMyRaspBlockException denied) {
       throw denied;

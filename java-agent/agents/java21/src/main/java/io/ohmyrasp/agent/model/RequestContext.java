@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
-public final class RequestContext {
+public final class RequestContext implements io.ohmyrasp.agent.rules.request.HttpRequestView {
   /** The body cap, the same on every agent line: see {@link RequestBody#MAX_UNITS}. */
   private static final int MAX_BODY_CHARS = RequestBody.MAX_UNITS;
   private static final java.util.concurrent.atomic.AtomicReferenceFieldUpdater<RequestContext, Recorded> RECORDED =
@@ -258,6 +258,8 @@ public final class RequestContext {
     return !method.isBlank() || !uri.isBlank();
   }
 
+  public String headerValue(String name) { return header(name).orElse(""); }
+
   public Optional<String> header(String name) {
     if (name == null) {
       return Optional.empty();
@@ -267,13 +269,14 @@ public final class RequestContext {
 
   public List<String> allParameterValues() {
     var values = new ArrayList<String>();
-    parameters.forEach(
-        (name, items) -> {
-          if (name != null && !name.isBlank()) {
-            values.add(name);
-          }
-          values.addAll(items);
-        });
+    for (var field : parameters.entrySet()) {
+      var name = field.getKey();
+      var items = field.getValue();
+      if (name != null && !name.isBlank()) {
+        values.add(name);
+      }
+      values.addAll(items);
+    }
     return values;
   }
 
@@ -286,8 +289,9 @@ public final class RequestContext {
       return Map.of();
     }
     var copy = new LinkedHashMap<String, List<String>>();
-    source.forEach(
-        (key, value) -> copy.put(key, Collections.unmodifiableList(new ArrayList<>(value))));
+    for (var field : source.entrySet()) {
+      copy.put(field.getKey(), Collections.unmodifiableList(new ArrayList<>(field.getValue())));
+    }
     return Collections.unmodifiableMap(copy);
   }
 

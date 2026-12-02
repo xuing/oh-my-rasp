@@ -11,8 +11,8 @@ driver loads a marker class at each end of the operation. A class of the agent (
 loads between the marks loaded inside a hook or a transformer, inside the JDK call the hook instruments,
 where loading a class can re-enter the hook: the case fails and names the class, on every line, since each loads at
 start, from the list in its JAR, what its hooks use. A lambda's hidden class (Foo$$Lambda/0x...) cannot be on a list,
-because it does not exist until its call site first runs; those are counted per source class and reported, and they
-fail a case only on the lines in ENFORCED_HIDDEN (none of the primary's: it still has lambdas and method references).
+because it does not exist until its call site first runs. The probe counts these per source class and fails a case
+when either engine links one during the operation.
 
 A case with a request body is also broken when an event carries text of that body other than the one input field
 the event names as matched (its input_field and input_value details). The texts looked for are every key and value of
@@ -65,10 +65,9 @@ LOAD_SOURCE = re.compile(r"(?: from | source: )(.*?)\]?$")
 MARKS = ("RuleCaseDriver$OperationStart", "RuleCaseDriver$OperationEnd")
 # The guard fails a case on both families: a named class of the agent that loads during the operation is a
 # class missing from the line's preload list. A lambda's hidden class is reported separately, and fails a case
-# only on the families named in ENFORCED_HIDDEN: the backports compile without invokedynamic call sites, so any
-# hidden class there is a regression; the primary still has lambdas and method references in code its hooks reach.
+# on both engines. A lambda linked at startup does not count as a load during the operation.
 ENFORCED_ENGINES = ("backport", "primary")
-ENFORCED_HIDDEN = ("backport",)
+ENFORCED_HIDDEN = ENFORCED_ENGINES
 HIDDEN = re.compile(r"^(.*)\$\$Lambda(\$\d+)?/(0x[0-9a-f]+|\d+)$")
 
 

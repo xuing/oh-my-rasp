@@ -224,7 +224,8 @@ public final class HostFileMutationDetector {
     if (caller < stack.size() && isReflectionFrame(lower(stack.get(caller)))) {
       return true;
     }
-    return stack.stream().anyMatch(frame -> isEvaluatedCodeFrame(lower(frame)));
+    for (String frame : stack) if (isEvaluatedCodeFrame(lower(frame))) return true;
+    return false;
   }
 
   private static boolean isEvaluatedCodeFrame(String name) {

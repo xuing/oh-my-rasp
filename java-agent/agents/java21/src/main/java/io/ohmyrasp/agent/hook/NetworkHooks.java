@@ -39,6 +39,11 @@ final class NetworkHooks {
   private static final HttpTransportObservation.Submissions<RequestContext> HTTP_SUBMISSIONS =
       new HttpTransportObservation.Submissions<>();
 
+  private record TransportObservation(Object connection, URL url, RequestContext request, boolean write)
+      implements java.util.function.Predicate<String> {
+    public boolean test(String algorithm) { return HttpTransportObservation.repeated(connection, url, request, algorithm, write); }
+  }
+
   private NetworkHooks() {}
 
   static void captureHttpSubmission(Object exchange, URI uri) {
@@ -163,7 +168,7 @@ final class NetworkHooks {
       }
       Detection observed = transportEvidence(finding.get(), basis, peer);
       HookEmission.emitTimed(Optional.of(observed),
-          algorithm -> HttpTransportObservation.repeated(connection, url, request, algorithm, write),
+          new TransportObservation(connection, url, request, write),
           ORD_SSRF_COMMON, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;

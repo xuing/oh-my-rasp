@@ -1,5 +1,8 @@
 package io.ohmyrasp.agent.detect;
 
+import io.ohmyrasp.agent.rules.request.RequestConfigPayloadRules;
+import static io.ohmyrasp.agent.rules.request.RequestConfigPayloadRules.looksLikeVelocityTemplateSyntax;
+import static io.ohmyrasp.agent.rules.request.RequestConfigPayloadRules.isTemplateParameterName;
 import static io.ohmyrasp.agent.detect.DetectorStrings.abbreviate;
 import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
 import static io.ohmyrasp.agent.detect.DetectorStrings.normalizeParameterName;
@@ -9,10 +12,8 @@ import static io.ohmyrasp.agent.rules.general.ExpressionSyntax.looksLikeScriptCo
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodedVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.pathVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.protectedWebappResource;
-import static io.ohmyrasp.agent.detect.RequestDecoding.stripWrappingQuotes;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonConfigBody;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonStringFields;
-import static io.ohmyrasp.agent.detect.RequestValues.jsonBodyParameter;
 
 import io.ohmyrasp.agent.detect.RequestJson.JsonStringField;
 import io.ohmyrasp.agent.model.Detection;
@@ -29,13 +30,6 @@ import java.util.regex.Pattern;
 
 /** Template loader, parameter and source-path request rules. */
 final class RequestTemplateDetector {
-  private static final Pattern TEMPLATE_PARAMETER_CONTROL_PATH =
-      Pattern.compile(
-          "(?i)(?:^|/)(?:select|query|queryfield|queryfieldbysql|search|render|report|template|templates|velocity|view|views)(?:[;/]|/|$)");
-
-  private static final Pattern TEMPLATE_LOADER_ENABLE_CONTROL_PATH =
-      Pattern.compile(
-          "(?i)(?:^|/)(?:admin|config|configs|settings|schema|template|templates|velocity)(?:[;/]|/|$)");
 
   private static final Pattern TEMPLATE_PARAMETER_MESSAGE_CONTROL_PATH =
       Pattern.compile(
@@ -52,21 +46,6 @@ final class RequestTemplateDetector {
   private static final Pattern TEMPLATE_PARAMETER_LOADER_ENABLE =
       Pattern.compile(
           "(?is)[\"']?\\s*((?:params?|parameters?|request)\\s*[._-]?\\s*resource\\s*[._-]?\\s*loader\\s*[._-]?\\s*enabled)\\s*[\"']?\\s*[:=]\\s*[\"']?\\s*(?:true|1|yes|on)\\b");
-
-  private static final Set<String> TEMPLATE_PARAMETER_NAMES =
-      Set.of(
-          "template",
-          "templatebody",
-          "templatecontent",
-          "templatesource",
-          "templatepayload",
-          "templatecustom",
-          "v.template.custom",
-          "vtemplatecustom",
-          "velocitytemplate",
-          "freemarkertemplate",
-          "ftltemplate",
-          "thymeleaftemplate");
 
   private static final Set<String> TEMPLATE_ENGINE_PARAMETER_NAMES =
       Set.of("wt", "engine", "renderer", "renderengine", "templateengine", "viewengine");
@@ -105,47 +84,14 @@ final class RequestTemplateDetector {
   private RequestTemplateDetector() {}
 
   static Optional<Detection> loader(RequestContext request) {
-    Optional<TemplateLoaderEnableMatch> templateLoaderEnable = templateLoaderEnable(request);
-    if (templateLoaderEnable.isPresent()) {
-      TemplateLoaderEnableMatch match = templateLoaderEnable.orElseThrow();
-      RequestContext redactedRequest = redactTemplateLoaderEnableRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_template_loader_enable",
-              88,
-              "Request enables parameter-loaded template resources",
-              redactedRequest,
-              Map.of(
-                  "source", match.source(),
-                  "parameter", match.parameter(),
-                  "engine", match.engine(),
-                  "sourceLength", String.valueOf(match.sourceLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
+    var templateLoaderEnable = RequestConfigPayloadRules.templateLoaderEnable(request);
+    if (templateLoaderEnable != null) return Optional.of(RequestValues.finding(templateLoaderEnable, redactTemplateLoaderEnableRequest(request)));
     return Optional.empty();
   }
 
   static Optional<Detection> content(RequestContext request) {
-    Optional<TemplateParameterMatch> templateParameter = templateParameter(request);
-    if (templateParameter.isPresent()) {
-      TemplateParameterMatch match = templateParameter.orElseThrow();
-      RequestContext redactedRequest = redactTemplateParameterRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_template_parameter",
-              90,
-              "Request parameter carries a runtime template payload",
-              redactedRequest,
-              Map.of(
-                  "parameter", match.parameter(),
-                  "engine", match.engine(),
-                  "sourceLength", String.valueOf(match.sourceLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
+    var templateParameter = RequestConfigPayloadRules.templateParameter(request);
+    if (templateParameter != null) return Optional.of(RequestValues.finding(templateParameter, redactTemplateParameterRequest(request)));
     Optional<TemplateSourceMatch> templateSource = templateSource(request);
     if (templateSource.isPresent()) {
       TemplateSourceMatch match = templateSource.orElseThrow();
@@ -168,60 +114,8 @@ final class RequestTemplateDetector {
     return Optional.empty();
   }
 
-  private record TemplateLoaderEnableMatch(
-      String source, String parameter, String engine, int sourceLength) {}
-
-  private record TemplateParameterMatch(String parameter, String engine, int sourceLength) {}
-
   private record TemplateSourceMatch(
       String source, String parameter, String targetType, int valueLength) {}
-
-  private static Optional<TemplateLoaderEnableMatch> templateLoaderEnable(
-      RequestContext request) {
-    if (request == null || !request.active() || !isMutatingHttpMethod(request.method())) {
-      return Optional.empty();
-    }
-    if (!TEMPLATE_LOADER_ENABLE_CONTROL_PATH.matcher(request.uri() == null ? "" : request.uri())
-        .find()) {
-      return Optional.empty();
-    }
-    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      for (String value : entry.getValue() == null ? List.<String>of() : entry.getValue()) {
-        Optional<String> enabledName = templateParameterLoaderEnableName(value);
-        if (enabledName.isEmpty()) {
-          continue;
-        }
-        String engine = templateLoaderEnableEngine(request, value);
-        if (!engine.isBlank()) {
-          return Optional.of(
-              new TemplateLoaderEnableMatch(
-                  "parameter", entry.getKey(), engine, value == null ? 0 : value.length()));
-        }
-      }
-    }
-    if (!jsonConfigBody(request)) {
-      return Optional.empty();
-    }
-    Optional<String> bodyField = templateParameterLoaderEnableField(request.body());
-    if (bodyField.isEmpty()) {
-      return Optional.empty();
-    }
-    String engine = templateLoaderEnableEngine(request, request.body());
-    if (engine.isBlank()) {
-      return Optional.empty();
-    }
-    return Optional.of(
-        new TemplateLoaderEnableMatch(
-            "body", jsonBodyParameter(bodyField.orElseThrow()), engine, request.body().length()));
-  }
-
-  private static boolean isMutatingHttpMethod(String method) {
-    String normalized = lower(method);
-    return normalized.equals("post")
-        || normalized.equals("put")
-        || normalized.equals("patch")
-        || normalized.equals("delete");
-  }
 
   private static Optional<String> templateParameterLoaderEnableName(String value) {
     if (value == null || value.isBlank()) {
@@ -234,33 +128,6 @@ final class RequestTemplateDetector {
       }
     }
     return Optional.empty();
-  }
-
-  private static Optional<String> templateParameterLoaderEnableField(String body) {
-    for (JsonStringField field : jsonStringFields(body)) {
-      if (isTemplateParameterLoaderEnableName(field.name()) && truthyConfigValue(field.value())) {
-        return Optional.of(field.name());
-      }
-    }
-    return templateParameterLoaderEnableName(body);
-  }
-
-  private static boolean isTemplateParameterLoaderEnableName(String name) {
-    String normalized = normalizeParameterName(name).replace(".", "");
-    return normalized.equals("paramresourceloaderenabled")
-        || normalized.equals("paramsresourceloaderenabled")
-        || normalized.equals("parameterresourceloaderenabled")
-        || normalized.equals("parametersresourceloaderenabled")
-        || normalized.equals("requestresourceloaderenabled");
-  }
-
-  private static boolean truthyConfigValue(String value) {
-    String normalized =
-        stripWrappingQuotes(lower(percentDecode(value == null ? "" : value)).trim());
-    return normalized.equals("true")
-        || normalized.equals("1")
-        || normalized.equals("yes")
-        || normalized.equals("on");
   }
 
   private static String templateLoaderEnableEngine(RequestContext request, String source) {
@@ -302,20 +169,19 @@ final class RequestTemplateDetector {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                redactedValues.add(
-                    templateParameterLoaderEnableName(value).isPresent()
-                            && !templateLoaderEnableEngine(request, value).isBlank()
-                        ? "[redacted]"
-                        : value);
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        redactedValues.add(
+            templateParameterLoaderEnableName(value).isPresent()
+                    && !templateLoaderEnableEngine(request, value).isBlank()
+                ? "[redacted]"
+                : value);
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -342,97 +208,6 @@ final class RequestTemplateDetector {
       }
     }
     return String.join("&", parts);
-  }
-
-  private static Optional<TemplateParameterMatch> templateParameter(RequestContext request) {
-    if (request == null || !request.active()) {
-      return Optional.empty();
-    }
-    String uri = request.uri() == null ? "" : request.uri();
-    boolean controlPath =
-        TEMPLATE_PARAMETER_CONTROL_PATH.matcher(uri).find();
-    boolean messageControlPath = TEMPLATE_PARAMETER_MESSAGE_CONTROL_PATH.matcher(uri).find();
-    boolean engineSignal = hasTemplateEngineSignal(request.parameters());
-    Optional<TemplateParameterMatch> parameterMatch =
-        templateParameterParameters(request, controlPath, messageControlPath, engineSignal);
-    if (parameterMatch.isPresent()) {
-      return parameterMatch;
-    }
-    return templateParameterBody(request, controlPath, engineSignal);
-  }
-
-  private static Optional<TemplateParameterMatch> templateParameterParameters(
-      RequestContext request, boolean controlPath, boolean messageControlPath, boolean engineSignal) {
-    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      boolean strongName = isTemplateParameterName(entry.getKey());
-      boolean weakMessageName =
-          !strongName && messageControlPath && isTemplateMessageParameterName(entry.getKey());
-      if (!strongName && !weakMessageName) {
-        continue;
-      }
-      for (String value : entry.getValue()) {
-        if (value == null || value.isBlank()) {
-          continue;
-        }
-        String engine = templateParameterEngine(request, entry.getKey(), value);
-        boolean strongTemplateContext =
-            strongName && (controlPath || engineSignal || !engine.equals("template"));
-        if ((strongTemplateContext || weakMessageName)
-            && isDangerousTemplateParameterValue(engine, value, weakMessageName)) {
-          return Optional.of(new TemplateParameterMatch(entry.getKey(), engine, value.length()));
-        }
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static Optional<TemplateParameterMatch> templateParameterBody(
-      RequestContext request, boolean controlPath, boolean engineSignal) {
-    if (!jsonConfigBody(request)) {
-      return Optional.empty();
-    }
-    boolean bodyEngineSignal = engineSignal || hasTemplateEngineSignal(jsonStringFields(request.body()));
-    for (JsonStringField field : jsonStringFields(request.body())) {
-      boolean strongField = isTemplateParameterName(field.name());
-      if (!strongField && !isWeakTemplateBodyFieldName(field.name())) {
-        continue;
-      }
-      String value = field.value();
-      if (value == null || value.isBlank()) {
-        continue;
-      }
-      String engine = templateParameterEngine(request, field.name(), value);
-      if ((controlPath || bodyEngineSignal || strongField)
-          && isDangerousTemplateParameterValue(engine, value)) {
-        return Optional.of(new TemplateParameterMatch("body." + field.name(), engine, value.length()));
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static boolean isTemplateParameterName(String name) {
-    String normalized = normalizeParameterName(name);
-    return TEMPLATE_PARAMETER_NAMES.contains(normalized)
-        || normalized.startsWith("v.template.")
-        || normalized.endsWith(".template")
-        || (normalized.contains("template")
-            && (normalized.contains("body")
-                || normalized.contains("content")
-                || normalized.contains("source")
-                || normalized.contains("payload")
-                || normalized.contains("custom")))
-        || normalized.contains("velocitytemplate")
-        || normalized.contains("freemarkertemplate");
-  }
-
-  private static boolean isWeakTemplateBodyFieldName(String name) {
-    String normalized = normalizeParameterName(name);
-    return normalized.equals("sql")
-        || normalized.equals("query")
-        || normalized.equals("body")
-        || normalized.equals("content")
-        || normalized.equals("text")
-        || normalized.equals("message");
   }
 
   private static boolean isTemplateMessageParameterName(String name) {
@@ -499,16 +274,6 @@ final class RequestTemplateDetector {
         || compact.contains("?new()");
   }
 
-  private static boolean looksLikeVelocityTemplateSyntax(String value) {
-    String compact = lower(value).replaceAll("\\s+", "");
-    return compact.contains("#set(")
-        || compact.contains("#if(")
-        || compact.contains("#foreach(")
-        || compact.contains("$i18n.")
-        || compact.contains("$!i18n.")
-        || (compact.contains("$") && compact.contains(".getclass().forname("));
-  }
-
   private static boolean hasTemplateEngineSignal(Map<String, List<String>> parameters) {
     return !templateEngineSignal(parameters).isBlank();
   }
@@ -556,27 +321,26 @@ final class RequestTemplateDetector {
     var parameters = new LinkedHashMap<String, List<String>>();
     boolean messageControlPath =
         TEMPLATE_PARAMETER_MESSAGE_CONTROL_PATH.matcher(request.uri() == null ? "" : request.uri()).find();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              boolean strongName = isTemplateParameterName(name);
-              boolean weakMessageName =
-                  !strongName && messageControlPath && isTemplateMessageParameterName(name);
-              if (!strongName && !weakMessageName) {
-                parameters.put(name, values == null ? List.of() : values);
-                return;
-              }
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                String engine = templateParameterEngine(request, name, value);
-                redactedValues.add(
-                    value != null && isDangerousTemplateParameterValue(engine, value, weakMessageName)
-                        ? "[redacted]"
-                        : value);
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      boolean strongName = isTemplateParameterName(name);
+      boolean weakMessageName =
+          !strongName && messageControlPath && isTemplateMessageParameterName(name);
+      if (!strongName && !weakMessageName) {
+        parameters.put(name, values == null ? List.of() : values);
+        continue;
+      }
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        String engine = templateParameterEngine(request, name, value);
+        redactedValues.add(
+            value != null && isDangerousTemplateParameterValue(engine, value, weakMessageName)
+                ? "[redacted]"
+                : value);
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -757,17 +521,16 @@ final class RequestTemplateDetector {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              if (isTemplateSourceName(name)
-                  || containsTemplateSourceParameterValue(name, values)) {
-                parameters.put(name, List.of("[redacted]"));
-              } else {
-                parameters.put(name, values == null ? List.of() : values);
-              }
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      if (isTemplateSourceName(name)
+          || containsTemplateSourceParameterValue(name, values)) {
+        parameters.put(name, List.of("[redacted]"));
+      } else {
+        parameters.put(name, values == null ? List.of() : values);
+      }
+    }
     return new RequestContext(
         request.method(),
         request.uri(),

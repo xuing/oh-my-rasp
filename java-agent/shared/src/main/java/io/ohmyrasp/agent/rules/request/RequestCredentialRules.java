@@ -99,7 +99,7 @@ public final class RequestCredentialRules {
 
   private RequestCredentialRules() {}
 
-  public static RequestRuleMatch serializedClientState(HttpRequestInput request) {
+  public static RequestRuleMatch serializedClientState(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
@@ -113,8 +113,8 @@ public final class RequestCredentialRules {
       }
       for (int i = 0; i < values.size(); i++) {
         String value = values.get(i);
-        String encoding = serializedClientStateEncoding(value);
-        if (encoding != null) {
+        StatePayload payload = serializedClientStatePayload(value);
+        if (payload != null) {
           return new RequestRuleMatch(
               "request_serialized_client_state",
               92,
@@ -126,38 +126,48 @@ public final class RequestCredentialRules {
                       + " parameter="
                       + entry.getKey()
                       + " encoding="
-                      + encoding
+                      + payload.encoding
                       + " valueLength="
                       + (value == null ? 0 : value.length()),
-                  1200));
+                  1200), "parameter", entry.getKey(), "encoding", payload.encoding,
+              "valueLength", String.valueOf(value.length()), "payloadLength", String.valueOf(payload.length));
         }
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch defaultCredential(HttpRequestInput request) {
-    if (request == null
-        || !request.active()
-        || !DEFAULT_CREDENTIAL_CONTROL_PATH.matcher(request.uri()).find()) {
-      return null;
+  public static final class DefaultCredential {
+    public final String credentialId, mechanism, username, usernameSource;
+    private DefaultCredential(String credentialId, String mechanism, String username, String usernameSource) {
+      this.credentialId = credentialId;
+      this.mechanism = mechanism;
+      this.username = username;
+      this.usernameSource = usernameSource;
     }
-    RequestRuleMatch basic = defaultBasicCredential(request);
-    if (basic != null) {
-      return basic;
-    }
-    String[] username =
-        firstNonBlankParameter(request.parameters(), DEFAULT_CREDENTIAL_USERNAME_PARAMETERS);
-    String[] password =
-        firstNonBlankParameter(request.parameters(), DEFAULT_CREDENTIAL_PASSWORD_PARAMETERS);
-    if (username == null || password == null) {
-      return null;
-    }
-    return matchDefaultCredentialPair(request, username[1], password[1], "form", username[0]);
   }
 
-  private static RequestRuleMatch defaultBasicCredential(HttpRequestInput request) {
-    String authorization = request.header("authorization").trim();
+  public static RequestRuleMatch defaultCredential(HttpRequestView request) {
+    if (request == null || !request.active()) return null;
+    DefaultCredential match = defaultCredential(request.uri(), request.parameters(), request.headerValue("authorization"));
+    if (match == null) return null;
+    return new RequestRuleMatch("request_default_credential", 88,
+        "Request uses a known default administrative credential on a control path", "credential",
+        abbreviate("uri=" + request.uri() + " credentialId=" + match.credentialId + " mechanism=" + match.mechanism
+            + " usernameSource=" + match.usernameSource, 1200));
+  }
+
+  public static DefaultCredential defaultCredential(String uri, Map<String, List<String>> parameters, String authorization) {
+    if (!DEFAULT_CREDENTIAL_CONTROL_PATH.matcher(uri).find()) return null;
+    DefaultCredential basic = defaultBasicCredential(authorization.trim());
+    if (basic != null) return basic;
+    String[] username = firstNonBlankParameter(parameters, DEFAULT_CREDENTIAL_USERNAME_PARAMETERS);
+    String[] password = firstNonBlankParameter(parameters, DEFAULT_CREDENTIAL_PASSWORD_PARAMETERS);
+    if (username == null || password == null) return null;
+    return matchDefaultCredentialPair(username[1], password[1], "form", username[0]);
+  }
+
+  private static DefaultCredential defaultBasicCredential(String authorization) {
     if (!authorization.regionMatches(true, 0, "Basic ", 0, 6)) {
       return null;
     }
@@ -176,15 +186,13 @@ public final class RequestCredentialRules {
       return null;
     }
     return matchDefaultCredentialPair(
-        request,
         decoded.substring(0, separator),
         decoded.substring(separator + 1),
         "basic",
         "authorization");
   }
 
-  private static RequestRuleMatch matchDefaultCredentialPair(
-      HttpRequestInput request,
+  private static DefaultCredential matchDefaultCredentialPair(
       String username,
       String password,
       String mechanism,
@@ -201,54 +209,41 @@ public final class RequestCredentialRules {
     if (credentialId == null) {
       return null;
     }
-    return new RequestRuleMatch(
-        "request_default_credential",
-        88,
-        "Request uses a known default administrative credential on a control path",
-        "credential",
-        abbreviate(
-            "uri="
-                + request.uri()
-                + " credentialId="
-                + credentialId
-                + " mechanism="
-                + mechanism
-                + " usernameSource="
-                + usernameSource,
-            1200));
+    return new DefaultCredential(credentialId, mechanism, normUser, usernameSource);
   }
 
-  public static RequestRuleMatch emptyCredentialBypass(HttpRequestInput request) {
-    if (request == null || !request.active() || request.parameters().isEmpty()) {
-      return null;
-    }
-    if (!EMPTY_CREDENTIAL_CONTROL_PATH.matcher(request.uri()).find()) {
-      return null;
-    }
-    String username = firstEmptyParameter(request.parameters(), EMPTY_CREDENTIAL_USERNAME_PARAMETERS);
-    String password = firstEmptyParameter(request.parameters(), EMPTY_CREDENTIAL_PASSWORD_PARAMETERS);
-    String bypass = firstPresentParameter(request.parameters(), EMPTY_CREDENTIAL_BYPASS_PARAMETERS);
-    if (username != null && password != null && bypass != null) {
-      return new RequestRuleMatch(
-          "request_empty_credential_bypass",
-          90,
-          "Request attempts control access with empty credentials and a bypass flag",
-          "credential",
-          abbreviate(
-              "uri="
-                  + request.uri()
-                  + " usernameParameter="
-                  + username
-                  + " passwordParameter="
-                  + password
-                  + " bypassParameter="
-                  + bypass,
-              1200));
-    }
-    return null;
+  public static boolean isCredentialPasswordName(String name) {
+    return DEFAULT_CREDENTIAL_PASSWORD_PARAMETERS.contains(normalizeParameterName(name));
   }
 
-  public static RequestRuleMatch javaBeanPollution(HttpRequestInput request) {
+  public static final class EmptyCredential {
+    public final String usernameParameter, passwordParameter, bypassParameter;
+    private EmptyCredential(String username, String password, String bypass) {
+      usernameParameter = username;
+      passwordParameter = password;
+      bypassParameter = bypass;
+    }
+  }
+
+  public static EmptyCredential emptyCredential(String uri, Map<String, List<String>> parameters) {
+    if (parameters.isEmpty() || !EMPTY_CREDENTIAL_CONTROL_PATH.matcher(uri).find()) return null;
+    String username = firstEmptyParameter(parameters, EMPTY_CREDENTIAL_USERNAME_PARAMETERS);
+    String password = firstEmptyParameter(parameters, EMPTY_CREDENTIAL_PASSWORD_PARAMETERS);
+    String bypass = firstPresentParameter(parameters, EMPTY_CREDENTIAL_BYPASS_PARAMETERS);
+    return username != null && password != null && bypass != null ? new EmptyCredential(username, password, bypass) : null;
+  }
+
+  public static RequestRuleMatch emptyCredentialBypass(HttpRequestView request) {
+    if (request == null || !request.active()) return null;
+    EmptyCredential match = emptyCredential(request.uri(), request.parameters());
+    if (match == null) return null;
+    return new RequestRuleMatch("request_empty_credential_bypass", 90,
+        "Request attempts control access with empty credentials and a bypass flag", "credential",
+        abbreviate("uri=" + request.uri() + " usernameParameter=" + match.usernameParameter
+            + " passwordParameter=" + match.passwordParameter + " bypassParameter=" + match.bypassParameter, 1200));
+  }
+
+  public static RequestRuleMatch javaBeanPollution(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
@@ -259,7 +254,7 @@ public final class RequestCredentialRules {
             95,
             "Request parameter attempts to bind Java classloader metadata",
             "parameter",
-            abbreviate(name, 1200));
+            abbreviate(name, 1200), "parameter", abbreviate(name, 300));
       }
     }
     return null;
@@ -291,7 +286,7 @@ public final class RequestCredentialRules {
             || normalized.endsWith(".filedateformat"));
   }
 
-  public static RequestRuleMatch setupStateReset(HttpRequestInput request) {
+  public static RequestRuleMatch setupStateReset(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
@@ -313,7 +308,8 @@ public final class RequestCredentialRules {
             90,
             "Request parameter attempts to reset application setup completion state",
             "parameter",
-            abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " value=" + resetValue, 1200));
+            abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " value=" + resetValue, 1200),
+            "parameter", abbreviate(entry.getKey(), 300), "value", resetValue);
       }
     }
     return null;
@@ -346,7 +342,7 @@ public final class RequestCredentialRules {
     return null;
   }
 
-  public static RequestRuleMatch serverSideScriptPut(HttpRequestInput request) {
+  public static RequestRuleMatch serverSideScriptPut(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -368,13 +364,14 @@ public final class RequestCredentialRules {
             90,
             "HTTP PUT targets a server-side script path",
             "path",
-            abbreviate(normalized, 1200));
+            abbreviate(normalized, 1200),
+            "path", abbreviate(normalized, 300));
       }
     }
     return null;
   }
 
-  public static RequestRuleMatch uploadFilenameOverride(HttpRequestInput request) {
+  public static RequestRuleMatch uploadFilenameOverride(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
     }
@@ -382,7 +379,7 @@ public final class RequestCredentialRules {
     if (!"post".equals(method) && !"put".equals(method) && !"patch".equals(method)) {
       return null;
     }
-    String contentType = lower(request.header("content-type"));
+    String contentType = lower(request.headerValue("content-type"));
     if (contentType.indexOf("multipart/form-data") < 0) {
       return null;
     }
@@ -412,7 +409,8 @@ public final class RequestCredentialRules {
                       + targetType
                       + " valueLength="
                       + (value == null ? 0 : value.length()),
-                  1200));
+                  1200),
+            "parameter", entry.getKey(), "targetType", targetType, "valueLength", String.valueOf(value.length()));
         }
       }
     }
@@ -484,12 +482,18 @@ public final class RequestCredentialRules {
     return null;
   }
 
-  private static boolean isClientStateParameterName(String name) {
+  public static boolean isClientStateParameterName(String name) {
     String normalized = normalizeParameterName(name);
     return CLIENT_STATE_PARAMETER_NAMES.contains(normalized) || normalized.endsWith(".viewstate");
   }
 
-  private static String serializedClientStateEncoding(String value) {
+  public static final class StatePayload {
+    final String encoding;
+    final int length;
+    StatePayload(String encoding, int length) { this.encoding = encoding; this.length = length; }
+  }
+
+  public static StatePayload serializedClientStatePayload(String value) {
     if (isBlank(value) || value.length() > 262144) {
       return null;
     }
@@ -498,14 +502,14 @@ public final class RequestCredentialRules {
       return null;
     }
     if (startsWithJavaSerializationStream(bytes)) {
-      return "base64";
+      return new StatePayload("base64", bytes.length);
     }
     if (!startsWithGzip(bytes)) {
       return null;
     }
     byte[] decompressed = gunzipBounded(bytes, 262144);
     if (decompressed != null && startsWithJavaSerializationStream(decompressed)) {
-      return "base64+gzip";
+      return new StatePayload("base64+gzip", decompressed.length);
     }
     return null;
   }

@@ -5,6 +5,8 @@ import static io.ohmyrasp.agent.detect.RequestJson.jsonConfigBody;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonStringFields;
 import io.ohmyrasp.agent.detect.RequestJson.JsonStringField;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.model.Detection;
+import io.ohmyrasp.agent.rules.request.RequestRuleMatch;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -12,6 +14,13 @@ import java.util.Set;
 
 /** Read request values used for correlation with runtime operands. */
 final class RequestValues {
+  static Detection finding(RequestRuleMatch match, RequestContext display) {
+    Map<String, String> details = new java.util.LinkedHashMap<>(match.evidence);
+    details.put("uri", DetectorStrings.abbreviate(display.uri()));
+    details.put("method", display.method());
+    return Detection.log("request", match.family, match.confidence, match.message, display, details);
+  }
+
   private RequestValues() {}
 
   static boolean bodyHasSinkValue(RequestContext request, String value) {

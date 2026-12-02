@@ -1,5 +1,8 @@
 package io.ohmyrasp.agent.detect;
 
+import io.ohmyrasp.agent.rules.request.RequestExpressionRules;
+import io.ohmyrasp.agent.rules.request.RequestConfigPayloadRules;
+import static io.ohmyrasp.agent.rules.request.RequestExpressionRules.deobfuscateLog4jLookup;
 import static io.ohmyrasp.agent.detect.DetectorStrings.abbreviate;
 import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
 import static io.ohmyrasp.agent.detect.DetectorStrings.normalizeParameterName;
@@ -13,18 +16,12 @@ import static io.ohmyrasp.agent.detect.RemoteResourceDetector.remoteConfigScheme
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodeJavaUnicodeEscapes;
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodedVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.stripWrappingQuotes;
-import static io.ohmyrasp.agent.detect.RequestExpressionDetector.dangerousRequestExpressionValue;
-import static io.ohmyrasp.agent.detect.RequestExpressionDetector.requestExpressionParameterEngine;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonConfigBody;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonStringFields;
-import static io.ohmyrasp.agent.detect.RequestJson.parseJsonString;
-import static io.ohmyrasp.agent.detect.RequestValues.firstNonBlankParameter;
-import static io.ohmyrasp.agent.detect.RequestValues.jsonBodyParameter;
 import static io.ohmyrasp.agent.detect.RequestValues.redactBodyRequest;
 import static io.ohmyrasp.agent.serialization.StreamTypeNames.CONFIG_CONTEXT_TYPES;
 
 import io.ohmyrasp.agent.detect.RequestJson.JsonStringField;
-import io.ohmyrasp.agent.detect.RequestJson.JsonStringToken;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.nio.charset.StandardCharsets;
@@ -33,7 +30,6 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -48,27 +44,10 @@ final class RequestConfigurationDetector {
       Pattern.compile("(?is)\\$\\{[^\\r\\n]{0,512}?jndi\\s*:\\s*([a-z][a-z0-9.+-]{0,20})://");
 
   // Log4j lookup obfuscations, compiled once: ${::-j}, ${lower:j}, ${env:X:-j} stand for the letter.
-  private static final Pattern LOG4J_DEFAULT_LOOKUP = Pattern.compile("\\$\\{\\s*::-\\s*([a-z0-9])\\s*}");
-  private static final Pattern LOG4J_CASE_LOOKUP = Pattern.compile("\\$\\{\\s*(?:lower|upper)\\s*:\\s*([a-z0-9])\\s*}");
-  private static final Pattern LOG4J_ENV_LOOKUP = Pattern.compile("\\$\\{\\s*env\\s*:[^}:]{1,80}\\s*:-\\s*([a-z0-9])\\s*}");
-
-  private static final Pattern SCHEDULER_JOB_CONTROL_PATH =
-      Pattern.compile(
-          "(?i)(?:^|/)(?:run|execute|trigger|executor|executors|job|jobs|scheduler|schedule|task|tasks)(?:[;/]|/|$)");
 
   private static final Pattern DYNAMIC_SCRIPT_CONFIG_CONTROL_PATH =
       Pattern.compile(
           "(?i)(?:^|/)(?:actuator/gateway(?:/routes)?|api/setup/validate|setup/validate|h2-console/login\\.do|datasource/validate|connection/validate|context\\.json|dataimport|sampler|verification|checkscript|programexport|gremlin|console|_search|_scripts|config|configs|settings)(?:[;/]|/|$)");
-
-  private static final Pattern MESSAGE_SELECTOR_CONTROL_PATH =
-      Pattern.compile(
-          "(?i)(?:^|/)(?:websocket|sockjs|stomp|message|messages|topic|queue|gs-guide-websocket)(?:[;/]|/|$)");
-
-  private static final Pattern STOMP_COMMAND =
-      Pattern.compile("(?im)(?:^|[\\r\\n])(?:CONNECT|SUBSCRIBE|SEND|MESSAGE|UNSUBSCRIBE)\\b");
-
-  private static final Pattern STOMP_SELECTOR_HEADER =
-      Pattern.compile("(?im)(?:^|[\\r\\n])selector\\s*:\\s*([^\\r\\n\\u0000]{1,1000})");
 
   private static final Pattern JAVA_CONFIG_CONSTRUCTOR_ARGUMENT =
       Pattern.compile("(?s)[\"']([^\"']{1,2048})[\"']");
@@ -85,9 +64,6 @@ final class RequestConfigurationDetector {
           "javanamingproviderurl",
           "connectionurl",
           "datasourceurl");
-
-  private static final Set<String> SCHEDULER_JOB_TYPE_PARAMETERS =
-      Set.of("gluetype", "scripttype", "jobtype", "commandtype", "tasktype", "executortype");
 
   private static final Set<String> SCHEDULER_JOB_SOURCE_PARAMETERS =
       Set.of(
@@ -133,25 +109,8 @@ final class RequestConfigurationDetector {
   private RequestConfigurationDetector() {}
 
   static Optional<Detection> configuration(RequestContext request) {
-    Optional<SchedulerShellJobMatch> schedulerJob = schedulerShellJobDispatch(request);
-    if (schedulerJob.isPresent()) {
-      SchedulerShellJobMatch match = schedulerJob.orElseThrow();
-      RequestContext redactedRequest = redactSchedulerShellJobRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_scheduler_shell_job",
-              90,
-              "Request dispatches a scheduler job with shell-backed source",
-              redactedRequest,
-              Map.of(
-                  "typeParameter", match.typeParameter(),
-                  "typeValue", abbreviate(match.typeValue()),
-                  "sourceParameter", match.sourceParameter(),
-                  "sourceLength", String.valueOf(match.sourceLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
+    var schedulerJob = RequestConfigPayloadRules.schedulerShellJob(request);
+    if (schedulerJob != null) return Optional.of(RequestValues.finding(schedulerJob, redactSchedulerShellJobRequest(request)));
     Optional<DebugProcessLaunchMatch> debugProcess = debugProcessLaunch(request);
     if (debugProcess.isPresent()) {
       DebugProcessLaunchMatch match = debugProcess.orElseThrow();
@@ -169,212 +128,26 @@ final class RequestConfigurationDetector {
                   "uri", abbreviate(request.uri()),
                   "method", request.method())));
     }
-    Optional<DynamicScriptConfigMatch> dynamicConfig = dynamicScriptConfig(request);
-    if (dynamicConfig.isPresent()) {
-      DynamicScriptConfigMatch match = dynamicConfig.orElseThrow();
-      RequestContext redactedRequest = redactDynamicScriptConfigRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_dynamic_script_config",
-              90,
-              "Request submits dynamic script configuration with runtime execution",
-              redactedRequest,
-              Map.of(
-                  "parameter", match.parameter(),
-                  "engine", match.engine(),
-                  "sourceLength", String.valueOf(match.sourceLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
+    var dynamicConfig = RequestConfigPayloadRules.dynamicScriptConfig(request);
+    if (dynamicConfig != null) return Optional.of(RequestValues.finding(dynamicConfig, redactDynamicScriptConfigRequest(request)));
     return Optional.empty();
   }
 
   static Optional<Detection> messageSelector(RequestContext request) {
-    Optional<MessageSelectorExpressionMatch> messageSelectorExpression =
-        messageSelectorExpression(request);
-    if (messageSelectorExpression.isPresent()) {
-      MessageSelectorExpressionMatch match = messageSelectorExpression.orElseThrow();
-      RequestContext redactedRequest = redactBodyRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_message_selector_expression",
-              92,
-              "Request message selector carries a runtime expression",
-              redactedRequest,
-              Map.of(
-                  "engine", match.engine(),
-                  "selectorLength", String.valueOf(match.selectorLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
+    var messageSelectorExpression = RequestExpressionRules.messageSelectorExpression(request);
+    if (messageSelectorExpression != null) return Optional.of(RequestValues.finding(messageSelectorExpression, redactBodyRequest(request)));
     return Optional.empty();
   }
 
   static Optional<Detection> naming(RequestContext request) {
-    Optional<RequestJndiLookupMatch> jndiLookup = requestJndiLookup(request);
-    if (jndiLookup.isPresent()) {
-      RequestJndiLookupMatch match = jndiLookup.orElseThrow();
-      RequestContext redactedRequest = redactJndiLookupRequest(request);
-      return Optional.of(
-          Detection.log(
-              "request",
-              "request_jndi_lookup",
-              95,
-              "Request carries a JNDI lookup payload",
-              redactedRequest,
-              Map.of(
-                  "source", match.source(),
-                  "name", match.name(),
-                  "protocol", match.protocol(),
-                  "valueLength", String.valueOf(match.valueLength()),
-                  "uri", abbreviate(request.uri()),
-                  "method", request.method())));
-    }
+    var jndiLookup = RequestExpressionRules.jndiLookup(request);
+    if (jndiLookup != null) return Optional.of(RequestValues.finding(jndiLookup, redactJndiLookupRequest(request)));
     return Optional.empty();
   }
-
-  private record SchedulerShellJobMatch(
-      String typeParameter, String typeValue, String sourceParameter, int sourceLength) {}
 
   private record DebugProcessLaunchMatch(String parameter, int commandLength) {}
 
-  private record DynamicScriptConfigMatch(String parameter, String engine, int sourceLength) {}
-
   private record DynamicScriptConfigValue(String value, int sourceLength) {}
-
-  private record MessageSelectorExpressionMatch(String engine, int selectorLength) {}
-
-  private record RequestJndiLookupMatch(
-      String source, String name, String protocol, int valueLength) {}
-
-  private static Optional<SchedulerShellJobMatch> schedulerShellJobDispatch(
-      RequestContext request) {
-    if (request == null || !request.active()) {
-      return Optional.empty();
-    }
-    boolean schedulerPath =
-        SCHEDULER_JOB_CONTROL_PATH.matcher(request.uri() == null ? "" : request.uri()).find();
-    Optional<SchedulerShellJobMatch> parameterMatch =
-        schedulerShellJobParameterDispatch(request.parameters(), schedulerPath);
-    if (parameterMatch.isPresent()) {
-      return parameterMatch;
-    }
-    if (!jsonConfigBody(request)) {
-      return Optional.empty();
-    }
-    List<JsonStringField> fields = jsonStringFields(request.body());
-    Optional<JsonStringField> type =
-        firstJsonFieldValueMatching(
-            fields, SCHEDULER_JOB_TYPE_PARAMETERS, RequestConfigurationDetector::isShellSchedulerType);
-    if (type.isEmpty()) {
-      return Optional.empty();
-    }
-    Optional<JsonStringField> source = firstNonBlankJsonField(fields, SCHEDULER_JOB_SOURCE_PARAMETERS);
-    if (source.isEmpty()) {
-      return Optional.empty();
-    }
-    if (!schedulerPath && schedulerContextSignalCount(fields) < 3) {
-      return Optional.empty();
-    }
-    JsonStringField typeField = type.orElseThrow();
-    JsonStringField sourceField = source.orElseThrow();
-    return Optional.of(
-        new SchedulerShellJobMatch(
-            jsonBodyParameter(typeField.name()),
-            typeField.value(),
-            jsonBodyParameter(sourceField.name()),
-            sourceField.value().length()));
-  }
-
-  private static Optional<SchedulerShellJobMatch> schedulerShellJobParameterDispatch(
-      Map<String, List<String>> parameters, boolean schedulerPath) {
-    if (parameters == null || parameters.isEmpty()) {
-      return Optional.empty();
-    }
-    Optional<Map.Entry<String, String>> type =
-        firstParameterValueMatching(
-            parameters,
-            SCHEDULER_JOB_TYPE_PARAMETERS,
-            RequestConfigurationDetector::isShellSchedulerType);
-    if (type.isEmpty()) {
-      return Optional.empty();
-    }
-    Optional<Map.Entry<String, String>> source =
-        firstNonBlankParameter(parameters, SCHEDULER_JOB_SOURCE_PARAMETERS);
-    if (source.isEmpty()) {
-      return Optional.empty();
-    }
-    if (!schedulerPath && schedulerContextSignalCount(parameters) < 3) {
-      return Optional.empty();
-    }
-    Map.Entry<String, String> typeEntry = type.orElseThrow();
-    Map.Entry<String, String> sourceEntry = source.orElseThrow();
-    return Optional.of(
-        new SchedulerShellJobMatch(
-            typeEntry.getKey(),
-            typeEntry.getValue(),
-            sourceEntry.getKey(),
-            sourceEntry.getValue().length()));
-  }
-
-  private static Optional<Map.Entry<String, String>> firstParameterValueMatching(
-      Map<String, List<String>> parameters,
-      Set<String> candidateNames,
-      java.util.function.Predicate<String> valuePredicate) {
-    for (Map.Entry<String, List<String>> entry : parameters.entrySet()) {
-      if (!candidateNames.contains(normalizeParameterName(entry.getKey()))) {
-        continue;
-      }
-      for (String value : entry.getValue()) {
-        if (value != null && valuePredicate.test(value)) {
-          return Optional.of(Map.entry(entry.getKey(), value));
-        }
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static Optional<JsonStringField> firstJsonFieldValueMatching(
-      List<JsonStringField> fields,
-      Set<String> candidateNames,
-      java.util.function.Predicate<String> valuePredicate) {
-    for (JsonStringField field : fields == null ? List.<JsonStringField>of() : fields) {
-      if (!candidateNames.contains(normalizeParameterName(field.name()))) {
-        continue;
-      }
-      if (field.value() != null && valuePredicate.test(field.value())) {
-        return Optional.of(field);
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static Optional<JsonStringField> firstNonBlankJsonField(
-      List<JsonStringField> fields, Set<String> candidateNames) {
-    for (JsonStringField field : fields == null ? List.<JsonStringField>of() : fields) {
-      if (!candidateNames.contains(normalizeParameterName(field.name()))) {
-        continue;
-      }
-      if (field.value() != null && !field.value().isBlank()) {
-        return Optional.of(field);
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static boolean isShellSchedulerType(String value) {
-    String normalized = value == null ? "" : value.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
-    return normalized.equals("glueshell")
-        || normalized.equals("shell")
-        || normalized.equals("bash")
-        || normalized.equals("sh")
-        || normalized.equals("cmd")
-        || normalized.equals("powershell")
-        || normalized.equals("pwsh")
-        || normalized.equals("shellscript");
-  }
 
   private static int schedulerContextSignalCount(Map<String, List<String>> parameters) {
     int count = 0;
@@ -403,21 +176,20 @@ final class RequestConfigurationDetector {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                redactedValues.add(
-                    SCHEDULER_JOB_SOURCE_PARAMETERS.contains(normalizeParameterName(name))
-                            && value != null
-                            && !value.isBlank()
-                        ? "[redacted]"
-                        : value);
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        redactedValues.add(
+            SCHEDULER_JOB_SOURCE_PARAMETERS.contains(normalizeParameterName(name))
+                    && value != null
+                    && !value.isBlank()
+                ? "[redacted]"
+                : value);
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -487,16 +259,15 @@ final class RequestConfigurationDetector {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              if (DEBUG_PROCESS_LAUNCH_PARAMETERS.contains(normalizeParameterName(name))) {
-                parameters.put(name, List.of("[redacted]"));
-              } else {
-                parameters.put(name, values == null ? List.of() : values);
-              }
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      if (DEBUG_PROCESS_LAUNCH_PARAMETERS.contains(normalizeParameterName(name))) {
+        parameters.put(name, List.of("[redacted]"));
+      } else {
+        parameters.put(name, values == null ? List.of() : values);
+      }
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -522,41 +293,6 @@ final class RequestConfigurationDetector {
       }
     }
     return String.join("&", parts);
-  }
-
-  private static Optional<DynamicScriptConfigMatch> dynamicScriptConfig(RequestContext request) {
-    if (request == null || !request.active()) {
-      return Optional.empty();
-    }
-    boolean controlPath =
-        DYNAMIC_SCRIPT_CONFIG_CONTROL_PATH.matcher(request.uri() == null ? "" : request.uri())
-            .find();
-    Optional<DynamicScriptConfigMatch> parameterMatch =
-        dynamicScriptConfigParameters(request, controlPath);
-    if (parameterMatch.isPresent()) {
-      return parameterMatch;
-    }
-    return dynamicScriptConfigBody(request, controlPath);
-  }
-
-  private static Optional<DynamicScriptConfigMatch> dynamicScriptConfigParameters(
-      RequestContext request, boolean controlPath) {
-    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      for (String value : entry.getValue()) {
-        Optional<DynamicScriptConfigValue> dangerousValue =
-            dangerousDynamicScriptConfigValue(request, entry.getKey(), value, controlPath);
-        if (dangerousValue.isPresent()) {
-          DynamicScriptConfigValue inspected = dangerousValue.orElseThrow();
-          String engine = dynamicScriptConfigEngine(request.uri(), entry.getKey(), inspected.value());
-          return Optional.of(
-              new DynamicScriptConfigMatch(
-                  entry.getKey(),
-                  engine.isBlank() ? "script" : engine,
-                  inspected.sourceLength()));
-        }
-      }
-    }
-    return Optional.empty();
   }
 
   private static Optional<DynamicScriptConfigValue> dangerousDynamicScriptConfigValue(
@@ -588,8 +324,8 @@ final class RequestConfigurationDetector {
     if (!unicodeDecoded.equals(value)) {
       values.add(new DynamicScriptConfigValue(unicodeDecoded, unicodeDecoded.length()));
     }
-    decodedBase64ConfigValue(value)
-        .ifPresent(decoded -> values.add(new DynamicScriptConfigValue(decoded, decoded.length())));
+    var decoded = decodedBase64ConfigValue(value);
+    if (decoded.isPresent()) values.add(new DynamicScriptConfigValue(decoded.get(), decoded.get().length()));
     return List.copyOf(values);
   }
 
@@ -647,113 +383,6 @@ final class RequestConfigurationDetector {
     return false;
   }
 
-  private static Optional<DynamicScriptConfigMatch> dynamicScriptConfigBody(
-      RequestContext request, boolean controlPath) {
-    if (!dynamicScriptJsonConfigBody(request, controlPath)) {
-      return Optional.empty();
-    }
-    List<JsonStringField> fields = jsonStringFields(request.body());
-    String bodyEngine = dynamicScriptBodyEngineSignal(fields);
-    for (JsonStringField field : fields) {
-      String normalizedName = normalizeParameterName(field.name());
-      boolean configField = DYNAMIC_SCRIPT_CONFIG_PARAMETERS.contains(normalizedName);
-      if (!controlPath && !configField) {
-        continue;
-      }
-      String value = field.value();
-      if (value == null || value.isBlank()) {
-        continue;
-      }
-      String engine = dynamicScriptConfigEngine(request.uri(), field.name(), value);
-      if (!bodyEngine.isBlank() && isDynamicScriptSourceField(field.name())) {
-        engine = bodyEngine;
-      }
-      Optional<DynamicScriptConfigValue> dangerousValue =
-          dangerousDynamicScriptConfigValue(request, field.name(), value, controlPath);
-      if (dangerousValue.isPresent()) {
-        DynamicScriptConfigValue inspected = dangerousValue.orElseThrow();
-        engine = dynamicScriptConfigEngine(request.uri(), field.name(), inspected.value());
-        if (!bodyEngine.isBlank() && isDynamicScriptSourceField(field.name())) {
-          engine = bodyEngine;
-        }
-        return Optional.of(
-            new DynamicScriptConfigMatch(
-                jsonBodyParameter(field.name()),
-                engine.isBlank() ? "script" : engine,
-                inspected.sourceLength()));
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static boolean dynamicScriptJsonConfigBody(RequestContext request, boolean controlPath) {
-    if (jsonConfigBody(request)) {
-      return true;
-    }
-    if (!controlPath || request == null || request.body().isBlank()) {
-      return false;
-    }
-    String method = lower(request.method());
-    if (!method.equals("post") && !method.equals("put") && !method.equals("patch")) {
-      return false;
-    }
-    String trimmed = request.body().trim();
-    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-      return false;
-    }
-    String contentType = lower(request.header("content-type").orElse(""));
-    return contentType.contains("text") || contentType.contains("x-www-form-urlencoded");
-  }
-
-  private static String dynamicScriptBodyEngineSignal(List<JsonStringField> fields) {
-    for (JsonStringField field : fields) {
-      String normalizedName = normalizeParameterName(field.name());
-      if (!normalizedName.equals("lang")
-          && !normalizedName.equals("language")
-          && !normalizedName.endsWith("lang")
-          && !normalizedName.endsWith("language")) {
-        continue;
-      }
-      String engine = dynamicScriptLanguageEngineName(field.value());
-      if (!engine.isBlank()) {
-        return engine;
-      }
-    }
-    return "";
-  }
-
-  private static String dynamicScriptLanguageEngineName(String value) {
-    String normalized = normalizeParameterName(value);
-    if (normalized.equals("mvel")) {
-      return "mvel";
-    }
-    if (normalized.equals("groovy") || normalized.equals("gremlingroovy")) {
-      return "groovy";
-    }
-    if (normalized.equals("javascript") || normalized.equals("js")) {
-      return "javascript";
-    }
-    if (normalized.equals("spel") || normalized.equals("springel")) {
-      return "spel";
-    }
-    if (normalized.equals("ognl")) {
-      return "ognl";
-    }
-    return "";
-  }
-
-  private static boolean isDynamicScriptSourceField(String name) {
-    String normalized = normalizeParameterName(name);
-    return normalized.equals("script")
-        || normalized.equals("source")
-        || normalized.equals("code")
-        || normalized.equals("expression")
-        || normalized.endsWith("script")
-        || normalized.endsWith("source")
-        || normalized.endsWith("code")
-        || normalized.endsWith("expression");
-  }
-
   private static RequestContext redactDynamicScriptConfigRequest(RequestContext request) {
     if (request == null) {
       return RequestContext.empty();
@@ -762,19 +391,18 @@ final class RequestConfigurationDetector {
         DYNAMIC_SCRIPT_CONFIG_CONTROL_PATH.matcher(request.uri() == null ? "" : request.uri())
             .find();
     var parameters = new LinkedHashMap<String, List<String>>();
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                redactedValues.add(
-                    dangerousDynamicScriptConfigValue(request, name, value, controlPath).isPresent()
-                        ? "[redacted]"
-                        : value);
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        redactedValues.add(
+            dangerousDynamicScriptConfigValue(request, name, value, controlPath).isPresent()
+                ? "[redacted]"
+                : value);
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     return new RequestContext(
         request.method(),
         request.uri(),
@@ -802,81 +430,6 @@ final class RequestConfigurationDetector {
       }
     }
     return String.join("&", parts);
-  }
-
-  private static Optional<MessageSelectorExpressionMatch> messageSelectorExpression(
-      RequestContext request) {
-    if (request == null || !request.active() || request.body().isBlank()) {
-      return Optional.empty();
-    }
-    for (String frame : messageSelectorFrames(request)) {
-      if (!stompSelectorContext(request, frame)) {
-        continue;
-      }
-      var matcher = STOMP_SELECTOR_HEADER.matcher(frame);
-      while (matcher.find()) {
-        String selector = matcher.group(1).trim();
-        if (selector.isBlank()) {
-          continue;
-        }
-        String engine = messageSelectorEngine(selector);
-        if (!engine.isBlank() && dangerousRequestExpressionValue(engine, selector)) {
-          return Optional.of(new MessageSelectorExpressionMatch(engine, selector.length()));
-        }
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static List<String> messageSelectorFrames(RequestContext request) {
-    String body = request.body();
-    var frames = new ArrayList<String>();
-    frames.add(body);
-    if (body.trim().startsWith("[")) {
-      int index = 0;
-      while (index < body.length()) {
-        int quote = body.indexOf('"', index);
-        if (quote < 0) {
-          break;
-        }
-        Optional<JsonStringToken> token = parseJsonString(body, quote);
-        if (token.isEmpty()) {
-          index = quote + 1;
-          continue;
-        }
-        frames.add(token.orElseThrow().value());
-        index = token.orElseThrow().nextIndex();
-      }
-    }
-    return List.copyOf(frames);
-  }
-
-  private static boolean stompSelectorContext(RequestContext request, String frame) {
-    if (frame == null || frame.isBlank()) {
-      return false;
-    }
-    String uri = request.uri() == null ? "" : request.uri();
-    boolean messagePath = MESSAGE_SELECTOR_CONTROL_PATH.matcher(uri).find();
-    boolean stompFrame =
-        STOMP_COMMAND.matcher(frame).find()
-            && lower(frame).contains("destination:")
-            && lower(frame).contains("selector:");
-    return stompFrame && (messagePath || lower(request.header("content-type").orElse("")).contains("json"));
-  }
-
-  private static String messageSelectorEngine(String selector) {
-    String expressionEngine = requestExpressionParameterEngine(selector);
-    if (!expressionEngine.isBlank()) {
-      return expressionEngine;
-    }
-    String normalized = lower(selector);
-    if (normalized.contains("t(java.lang.") || normalized.contains("springframework.expression")) {
-      return "spel";
-    }
-    if (normalized.contains("java.lang.runtime") || normalized.contains("processbuilder")) {
-      return "expression";
-    }
-    return "";
   }
 
   private static String dynamicScriptConfigEngine(String uri, String parameter, String value) {
@@ -932,35 +485,6 @@ final class RequestConfigurationDetector {
       return "mvel";
     }
     return "script";
-  }
-
-  private static Optional<RequestJndiLookupMatch> requestJndiLookup(RequestContext request) {
-    if (request == null || !request.active()) {
-      return Optional.empty();
-    }
-    boolean jndiDriverSelector = requestHasJndiDriverSelector(request);
-    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      for (String value : entry.getValue() == null ? List.<String>of() : entry.getValue()) {
-        String protocol = jndiParameterProtocol(entry.getKey(), value, jndiDriverSelector);
-        if (!protocol.isBlank()) {
-          return Optional.of(
-              new RequestJndiLookupMatch(
-                  "parameter", entry.getKey(), protocol, value == null ? 0 : value.length()));
-        }
-      }
-    }
-    for (Map.Entry<String, String> entry : request.headers().entrySet()) {
-      String protocol = jndiLookupProtocol(entry.getValue());
-      if (!protocol.isBlank()) {
-        return Optional.of(
-            new RequestJndiLookupMatch(
-                "header",
-                entry.getKey(),
-                protocol,
-                entry.getValue() == null ? 0 : entry.getValue().length()));
-      }
-    }
-    return Optional.empty();
   }
 
   private static String jndiLookupProtocol(String value) {
@@ -1049,41 +573,29 @@ final class RequestConfigurationDetector {
     return "";
   }
 
-  private static String deobfuscateLog4jLookup(String value) {
-    String normalized = lower(value);
-    for (int i = 0; i < 3; i++) {
-      normalized = LOG4J_DEFAULT_LOOKUP.matcher(normalized).replaceAll("$1");
-      normalized = LOG4J_CASE_LOOKUP.matcher(normalized).replaceAll("$1");
-      normalized = LOG4J_ENV_LOOKUP.matcher(normalized).replaceAll("$1");
-    }
-    return normalized;
-  }
-
   private static RequestContext redactJndiLookupRequest(RequestContext request) {
     if (request == null) {
       return RequestContext.empty();
     }
     var parameters = new LinkedHashMap<String, List<String>>();
     boolean jndiDriverSelector = requestHasJndiDriverSelector(request);
-    request
-        .parameters()
-        .forEach(
-            (name, values) -> {
-              var redactedValues = new ArrayList<String>();
-              for (String value : values == null ? List.<String>of() : values) {
-                redactedValues.add(
-                    jndiParameterProtocol(name, value, jndiDriverSelector).isBlank()
-                        ? value
-                        : "[redacted]");
-              }
-              parameters.put(name, List.copyOf(redactedValues));
-            });
+    for (var field : request.parameters().entrySet()) {
+      var name = field.getKey();
+      var values = field.getValue();
+      var redactedValues = new ArrayList<String>();
+      for (String value : values == null ? List.<String>of() : values) {
+        redactedValues.add(
+            jndiParameterProtocol(name, value, jndiDriverSelector).isBlank()
+                ? value
+                : "[redacted]");
+      }
+      parameters.put(name, List.copyOf(redactedValues));
+    }
     var headers = new LinkedHashMap<String, String>();
-    request
-        .headers()
-        .forEach(
-            (name, value) ->
-                headers.put(name, jndiLookupProtocol(value).isBlank() ? value : "[redacted]"));
+    for (var field : request.headers().entrySet()) {
+      String value = field.getValue();
+      headers.put(field.getKey(), jndiLookupProtocol(value).isBlank() ? value : "[redacted]");
+    }
     return new RequestContext(
         request.method(),
         request.uri(),

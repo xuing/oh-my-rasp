@@ -149,7 +149,7 @@ final class RequestHooks {
     }
     if (policy.loaded() && !request.body().isBlank()) {
       long sqlReqStarted = System.nanoTime();
-      for (Detection candidate : SqlRequestIndicators.sqlRequestMetadata(request, policy::selectsAlgorithm)) {
+      for (Detection candidate : SqlRequestIndicators.sqlRequestMetadata(request, new SelectedBy(policy))) {
         HookEmission.emitTimed(Optional.of(candidate), ORD_REQUEST_PATH_CONFUSION, sqlReqStarted);
       }
     }
@@ -623,7 +623,7 @@ final class RequestHooks {
   }
 
   /** The algorithms a policy selects; a class, not a method reference, so that no call site links on a request. */
-  private static final class SelectedBy implements Predicate<String> {
+  static final class SelectedBy implements Predicate<String> {
     private final AgentPolicy policy;
 
     SelectedBy(AgentPolicy policy) {
@@ -746,7 +746,9 @@ final class RequestHooks {
     }
     if (!(raw instanceof Map<?, ?> map)) return ServletQueryParameters.parse(query);
     var copy = new LinkedHashMap<String, List<String>>();
-    map.forEach((key, value) -> copy.put(String.valueOf(key), HookSupport.toStringList(value)));
+    for (var field : map.entrySet()) {
+      copy.put(String.valueOf(field.getKey()), HookSupport.toStringList(field.getValue()));
+    }
     return copy;
   }
 

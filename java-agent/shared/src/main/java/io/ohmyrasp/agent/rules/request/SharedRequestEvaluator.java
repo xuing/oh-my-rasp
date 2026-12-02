@@ -11,7 +11,7 @@ public final class SharedRequestEvaluator {
   private SharedRequestEvaluator() {}
 
   /** Evaluates the shared request-entry rules in chain order, returning the first match or null. */
-  public static RequestRuleMatch evaluateEntry(HttpRequestInput request) {
+  public static RequestRuleMatch evaluateEntry(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;
     }
@@ -24,7 +24,7 @@ public final class SharedRequestEvaluator {
    * Evaluates every shared request/body rule in chain order so an earlier finding never hides a
    * later body finding.
    */
-  public static List<RequestRuleMatch> evaluateAll(HttpRequestInput request) {
+  public static List<RequestRuleMatch> evaluateAll(HttpRequestView request) {
     List<RequestRuleMatch> out = new ArrayList<RequestRuleMatch>(2);
     if (request == null || !request.active()) {
       return out;
@@ -42,7 +42,7 @@ public final class SharedRequestEvaluator {
   }
 
   private static void runChain(
-      HttpRequestInput request, List<RequestRuleMatch> out, boolean firstOnly) {
+      HttpRequestView request, List<RequestRuleMatch> out, boolean firstOnly) {
     if (add(out, firstOnly, RequestCredentialRules.serializedClientState(request))) return;
     if (add(out, firstOnly, RequestCredentialRules.defaultCredential(request))) return;
     if (add(out, firstOnly, RequestCredentialRules.emptyCredentialBypass(request))) return;
