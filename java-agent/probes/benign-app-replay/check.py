@@ -27,14 +27,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", type=Path)
     parser.add_argument("--api-dir", type=Path, required=True)
+    parser.add_argument("--jdbc-dir", type=Path, required=True)
     args = parser.parse_args()
+    jdbc, = args.jdbc_dir.glob("h2-*.jar")
     agent = args.agent.resolve(strict=True)
     source = Path(__file__).with_name("BenignAppReplay.java")
 
     for namespace in APIS:
         with tempfile.TemporaryDirectory() as work:
             api = api_jar(namespace, Path(work), args.api_dir)
-            cp = os.pathsep.join(map(str, (work, api)))
+            cp = os.pathsep.join(map(str, (work, api, jdbc.resolve())))
             fixture = Path(work) / source.name
             fixture.write_text(
                 source.read_text(encoding="utf-8").replace(
@@ -53,57 +55,36 @@ def main() -> None:
             )
             base_summary = parse_summary(base_proc.stdout)
 
-            # 2. Live agent run in strict BLOCK mode with synchronous event logging.
-            log = Path(work) / "block.jsonl"
-            agent_proc = subprocess.run(
-                [
-                    "java",
-                    "-Xverify:all",
-                    f"-javaagent:{agent}",
-                    "-Dohmyrasp.control=none",
-                    "-Dohmyrasp.standalone=true",
-                    "-Dohmyrasp.mode=block",
-                    f"-Dohmyrasp.log={log}",
-                    "-Dohmyrasp.log.sync=true",
-                    "-cp",
-                    cp,
-                    "BenignAppReplay",
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            agent_summary = parse_summary(agent_proc.stdout)
-
-            if agent_summary.get("app_errors") != 0:
-                raise SystemExit(f"{namespace}: benign replay reported app errors: {agent_summary}")
-            if agent_summary.get("operations", 0) < 60:
-                raise SystemExit(f"{namespace}: expected >= 60 benign operations, got {agent_summary}")
-
-            detections = []
-            if log.is_file():
-                for line in log.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    event = json.loads(line)
-                    if event.get("algorithm"):
-                        detections.append(event)
-            if detections:
-                raise SystemExit(
-                    f"{namespace}: benign replay triggered {len(detections)} false positive(s): {detections}"
-                )
-
-            budget_ms = max(base_summary["elapsed_ms"] * 10 + 5000, 20000)
-            if agent_summary["elapsed_ms"] > budget_ms:
-                raise SystemExit(
-                    f"{namespace}: benign replay exceeded overhead budget "
-                    f"({agent_summary['elapsed_ms']}ms > {budget_ms}ms; baseline={base_summary['elapsed_ms']}ms)"
-                )
-            print(
-                f"benign-app-replay ({namespace}): {agent_summary['operations']} ops, "
-                f"0 FP, 0 app errors, agent={agent_summary['elapsed_ms']}ms (base={base_summary['elapsed_ms']}ms)"
-            )
+            if base_summary["app_errors"] or base_summary["operations"] < 75:
+                raise SystemExit(f"invalid baseline: {base_summary}")
+            control = Path(work) / "control.json"
+            for action in ("log", "block"):
+                marker = "benign_replay_marker"
+                control.write_text('{"mode":"block"}')
+                pending = control.with_suffix(".pending")
+                pending.write_text(json.dumps({"mode": "block", "custom_rules": [{
+                    "id": marker, "hook": "request", "action": action,
+                    "when": [{"field": "request.uri", "op": "equals", "value": "/reports/replay-marker"}]
+                }]}))
+                log = Path(work) / (action + ".jsonl")
+                proc = subprocess.run([
+                    "java", "-Xverify:all", f"-javaagent:{agent}", f"-Dohmyrasp.control={control}",
+                    "-Dohmyrasp.standalone=false", "-Dohmyrasp.control.poll_ms=200", "-Dohmyrasp.mode=block", "-Dohmyrasp.block=true",
+                    f"-Dohmyrasp.log={log}", "-Dohmyrasp.log.sync=true", "-cp", cp, "BenignAppReplay", action, str(pending), str(control)
+                ], capture_output=True, text=True)
+                if proc.returncode:
+                    raise SystemExit(proc.stdout + proc.stderr)
+                summary = parse_summary(proc.stdout)
+                if summary["operations"] != base_summary["operations"] or summary["app_errors"]:
+                    raise SystemExit(f"{namespace}: application outcome changed: {summary}")
+                events = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+                decisions = [(e["algorithm"], e["action"]) for e in events if e.get("algorithm")]
+                if decisions != [(marker, action)]:
+                    raise SystemExit(f"{namespace}: unexpected detections: {decisions}; {proc.stderr}")
+                if summary["elapsed_ms"] > max(base_summary["elapsed_ms"] * 10 + 5000, 20000):
+                    raise SystemExit(f"{namespace}: elapsed time exceeded baseline budget: {summary}")
+                print(f"benign-app-replay ({namespace}, {action}): {summary['operations']} ops, "
+                      f"0 FP, 0 app errors, marker={action}, elapsed={summary['elapsed_ms']}ms")
 
 
 if __name__ == "__main__":

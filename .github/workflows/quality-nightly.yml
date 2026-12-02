@@ -1,0 +1,41 @@
+name: quality-nightly
+on:
+  schedule:
+    - cron: "11 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  operator-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - name: Install browser for console acceptance
+        working-directory: console
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Stage agent jars for the bytecode inspection
+        working-directory: java-agent
+        run: |
+          source acceptance/lib/agent-build.sh
+          ohmyrasp_build :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar :agents:java21:agentJava21Jar
+      - name: Verify packaged agents on normal operations
+        run: python3 scripts/cve_loop.py verify --mode standard --benign-only --json-out verifier.json
+      - name: Run application replay
+        run: java-agent/acceptance/benign/replay.sh
+      - name: Generate quality scorecard
+        if: success() || failure()
+        run: python3 scripts/rasp-loop.py scorecard --mode standard --benign-only --out scorecard.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
+        with:
+          name: quality-scorecard
+          path: |
+            scorecard.json
+            verifier.json
+            java-agent/logs/benign/spring-replay.json
+          if-no-files-found: error

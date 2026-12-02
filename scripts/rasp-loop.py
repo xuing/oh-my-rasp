@@ -94,6 +94,7 @@ def run_scorecard(
     agent_cache: str,
     vulhub_root: str | None,
     bench_json: Path | None = None,
+    benign_only: bool = False,
 ) -> dict:
     steps: list[dict] = []
     env = {"RASP_AGENT_CACHE": agent_cache}
@@ -142,8 +143,9 @@ def run_scorecard(
         steps.append({"name": "agent-backports-invokedynamic", "ok": rc_b == 0, "seconds": secs_b, "tail": out_b.splitlines()[-10:]})
 
         lines = "java21,java8" if mode == "standard" else "java8,java11,java17,java17-on-21,java21,java25"
-        rc_rc, out_rc, secs_rc = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "rule-cases"], env=env)
-        steps.append({"name": "rule-cases-recall", "ok": rc_rc == 0, "seconds": secs_rc, "lines": lines, "tail": out_rc.splitlines()[-10:]})
+        case_args = ["--benign-only"] if benign_only else []
+        rc_rc, out_rc, secs_rc = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "rule-cases", *case_args], env=env)
+        steps.append({"name": "benign-rule-cases" if benign_only else "rule-cases-recall", "ok": rc_rc == 0, "seconds": secs_rc, "lines": lines, "tail": out_rc.splitlines()[-10:]})
 
         rc_br, out_br, secs_br = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "benign-app-replay"], env=env)
         steps.append({"name": "benign-app-replay", "ok": rc_br == 0, "seconds": secs_br, "lines": lines, "tail": out_br.splitlines()[-10:]})
@@ -206,6 +208,7 @@ def run_scorecard(
         "head": git_head(),
         "mode": mode,
         "ok": overall_ok,
+        "case_selection": "benign" if benign_only else "all",
         "fp_source": fp_source,
         "performance": performance,
         "metrics": {
@@ -253,6 +256,7 @@ def main() -> int:
 
     sc = sub.add_parser("scorecard", help="run north-star quality loop checks and emit JSON scorecard")
     sc.add_argument("--mode", choices=("quick", "standard", "full"), default="quick")
+    sc.add_argument("--benign-only", action="store_true", help="limit JVM rule replay to benign cases")
     sc.add_argument("--out", type=Path, help="save scorecard JSON to PATH")
     sc.add_argument("--compare", type=Path, help="compare against previous scorecard JSON")
     sc.add_argument("--bench-json", type=Path, help="attach calibrated A/B startup benchmark JSON")
@@ -267,7 +271,7 @@ def main() -> int:
         flag = "--prune" if args.prune else "--check"
         return subprocess.run(["python3", "scripts/ratchet_baseline.py", flag], cwd=ROOT).returncode
 
-    card = run_scorecard(args.mode, args.agent_cache, args.vulhub_root, args.bench_json)
+    card = run_scorecard(args.mode, args.agent_cache, args.vulhub_root, args.bench_json, args.benign_only)
     deltas = None
     if args.compare:
         prev = json.loads(args.compare.read_text(encoding="utf-8"))

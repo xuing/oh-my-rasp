@@ -499,12 +499,15 @@ def main():
     parser.add_argument("--case", action="append", default=[], help="run only cases with this name; repeatable")
     parser.add_argument("--print-actual", action="store_true",
                         help="print what this engine did for each case as a [case.<engine>] table, and do not fail")
+    parser.add_argument("--benign-only", action="store_true", help="only replay normal application cases")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="driver JVMs at once")
     parser.add_argument("--cases-dir", type=Path, default=rule_cases.CASES, help=argparse.SUPPRESS)
     args = parser.parse_args()
     agent = args.agent.resolve(strict=True)
     engine, track = engine_of(agent)
     cases = rule_cases.load(args.cases_dir)
+    if args.benign_only:
+        cases = [c for c in cases if c.kind == "benign"]
     known_files = {c.file for c in cases}
     unknown = [f for f in args.file if f not in known_files]
     if unknown:

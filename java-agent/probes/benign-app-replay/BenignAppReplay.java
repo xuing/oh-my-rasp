@@ -60,15 +60,17 @@ import org.xml.sax.InputSource;
  */
 public final class BenignAppReplay {
   private static int operations = 0;
+  private static boolean markerReached;
   private static int appErrors = 0;
 
   public static void main(String[] args) throws Exception {
+    if (args.length != 0) installRule(args[1], args[2]);
     long started = System.nanoTime();
     Path workspace = Files.createTempDirectory("ohmyrasp-benign-replay-");
     HttpServer backend = startMockApiServer();
     try {
       String baseUrl = "http://127.0.0.1:" + backend.getAddress().getPort();
-      ReplayServlet servlet = new ReplayServlet(workspace, baseUrl);
+      HttpServlet servlet = new ReplayServlet(workspace, baseUrl);
 
       // 1. Benign servlet admission, short-parameter anti-collision, i18n routes, JSON/XML/form bodies (20 ops)
       runServletGet(servlet, "/api/orders", "id=10&or=asc&in=us&lang=en&sort=created_at",
@@ -125,6 +127,21 @@ public final class BenignAppReplay {
       // 7. Real Benign Subprocess Launches inside servlet request (6 ops)
       runServletAction(servlet, "/api/internal/proc-ops", "op=proc&label=weekly", mapOf("op", "proc", "label", "weekly"), "proc");
 
+      runServletAction(servlet, "/reports/search", "id=10&or=asc", mapOf("id", "10", "or", "asc"), "jdbc");
+      for (String name : Arrays.asList("invoice.pdf", "chart.png", "orders.csv")) {
+        runServletPost(servlet, "/reports/upload", "multipart/form-data; boundary=ReportPart",
+            "--ReportPart\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name
+                + "\"\r\nContent-Type: application/octet-stream\r\n\r\nsample\r\n--ReportPart--\r\n");
+      }
+      if (args.length != 0) {
+        HttpServletRequest req = mockRequest("GET", "/reports/replay-marker", "", mapOf(), mapOf(), "", "");
+        try {
+          servlet.service(req, mockResponse());
+        } catch (RuntimeException e) {
+          if (!e.getClass().getSimpleName().endsWith("RaspBlockException")) throw e;
+        }
+        if (markerReached != "log".equals(args[0])) throw new IllegalStateException("unexpected marker decision");
+      }
     } finally {
       backend.stop(0);
       deleteRecursively(workspace.toFile());
@@ -142,6 +159,32 @@ public final class BenignAppReplay {
     if (appErrors != 0 || operations < 60) {
       System.exit(1);
     }
+  }
+
+  // Observe the real poller publishing the new engine before sending any business traffic.
+  private static void installRule(String pending, String control) throws Exception {
+    Files.move(java.nio.file.Paths.get(pending), java.nio.file.Paths.get(control),
+        java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    boolean primary = "primary".equals(System.getProperty("ohmyrasp.agent.line"));
+    Method snapshot;
+    Object runtime = null;
+    if (primary) {
+      Class<?> type = Class.forName("io.ohmyrasp.agent.runtime.AgentRuntime");
+      runtime = type.getMethod("get").invoke(null);
+      snapshot = type.getMethod("declarativeRules");
+    } else {
+      Class<?> type = Class.forName("io.ohmyrasp.agent.backport.RaspRuntime");
+      snapshot = type.getDeclaredMethod("controlSnapshot");
+      snapshot.setAccessible(true);
+    }
+    long deadline = System.nanoTime() + 10000000000L;
+    do {
+      Object engine = snapshot.invoke(runtime);
+      if (!primary) engine = engine.getClass().getField("declarativeRules").get(engine);
+      if (Boolean.TRUE.equals(engine.getClass().getMethod("isActive").invoke(engine))) return;
+      Thread.sleep(30);
+    } while (System.nanoTime() < deadline);
+    throw new AssertionError("poller did not install the replay rule");
   }
 
   private static HttpServer startMockApiServer() throws IOException {
@@ -215,8 +258,16 @@ public final class BenignAppReplay {
     }
 
     @Override
-    protected void service(HttpServletRequest req, HttpServletResponse resp)
-        throws ServletException, IOException {
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+      handle(req, resp);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+      handle(req, resp);
+    }
+
+    private void handle(HttpServletRequest req, HttpServletResponse resp) throws IOException {
       // Read body when POST so RequestBody hooks run on realistic JSON/XML/form payloads.
       if ("POST".equalsIgnoreCase(req.getMethod())) {
         BufferedReader reader = req.getReader();
@@ -229,6 +280,7 @@ public final class BenignAppReplay {
           throw new IOException("empty POST body");
         }
       }
+      if ("/reports/replay-marker".equals(req.getRequestURI())) markerReached = true;
       String action = req.getHeader("X-Replay-Action");
       if ("files".equals(action)) {
         runFileOps();
@@ -240,11 +292,34 @@ public final class BenignAppReplay {
         runOutboundHttpOps();
       } else if ("codec".equals(action)) {
         runCodecAndDeserOps();
+      } else if ("jdbc".equals(action)) {
+        runJdbc(req.getParameter("id"));
       } else if ("proc".equals(action)) {
         runBenignProcessOps();
       }
       resp.setStatus(200);
       resp.getWriter().write("ok");
+    }
+
+    private void runJdbc(String id) throws IOException {
+      try (java.sql.Connection db = java.sql.DriverManager.getConnection("jdbc:h2:mem:reports");
+           java.sql.Statement schema = db.createStatement()) {
+        schema.executeUpdate("CREATE TABLE grid_orders (id INT PRIMARY KEY, label VARCHAR(32))");
+        schema.executeUpdate("ALTER TABLE grid_orders ADD COLUMN amount INT DEFAULT 0");
+        try (java.sql.PreparedStatement insert = db.prepareStatement("INSERT INTO grid_orders(id,label) VALUES (?,?)")) {
+          insert.setInt(1, Integer.parseInt(id));
+          insert.setString(2, "Report");
+          if (insert.executeUpdate() != 1) throw new IOException("missing inserted order");
+        }
+        try (java.sql.ResultSet rows = schema.executeQuery("WITH report AS (SELECT id,label FROM grid_orders) "
+            + "SELECT label,ROW_NUMBER() OVER (ORDER BY id) FROM report LIMIT 1024")) {
+          if (!rows.next() || !"Report".equals(rows.getString(1)) || rows.getInt(2) != 1 || rows.next())
+            throw new IOException("incorrect report rows");
+        }
+        operations += 4;
+      } catch (java.sql.SQLException error) {
+        throw new IOException(error);
+      }
     }
 
     private void runFileOps() throws IOException {

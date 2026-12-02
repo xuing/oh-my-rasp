@@ -226,7 +226,7 @@ def run_gate(name: str, cmd: list[str]) -> dict:
     }
 
 
-def verify_loop(mode: str, feedback_dir: Path | None = None) -> dict:
+def verify_loop(mode: str, feedback_dir: Path | None = None, benign_only: bool = False) -> dict:
     gates: list[dict] = [
         run_gate("docs", ["python3", "scripts/check-docs.py"]),
         run_gate("ratchet", ["python3", "scripts/ratchet_baseline.py", "--check"]),
@@ -250,17 +250,19 @@ def verify_loop(mode: str, feedback_dir: Path | None = None) -> dict:
         gates.append({"name": "feedback-secret-scan", "ok": len(leaks) == 0, "leaks": leaks})
 
     if mode == "standard":
+        case_args = ["--benign-only"] if benign_only else []
         gates.extend(
             [
                 run_gate("backport-invokedynamic", ["python3", "java-agent/scripts/check-dynamic-calls.py", "--check"]),
                 run_gate("fp-report", ["bash", "java-agent/scripts/run-fp-report.sh", "--check"]),
                 run_gate("benign-app-replay", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "benign-app-replay"]),
-                run_gate("rule-cases-jvm", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "rule-cases"]),
+                run_gate("rule-cases-jvm", ["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java21", "rule-cases", *case_args]),
             ]
         )
 
     all_ok = all(g["ok"] for g in gates)
     return {
+        "case_selection": "benign" if benign_only else "all",
         "verdict": "pass" if all_ok else "fail",
         "ok": all_ok,
         "mode": mode,
@@ -344,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_verify = sub.add_parser("verify", help="Run uncheatable multi-gate verifier and emit JSON verdict")
     p_verify.add_argument("--mode", choices=("quick", "standard"), default="quick")
+    p_verify.add_argument("--benign-only", action="store_true", help="limit JVM rule replay to benign cases")
     p_verify.add_argument("--feedback-dir", type=Path, default=None)
     p_verify.add_argument("--json-out", type=Path, default=None)
 
@@ -363,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         result = build_canary_plan(json.loads(args.brief.read_text(encoding="utf-8")), args.rule_id)
         out_path = args.out
     else:
-        result = verify_loop(args.mode, args.feedback_dir)
+        result = verify_loop(args.mode, args.feedback_dir, args.benign_only)
         out_path = args.json_out
 
     rendered = json.dumps(result, indent=2) + "\n"

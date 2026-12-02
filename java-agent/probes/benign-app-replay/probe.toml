@@ -2,3 +2,8 @@
 flag = "--api-dir"
 path = "build/servlet-probe"
 gradle = ":stageServletProbe"
+
+[[fixture]]
+flag = "--jdbc-dir"
+path = "build/replay-jdbc"
+gradle = ":stageReplayJdbc"
