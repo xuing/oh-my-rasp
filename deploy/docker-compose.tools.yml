@@ -5,10 +5,10 @@ services:
     image: ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
   kubernetes-schema:
     # Metadata-only service: its tag drives kubeconform's schema version.
-    image: registry.k8s.io/kube-apiserver:v1.37.2
+    image: registry.k8s.io/kube-apiserver:v1.37.3
   prometheus:
     image: prom/prometheus:v3.16.0
   alertmanager:
-    image: prom/alertmanager:v0.35.0
+    image: prom/alertmanager:v0.35.1
   trivy:
     image: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
