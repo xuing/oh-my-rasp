@@ -87,7 +87,7 @@ services:
 
   clickhouse:
     logging: *default-logging
-    image: clickhouse/clickhouse-server:26.10.12.13
+    image: clickhouse/clickhouse-server:26.11.5.8
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER}
@@ -105,7 +105,7 @@ services:
 
   valkey:
     logging: *default-logging
-    image: valkey/valkey:9.2.0
+    image: valkey/valkey:9.2.1
     command: ["sh", "-c", "exec valkey-server --requirepass \"$${VALKEY_PASSWORD}\""]
     environment:
       VALKEY_PASSWORD: ${VALKEY_PASSWORD}
@@ -132,7 +132,7 @@ services:
 
   alertmanager:
     logging: *default-logging
-    image: prom/alertmanager:v0.35.0
+    image: prom/alertmanager:v0.35.1
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
@@ -144,7 +144,7 @@ services:
 
   grafana:
     logging: *default-logging
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.2
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
