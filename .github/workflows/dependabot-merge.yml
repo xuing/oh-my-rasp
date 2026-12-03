@@ -1,8 +1,9 @@
 name: Merge compatible Dependabot updates
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_run:
+    workflows: ["PR verification"]
+    types: [requested]
+    branches: ["dependabot/**"]
   workflow_dispatch:
   schedule:
     - cron: "27 */2 * * *"
@@ -11,18 +12,21 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: dependabot-enrollment
+  cancel-in-progress: false
+
 jobs:
   enqueue:
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name != 'pull_request_target' ||
-       (github.event.pull_request.user.login == 'dependabot[bot]' &&
-        github.event.pull_request.head.repo.full_name == github.repository))
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Queue eligible dependency PRs
         shell: bash
@@ -35,25 +39,9 @@ jobs:
             --json number,headRefOid,isCrossRepository,isDraft,autoMergeRequest \
             --jq '.[] | select((.isCrossRepository or .isDraft or .autoMergeRequest) | not) | [.number,.headRefOid] | @tsv' |
           while read -r number head; do
-            if [[ -z "$PR_NUMBER" || "$number" == "$PR_NUMBER" ]]; then
-              gh pr merge "$number" --auto --merge --match-head-commit "$head"
+            if ! gh pr merge "$number" --auto --merge --match-head-commit "$head"; then
+              # Dependabot can supersede a grouped PR between listing and enrollment.
+              gh pr view "$number" --json state,headRefOid,autoMergeRequest |
+                jq -e --arg head "$head" '.state != "OPEN" or .headRefOid != $head or .autoMergeRequest != null'
             fi
           done
-
-      - name: Ask Dependabot to refresh one outdated branch
-        if: github.event_name != 'pull_request_target'
-        shell: bash
-        run: |
-          base=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
-          marker="<!-- dependabot-refresh:$base -->"
-          gh pr list --base main --author 'app/dependabot' --limit 1000 \
-            --json number,headRefOid,isDraft,isCrossRepository \
-            --jq 'sort_by(.number)[] | select((.isDraft or .isCrossRepository) | not) | [.number,.headRefOid] | @tsv' > "$RUNNER_TEMP/candidates"
-          while read -r number head; do
-            behind=$(gh api "repos/$GH_REPO/compare/$base...$head" --jq .behind_by)
-            (( behind > 0 )) || continue
-            comments=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments" --jq '.[] | select(.user.login=="github-actions[bot]") | .body')
-            [[ "$comments" == *"$marker"* ]] && continue
-            gh pr comment "$number" --body "$(printf '@dependabot rebase\n\n%s' "$marker")"
-            break
-          done < "$RUNNER_TEMP/candidates"
