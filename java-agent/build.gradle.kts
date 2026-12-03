@@ -213,7 +213,7 @@ tasks.register<Sync>("stageReactiveContext") {
 }
 
 tasks.register<Sync>("stageReplayJdbc") {
-    val h2 = rootProject.dependencies.create("com.h2database:h2:2.1.214")
+    val h2 = rootProject.dependencies.create("com.h2database:h2:2.5.252")
     from(rootProject.configurations.detachedConfiguration(h2))
     into(layout.buildDirectory.dir("replay-jdbc"))
 }
