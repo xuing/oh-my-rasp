@@ -419,6 +419,12 @@ Contributions that add detection rules or hook families should include runnable 
 - **Single source of truth & doc sync:** Keep each fact in one owning reference under `docs/` and link to source files and symbols rather than duplicating volatile lists. Update the owning doc in the same PR whenever behavior, flags, endpoints, or contracts change. Keep `docs/internal/` frozen as historical archive.
 - **Generated files committed:** Commit fresh outputs from `gen-detection-coverage.py`, `gen-hook-targets.py`, `run-fp-report.sh`, and `deploy/shirudo/gen-readmes.py` whenever affected.
 
+### Dependabot pull requests
+
+Dependabot updates to `main`, including major upgrades, can merge after the `PR compatibility` check passes on an up-to-date branch. The check includes the affected component suites, documentation, supply-chain scans and CodeQL. Java changes also exercise the Spring Boot and MyBatis application with and without the agent. A failing check, draft or requested changes keeps a PR open.
+
+The [merge workflow](.github/workflows/dependabot-merge.yml) uses GitHub's normal merge API with the tested head SHA. It requires an active strict status-check rule for `PR compatibility` from GitHub Actions on `main`. It can be run manually to reconcile existing PRs. After a bot merge it dispatches verification on `main` because the workflow token's push does not trigger CI.
+
 ## License
 
 By contributing to OhMyRASP you agree that your contribution will be licensed under the [Apache License 2.0](LICENSE).

@@ -62,12 +62,19 @@ updates:
       - dependency-name: "org.apache.hadoop:*"
       - dependency-name: com.alibaba:hessian-lite
       - dependency-name: org.elasticsearch:elasticsearch
+      # stageReplayJdbc runs the driver on JDK 8. H2 2.3+ ships Java 11 bytecode.
+      - dependency-name: com.h2database:h2
+        versions: [">=2.3.0"]
       # shared/ compiles at release 8; JUnit 6 requires Java 17.
       - dependency-name: org.junit.jupiter:junit-jupiter
         versions: [">=6.0.0"]
       - dependency-name: org.junit.platform:junit-platform-launcher
         versions: [">=6.0.0"]
     groups:
+      spring-replay:
+        patterns:
+          - "org.springframework.boot:spring-boot-dependencies"
+          - "org.mybatis.spring.boot:mybatis-spring-boot-starter"
       gradle-root-compatible:
         patterns: ["*"]
         update-types: [minor, patch]

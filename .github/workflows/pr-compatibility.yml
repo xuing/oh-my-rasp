@@ -1,0 +1,93 @@
+name: PR verification
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      agent: ${{ steps.paths.outputs.agent }}
+      control: ${{ steps.paths.outputs.control }}
+      daemon: ${{ steps.paths.outputs.daemon }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        name: Select suites using their push path filters
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          ruby <<'RUBY' >> "$GITHUB_OUTPUT"
+          require "yaml"
+          files = []
+          unless ENV.fetch("BASE").empty?
+            files = IO.popen(["git", "diff", "--no-renames", "--name-only", "-z", "#{ENV.fetch('BASE')}...#{ENV.fetch('HEAD')}"], &:read).split("\0")
+            abort "could not read changed paths" unless $?.success?
+          end
+          all = ENV.fetch("BASE").empty? || files.include?(".github/workflows/pr-compatibility.yml")
+          %w[agent control daemon].each do |suite|
+            config = YAML.load_file(".github/workflows/#{suite}.yml")
+            events = config.fetch("on") { config.fetch(true) }
+            patterns = events.fetch("push").fetch("paths")
+            selected = all || files.any? { |f| patterns.any? { |p| File.fnmatch?(p, f, File::FNM_DOTMATCH) } }
+            puts "#{suite}=#{selected}"
+          end
+          RUBY
+
+  agent:
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    uses: ./.github/workflows/agent.yml
+  control:
+    needs: changes
+    if: needs.changes.outputs.control == 'true'
+    uses: ./.github/workflows/control.yml
+  daemon:
+    needs: changes
+    if: needs.changes.outputs.daemon == 'true'
+    uses: ./.github/workflows/daemon.yml
+  docs:
+    uses: ./.github/workflows/docs.yml
+  supply-chain:
+    uses: ./.github/workflows/supply-chain.yml
+  codeql:
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+
+  spring-replay:
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: java-agent/acceptance/benign/replay.sh --spring-only
+
+  compatibility:
+    name: PR compatibility
+    if: always()
+    needs: [changes, agent, control, daemon, docs, supply-chain, codeql, spring-replay]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            . as $jobs |
+            all((.changes, .docs, ."supply-chain", .codeql); .result == "success") and
+            all(("agent", "control", "daemon"); . as $suite |
+              $jobs[$suite].result == (if $jobs.changes.outputs[$suite] == "true" then "success" else "skipped" end)) and
+            (."spring-replay".result == .agent.result)
+          ' <<< "$RESULTS"

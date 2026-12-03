@@ -43,10 +43,11 @@ class GatesTest(unittest.TestCase):
         fixture = "java-agent/contracts/agent-daemon/control/mode-block.json"
         for name, patterns in (("agent.yml", ("java-agent/**",)), ("daemon.yml", ("java-agent/contracts/**",))):
             text = (WORKFLOWS / name).read_text()
-            for event in ("push", "pull_request"):
-                block = re.search(rf"^  {event}:\n((?:    .*\n)+)", text, re.M).group(1)
-                for pattern in patterns:
-                    self.assertIn(f'- "{pattern}"', block, f"{name} {event} paths must include {pattern} ({fixture})")
+            block = re.search(r"^  push:\n((?:    .*\n)+)", text, re.M).group(1)
+            for pattern in patterns:
+                self.assertIn(f'- "{pattern}"', block, f"{name} must include {fixture}")
+            self.assertIn("  workflow_call:", text)
+            self.assertIn(f"uses: ./.github/workflows/{name}", (WORKFLOWS / "pr-compatibility.yml").read_text())
 
     def test_every_source_directory_has_a_gate_beyond_docs(self):
         # A new top-level component with no gate would get only the docs check.

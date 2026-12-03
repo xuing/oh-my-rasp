@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s scripts -p 'test_check_docs.py'
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import tempfile
 import unittest
@@ -92,8 +93,13 @@ class PinTest(unittest.TestCase):
         images, values = check_docs.pins()
         for name in ("golang", "gradle", "postgres", "clickhouse/clickhouse-server", "ghcr.io/yannh/kubeconform"):
             self.assertIn(name, images)
-        for value in ("19.0", "26.10.12.13", ">=26"):
-            self.assertIn(value, values)
+        for name in ("postgres", "clickhouse/clickhouse-server"):
+            owner = images[name]
+            image = next(ref for ref in values if ref.startswith(name + ":"))
+            version = image.split(":", 1)[1].split("@", 1)[0]
+            self.assertEqual(values[version], owner)
+        engines = json.loads(check_docs.read("console/package.json"))["engines"]
+        self.assertIn(engines["node"], values)
 
     def test_any_tag_of_a_pinned_image_is_flagged(self) -> None:
         images, _ = check_docs.pins()
