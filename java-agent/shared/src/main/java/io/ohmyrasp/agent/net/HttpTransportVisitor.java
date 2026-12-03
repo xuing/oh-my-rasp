@@ -16,6 +16,7 @@ import org.objectweb.asm.tree.FieldInsnNode;
 /** Observes the URL handed to a JDK HTTP transport, after response-cache selection. */
 public final class HttpTransportVisitor {
   private static final String URL_CLASS = "java/net/URL";
+  private static final String FTP_CONNECTION = "sun/net/www/protocol/ftp/FtpURLConnection";
   private static final String NETWORK = "sun/net/NetworkClient";
   private static final String HTTP2_POOL = "jdk/internal/net/http/Http2ClientImpl";
   private static final String HTTP2_CONNECTION = "jdk/internal/net/http/Http2Connection";
@@ -31,7 +32,7 @@ public final class HttpTransportVisitor {
   private HttpTransportVisitor() {}
 
   public static boolean matches(String owner) {
-    return HTTP2_POOL.equals(owner) || NETWORK.equals(owner) || HTTP_CLIENT.equals(owner) || CONNECTION.equals(owner) || MULTI.equals(owner) || EXCHANGE.equals(owner) || URL_CLASS.equals(owner) || "sun/net/www/protocol/http/HttpURLConnection".equals(owner)
+    return FTP_CONNECTION.equals(owner) || HTTP2_POOL.equals(owner) || NETWORK.equals(owner) || HTTP_CLIENT.equals(owner) || CONNECTION.equals(owner) || MULTI.equals(owner) || EXCHANGE.equals(owner) || URL_CLASS.equals(owner) || "sun/net/www/protocol/http/HttpURLConnection".equals(owner)
         || "sun/net/www/protocol/https/AbstractDelegateHttpsURLConnection".equals(owner);
   }
 
@@ -173,12 +174,29 @@ public final class HttpTransportVisitor {
         }
       };
     }
+    if (FTP_CONNECTION.equals(owner)) {
+      if (!name.equals("connect") || !descriptor.equals("()V")) return visitor;
+      return new AdviceAdapter(Opcodes.ASM9, visitor, access, name, descriptor) {
+        @Override protected void onMethodEnter() {
+          loadThis();
+          loadThis();
+          getField(Type.getObjectType("java/net/URLConnection"), "connected", Type.BOOLEAN_TYPE);
+          mv.visitMethodInsn(INVOKESTATIC, Type.getInternalName(HttpTransportObservation.class),
+              "pendingFtpConnection", "(Ljava/net/URLConnection;Z)Ljava/net/URLConnection;", false);
+          mv.visitMethodInsn(INVOKESTATIC, hooks, "beforeUrlOpen", "(Ljava/lang/Object;)V", false);
+        }
+      };
+    }
     if (URL_CLASS.equals(owner)) {
       if (!name.equals("openConnection") || !(descriptor.equals("()Ljava/net/URLConnection;")
           || descriptor.equals("(Ljava/net/Proxy;)Ljava/net/URLConnection;"))) return visitor;
       return new AdviceAdapter(Opcodes.ASM9, visitor, access, name, descriptor) {
         @Override protected void onMethodEnter() {
           loadThis();
+          loadThis();
+          getField(URL_TYPE, "handler", Type.getType(java.net.URLStreamHandler.class));
+          mv.visitMethodInsn(INVOKESTATIC, Type.getInternalName(HttpTransportObservation.class),
+              "factoryTarget", "(Ljava/net/URL;Ljava/net/URLStreamHandler;)Ljava/net/URL;", false);
           mv.visitMethodInsn(INVOKESTATIC, hooks, "beforeUrlConnectionFactory", "(Ljava/net/URL;)V", false);
         }
       };

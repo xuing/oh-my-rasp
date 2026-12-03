@@ -115,7 +115,7 @@ final class NetworkHooks {
   }
 
   static void beforeUrlConnectionFactory(URL url) {
-    if (!HttpTransportObservation.isHttp(url)) beforeUrlOpen(url);
+    if (url != null && !HttpTransportObservation.isHttp(url)) beforeUrlOpen(url);
   }
 
   static void captureHttpRedirect(Object connection, URL to, URL from) {
@@ -178,17 +178,19 @@ final class NetworkHooks {
   }
 
   static void beforeUrlOpen(Object url) {
-    if (HookEmission.detectionDisabled()) {
+    if (url == null || HookEmission.detectionDisabled()) {
       return;
     }
     long started = System.nanoTime();
     try {
+      boolean connecting = url instanceof java.net.URLConnection;
+      if (connecting) url = ((java.net.URLConnection) url).getURL();
       String raw = url instanceof URL typed ? typed.toExternalForm() : String.valueOf(url);
       var urlFinding = NetworkDestinationDetector.detectUrl(
           raw, OhMyRaspHooks.currentRequest(), HookEmission.policy().loaded());
       HookEmission.emitTimed(urlFinding, ORD_SSRF_COMMON, started);
       if (urlFinding.isEmpty() && SemanticHooks.isActive()) {
-        SemanticHooks.probeSsrf("URL.openConnection", raw, OhMyRaspHooks.currentRequest());
+        SemanticHooks.probeSsrf(connecting ? "FTP.connect" : "URL.openConnection", raw, OhMyRaspHooks.currentRequest());
       }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
