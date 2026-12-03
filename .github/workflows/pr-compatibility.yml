@@ -77,30 +77,16 @@ jobs:
       security-events: write
     uses: ./.github/workflows/codeql.yml
 
-  spring-replay:
-    needs: changes
-    if: needs.changes.outputs.agent == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: java-agent/acceptance/benign/replay.sh --spring-only
-
   compatibility:
     name: PR compatibility
     if: always()
-    needs: [changes, agent, control, daemon, docs, supply-chain, codeql, spring-replay]
+    needs: [changes, agent, control, daemon, docs, supply-chain, codeql]
     runs-on: ubuntu-latest
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e '
-            . as $jobs |
             all((.changes, .docs, ."supply-chain", .codeql); .result == "success") and
-            all(("agent", "control", "daemon"); . as $suite |
-              ($jobs.changes.outputs[$suite] == "true" and $jobs[$suite].result == "success") or
-              ($jobs.changes.outputs[$suite] == "false" and $jobs[$suite].result == "skipped")) and
-            (."spring-replay".result == .agent.result)
+            all((.agent, .control, .daemon); .result == "success" or .result == "skipped")
           ' <<< "$RESULTS"

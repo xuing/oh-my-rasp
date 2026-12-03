@@ -1,43 +1,59 @@
 name: Merge compatible Dependabot updates
 on:
-  workflow_run:
-    workflows: ["PR verification"]
-    types: [completed]
-  schedule:
-    - cron: "17,47 * * * *"
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
+  schedule:
+    - cron: "27 */2 * * *"
 
-permissions: {}
-
-concurrency:
-  group: merge-compatible-dependabot
-  cancel-in-progress: false
+permissions:
+  contents: write
+  pull-requests: write
 
 jobs:
-  reconcile:
+  enqueue:
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        startsWith(github.event.workflow_run.head_branch, 'dependabot/')))
+      (github.event_name != 'pull_request_target' ||
+       (github.event.pull_request.user.login == 'dependabot[bot]' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      actions: write
-      contents: write
-      pull-requests: write
-      checks: read
-      statuses: read
-      issues: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
-      - name: Merge one compatible update or refresh outdated branches
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: python3 .github/scripts/merge-dependabot.py
+      - name: Queue eligible dependency PRs
+        shell: bash
+        run: |
+          # Without branch protection, gh --auto can perform an immediate merge.
+          gh api "repos/$GH_REPO/rules/branches/main" | jq -e '
+            any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy and
+                any(.parameters.required_status_checks[]; .context == "PR compatibility" and .integration_id == 15368))'
+          gh pr list --base main --author 'app/dependabot' --limit 1000 \
+            --json number,headRefOid,isCrossRepository,isDraft,autoMergeRequest \
+            --jq '.[] | select((.isCrossRepository or .isDraft or .autoMergeRequest) | not) | [.number,.headRefOid] | @tsv' |
+          while read -r number head; do
+            if [[ -z "$PR_NUMBER" || "$number" == "$PR_NUMBER" ]]; then
+              gh pr merge "$number" --auto --merge --match-head-commit "$head"
+            fi
+          done
+
+      - name: Ask Dependabot to refresh one outdated branch
+        if: github.event_name != 'pull_request_target'
+        shell: bash
+        run: |
+          base=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          marker="<!-- dependabot-refresh:$base -->"
+          gh pr list --base main --author 'app/dependabot' --limit 1000 \
+            --json number,headRefOid,isDraft,isCrossRepository \
+            --jq 'sort_by(.number)[] | select((.isDraft or .isCrossRepository) | not) | [.number,.headRefOid] | @tsv' > "$RUNNER_TEMP/candidates"
+          while read -r number head; do
+            behind=$(gh api "repos/$GH_REPO/compare/$base...$head" --jq .behind_by)
+            (( behind > 0 )) || continue
+            comments=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments" --jq '.[] | select(.user.login=="github-actions[bot]") | .body')
+            [[ "$comments" == *"$marker"* ]] && continue
+            gh pr comment "$number" --body "$(printf '@dependabot rebase\n\n%s' "$marker")"
+            break
+          done < "$RUNNER_TEMP/candidates"

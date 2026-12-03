@@ -423,7 +423,7 @@ Contributions that add detection rules or hook families should include runnable 
 
 Dependabot updates to `main`, including major upgrades, can merge after the `PR compatibility` check passes on an up-to-date branch. The check includes the affected component suites, documentation, supply-chain scans and CodeQL. Java changes also exercise the Spring Boot and MyBatis application with and without the agent. A failing check, draft or requested changes keeps a PR open.
 
-The [merge workflow](.github/workflows/dependabot-merge.yml) uses GitHub's normal merge API with the tested head SHA. It requires an active strict status-check rule for `PR compatibility` from GitHub Actions on `main`. It can be run manually to reconcile existing PRs. After a bot merge it dispatches verification on `main` because the workflow token's push does not trigger CI.
+The [merge workflow](.github/workflows/dependabot-merge.yml) queues the current Dependabot head for GitHub's native auto-merge. Enable repository auto-merge and require the strict `PR compatibility` status from GitHub Actions on `main`. The scheduled run also picks up open PRs and asks Dependabot to refresh one outdated branch. Run it manually to reconcile immediately.
 
 ## License
 

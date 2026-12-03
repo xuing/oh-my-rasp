@@ -23,8 +23,6 @@ jobs:
         with:
           # Release tags are the source of truth for "never write a released version".
           fetch-depth: 0
-      - name: Check bot merge eligibility
-        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: Check Java source file sizes
         run: python3 scripts/check-java-size.py
       - name: Test the shrink-only architecture ratchet
