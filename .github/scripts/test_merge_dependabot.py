@@ -15,7 +15,7 @@ class MergeTest(unittest.TestCase):
         self.pr = {"number": 7, "user": {"id": 49699333, "login": "dependabot[bot]"}, "draft": False,
                    "head": {"repo": {"full_name": merger.REPO}, "ref": "dependabot/gradle/library", "sha": "head"}}
         self.check = {"__typename": "CheckRun", "name": merger.CHECK, "conclusion": "SUCCESS"}
-        self.state = {"headRefOid": "head", "mergeStateStatus": "CLEAN", "reviewDecision": "", "statusCheckRollup": [self.check]}
+        self.state = {"baseRefName": "main", "headRefOid": "head", "isDraft": False, "mergeStateStatus": "CLEAN", "reviewDecision": "", "statusCheckRollup": [self.check]}
         self.rule = {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True,
                      "required_status_checks": [{"context": merger.CHECK, "integration_id": merger.ACTIONS_APP}]}}
         self.behind = 0
@@ -58,6 +58,7 @@ class MergeTest(unittest.TestCase):
     def test_fork_and_changed_head_are_ignored(self):
         self.pr["head"]["repo"]["full_name"] = "another/repo"
         self.reconcile()
+        self.assertFalse(any(c.args[0].endswith("/merge") for c in self.api.call_args_list))
         self.pr["head"]["repo"]["full_name"] = merger.REPO
         self.state["headRefOid"] = "new"
         self.reconcile()

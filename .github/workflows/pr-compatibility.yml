@@ -37,7 +37,19 @@ jobs:
             config = YAML.load_file(".github/workflows/#{suite}.yml")
             events = config.fetch("on") { config.fetch(true) }
             patterns = events.fetch("push").fetch("paths")
-            selected = all || files.any? { |f| patterns.any? { |p| File.fnmatch?(p, f, File::FNM_DOTMATCH) } }
+            # Current filters are literal paths or directory prefixes. Run the suite for unfamiliar globs.
+            selected = all || patterns.any? do |p|
+              prefix = p.delete_suffix("**")
+              if prefix.match?(/[^A-Za-z0-9_\.\/-]/)
+                true
+              elsif p.end_with?("/**")
+                files.any? { |f| f.start_with?(prefix) }
+              elsif p != prefix
+                true
+              else
+                files.include?(p)
+              end
+            end
             puts "#{suite}=#{selected}"
           end
           RUBY
@@ -88,6 +100,7 @@ jobs:
             . as $jobs |
             all((.changes, .docs, ."supply-chain", .codeql); .result == "success") and
             all(("agent", "control", "daemon"); . as $suite |
-              $jobs[$suite].result == (if $jobs.changes.outputs[$suite] == "true" then "success" else "skipped" end)) and
+              ($jobs.changes.outputs[$suite] == "true" and $jobs[$suite].result == "success") or
+              ($jobs.changes.outputs[$suite] == "false" and $jobs[$suite].result == "skipped")) and
             (."spring-replay".result == .agent.result)
           ' <<< "$RESULTS"

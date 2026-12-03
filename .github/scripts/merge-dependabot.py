@@ -47,8 +47,9 @@ def main():
         number = pr["number"]
         head = pr["head"]["sha"]
         state = json.loads(gh("pr", "view", str(number), "--repo", REPO, "--json",
-                              "headRefOid,reviewDecision,mergeStateStatus,statusCheckRollup"))
-        if state["headRefOid"] != head or state["reviewDecision"] == "CHANGES_REQUESTED":
+                              "baseRefName,headRefOid,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup"))
+        if (state["baseRefName"] != BASE or state["headRefOid"] != head or state["isDraft"]
+                or state["reviewDecision"] == "CHANGES_REQUESTED"):
             continue
         if api(f"compare/{base_sha}...{head}")["behind_by"]:
             stale.append(number)
