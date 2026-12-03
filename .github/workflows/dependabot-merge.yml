@@ -45,21 +45,3 @@ jobs:
                 jq -e --arg head "$head" '.state != "OPEN" or .headRefOid != $head or .autoMergeRequest != null'
             fi
           done
-
-      - name: Ask Dependabot to refresh one outdated branch
-        if: github.event_name != 'workflow_run'
-        shell: bash
-        run: |
-          base=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
-          marker="<!-- dependabot-refresh:$base -->"
-          gh pr list --base main --author 'app/dependabot' --limit 1000 \
-            --json number,headRefOid,isDraft,isCrossRepository \
-            --jq 'sort_by(.number)[] | select((.isDraft or .isCrossRepository) | not) | [.number,.headRefOid] | @tsv' > "$RUNNER_TEMP/candidates"
-          while read -r number head; do
-            behind=$(gh api "repos/$GH_REPO/compare/$base...$head" --jq .behind_by)
-            (( behind > 0 )) || continue
-            comments=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments" --jq '.[] | select(.user.login=="github-actions[bot]") | .body')
-            [[ "$comments" == *"$marker"* ]] && continue
-            gh pr comment "$number" --body "$(printf '@dependabot rebase\n\n%s' "$marker")"
-            break
-          done < "$RUNNER_TEMP/candidates"
