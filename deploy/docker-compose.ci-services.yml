@@ -14,7 +14,7 @@ services:
       retries: 20
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.11.5.8
+    image: clickhouse/clickhouse-server:26.11.6.4
     environment:
       CLICKHOUSE_DB: default
       CLICKHOUSE_USER: ohmyrasp
