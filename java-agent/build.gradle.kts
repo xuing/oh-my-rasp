@@ -205,7 +205,7 @@ tasks.register<Sync>("stageServletProbe") {
 
 // WebFlux replay uses the same Spring Boot platform as the real servlet replay.
 tasks.register<Sync>("stageReactiveContext") {
-    val platform = rootProject.dependencies.platform("org.springframework.boot:spring-boot-dependencies:3.5.16")
+    val platform = rootProject.dependencies.platform("org.springframework.boot:spring-boot-dependencies:4.2.0")
     val runtime = listOf("org.springframework.boot:spring-boot-starter-webflux", "io.micrometer:context-propagation")
         .map { rootProject.dependencies.create(it) }
     from(rootProject.configurations.detachedConfiguration(platform, *runtime.toTypedArray()))
