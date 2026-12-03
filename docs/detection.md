@@ -586,6 +586,10 @@ and third-party HTTP stacks can require additional evidence. The JDK HTTP/2 pool
 check uses the selected connection's direct address before reserving a stream. A block records a denied
 attempt at the indicated phase. The remote application's outcome needs separate evidence.
 
+The built-in JDK FTP handler is checked when a new connection attempts to connect.
+Creating its connection object and configuring it are safe during startup or request handling.
+Custom FTP handlers are checked before their factory runs because that method can perform I/O.
+
 ### SSRF heuristics
 
 `detectUrl` and `detectXmlAttachmentReference` check:

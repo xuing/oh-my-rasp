@@ -178,6 +178,20 @@ public final class HttpTransportObservation {
     return member < 0 ? null : value.substring(4, member);
   }
 
+  /** The built-in FTP factory only constructs a connection. A custom handler can perform I/O immediately. */
+  public static URL factoryTarget(URL url, java.net.URLStreamHandler handler) {
+    if (io.ohmyrasp.agent.hook.HookActivation.inactive()) return null;
+    if ("ftp".equalsIgnoreCase(url.getProtocol()) && handler != null
+        && "sun.net.www.protocol.ftp.Handler".equals(handler.getClass().getName())
+        && handler.getClass().getClassLoader() == null) return null;
+    return url;
+  }
+
+  public static java.net.URLConnection pendingFtpConnection(java.net.URLConnection connection, boolean connected) {
+    if (io.ohmyrasp.agent.hook.HookActivation.inactive()) return null;
+    return connected ? null : connection;
+  }
+
   public static boolean isHttp(URL url) {
     return url != null && ("http".equalsIgnoreCase(url.getProtocol()) || "https".equalsIgnoreCase(url.getProtocol()));
   }

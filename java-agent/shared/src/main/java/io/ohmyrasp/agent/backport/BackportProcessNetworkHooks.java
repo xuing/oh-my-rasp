@@ -310,7 +310,7 @@ final class BackportProcessNetworkHooks {
 
   static void beforeUrlConnectionFactory(URL url) {
     if (inactive()) return;
-    if (!HttpTransportObservation.isHttp(url)) beforeUrlOpen(url);
+    if (url != null && !HttpTransportObservation.isHttp(url)) beforeUrlOpen(url);
   }
 
   static void captureHttpRedirect(Object connection, URL to, URL from) {
@@ -372,14 +372,17 @@ final class BackportProcessNetworkHooks {
   }
 
   static void beforeUrlOpen(Object url) {
-    if (inactive()) return;
+    if (url == null || inactive()) return;
     if (RaspRuntime.detectionOff()) return;
     long started = System.nanoTime();
+    boolean connecting = url instanceof java.net.URLConnection;
+    String operation = connecting ? "FTP.connect" : "URL.openConnection";
+    if (connecting) url = ((java.net.URLConnection) url).getURL();
     Finding finding = classifyUrlOpen(url);
     if (finding == null) {
       recordRuleTiming(ORD_SSRF_COMMON, false, started);
       if (BackportSemanticHooks.isActive()) {
-        BackportSemanticHooks.probeSsrf("URL.openConnection", url == null ? "" : String.valueOf(url));
+        BackportSemanticHooks.probeSsrf(operation, String.valueOf(url));
       }
       return;
     }
@@ -391,7 +394,7 @@ final class BackportProcessNetworkHooks {
       return;
     }
     LAST_LOGGED_URL.set(finding.detailValue);
-    appendEvent(finding, "URL.openConnection", action);
+    appendEvent(finding, operation, action);
     if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious URL access");
     }

@@ -36,7 +36,7 @@ def main():
         javac = subprocess.run(["javac", "-version"], text=True, capture_output=True, check=True)
         if track == "main":
             check_address_lookups(agent, sources, directory)
-        classes = {"HttpTransportCheck": COMMON}
+        classes = {"HttpTransportCheck": COMMON, "FtpConnectionCheck": sources}
         if "javac 1.8." not in javac.stdout + javac.stderr:
             classes["HttpExchangeCheck"] = sources
         subprocess.run(["javac", "-d", directory, *(folder / (c + ".java") for c, folder in classes.items())], check=True)
@@ -56,6 +56,16 @@ def main():
                     raise SystemExit(run.stdout + run.stderr)
                 events = [json.loads(l) for l in log.read_text().splitlines()]
                 decisions = [e for e in events if e.get("kind") == "detection" or e.get("event") == "ohmyrasp-detection"]
+                if name == "FtpConnectionCheck":
+                    expected_id = "ssrf_protocol" if track == "main" else f"java{track}_ssrf_protocol"
+                    expected_action = "block" if mode == "block" else "log"
+                    if (len(decisions) != 2 or any(e["algorithm"] != expected_id or e["action"] != expected_action
+                                                   for e in decisions)):
+                        raise SystemExit(f"incorrect FTP factory/connect decisions in {mode}: {decisions}")
+                    paths = {e["details"]["url"].rsplit("/", 1)[-1] for e in decisions}
+                    if paths != {"catalog.csv", "handler.csv"}:
+                        raise SystemExit(f"incorrect FTP targets in {mode}: {paths}")
+                    continue
                 expected = 4 if name == "HttpTransportCheck" else 1
                 if len(decisions) != expected or any((e["action"] == "block") != (mode in ("block", "carried"))
                                                      for e in decisions):
