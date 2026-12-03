@@ -7,12 +7,7 @@ on:
       # The daemon's tests read the agent-daemon contract examples.
       - "java-agent/contracts/**"
       - ".github/workflows/daemon.yml"
-  pull_request:
-    paths:
-      - "daemon/**"
-      # The daemon's tests read the agent-daemon contract examples.
-      - "java-agent/contracts/**"
-      - ".github/workflows/daemon.yml"
+  workflow_call:
   schedule:
     - cron: "37 3 * * 1"
   workflow_dispatch:

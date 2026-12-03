@@ -10,15 +10,7 @@ on:
       - "deploy/docker-compose.ci-services.yml"
       - ".github/workflows/control.yml"
       - ".github/workflows/release.yml"
-  pull_request:
-    paths:
-      - "api/**"
-      - "console/**"
-      - "deploy/**"
-      - "docker-compose.yml"
-      - "deploy/docker-compose.ci-services.yml"
-      - ".github/workflows/control.yml"
-      - ".github/workflows/release.yml"
+  workflow_call:
   schedule:
     - cron: "53 3 * * 1"
   workflow_dispatch:
