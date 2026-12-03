@@ -13,9 +13,12 @@ public class FtpConnectionCheck {
   public static void main(String[] args) throws Exception {
     boolean block = "block".equals(args[1]);
     // Startup constructs handlers to inspect capabilities and never connects them.
-    // On JDK 8, configuring a jar:file URL with an authority can also construct a nested FTP connection.
-    URLConnection jar = new URL("jar:file://weekly.invalid/catalog.jar!/").openConnection();
-    jar.setDefaultUseCaches(jar.getDefaultUseCaches());
+    new URL("ftp://startup.invalid/catalog.csv").openConnection().getUseCaches();
+    if ("1.8".equals(System.getProperty("java.specification.version"))) {
+      // Tomcat's JDK 8 cache configuration constructs a nested FTP connection for this archive URL.
+      URLConnection jar = new URL("jar:file://weekly.invalid/catalog.jar!/").openConnection();
+      jar.setDefaultUseCaches(jar.getDefaultUseCaches());
+    }
     try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
          HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(args[0], "weekly")) {
       String base = "ftp://127.0.0.1:" + server.getLocalPort();
