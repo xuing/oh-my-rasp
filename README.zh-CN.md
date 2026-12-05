@@ -4,7 +4,7 @@ OhMyRASP 是运行在 Java 应用内部的安全软件。你只需在启动 JVM 
 
 挡在应用前面的防火墙只能看到原始请求字节，只能猜测应用会拿它们做什么。OhMyRASP 运行在 JVM 内部，在执行的那一刻直接检查真实参数和调用栈，因此能拦住绕过边界防火墙的攻击。这类软件叫 RASP，全称是运行时应用自我保护。现在这种防护更加必要。AI 工具写代码的速度已经超过了团队审查的速度，[AI agent 也已经能根据公开的漏洞通告写出可用的攻击](https://arxiv.org/abs/2404.08144)。源码修复往往要几天甚至几周才能上线，这段时间里可以在运行中的 JVM 内用 OhMyRASP 拦住利用。
 
-通用 JAR 可运行在 Java 8 以及从 Java 11 起的所有版本上。自动化探针会验证每一条活跃的 LTS 运行时。我们没有拿一套最低兼容的 Java 8 代码去应付所有 JVM，而是按 LTS 代际分别维护独立构建。得益于 AI 辅助维护，多条构建可以持续同步演进，让现代 JVM 直接发挥自身运行时的原生能力，而不必退回旧版兼容写法。我们用 [Vulhub 中的全部 Java 漏洞](docs/development/vulhub-coverage.md)以及独立运行时漏洞来验证规则，包括 [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938)、GhostBits、Spring4Shell、Log4Shell、Ghostcat 和 ZipSlip。OhMyRASP 以 Apache License 2.0 开源。
+通用 JAR 可运行在 Java 8 以及从 Java 11 起的所有版本上。自动化探针会验证每一条活跃的 LTS 运行时。我们没有拿一套最低兼容的 Java 8 代码去应付所有 JVM，而是按 LTS 代际分别维护独立构建。得益于 AI 辅助维护，多条构建可以持续同步演进，让现代 JVM 直接发挥自身运行时的原生能力，而不必退回旧版兼容写法。我们用 [Vulhub 中的全部 Java 漏洞](docs/development/vulhub-coverage.md)以及独立运行时漏洞来验证规则，包括 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938)、GhostBits、Spring4Shell、Log4Shell、Ghostcat 和 ZipSlip。OhMyRASP 以 Apache License 2.0 开源。
 
 部署 OhMyRASP 之前，先读[边界与取舍](#边界与取舍)。
 
@@ -22,14 +22,14 @@ Web 控制台列出 OhMyRASP 在演示应用中检测到的攻击。
 
 ## 从这里开始
 
-按你的目标选一页。除 GeoServer RCE 教程外，下面的文档都是英文。
+按你的目标选一页。核心用户文档均提供中英文对照；运维手册与开发账本为英文。
 
 - 想看 OhMyRASP 在容器里拦下 GeoServer RCE，而且不用构建，跟着 [GeoServer RCE 教程](docs/tutorial-block-geoserver-rce.zh-CN.md)做。
-- 想运行带 daemon 控制台的演示应用，跟着[入门指南里的 daemon 演示](docs/getting-started.md#4-see-it-block-an-attack)做。
-- 想保护自己的应用，跟着[挂载 OhMyRASP 的步骤](docs/getting-started.md#3-protect-a-java-application)做。
-- 想运行控制平面，跟着[控制平面的搭建步骤](docs/getting-started.md#2-start-the-control-plane)做，或者看 [Helm 生产部署手册](docs/runbooks/helm-production.md)。
+- 想运行带 daemon 控制台的演示应用，跟着[入门指南里的 daemon 演示](docs/getting-started.zh-CN.md#4-体验一次实时拦截)做。
+- 想保护自己的应用，跟着[挂载 OhMyRASP 的步骤](docs/getting-started.zh-CN.md#3-保护一个-java-应用)做。
+- 想运行控制平面，跟着[控制平面的搭建步骤](docs/getting-started.zh-CN.md#2-启动控制平面)做，或者看 [Helm 生产部署手册](docs/runbooks/helm-production.md)。
 - 想通过 shirudo 部署，看 [`deploy/shirudo/README.md`](deploy/shirudo/README.md)。
-- 想查某个配置项、规则或 API，从[文档索引](docs/README.md)找。
+- 想查某个配置项、规则或 API，从[文档索引](docs/README.zh-CN.md)找。
 
 ## agent 如何判断
 
@@ -44,11 +44,11 @@ OhMyRASP 以 Java agent 的方式挂到 JVM 上。agent 在利用必须调用的
 
 agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只记录的规则记下检测结果，调用照常执行。`monitor` 模式对所有规则都这样处理。
 
-[`docs/detection.md`](docs/detection.md) 说明每一项检查。[`java-agent/docs/DETECTION-COVERAGE.md`](java-agent/docs/DETECTION-COVERAGE.md) 列出每一条规则。
+[`docs/detection.zh-CN.md`](docs/detection.zh-CN.md) 说明每一项检查。[`java-agent/docs/DETECTION-COVERAGE.md`](java-agent/docs/DETECTION-COVERAGE.md) 列出每一条规则。
 
 ## 规则如何测试
 
-仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。已覆盖的 Vulhub 目标包括 GhostBits、Spring4Shell、Log4Shell、Ghostcat、ZipSlip、Tomcat Tribes、ActiveMQ Jolokia、DataEase 和 GeoServer RCE。独立探针和规则测试还验证了 [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938) 和 [Elasticsearch LZ4 传输漏洞](docs/detection.md#elasticsearch-lz4-transport-block-isolation-cve-2026-82303)。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
+仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。已覆盖的 Vulhub 目标包括 GhostBits、Spring4Shell、Log4Shell、Ghostcat、ZipSlip、Tomcat Tribes、ActiveMQ Jolokia、DataEase 和 GeoServer RCE。独立探针和规则测试还验证了 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938) 和 [Elasticsearch LZ4 传输漏洞](docs/detection.zh-CN.md#elasticsearch-lz4-传输块隔离cve-2026-82303)。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
 
 误报方面，[`java-agent/scripts/FpReport.java`](java-agent/scripts/FpReport.java) 把正常输入交给检测器。`benign-app-replay` 探针让普通流量经过一个挂着 agent 的 servlet 应用，agent 处于 `block` 模式。
 
@@ -63,7 +63,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 | 检测引擎 | 63 项检测能力，验收脚本中有 191 个算法签名断言（目录中全部规则 ID 均已接入 hook） | [DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md) |
 | 漏洞回放矩阵 | 139 个场景，覆盖 53 个 [Vulhub](https://github.com/vulhub/vulhub) 组件根（追踪 130 个 CVE） | [vulhub-coverage.md](docs/development/vulhub-coverage.md) |
 | 正常语料误报率 | 33 类共 416 条真实构造正常输入，`0 / 416` 误报 | [FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md) |
-| 运行时支持 | JDK 8、11、17 各有独立构建，21 和 25 共用主 Agent；兼容 `javax.servlet` 与 `jakarta.servlet` | [docs/agent.md](docs/agent.md) |
+| 运行时支持 | JDK 8、11、17 各有独立构建，21 和 25 共用主 Agent；兼容 `javax.servlet` 与 `jakarta.servlet` | [docs/agent.zh-CN.md](docs/agent.zh-CN.md) |
 <!-- END GENERATED metrics -->
 
 ## 架构
@@ -78,11 +78,11 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 | `console/` | React, Vite, TypeScript, Tailwind CSS | 概览仪表盘、威胁处置、策略编辑测试、延迟与基线视图（EN/中文/日本語） |
 | `deploy/` | Helm, Compose, shirudo | Kubernetes Helm chart、可观测性资产、[shirudo Java upatch 包](deploy/shirudo/README.md) |
 
-`ohmyrasp-agent-all.jar` 这一个文件按 LTS 代际打包了独立构建，并在 JVM 启动时自动选用最匹配的那一条。面向 Java 21 及更高版本的主构建直接使用 `StackWalker` 和 `ObjectInputFilter`，较早 LTS 的独立构建则贴合各自的字节码和类加载器规则。agent 里没有脚本引擎，也不连接其他主机。配合 `ohmyrasp-daemon` 运行时，agent 把事件追加到 `/tmp/ohmyrasp-events.jsonl` 这样的本地文件。`ohmyrasp-daemon` 是同一台主机上的 Rust 进程，它读取这个文件。daemon 可以在不重启 JVM 的情况下把模式设为 `off`、`monitor` 或 `block`。控制平面是一个 Go API 加一个 Web 控制台，由你自己部署。把 daemon 接到控制平面之后，daemon 上报检测结果并拉取策略。用控制平面下发策略。Web 控制台显示每个已接入 JVM 的检测结果。[`docs/architecture.md`](docs/architecture.md) 说明各组件之间的数据流。
+`ohmyrasp-agent-all.jar` 这一个文件按 LTS 代际打包了独立构建，并在 JVM 启动时自动选用最匹配的那一条。面向 Java 21 及更高版本的主构建直接使用 `StackWalker` 和 `ObjectInputFilter`，较早 LTS 的独立构建则贴合各自的字节码和类加载器规则。agent 里没有脚本引擎，也不连接其他主机。配合 `ohmyrasp-daemon` 运行时，agent 把事件追加到 `/tmp/ohmyrasp-events.jsonl` 这样的本地文件。`ohmyrasp-daemon` 是同一台主机上的 Rust 进程，它读取这个文件。daemon 可以在不重启 JVM 的情况下把模式设为 `off`、`monitor` 或 `block`。控制平面是一个 Go API 加一个 Web 控制台，由你自己部署。把 daemon 接到控制平面之后，daemon 上报检测结果并拉取策略。用控制平面下发策略。Web 控制台显示每个已接入 JVM 的检测结果。[`docs/architecture.zh-CN.md`](docs/architecture.zh-CN.md) 说明各组件之间的数据流。
 
 ### 可选的语义决策模型
 
-语义决策模型是一个可选的检测器，默认关闭。打开之后，agent 可以把一个案例发给外部模型服务，并按返回的结论处理。案例有两种。一种是内置规则没有命中的输入，另一种是内置规则已经命中的结果。默认情况下，只有本地预筛认为可疑的未命中输入才会被发送。请求由 `ohmyrasp-daemon` 发出，所以 JVM 不连接模型服务，也不持有模型服务的 API 密钥。检测器关闭时，它在每个 sink 上的开销是一次 volatile 字段读取。[docs/decision-model.md](docs/decision-model.md) 说明检测器如何工作、如何配置。
+语义决策模型是一个可选的检测器，默认关闭。打开之后，agent 可以把一个案例发给外部模型服务，并按返回的结论处理。案例有两种。一种是内置规则没有命中的输入，另一种是内置规则已经命中的结果。默认情况下，只有本地预筛认为可疑的未命中输入才会被发送。请求由 `ohmyrasp-daemon` 发出，所以 JVM 不连接模型服务，也不持有模型服务的 API 密钥。检测器关闭时，它在每个 sink 上的开销是一次 volatile 字段读取。[docs/decision-model.zh-CN.md](docs/decision-model.zh-CN.md) 说明检测器如何工作、如何配置。
 
 ### Shirudo Java upatch 包
 
@@ -102,7 +102,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 
 ## 文档
 
-[文档索引](docs/README.md)列出全部指南、参考页和运维手册。构建和测试 OhMyRASP，看 [CONTRIBUTING.md](CONTRIBUTING.md)。报告漏洞或检测绕过，看 [SECURITY.md](SECURITY.md)。[CHANGELOG.md](CHANGELOG.md) 列出每个版本的变更。
+[文档索引](docs/README.zh-CN.md)列出全部指南、参考页和运维手册。构建和测试 OhMyRASP，看 [CONTRIBUTING.md](CONTRIBUTING.md)。报告漏洞或检测绕过，看 [SECURITY.md](SECURITY.md)。[CHANGELOG.md](CHANGELOG.md) 列出每个版本的变更。
 
 ## 致谢
 

@@ -52,4 +52,4 @@ The ledger checks read only the ledgers and the scripts' text: they do not show 
 
 When it flags something, link to the fact's home. Do not reword the text just to get past the pattern.
 
-**Keep translations paired.** A change to `README.md` needs the same change in `README.zh-CN.md`.
+**Keep translations paired.** Every pair in `BILINGUAL_PAIRS` of `scripts/check-docs.py` (`README.md` and the core user-facing docs under `docs/`) needs the same change in its `.zh-CN.md` counterpart.

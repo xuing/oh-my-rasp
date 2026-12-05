@@ -475,7 +475,7 @@ def render_metrics(lang: str) -> str:
     coverage = "[DETECTION-COVERAGE.md](java-agent/docs/DETECTION-COVERAGE.md)"
     vulhub = "[vulhub-coverage.md](docs/development/vulhub-coverage.md)"
     fp = "[FALSE-POSITIVE-REPORT.md](java-agent/docs/FALSE-POSITIVE-REPORT.md)"
-    agent = "[docs/agent.md](docs/agent.md)"
+    agent = "[docs/agent.zh-CN.md](docs/agent.zh-CN.md)" if lang == "zh" else "[docs/agent.md](docs/agent.md)"
     if lang == "zh":
         engine_summary = (
             f"{capabilities} 项检测能力，验收脚本中有 {algos} 个算法签名断言；另有 {unwired} 个规则 ID 已定义但未接入 hook，不计入"

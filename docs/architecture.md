@@ -1,5 +1,7 @@
 # Architecture
 
+**Languages:** English | [简体中文](architecture.zh-CN.md)
+
 ![OhMyRASP architecture](images/architecture.svg)
 
 OhMyRASP protects Java applications inside the JVM while keeping telemetry, control-plane management, and analytics decoupled from the request hot path.

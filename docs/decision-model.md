@@ -1,5 +1,7 @@
 # Semantic decision model
 
+**Languages:** English | [简体中文](decision-model.zh-CN.md)
+
 The semantic decision model is an optional detector that asks an external model provider to judge a call. It is off by default. [Detection pipeline](detection.md#detection-pipeline) shows where the detector runs among the other detectors.
 
 ## Supported hooks

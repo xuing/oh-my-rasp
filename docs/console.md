@@ -1,5 +1,7 @@
 # Console
 
+**Languages:** English | [简体中文](console.zh-CN.md)
+
 The `console/` directory contains the OhMyRasp control-plane web frontend. It is a single-page React application served same-origin with the Go control-plane API.
 
 ## Technology Stack

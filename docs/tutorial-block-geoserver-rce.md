@@ -1,5 +1,7 @@
 # Block GeoServer RCE without a build
 
+**Languages:** English | [简体中文](tutorial-block-geoserver-rce.zh-CN.md)
+
 This tutorial attaches the released agent JAR to a GeoServer container that runs on Java 17 and is vulnerable to CVE-2024-36401. You send an unauthenticated WFS exploit request. Then you read the block response and the JSON event in the container log. You need Docker, `curl`, and a POSIX shell.
 
 1. Download the agent JAR from the latest release.

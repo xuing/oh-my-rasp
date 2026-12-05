@@ -580,7 +580,17 @@ DOC_WORD_BUDGETS = {
     "java-agent/AGENTS.md": 3000,
     "docs/architecture.md": 2600,
 }
-BILINGUAL_PAIRS = (("README.md", "README.zh-CN.md"),)
+BILINGUAL_PAIRS = (
+    ("README.md", "README.zh-CN.md"),
+    ("docs/README.md", "docs/README.zh-CN.md"),
+    ("docs/tutorial-block-geoserver-rce.md", "docs/tutorial-block-geoserver-rce.zh-CN.md"),
+    ("docs/getting-started.md", "docs/getting-started.zh-CN.md"),
+    ("docs/architecture.md", "docs/architecture.zh-CN.md"),
+    ("docs/agent.md", "docs/agent.zh-CN.md"),
+    ("docs/detection.md", "docs/detection.zh-CN.md"),
+    ("docs/decision-model.md", "docs/decision-model.zh-CN.md"),
+    ("docs/console.md", "docs/console.zh-CN.md"),
+)
 
 
 def _doc_structure(text: str) -> tuple[list[int], list[str], int, list[list[str]]]:
@@ -595,9 +605,10 @@ def _doc_structure(text: str) -> tuple[list[int], list[str], int, list[list[str]
     fence_lang = ""
     cur_shell: list[str] = []
     for line in stripped.splitlines():
-        if FENCE.match(line):
+        stripped_line = line.lstrip()
+        if FENCE.match(stripped_line):
             if not in_fence:
-                fence_lang = line.strip()[3:].strip().lower()
+                fence_lang = stripped_line[3:].strip().lower()
                 fences.append(fence_lang)
                 cur_shell = []
             else:

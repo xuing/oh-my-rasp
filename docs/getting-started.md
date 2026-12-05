@@ -1,5 +1,7 @@
 # Getting Started
 
+**Languages:** English | [简体中文](getting-started.zh-CN.md)
+
 This guide covers two ways to run OhMyRASP: downloading pre-built release artifacts or building and running the control plane and Java agents locally with Docker.
 
 ## 1. Prerequisites

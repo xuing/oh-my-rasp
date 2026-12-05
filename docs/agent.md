@@ -1,5 +1,7 @@
 # OhMyRASP Java Agent
 
+**Languages:** English | [简体中文](agent.zh-CN.md)
+
 OhMyRASP instruments running JVMs (JDK 8, 11, 17, 21, and 25) via a `-javaagent` using ASM bytecode transformation, evaluates detections in-process with JVM request and stack context, enforces synchronous block/allow decisions, and reports events asynchronously to a local NDJSON spool or directly to `stderr` in standalone locked mode.
 
 ## Runtime tracks and artifacts

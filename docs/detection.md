@@ -1,5 +1,7 @@
 # Detection Engineering
 
+**Languages:** English | [简体中文](detection.zh-CN.md)
+
 OhMyRASP intercepts dangerous JDK operations inside the running JVM rather than inspecting traffic at a network boundary. This document describes the five-stage detection pipeline, active detection techniques, false-positive evaluation, and deployment limits.
 
 ## Rule scope

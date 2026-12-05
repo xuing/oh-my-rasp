@@ -1,5 +1,7 @@
 # Documentation
 
+**Languages:** English | [简体中文](README.zh-CN.md)
+
 Current system documentation, operational runbooks, development ledgers, and generated coverage reports live here. Start with the entry relevant to your task and follow links to source files and symbols to verify implementation details.
 
 ## Start here
