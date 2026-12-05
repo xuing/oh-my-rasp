@@ -292,6 +292,12 @@ Expected result: `HTTP/1.1 302` with `Location: /rasp/blocked?hook=sql&algorithm
 curl -s "http://localhost:${OHMYRASP_DAEMON_CONSOLE_PORT:-7070}/api/events?limit=5"
 ```
 
+If the request returns `200 rows=1`, the volume still holds `monitor` from an earlier run or a console switch. Reset the volume with `docker compose -f docker-compose.daemon.yml down -v`.
+
+Open `http://localhost:7070` in a browser. The daemon console shows the attack log, a switch for the mode, and switches for the detection algorithms that fired most often. The **Business latency impact** panel shows percentiles of the time that single hook calls took. The samples come from live traffic, including the demo's health check.
+
+![The daemon console after a run of attacks and benign requests](images/daemon-console.png)
+
 ### Option B: Full comparative playground
 
 `java-agent/docker-compose.yml` starts three Tomcat version pairs (baseline without agent, and protected with the agent in `block` mode):
