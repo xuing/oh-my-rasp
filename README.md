@@ -1,6 +1,10 @@
 # OhMyRASP
 
-OhMyRASP is security software that runs inside a Java application. You add one file to the command that starts the application, and you change no code. When an attack tries to make the application run a command or an altered database query, OhMyRASP stops that action as it happens. You can first run OhMyRASP in a mode that only records attacks. A firewall in front of the application sees only the incoming request. OhMyRASP sees what the application is about to do with the request, so it can stop an attack that the firewall does not recognize. Software of this kind is called RASP, which is short for runtime application self-protection. AI tools now write code faster than people can review it. [An AI agent can also write a working attack from a public vulnerability notice](https://arxiv.org/abs/2404.08144). A fix takes days or weeks to reach production, and OhMyRASP blocks the attack during that time. We test OhMyRASP by running real attacks, such as Log4Shell, against real vulnerable software. OhMyRASP runs on Java 8, 11, 17, 21, and 25. It is open source under the Apache License 2.0.
+OhMyRASP is security software that runs inside a Java application. You add one JAR file to the command that starts the JVM, and you change no application code. In `block` mode, OhMyRASP stops an OS command, a gadget deserialization, or an altered SQL query before it runs. You can first start in `monitor` mode, which records attacks and lets every call proceed.
+
+A firewall in front of an application sees only raw request bytes and has to guess what the application will do with them. OhMyRASP runs inside the JVM and inspects the actual arguments and call stack at execution time, so it stops attacks that bypass perimeter filters. Software of this kind is called RASP, short for runtime application self-protection. That protection matters more now. AI tools write application code faster than teams can review it, and [AI agents can turn public vulnerability notices into working exploits](https://arxiv.org/abs/2404.08144). When a source fix takes days or weeks to ship, OhMyRASP can block the exploit inside the running JVM.
+
+The universal JAR runs on Java 8 and every Java release from 11 onward, skipping only the retired Java 9 and 10. Automated probes verify every active LTS runtime. Instead of forcing every JVM onto one legacy Java 8 build, we maintain separate builds tailored by LTS era. AI-assisted maintenance keeps these builds aligned, so modern JVMs use native runtime capabilities instead of older workarounds. We test the rules against recent real-world exploits, including OpenJDK Java2Shell, Apache Tomcat Tribes, ActiveMQ Jolokia, Spring GhostBits, and GeoServer RCE. OhMyRASP is open source under the Apache License 2.0.
 
 Read [the trade-offs and limits](#trade-offs-and-limits) before you deploy OhMyRASP.
 
@@ -20,7 +24,7 @@ The web console lists the attacks that OhMyRASP detected in the demo application
 
 Pick the page that matches your goal.
 
-- To watch OhMyRASP block Log4Shell in a container, with no build, follow [the Log4Shell tutorial](docs/tutorial-block-log4shell.md).
+- To watch OhMyRASP block GeoServer RCE in a container, with no build, follow [the GeoServer RCE tutorial](docs/tutorial-block-geoserver-rce.md).
 - To run the demo application with the daemon console, follow [the daemon demo in the getting-started guide](docs/getting-started.md#4-see-it-block-an-attack).
 - To protect your own application, follow [the steps to attach OhMyRASP](docs/getting-started.md#3-protect-a-java-application).
 - To run the control plane, follow [the control-plane setup](docs/getting-started.md#2-start-the-control-plane) or [the Helm production runbook](docs/runbooks/helm-production.md).
@@ -35,7 +39,7 @@ A filter in front of the application sees the request bytes. It cannot see what 
 
 - **Taint inference.** Request input appears in the argument, so the agent infers that the attacker controls part of the argument. A short input such as `id` or `or` matches only as a whole word, so it does not match inside `grid` or `order`. The match also covers the URL-decoded, Unicode-unescaped, HTML-entity-decoded, and Base64-decoded forms of the input. Except for MyBatis mapper SQL, the agent does not follow data through the application.
 - **Syntactic confinement.** Input that the application copies into SQL text is safe only inside one literal. The agent flags a statement when request input supplies SQL structure outside a quoted literal.
-- **Call stack.** The frames above the sink show how the call got there. The agent treats a process start under the frames of an OGNL or SpEL expression engine as an exploit. The builds for Java 8, 11, and 17 do the same under a deserializer frame.
+- **Call stack.** The frames above the sink show how the call got there. The agent treats a process start under the frames of an OGNL or SpEL expression engine as an exploit. The Java 8, 11, and 17 builds do the same under a deserializer frame.
 - **The argument alone.** Some arguments are exploits without a request. Examples are a class on the agent's deserialization list, a remote JNDI name such as `ldap://host/name`, and a reverse-shell command. In `block` mode the agent blocks these calls outside an HTTP request too.
 
 A blocking rule stops the call when the agent runs in `block` mode. A rule that only logs records the finding and lets the call run. `monitor` mode does the same for every rule.
@@ -44,7 +48,7 @@ A blocking rule stops the call when the agent runs in `block` mode. A rule that 
 
 ## How the rules are tested
 
-The repository replays real exploits to test the rules. Each script under [`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) runs an exploit against two [Vulhub](https://github.com/vulhub/vulhub) containers. One container has no agent, and the exploit must work there. In the other container the agent must block the exploit. The setup-boundary scripts for Confluence and Jira are the exceptions. Log4Shell, Spring4Shell, Tomcat Ghostcat, Shiro `rememberMe`, and Fastjson `autoType` are among the replayed exploits. [`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) lists every Java target in the audited Vulhub snapshot with its evidence.
+The repository replays real exploits to test the rules. Each script under [`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) runs an exploit against two [Vulhub](https://github.com/vulhub/vulhub) containers. One container has no agent, and the exploit must work there. In the other container the agent must block the exploit. The setup-boundary scripts for Confluence and Jira are the exceptions. Recent replayed exploits include Tomcat Tribes CVE-2026-34486, ActiveMQ Jolokia CVE-2026-34197, Spring GhostBits CVE-2025-41242, Tomcat CVE-2025-24813, DataEase CVE-2025-32966, and GeoServer CVE-2024-36401. Standalone probes and rule tests also verify OpenJDK Java2Shell CVE-2026-114938 and Elasticsearch LZ4 transport CVE-2026-82303. [`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) lists every Java target in the audited Vulhub snapshot with its evidence.
 
 For false positives, [`java-agent/scripts/FpReport.java`](java-agent/scripts/FpReport.java) feeds benign inputs to the detectors. The `benign-app-replay` probe sends ordinary traffic through a servlet application with the agent in `block` mode.
 
@@ -74,7 +78,7 @@ A script generates this table from the hooks, the rules, and the test scripts in
 | `console/` | React, Vite, TypeScript, Tailwind CSS | Fleet dashboards, threat triage, policy editor, latency & posture views (EN/中文/日本語) |
 | `deploy/` | Helm, Compose, shirudo | Kubernetes Helm chart, observability assets, [shirudo Java upatch packages](deploy/shirudo/README.md) |
 
-One file, `ohmyrasp-agent-all.jar`, holds a separate build of the agent for each of JDK 8, 11, 17, and 21 or later. The JAR starts the build that fits the JVM. The agent contains no script engine. It opens no connection to another host. By default it appends events to `/tmp/ohmyrasp-events.jsonl`. `ohmyrasp-daemon`, a Rust process on the same host, reads that file. The daemon sets the mode to `off`, `monitor`, or `block` without a JVM restart. The control plane is a Go API and a web console that you host yourself. When you connect the daemon to the control plane, the daemon uploads the detections and pulls policy. Use the control plane to roll out policy. The web console shows the detections from every connected JVM. [`docs/architecture.md`](docs/architecture.md) describes the data flow between the components.
+One file, `ohmyrasp-agent-all.jar`, bundles separate builds tailored by LTS era and starts the build that fits the JVM. The primary build for Java 21 and later uses `StackWalker` and `ObjectInputFilter` directly. Dedicated older LTS builds match their own bytecode and classloader rules. The agent contains no script engine and opens no connection to another host. When paired with `ohmyrasp-daemon`, the agent appends events to a local file such as `/tmp/ohmyrasp-events.jsonl`. `ohmyrasp-daemon`, a Rust process on the same host, reads that file. The daemon sets the mode to `off`, `monitor`, or `block` without a JVM restart. The control plane is a Go API and a web console that you host yourself. When you connect the daemon to the control plane, the daemon uploads the detections and pulls policy. Use the control plane to roll out policy. The web console shows the detections from every connected JVM. [`docs/architecture.md`](docs/architecture.md) describes the data flow between the components.
 
 ### Optional semantic decision model
 
@@ -90,7 +94,7 @@ Download the pre-built JARs and the package bundle from [GitHub Releases](https:
 
 ## Trade-offs and limits
 
-OhMyRASP fits a Java service that you host yourself on JDK 8, or on JDK 11 or later. The probes cover JDK 8, 11, 17, 21, and 25.
+The launcher selects an agent build on Java 8 and on any release from Java 11 onward. Automated probes verify every active LTS runtime.
 
 - **Taint inference is not taint tracking.** The agent matches request input against the sink argument. Input that the application transforms in several steps no longer matches. Work that runs on another thread without the HTTP request has no request input to match. A call-stack rule or a sink rule can still catch those cases.
 - **The agent trusts the JVM process.** A `-javaagent` runs inside the JVM that it protects. `root`, or the user that starts the JVM, can leave out `-javaagent` or override the environment variables. To prevent that, deploy the signed shirudo JARs with `lock_config=true` together with kernel enforcement such as the shirudo BPF upatches.

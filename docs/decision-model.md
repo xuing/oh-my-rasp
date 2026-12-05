@@ -2,31 +2,56 @@
 
 The semantic decision model is an optional detector that asks an external model provider to judge a call. It is off by default. [Detection pipeline](detection.md#detection-pipeline) shows where the detector runs among the other detectors.
 
-Every semantic hook family (`command`, `deserialization`, `expression`, `fileupload`, `jndi`, `readfile`, `request`, `sql`, `ssrf`, `writefile`, `xxe`) supports an optional, **default-OFF** semantic decision model detector (`*_semantic_decision`). Binary bounds checks such as `base64` are excluded. When disabled (the default), hooks take a single volatile-read fast path with zero allocations or network calls.
+## Supported hooks
 
-To isolate external network traffic, TLS, provider compatibility, and upstream API keys from the protected JVM, the **Rust host daemon** acts as the semantic decision broker:
+Every semantic hook family supports an optional `*_semantic_decision` detector. Those families are `command`, `deserialization`, `expression`, `fileupload`, `jndi`, `readfile`, `request`, `sql`, `ssrf`, `writefile`, and `xxe`. Binary bounds checks such as `base64` are excluded.
 
-- The daemon talks to the configured upstream provider (`jev` via TypeSafe AI System One `https://api.typesafe.ai/v1/systemone` by default, `openai_decisions` via OpenAI Decisions API `https://api.openai.com/v1/decisions` with `gpt-6-luna`, `generic_http`, or `openai_compatible`), keeps `OHMYRASP_DECISION_MODEL_API_KEY` strictly host-daemon-local (never stored in cloud policies, written to `control.json`, or forwarded across provider/origin changes), separates host baseline from cloud overlay ownership, disables upstream HTTP redirects, enforces public `https://` resolution on cloud-configured endpoints, enforces URI exclude/allowlists before upstream submission, bounds in-flight evaluations, and maintains a shared TTL cache, circuit breaker, and Prometheus metrics.
-- Local broker transport (`unix_socket` and/or loopback `endpoint`) and the 32-byte broker authentication secret, generated anew each time the daemon starts, live exclusively in a restricted `decision-broker.json` bootstrap file (`0600`/`0640`, never written to `control.json` or `control.json.bak`); `control.json` carries only non-secret policy. On Unix domain sockets the daemon also verifies kernel `SO_PEERCRED` peer identity.
-- The Java agent (primary and backport lines) guards disabled hooks with a single volatile read before touching `currentRequest()`, thread-locals, or servlet getters, verifies ancestor/owner/mode trust without following symlinks (rejecting an untrusted `control.json` whole and hot-reloading rotated `decision-broker.json` across daemon restarts), and uses non-blocking `SocketChannel` I/O (bypassing JVM HTTP/SOCKS proxies and DNS, bounded end-to-end by `timeout_ms`) to complete an authenticated two-step handshake (`POST /api/decision/challenge` -> `POST /api/decision/evaluate` or `POST /api/decision/observe`, single-use replay rejection, per-exchange `hmac-ctr-v2` Encrypt-then-MAC confidentiality) before sending redacted, body-projected, bounded context.
-- Within an active HTTP servlet dispatch, the agent lazily attaches a bounded structural breadcrumb ring of prior eligible sink activity (`request_chain`, cleared automatically on dispatch exit and isolated across nested dispatches) with a per-request sink-diversity evaluation budget (retaining prior semantic blocks for retries and honoring `fail_mode=closed` on budget exhaustion) so multi-stage chains (e.g. `fileupload -> readfile -> command`) preserve prior context without amplifying noisy loops. When a hook cannot block (such as `monitor` mode, policy-configured `log` rules, or non-blocking scopes), the agent routes to non-blocking `POST /api/decision/observe` (`202 Accepted` after verified `observation_id`, short local admission cap `<= 150ms` covering preparation and handshake, zero extra JVM threads), moving remote model latency off the business thread while the daemon scores in a bounded volatile worker pool (under a dedicated observe permit cap so synchronous blocking always keeps reserved capacity and an isolated circuit breaker) and persists findings (`action="log"`) through its durable WAL outbox.
-- Triggering is gated by a per-entry-point hook whitelist (`enabled_hooks`; empty disables all hooks), optional URI allowlist/excludelist, a fast local suspicious pre-filter (`require_suspicious=true` by default), and `trigger_mode` (`suspicious_miss`, `adjudicate_findings`, or `both`).
-- Calibrated probability gates default to **`block_threshold = 0.85`** (block in block mode when `p >= 0.85`) and **`log_threshold = 0.50`** (emit an advisory `log` event with `decision_probability` when `0.50 <= p < 0.85`; allow silently below `0.50`), with `timeout_ms = 1500` and `fail_mode = open` (`closed` is optional).
+When the detector is off, each hook takes a single volatile-read fast path before touching `currentRequest()`, thread-locals, or servlet getters. That fast path allocates no memory and makes no network calls.
+
+## Broker architecture and trust boundary
+
+The Rust host daemon, `ohmyrasp-daemon`, acts as the local decision broker. This keeps external network traffic, TLS, provider protocols, and upstream API keys outside the protected JVM.
+
+- **Upstream providers.** The daemon supports `jev` via TypeSafe AI System One at `https://api.typesafe.ai/v1/systemone` by default. It also supports `openai_decisions` via OpenAI Decisions API at `https://api.openai.com/v1/decisions` with `gpt-6-luna`, `generic_http`, and `openai_compatible`.
+- **Credential and egress isolation.** `OHMYRASP_DECISION_MODEL_API_KEY` stays local to the host daemon. The daemon never stores it in cloud policies, never writes it to `control.json`, and never forwards it across provider or origin changes. The daemon also separates host baseline settings from cloud overlays, disables upstream HTTP redirects, and requires cloud-configured endpoints to resolve to public `https://` addresses.
+- **Broker controls.** Before sending a request upstream, the daemon enforces URI allowlists and excludelists, caps in-flight evaluations, and maintains a shared TTL cache, a circuit breaker, and Prometheus metrics.
+- **Local bootstrap and authentication.** Local broker transport settings (`unix_socket`, loopback `endpoint`, or both) and the 32-byte broker authentication secret live only in a restricted `decision-broker.json` file with mode `0600` or `0640`. The daemon generates a fresh secret on each start and never writes it to `control.json` or `control.json.bak`; `control.json` carries only non-secret policy. On Unix domain sockets, the daemon verifies kernel `SO_PEERCRED` peer identity.
+- **Agent transport.** Both primary and backport agent lines verify ancestor directory ownership and file modes without following symlinks. They reject an untrusted `control.json` whole and hot-reload a rotated `decision-broker.json` after daemon restarts. The agent uses non-blocking `SocketChannel` I/O, bypasses JVM HTTP and SOCKS proxies and DNS, and enforces an end-to-end `timeout_ms` deadline. Every call first authenticates the broker with `POST /api/decision/challenge` (single-use replay rejection), then sends redacted, body-projected, bounded context encrypted under per-exchange `hmac-ctr-v2` Encrypt-then-MAC in `POST /api/decision/evaluate` or `POST /api/decision/observe`, and authenticates the reply.
+
+## Request chains and non-blocking observation
+
+During an active HTTP servlet dispatch, the agent lazily attaches a bounded ring of prior eligible sink activity named `request_chain`. The ring clears on dispatch exit and stays isolated across nested dispatches. A per-request sink-diversity evaluation budget keeps multi-stage chains such as `fileupload` to `readfile` to `command` connected without amplifying noisy loops. The budget retains prior semantic blocks for retries and honors `fail_mode=closed` when exhausted.
+
+When a hook cannot block, such as in `monitor` mode, under a `log` rule, or in a non-blocking scope, the agent routes to `POST /api/decision/observe`. The local admission path enforces a `<= 150 ms` deadline covering preparation and handshake, waits for a verified `observation_id` and `202 Accepted` acknowledging admission into the daemon's bounded in-memory worker pool, and creates zero extra JVM threads. The daemon scores queued items under a dedicated observe concurrency cap and isolated circuit breaker so synchronous blocking keeps reserved capacity, and persists `action="log"` findings through its durable WAL outbox.
+
+## Triggering and probability gates
+
+Evaluation is gated by four controls.
+
+- `enabled_hooks`: per-entry-point hook whitelist. An empty list disables all hooks.
+- URI filters: optional allowlist and excludelist.
+- `require_suspicious`: fast local suspicious pre-filter, set to `true` by default.
+- `trigger_mode`: `suspicious_miss`, `adjudicate_findings`, or `both`.
+
+Calibrated probability gates default to `block_threshold = 0.85` and `log_threshold = 0.50`, with `timeout_ms = 1500` and `fail_mode = open` (`closed` is optional). In `block` mode, `p >= 0.85` blocks the call. When `0.50 <= p < 0.85`, the agent emits an advisory `log` event with `decision_probability`. Below `0.50`, the call passes silently.
+
+## Configuration
 
 | Configuration surface | How to configure |
 |---|---|
-| Web console | **Protection Config -> Semantic Decision Model** (`protection.decision_model` per application/environment with scoped reset to inherit/host defaults; public `https://` endpoints without credentials/query/fragment only; upstream API keys remain host-daemon-local) |
-| Host daemon env / TOML / CLI | `OHMYRASP_DECISION_MODEL_ENABLED=true`, `OHMYRASP_DECISION_MODEL_PROVIDER=jev` (or `openai_decisions`, `generic_http`, `openai_compatible`), `OHMYRASP_DECISION_MODEL_API_KEY=<key>`, `OHMYRASP_DECISION_MODEL_MODEL=jev-latest` (or `gpt-6-luna`), `OHMYRASP_DECISION_MODEL_UNIX_SOCKET=/run/ohmyrasp/decision-broker.sock`, `OHMYRASP_DECISION_MODEL_BOOTSTRAP_PATH=/run/ohmyrasp/decision-broker.json`, `OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85`, `OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50`, `OHMYRASP_DECISION_MODEL_HOOKS=sql,command,request`, `OHMYRASP_DECISION_MODEL_URI_ALLOWLIST=/api/*`, `OHMYRASP_DECISION_MODEL_URI_EXCLUDELIST=/healthz` (or `[decision_model]` in `ohmyrasp-daemon.toml`, or `POST /api/decision/config` on the daemon console) |
-| Standalone Java agent (custom local broker / pinned bootstrap) | `OHMYRASP_DECISION_MODEL_ENABLED=true`, `OHMYRASP_DECISION_BROKER_BOOTSTRAP=/run/ohmyrasp/decision-broker.json` (or `OHMYRASP_DECISION_BROKER_UNIX_SOCKET` / `OHMYRASP_DECISION_BROKER_ENDPOINT=http://127.0.0.1:19801/api/decision/evaluate` + `OHMYRASP_DECISION_BROKER_TOKEN=<token>`, plus optional `OHMYRASP_DECISION_BROKER_UID=<uid>`; matching `-Dohmyrasp.decision_broker.*` / `-Dohmyrasp.decision_model.*` JVM properties; locked Shirudo JARs ignore external overrides unless baked) |
+| Web console | **Protection Config -> Semantic Decision Model** (`protection.decision_model` per application or environment, with scoped reset to inherit or host defaults; cloud endpoints must be public `https://` URLs without credentials, query strings, or fragments; API keys stay local to each host daemon) |
+| Host daemon env, TOML, or CLI | `OHMYRASP_DECISION_MODEL_ENABLED=true`, `OHMYRASP_DECISION_MODEL_PROVIDER=jev` (or `openai_decisions`, `generic_http`, `openai_compatible`), `OHMYRASP_DECISION_MODEL_API_KEY=<key>`, `OHMYRASP_DECISION_MODEL_MODEL=jev-latest` (or `gpt-6-luna`), `OHMYRASP_DECISION_MODEL_UNIX_SOCKET=/run/ohmyrasp/decision-broker.sock`, `OHMYRASP_DECISION_MODEL_BOOTSTRAP_PATH=/run/ohmyrasp/decision-broker.json`, `OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85`, `OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50`, `OHMYRASP_DECISION_MODEL_HOOKS=sql,command,request`, `OHMYRASP_DECISION_MODEL_URI_ALLOWLIST=/api/*`, `OHMYRASP_DECISION_MODEL_URI_EXCLUDELIST=/healthz`, `[decision_model]` in `ohmyrasp-daemon.toml`, or `POST /api/decision/config` on the daemon console |
+| Standalone Java agent | `OHMYRASP_DECISION_MODEL_ENABLED=true`, `OHMYRASP_DECISION_BROKER_BOOTSTRAP=/run/ohmyrasp/decision-broker.json` (or `OHMYRASP_DECISION_BROKER_UNIX_SOCKET` or `OHMYRASP_DECISION_BROKER_ENDPOINT=http://127.0.0.1:19801/api/decision/evaluate` with `OHMYRASP_DECISION_BROKER_TOKEN=<token>`, plus optional `OHMYRASP_DECISION_BROKER_UID=<uid>`, or matching `-Dohmyrasp.decision_broker.*` and `-Dohmyrasp.decision_model.*` JVM properties; locked Shirudo JARs ignore external overrides unless baked) |
+
+Example daemon startup with TypeSafe AI Jev enabled (a daemon-connected Java agent picks up the non-secret policy automatically via `control.json`):
 
 ```bash
-# Enable TypeSafe AI Jev on the host daemon (Java agent picks it up automatically via control.json)
 OHMYRASP_DECISION_MODEL_ENABLED=true \
-OHMYRASP_DECISION_MODEL_PROVIDER=jev \
-OHMYRASP_DECISION_MODEL_MODEL=jev-latest \
-OHMYRASP_DECISION_MODEL_API_KEY=<typesafe-api-key> \
-OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85 \
-OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50 \
-OHMYRASP_DECISION_MODEL_HOOKS=sql,command,expression,jndi,ssrf \
-ohmyrasp-daemon --default-mode block
+	OHMYRASP_DECISION_MODEL_PROVIDER=jev \
+	OHMYRASP_DECISION_MODEL_MODEL=jev-latest \
+	OHMYRASP_DECISION_MODEL_API_KEY=<typesafe-api-key> \
+	OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85 \
+	OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50 \
+	OHMYRASP_DECISION_MODEL_HOOKS=sql,command,expression,jndi,ssrf \
+	ohmyrasp-daemon --default-mode block
 ```

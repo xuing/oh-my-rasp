@@ -6,7 +6,7 @@ Current system documentation, operational runbooks, development ledgers, and gen
 
 | Document | Description |
 |---|---|
-| [Block Log4Shell without a build](tutorial-block-log4shell.md) | A tutorial that attaches the released agent JAR to a vulnerable Solr container. A [Chinese version](tutorial-block-log4shell.zh-CN.md) exists. |
+| [Block GeoServer RCE without a build](tutorial-block-geoserver-rce.md) | A tutorial that attaches the released agent JAR to a vulnerable GeoServer container. A [Chinese version](tutorial-block-geoserver-rce.zh-CN.md) exists. |
 | [Getting Started](getting-started.md) | Prerequisites, local Docker Compose setup, toolchain installation, and first login. |
 
 ## Subsystem references
