@@ -4,7 +4,7 @@ OhMyRASP 是运行在 Java 应用内部的安全软件。你只需在启动 JVM 
 
 挡在应用前面的防火墙只能看到原始请求字节，只能猜测应用会拿它们做什么。OhMyRASP 运行在 JVM 内部，在执行的那一刻直接检查真实参数和调用栈，因此能拦住绕过边界防火墙的攻击。这类软件叫 RASP，全称是运行时应用自我保护。现在这种防护更加必要。AI 工具写代码的速度已经超过了团队审查的速度，[AI agent 也已经能根据公开的漏洞通告写出可用的攻击](https://arxiv.org/abs/2404.08144)。源码修复往往要几天甚至几周才能上线，这段时间里可以在运行中的 JVM 内用 OhMyRASP 拦住利用。
 
-通用 JAR 可运行在 Java 8 以及从 Java 11 起的所有版本上，仅跳过早已退役的 Java 9 和 10。自动化探针会验证每一条活跃的 LTS 运行时。我们没有拿一套最低兼容的 Java 8 代码去应付所有 JVM，而是按 LTS 代际分别维护独立构建。得益于 AI 辅助维护，多条构建可以持续同步演进，让现代 JVM 直接发挥自身运行时的原生能力，而不必退回旧版兼容写法。我们用 OpenJDK Java2Shell、Apache Tomcat Tribes、ActiveMQ Jolokia、Spring GhostBits 和 GeoServer RCE 等近期真实漏洞来验证规则。OhMyRASP 以 Apache License 2.0 开源。
+通用 JAR 可运行在 Java 8 以及从 Java 11 起的所有版本上。自动化探针会验证每一条活跃的 LTS 运行时。我们没有拿一套最低兼容的 Java 8 代码去应付所有 JVM，而是按 LTS 代际分别维护独立构建。得益于 AI 辅助维护，多条构建可以持续同步演进，让现代 JVM 直接发挥自身运行时的原生能力，而不必退回旧版兼容写法。我们用 OpenJDK Java2Shell、Apache Tomcat Tribes、ActiveMQ Jolokia、Spring GhostBits 和 GeoServer RCE 等近期真实漏洞来验证规则。OhMyRASP 以 Apache License 2.0 开源。
 
 部署 OhMyRASP 之前，先读[边界与取舍](#边界与取舍)。
 
