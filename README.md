@@ -24,7 +24,7 @@ The web console lists the attacks that OhMyRASP detected in the demo application
 
 Pick the page that matches your goal.
 
-- To watch OhMyRASP block GeoServer RCE in a container, with no build, follow [the GeoServer RCE tutorial](docs/tutorial-block-geoserver-rce.md).
+- To watch OhMyRASP stop the Java2Shell exploit inside the JDK decoder, with no build, follow [the Java2Shell tutorial](docs/tutorial-block-java2shell.md).
 - To run the demo application with the daemon console, follow [the daemon demo in the getting-started guide](docs/getting-started.md#4-see-it-block-an-attack).
 - To protect your own application, follow [the steps to attach OhMyRASP](docs/getting-started.md#3-protect-a-java-application).
 - To run the control plane, follow [the control-plane setup](docs/getting-started.md#2-start-the-control-plane) or [the Helm production runbook](docs/runbooks/helm-production.md).

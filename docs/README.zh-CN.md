@@ -8,7 +8,7 @@
 
 | 文档 | 说明 |
 |---|---|
-| [不构建，拦截一次 GeoServer RCE](tutorial-block-geoserver-rce.zh-CN.md) | 将已发布的 agent JAR 挂载到存在漏洞的 GeoServer 容器的入门教程（[English](tutorial-block-geoserver-rce.md)）。 |
+| [免构建拦截 Java2Shell](tutorial-block-java2shell.zh-CN.md) | 将已发布的 agent JAR 挂载到 Java 25 上解码攻击输入的小程序的入门教程（[English](tutorial-block-java2shell.md)）。 |
 | [快速上手](getting-started.zh-CN.md) | 环境前置条件、本地 Docker Compose 搭建、工具链安装与首次登录（[English](getting-started.md)）。 |
 
 ## 子系统参考

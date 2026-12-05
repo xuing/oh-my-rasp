@@ -8,7 +8,7 @@ Current system documentation, operational runbooks, development ledgers, and gen
 
 | Document | Description |
 |---|---|
-| [Block GeoServer RCE without a build](tutorial-block-geoserver-rce.md) | A tutorial that attaches the released agent JAR to a vulnerable GeoServer container. A [Chinese version](tutorial-block-geoserver-rce.zh-CN.md) exists. |
+| [Block Java2Shell without a build](tutorial-block-java2shell.md) | A tutorial that attaches the released agent JAR to a Java 25 program that decodes the exploit input. A [Chinese version](tutorial-block-java2shell.zh-CN.md) exists. |
 | [Getting Started](getting-started.md) | Prerequisites, local Docker Compose setup, toolchain installation, and first login. |
 
 ## Subsystem references

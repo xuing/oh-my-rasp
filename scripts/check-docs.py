@@ -583,7 +583,7 @@ DOC_WORD_BUDGETS = {
 BILINGUAL_PAIRS = (
     ("README.md", "README.zh-CN.md"),
     ("docs/README.md", "docs/README.zh-CN.md"),
-    ("docs/tutorial-block-geoserver-rce.md", "docs/tutorial-block-geoserver-rce.zh-CN.md"),
+    ("docs/tutorial-block-java2shell.md", "docs/tutorial-block-java2shell.zh-CN.md"),
     ("docs/getting-started.md", "docs/getting-started.zh-CN.md"),
     ("docs/architecture.md", "docs/architecture.zh-CN.md"),
     ("docs/agent.md", "docs/agent.zh-CN.md"),

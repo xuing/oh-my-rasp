@@ -24,7 +24,7 @@ Web 控制台列出 OhMyRASP 在演示应用中检测到的攻击。
 
 按你的目标选一页。核心用户文档均提供中英文对照；运维手册与开发账本为英文。
 
-- 想看 OhMyRASP 在容器里拦下 GeoServer RCE，而且不用构建，跟着 [GeoServer RCE 教程](docs/tutorial-block-geoserver-rce.zh-CN.md)做。
+- 想看 OhMyRASP 在 JDK 解码器内部拦下 Java2Shell 攻击，而且不用构建，跟着 [Java2Shell 教程](docs/tutorial-block-java2shell.zh-CN.md)做。
 - 想运行带 daemon 控制台的演示应用，跟着[入门指南里的 daemon 演示](docs/getting-started.zh-CN.md#4-体验一次实时拦截)做。
 - 想保护自己的应用，跟着[挂载 OhMyRASP 的步骤](docs/getting-started.zh-CN.md#3-保护一个-java-应用)做。
 - 想运行控制平面，跟着[控制平面的搭建步骤](docs/getting-started.zh-CN.md#2-启动控制平面)做，或者看 [Helm 生产部署手册](docs/runbooks/helm-production.md)。
