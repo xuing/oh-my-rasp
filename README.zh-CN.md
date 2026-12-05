@@ -4,7 +4,7 @@ OhMyRASP 是运行在 Java 应用内部的安全软件。你只需在启动 JVM 
 
 挡在应用前面的防火墙只能看到原始请求字节，只能猜测应用会拿它们做什么。OhMyRASP 运行在 JVM 内部，在执行的那一刻直接检查真实参数和调用栈，因此能拦住绕过边界防火墙的攻击。这类软件叫 RASP，全称是运行时应用自我保护。现在这种防护更加必要。AI 工具写代码的速度已经超过了团队审查的速度，[AI agent 也已经能根据公开的漏洞通告写出可用的攻击](https://arxiv.org/abs/2404.08144)。源码修复往往要几天甚至几周才能上线，这段时间里可以在运行中的 JVM 内用 OhMyRASP 拦住利用。
 
-通用 JAR 可运行在 Java 8 以及从 Java 11 起的所有版本上。自动化探针会验证每一条活跃的 LTS 运行时。我们没有拿一套最低兼容的 Java 8 代码去应付所有 JVM，而是按 LTS 代际分别维护独立构建。得益于 AI 辅助维护，多条构建可以持续同步演进，让现代 JVM 直接发挥自身运行时的原生能力，而不必退回旧版兼容写法。我们用 OpenJDK Java2Shell、Apache Tomcat Tribes、ActiveMQ Jolokia、Spring GhostBits 和 GeoServer RCE 等近期真实漏洞来验证规则。OhMyRASP 以 Apache License 2.0 开源。
+通用 JAR 可运行在 Java 8 以及从 Java 11 起的所有版本上。自动化探针会验证每一条活跃的 LTS 运行时。我们没有拿一套最低兼容的 Java 8 代码去应付所有 JVM，而是按 LTS 代际分别维护独立构建。得益于 AI 辅助维护，多条构建可以持续同步演进，让现代 JVM 直接发挥自身运行时的原生能力，而不必退回旧版兼容写法。我们用 [Vulhub 中的全部 Java 漏洞](docs/development/vulhub-coverage.md)以及独立运行时漏洞来验证规则，包括 [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938)、GhostBits、Spring4Shell、Log4Shell、Ghostcat 和 ZipSlip。OhMyRASP 以 Apache License 2.0 开源。
 
 部署 OhMyRASP 之前，先读[边界与取舍](#边界与取舍)。
 
@@ -48,7 +48,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 
 ## 规则如何测试
 
-仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。近期回放的利用包括 Tomcat Tribes CVE-2026-34486、ActiveMQ Jolokia CVE-2026-34197、Spring GhostBits CVE-2025-41242、Tomcat CVE-2025-24813、DataEase CVE-2025-32966 和 GeoServer CVE-2024-36401。独立探针和规则测试还验证了 OpenJDK Java2Shell CVE-2026-114938 和 Elasticsearch LZ4 传输 CVE-2026-82303。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
+仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。已覆盖的 Vulhub 目标包括 GhostBits、Spring4Shell、Log4Shell、Ghostcat、ZipSlip、Tomcat Tribes、ActiveMQ Jolokia、DataEase 和 GeoServer RCE。独立探针和规则测试还验证了 [Java2Shell](docs/detection.md#base64-avx-512-tail-underflow-guard-cve-2026-114938) 和 [Elasticsearch LZ4 传输漏洞](docs/detection.md#elasticsearch-lz4-transport-block-isolation-cve-2026-82303)。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
 
 误报方面，[`java-agent/scripts/FpReport.java`](java-agent/scripts/FpReport.java) 把正常输入交给检测器。`benign-app-replay` 探针让普通流量经过一个挂着 agent 的 servlet 应用，agent 处于 `block` 模式。
 
