@@ -228,7 +228,7 @@ For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/
 
 ### Attach the agent: connected to the control plane
 
-Create an application in the console (`http://<host>:18091` -> Applications) to obtain an `app_id`, `app_secret`, and `environment_id`. Connect the host through the [Rust Host Daemon](../daemon/README.md), which keeps control-plane network I/O, retries, and offline buffering out of the JVM and works uniformly across JDK 8, 11, 17, 21, and 25:
+Create an application and an environment for it in the console (`http://<host>:18091` -> Applications) to obtain an `app_id`, `app_secret`, and `environment_id`. Connect the host through the [Rust Host Daemon](../daemon/README.md), which keeps control-plane network I/O, retries, and offline buffering out of the JVM and works uniformly across JDK 8, 11, 17, 21, and 25:
 
 ```bash
 # 1. Start the host daemon
@@ -265,7 +265,7 @@ java -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar \
 > export OHMYRASP_DEMO_PORT=18095
 > ```
 
-Start the daemon demo (building the Rust daemon and Tomcat 11 playground images from source typically takes 1–2 minutes on first run):
+Start the daemon demo (building the Rust daemon and Tomcat 11 playground images from source takes a few minutes on first run):
 
 ```bash
 cd java-agent

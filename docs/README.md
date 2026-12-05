@@ -16,6 +16,7 @@ Current system documentation, operational runbooks, development ledgers, and gen
 | Subsystem contracts (agent, control plane, daemon, quality loop) | [Subsystem Contracts](subsystems/README.md) |
 | Engineering lessons & escalation log | [LESSONS.md](../LESSONS.md) |
 | Runtime detection pipeline & limits | [Detection](detection.md) |
+| Optional semantic decision model, off by default | [Decision model](decision-model.md) |
 | Java agent (`java-agent/`), hooks & JDK tracks | [Agent](agent.md) |
 | React control-plane frontend (`console/`) | [Console](console.md) |
 | Go control-plane REST API (`api/`) | [API Reference](api-reference.md) |
