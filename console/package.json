@@ -26,7 +26,7 @@
     "@tanstack/react-router": "^1.170.46",
     "clsx": "^2.1.1",
     "lucide-react": "^1.87.0",
-    "motion": "^14.14.0",
+    "motion": "^15.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.3"
