@@ -424,7 +424,25 @@ repo = "https://github.com/apache/zeppelin.git"
 ref = "ae9cb72ffaa6b3c007f57b152e2a3eb2208b910a"
 image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
-prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl zeppelin-server,zeppelin-interpreter,shell,jdbc -am install"
+# Zeppelin's Spark integration tests use this Apache release. Stage it before timing either arm.
+prepare = '''
+set -eu
+spark_release=spark-3.5.6
+archive=$spark_release-bin-hadoop3.tgz
+release=https://dist.apache.org/repos/dist/!svn/rvr/77163/release/spark/$spark_release
+sha512=1b9ce1cd6e1b78d08f5f36a0b2b9b6802c1e22a20c6b0c6f53ef56bb352ad1b5812e0de7927cb0d2eadcca17cfaa701d6ee0b8ebf8f0689e80a36679e15cd3a3
+cache=/work/home/.cache/spark
+mkdir -p "$cache"
+verify() { printf '%s  %s\n' "$sha512" "$1" | sha512sum --check --status; }
+if ! test -f "$cache/$archive" || ! verify "$cache/$archive"; then
+    partial=$(mktemp "$cache/.spark.XXXXXX")
+    trap 'rm -f -- "$partial"' EXIT
+    curl --fail --silent --show-error --location --retry 2 "$release/$archive" -o "$partial"
+    verify "$partial"
+    mv -- "$partial" "$cache/$archive"
+fi
+./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl zeppelin-server,zeppelin-interpreter,shell,jdbc -am install
+'''
 test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl zeppelin-server,zeppelin-interpreter,shell,jdbc test"
 timeout_minutes = 45
 min_tests = 300
