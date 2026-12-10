@@ -72,6 +72,10 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
       }
       return null;
     }
+    if (transformed != null && loader != null
+        && !io.ohmyrasp.agent.hook.AgentReach.reaches(loader, "io.ohmyrasp.agent.hook.OhMyRaspHooks")) {
+      transformed = null;
+    }
     if (probe != null) probe.finish(classfileBuffer, transformed != null ? transformed : classfileBuffer, protectionDomain);
     return transformed;
   }

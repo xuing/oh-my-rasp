@@ -38,7 +38,7 @@ final class Java8HookMissTest {
   static final String RECORDED = "prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;";
   static final String CHANGED = "prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;";
   static final String TABLE = "Java{N}JdbcTransformer " + HANDLER + " report " + RECORDED + "\n";
-  static final ClassLoader APPLICATION = new ClassLoader(null) {};
+  static final ClassLoader APPLICATION = new ClassLoader(Java8HookMissTest.class.getClassLoader()) {};
 
   private final List<String[]> lines = Collections.synchronizedList(new ArrayList<String[]>());
 
@@ -235,15 +235,16 @@ final class Java8HookMissTest {
   }
 
   @Test
-  void aTransformerTheTableDoesNotNameIsRegisteredAsItIs() {
+  void everyTransformerIsWrappedForTheReachCheck() {
     HookMisses.start(HookExpectations.parse(TABLE), recorder(), true);
     Java8Base64Transformer base64 = new Java8Base64Transformer();
     Java8JdbcTransformer jdbc = new Java8JdbcTransformer();
 
-    assertSame(base64, HookMissWatch.wrap(base64));
+    assertSame(base64, ((HookMissWatch) HookMissWatch.wrap(base64)).delegate());
     assertSame(jdbc, ((HookMissWatch) HookMissWatch.wrap(jdbc)).delegate());
     HookMisses.stop();
-    assertSame(jdbc, HookMissWatch.wrap(jdbc), "with the report off, nothing is wrapped");
+    assertSame(jdbc, ((HookMissWatch) HookMissWatch.wrap(jdbc)).delegate(),
+        "the reach check applies with the report off too");
   }
 
   @Test

@@ -26,6 +26,8 @@ public abstract class BackportLine {
   public final String logPrefix;
   /** The line's entry class, which the runtime uses to find the agent's own JAR. */
   public final String entryClass;
+  /** Binary name of the hooks called by the transformed bytecode. */
+  public final String hooksClass;
   /** The name of the thread that polls the control file. */
   public final String controlThreadName;
   /** The name of the thread that writes queued events. */
@@ -53,6 +55,7 @@ public abstract class BackportLine {
     environmentPrefix = "OHMYRASP_" + upper + "_";
     logPrefix = "[OHMYRASP-" + upper + "]";
     entryClass = "io.ohmyrasp.agent." + token + ".OhMyRaspJava" + release + "Agent";
+    hooksClass = "io.ohmyrasp.agent." + token + ".Java" + release + "RaspHooks";
     controlThreadName = "ohmyrasp-" + token + "-control";
     writerThreadName = "ohmyrasp-" + token + "-writer";
     logProperty = propertyPrefix + "log";
