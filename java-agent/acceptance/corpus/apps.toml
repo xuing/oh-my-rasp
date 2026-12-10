@@ -603,7 +603,8 @@ ref = "e62cb3b65f979f17ad988a11542e7a21d42244bc"
 image = "maven:3.9.11-eclipse-temurin-21"
 java = 21
 prepare = "./gradlew --no-daemon --no-build-cache :solr:core:compileTestJava"
-test = "./gradlew --no-daemon --continue --no-build-cache :solr:core:test --tests 'org.apache.solr.handler.*' --tests 'org.apache.solr.request.*' --tests 'org.apache.solr.response.*' --tests 'org.apache.solr.util.*'"
+# Use the pinned upstream revision to generate the same randomized inputs in both arms.
+test = "./gradlew --no-daemon --continue --no-build-cache -Ptests.seed=$(git rev-parse --short=16 HEAD) :solr:core:test --tests 'org.apache.solr.handler.*' --tests 'org.apache.solr.request.*' --tests 'org.apache.solr.response.*' --tests 'org.apache.solr.util.*'"
 timeout_minutes = 45
 min_tests = 300
 
