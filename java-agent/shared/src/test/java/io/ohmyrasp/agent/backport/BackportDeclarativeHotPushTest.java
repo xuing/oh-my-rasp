@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,6 +42,46 @@ final class BackportDeclarativeHotPushTest {
     System.clearProperty("ohmyrasp.log");
     System.clearProperty("ohmyrasp.java8.log");
     System.clearProperty("ohmyrasp.outside_request");
+  }
+
+  public static final class CountingReportRequest {
+    int methods;
+    int uris;
+    int queries;
+
+    public String getMethod() {
+      methods++;
+      return "GET";
+    }
+
+    public String getRequestURI() {
+      uris++;
+      return "/reports/weekly";
+    }
+
+    public String getQueryString() {
+      queries++;
+      return "page=1";
+    }
+  }
+
+  @Test
+  void requestArgumentAndPredicatesUseTheSameRequestLine(@TempDir Path dir) throws Exception {
+    BackportLine.install(TEST_LINE);
+    Path control = Files.createTempFile(dir, "report-rule-", ".json");
+    String rule = "{\"mode\":\"block\",\"custom_rules\":[{\"id\":\"held_report\",\"hook\":\"request\","
+        + "\"when\":[{\"field\":\"arg\",\"op\":\"equals\",\"value\":\"GET /reports/weekly?page=1\"},"
+        + "{\"field\":\"request.uri\",\"op\":\"equals\",\"value\":\"/reports/weekly\"}],\"action\":\"block\"}]}";
+    Files.write(control, rule.getBytes(StandardCharsets.UTF_8));
+    System.setProperty("ohmyrasp.control", control.toString());
+    System.setProperty("ohmyrasp.log", dir.resolve("events.jsonl").toString());
+    assertTrue(RaspRuntime.start());
+    CountingReportRequest request = new CountingReportRequest();
+    assertThrows(TestBlockException.class,
+        () -> BackportSemanticHooks.probeRequest("HttpServlet.service", request));
+    assertEquals(1, request.uris);
+    assertEquals(1, request.methods);
+    assertEquals(1, request.queries);
   }
 
   @Test
