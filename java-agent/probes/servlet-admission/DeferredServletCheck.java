@@ -61,6 +61,7 @@ public final class DeferredServletCheck {
     boolean primary = "primary".equals(line);
     Class<?> hooks = Class.forName(primary ? "io.ohmyrasp.agent.hook.OhMyRaspHooks" :
         "io.ohmyrasp.agent." + line + ".Java" + line.substring(4) + "RaspHooks");
+    boolean block = "block".equals(args[0]);
     for (boolean innerLookup : new boolean[] {false, true}) {
       Reports inner = new Reports(emptyRequest());
       Reports request = new Reports(inner);
@@ -72,9 +73,10 @@ public final class DeferredServletCheck {
         RuntimeException denial;
         try {
           (innerLookup ? inner : request).getParameter("label");
-          throw new AssertionError("missed the form rule");
+          if (block) throw new AssertionError("missed the form rule");
+          denial = null;
         } catch (RuntimeException ex) {
-          if (!ex.getClass().getSimpleName().endsWith("RaspBlockException")) throw ex;
+          if (!block || !ex.getClass().getSimpleName().endsWith("RaspBlockException")) throw ex;
           denial = ex;
         }
         request.nestedLookup = false;
@@ -85,17 +87,17 @@ public final class DeferredServletCheck {
             if (i == 0) request.getParts();
             else if (i == 1) request.getPart("report");
             else request.getParameter("label");
-            throw new AssertionError("returned data after denial");
+            if (block) throw new AssertionError("returned data after denial");
           } catch (RuntimeException ex) {
             if (denial != ex) throw new AssertionError("different denial", ex);
           }
         }
-        if (request.partReads != 0) throw new AssertionError("called application after denial");
+        if (request.partReads != (block ? 0 : 2)) throw new AssertionError("unexpected multipart calls");
       } finally {
         hooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
       }
       request.getParts();
-      if (request.partReads != 1) throw new AssertionError("denial leaked beyond request");
+      if (request.partReads != (block ? 1 : 3)) throw new AssertionError("denial leaked beyond request");
     }
   }
 }
