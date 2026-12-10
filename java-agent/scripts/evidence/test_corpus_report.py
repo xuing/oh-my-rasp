@@ -55,6 +55,15 @@ class CandidateReportTest(unittest.TestCase):
         self.base["tests"]["unreadable_report_files"] = 1
         self.assertEqual(self.report("candidate"), (False, "unreadable-reports"))
 
+    def test_image_tags_alone_do_not_match_when_image_ids_differ(self):
+        self.base["image_id"] = "sha256:baseline"
+        self.arm["image_id"] = "sha256:updated"
+        self.assertEqual(self.report("candidate"), (False, "different-image"))
+
+    def test_agent_replaced_during_a_run_is_not_clean(self):
+        self.arm["agent_changed"] = True
+        self.assertEqual(self.report("candidate"), (False, "agent-changed"))
+
     def test_nonblocking_receipts_still_need_assessment(self):
         self.arm["detections"] = [{"count": 1, "rule": "sample", "action": "log"}]
         self.assertEqual(self.report("candidate"), (False, "recorded-only"))

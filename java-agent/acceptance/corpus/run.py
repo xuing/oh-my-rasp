@@ -182,7 +182,8 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
         args += ["-v", f"{agent}:/ohmyrasp/agent.jar:ro"]
     for key, value in env.items():
         args += ["-e", f"{key}={value}"]
-    args += [*app["docker_args"], user_image(app["image"]), "-c", 'unset MAVEN_CONFIG; exec bash -c "$CORPUS_COMMAND"']
+    image_id = user_image(app["image"])
+    args += [*app["docker_args"], image_id, "-c", 'unset MAVEN_CONFIG; exec bash -c "$CORPUS_COMMAND"']
     console = out / f"{phase}.console.log"
     started = time.monotonic()
     timed_out = False
@@ -194,7 +195,7 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
             timed_out = True
             subprocess.run(["docker", "kill", name], capture_output=True)
             code = process.wait()
-    return {"exit_code": code, "timed_out": timed_out, "seconds": round(time.monotonic() - started, 1),
+    return {"image_id": image_id, "exit_code": code, "timed_out": timed_out, "seconds": round(time.monotonic() - started, 1),
             "console": str(console)}
 
 
@@ -323,6 +324,7 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None) -> dict:
     for stale in report_files(src, app["reports"]):
         stale.unlink()
     factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
+    identity = agent_identity(agent) if arm in AGENT_ARMS else None
     run = docker_run(app, "test", arm, app["test"], arm_environment(arm), src, out,
                      agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor))
     files = report_files(src, app["reports"])
@@ -337,7 +339,8 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None) -> dict:
                   "malformed_event_lines": events["malformed_event_lines"],
                   "hook_misses": events["hook_misses"], "other_events": events["other_events"]},
         "detections": events["detections"],
-        "identity": agent_identity(agent) if arm in AGENT_ARMS else None,
+        "identity": identity,
+        "agent_changed": identity is not None and identity["sha256"] != hashlib.sha256(agent.read_bytes()).hexdigest(),
     }
     (out / "tests.json").write_text(json.dumps(status, sort_keys=True))
     (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
@@ -392,7 +395,11 @@ def compare(app: dict, arm: str) -> dict | None:
     row["unmatched_ids"] = sorted(ident for ident, outcome in base_status.items()
                                   if outcome == "passed" and status.get(ident) in (None, "skipped")
                                   and arm_passed[ident.split("#", 1)[0]] >= base_passed[ident.split("#", 1)[0]])
-    if any(sample.get(key) != expected for sample in (base_summary, summary)
+    if summary.get("agent_changed"):
+        verdict = "agent-changed"
+    elif base_summary.get("image_id") != summary.get("image_id"):
+        verdict = "different-image"
+    elif any(sample.get(key) != expected for sample in (base_summary, summary)
            for key, expected in (("image", app["image"]), ("ref", app["ref"]), ("command", app["test"]))):
         verdict = "different-fixture"
     elif base_summary["tests"]["passed"] < app["min_tests"]:
