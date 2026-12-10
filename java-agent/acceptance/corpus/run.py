@@ -77,7 +77,7 @@ REQUIRED = ("name", "what", "repo", "ref", "image", "java", "test")
 OPTIONAL = {
     "prepare": "", "timeout_minutes": 45, "agent_timeout_factor": 2, "min_tests": 50,
     "docker_socket": False, "docker_args": [], "reports": list(REPORT_GLOBS), "submodules": False,
-    "prepared_fixture": "",
+    "prepared_fixture": "", "chromium": False,
 }
 SAMPLES_PER_GROUP = 5
 # A JVM's line: the universal JAR starts java8 on 8, java11 on 11..16, java17 on 17..20, java21 from 21.
@@ -161,10 +161,11 @@ def arm_environment(arm: str) -> dict[str, str]:
 # Build the passwd entry and JDK tool links into a small image layer. All application commands
 # (including build-tool child processes) then run as the caller from the start.
 @functools.lru_cache(maxsize=None)
-def user_image(base: str) -> str:
+def user_image(base: str, chromium: bool = False) -> str:
     with tempfile.TemporaryDirectory(prefix="corpus-image-") as work:
         iid = Path(work) / "image-id"
-        subprocess.run(["docker", "build", "--quiet", "--build-arg", f"BASE={base}",
+        toolchain = ["--build-arg", "TOOLCHAIN=chromium"] if chromium else []
+        subprocess.run(["docker", "build", "--quiet", *toolchain, "--build-arg", f"BASE={base}",
                         "--build-arg", f"UID_NUMBER={os.getuid()}", "--build-arg", f"GID_NUMBER={os.getgid()}",
                         "--iidfile", str(iid), "-f", str(HERE / "Dockerfile"), work], check=True)
         return iid.read_text().strip()
@@ -189,7 +190,7 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
         args += ["-v", f"{agent}:/ohmyrasp/agent.jar:ro"]
     for key, value in env.items():
         args += ["-e", f"{key}={value}"]
-    image_id = user_image(app["image"])
+    image_id = user_image(app["image"], app.get("chromium", False))
     args += [*app["docker_args"], image_id, "-c", 'unset MAVEN_CONFIG; exec bash -c "$CORPUS_COMMAND"']
     console = out / f"{phase}.console.log"
     started = time.monotonic()

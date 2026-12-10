@@ -1,5 +1,12 @@
 ARG BASE
-FROM ${BASE}
+ARG TOOLCHAIN=base
+FROM ${BASE} AS base
+FROM base AS chromium
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      default-jdk-headless chromium-driver ca-certificates curl git unzip && rm -rf /var/lib/apt/lists/*
+ENV JAVA_HOME=/usr/lib/jvm/default-java
+
+FROM ${TOOLCHAIN}
 USER root
 ARG UID_NUMBER
 ARG GID_NUMBER

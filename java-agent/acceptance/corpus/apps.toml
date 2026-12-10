@@ -11,6 +11,7 @@
 # test = "..."                       # runs once per arm, in the same checkout
 # timeout_minutes = 45               # for the baseline arm; an agent arm gets agent_timeout_factor (2) times it
 # min_tests = 50                     # a baseline that passes fewer testcases proves nothing
+# chromium = false                   # install the Debian JDK, Chromium and its matching WebDriver in this image
 # docker_socket = false              # true when the tests start sibling containers
 # docker_args = []                   # extra `docker run` arguments
 # reports = ["**/surefire-reports/TEST-*.xml"]   # where the command writes JUnit XML, when not the defaults
@@ -574,10 +575,11 @@ name = "javalin"
 what = "Javalin javalin-parent-7.3.0, the javalin module test suite, which starts real Jetty servers"
 repo = "https://github.com/javalin/javalin.git"
 ref = "5cfe1d7ab05ea069c8f3a6392749c19ac27308cb"
-image = "maven:3.9.11-eclipse-temurin-17"
+image = "debian:bookworm-slim"
+chromium = true
 java = 17
 prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl javalin -am install"
-test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl javalin test"
+test = "./mvnw -DRunningOnCi=true -Dwebdriver.chrome.driver=/usr/bin/chromedriver -Dwdm.avoidExport=true -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl javalin test"
 timeout_minutes = 45
 min_tests = 300
 
