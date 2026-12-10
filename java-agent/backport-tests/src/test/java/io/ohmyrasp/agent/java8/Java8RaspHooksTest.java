@@ -2244,7 +2244,7 @@ final class Java8RaspHooksTest {
   @Test
   void duplicateSlashNeedsARealSchemeForTheEmbeddedUrlException() throws Exception {
     // /a/x y://admin//users: "x y" is no scheme, so the slashes count — the finding fires as for /admin//users.
-    for (String uri : new String[] {"/a/x y://admin//users", "/admin//users"}) {
+    for (String uri : new String[] {"/a/x y://admin//users", "/a/é://admin//users", "/a/a١://admin//users", "/admin//users"}) {
       Path log = Files.createTempFile("ohmyrasp-dupslash", ".jsonl");
       Files.delete(log);
       System.setProperty("ohmyrasp.java8.log", log.toString());

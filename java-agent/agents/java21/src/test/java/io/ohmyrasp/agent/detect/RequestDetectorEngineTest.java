@@ -1439,8 +1439,10 @@ final class RequestDetectorEngineTest {
   @Test
   void duplicateSlashNeedsARealSchemeForTheEmbeddedUrlException() {
     // A "://" that no URL scheme introduces does not shelter the duplicate slash behind it.
-    assertAlgorithm(
-        engine.detectRequest(requestUri("/a/x y://admin//users")), "request_path_confusion");
+    for (String invalidScheme : List.of("x y", "é", "a١")) {
+      assertAlgorithm(
+          engine.detectRequest(requestUri("/a/" + invalidScheme + "://admin//users")), "request_path_confusion");
+    }
     assertAlgorithm(engine.detectRequest(requestUri("/admin//users")), "request_path_confusion");
     // A real scheme does: the embedded absolute URL runs to the end of the path.
     assertTrue(engine.detectRequest(requestUri("/p/http://h/q//r")).isEmpty());
