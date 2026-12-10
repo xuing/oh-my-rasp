@@ -366,7 +366,7 @@ def compare(app: dict, arm: str) -> dict | None:
            "detections": detections, "blocked": blocked,
            "rules": sorted({f"{group['rule']}:{group['action']}" for group in summary["detections"]}),
            "tests": summary["tests"]["total"], "seconds": summary["seconds"],
-           "timed_out": summary["timed_out"], "new_failures": [], "lost": [], "uncompared": []}
+           "timed_out": summary["timed_out"], "new_failures": [], "lost": [], "unmatched_ids": [], "uncompared": []}
     if base is None:
         row["verdict"] = "no-baseline"
         return row
@@ -388,6 +388,10 @@ def compare(app: dict, arm: str) -> dict | None:
     row["lost"] = sorted(ident for ident, outcome in base_status.items()
                          if outcome == "passed" and status.get(ident) in (None, "skipped")
                          and arm_passed[ident.split("#", 1)[0]] < base_passed[ident.split("#", 1)[0]])
+    # Equal class totals alone cannot distinguish a renamed test from a different test.
+    row["unmatched_ids"] = sorted(ident for ident, outcome in base_status.items()
+                                  if outcome == "passed" and status.get(ident) in (None, "skipped")
+                                  and arm_passed[ident.split("#", 1)[0]] >= base_passed[ident.split("#", 1)[0]])
     if any(sample.get(key) != expected for sample in (base_summary, summary)
            for key, expected in (("image", app["image"]), ("ref", app["ref"]), ("command", app["test"]))):
         verdict = "different-fixture"
@@ -403,12 +407,16 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "wrong-mode"
     elif agent["malformed_event_lines"]:
         verdict = "malformed-events"
+    elif any(sample["tests"].get("unreadable_report_files") for sample in (base_summary, summary)):
+        verdict = "unreadable-reports"
     elif summary["tests"]["foreign_report_files"] or base_summary["tests"]["foreign_report_files"]:
         verdict = "stale-reports"
     elif summary["timed_out"]:
         verdict = "timed-out"
     elif base_summary["exit_code"] or summary["exit_code"]:
         verdict = "command-failed"
+    elif row["unmatched_ids"] or row["uncompared"]:
+        verdict = "uncompared-tests"
     elif detections and (blocked or row["new_failures"] or row["lost"]):
         verdict = "detections"
     elif detections:
@@ -446,7 +454,7 @@ def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None)
             continue
         print(f"{row['app'][:28]:28} {row['arm']:8} {row['java']:>4} {row['verdict']:20} {row['tests']:>7} "
               f"{row.get('baseline_tests', '-'):>7} {row['detections']:>5} {row['blocked']:>5} "
-              f"{len(row['new_failures']):>7} {len(row['lost']):>6} {len(row['uncompared']):>4}  {', '.join(row['rules'])}")
+              f"{len(row['new_failures']):>7} {len(row['lost']):>6} {(len(row['uncompared']) + len(row['unmatched_ids'])):>4}  {', '.join(row['rules'])}")
     verdicts = Counter(row["verdict"] for row in rows if row["arm"] == "block")
     print("\nblock arms: " + ", ".join(f"{count} {verdict}" for verdict, count in sorted(verdicts.items())))
 

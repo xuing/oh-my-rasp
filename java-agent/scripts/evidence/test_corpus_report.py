@@ -19,6 +19,7 @@ class CandidateReportTest(unittest.TestCase):
         self.app = {"name": "reports", "min_tests": 1, "java": 17, "image": "jdk", "ref": "ref", "test": "test"}
         self.base = dict(image="jdk", ref="ref", command="test", timed_out=False, seconds=1, exit_code=0,
                          tests={"total": 1, "passed": 1, "foreign_report_files": 0})
+        self.cases = {"baseline": {"Report#list": "passed"}, "block": {"Report#list": "passed"}}
         self.arm = dict(self.base, identity={"sha256": "candidate"}, detections=[],
                         agent={"starts": {"java17": 1}, "startup_modes": {"block": 1},
                                "start_failed": 0, "malformed_event_lines": 0})
@@ -26,7 +27,7 @@ class CandidateReportTest(unittest.TestCase):
     def report(self, expected):
         def sample(name, arm):
             saved = self.base if arm == "baseline" else self.arm if arm == "block" else None
-            return (saved, {"Report#list": "passed"}) if saved is not None else None
+            return (saved, self.cases[arm]) if saved is not None else None
 
         output = io.StringIO()
         with patch.object(corpus, "load_arm", sample), contextlib.redirect_stdout(output):
@@ -45,6 +46,14 @@ class CandidateReportTest(unittest.TestCase):
         self.base["ref"] = "ref"
         self.arm["exit_code"] = 1
         self.assertEqual(self.report("candidate"), (False, "command-failed"))
+
+    def test_equal_class_totals_do_not_prove_the_same_tests_ran(self):
+        self.cases["block"] = {"Report#replacement": "passed"}
+        self.assertEqual(self.report("candidate"), (False, "uncompared-tests"))
+
+    def test_unreadable_xml_cannot_certify_a_clean_run(self):
+        self.base["tests"]["unreadable_report_files"] = 1
+        self.assertEqual(self.report("candidate"), (False, "unreadable-reports"))
 
     def test_nonblocking_receipts_still_need_assessment(self):
         self.arm["detections"] = [{"count": 1, "rule": "sample", "action": "log"}]
