@@ -70,6 +70,7 @@ final class HookActivationTest {
    */
   private static final Set<String> TOKEN_EXITS = Set.of(
       "AttachmentFileRead.endRead", "AttachmentFileRead.endReference", "HostDirectory.visited", "HostReadPath.endFacade",
+      "OhMyRaspHooks.afterParameterAccess", "OhMyRaspHooks.afterParameterAccessExceptionally",
       "HttpTransportObservation.exitAcquisition", "JmxWriteScope.exit", "LookupRoute.exit", "MultipartFilename.exit",
       "MyBatisSqlTrace.exitStatement", "PlotWrite.finished", "ProcessLaunch.exit", "SpringProcessInit.exitInit", "SpringProcessInit.exitParse",
       "WebFluxRequestScope.exit", "XmlRpcReadScope.exit");
@@ -387,7 +388,9 @@ final class HookActivationTest {
       String name = method.getKey().substring(0, method.getKey().indexOf('('));
       boolean entry = (opening.access & Opcodes.ACC_PUBLIC) != 0 && (opening.access & Opcodes.ACC_STATIC) != 0
           && (opening.access & Opcodes.ACC_SYNTHETIC) == 0 && !exempt.contains(name);
-      if (entry && !opening.guarded()) {
+      boolean inert = opening.guarded()
+          || (TOKEN_EXITS.contains(type.getSimpleName() + "." + name) && opening.testsToken());
+      if (entry && !inert) {
         unguarded.add(type.getSimpleName() + "." + method.getKey());
       }
     }

@@ -52,12 +52,14 @@ def main():
             else:
                 if len(decisions) != 4:
                     raise SystemExit(f"expected four transport decisions, observed {len(decisions)}")
-                for e, destination in zip(decisions, ("/outside.dtd", "!/catalog/order.dtd", "!/catalog/order.dtd", "http://catalog.example.invalid/forms/order.dtd")):
+                destinations = ("/outside.dtd", "!/catalog/order.dtd", "!/catalog/order.dtd", "http://catalog.example.invalid/forms/order.dtd")
+                bases = ("local_entity", "local_entity", "local_entity", "parser_url_open")
+                for e, destination, basis in zip(decisions, destinations, bases):
                     details = e["details"]
                     identifier = details.get("systemId", details.get("entity", ""))
                     if not (e["algorithm"] in {"xxe_protocol", "java8_xxe_external_entity_protocol",
                                                "java11_xxe_external_entity_protocol", "java17_xxe_external_entity_protocol"}
-                            and identifier.endswith(destination) and details.get("decision_basis") == "parser_url_open"
+                            and identifier.endswith(destination) and details.get("decision_basis") == basis
                             and "catalogTicket" not in str(details) and e["action"] != "block"):
                         raise SystemExit("unexpected XML resolution decision")
 

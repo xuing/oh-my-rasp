@@ -112,6 +112,20 @@ public final class ServletDispatchScope<R, C> {
     return active.get() != null;
   }
 
+  /** Whether the current frame is the outermost servlet dispatch of the thread, the generic service overload
+   * pair of one dispatch counting as one frame pair. */
+  public boolean outermost() {
+    Saved<R, C> frame = active.get();
+    if (frame == null) return false;
+    while (frame.parent != null
+        && frame.parent.genericService
+        && frame.parent.servletRequest != null
+        && frame.parent.servletRequest == frame.servletRequest) {
+      frame = frame.parent;
+    }
+    return frame.parent == null;
+  }
+
   public void enter(Object servletRequest) {
     enter(servletRequest, false);
   }

@@ -28,10 +28,10 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Writes security events to the local NDJSON spool the daemon tails, and to
- * stdout.
+ * the console error stream.
  *
  * <p>For a file target, all output of a detection happens on a dedicated background daemon thread fed by a bounded
- * queue, so the protected request never blocks on a file write or a {@code System.out.println} (sync mode, for
+ * queue, so the protected request never blocks on a file write or a console write (sync mode, for
  * acceptance runs, writes on the caller's thread; so does a console target). The
  * blocking/allow decision is still made synchronously in the hook (see {@code OhMyRaspHooks}); only the reporting
  * is asynchronous. If the queue is full (a sustained event storm) the event is dropped and counted rather than
@@ -757,7 +757,7 @@ public final class JsonEventLogger {
   }
 
   private PrintStream outStream() {
-    return customOut != null ? customOut : System.out;
+    return customOut != null ? customOut : System.err;
   }
 
   private PrintStream errStream() {

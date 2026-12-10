@@ -35,6 +35,7 @@ public final class HookRegistry {
               new SessionHookModule(),
               new SqlHookModule(),
               new ServletHookModule(),
+              new ServletParameterHookModule(),
               new WebFluxHookModule(),
               new IncludeHookModule(),
               new ResponseHookModule(),

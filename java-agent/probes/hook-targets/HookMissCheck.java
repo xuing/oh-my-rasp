@@ -50,6 +50,7 @@ public final class HookMissCheck {
   private static final Pattern REPORT = Pattern.compile("^\"unit\":\"([^\"]+)\",\"class\":\"([^\"]+)\",\"reason\":\"([^\"]+)\"");
   private static final ClassLoader APPLICATION = new ClassLoader(null) {
     @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+      if (name.startsWith("io.ohmyrasp.agent.")) return HookMissCheck.class.getClassLoader().loadClass(name);
       throw new ClassNotFoundException(name);
     }
   };

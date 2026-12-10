@@ -55,3 +55,15 @@ unit = "Java{N}JdbcTransformer"
 class = "com/github/pagehelper/parser/CountSqlParser"
 check = "absent"
 why = "PageHelper 6.x extracted CountSqlParser into an interface and moved getSimpleCountSql to DefaultCountSqlParser, which Java{N}JdbcTransformer hooks."
+
+[[pair]]
+unit = "ServletParameterHookModule"
+class = "org/eclipse/jetty/server/Request"
+check = "absent"
+why = "Jetty 12 moved the servlet request implementation out of jetty-server into the ee8/ee9/ee10/ee11 artifacts; the core Request has no servlet parameter accessor."
+
+[[pair]]
+unit = "Java{N}ServletParameterTransformer"
+class = "org/eclipse/jetty/server/Request"
+check = "absent"
+why = "Jetty 12 moved the servlet request implementation out of jetty-server into the ee8/ee9/ee10/ee11 artifacts; the core Request has no servlet parameter accessor."

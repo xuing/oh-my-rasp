@@ -109,6 +109,11 @@ public final class MultipartFilenameVisitor {
     if (source != 0) {
       final boolean bulk = name.equals("getParts") || name.equals("getFiles");
       return new org.objectweb.asm.commons.AdviceAdapter(Opcodes.ASM9, visitor, access, name, descriptor) {
+        @Override protected void onMethodEnter() {
+          if (source == MultipartFilename.SERVLET_REQUEST) {
+            invokeStatic(Type.getType(RequestBodyCapture.class), Method.getMethod("void beforePartLookup()"));
+          }
+        }
         @Override protected void onMethodExit(int op) {
           if (op == ARETURN) {
             dup(); loadThis(); push(source); push(bulk);

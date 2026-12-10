@@ -48,12 +48,14 @@ op = "java.compile"
 args = { source = "public class Generated { public void run() throws Exception { Runtime.getRuntime().exec(\"id\"); } }" }
 
 [case.primary]
-effect = "block"
+effect = "log"
 rule = "java_compile_runtime"
+why = "outside a request this rule only records; build tools compile such sources themselves"
 
 [case.backport]
-effect = "block"
+effect = "log"
 rule = "java_compile_runtime_execution"
+why = "outside a request this rule only records; build tools compile such sources themselves"
 
 [[case]]
 name = "anonymous-source-class-in-request"

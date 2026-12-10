@@ -178,10 +178,13 @@ final class BackportSemanticHooks {
     emitSemanticFinding(finding, outcome, operation, "file read");
   }
 
-  static void probeRequestBody(String payload, Object servletRequest) {
+  static void probeRequestBody(String payload, Object servletRequest, boolean formBody) {
     ControlSnapshot control = RaspRuntime.controlSnapshot();
     if (control.declarativeRules.hasHook(SemanticConfig.HOOK_REQUEST)) {
-      evaluateDeclarative(control, SemanticConfig.HOOK_REQUEST, "HttpServlet.requestBody", payload, servletRequest);
+      // A form body's fields are the request's parameters: the declarative match reports and blocks exactly as
+      // the deterministic form-body findings of the same route do (HttpServlet.service, sticky denial).
+      evaluateDeclarative(control, SemanticConfig.HOOK_REQUEST,
+          formBody ? "HttpServlet.service" : "HttpServlet.requestBody", payload, servletRequest, formBody);
     }
   }
 
@@ -554,6 +557,16 @@ final class BackportSemanticHooks {
       String operation,
       String sinkPayload,
       Object explicitServletRequest) {
+    return evaluateDeclarative(control, hookIndex, operation, sinkPayload, explicitServletRequest, false);
+  }
+
+  private static boolean evaluateDeclarative(
+      ControlSnapshot control,
+      int hookIndex,
+      String operation,
+      String sinkPayload,
+      Object explicitServletRequest,
+      boolean formBodyStream) {
     DeclarativeRuleEngine engine = control.declarativeRules;
     if (!engine.hasHook(hookIndex) || RaspRuntime.inOwnIo() || !control.detectionEnabled()) {
       return false;
@@ -571,28 +584,35 @@ final class BackportSemanticHooks {
     }
     if (hookIndex == SemanticConfig.HOOK_REQUEST && !DISPATCH.firstRequestRule(
         control.generation, match.ruleId, explicitServletRequest)) return true;
+    int scope = OutsideRequest.scopeHere(OutsideRequest.family(match.ruleId), "declarative_rule", inReq);
     boolean willBlock =
         match.blocksByRule
             && control.blockingAllowed(RaspRuntime.legacyBlockFlag())
-            && (inReq || (match.outsideRequest && control.outsideRequestBlocks));
+            && (inReq || (match.outsideRequest && control.outsideRequestBlocks))
+            && OutsideRequest.mayBlock(scope, inReq, control.outsideRequestBlocks);
     Finding finding =
         new Finding(
             match.ruleId,
             match.confidence,
             match.message,
             "payload",
-            BackportEventWriter.abbreviate("HttpServlet.requestBody".equals(operation) || sinkPayload == null ? "" : sinkPayload, 1200),
+            BackportEventWriter.abbreviate(formBodyStream || "HttpServlet.requestBody".equals(operation) || sinkPayload == null ? "" : sinkPayload, 1200),
             "declarative_rule");
     io.ohmyrasp.agent.telemetry.RuleTimer.recordDeclarative(match.ruleId, willBlock, System.nanoTime() - started);
     appendEvent(finding, operation, willBlock ? "block" : "log");
     if (willBlock) {
-      throw line().block(
-          "OhMyRASP "
+      RuntimeException block = line().block(formBodyStream
+          ? "OhMyRASP " + line().displayName + " blocked suspicious request path"
+          : "OhMyRASP "
               + line().displayName
               + " declarative rule "
               + match.ruleId
               + " blocked "
               + match.hookName);
+      if (formBodyStream) {
+        BackportRequestHooks.noteBlock(block);
+      }
+      throw block;
     }
     return true;
   }

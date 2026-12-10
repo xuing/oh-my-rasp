@@ -26,7 +26,7 @@ import java.util.TreeSet;
  *   <li>{@code starts}: while the start prints its banner (after the transformer is registered and the loaded
  *       targets retransformed), the application thread runs a JNDI lookup, which loads the JNDI classes and so gets
  *       them rewritten on load. The start then commits; the lookup after it is blocked.
- *   <li>{@code fails-after-rewrite}: the same, and the application's standard output then refuses the banner, so the
+ *   <li>{@code fails-after-rewrite}: the same, and the application's standard error then refuses the banner, so the
  *       start fails after those classes were rewritten. The lookup after it reaches the rewritten code and must do
  *       what it does without the agent: the JDK's own naming failure (nothing listens on the port).
  *   <li>{@code during-shutdown}: the start runs from a shutdown hook, while the JVM exits. It must fail and leave
@@ -41,6 +41,7 @@ public final class RealJvmStartMain {
   private static volatile Instrumentation real;
   private static final String REMOTE = "ldap://127.0.0.1:1/Exploit";
   private static final PrintStream OUT = System.out;
+  private static final PrintStream ERR = System.err;
 
   private RealJvmStartMain() {}
 
@@ -85,14 +86,14 @@ public final class RealJvmStartMain {
     }
     boolean fail = scenario.equals("fails-after-rewrite");
     String[] loadedBefore = {"-"};
-    System.setOut(new PrintStream(new ByteArrayOutputStream()) {
+    System.setErr(new PrintStream(new ByteArrayOutputStream()) {
       @Override
       public void println(String line) {
         if (line != null && line.startsWith("[OHMYRASP] agent started")) {
           loadedBefore[0] = Boolean.toString(loaded("javax.naming.InitialContext"));
           lookup();
           if (fail) {
-            throw new IllegalStateException("the application's standard output refuses the banner");
+            throw new IllegalStateException("the application's standard error refuses the banner");
           }
         }
         super.println(line);
@@ -102,7 +103,7 @@ public final class RealJvmStartMain {
     try {
       ended = start(counted, jar);
     } finally {
-      System.setOut(OUT);
+      System.setErr(ERR);
     }
     report(ended, lookup(), registered, loadedBefore[0]);
     OUT.flush();

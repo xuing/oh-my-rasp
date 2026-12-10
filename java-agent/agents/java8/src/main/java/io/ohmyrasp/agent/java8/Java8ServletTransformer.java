@@ -91,7 +91,8 @@ public final class Java8ServletTransformer implements ClassFileTransformer {
   }
 
   private static boolean requiresReflectiveHook(ClassLoader loader) {
-    return io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader);
+    return io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)
+        || !io.ohmyrasp.agent.hook.AgentReach.reaches(loader, "io.ohmyrasp.agent.java8.Java8RaspHooks");
   }
 
   private static ClassWriter newClassWriter(ClassReader reader, boolean reflectiveHook) {

@@ -50,15 +50,15 @@ public final class OhMyRaspHooks {
   static JsonEventLogger events() { return HookEmission.events(); }
 
   /** Installs a policy programmatically; see {@link AgentRuntime#installPolicy}. */
-  public static void installPolicy(AgentPolicy policy, String agentKey) {
-    AgentRuntime.get().installPolicy(policy, agentKey);
+  public static void installPolicy(AgentPolicy p, String k) {
+    AgentRuntime.get().installPolicy(p, k);
   }
 
   // ---- HTTP request lifecycle, admission, body capture, and response inspection ----
 
-  public static void enterHttpRequest(Object request, Object response) { if (inactive()) return; RequestHooks.enterHttpRequest(request, response, false); }
-  public static boolean admitServletRequest(Object request, Object response) { if (inactive()) return true; return RequestHooks.admitServletRequest(request, response, false); }
-  public static boolean admitServletRequest(Object request, Object response, boolean genericService) { if (inactive()) return true; return RequestHooks.admitServletRequest(request, response, genericService); }
+  public static void enterHttpRequest(Object r, Object s) { if (inactive()) return; RequestHooks.enterHttpRequest(r, s, false); }
+  public static boolean admitServletRequest(Object r, Object s) { if (inactive()) return true; return RequestHooks.admitServletRequest(r, s, false); }
+  public static boolean admitServletRequest(Object r, Object s, boolean g) { if (inactive()) return true; return RequestHooks.admitServletRequest(r, s, g); }
 
   public static void beforeSyntheticHttpRequest(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h) { if (inactive()) return; RequestHooks.beforeSyntheticHttpRequest(m, u, q, p, h); }
   public static void beforeSyntheticHttpRequestWithBody(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, String b) { if (inactive()) return; RequestHooks.beforeSyntheticHttpRequestWithBody(m, u, q, p, h, b); }
@@ -69,6 +69,9 @@ public final class OhMyRaspHooks {
   public static void beforeSparkSubmitDispatch(boolean c, Object r, Class<?> a) { if (inactive()) return; RequestHooks.beforeSparkSubmitDispatch(c, r, a); }
   public static void afterYarnSubmitPrepared(Object p, Object r, Class<?> a) { if (inactive()) return; RequestHooks.afterYarnSubmitPrepared(p, r, a); }
   public static void beforeRemoteJobSubmission(String m, String d) { if (inactive()) return; RequestHooks.beforeRemoteJobSubmission(m, d); }
+  public static Object beforeParameterAccess(Object r) { if (inactive()) return null; return RequestHooks.beforeParameterAccess(r); }
+  public static void afterParameterAccess(Object t) { if (t == null) return; RequestHooks.afterParameterAccess(t); }
+  public static void afterParameterAccessExceptionally(Object t) { if (t == null) return; RequestHooks.afterParameterAccessExceptionally(t); }
   public static void exitHttpRequest() { if (inactive()) return; RequestHooks.exitHttpRequest(); }
   public static Object enterBodyRead(Object s) { if (inactive()) return null; return RequestHooks.enterBodyRead(s); }
   public static Object enterBodyRead(Object s, Buffer b) { if (inactive()) return null; return RequestHooks.enterBodyRead(s, b); }
@@ -97,9 +100,9 @@ public final class OhMyRaspHooks {
     RequestHooks.evaluateBody(context, body, snapshot);
   }
 
-  public static void beforeDataEaseFilterContinuation(String rejection, Object request) {
+  public static void beforeDataEaseFilterContinuation(String x, Object r) {
     if (inactive()) return;
-    RequestHooks.beforeDataEaseFilterContinuation(rejection, request);
+    RequestHooks.beforeDataEaseFilterContinuation(x, r);
   }
 
   public static void observeResponseBytes(byte[] bytes, int off, int len) {
@@ -141,21 +144,21 @@ public final class OhMyRaspHooks {
 
   public static void beforeSpringProcessStart(ProcessBuilder builder) { if (inactive()) return; ProcessHooks.beforeSpringProcessStart(builder); }
   public static void beforeProcessLaunch(String[] argv) { if (inactive()) return; ProcessHooks.beforeProcessLaunch(argv); }
-  public static void beforeProcessEnv(Map<?, ?> environment) { if (inactive()) return; ProcessHooks.beforeProcessEnv(environment); }
+  public static void beforeProcessEnv(Map<?, ?> e) { if (inactive()) return; ProcessHooks.beforeProcessEnv(e); }
 
-  public static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
+  public static void beforeProcessBuilderStart(ProcessBuilder b) {
     if (inactive()) return;
     if (HookEmission.detectionDisabled()) return;
-    beforeProcessBuilderStart(processBuilder, HookSupport.stackTraceClassNames());
+    beforeProcessBuilderStart(b, HookSupport.stackTraceClassNames());
   }
 
-  public static void beforeProcessBuilderStart(ProcessBuilder processBuilder, List<String> stackClassNames) {
+  public static void beforeProcessBuilderStart(ProcessBuilder b, List<String> s) {
     if (inactive()) return;
-    ProcessHooks.beforeProcessBuilderStart(processBuilder, stackClassNames);
+    ProcessHooks.beforeProcessBuilderStart(b, s);
   }
 
-  public static void beforeRuntimeExecString(String command) { if (inactive()) return; ProcessHooks.beforeRuntimeExecString(command); }
-  public static void beforeRuntimeExecArray(String[] command) { if (inactive()) return; ProcessHooks.beforeRuntimeExecArray(command); }
+  public static void beforeRuntimeExecString(String c) { if (inactive()) return; ProcessHooks.beforeRuntimeExecString(c); }
+  public static void beforeRuntimeExecArray(String[] c) { if (inactive()) return; ProcessHooks.beforeRuntimeExecArray(c); }
   public static void beforeWebshellCommand(String command) { if (inactive()) return; ProcessHooks.beforeWebshellCommand(command); }
   public static void beforeWebshellLdPreload(String name, String value) { if (inactive()) return; ProcessHooks.beforeWebshellLdPreload(name, value); }
 
@@ -217,8 +220,8 @@ public final class OhMyRaspHooks {
   public static void beforeUrlOpen(Object url) { if (inactive()) return; NetworkHooks.beforeUrlOpen(url); }
   public static void beforeDnsLookup(String host) { if (inactive()) return; NetworkHooks.beforeDnsLookup(host); }
   public static void beforeJndiLookup(Object name) { if (inactive()) return; NetworkHooks.beforeJndiLookup(name); }
-  public static void beforeJndiProviderLookup(String url, Object provider, String operation) { if (inactive()) return; NetworkHooks.beforeJndiProviderLookup(url, provider, operation); }
-  public static void onJndiRoute(String url, String operation) { if (inactive()) return; NetworkHooks.onJndiRoute(url, operation); }
+  public static void beforeJndiProviderLookup(String url, Object provider, String op) { if (inactive()) return; NetworkHooks.beforeJndiProviderLookup(url, provider, op); }
+  public static void onJndiRoute(String url, String op) { if (inactive()) return; NetworkHooks.onJndiRoute(url, op); }
   public static void beforeJaasConfig(Object config) {}
   public static void beforeJaasConfigEntry(Object loginModuleName, Object options) {}
   public static void beforeClassLoaderUrl(Object url) {}
@@ -230,15 +233,15 @@ public final class OhMyRaspHooks {
   public static void beforeRmiCodebaseLoader(URL[] urls) { if (inactive()) return; NetworkHooks.beforeRmiCodebaseLoader(urls); }
   public static void beforeSpringConfigLocation(Object location) { if (inactive()) return; NetworkHooks.beforeSpringConfigLocation(location); }
   public static void beforeSpringConfigLocations(Object locations) { if (inactive()) return; NetworkHooks.beforeSpringConfigLocations(locations); }
-  public static void beforeJmxMBeanInvoke(Object mbeanName, String operationName, Object arguments) { if (inactive()) return; NetworkHooks.beforeJmxMBeanInvoke(mbeanName, operationName, arguments); }
-  public static void beforeResolvedJmxInvoke(Object mbeanName, String operationName, Object arguments) { if (inactive()) return; NetworkHooks.beforeResolvedJmxInvoke(mbeanName, operationName, arguments); }
+  public static void beforeJmxMBeanInvoke(Object mbeanName, String operationName, Object args2) { if (inactive()) return; NetworkHooks.beforeJmxMBeanInvoke(mbeanName, operationName, args2); }
+  public static void beforeResolvedJmxInvoke(Object mbeanName, String operationName, Object args2) { if (inactive()) return; NetworkHooks.beforeResolvedJmxInvoke(mbeanName, operationName, args2); }
 
   // ---- File access, mutation, upload, directory listing, archive, and XML/XXE ----
 
   public static void beforeJmxStreamWrite(String path, int write) { if (inactive()) return; FileHooks.beforeJmxStreamWrite(path, write); }
-  public static void beforeUnixChannelWrite(Path path, int directoryFd, boolean write) { if (inactive()) return; FileHooks.beforeUnixChannelWrite(path, directoryFd, write); }
-  public static void beforeJmxChannelWrite(Path path, int directoryFd, boolean write) { if (inactive()) return; FileHooks.beforeJmxChannelWrite(path, directoryFd, write); }
-  public static void beforeArgumentFileExpansion(Object arguments) { if (inactive()) return; FileHooks.beforeArgumentFileExpansion(arguments); }
+  public static void beforeUnixChannelWrite(Path path, int dfd, boolean write) { if (inactive()) return; FileHooks.beforeUnixChannelWrite(path, dfd, write); }
+  public static void beforeJmxChannelWrite(Path path, int dfd, boolean write) { if (inactive()) return; FileHooks.beforeJmxChannelWrite(path, dfd, write); }
+  public static void beforeArgumentFileExpansion(Object args2) { if (inactive()) return; FileHooks.beforeArgumentFileExpansion(args2); }
   public static void beforeStreamFileRead(String path, String hook) { if (inactive()) return; FileHooks.beforeStreamFileRead(path, hook); }
   public static void beforeFileRead(String path) { if (inactive()) return; FileHooks.beforeFileRead(path); }
   public static void beforeFileReadObject(Object file) { if (inactive()) return; FileHooks.beforeFileReadObject(file); }
@@ -248,25 +251,25 @@ public final class OhMyRaspHooks {
   public static void beforeWindowsStreamWrite(String path, int writeAccess) { if (inactive()) return; FileHooks.beforeWindowsStreamWrite(path, writeAccess); }
   public static void beforeFileWriteObject(Object file) { if (inactive()) return; FileHooks.beforeFileWriteObject(file); }
   public static void beforeFileDelete(Object file) { if (inactive()) return; FileHooks.beforeFileDelete(file); }
-  public static void beforeFileDeletePath(String value, String operation) { if (inactive()) return; FileHooks.beforeFileDeletePath(value, operation); }
+  public static void beforeFileDeletePath(String value, String op) { if (inactive()) return; FileHooks.beforeFileDeletePath(value, op); }
   public static void captureDirectoryWalk(Object walker, Path path) { if (inactive()) return; FileHooks.captureDirectoryWalk(walker, path); }
   public static Object beginDirectoryVisit(Object walker, Path path) { if (inactive()) return null; return FileHooks.beginDirectoryVisit(walker, path); }
   public static void beforeDirectoryList(Object file) { if (inactive()) return; FileHooks.beforeDirectoryList(file); }
   public static void beforeDirectoryList(Object file, List<String> stackClassNames) { if (inactive()) return; FileHooks.beforeDirectoryList(file, stackClassNames); }
   public static void afterFileList(String[] entries, String path) { if (inactive()) return; FileHooks.afterFileList(entries, path); }
   public static void afterDirectoryOpen(DirectoryStream<?> opened, Path path, boolean relativeApi) { if (inactive()) return; FileHooks.afterDirectoryOpen(opened, path, relativeApi); }
-  public static void beforeDispatcherInclude(Object dispatcher, String function) { if (inactive()) return; FileHooks.beforeDispatcherInclude(dispatcher, function); }
-  public static void beforeInclude(String url, String realPath, String function) { if (inactive()) return; FileHooks.beforeInclude(url, realPath, function); }
+  public static void beforeDispatcherInclude(Object dispatcher, String fnc) { if (inactive()) return; FileHooks.beforeDispatcherInclude(dispatcher, fnc); }
+  public static void beforeInclude(String url, String realPath, String fnc) { if (inactive()) return; FileHooks.beforeInclude(url, realPath, fnc); }
   public static void afterMultipartAccess(Object source, Object result, boolean iterator) { if (inactive()) return; FileHooks.afterMultipartAccess(source, result, iterator); }
   public static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) { if (inactive()) return; FileHooks.afterMultipartLookup(result, request, kind, bulk); }
   public static void inspectMultipartFilename(String filename, boolean archiveOnly) { if (inactive()) return; FileHooks.inspectMultipartFilename(filename, archiveOnly); }
   public static void beforeFileUpload(String filename) { if (inactive()) return; FileHooks.beforeFileUpload(filename); }
-  public static void beforeWebdavUpload(String source, String destination, String method) { if (inactive()) return; FileHooks.beforeWebdavUpload(source, destination, method); }
-  public static void beforeRenameObject(Object source, Object destination) { if (inactive()) return; FileHooks.beforeRenameObject(source, destination); }
-  public static void beforeRename(String source, String destination) { if (inactive()) return; FileHooks.beforeRename(source, destination); }
-  public static void beforeLinkObject(Object source, Object destination, String type) { if (inactive()) return; FileHooks.beforeLinkObject(source, destination, type); }
-  public static void beforeLink(String source, String destination, String type) { if (inactive()) return; FileHooks.beforeLink(source, destination, type); }
-  public static void beforeUnixFileOpen(Path path, boolean read, int directoryFd) { if (inactive()) return; FileHooks.beforeUnixFileOpen(path, read, directoryFd, false, false); }
+  public static void beforeWebdavUpload(String source, String dest, String method) { if (inactive()) return; FileHooks.beforeWebdavUpload(source, dest, method); }
+  public static void beforeRenameObject(Object source, Object dest) { if (inactive()) return; FileHooks.beforeRenameObject(source, dest); }
+  public static void beforeRename(String source, String dest) { if (inactive()) return; FileHooks.beforeRename(source, dest); }
+  public static void beforeLinkObject(Object source, Object dest, String type) { if (inactive()) return; FileHooks.beforeLinkObject(source, dest, type); }
+  public static void beforeLink(String source, String dest, String type) { if (inactive()) return; FileHooks.beforeLink(source, dest, type); }
+  public static void beforeUnixFileOpen(Path path, boolean read, int dfd) { if (inactive()) return; FileHooks.beforeUnixFileOpen(path, read, dfd, false, false); }
 
   public static void beforeUnixFileOpen(
       Path path, boolean read, int directoryFd, boolean noFollowFinal, boolean creatingNew) {
@@ -312,13 +315,13 @@ public final class OhMyRaspHooks {
   public static void beforeXmlEntity(String name, Object source) { if (inactive()) return; FileHooks.beforeXmlEntity(name, source); }
   public static Object beginAttachmentReference(String id) { if (inactive()) return null; return FileHooks.beginAttachmentReference(id); }
   public static void beforeUrlDataSource(Object url) { if (inactive()) return; FileHooks.beforeUrlDataSource(url); }
-  public static void beforeXmlAttachmentReference(String mechanism, String href) { if (inactive()) return; FileHooks.beforeXmlAttachmentReference(mechanism, href); }
+  public static void beforeXmlAttachmentReference(String mech2, String href) { if (inactive()) return; FileHooks.beforeXmlAttachmentReference(mech2, href); }
   public static void beforeXxeFileRead(String path) { if (inactive()) return; FileHooks.beforeXxeFileRead(path); }
   public static void beforeWebshellFileWrite(String path, String content) { if (inactive()) return; FileHooks.beforeWebshellFileWrite(path, content); }
 
   // ---- Deserialization, XMLDecoder, RMI bind, and runtime repairs ----
 
-  public static void beforeRmiRegistryBind(String operation, String bindingName, Object remote) { if (inactive()) return; DeserializationHooks.beforeRmiRegistryBind(operation, bindingName, remote); }
+  public static void beforeRmiRegistryBind(String op, String bn, Object remote) { if (inactive()) return; DeserializationHooks.beforeRmiRegistryBind(op, bn, remote); }
 
   public static void beforeRmiRegistryBind(
       String operation, String bindingName, Object remote, List<String> stackClassNames) {
@@ -332,7 +335,7 @@ public final class OhMyRaspHooks {
     DeserializationHooks.beforeSyntheticRmiRegistryBind(operation, bindingName, remoteClassName, stackClassNames);
   }
 
-  public static void beforeJwtVerificationFailure(String mechanism, Object failure) {}
+  public static void beforeJwtVerificationFailure(String mech2, Object failure) {}
   public static void beforeDeserializationClass(String className) { if (inactive()) return; DeserializationHooks.beforeDeserializationClass(className); }
   static void beforeSerialFilterClass(String className, ObjectInputStream stream) { DeserializationHooks.beforeSerialFilterClass(className, stream); }
   public static boolean isDangerousDeserialization(String className) { return DeserializationHooks.isDangerousDeserialization(className); }
@@ -343,16 +346,16 @@ public final class OhMyRaspHooks {
   public static void beforeObjectInputStream(Object inputStream) {}
   public static void afterObjectInputStreamConstruction(ObjectInputStream stream, Object input) { if (inactive()) return; DeserializationHooks.afterObjectInputStreamConstruction(stream, input); }
   public static void beforeServletObjectRead(ObjectInputStream stream) { if (inactive()) return; DeserializationHooks.beforeServletObjectRead(stream); }
-  public static void beforeSessionDeserialization(String sessionId, String mechanism) { if (inactive()) return; DeserializationHooks.beforeSessionDeserialization(sessionId, mechanism); }
+  public static void beforeSessionDeserialization(String sessionId, String mech2) { if (inactive()) return; DeserializationHooks.beforeSessionDeserialization(sessionId, mech2); }
   public static void beforePolymorphicType(String parser, String className) { if (inactive()) return; DeserializationHooks.beforePolymorphicType(parser, className); }
   public static void beforeFastjsonClassResource(String resource) { if (inactive()) return; DeserializationHooks.beforeFastjsonClassResource(resource); }
-  public static void beforeProtocolClassInstantiation(String protocol, String className, Object arguments) { if (inactive()) return; }
+  public static void beforeProtocolClassInstantiation(String protocol, String className, Object args2) { if (inactive()) return; }
   public static void beforeOpenWireThrowable(Class<?> selected) { if (inactive()) return; DeserializationHooks.beforeOpenWireThrowable(selected); }
-  public static void beforeHttpInvokerDeserialization(String mechanism) {}
+  public static void beforeHttpInvokerDeserialization(String mech2) {}
   public static void beforeHttpInvokerRead(Object exporter) { if (inactive()) return; DeserializationHooks.beforeHttpInvokerRead(exporter); }
   public static void beforeHessianType(String type) {}
   public static void beforeHessianAllocation(Class<?> selected, String basis) { if (inactive()) return; DeserializationHooks.beforeHessianAllocation(selected, basis); }
-  public static void beforeXmlRpcSerializableValue(String mechanism) {}
+  public static void beforeXmlRpcSerializableValue(String mech2) {}
   public static void beforeXmlRpcObjectRead(ObjectInputStream stream) { if (inactive()) return; DeserializationHooks.beforeXmlRpcObjectRead(stream); }
   public static void beforeJavaBeansStatement(Object statement) { if (inactive()) return; DeserializationHooks.beforeJavaBeansStatement(statement); }
   public static Object[] beforeXmlDecoderInvoke(Object[] arguments, Method method, Object target) { if (inactive()) return arguments; return DeserializationHooks.beforeXmlDecoderInvoke(arguments, method, target); }
@@ -366,11 +369,11 @@ public final class OhMyRaspHooks {
   public static void beforeJavaCompilationSource(String compiler, Object source) { if (inactive()) return; ExpressionHooks.beforeJavaCompilationSource(compiler, source); }
   public static void beforeJavaCompilationUnits(Object units) { if (inactive()) return; ExpressionHooks.beforeJavaCompilationUnits("javac", units); }
   public static void beforeJavaCompilationUnits(String compiler, Object units) { if (inactive()) return; ExpressionHooks.beforeJavaCompilationUnits(compiler, units); }
-  public static void beforeEval(String function, String code) { if (inactive()) return; ExpressionHooks.beforeEval(function, code); }
+  public static void beforeEval(String fnc, String code) { if (inactive()) return; ExpressionHooks.beforeEval(fnc, code); }
   public static void beforeRuntimeLoad(String path) { if (inactive()) return; ExpressionHooks.beforeRuntimeLoad(path); }
-  public static void beforeLoadLibrary(String function, String path, boolean windows) { if (inactive()) return; ExpressionHooks.beforeLoadLibrary(function, path, windows); }
-  public static void beforeWebshellEval(String function, String code) { if (inactive()) return; ExpressionHooks.beforeWebshellEval(function, code); }
-  public static void beforeWebshellCallable(String function) { if (inactive()) return; ExpressionHooks.beforeWebshellCallable(function); }
+  public static void beforeLoadLibrary(String fnc, String path, boolean windows) { if (inactive()) return; ExpressionHooks.beforeLoadLibrary(fnc, path, windows); }
+  public static void beforeWebshellEval(String fnc, String code) { if (inactive()) return; ExpressionHooks.beforeWebshellEval(fnc, code); }
+  public static void beforeWebshellCallable(String fnc) { if (inactive()) return; ExpressionHooks.beforeWebshellCallable(fnc); }
 
   // ---- Package-private helpers kept on OhMyRaspHooks for tests and Warmup ----
 

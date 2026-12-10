@@ -870,13 +870,16 @@ final class BackportDeserExpressionHooks {
     if (value.length() == 0) {
       return null;
     }
+    boolean localUrl = io.ohmyrasp.agent.net.OutboundUrlRules.isFileOrJarFileUrl(value);
+    String effectiveBasis = localUrl && io.ohmyrasp.agent.net.OutboundUrlRules.isProtectedHostFileUrl(value)
+        ? "protected_host_entity" : localUrl ? "local_entity" : basis;
     if (value.startsWith("\\\\") || value.startsWith("//")) {
       return new Finding(
           rule("xxe_external_entity_protocol"),
           96,
           "XML external entity reached a " + line().displayName + " parser with SMB/UNC source",
           "entity",
-          String.valueOf(name) + " " + value, basis);
+          String.valueOf(name) + " " + value, effectiveBasis);
     }
     String scheme = uriScheme(value);
     if (scheme.length() == 0 || !isXxeExternalScheme(scheme)) {
@@ -887,7 +890,7 @@ final class BackportDeserExpressionHooks {
         xxeConfidence(scheme),
         "XML external entity reached a " + line().displayName + " parser with protocol " + scheme,
         "entity",
-        String.valueOf(name) + " " + abbreviate(value, 1200), basis);
+        String.valueOf(name) + " " + abbreviate(value, 1200), effectiveBasis);
   }
 
   static String xmlEntitySystemId(Object source) {

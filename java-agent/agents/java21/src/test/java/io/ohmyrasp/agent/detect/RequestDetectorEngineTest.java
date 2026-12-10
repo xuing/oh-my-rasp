@@ -236,7 +236,7 @@ final class RequestDetectorEngineTest {
             Map.of(),
             Map.of("user-agent", "JUnit", "authorization", basic("tomcat", "tomcat")));
 
-    var result = engine.detectRequest(context);
+    var result = java.util.Optional.of(engine.detectRequestEntryChain(context).get(0));
 
     assertAlgorithm(result, "request_default_credential");
     assertEquals("tomcat-manager-default", result.orElseThrow().details().get("credentialId"));
@@ -255,7 +255,7 @@ final class RequestDetectorEngineTest {
             Map.of("j_username", List.of("weblogic"), "j_password", List.of("Oracle@123")),
             Map.of("user-agent", "JUnit"));
 
-    var result = engine.detectRequest(context);
+    var result = java.util.Optional.of(engine.detectRequestEntryChain(context).get(0));
 
     assertAlgorithm(result, "request_default_credential");
     assertEquals("weblogic-lab-default", result.orElseThrow().details().get("credentialId"));
@@ -1409,12 +1409,86 @@ final class RequestDetectorEngineTest {
     assertEquals("/admin", result.orElseThrow().details().get("decoded"));
   }
 
+
+  @Test
+  void ignoresAnAbsoluteUrlEmbeddedInAPathSegment() {
+    var result =
+        engine.detectRequest(
+            requestUri(
+                "/jenkins/administrativeMonitor/hudson.diagnosis.ReverseProxySetupMonitor/"
+                    + "testForReverseProxySetup/http%3A%2F%2Flocalhost%3A34779%2Fjenkins%2Fmanage%2F/"));
+
+    assertTrue(result.isEmpty(), String.valueOf(result));
+  }
+
   @Test
   void detectsDuplicateSlashAuthBypassShape() {
     var result = engine.detectRequest(requestUri("//admin"));
 
     assertAlgorithm(result, "request_path_confusion");
     assertEquals("/admin", result.orElseThrow().details().get("decoded"));
+  }
+
+  @Test
+  void detectsLeadingTrailingAndInteriorDuplicateSlashControlPaths() {
+    for (String uri : new String[] {"/admin//", "//admin/users", "/foo//admin"}) {
+      assertAlgorithm(engine.detectRequest(requestUri(uri)), "request_path_confusion");
+    }
+  }
+
+  @Test
+  void duplicateSlashNeedsARealSchemeForTheEmbeddedUrlException() {
+    // A "://" that no URL scheme introduces does not shelter the duplicate slash behind it.
+    assertAlgorithm(
+        engine.detectRequest(requestUri("/a/x y://admin//users")), "request_path_confusion");
+    assertAlgorithm(engine.detectRequest(requestUri("/admin//users")), "request_path_confusion");
+    // A real scheme does: the embedded absolute URL runs to the end of the path.
+    assertTrue(engine.detectRequest(requestUri("/p/http://h/q//r")).isEmpty());
+  }
+
+  @Test
+  void derivedContextsKeepTheDispatcherTypeOfTheirDispatch() {
+    // Regression: a FORWARD dispatch judged through a derived body-parameters view is still not judged
+    // for path confusion, because the derivation carries the dispatcher type over.
+    var forward =
+        new io.ohmyrasp.agent.model.RequestContext(
+            "GET", "/ctx/prefix/../target", "", java.util.Map.of(), java.util.Map.of(), "",
+            false, false, null, "FORWARD", false);
+    var derived = forward.withFormBody().withParameters(java.util.Map.of(), false);
+    assertEquals("FORWARD", derived.dispatcherType());
+    assertTrue(engine.detectRequest(derived).isEmpty());
+  }
+
+  @Test
+  void anAlertOnlyMatchDoesNotEndTheRequestChain() {
+    var request =
+        new io.ohmyrasp.agent.model.RequestContext(
+            "GET",
+            "/management/console",
+            "valueReference=x",
+            java.util.Map.of(
+                "valueReference",
+                java.util.List.of("exec(java.lang.Runtime.getRuntime(),'touch /tmp/x')")),
+            java.util.Map.of("user-agent", "JUnit", "authorization", basic("admin", "admin")));
+    var chain = engine.detectRequestEntryChain(request);
+    assertEquals("request_default_credential", chain.get(0).algorithm());
+    assertTrue(chain.size() > 1, "the chain continues past the alert-only credential match");
+    // The first-match consumer sees the deciding rule behind it, never the alert-only one. (On a
+    // credential control path the dynamic-script-config rule precedes the expression rule in the chain,
+    // so it is the one that decides this input.)
+    String deciding = engine.detectRequest(request).orElseThrow().algorithm();
+    org.junit.jupiter.api.Assertions.assertNotEquals("request_default_credential", deciding);
+    // Without the credential header the deciding rule is the same.
+    var plain =
+        new io.ohmyrasp.agent.model.RequestContext(
+            "GET",
+            "/management/console",
+            "valueReference=x",
+            java.util.Map.of(
+                "valueReference",
+                java.util.List.of("exec(java.lang.Runtime.getRuntime(),'touch /tmp/x')")),
+            java.util.Map.of("user-agent", "JUnit"));
+    assertEquals(deciding, engine.detectRequest(plain).orElseThrow().algorithm());
   }
 
   @Test

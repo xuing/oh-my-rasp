@@ -53,6 +53,10 @@ ids = ["deserialization_cluster_message", "deserialization_jms_object_message", 
        "deserialization_remoting_transport", "deserialization_signed_object", "deserialization_webflow_state"]
 
 [[primary]]
+reason = "a protected-file entity is stopped as xxe_protocol before the parser's file open; making xxe_file the leading rule needs xxe_protocol disabled, which the case control schema cannot express"
+ids = ["xxe_file"]
+
+[[primary]]
 reason = "needs a third-party library on the driver's class path whose classes the hook instruments (fastjson, Hessian, a polymorphic JSON or XML binder, ActiveMQ OpenWire, Apache XML-RPC, Spring remoting or Spring context, args4j, MyBatis, Spark or YARN, DataEase)"
 ids = ["deserialization_fastjson_resource_url", "deserialization_hessian_type", "deserialization_http_invoker",
        "deserialization_polymorphic_type", "deserialization_protocol_class", "deserialization_xmlrpc_serialized",

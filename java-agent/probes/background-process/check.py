@@ -19,12 +19,12 @@ def main():
         run = subprocess.run(["java", "-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block", "-Dohmyrasp.control=none",
                               f"-Dohmyrasp.log={log}", "-Dohmyrasp.log.sync=true", f"-javaagent:{agent}",
                               "-cp", work, "BackgroundProcessCheck"],
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if run.returncode:
-            raise SystemExit(run.stdout)
+            raise SystemExit(run.stdout + run.stderr)
         events = [json.loads(line) for line in log.read_text().splitlines()]
         started = any(e.get("event", "").endswith("-agent-start") for e in events)
-        if not started and "[OHMYRASP] agent started with ASM transformer" not in run.stdout:
+        if not started and "[OHMYRASP] agent started with ASM transformer" not in run.stderr:
             raise SystemExit("Agent startup record missing")
         if any(e.get("kind") == "detection" or e.get("event") == "ohmyrasp-detection" for e in events):
             raise SystemExit("Ordinary background job produced a detection")

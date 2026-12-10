@@ -456,6 +456,9 @@ final class FileHooks {
 
   static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) {
     RequestHooks.dispatch().multipartResult(request, result, kind, bulk);
+    if (kind == MultipartFilename.SERVLET_REQUEST) {
+      RequestHooks.adoptAfterMultipartLookup(request);
+    }
   }
 
   static void inspectMultipartFilename(String filename, boolean archiveOnly) {

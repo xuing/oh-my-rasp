@@ -26,6 +26,18 @@ public final class Java17RaspHooks {
     BackportHooks.afterHttpRequest();
   }
 
+  public static Object beforeParameterAccess(Object request) {
+    return BackportHooks.beforeParameterAccess(request);
+  }
+
+  public static void afterParameterAccess(Object token) {
+    BackportHooks.afterParameterAccess(token);
+  }
+
+  public static void afterParameterAccessExceptionally(Object token) {
+    BackportHooks.afterParameterAccessExceptionally(token);
+  }
+
   public static Object enterBodyRead(Object source) {
     return BackportHooks.enterBodyRead(source);
   }

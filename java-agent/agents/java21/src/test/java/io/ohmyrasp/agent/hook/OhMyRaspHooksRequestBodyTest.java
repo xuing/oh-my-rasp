@@ -130,8 +130,12 @@ final class OhMyRaspHooksRequestBodyTest {
   @Test
   void aFormTheContainerParsedCountsAsABody() {
     System.setProperty("ohmyrasp.block", "true");
-    OhMyRaspHooks.enterHttpRequest(new FormRequest(Map.of("note", new String[] {"hunter2-Secret"},
-        "cmd", new String[] {"127.0.0.1; id"})), new OhMyRaspHooksPolicyTest.FakeResponse());
+    FormRequest request = new FormRequest(Map.of("note", new String[] {"hunter2-Secret"},
+        "cmd", new String[] {"127.0.0.1; id"}));
+    OhMyRaspHooks.enterHttpRequest(request, new OhMyRaspHooksPolicyTest.FakeResponse());
+    OhMyRaspHooks.beforeParameterAccess(request);
+    request.getParameter("cmd");
+    OhMyRaspHooks.afterParameterAccess(new Object());
     assertThrows(OhMyRaspBlockException.class,
         () -> OhMyRaspHooks.beforeProcessBuilderStart(new ProcessBuilder("sh", "-c", "echo 127.0.0.1; id")));
     String recorded = eventText();
@@ -155,6 +159,11 @@ final class OhMyRaspHooksRequestBodyTest {
       Map<String, String[]> all = new java.util.LinkedHashMap<>(parameters);
       all.put("lang", new String[] {"en"});
       return all;
+    }
+    public String getParameter(String name) {
+      if ("lang".equals(name)) return "en";
+      String[] values = parameters.get(name);
+      return values == null || values.length == 0 ? null : values[0];
     }
     public Enumeration<String> getHeaderNames() { return Collections.enumeration(List.of("content-type")); }
     public String getHeader(String name) {

@@ -49,7 +49,7 @@ final class OutsideRequestScopeTest {
   }
 
   /**
-   * A remote class, a remote Spring configuration, a remote DTD or entity and the cloud metadata address follow the
+   * A remote class, a remote Spring configuration, a remote DTD or entity is request-only, while the cloud metadata address follows the
    * setting, as the backports blocked them on main: a queued message or a worker can choose each of them.
    */
   @Test
@@ -58,8 +58,6 @@ final class OutsideRequestScopeTest {
       {"ssrf_aws", null},
       {"ssrf_aws", "http_transport_acquire"},
       {"ssrf_cloud_metadata", null},
-      {"xxe_protocol", "parser_url_open"},
-      {"xxe_external_entity_protocol", null},
       {"classloader_remote", "url_class_definition"},
       {"classloader_remote", "rmi_codebase_loader_selection"},
       {"classloader_remote_codebase", null},
@@ -82,6 +80,32 @@ final class OutsideRequestScopeTest {
     for (String[] row : requestOnly) {
       assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope(row[0], row[1]), row[0] + "/" + row[1]);
     }
+  }
+
+
+  /** Compilation rules and the benign write and local-entity bases are request-only; exploit shapes stay context. */
+  @Test
+  void compilationsAndSelectedBasesAreRequestOnly() {
+    String[][] requestOnly = {
+      {"java_compile_runtime", null},
+      {"java_compile_runtime_execution", null},
+      {"script_runtime", "script_evaluation"},
+      {"command_execution_exploit_primitive", "script_evaluation"},
+      {"writeFile_script", "deployment_artifact"},
+      {"file_script_write", "deployment_artifact"},
+      {"writeFile_script", "source_webroot"},
+      {"file_script_write", "source_webroot"},
+      {"xxe_protocol", "local_entity"},
+      {"xxe_external_entity_protocol", "local_entity"},
+    };
+    for (String[] row : requestOnly) {
+      assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope(row[0], row[1]), row[0] + "/" + row[1]);
+    }
+    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("writeFile_script", "path_traversal"));
+    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("file_script_write", "webroot_script"));
+    assertEquals(OutsideRequest.REQUEST_ONLY, OutsideRequest.scope("xxe_protocol", "parser_url_open"));
+    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("xxe_protocol", "protected_host_entity"));
+    assertEquals(OutsideRequest.CONTEXT, OutsideRequest.scope("xxe_external_entity_protocol", "protected_host_entity"));
   }
 
   /** A frame of a listed SDK class, or of a class nested in one, names the client; a longer name does not. */
@@ -125,17 +149,13 @@ final class OutsideRequestScopeTest {
       {"file_sensitive_read", null},
       {"writeFile_script", null},
       {"file_script_write", null},
-      {"java_compile_runtime", null},
-      {"java_compile_runtime_execution", null},
       {"jdbc_mysql_deserialization", null},
       {"xml_decoder_runtime", null},
       {"ssrf_common", null},
       {"command_dnslog", null},
       {"command_config_listener", null},
       {"command_execution_exploit_primitive", "configured_listener"},
-      // General-purpose scripts, database routines and scheduled shell jobs start processes on purpose too.
-      {"script_runtime", "script_evaluation"},
-      {"command_execution_exploit_primitive", "script_evaluation"},
+      // Database routines and scheduled shell jobs start processes on purpose too.
       {"command_execution_exploit_primitive", "database_stack"},
       {"command_execution_shell_meta", "scheduled_script"},
       {"archive_traversal", null},

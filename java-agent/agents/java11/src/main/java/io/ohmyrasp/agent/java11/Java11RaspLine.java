@@ -14,7 +14,8 @@ public final class Java11RaspLine extends BackportLine {
   }
 
   public RuntimeException block(String message) {
-    return new Java11RaspBlockException(message);
+    RuntimeException block = new Java11RaspBlockException(message);
+    return block;
   }
 
   public boolean isBlock(Throwable thrown) {

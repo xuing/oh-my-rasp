@@ -112,4 +112,9 @@ public abstract class BackportLine {
     }
     return line;
   }
+
+  /** One hook of this request decided to block: the denial is sticky for the request; see BackportRequestHooks. */
+  protected static void noteBlock(RuntimeException block) {
+    BackportRequestHooks.noteBlock(block);
+  }
 }

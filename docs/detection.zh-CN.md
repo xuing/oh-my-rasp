@@ -55,7 +55,7 @@ ASM hook at sink
 
 **阶段 1：在 sink 处植入 ASM hook。** `OhMyRaspTransformer` 与 `HookRegistry` 在类加载或重转换期间改写 JVM 字节码，在危险的 JDK 与框架调用点前插入检测逻辑。典型插桩点包括 `ProcessBuilder.start`、`Runtime.exec`、`InitialContext.lookup`、`ObjectInputStream.resolveClass`、`FileInputStream`/`FileOutputStream`、`DriverManager.getConnection`、`ZipEntry.getName`、`ScriptEngine.eval` 与 `Base64$Decoder.decode0`。主线（`agents/java21`）由 `HookRegistry.defaults()` 注册全部 hook 模块；回溯线（`agents/java8`、`agents/java11`、`agents/java17`）各自注册 ASM transformer，统一调用 `:shared` 模块 `io.ohmyrasp.agent.backport` 中的 `BackportHooks`。完整模块表见 [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md)。业务源码无需任何修改。
 
-**阶段 2：`RequestContext` 参数关联。** 在 HTTP 请求入口（兼容 `javax.servlet` 与 `jakarta.servlet`）填充 `ThreadLocal<RequestContext>`。到达 sink 时，检测器调用 `RequestContext.hasParameterIn(value)` 检查操作数是否包含请求参数或应用已读取的请求体内容（见[请求体](#请求体)），从而执行**污点推断（请求参数子串关联）**，而非字节码级数据流污点追踪。SQL 注入与 OS 命令注入需确认参数关联或命中结构特征后才会升级为 95 严重度。
+**阶段 2：`RequestContext` 参数关联。** 在 HTTP 请求入口（兼容 `javax.servlet` 与 `jakarta.servlet`）填充 `ThreadLocal<RequestContext>`；对表单或 multipart 请求体，入口状态先只含查询串参数，直到应用自身请求参数。到达 sink 时，检测器调用 `RequestContext.hasParameterIn(value)` 检查操作数是否包含请求参数或应用已读取的请求体内容（见[请求体](#请求体)），从而执行**污点推断（请求参数子串关联）**，而非字节码级数据流污点追踪。SQL 注入与 OS 命令注入需确认参数关联或命中结构特征后才会升级为 95 严重度。
 
 **阶段 3：`StackWalker` 调用栈分析。** `OhMyRaspHooks` 在 sink 调用处捕获实时 `StackWalker` 调用栈（`RETAIN_CLASS_REFERENCE`、`SHOW_REFLECT_FRAMES`）。`detectCommand` 检索表达式引擎栈帧（OGNL、MVEL、SpEL、Groovy、JEXL、Nashorn、Velocity、Jiffle、XStream）、可执行监听器栈帧（Solr `RunExecutableListener`）、配置启动器栈帧与反射反序列化栈帧，据此区分 Struts2/OGNL、XStream 或正常业务发起的 `ProcessBuilder.start`，并调整算法标签与置信度。
 
@@ -87,11 +87,12 @@ ASM hook at sink
 
 **请求之内。** 满足以下任一条件即视为带有请求证据：当前线程正在服务 HTTP 请求；hook 将发起该操作的请求带到了执行线程上（请求提交的 HTTP 客户端调用、请求触发的目录遍历、请求关联的 XML 附件读取）；或 hook 本身持有 HTTP 请求（Spark/YARN 角色检查、DataEase 过滤器继续分发、Servlet 入口）。此类命中在 `block` 模式下无论运行在哪个线程都会阻断。
 
-**请求之外**按证据性质分为三类：
+**请求之外**按证据性质分为四类：
 
 - **固有利用（Intrinsic）：无论 `outside_request` 取值如何一律阻断。** 参数本身就是利用，正常后台任务不会产生，因此 `outside_request=log` 不会将其关闭。
-- **上下文相关（Context-dependent）：遵循 `outside_request` 设置。** 敏感文件读取、向 Web 根目录写脚本、从远程 URL 加载类或 Spring 配置、远程 DTD/实体、访问云元数据地址等操作，队列消费者或后台任务可能受不可信数据驱动，因此默认阻断；设为 `log` 时改为只记录并放行。
-- **仅请求内（Request-only）：请求之外无论设置如何一律只记录。** 仅包含两类：主线特有的 `ssrf_protocol`、`ssrf_obfuscate` 与 `ssrf_userinput`；以及云厂商自身凭据客户端对实例元数据地址的访问（见下）。请求之内两者均正常阻断。
+- **上下文相关（Context-dependent）：遵循 `outside_request` 设置。** 敏感文件读取、向部署 Web 根目录或 `../` 后写脚本、从远程 URL 加载类或 Spring 配置、命名受保护宿主机文件的 XML 实体、访问云元数据地址等操作，队列消费者或后台任务可能受不可信数据驱动，因此默认阻断；设为 `log` 时改为只记录并放行。
+- **仅请求内（Request-only）：请求之外无论设置如何一律只记录。** JDK 的 JMX RMI 连接器解析自身注册表（`jmx_connector_lookup`，见下表）；以及主线特有的 `ssrf_protocol`、`ssrf_obfuscate` 与 `ssrf_userinput`；云厂商自身凭据客户端对实例元数据地址的访问（见下）；构建工具的 Java 编译和通用脚本引擎的普通进程启动；无路径穿越的 WAR、JAR 或类写入（`deployment_artifact`）；唯一 Web 根目录段是名为 `webapp` 且无被服务请求的源码目录的写入（`source_webroot`）；以及除命名受保护宿主机文件之外的所有 XML 外部实体。请求之内均正常阻断。
+- **仅告警（Alert-only）：请求内外都只记录，绝不凭自身阻断。** 证据值得保留，但合法使用过于常见。主线上只有显式选择该发现且动作是 `block` 的策略规则仍能阻断；旧版与强制阻断开关不能。
 
 **云凭据客户端。** 云 SDK 启动时会访问实例元数据地址获取凭据。当调用栈包含 [`OutsideRequest`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/rules/OutsideRequest.java) 所列云厂商类（`CLOUD_METADATA_CLIENTS`，涵盖 AWS SDK 1.x/2.x、GCP Compute Engine、Azure Managed Identity/MSAL4J、阿里云 ECS RAM、腾讯云 CVM 与华为云元数据客户端，均在已发布 SDK JAR 上核对过）且无请求证据时，该访问改为只记录而不阻断；业务代码直接访问元数据地址仍会阻断。信任边界在于匹配依据为类名：业务应用若自带同名类，可在请求之外让自身的元数据访问降为只记录而不阻断；但只要存在请求证据，无论调用栈如何都会阻断。脱离 SDK 栈帧（如异步 HTTP 客户端事件循环）发起的访问不触发该豁免，仍遵循 `outside_request` 设置。
 
@@ -99,7 +100,7 @@ ASM hook at sink
 |---|---|---|---|---|
 | `base64_avx512_tail_underflow` | `base64_avx512_tail_underflow` | 符合尾部越界形态的 Base64 输入 | block | 专门针对 JDK 解码器缺陷的输入形态，正常数据不会误触。 |
 | `deserialization_*` | `deserialization_gadget_class`、`deserialization_hessian_type`、`deserialization_protocol_class`、`deserialization_fastjson_resource_url` | 解码器选中名单类、非 `Throwable` OpenWire 构造器、URL 形态 Fastjson 类资源，或 Hessian/XML-RPC/Spring HTTP Invoker 读取 | block | 流中出现名单利用链类本身即是攻击。 |
-| `jndi_disable_all`、`jndi_jaas_config` | `jndi_remote_lookup`、`jaas_jndi_remote_provider` | 查找名称为远程命名 URL（`ldap://`、`rmi://` 等） | block | URL 上下文会解析远程引用与工厂，是 JNDI 注入原语；通过 provider URL 和相对名称的常规目录查询不匹配。 |
+| `jndi_disable_all`、`jndi_jaas_config` | `jndi_remote_lookup`、`jaas_jndi_remote_provider` | 查找名称为远程命名 URL（`ldap://`、`rmi://` 等） | block；由 JDK 自身 JMX RMI 连接器发起的 `rmi://` 查找（`jmx_connector_lookup`）仅记录 | URL 上下文会解析远程引用与工厂，是 JNDI 注入原语；通过 provider URL 和相对名称的常规目录查询不匹配。JMX 客户端的 `service:jmx:rmi:///jndi/rmi://...` URL 会让连接器解析其自身注册表，属于协议自身行为而非攻击者选择的名称：请求之内仍正常阻断。 |
 | `command_common` | `command_execution_exploit_primitive`（`command_arguments`） | 典型利用原语的进程参数（反弹 shell、下载并管道给 shell、`cat /etc/passwd`） | block | 明确的攻击 shell 语法。 |
 | `command_spring_remote_init` | `command_execution_exploit_primitive`（`remote_bean_init_dispatch`） | Spring 将来自 HTTP XML 的初始化器分发到 `ProcessBuilder.start` | block | 具备清晰产品利用链特征的调用栈。 |
 | （无） | `command_execution_exploit_primitive`（`object_deserialization`、`xml_deserialization`） | 反序列化器栈帧之下启动进程 | block | 利用链已经执行。 |
@@ -108,26 +109,30 @@ ASM hook at sink
 | `ssrf_protocol`（`attachment_file_open`） | `file_sensitive_read`（`attachment_file_open`） | CXF XOP 附件引用打开宿主机文件 | block | 正常 MTOM 文档不指定本地文件。 |
 | `request_jwt_verification_failure` | `request_jwt_verification_failure` | DataEase 拒绝凭据后仍继续分发请求 | block | Hook 持有请求本身，属于请求之内。 |
 | `ssrf_aws` | `ssrf_cloud_metadata` | 目标为云元数据地址 | 按设置；云凭据客户端则 log | 后台工作线程可能消费不可信目标；云 SDK 凭据客户端栈帧降为仅请求内。 |
-| `xxe_protocol` | `xxe_external_entity_protocol` | 通过协议拉取 XML 外部实体 | 按设置 | 队列 XML 可能携带远程实体；主动拉取配置 DTD 的导入任务可设为 `log` 或使用本地 catalog。 |
+| `xxe_protocol` | `xxe_external_entity_protocol` | 通过协议拉取 XML 外部实体 | log（仅请求内）；命名受保护宿主机文件的实体（`protected_host_entity`）遵循设置且默认阻断 | 程序会在请求之外自行获取远程 schema 和 DTD；受保护宿主机文件实体是 Solr CVE-2017-12629 的载荷形态。 |
 | `classloader_remote`（`url_class_definition`、`rmi_codebase_loader_selection`） | `classloader_remote_codebase` | 从远程 URL 定义类或 RMI codebase 加载器 | 按设置 | 消息消费者可能取自不可信数据；主动加载远程插件的启动代码可设为 `log`。 |
 | `spring_remote_config` | （无） | 从远程位置加载 Spring 配置 | 按设置 | 远程应用上下文是 ActiveMQ OpenWire（CVE-2023-46604）在无 HTTP 请求时的载荷。 |
 | `ssrf_protocol`、`ssrf_obfuscate` | （无） | 危险协议（`ftp:`、`ldap:`、`jar:` 等）或 `java.net.URI` 无法解析的 URL | log（仅请求内） | 仅主线存在，定时任务与类加载可能合法触发。 |
 | `ssrf_userinput` | （无） | 请求输入选择内部目标；请求之外仅剩重定向或托管策略候选 | log（仅请求内） | 仅主线存在，请求之外没有请求输入。 |
 | `readFile_unwanted` | `file_sensitive_read` | 受保护宿主机文件：账户库、`/proc/self/environ` 与 `cmdline`、SSH 密钥（[`HostReadPath.isProtectedHostFile`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/file/HostReadPath.java)） | 按设置 | 资产盘点任务可能会读取 `/etc/passwd`。 |
-| `writeFile_script`、`xml_decoder_webshell` | `file_script_write`、`xml_decoder_script_file_write` | 向 Web 根目录或 `../` 后写入脚本、归档或类（[`ScriptFileWrite`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/file/ScriptFileWrite.java)） | 按设置 | 部署工具会写入此类文件；Tomcat 自身 WAR 解包与 JSP 编译已按不可伪造证据豁免（见[宿主机写入与归档条目](#宿主机写入与归档条目)）。 |
-| `java_compile_runtime` | `java_compile_runtime_execution` | 触达运行时执行原语的 Java 源码 | 按设置 | 代码生成工具会编译此类源码。 |
+| `writeFile_script` | `file_script_write` | 向 Web 根目录或 `../` 后写入脚本、归档或类（[`ScriptFileWrite`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/file/ScriptFileWrite.java)） | 遵循设置；`deployment_artifact` 与 `source_webroot` 仅记录（仅请求内） | `../` 后或部署 Web 根目录中的脚本取决于操作由谁发起；无路径穿越的 WAR、JAR 或类，以及唯一 Web 根目录段是名为 `webapp` 的源码目录的文件，是请求之外普通的构建和测试写入。Tomcat 自身 WAR 解包与 JSP 编译已按不可伪造证据豁免（见[宿主机写入与归档条目](#宿主机写入与归档条目)）。 |
+| `xml_decoder_webshell` | `xml_decoder_script_file_write` | 写脚本文件的 XMLDecoder 对象图 | 按设置 | 取决于文档来源。 |
+| `java_compile_runtime` | `java_compile_runtime_execution` | 触达运行时执行原语的 Java 源码 | log（仅请求内） | 构建与代码生成工具会在请求之外编译此类源码。 |
 | `xml_decoder_runtime` | `xml_decoder_runtime_execution` | 调用运行时原语的 XMLDecoder 对象图（见 [XMLDecoder 对象图](#xmldecoder-object-graphs)） | 按设置 | 取决于文档来源。 |
 | `jdbc_mysql_deserialization`、`jdbc_h2_init`、`sql_h2_code_execution`、`sql_derby_code_execution` | `jdbc_mysql_deserialization`、`jdbc_h2_code_execution`、`jdbc_derby_code_loading` | 驱动选项触发代码执行或反序列化的 JDBC URL 或语句 | 按设置 | 连接池 URL 来自配置。 |
 | `ssrf_common`、`dns_blacklist`、`command_dnslog` | （无） | 目标为已知回连探测域名 | 按设置 | 属于信誉名单而非利用本身。 |
 | `command_error`、`command_config_listener` | `command_execution_exploit_primitive`（`configured_listener`） | 畸形 shell 语法或 Solr 可执行监听器启动进程 | 按设置 | 属于配置机制，取决于配置者。 |
-| 进程启动下的 `script_runtime`、`javascript_runtime`（`script_evaluation`） | `command_execution_exploit_primitive`（`script_evaluation`、`database_stack`）、`command_execution_shell_meta`（`scheduled_script`） | Groovy/JavaScript/`javax.script` 脚本、数据库 Java 例程或 XXL-JOB 执行器启动进程 | 按设置 | 脚本与定时执行器本身会启进程，但 H2 控制台与 XXL-JOB 同样无 Servlet 请求证据。 |
+| 进程启动下的 `script_runtime`、`javascript_runtime`（`script_evaluation`） | `command_execution_exploit_primitive`（`script_evaluation`） | Groovy/JavaScript/`javax.script` 脚本启动进程 | log（仅请求内）；在 Elasticsearch 脚本服务中运行的脚本（`search_script_evaluation`）遵循设置且默认阻断 | 构建脚本会在请求之外启动 `git` 等普通进程；Elasticsearch 脚本服务本身即攻击面且没有 Servlet 请求。 |
+| （无） | `command_execution_exploit_primitive`（`database_stack`）、`command_execution_shell_meta`（`scheduled_script`） | 数据库 Java 例程或 XXL-JOB 执行器启动进程 | 按设置 | 存储例程与定时执行器本身会启进程，但 H2 控制台与 XXL-JOB 同样无 Servlet 请求证据。 |
 | `el_runtime`、`spel_runtime`、`ognl_*`、`jexl_runtime`、`script_runtime`、`javascript_runtime`、`template_runtime`、`xpath_runtime` | `el_runtime_execution`、`jexl_runtime_execution`、`script_engine_runtime_execution` | 触达运行时原语的表达式或脚本文本 | 按设置 | 配置脚本可能有意调用运行时 API。 |
 | `archive_traversal`、`jmx_file_write`、`jmx_remote_config`、`writeFile_generated_script` | `archive_entry_traversal_write`、`jmx_script_file_write`、`jmx_remote_config_source`、`file_generated_plot_script_command` | 逃逸根目录的归档条目、JMX 写文件/加载远程配置或生成脚本 | 按设置 | 恢复与管理任务可能有意执行。 |
 | `xxe_file` | `file_sensitive_read`（解析器自身文件打开） | XML 解析器通过实体读取受保护宿主机文件 | 按设置 | 配置的本地实体可能指向此类文件；回溯线按文件读取判定。 |
 | `sql_policy` | `sql_statement_injection`、`sql_identifier_injection`（`mapper_substitution_at_jdbc`） | 注入 SQL 结构（截断字面量、恒真析取等）或引入 SQL 控制的 MyBatis 原始替换 | 按设置 | 报表和迁移脚本可能有意执行。 |
 | `writeFile_reflect`、`writeFile_config_path` | （无） | 反射栈写 JSP 或运行时配置持久化写入不安全路径 | 按设置 | 仅主线存在，代码生成器和配置存储会合法写盘。 |
 | `directory_unwanted`、`directory_reflect`、`command_reflect` | （无） | 需策略显式选中的目录列举与反射进程调用规则 | 按设置 | 仅主线存在，默认不开启。 |
-| 请求规则（`request_*`、`*_userinput`、`fileUpload_*` 等） | 请求规则家族 | 请求输入 | 无命中 | 没有请求输入时无从判定（除非 hook 携带了请求）。 |
+| `fileUpload_multipart_html` | `fileUpload_multipart_html` | multipart 上传文件名是 HTML 文档 | 仅告警 | 应用正常业务会上传 HTML；发现只记录，仅主线显式 `block` 策略可阻断。 |
+| `request_default_credential` | `request_default_credential` | 管理路径上的已知默认凭据 | 仅告警 | 应用自身测试与运维登录会使用默认凭据；发现只记录，仅主线显式 `block` 策略可阻断。 |
+| 其他请求规则（`request_*`、`*_userinput`、`fileUpload_*` 等） | 请求规则家族 | 请求输入 | 无命中 | 没有请求输入时无从判定（除非 hook 携带了请求）。 |
 
 **双引擎差异。** 上表描述各引擎发现命中后的处置，并不意味着两条引擎覆盖完全相同。主线上 Derby SQL 代码加载（`sql_derby_code_execution`）、JMX 规则和 `writeFile_generated_script` 仅在请求内检查；Jiffle 进程栈仅在回溯线识别，两边内置的表达式引擎列表略有差异。运行时修复（Elasticsearch LZ4 边界隔离、JMX 异常显示修复）不属于检测命中，在每条线路上只看 `mode`。
 
@@ -136,7 +141,7 @@ ASM hook at sink
 - 云端：在控制台防护配置页设置应用或环境的 `protection.hardening.outside_request`，通过策略 `config.hardening.outside_request` 下发并随策略撤回而失效；未配置的环境继承所属应用。
 - 宿主机：由守护进程控制台或运维人员写入控制文件顶层 `outside_request`；缺省或 `null` 时回退到启动值（系统属性、环境变量、烘焙属性，Java 21/25 还支持 agent 参数，详见[配置项](agent.zh-CN.md#配置项)）。
 
-任一方设为 `log` 即只记录不阻断，但不会关停固有利用阻断，也不会覆盖请求内阻断；设为 `log` 后，即便是动作标为 `block` 的策略规则或旧版 `ohmyrasp.block` / `ohmyrasp.force_block` 开关也不会在请求之外阻断上下文相关命中。规则用例覆盖了请求内外与 `log` 设置（[RULE-CASES.md](../java-agent/docs/RULE-CASES.md)）。
+任一方设为 `log` 即只记录不阻断，但不会关停固有利用阻断，也不会覆盖请求内阻断；设为 `log` 后，即便是动作标为 `block` 的策略规则或旧版 `ohmyrasp.block` / `ohmyrasp.force_block` 开关也不会在请求之外阻断上下文相关命中。仅告警发现同样不响应这些开关；唯一例外是主线策略显式选择该发现并以 `block` 动作阻断。规则用例覆盖了请求内外与 `log` 设置（[RULE-CASES.md](../java-agent/docs/RULE-CASES.md)）。
 
 ## 覆盖率数据
 
@@ -189,9 +194,11 @@ Hook 家族、检测能力、算法签名、验收场景数量与按 JDK 分布�
 
 所有版本线仅在应用自身读取请求体时旁路记录读取返回值，绝不主动消费流，因此应用从未读取的请求体不会被检查。
 
+**表单与 multipart 参数。** 对非 GET/HEAD 且 Content-Type 为表单或 multipart 的请求，Agent 在入口不调用任何参数或 part 访问器，因为 Servlet 规范会让首次访问消费并解析请求体；入口状态仅包含查询串参数。应用自身的 `getParameter`、`getParameterValues`、`getParameterMap` 或 `getParameterNames` 正常返回后，Agent 才采纳容器刚刚解析出的参数表，并重新运行输入发生变化的请求规则；阻断会抛进应用自己的参数调用。若应用改为直接读取请求体，表单键值仍按[字段提取](#请求体)所述从已记录字节中提取。multipart 文件与 part 观测继续走既有 multipart hook：两条引擎的入口本身都不再触发 multipart 解析。 直接继承 HTTP 请求包装类的子类即使用自己的映射返回参数，也会触发上述检查。更深层的子类若重写访问器且不委托调用，则超出该范围。
+
 **插桩范围。** 插桩直接父类为 `javax.servlet.ServletInputStream` 或 `jakarta.servlet.ServletInputStream` 的类所声明的读方法（`read`、`readLine`、`readAllBytes`、`readNBytes`、`read(ByteBuffer)`），覆盖 Tomcat `CoyoteInputStream`、Jetty `HttpInput`、Undertow `ServletInputStreamImpl`、Spring `ContentCachingInputStream`，以及 Tomcat 直接读字符缓冲的 `CoyoteReader`（[RequestBodyVisitor](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/RequestBodyVisitor.java)，验证过的容器版本见 [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md)）。不插桩 `skip`/`transferTo`/`available`/`mark`/`reset` 以及引导加载器和 OSGi 加载器的类。
 
-**计数规则。** 每个请求仅绑定第一个返回数据的流或 reader；嵌套独立请求分发各自拥有独立记录器；外层包装器与底层流只记一次，Agent 入口查参触发的内部读取不计入；改写不新增分支和栈图帧，保持异常表顺序与字节码验证通过。
+**计数规则。** 每个请求仅绑定第一个返回数据的流或 reader；嵌套独立请求分发各自拥有独立记录器；外层包装器与底层流只记一次，Agent 自身检查过程中的内部读取不计入；改写不新增分支和栈图帧，保持异常表顺序与字节码验证通过。
 
 **保留内容。** [RequestBody](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/RequestBody.java) 每请求最多保留前 8192 字节/字符，到达 `Content-Length`、EOF 或上限即停止记录。仅记录 JSON、`application/x-www-form-urlencoded`、`text/*`、XML、JavaScript、YAML、GraphQL 或无 `Content-Type` 的请求体；不记录 multipart、`application/octet-stream` 与带 `Content-Encoding` 的请求体。请求结束时以零覆盖缓冲区并释放引用，不留存任何体数据。
 

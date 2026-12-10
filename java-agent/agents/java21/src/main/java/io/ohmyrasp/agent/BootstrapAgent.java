@@ -245,10 +245,8 @@ public final class BootstrapAgent {
             + ", mode="
             + describeMode();
     String logTarget = logger.logTarget();
-    if ("stderr".equals(logTarget)) {
+    if (!"none".equals(logTarget)) {
       System.err.println(startupMessage);
-    } else if (!"none".equals(logTarget)) {
-      System.out.println(startupMessage);
     }
   }
 
@@ -278,7 +276,8 @@ public final class BootstrapAgent {
       }
       String name = loaded.getName();
       if (hookRegistry.isRetransformTarget(name) || multipartOwners.contains(loaded) || JdbcSqlMethod.isJdbcImplementation(loaded)
-          || io.ohmyrasp.agent.http.RequestBodyVisitor.loadedTarget(loaded)) {
+          || io.ohmyrasp.agent.http.RequestBodyVisitor.loadedTarget(loaded)
+          || io.ohmyrasp.agent.http.ServletParameterVisitor.loadedTarget(loaded)) {
         // Recorded first: a retransformation that fails half-way may still have rewritten the class.
         retransformed.add(loaded);
         try {

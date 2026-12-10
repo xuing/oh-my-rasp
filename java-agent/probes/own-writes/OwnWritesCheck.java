@@ -21,7 +21,6 @@ public final class OwnWritesCheck {
       if (!HttpTransportCheck.blocked(failure)) throw failure;
       denied = true;
     }
-    System.out.println("row,denied," + denied + ",created," + Files.exists(target));
-    System.out.println("done");
+    System.out.println("row,denied," + denied + ",created," + Files.exists(target) + ",done");
   }
 }

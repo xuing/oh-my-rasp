@@ -37,13 +37,14 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
     try {
       boolean loadedJdbc = JdbcSqlMethod.isJdbcImplementation(classBeingRedefined);
       boolean skip = shouldSkip(className);
-      if (skip && !loadedJdbc && loader == null) return null;
+      if (skip && !loadedJdbc && loader == null && !className.startsWith("javax/servlet/")) return null;
       // Before the class is read, so a class file this ASM cannot read is reported as a failed transform too.
       probe = HookMissProbe.of(className, registry, loader);
       ClassReader reader = new ClassReader(classfileBuffer);
       boolean jdbc = loadedJdbc || JdbcSqlMethod.directJdbcInterface(reader.getInterfaces());
       boolean multipartCaller = loader != null && io.ohmyrasp.agent.http.MultipartFilenameVisitor.multipartCaller(reader);
-      if (skip && !jdbc && !multipartCaller && !io.ohmyrasp.agent.http.MultipartFilenameVisitor.mentionsGetter(reader)) return null;
+      if (skip && !jdbc && !io.ohmyrasp.agent.http.ServletParameterVisitor.matches(reader.getSuperName(), reader.getInterfaces())
+          && !multipartCaller && !io.ohmyrasp.agent.http.MultipartFilenameVisitor.mentionsGetter(reader)) return null;
       if (Boolean.getBoolean("ohmyrasp.debug") && registry.isDirectTarget(className)) {
         System.err.println("[OHMYRASP] transforming hook target " + className);
       }

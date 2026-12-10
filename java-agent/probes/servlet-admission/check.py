@@ -29,6 +29,21 @@ def main():
             fixture = Path(work) / source.name
             fixture.write_text(source.read_text().replace("import javax.servlet", f"import {namespace}.servlet"))
             subprocess.run(["javac", "-cp", cp, "-d", work, fixture], check=True)
+            deferred = Path(work) / "DeferredServletCheck.java"
+            deferred.write_text(source.with_name(deferred.name).read_text().replace("import javax.servlet", f"import {namespace}.servlet"))
+            subprocess.run(["javac", "-cp", cp, "-d", work, deferred], check=True)
+            control = Path(work) / "reports.json"
+            control.write_text(json.dumps({"mode": "block", "custom_rules": [{"id": "report_label", "hook": "request",
+                "when": [{"field": "request.param.label", "op": "equals", "value": "sample"}], "action": "block"}]}))
+            evidence = Path(work) / "reports.jsonl"
+            subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", f"-Dohmyrasp.control={control}",
+                            "-Dohmyrasp.mode=block", f"-Dohmyrasp.log={evidence}", "-Dohmyrasp.log.sync=true",
+                            "-cp", cp, "DeferredServletCheck"], check=True, timeout=45)
+            decisions = [json.loads(line) for line in evidence.read_text().splitlines()]
+            if sum(e.get("algorithm") == "report_label" and e.get("action") == "block" for e in decisions) != 2:
+                raise SystemExit(f"missing {namespace} declarative form denials")
+            if not any(e.get("algorithm", "").endswith("request_default_credential") and e.get("action") == "log" for e in decisions):
+                raise SystemExit(f"missing {namespace} credential advisory")
             for mode in ("block", "monitor"):
                 log = Path(work) / f"{mode}.jsonl"
                 subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.control=none",

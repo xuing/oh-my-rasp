@@ -101,3 +101,38 @@ rule = "writeFile_script"
 [case.backport]
 effect = "block"
 rule = "file_script_write"
+
+
+[[case]]
+name = "jsp-in-source-webapp-outside-request"
+kind = "attack"
+via = "sink"
+op = "file.write"
+args = { path = "{tmp}/target/tests/webapp/hello.jsp", content = "<%= 1 %>" }
+
+[case.primary]
+effect = "log"
+rule = "writeFile_script"
+why = "outside a request a file whose only web-root segment is a source directory named webapp only records"
+
+[case.backport]
+effect = "log"
+rule = "file_script_write"
+why = "outside a request a file whose only web-root segment is a source directory named webapp only records"
+
+[[case]]
+name = "war-in-webapps-outside-request"
+kind = "attack"
+via = "sink"
+op = "file.write"
+args = { path = "{tmp}/webapps/myapp.war", content = "web archive" }
+
+[case.primary]
+effect = "log"
+rule = "writeFile_script"
+why = "a WAR without path traversal is deployment output outside a request, so this case only records"
+
+[case.backport]
+effect = "log"
+rule = "file_script_write"
+why = "a WAR without path traversal is deployment output outside a request, so this case only records"

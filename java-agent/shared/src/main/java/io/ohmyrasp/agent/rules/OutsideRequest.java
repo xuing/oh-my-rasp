@@ -19,15 +19,23 @@ import java.util.Locale;
  *       reaching the process API, a product exploit chain).
  *       It blocks in block mode whatever {@code outside_request} says.
  *   <li>{@link #CONTEXT}: a sensitive operation whose meaning depends on who asked (a protected host file read, a
- *       script written into a web root, a class or Spring configuration loaded from a remote URL, a remote DTD or
- *       entity, a connection to the cloud metadata address). It follows {@code outside_request}: block by default,
- *       {@code log} when the operator says so.
+ *       script written into a deployment web root or behind {@code ../}, a class or Spring configuration loaded
+ *       from a remote URL, a protected host file named by an XML entity, a connection to the cloud metadata address). It follows
+ *       {@code outside_request}: block by default, {@code log} when the operator says so.
  *   <li>{@link #REQUEST_ONLY}: blocks only with request evidence and logs outside a request whatever the setting says.
- *       Two kinds: the primary's {@code ssrf_protocol}, {@code ssrf_obfuscate} and {@code ssrf_userinput}, rules
+ *       Kinds: the JDK's JMX RMI connector resolving its own registry for a client's
+ *       {@code service:jmx:rmi:///jndi/rmi://...} URL ({@code jmx_connector_lookup}), the protocol's own plumbing
+ *       rather than an attacker-chosen name; the primary's {@code ssrf_protocol}, {@code ssrf_obfuscate} and {@code ssrf_userinput}, rules
  *       defined against a request that the backports do not have and that only logged outside one before this
  *       setting existed ({@code ssrf_obfuscate} reports any URL {@code java.net.URI} cannot parse, a JAR path with a
- *       space included); and a connection to the cloud metadata address made by a cloud provider's own credential or
- *       metadata client ({@link #scopeHere}).
+ *       space included); a connection to the cloud metadata address made by a cloud provider's own credential or
+ *       metadata client ({@link #scopeHere}); build-tool compilations and general-purpose script-engine process
+ *       launches, which ordinary programs perform outside a request; individual file-write findings whose decision
+ *       basis names a build artifact or a source directory; and XML entity findings except one naming a protected
+ *       host file.
+ *   <li>{@link #ALERT_ONLY}: recorded inside and outside a request and never blocks on its own. On the primary line
+ *       an explicit policy rule selecting the finding with {@code block} is the operator's opt-in and still blocks;
+ *       legacy and force flags do not.
  * </ul>
  *
  * <p><b>Trust boundary of the cloud client allowance.</b> The client is recognised by a frame of a listed class on
@@ -60,6 +68,8 @@ public final class OutsideRequest {
   public static final int INTRINSIC = 1;
   /** Blocks only with request evidence: logs outside a request whatever {@code outside_request} says. */
   public static final int REQUEST_ONLY = 2;
+  /** Recorded inside and outside a request, and never blocks on its own. */
+  public static final int ALERT_ONLY = 3;
 
   /**
    * Rule ids (primary) and families (backport, without the line prefix) whose every finding is intrinsic. Each is
@@ -95,6 +105,19 @@ public final class OutsideRequest {
     // Request input selecting an internal destination; outside a request only a redirect or a managed policy's
     // destination-only candidate reaches it.
     "ssrf_userinput",
+    // Build tools compile sources outside a request.
+    "java_compile_runtime",
+    "java_compile_runtime_execution",
+    // Programs fetch remote schemas and DTDs themselves outside a request; a protected host file is the exception
+    // by basis below.
+    "xxe_protocol",
+    "xxe_external_entity_protocol",
+  };
+
+  /** Rules whose findings are evidence worth recording, never enough to stop an operation on their own. */
+  private static final String[] ALERT_ONLY_RULES = {
+    "fileUpload_multipart_html",
+    "request_default_credential",
   };
 
   /** Rule ids and families whose finding is a connection to the cloud metadata address. */
@@ -168,15 +191,30 @@ public final class OutsideRequest {
     // javax.script: script_evaluation), a database Java routine (database_stack) and an XXL-JOB executor's shell job
     // (scheduled_script) start processes on purpose as well: those follow the setting.
     {"expression_evaluation", Integer.valueOf(INTRINSIC)},
+    // A general-purpose script engine starting an ordinary process: build tools do this themselves outside a request.
+    // Elasticsearch's script service is the attack surface itself, so its search_script_evaluation basis is absent
+    // here and stays context.
+    {"script_evaluation", Integer.valueOf(REQUEST_ONLY)},
+    // A WAR, JAR or class write with no traversal, and a write whose only web-root segment is a source directory
+    // merely named webapp: build and test code does both. A script behind ../ or in a
+    // deployment web root — a root a request was served from included — stays context.
+    {"deployment_artifact", Integer.valueOf(REQUEST_ONLY)},
+    {"source_webroot", Integer.valueOf(REQUEST_ONLY)},
+    // An XML entity that names a protected host file: the Solr CVE-2017-12629 payload reads /etc/passwd this way.
+    {"protected_host_entity", Integer.valueOf(CONTEXT)},
     // A managed policy's destination-only egress candidate.
     {"destination_only", Integer.valueOf(REQUEST_ONLY)},
+    // The JDK's JMX RMI connector resolving its own registry: a JMX client's service URL is the protocol's own
+    // plumbing, not an attacker-chosen name, so outside a request it only records.
+    {"jmx_connector_lookup", Integer.valueOf(REQUEST_ONLY)},
   };
 
   private OutsideRequest() {}
 
   /**
    * The class of a finding of {@code rule} (a primary rule id, or a backport family without the line prefix) made on
-   * {@code basis} (its {@code decision_basis}, or null): {@link #CONTEXT}, {@link #INTRINSIC} or {@link #REQUEST_ONLY}.
+   * {@code basis} (its {@code decision_basis}, or null): {@link #CONTEXT}, {@link #INTRINSIC}, {@link #REQUEST_ONLY}
+   * or {@link #ALERT_ONLY}.
    */
   public static int scope(String rule, String basis) {
     if (basis != null) {
@@ -188,6 +226,9 @@ public final class OutsideRequest {
     }
     if (rule == null) {
       return CONTEXT;
+    }
+    if (contains(ALERT_ONLY_RULES, rule)) {
+      return ALERT_ONLY;
     }
     if (contains(INTRINSIC_RULES, rule)) {
       return INTRINSIC;
@@ -244,10 +285,14 @@ public final class OutsideRequest {
   }
 
   /**
-   * Whether a finding of class {@code scope} may block: always with request evidence; outside a request, an intrinsic
-   * finding always, a request-only finding never, a context-dependent one when {@code outsideRequestBlocks}.
+   * Whether a finding of class {@code scope} may block on its own: an alert-only finding never; every other class
+   * with request evidence. Outside a request, an intrinsic finding always, a request-only finding never, a
+   * context-dependent one when {@code outsideRequestBlocks}.
    */
   public static boolean mayBlock(int scope, boolean requestEvidence, boolean outsideRequestBlocks) {
+    if (scope == ALERT_ONLY) {
+      return false;
+    }
     if (requestEvidence || scope == INTRINSIC) {
       return true;
     }

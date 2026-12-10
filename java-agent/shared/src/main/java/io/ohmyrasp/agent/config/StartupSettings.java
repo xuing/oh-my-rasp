@@ -28,7 +28,7 @@ import java.util.Properties;
  *   <li>{@code standalone}, {@code mode}, {@code outside_request}, and {@code control} honor only
  *       baked values (a missing baked {@code control} disables polling instead of falling back to
  *       world-writable {@code /tmp/ohmyrasp-control.json}).
- *   <li>external {@code log} overrides may redirect output (e.g. to a file or {@code stdout}) but
+ *   <li>external {@code log} overrides may redirect output (e.g. to a file or the {@code stdout} alias of standard error) but
  *       may never silence logging ({@code none}/{@code off}/{@code disabled}); a baked
  *       {@code log=none} remains respected.
  * </ul>

@@ -36,6 +36,27 @@ public final class RequestBodyCapture {
 
   // ---- lifetime, from the engines' servlet entry and exit ------------------------------------------------------
 
+  private static final ThreadLocal<RuntimeException> PARAMETER_DENIAL = new ThreadLocal<RuntimeException>();
+
+  public static void rememberParameterDenial(RuntimeException block) {
+    if (PARAMETER_DENIAL.get() == null) PARAMETER_DENIAL.set(block);
+  }
+
+  public static RuntimeException parameterDenial() {
+    return PARAMETER_DENIAL.get();
+  }
+
+  public static void clearParameterDenial() {
+    PARAMETER_DENIAL.remove();
+  }
+
+  /** Called before a servlet multipart lookup can consume or return any parts. */
+  public static void beforePartLookup() {
+    if (io.ohmyrasp.agent.hook.HookActivation.inactive()) return;
+    RuntimeException block = parameterDenial();
+    if (block != null) throw block;
+  }
+
   /**
    * A servlet dispatch was entered on this thread and is being inspected: reads from now until
    * {@link #applicationEntered} are the agent's own (a parameter lookup can make the container read a form
