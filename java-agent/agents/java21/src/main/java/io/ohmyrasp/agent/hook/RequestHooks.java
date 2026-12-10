@@ -28,7 +28,6 @@ import java.util.Enumeration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -180,7 +179,10 @@ final class RequestHooks {
     else EMITTED_REQUEST_FINDINGS.remove();
   }
 
-  /** Emits a request finding unless this dispatch already emitted the same finding key. */
+  private static final Predicate<String> ALREADY_RECORDED = new Predicate<>() {
+    @Override public boolean test(String algorithm) { return true; }
+  };
+
   private static void emitRequestFinding(Optional<Detection> detection, int fallbackOrdinal, long started) {
     if (detection.isEmpty()) {
       HookEmission.emitTimed(detection, fallbackOrdinal, started);
@@ -188,9 +190,9 @@ final class RequestHooks {
     }
     Set<List<Object>> emitted = EMITTED_REQUEST_FINDINGS.get().peek();
     List<Object> key = findingKey(detection.orElseThrow());
-    if (emitted.contains(key)) return;
+    Predicate<String> duplicate = emitted.contains(key) ? ALREADY_RECORDED : null;
     try {
-      if (HookEmission.emitTimed(detection, fallbackOrdinal, started)) emitted.add(key);
+      if (HookEmission.emitTimed(detection, duplicate, fallbackOrdinal, started)) emitted.add(key);
     } catch (OhMyRaspBlockException blocked) {
       emitted.add(key);
       throw blocked;
@@ -692,7 +694,7 @@ final class RequestHooks {
     long started = System.nanoTime();
     try {
       SemanticHooks.probeRequestBody(context, snapshot.text());
-      BodyFindings seen = BodyFindings.of(body, context);
+      BodyFindings seen = BodyFindings.of(body);
       AgentPolicy policy = HookEmission.policy();
       // The request rules read the body's values where they read parameters: with the request's own, and alone,
       // so that a parameter's match does not hide a body field's inside one rule.
@@ -737,31 +739,16 @@ final class RequestHooks {
   }
 
   /**
-   * The body findings one request has reported, per dispatch and policy, and the finding the servlet entry of a
-   * dispatch reported for the request without its body: kept on the request's body recorder, which drops them
-   * when the request ends.
+   * Body receipts are kept on the request's recorder, per dispatch and policy. Admission receipts belong
+   * to the current dispatch frame. A receipt suppresses a repeated log after the current policy has decided.
    */
   private static final class BodyFindings {
     private final Set<List<Object>> reported = new HashSet<>();
-    private final Map<RequestContext, Set<List<Object>>> admitted = new IdentityHashMap<>();
 
-    static BodyFindings of(RequestBody body, RequestContext context) {
-      BodyFindings seen = body.engineState instanceof BodyFindings kept ? kept : new BodyFindings();
+    static BodyFindings of(RequestBody body) {
+      if (body.engineState instanceof BodyFindings seen) return seen;
+      BodyFindings seen = new BodyFindings();
       body.engineState = seen;
-      if (!seen.admitted.containsKey(context)) {
-        // What the servlet entry reported for this dispatch's request without its body: the chain's first finding,
-        // when the policy and the runtime switches let it be reported.
-        RequestContext withoutBody = new RequestContext(
-            context.method(), context.uri(), context.query(), context.parameters(), context.headers(), "",
-            false, false, null, context.dispatcherType(), context.outermostDispatch());
-        // Everything the entry chain emitted for this request without its body: the leading alert-only
-        // findings and the first deciding finding alike, so a body decision reports none of them again.
-        Set<List<Object>> emitted = new HashSet<>();
-        for (Detection chainFinding : DETECTORS.detectRequestEntryChain(withoutBody)) {
-          if (reportable(chainFinding)) emitted.add(key(chainFinding));
-        }
-        seen.admitted.put(context, emitted);
-      }
       return seen;
     }
 
@@ -770,26 +757,18 @@ final class RequestHooks {
     }
 
     void emitOnce(Detection found, RequestContext context, AgentPolicy policy, long started) {
-      List<Object> finding = key(found);
-      if (admitted.get(context).contains(finding)) return;
+      List<Object> finding = findingKey(found);
+      // The current policy can differ from the one used at admission. Only an actual receipt
+      // in this dispatch can establish that admission already handled this finding.
+      boolean admitted = DISPATCH.inRequest() && EMITTED_REQUEST_FINDINGS.get().peek().contains(finding);
       List<Object> once = List.of(finding, new Identity(context), new Identity(policy));
-      if (reported.contains(once)) return;
+      Predicate<String> duplicate = admitted || reported.contains(once) ? ALREADY_RECORDED : null;
       try {
-        if (HookEmission.emitTimed(Optional.of(found), -1, started)) reported.add(once);
+        if (HookEmission.emitTimed(Optional.of(found), duplicate, -1, started)) reported.add(once);
       } catch (OhMyRaspBlockException blocked) {
         reported.add(once);
         throw blocked;
       }
-    }
-
-    private static boolean reportable(Detection found) {
-      AgentRuntime.ControlState runtime = AgentRuntime.get().state();
-      return runtime.detectionEnabled() && runtime.isAlgorithmEnabled(found.algorithm())
-          && !runtime.policy().evaluate(found, runtime.policyAgentKey()).ignored();
-    }
-
-    private static List<Object> key(Detection found) {
-      return List.of(found.algorithm(), found.details());
     }
   }
 

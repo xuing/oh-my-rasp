@@ -218,6 +218,26 @@ final class OhMyRaspHooksRequestBodyTest {
   }
 
   @Test
+  void bodyInspectionDoesNotInventAnEntryReceiptAfterPolicyChanges() {
+    byte[] body = "{\"report\":\"weekly\"}".getBytes(StandardCharsets.UTF_8);
+    var request = new AgentRequest("POST", "/admin/reports", "application/json", body.length, "nacos-server");
+    try {
+      OhMyRaspHooks.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.parse("""
+          {"rules":[{"algorithm":"request_internal_identity","action":"ignore"}]}
+          """), "reporting");
+      OhMyRaspHooks.enterHttpRequest(request, new OhMyRaspHooksPolicyTest.FakeResponse());
+      assertFalse(eventText().contains("request_internal_identity"), eventText());
+      OhMyRaspHooks.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.parse("""
+          {"rules":[{"algorithm":"request_internal_identity","action":"log"}]}
+          """), "reporting");
+      read(body);
+      assertTrue(eventText().contains("request_internal_identity"), eventText());
+    } finally {
+      OhMyRaspHooks.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.absent(), "");
+    }
+  }
+
+  @Test
   void aFindingTheRequestGivesWithoutItsBodyDoesNotHideTheBodysOwn() {
     // The request's own first finding (an internal identity on a control path) was the servlet entry's: before,
     // the body's run of the chain stopped at it and the body's later finding was never reported.

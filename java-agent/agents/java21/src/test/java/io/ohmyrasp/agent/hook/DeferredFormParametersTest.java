@@ -173,12 +173,20 @@ final class DeferredFormParametersTest {
 
   @Test
   void anEntryFindingIgnoredByPolicyIsReevaluatedAfterFormAdoption() {
+    assertAdoptedFieldChangesDecision(true);
+  }
+
+  @Test
+  void anEntryAdvisoryCanBlockOnceTheAdoptedFormFieldMatches() {
+    assertAdoptedFieldChangesDecision(false);
+  }
+
+  private static void assertAdoptedFieldChangesDecision(boolean ignoreAtEntry) {
     System.setProperty("ohmyrasp.block", "true");
+    String fallback = ignoreAtEntry ? ",{\"algorithm\":\"request_default_credential\",\"action\":\"ignore\"}" : "";
     OhMyRaspHooks.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.parse("""
-        {"rules":[
-          {"algorithm":"request_default_credential","expression":"request.parameter.label == sample","action":"block"},
-          {"algorithm":"request_default_credential","action":"ignore"}]}
-        """), "reports");
+        {"rules":[{"algorithm":"request_default_credential","expression":"request.parameter.label == sample","action":"block"}%s]}
+        """.formatted(fallback)), "reports");
     CountingRequest request = new CountingRequest("POST", "/management/reports", "",
         Map.of("label", new String[] {"sample"}),
         Map.of("Content-Type", "application/x-www-form-urlencoded", "Authorization", "Basic YWRtaW46YWRtaW4="));
