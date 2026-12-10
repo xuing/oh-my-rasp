@@ -77,7 +77,7 @@ REQUIRED = ("name", "what", "repo", "ref", "image", "java", "test")
 OPTIONAL = {
     "prepare": "", "timeout_minutes": 45, "agent_timeout_factor": 2, "min_tests": 50,
     "docker_socket": False, "docker_args": [], "reports": list(REPORT_GLOBS), "submodules": False,
-    "prepared_fixture": "", "chromium": False,
+    "prepared_fixture": "", "chromium": False, "testcontainers_api": "",
 }
 SAMPLES_PER_GROUP = 5
 # A JVM's line: the universal JAR starts java8 on 8, java11 on 11..16, java17 on 17..20, java21 from 21.
@@ -107,6 +107,14 @@ def load_apps() -> dict[str, dict]:
             fail(f"apps.toml: app name {entry['name']!r} must be lower-case letters, digits, '.', '_' or '-'")
         if not re.fullmatch(r"[0-9a-f]{40}", entry["ref"]):
             fail(f"apps.toml: app {entry['name']!r}: ref must be a full commit id, got {entry['ref']!r}")
+        socket = entry.get("docker_socket", False)
+        if not isinstance(socket, bool) and socket != "test":
+            fail(f"apps.toml: {entry['name']}: docker_socket must be true, false, or 'test'")
+        client_api = entry.get("testcontainers_api", "")
+        if not isinstance(client_api, str) or (client_api and not re.fullmatch(r"[0-9]+\.[0-9]+", client_api)):
+            fail(f"apps.toml: {entry['name']}: testcontainers_api must be the client's default API as a dotted version")
+        if client_api and not socket:
+            fail(f"apps.toml: {entry['name']}: testcontainers_api requires docker_socket")
         if "prepared_fixture" in entry:
             relative = Path(entry["prepared_fixture"])
             if relative.is_absolute() or not relative.parts or ".." in relative.parts:
@@ -171,6 +179,19 @@ def user_image(base: str, chromium: bool = False) -> str:
         return iid.read_text().strip()
 
 
+def docker_api_for_tests(default: str, socket: Path) -> str:
+    """Stay with the test client's default API when the daemon accepts it."""
+    daemon = json.loads(subprocess.check_output(
+        ["docker", "--host", f"unix://{socket}", "version", "--format", "{{json .Server}}"], text=True))
+    def version(value: str) -> tuple[int, ...]:
+        return tuple(map(int, value.split(".")))
+    minimum = daemon.get("MinAPIVersion")
+    if minimum and version(default) < version(minimum):
+        return minimum
+    maximum = daemon["ApiVersion"]
+    return maximum if version(default) > version(maximum) else default
+
+
 def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, str], src: Path, out: Path,
                agent: Path | None, timeout_s: int) -> dict:
     home = CACHE / "home" / app["name"]
@@ -183,9 +204,13 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
             "-e", "HOME=/work/home", "-e", "USER=corpus", "-e", "LOGNAME=corpus",
             "-e", "GRADLE_USER_HOME=/work/home/.gradle",
             "-e", f"CORPUS_COMMAND={command}"]
-    if app["docker_socket"]:
+    client_api = app.get("testcontainers_api", "") if phase == "test" else ""
+    if app["docker_socket"] is True or (app["docker_socket"] == "test" and phase == "test"):
         sock = Path("/var/run/docker.sock")
         args += ["--group-add", str(sock.stat().st_gid), "-v", f"{sock}:{sock}"]
+        if client_api:
+            client_api = docker_api_for_tests(client_api, sock)
+            env = {**env, "JAVA_TOOL_OPTIONS": env["JAVA_TOOL_OPTIONS"] + f" -Dapi.version={client_api}"}
     if agent is not None:
         args += ["-v", f"{agent}:/ohmyrasp/agent.jar:ro"]
     for key, value in env.items():
@@ -211,7 +236,7 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
                 code = process.wait()
     finally:
         subprocess.run(["docker", "rm", "-f", "-v", container], check=True, stdout=subprocess.DEVNULL)
-    return {"image_id": image_id, "image_manifest": manifest, "exit_code": code, "timed_out": timed_out,
+    return {"image_id": image_id, "image_manifest": manifest, "testcontainers_api": client_api, "exit_code": code, "timed_out": timed_out,
             "seconds": round(time.monotonic() - started, 1), "console": str(console)}
 
 
@@ -488,6 +513,9 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "missing-prepared-fixture"
     elif fixture_path and base_fixture["sha256"] != arm_fixture["sha256"]:
         verdict = "different-prepared-fixture"
+    elif app.get("testcontainers_api") and (not base_summary.get("testcontainers_api")
+            or base_summary["testcontainers_api"] != summary.get("testcontainers_api")):
+        verdict = "unmatched-docker-api"
     elif summary.get("agent_changed"):
         verdict = "agent-changed"
     elif not base_image or not arm_image:

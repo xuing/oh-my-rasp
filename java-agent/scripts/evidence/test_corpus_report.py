@@ -100,6 +100,23 @@ class CandidateReportTest(unittest.TestCase):
             self.arm["agent"].update(sampled["agent"])
             self.assertEqual(self.report("candidate"), (True, "clean"))
 
+    def test_testcontainers_api_uses_the_default_within_the_engine_range(self):
+        for minimum, maximum, expected in [("1.24", "1.52", "1.32"), ("1.44", "1.52", "1.44"),
+                                           ("1.20", "1.31", "1.31")]:
+            with self.subTest(minimum=minimum, maximum=maximum):
+                server = json.dumps({"MinAPIVersion": minimum, "ApiVersion": maximum})
+                with patch.object(corpus.subprocess, "check_output", return_value=server):
+                    self.assertEqual(corpus.docker_api_for_tests("1.32", Path("/var/run/docker.sock")), expected)
+
+    def test_testcontainers_arms_need_matching_api_receipts(self):
+        self.app["testcontainers_api"] = "1.32"
+        self.assertEqual(self.report("candidate"), (False, "unmatched-docker-api"))
+        self.base["testcontainers_api"] = "1.32"
+        self.arm["testcontainers_api"] = "1.44"
+        self.assertEqual(self.report("candidate"), (False, "unmatched-docker-api"))
+        self.base["testcontainers_api"] = "1.44"
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+
     def test_agent_replaced_during_a_run_is_not_clean(self):
         self.arm["agent_changed"] = True
         self.assertEqual(self.report("candidate"), (False, "agent-changed"))
