@@ -517,7 +517,9 @@ ref = "e9df54ae446b920df126139f0128957b9ed9b2c7"
 image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl vertx-core -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl vertx-core surefire:test -Dtest='*Http*' -DfailIfNoSpecifiedTests=false -DforkCount=1 -DargLine=-Xmx4g"
+# The shared HTTP helper classes have no runnable methods. The connect-timeout cases
+# expect TestUtils.NON_ROUTABLE_HOST to drop connections in the test network.
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl vertx-core surefire:test -Dtest='*Http*Test' -DfailIfNoSpecifiedTests=false -DforkCount=1 -DargLine=-Xmx4g"
 timeout_minutes = 45
 min_tests = 300
 
