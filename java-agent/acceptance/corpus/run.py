@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import glob
 import hashlib
 import json
 import os
@@ -120,7 +121,7 @@ def load_apps() -> dict[str, dict]:
         if "prepared_fixture" in entry:
             relative = Path(entry["prepared_fixture"])
             if relative.is_absolute() or not relative.parts or ".." in relative.parts:
-                fail(f"apps.toml: {entry['name']}: prepared_fixture must name a subdirectory of the checkout")
+                fail(f"apps.toml: {entry['name']}: prepared_fixture must name a relative directory or file pattern in the checkout")
         apps[entry["name"]] = {**OPTIONAL, **entry}
     return apps
 
@@ -370,14 +371,20 @@ def scan_console(path: Path) -> dict:
 
 def fixture_receipt(src: Path, relative: str) -> dict:
     """Identify the data files the test starts with, independently of their modification times."""
+    checkout = src.resolve()
     fixture = src / relative
-    if not fixture.is_dir() or not fixture.resolve().is_relative_to(src.resolve()):
+    if fixture.is_dir() and fixture.resolve().is_relative_to(checkout):
+        paths = fixture.rglob("*")
+    elif not fixture.exists() and glob.has_magic(relative):
+        fixture = src
+        paths = src.glob(relative)
+    else:
         fail(f"prepared fixture {relative} is missing or outside {src}")
     digest = hashlib.sha256()
     count = 0
     size = 0
-    for path in sorted(fixture.rglob("*")):
-        if path.is_symlink():
+    for path in sorted(paths):
+        if path.is_symlink() or not path.resolve().is_relative_to(checkout):
             fail(f"expected self-contained fixture files in {relative}; encountered {path}")
         if not path.is_file():
             continue
@@ -395,7 +402,7 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None) -> dict:
     relative = app.get("prepared_fixture")
     if not relative:
         return measure_arm(app, arm, src, agent)
-    # The baseline can mutate a seeded database before the protected run starts.
+    # Tests can mutate seeded databases or compiled artifacts in the prepared checkout.
     # Keep the prepared checkout as a template; both tests see /work/src inside Docker.
     with tempfile.TemporaryDirectory(prefix=app["name"] + "-arm-", dir=CACHE) as tmp:
         workspace = Path(tmp) / "src"

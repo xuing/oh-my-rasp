@@ -163,6 +163,22 @@ class CandidateReportTest(unittest.TestCase):
             self.assertEqual(received[0]["file_count"], 1)
             self.assertEqual(list(cache.iterdir()), [src])
 
+    def test_file_pattern_identifies_compiled_inputs_in_multiple_modules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            first = src / "client/target/classes/example/Client.class"
+            second = src / "server/target/test-classes/ServerTest.class"
+            for path in (first, second):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"original")
+            pattern = "**/target/**/*.class"
+            original = corpus.fixture_receipt(src, pattern)
+            self.assertEqual((original["file_count"], original["bytes"]), (2, 16))
+            (src / "unrelated.class").write_bytes(b"other")
+            self.assertEqual(corpus.fixture_receipt(src, pattern), original)
+            second.write_bytes(b"recompiled")
+            self.assertNotEqual(corpus.fixture_receipt(src, pattern)["sha256"], original["sha256"])
+
     def test_different_or_missing_seeded_database_is_inconclusive(self):
         self.app["prepared_fixture"] = "runtime/data"
         self.assertEqual(self.report("candidate"), (False, "missing-prepared-fixture"))

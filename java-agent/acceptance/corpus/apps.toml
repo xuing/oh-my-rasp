@@ -16,7 +16,7 @@
 # testcontainers_api = "1.32"        # negotiate from this Testcontainers client default during tests
 # docker_args = []                   # extra `docker run` arguments
 # reports = ["**/surefire-reports/TEST-*.xml"]   # where the command writes JUnit XML, when not the defaults
-# prepared_fixture = "runtime/data"    # copy the prepared checkout per arm and verify this initial data tree
+# prepared_fixture = "runtime/data"    # copy the prepared checkout per arm and fingerprint this directory or file glob
 # submodules = false
 #
 # The test command has to run every test whatever fails, and has to run them again in the second arm:
@@ -66,6 +66,8 @@ repo = "https://github.com/apache/rocketmq.git"
 ref = "efa1be59d6fc747ad220f036c86030f05f0419f9"
 image = "maven:3.9.11-eclipse-temurin-8"
 java = 8
+# surefire:test runs bytecode already produced by the shared Maven preparation.
+prepared_fixture = "**/target/**/*.class"
 prepare = "sed -i 's#<skipAfterFailureCount>1</skipAfterFailureCount>#<skipAfterFailureCount>0</skipAfterFailureCount>#' pom.xml && mvn -B -ntp -T 1C -Dmaven.build.cache.enabled=false -DskipTests -pl broker,namesrv,client,store,remoting -am install"
 test = "mvn -B -ntp -T 1C -Dmaven.test.failure.ignore=true -Dsurefire.skipAfterFailureCount=0 -Dmaven.build.cache.enabled=false -pl broker,namesrv,client,store,remoting surefire:test"
 timeout_minutes = 45
