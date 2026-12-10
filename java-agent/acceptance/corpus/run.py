@@ -218,12 +218,14 @@ def report_arm(root: ET.Element) -> str | None:
     return None
 
 
-def parse_reports(files: list[Path], arm: str) -> tuple[dict, dict[str, str], dict]:
+def parse_reports(files: list[Path], arm: str, src: Path) -> tuple[dict, dict[str, str], dict]:
     """Totals, testcase id -> worst status over its occurrences, and counts of the report files."""
     status: dict[str, str] = {}
     totals = Counter()
     kinds = Counter()
+    occurrences = {}
     for path in files:
+        report = path.relative_to(src).as_posix()
         try:
             root = ET.parse(path).getroot()
         except ET.ParseError:
@@ -246,9 +248,12 @@ def parse_reports(files: list[Path], arm: str) -> tuple[dict, dict[str, str], di
                 outcome = "passed"
             totals["total"] += 1
             totals[outcome] += 1
+            occurrences.setdefault(ident, {}).setdefault(report, Counter())[outcome] += 1
             if ident not in status or RANK[outcome] > RANK[status[ident]]:
                 status[ident] = outcome
     counts = {key: kinds[key] for key in ("unreadable_report_files", "unmarked_report_files", "foreign_report_files")}
+    counts["repeated_cases"] = {ident: reports for ident, reports in occurrences.items()
+                                if sum(sum(outcomes.values()) for outcomes in reports.values()) > 1}
     return ({key: totals[key] for key in ("total", "passed", "failed", "skipped")}, status, counts)
 
 
@@ -328,7 +333,7 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None) -> dict:
     run = docker_run(app, "test", arm, app["test"], arm_environment(arm), src, out,
                      agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor))
     files = report_files(src, app["reports"])
-    totals, status, file_counts = parse_reports(files, arm)
+    totals, status, file_counts = parse_reports(files, arm, src)
     events = parse_events(out / "events.jsonl")
     launcher = scan_console(out / "test.console.log")
     summary = {
@@ -395,6 +400,14 @@ def compare(app: dict, arm: str) -> dict | None:
     row["unmatched_ids"] = sorted(ident for ident, outcome in base_status.items()
                                   if outcome == "passed" and status.get(ident) in (None, "skipped")
                                   and arm_passed[ident.split("#", 1)[0]] >= base_passed[ident.split("#", 1)[0]])
+    # A report from an older runner can still prove equivalence when every testcase ID was unique.
+    # Otherwise the per-ID worst outcome and the overall total do not say which occurrence disappeared.
+    missing_repeats = any(sample["tests"]["total"] != len(cases) and "repeated_cases" not in sample["tests"]
+                          for sample, cases in ((base_summary, base_status), (summary, status)))
+    base_repeats = base_summary["tests"].get("repeated_cases", {})
+    arm_repeats = summary["tests"].get("repeated_cases", {})
+    row["repeated_cases_differ"] = sorted(ident for ident in base_repeats.keys() | arm_repeats.keys()
+                                          if base_repeats.get(ident) != arm_repeats.get(ident))
     if summary.get("agent_changed"):
         verdict = "agent-changed"
     elif base_summary.get("image_id") != summary.get("image_id"):
@@ -422,6 +435,10 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "timed-out"
     elif base_summary["exit_code"] or summary["exit_code"]:
         verdict = "command-failed"
+    elif missing_repeats:
+        verdict = "missing-repeat-evidence"
+    elif row["repeated_cases_differ"]:
+        verdict = "different-repetitions"
     elif row["unmatched_ids"] or row["uncompared"]:
         verdict = "uncompared-tests"
     elif detections and (blocked or row["new_failures"] or row["lost"]):

@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -63,6 +64,26 @@ class CandidateReportTest(unittest.TestCase):
     def test_agent_replaced_during_a_run_is_not_clean(self):
         self.arm["agent_changed"] = True
         self.assertEqual(self.report("candidate"), (False, "agent-changed"))
+
+    def test_older_reports_with_repeated_ids_need_more_evidence(self):
+        self.base["tests"]["total"] = 3
+        self.assertEqual(self.report("candidate"), (False, "missing-repeat-evidence"))
+
+    def test_repeated_names_are_compared_by_report_and_outcome(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = [root / name for name in ("first.xml", "second.xml")]
+            for arm, counts in (("baseline", (1, 2)), ("block", (2, 1))):
+                for path, count in zip(paths, counts):
+                    path.write_text('<testsuite>' + '<testcase classname="Report" name="list"/>' * count
+                                    + '</testsuite>')
+                totals, cases, details = corpus.parse_reports(paths, arm, root)
+                sample = self.base if arm == "baseline" else self.arm
+                sample["tests"] = {**totals, **details}
+                self.cases[arm] = cases
+            self.assertEqual(self.report("candidate"), (False, "different-repetitions"))
+            self.arm["tests"] = self.base["tests"].copy()
+            self.assertEqual(self.report("candidate"), (True, "clean"))
 
     def test_nonblocking_receipts_still_need_assessment(self):
         self.arm["detections"] = [{"count": 1, "rule": "sample", "action": "log"}]
