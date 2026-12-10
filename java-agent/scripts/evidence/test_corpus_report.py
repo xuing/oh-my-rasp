@@ -22,7 +22,7 @@ class CandidateReportTest(unittest.TestCase):
                          tests={"total": 1, "passed": 1, "foreign_report_files": 0})
         self.cases = {"baseline": {"Report#list": "passed"}, "block": {"Report#list": "passed"}}
         self.arm = dict(self.base, identity={"sha256": "candidate"}, detections=[],
-                        agent={"starts": {"java17": 1}, "startup_modes": {"block": 1},
+                        agent={"starts": {"java17": 1}, "startup_versions": {"17.0.12": 1}, "startup_modes": {"block": 1},
                                "start_failed": 0, "malformed_event_lines": 0})
 
     def report(self, expected):
@@ -77,6 +77,28 @@ class CandidateReportTest(unittest.TestCase):
         self.assertEqual(self.report("candidate"), (True, "clean"))
         self.arm["image_manifest"] = "linux-arm64"
         self.assertEqual(self.report("candidate"), (False, "different-image"))
+
+    def test_receipts_must_include_the_requested_jdk_even_on_a_shared_agent_line(self):
+        self.app["java"] = 25
+        self.arm["agent"].update(starts={"java21": 1}, startup_versions={"21.0.9": 1})
+        self.assertEqual(self.report("candidate"), (False, "target-runtime-not-observed"))
+        self.arm["agent"]["startup_versions"]["25-ea"] = 1
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+        del self.arm["agent"]["startup_versions"]
+        self.assertEqual(self.report("candidate"), (False, "missing-runtime-evidence"))
+
+    def test_older_summary_recovers_jdk8_startup_from_archived_event(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(corpus, "RESULTS", Path(tmp)):
+            out = Path(tmp) / "reports" / "block"
+            out.mkdir(parents=True)
+            (out / "summary.json").write_text(json.dumps({"agent": {}}))
+            (out / "tests.json").write_text("{}")
+            event = {"event": "ohmyrasp-java8-agent-start", "java_version": "1.8.0_472", "startup_mode": "block"}
+            (out / "events.jsonl").write_text(json.dumps(event) + "\n")
+            sampled, _ = corpus.load_arm("reports", "block")
+            self.app["java"] = 8
+            self.arm["agent"].update(sampled["agent"])
+            self.assertEqual(self.report("candidate"), (True, "clean"))
 
     def test_agent_replaced_during_a_run_is_not_clean(self):
         self.arm["agent_changed"] = True

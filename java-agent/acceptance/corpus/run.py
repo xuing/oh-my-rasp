@@ -18,7 +18,7 @@ An arm writes logs/corpus/<app>/<arm>/: summary.json, tests.json (testcase id ->
               those reports name another arm (restored from a build cache, or left by an earlier run):
               Gradle writes the container's host name into a report, Surefire the JVM's system
               properties, and each arm sets both
-  agent       start receipts per agent line, the start-up modes they name, launcher skip and
+  agent       start receipts per agent line, observed JVM versions and startup modes, launcher skip and
               start-failure lines found in the console, and event lines that are not JSON
   detections  every detection event, grouped by rule, action, hook and decision basis, with samples
 
@@ -274,6 +274,7 @@ def parse_reports(files: list[Path], arm: str, src: Path) -> tuple[dict, dict[st
 
 def parse_events(path: Path) -> dict:
     starts = Counter()
+    versions = Counter()
     modes = Counter()
     other = Counter()
     groups: dict[tuple, dict] = {}
@@ -297,6 +298,9 @@ def parse_events(path: Path) -> dict:
                 start = START_EVENT.match(name)
                 if start:
                     starts[start.group(1)] += 1
+                    version = event.get("java_version")
+                    if isinstance(version, str) and version:
+                        versions[version] += 1
                     modes[str(event.get("startup_mode"))] += 1
                 elif event.get("kind") == "detection" or name == "ohmyrasp-detection":
                     algorithm = str(event.get("algorithm", ""))
@@ -319,7 +323,7 @@ def parse_events(path: Path) -> dict:
                 else:
                     other[str(event.get("kind") or name or "unknown")] += 1
     detections = sorted(groups.values(), key=lambda group: (-group["count"], group["rule"], group["action"]))
-    return {"starts": dict(starts), "startup_modes": dict(modes), "malformed_event_lines": malformed,
+    return {"starts": dict(starts), "startup_versions": dict(versions), "startup_modes": dict(modes), "malformed_event_lines": malformed,
             "hook_misses": hook_misses, "other_events": dict(other), "detections": detections}
 
 
@@ -392,7 +396,8 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
         "app": app["name"], "arm": arm, "ref": app["ref"], "image": app["image"], "java": app["java"],
         "command": app["test"], **run,
         "tests": {**totals, "report_files": len(files), **file_counts},
-        "agent": {"starts": events["starts"], "startup_modes": events["startup_modes"], **launcher,
+        "agent": {"starts": events["starts"], "startup_versions": events["startup_versions"],
+                  "startup_modes": events["startup_modes"], **launcher,
                   "malformed_event_lines": events["malformed_event_lines"],
                   "hook_misses": events["hook_misses"], "other_events": events["other_events"]},
         "detections": events["detections"],
@@ -409,6 +414,9 @@ def load_arm(name: str, arm: str) -> tuple[dict, dict[str, str]] | None:
     if not (out / "summary.json").exists():
         return None
     summary = json.loads((out / "summary.json").read_text())
+    if arm in AGENT_ARMS and "startup_versions" not in summary["agent"]:
+        # Older summaries kept agent lines only. The primary line runs on several JDKs.
+        summary["agent"]["startup_versions"] = parse_events(out / "events.jsonl")["startup_versions"]
     fixture = out / "initial-fixture.json"
     if fixture.is_file():
         summary["initial_fixture"] = json.loads(fixture.read_text())
@@ -426,6 +434,7 @@ def compare(app: dict, arm: str) -> dict | None:
     detections = sum(group["count"] for group in summary["detections"])
     blocked = sum(group["count"] for group in summary["detections"] if group["action"] == "block")
     row = {"app": app["name"], "arm": arm, "java": app["java"], "lines": agent["starts"],
+           "startup_versions": agent.get("startup_versions", {}),
            "agent_sha256": (summary.get("identity") or {}).get("sha256"),
            "detections": detections, "blocked": blocked,
            "rules": sorted({f"{group['rule']}:{group['action']}" for group in summary["detections"]}),
@@ -495,6 +504,11 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "agent-start-failed"
     elif not agent["starts"]:
         verdict = "agent-not-started"
+    elif not agent.get("startup_versions"):
+        verdict = "missing-runtime-evidence"
+    elif not any(re.match(rf"^(?:1\.)?{app['java']}(?:[._+-]|$)", version)
+                 for version in agent["startup_versions"]):
+        verdict = "target-runtime-not-observed"
     elif arm == "block" and set(agent["startup_modes"]) != {"block"}:
         verdict = "wrong-mode"
     elif agent["malformed_event_lines"]:
