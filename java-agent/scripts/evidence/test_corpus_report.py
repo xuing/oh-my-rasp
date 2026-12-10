@@ -92,6 +92,37 @@ class CandidateReportTest(unittest.TestCase):
             self.arm["tests"] = self.base["tests"].copy()
             self.assertEqual(self.report("candidate"), (True, "clean"))
 
+    def test_each_database_arm_sees_the_prepared_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            src = cache / "template"
+            db = src / "runtime" / "data" / "db"
+            db.parent.mkdir(parents=True)
+            db.write_bytes(b"original")
+            self.app["prepared_fixture"] = "runtime/data"
+            received = []
+            def write_database(app, arm, checkout, agent, receipt):
+                arm_db = checkout / "runtime" / "data" / "db"
+                self.assertEqual(arm_db.read_bytes(), b"original")
+                received.append(receipt)
+                arm_db.write_bytes(arm.encode())
+            with patch.object(corpus, "CACHE", cache), patch.object(corpus, "measure_arm", write_database):
+                for arm in ("baseline", "block"):
+                    corpus.run_arm(self.app, arm, src, None)
+            self.assertEqual(db.read_bytes(), b"original")
+            self.assertEqual(received[0], received[1])
+            self.assertEqual(received[0]["file_count"], 1)
+            self.assertEqual(list(cache.iterdir()), [src])
+
+    def test_different_or_missing_seeded_database_is_inconclusive(self):
+        self.app["prepared_fixture"] = "runtime/data"
+        self.assertEqual(self.report("candidate"), (False, "missing-prepared-fixture"))
+        self.base["initial_fixture"] = {"path": "runtime/data", "sha256": "original"}
+        self.arm["initial_fixture"] = {"path": "runtime/data", "sha256": "after-baseline"}
+        self.assertEqual(self.report("candidate"), (False, "different-prepared-fixture"))
+        self.arm["initial_fixture"] = self.base["initial_fixture"]
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+
     def test_nonblocking_receipts_still_need_assessment(self):
         self.arm["detections"] = [{"count": 1, "rule": "sample", "action": "log"}]
         self.assertEqual(self.report("candidate"), (False, "recorded-only"))

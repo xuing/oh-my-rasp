@@ -14,6 +14,7 @@
 # docker_socket = false              # true when the tests start sibling containers
 # docker_args = []                   # extra `docker run` arguments
 # reports = ["**/surefire-reports/TEST-*.xml"]   # where the command writes JUnit XML, when not the defaults
+# prepared_fixture = "runtime/data"    # copy the prepared checkout per arm and verify this initial data tree
 # submodules = false
 #
 # The test command has to run every test whatever fails, and has to run them again in the second arm:
@@ -167,6 +168,7 @@ min_tests = 300
 
 [[app]]
 name = "ofbiz"
+prepared_fixture = "runtime/data"
 what = "Apache OFBiz release24.09.09, the loadAll-backed integration test suite"
 repo = "https://github.com/apache/ofbiz-framework.git"
 ref = "71067f24d15fb567b00af4dedba5b6a626d2051b"

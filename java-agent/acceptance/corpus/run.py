@@ -2,7 +2,9 @@
 """Run a third-party program's own test suite without and with the agent, and record what the agent did.
 
 One [[app]] of apps.toml is a pinned commit of an open-source Java program, a container image that holds
-its JDK, and the command that runs its tests. Each app runs in arms, one after the other in one checkout:
+its JDK, and the command that runs its tests. Apps with a prepared_fixture run each arm in a fresh copy
+of the prepared checkout and record its initial data-file digest in initial-fixture.json. Other apps
+reuse their checkout across arms.
 
   baseline  no agent. JAVA_TOOL_OPTIONS still carries one -D, so every JVM prints the same
             "Picked up JAVA_TOOL_OPTIONS" line as in the other arms.
@@ -75,6 +77,7 @@ REQUIRED = ("name", "what", "repo", "ref", "image", "java", "test")
 OPTIONAL = {
     "prepare": "", "timeout_minutes": 45, "agent_timeout_factor": 2, "min_tests": 50,
     "docker_socket": False, "docker_args": [], "reports": list(REPORT_GLOBS), "submodules": False,
+    "prepared_fixture": "",
 }
 SAMPLES_PER_GROUP = 5
 # A JVM's line: the universal JAR starts java8 on 8, java11 on 11..16, java17 on 17..20, java21 from 21.
@@ -104,6 +107,10 @@ def load_apps() -> dict[str, dict]:
             fail(f"apps.toml: app name {entry['name']!r} must be lower-case letters, digits, '.', '_' or '-'")
         if not re.fullmatch(r"[0-9a-f]{40}", entry["ref"]):
             fail(f"apps.toml: app {entry['name']!r}: ref must be a full commit id, got {entry['ref']!r}")
+        if "prepared_fixture" in entry:
+            relative = Path(entry["prepared_fixture"])
+            if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+                fail(f"apps.toml: {entry['name']}: prepared_fixture must name a subdirectory of the checkout")
         apps[entry["name"]] = {**OPTIONAL, **entry}
     return apps
 
@@ -329,11 +336,48 @@ def scan_console(path: Path) -> dict:
     return {"skipped": found["skipped"], "start_failed": found["start-failed"], "launcher_samples": samples}
 
 
+def fixture_receipt(src: Path, relative: str) -> dict:
+    """Identify the data files the test starts with, independently of their modification times."""
+    fixture = src / relative
+    if not fixture.is_dir() or not fixture.resolve().is_relative_to(src.resolve()):
+        fail(f"prepared fixture {relative} is missing or outside {src}")
+    digest = hashlib.sha256()
+    count = 0
+    size = 0
+    for path in sorted(fixture.rglob("*")):
+        if path.is_symlink():
+            fail(f"expected self-contained fixture files in {relative}; encountered {path}")
+        if not path.is_file():
+            continue
+        with path.open("rb") as source:
+            contents = hashlib.file_digest(source, "sha256")
+        digest.update(path.relative_to(fixture).as_posix().encode() + b"\0" + contents.digest())
+        count += 1
+        size += path.stat().st_size
+    if not count:
+        fail(f"prepared fixture {relative} has no data files")
+    return {"path": relative, "sha256": digest.hexdigest(), "file_count": count, "bytes": size}
+
+
 def run_arm(app: dict, arm: str, src: Path, agent: Path | None) -> dict:
+    relative = app.get("prepared_fixture")
+    if not relative:
+        return measure_arm(app, arm, src, agent)
+    # The baseline can mutate a seeded database before the protected run starts.
+    # Keep the prepared checkout as a template; both tests see /work/src inside Docker.
+    with tempfile.TemporaryDirectory(prefix=app["name"] + "-arm-", dir=CACHE) as tmp:
+        workspace = Path(tmp) / "src"
+        shutil.copytree(src, workspace, symlinks=True)
+        return measure_arm(app, arm, workspace, agent, fixture_receipt(workspace, relative))
+
+
+def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dict | None = None) -> dict:
     out = RESULTS / app["name"] / arm
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    if fixture is not None:
+        (out / "initial-fixture.json").write_text(json.dumps(fixture, indent=2) + "\n")
     for stale in report_files(src, app["reports"]):
         stale.unlink()
     factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
@@ -364,7 +408,11 @@ def load_arm(name: str, arm: str) -> tuple[dict, dict[str, str]] | None:
     out = RESULTS / name / arm
     if not (out / "summary.json").exists():
         return None
-    return json.loads((out / "summary.json").read_text()), json.loads((out / "tests.json").read_text())
+    summary = json.loads((out / "summary.json").read_text())
+    fixture = out / "initial-fixture.json"
+    if fixture.is_file():
+        summary["initial_fixture"] = json.loads(fixture.read_text())
+    return summary, json.loads((out / "tests.json").read_text())
 
 
 def compare(app: dict, arm: str) -> dict | None:
@@ -421,7 +469,14 @@ def compare(app: dict, arm: str) -> dict | None:
     base_manifest, arm_manifest = base_summary.get("image_manifest"), summary.get("image_manifest")
     comparable_images = (base_manifest == arm_manifest if base_manifest and arm_manifest
                          else base_summary.get("image_id") == summary.get("image_id"))
-    if summary.get("agent_changed"):
+    fixture_path = app.get("prepared_fixture")
+    base_fixture = base_summary.get("initial_fixture") or {}
+    arm_fixture = summary.get("initial_fixture") or {}
+    if fixture_path and any(f.get("path") != fixture_path or not f.get("sha256") for f in (base_fixture, arm_fixture)):
+        verdict = "missing-prepared-fixture"
+    elif fixture_path and base_fixture["sha256"] != arm_fixture["sha256"]:
+        verdict = "different-prepared-fixture"
+    elif summary.get("agent_changed"):
         verdict = "agent-changed"
     elif not comparable_images:
         verdict = "different-image"
