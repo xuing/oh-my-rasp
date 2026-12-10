@@ -172,6 +172,20 @@ class CandidateReportTest(unittest.TestCase):
         self.arm["initial_fixture"] = self.base["initial_fixture"]
         self.assertEqual(self.report("candidate"), (True, "clean"))
 
+    def test_passing_a_previously_failing_case_is_an_observed_change(self):
+        self.cases["baseline"]["Report#edit"] = "failed"
+        self.cases["block"]["Report#edit"] = "passed"
+        self.base["tests"] = dict(self.base["tests"], total=2)
+        self.arm["tests"] = dict(self.arm["tests"], total=2, passed=2)
+        self.assertEqual(self.report("candidate"), (False, "different-outcomes"))
+        self.arm["detections"] = [{"count": 1, "rule": "sample", "action": "log"}]
+        self.assertEqual(self.report("candidate"), (False, "different-outcomes"))
+
+    def test_extra_passing_case_is_visible_even_when_all_baseline_tests_pass(self):
+        self.cases["block"]["Report#extra"] = "passed"
+        self.arm["tests"] = dict(self.arm["tests"], total=2, passed=2)
+        self.assertEqual(self.report("candidate"), (False, "different-outcomes"))
+
     def test_nonblocking_receipts_still_need_assessment(self):
         self.arm["detections"] = [{"count": 1, "rule": "sample", "action": "log"}]
         self.assertEqual(self.report("candidate"), (False, "recorded-only"))

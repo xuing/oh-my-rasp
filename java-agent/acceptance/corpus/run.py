@@ -22,9 +22,11 @@ An arm writes logs/corpus/<app>/<arm>/: summary.json, tests.json (testcase id ->
               start-failure lines found in the console, and event lines that are not JSON
   detections  every detection event, grouped by rule, action, hook and decision basis, with samples
 
-`--report` compares the agent arms of each app with its baseline. An app is `clean` only when the block
-arm started the agent in block mode, wrote no detection, holds no report of another arm, and neither
-failed nor lost a testcase that the baseline passed; `recorded-only` when it wrote detections but blocked nothing and failed and lost nothing.
+`--report` compares each protected arm with the baseline. A clean comparison requires successful
+commands, a start receipt on the requested JDK, no detections and matching testcase identities and
+outcomes. The JSON field outcome_changes gives the baseline and observed status for each changed
+testcase ID; null means the arm did not report that ID. Repeated IDs also have a per-report check.
+If only nonblocking detections differ, the comparison is recorded-only.
 A detection in a benign suite counts as a false positive until someone shows that the test performs the
 attack; nothing here decides that.
 
@@ -465,7 +467,8 @@ def compare(app: dict, arm: str) -> dict | None:
            "detections": detections, "blocked": blocked,
            "rules": sorted({f"{group['rule']}:{group['action']}" for group in summary["detections"]}),
            "tests": summary["tests"]["total"], "seconds": summary["seconds"],
-           "timed_out": summary["timed_out"], "new_failures": [], "lost": [], "unmatched_ids": [], "uncompared": []}
+           "timed_out": summary["timed_out"], "new_failures": [], "lost": [], "unmatched_ids": [], "uncompared": [],
+           "outcome_changes": {}}
     if base is None:
         row["verdict"] = "no-baseline"
         return row
@@ -473,6 +476,11 @@ def compare(app: dict, arm: str) -> dict | None:
     row["baseline_tests"] = base_summary["tests"]["total"]
     row["baseline_passed"] = base_summary["tests"]["passed"]
     row["baseline_seconds"] = base_summary["seconds"]
+    row["outcome_changes"] = {
+        ident: {"baseline": base_status.get(ident), "observed": status.get(ident)}
+        for ident in sorted(base_status.keys() | status.keys())
+        if base_status.get(ident) != status.get(ident)
+    }
     # A testcase that failed here and did not fail in the baseline. One the baseline skipped cannot be compared
     # (a test that skips itself at random, or on a missing tool): it is listed apart and decides no verdict.
     row["new_failures"] = sorted(ident for ident, outcome in status.items()
@@ -558,11 +566,12 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "uncompared-tests"
     elif detections and (blocked or row["new_failures"] or row["lost"]):
         verdict = "detections"
-    elif detections:
-        # Findings were recorded and nothing was blocked, failed or lost: the alerts are listed under `rules`.
-        verdict = "recorded-only"
     elif row["new_failures"] or row["lost"]:
         verdict = "differs"
+    elif row["outcome_changes"]:
+        verdict = "different-outcomes"
+    elif detections:
+        verdict = "recorded-only"
     else:
         verdict = "clean"
     row["verdict"] = verdict
@@ -586,14 +595,15 @@ def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None)
         print(json.dumps(rows, indent=2))
         return clean
     print(f"{'app':28} {'arm':8} {'java':>4} {'verdict':20} {'tests':>7} {'base':>7} {'det':>5} {'blk':>5} "
-          f"{'newfail':>7} {'lost':>6} {'unc':>4}  rules")
+          f"{'newfail':>7} {'lost':>6} {'unc':>4} {'changed':>7}  rules")
     for row in rows:
         if row["verdict"] == "not-run":
             print(f"{row['app']:28} {row['arm']:8}      not-run")
             continue
         print(f"{row['app'][:28]:28} {row['arm']:8} {row['java']:>4} {row['verdict']:20} {row['tests']:>7} "
               f"{row.get('baseline_tests', '-'):>7} {row['detections']:>5} {row['blocked']:>5} "
-              f"{len(row['new_failures']):>7} {len(row['lost']):>6} {(len(row['uncompared']) + len(row['unmatched_ids'])):>4}  {', '.join(row['rules'])}")
+              f"{len(row['new_failures']):>7} {len(row['lost']):>6} {(len(row['uncompared']) + len(row['unmatched_ids'])):>4} "
+              f"{len(row['outcome_changes']):>7}  {', '.join(row['rules'])}")
     verdicts = Counter(row["verdict"] for row in rows if row["arm"] == "block")
     print("\nblock arms: " + ", ".join(f"{count} {verdict}" for verdict, count in sorted(verdicts.items())))
 
