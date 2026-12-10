@@ -467,8 +467,10 @@ def compare(app: dict, arm: str) -> dict | None:
     # Missing platform metadata on older engines/receipts: the same immutable image ID
     # still works, but distinct index IDs alone cannot establish the same runtime.
     base_manifest, arm_manifest = base_summary.get("image_manifest"), summary.get("image_manifest")
-    comparable_images = (base_manifest == arm_manifest if base_manifest and arm_manifest
-                         else base_summary.get("image_id") == summary.get("image_id"))
+    if base_manifest and arm_manifest:
+        base_image, arm_image = base_manifest, arm_manifest
+    else:
+        base_image, arm_image = base_summary.get("image_id"), summary.get("image_id")
     fixture_path = app.get("prepared_fixture")
     base_fixture = base_summary.get("initial_fixture") or {}
     arm_fixture = summary.get("initial_fixture") or {}
@@ -478,7 +480,9 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "different-prepared-fixture"
     elif summary.get("agent_changed"):
         verdict = "agent-changed"
-    elif not comparable_images:
+    elif not base_image or not arm_image:
+        verdict = "missing-image-identity"
+    elif base_image != arm_image:
         verdict = "different-image"
     elif any(sample.get(key) != expected for sample in (base_summary, summary)
            for key, expected in (("image", app["image"]), ("ref", app["ref"]), ("command", app["test"]))):

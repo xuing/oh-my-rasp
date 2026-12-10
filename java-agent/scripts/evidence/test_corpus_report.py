@@ -18,7 +18,7 @@ spec.loader.exec_module(corpus)
 class CandidateReportTest(unittest.TestCase):
     def setUp(self):
         self.app = {"name": "reports", "min_tests": 1, "java": 17, "image": "jdk", "ref": "ref", "test": "test"}
-        self.base = dict(image="jdk", ref="ref", command="test", timed_out=False, seconds=1, exit_code=0,
+        self.base = dict(image="jdk", image_id="sha256:shared", ref="ref", command="test", timed_out=False, seconds=1, exit_code=0,
                          tests={"total": 1, "passed": 1, "foreign_report_files": 0})
         self.cases = {"baseline": {"Report#list": "passed"}, "block": {"Report#list": "passed"}}
         self.arm = dict(self.base, identity={"sha256": "candidate"}, detections=[],
@@ -60,6 +60,16 @@ class CandidateReportTest(unittest.TestCase):
         self.base["image_id"] = "sha256:baseline"
         self.arm["image_id"] = "sha256:updated"
         self.assertEqual(self.report("candidate"), (False, "different-image"))
+
+    def test_missing_image_identity_cannot_certify_a_clean_run(self):
+        del self.base["image_id"]
+        self.assertEqual(self.report("candidate"), (False, "missing-image-identity"))
+        del self.arm["image_id"]
+        self.assertEqual(self.report("candidate"), (False, "missing-image-identity"))
+        self.base["image_manifest"] = "linux-amd64"
+        self.assertEqual(self.report("candidate"), (False, "missing-image-identity"))
+        self.arm["image_manifest"] = "linux-amd64"
+        self.assertEqual(self.report("candidate"), (True, "clean"))
 
     def test_different_indices_with_the_same_selected_runtime_are_comparable(self):
         self.base.update(image_id="index-before", image_manifest="linux-amd64")
