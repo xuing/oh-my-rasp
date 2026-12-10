@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+"""Run a third-party program's own test suite without and with the agent, and record what the agent did.
+
+One [[app]] of apps.toml is a pinned commit of an open-source Java program, a container image that holds
+its JDK, and the command that runs its tests. Each app runs in arms, one after the other in one checkout:
+
+  baseline  no agent. JAVA_TOOL_OPTIONS still carries one -D, so every JVM prints the same
+            "Picked up JAVA_TOOL_OPTIONS" line as in the other arms.
+  block     the universal agent JAR on every JVM the command starts (the build tool, its test JVMs and
+            the JVMs those start), standalone, mode=block, events appended to one file.
+  monitor   the same with mode=monitor: nothing is blocked, so a test goes on past a finding.
+
+An arm writes logs/corpus/<app>/<arm>/: summary.json, tests.json (testcase id -> status), events.jsonl
+(what the agents wrote) and test.console.log. summary.json holds
+  tests       totals over every testcase of the JUnit XML reports the command wrote, and how many of
+              those reports name another arm (restored from a build cache, or left by an earlier run):
+              Gradle writes the container's host name into a report, Surefire the JVM's system
+              properties, and each arm sets both
+  agent       start receipts per agent line, the start-up modes they name, launcher skip and
+              start-failure lines found in the console, and event lines that are not JSON
+  detections  every detection event, grouped by rule, action, hook and decision basis, with samples
+
+`--report` compares the agent arms of each app with its baseline. An app is `clean` only when the block
+arm started the agent in block mode, wrote no detection, holds no report of another arm, and neither
+failed nor lost a testcase that the baseline passed; `recorded-only` when it wrote detections but blocked nothing and failed and lost nothing.
+A detection in a benign suite counts as a false positive until someone shows that the test performs the
+attack; nothing here decides that.
+
+  python3 java-agent/acceptance/corpus/run.py --list
+  python3 java-agent/acceptance/corpus/run.py --app mybatis-3            # baseline, then block
+  python3 java-agent/acceptance/corpus/run.py --app mybatis-3 --arm monitor --skip-prepare
+  python3 java-agent/acceptance/corpus/run.py --report
+  python3 java-agent/acceptance/corpus/run.py --report --agent candidate.jar --app mybatis-3
+
+With an explicit JAR, the report requires a clean block arm for every selected app from that exact
+artifact. Missing or older measurements remain visible, and the process exits nonzero.
+
+Checkouts and each app's home directory (Maven and Gradle caches) live under
+${OHMYRASP_CORPUS_CACHE:-~/.cache/ohmyrasp-corpus}; --purge removes an app's after its arms.
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import sys
+import time
+import uuid
+import tomllib
+import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+AGENT_DIR = HERE.parents[1]
+MANIFEST = HERE / "apps.toml"
+DEFAULT_AGENT = AGENT_DIR / "agents" / "all" / "build" / "libs" / "ohmyrasp-agent-all.jar"
+RESULTS = AGENT_DIR / "logs" / "corpus"
+CACHE = Path(os.environ.get("OHMYRASP_CORPUS_CACHE") or Path.home() / ".cache" / "ohmyrasp-corpus")
+
+ARMS = ("baseline", "block", "monitor")
+AGENT_ARMS = ("block", "monitor")
+REPORT_GLOBS = (
+    "**/surefire-reports/TEST-*.xml",
+    "**/failsafe-reports/TEST-*.xml",
+    "**/build/test-results/**/TEST-*.xml",
+)
+REQUIRED = ("name", "what", "repo", "ref", "image", "java", "test")
+OPTIONAL = {
+    "prepare": "", "timeout_minutes": 45, "agent_timeout_factor": 2, "min_tests": 50,
+    "docker_socket": False, "docker_args": [], "reports": list(REPORT_GLOBS), "submodules": False,
+}
+SAMPLES_PER_GROUP = 5
+# A JVM's line: the universal JAR starts java8 on 8, java11 on 11..16, java17 on 17..20, java21 from 21.
+LINE_PREFIX = re.compile(r"^java(?:8|11|17)_")
+START_EVENT = re.compile(r"^ohmyrasp-(java\d+)-agent-start$")
+LAUNCHER_LINE = re.compile(r'\{"event":"ohmyrasp-agent-(skipped|start-failed)"[^\n]*\}')
+
+
+def fail(message: str) -> "NoReturn":
+    print(f"corpus: {message}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def load_apps() -> dict[str, dict]:
+    data = tomllib.loads(MANIFEST.read_text())
+    apps: dict[str, dict] = {}
+    for entry in data.get("app", []):
+        missing = [key for key in REQUIRED if key not in entry]
+        if missing:
+            fail(f"apps.toml: app {entry.get('name', '?')!r} lacks {', '.join(missing)}")
+        unknown = [key for key in entry if key not in REQUIRED and key not in OPTIONAL]
+        if unknown:
+            fail(f"apps.toml: app {entry['name']!r} has unknown keys {', '.join(unknown)}")
+        if entry["name"] in apps:
+            fail(f"apps.toml: app {entry['name']!r} is listed twice")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", entry["name"]):
+            fail(f"apps.toml: app name {entry['name']!r} must be lower-case letters, digits, '.', '_' or '-'")
+        if not re.fullmatch(r"[0-9a-f]{40}", entry["ref"]):
+            fail(f"apps.toml: app {entry['name']!r}: ref must be a full commit id, got {entry['ref']!r}")
+        apps[entry["name"]] = {**OPTIONAL, **entry}
+    return apps
+
+
+def git(*args: str, cwd: Path | None = None) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def checkout(app: dict) -> Path:
+    src = CACHE / "src" / app["name"]
+    if (src / ".git").exists():
+        head = git("rev-parse", "HEAD", cwd=src)
+        if head != app["ref"]:
+            fail(f"{app['name']}: {src} is at {head}, the manifest pins {app['ref']}; remove the directory")
+        return src
+    src.mkdir(parents=True, exist_ok=True)
+    git("init", "-q", cwd=src)
+    git("fetch", "-q", "--depth", "1", app["repo"], app["ref"], cwd=src)
+    git("checkout", "-q", "FETCH_HEAD", cwd=src)
+    if app["submodules"]:
+        git("submodule", "update", "--init", "--recursive", "--depth", "1", cwd=src)
+    return src
+
+
+def agent_identity(jar: Path) -> dict:
+    repo = AGENT_DIR.parent
+    return {
+        "jar": str(jar),
+        "sha256": hashlib.sha256(jar.read_bytes()).hexdigest(),
+        "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(jar.stat().st_mtime)),
+        "repo_head": git("rev-parse", "HEAD", cwd=repo),
+        "repo_dirty_paths": len(git("status", "--porcelain", "--", "java-agent", cwd=repo).splitlines()),
+    }
+
+
+def arm_environment(arm: str) -> dict[str, str]:
+    if arm not in AGENT_ARMS:
+        return {"JAVA_TOOL_OPTIONS": f"-Dohmyrasp.corpus.arm={arm}"}
+    return {
+        "JAVA_TOOL_OPTIONS": f"-javaagent:/ohmyrasp/agent.jar -Dohmyrasp.corpus.arm={arm}",
+        "OHMYRASP_STANDALONE": "true",
+        "OHMYRASP_MODE": arm,
+        "OHMYRASP_LOG": "/ohmyrasp/out/events.jsonl",
+        "OHMYRASP_LOG_SYNC": "true",
+    }
+
+
+# Build the passwd entry and JDK tool links into a small image layer. All application commands
+# (including build-tool child processes) then run as the caller from the start.
+@functools.lru_cache(maxsize=None)
+def user_image(base: str) -> str:
+    with tempfile.TemporaryDirectory(prefix="corpus-image-") as work:
+        iid = Path(work) / "image-id"
+        subprocess.run(["docker", "build", "--quiet", "--build-arg", f"BASE={base}",
+                        "--build-arg", f"UID_NUMBER={os.getuid()}", "--build-arg", f"GID_NUMBER={os.getgid()}",
+                        "--iidfile", str(iid), "-f", str(HERE / "Dockerfile"), work], check=True)
+        return iid.read_text().strip()
+
+
+def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, str], src: Path, out: Path,
+               agent: Path | None, timeout_s: int) -> dict:
+    home = CACHE / "home" / app["name"]
+    home.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
+    name = f"corpus-{app['name']}-{phase}-{uuid.uuid4().hex[:12]}"
+    args = ["docker", "run", "--rm", "--init", "--name", name, "--hostname", f"corpus-{marker}",
+            "--user", f"{os.getuid()}:{os.getgid()}", "--workdir", "/work/src", "--entrypoint", "bash",
+            "-v", f"{src}:/work/src", "-v", f"{home}:/work/home", "-v", f"{out}:/ohmyrasp/out",
+            "-e", "HOME=/work/home", "-e", "USER=corpus", "-e", "LOGNAME=corpus",
+            "-e", "GRADLE_USER_HOME=/work/home/.gradle",
+            "-e", f"CORPUS_COMMAND={command}"]
+    if app["docker_socket"]:
+        sock = Path("/var/run/docker.sock")
+        args += ["--group-add", str(sock.stat().st_gid), "-v", f"{sock}:{sock}"]
+    if agent is not None:
+        args += ["-v", f"{agent}:/ohmyrasp/agent.jar:ro"]
+    for key, value in env.items():
+        args += ["-e", f"{key}={value}"]
+    args += [*app["docker_args"], user_image(app["image"]), "-c", 'unset MAVEN_CONFIG; exec bash -c "$CORPUS_COMMAND"']
+    console = out / f"{phase}.console.log"
+    started = time.monotonic()
+    timed_out = False
+    with console.open("wb") as log:
+        process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            code = process.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            subprocess.run(["docker", "kill", name], capture_output=True)
+            code = process.wait()
+    return {"exit_code": code, "timed_out": timed_out, "seconds": round(time.monotonic() - started, 1),
+            "console": str(console)}
+
+
+def report_files(src: Path, globs: list[str]) -> list[Path]:
+    return sorted({path for pattern in globs for path in src.glob(pattern) if path.is_file()})
+
+
+RANK = {"skipped": 0, "passed": 1, "failed": 2}
+
+
+def report_arm(root: ET.Element) -> str | None:
+    """The arm a report says it was written in, or None when it carries neither marker."""
+    for suite in [root, *root.iter("testsuite")]:
+        host = suite.get("hostname") or ""
+        if host.startswith("corpus-"):
+            return host[len("corpus-"):]
+    for prop in root.iter("property"):
+        if prop.get("name") == "ohmyrasp.corpus.arm":
+            return prop.get("value")
+    return None
+
+
+def parse_reports(files: list[Path], arm: str) -> tuple[dict, dict[str, str], dict]:
+    """Totals, testcase id -> worst status over its occurrences, and counts of the report files."""
+    status: dict[str, str] = {}
+    totals = Counter()
+    kinds = Counter()
+    for path in files:
+        try:
+            root = ET.parse(path).getroot()
+        except ET.ParseError:
+            kinds["unreadable_report_files"] += 1
+            continue
+        named = report_arm(root)
+        if named is None:
+            kinds["unmarked_report_files"] += 1
+        elif named != arm:
+            # Not this arm's run: its testcases are not counted.
+            kinds["foreign_report_files"] += 1
+            continue
+        for case in root.iter("testcase"):
+            ident = f"{case.get('classname') or root.get('name') or path.stem}#{case.get('name') or ''}"
+            if case.find("failure") is not None or case.find("error") is not None:
+                outcome = "failed"
+            elif case.find("skipped") is not None:
+                outcome = "skipped"
+            else:
+                outcome = "passed"
+            totals["total"] += 1
+            totals[outcome] += 1
+            if ident not in status or RANK[outcome] > RANK[status[ident]]:
+                status[ident] = outcome
+    counts = {key: kinds[key] for key in ("unreadable_report_files", "unmarked_report_files", "foreign_report_files")}
+    return ({key: totals[key] for key in ("total", "passed", "failed", "skipped")}, status, counts)
+
+
+def parse_events(path: Path) -> dict:
+    starts = Counter()
+    modes = Counter()
+    other = Counter()
+    groups: dict[tuple, dict] = {}
+    malformed = 0
+    hook_misses = 0
+    if path.exists():
+        with path.open("r", encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    malformed += 1
+                    continue
+                if not isinstance(event, dict):
+                    malformed += 1
+                    continue
+                name = str(event.get("event", ""))
+                start = START_EVENT.match(name)
+                if start:
+                    starts[start.group(1)] += 1
+                    modes[str(event.get("startup_mode"))] += 1
+                elif event.get("kind") == "detection" or name == "ohmyrasp-detection":
+                    algorithm = str(event.get("algorithm", ""))
+                    details = event.get("details") if isinstance(event.get("details"), dict) else {}
+                    key = (LINE_PREFIX.sub("", algorithm), str(event.get("action", "")),
+                           str(event.get("hook", "")), str(details.get("decision_basis", "")))
+                    group = groups.setdefault(key, {
+                        "rule": key[0], "action": key[1], "hook": key[2], "decision_basis": key[3],
+                        "algorithms": [], "count": 0, "in_request": 0, "samples": []})
+                    group["count"] += 1
+                    if algorithm not in group["algorithms"]:
+                        group["algorithms"].append(algorithm)
+                    request = event.get("request") if isinstance(event.get("request"), dict) else {}
+                    if request.get("uri") or request.get("method"):
+                        group["in_request"] += 1
+                    if len(group["samples"]) < SAMPLES_PER_GROUP:
+                        group["samples"].append(event)
+                elif event.get("diagnostic") == "hook_miss" or name == "ohmyrasp-hook-miss":
+                    hook_misses += 1
+                else:
+                    other[str(event.get("kind") or name or "unknown")] += 1
+    detections = sorted(groups.values(), key=lambda group: (-group["count"], group["rule"], group["action"]))
+    return {"starts": dict(starts), "startup_modes": dict(modes), "malformed_event_lines": malformed,
+            "hook_misses": hook_misses, "other_events": dict(other), "detections": detections}
+
+
+def scan_console(path: Path) -> dict:
+    found = Counter()
+    samples: list[str] = []
+    if path.exists():
+        with path.open("r", encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                for match in LAUNCHER_LINE.finditer(line):
+                    found[match.group(1)] += 1
+                    if len(samples) < SAMPLES_PER_GROUP:
+                        samples.append(match.group(0)[:600])
+    return {"skipped": found["skipped"], "start_failed": found["start-failed"], "launcher_samples": samples}
+
+
+def run_arm(app: dict, arm: str, src: Path, agent: Path | None) -> dict:
+    out = RESULTS / app["name"] / arm
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    for stale in report_files(src, app["reports"]):
+        stale.unlink()
+    factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
+    run = docker_run(app, "test", arm, app["test"], arm_environment(arm), src, out,
+                     agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor))
+    files = report_files(src, app["reports"])
+    totals, status, file_counts = parse_reports(files, arm)
+    events = parse_events(out / "events.jsonl")
+    launcher = scan_console(out / "test.console.log")
+    summary = {
+        "app": app["name"], "arm": arm, "ref": app["ref"], "image": app["image"], "java": app["java"],
+        "command": app["test"], **run,
+        "tests": {**totals, "report_files": len(files), **file_counts},
+        "agent": {"starts": events["starts"], "startup_modes": events["startup_modes"], **launcher,
+                  "malformed_event_lines": events["malformed_event_lines"],
+                  "hook_misses": events["hook_misses"], "other_events": events["other_events"]},
+        "detections": events["detections"],
+        "identity": agent_identity(agent) if arm in AGENT_ARMS else None,
+    }
+    (out / "tests.json").write_text(json.dumps(status, sort_keys=True))
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    return summary
+
+
+def load_arm(name: str, arm: str) -> tuple[dict, dict[str, str]] | None:
+    out = RESULTS / name / arm
+    if not (out / "summary.json").exists():
+        return None
+    return json.loads((out / "summary.json").read_text()), json.loads((out / "tests.json").read_text())
+
+
+def compare(app: dict, arm: str) -> dict | None:
+    """What the agent arm did against the baseline, or None when the arm has not run."""
+    loaded = load_arm(app["name"], arm)
+    if loaded is None:
+        return None
+    summary, status = loaded
+    base = load_arm(app["name"], "baseline")
+    agent = summary["agent"]
+    detections = sum(group["count"] for group in summary["detections"])
+    blocked = sum(group["count"] for group in summary["detections"] if group["action"] == "block")
+    row = {"app": app["name"], "arm": arm, "java": app["java"], "lines": agent["starts"],
+           "agent_sha256": (summary.get("identity") or {}).get("sha256"),
+           "detections": detections, "blocked": blocked,
+           "rules": sorted({f"{group['rule']}:{group['action']}" for group in summary["detections"]}),
+           "tests": summary["tests"]["total"], "seconds": summary["seconds"],
+           "timed_out": summary["timed_out"], "new_failures": [], "lost": [], "uncompared": []}
+    if base is None:
+        row["verdict"] = "no-baseline"
+        return row
+    base_summary, base_status = base
+    row["baseline_tests"] = base_summary["tests"]["total"]
+    row["baseline_passed"] = base_summary["tests"]["passed"]
+    row["baseline_seconds"] = base_summary["seconds"]
+    # A testcase that failed here and did not fail in the baseline. One the baseline skipped cannot be compared
+    # (a test that skips itself at random, or on a missing tool): it is listed apart and decides no verdict.
+    row["new_failures"] = sorted(ident for ident, outcome in status.items()
+                                 if outcome == "failed" and base_status.get(ident) not in ("failed", "skipped"))
+    row["uncompared"] = sorted(ident for ident, outcome in status.items()
+                               if outcome == "failed" and base_status.get(ident) == "skipped")
+    # A testcase the baseline passed and this arm did not run or skipped. Display names of parameterized
+    # tests can differ between two runs (object hashes, map order): an id missing here is not lost when its
+    # class passed as many testcases in this arm as in the baseline.
+    base_passed = Counter(ident.split("#", 1)[0] for ident, outcome in base_status.items() if outcome == "passed")
+    arm_passed = Counter(ident.split("#", 1)[0] for ident, outcome in status.items() if outcome == "passed")
+    row["lost"] = sorted(ident for ident, outcome in base_status.items()
+                         if outcome == "passed" and status.get(ident) in (None, "skipped")
+                         and arm_passed[ident.split("#", 1)[0]] < base_passed[ident.split("#", 1)[0]])
+    if any(sample.get(key) != expected for sample in (base_summary, summary)
+           for key, expected in (("image", app["image"]), ("ref", app["ref"]), ("command", app["test"]))):
+        verdict = "different-fixture"
+    elif base_summary["tests"]["passed"] < app["min_tests"]:
+        verdict = "baseline-too-small"
+    elif base_summary["timed_out"]:
+        verdict = "baseline-timed-out"
+    elif agent["start_failed"]:
+        verdict = "agent-start-failed"
+    elif not agent["starts"]:
+        verdict = "agent-not-started"
+    elif arm == "block" and set(agent["startup_modes"]) != {"block"}:
+        verdict = "wrong-mode"
+    elif agent["malformed_event_lines"]:
+        verdict = "malformed-events"
+    elif summary["tests"]["foreign_report_files"] or base_summary["tests"]["foreign_report_files"]:
+        verdict = "stale-reports"
+    elif summary["timed_out"]:
+        verdict = "timed-out"
+    elif base_summary["exit_code"] or summary["exit_code"]:
+        verdict = "command-failed"
+    elif detections and (blocked or row["new_failures"] or row["lost"]):
+        verdict = "detections"
+    elif detections:
+        # Findings were recorded and nothing was blocked, failed or lost: the alerts are listed under `rules`.
+        verdict = "recorded-only"
+    elif row["new_failures"] or row["lost"]:
+        verdict = "differs"
+    else:
+        verdict = "clean"
+    row["verdict"] = verdict
+    return row
+
+
+def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None) -> bool:
+    rows = []
+    for app in apps.values():
+        for arm in AGENT_ARMS:
+            row = compare(app, arm)
+            if row is None:
+                if expected_sha is not None and arm == "block":
+                    rows.append({"app": app["name"], "arm": arm, "verdict": "not-run"})
+                continue
+            if expected_sha is not None and row["agent_sha256"] != expected_sha:
+                row["verdict"] = "different-agent"
+            rows.append(row)
+    clean = all(row["verdict"] == "clean" for row in rows if row["arm"] == "block")
+    if as_json:
+        print(json.dumps(rows, indent=2))
+        return clean
+    print(f"{'app':28} {'arm':8} {'java':>4} {'verdict':20} {'tests':>7} {'base':>7} {'det':>5} {'blk':>5} "
+          f"{'newfail':>7} {'lost':>6} {'unc':>4}  rules")
+    for row in rows:
+        if row["verdict"] == "not-run":
+            print(f"{row['app']:28} {row['arm']:8}      not-run")
+            continue
+        print(f"{row['app'][:28]:28} {row['arm']:8} {row['java']:>4} {row['verdict']:20} {row['tests']:>7} "
+              f"{row.get('baseline_tests', '-'):>7} {row['detections']:>5} {row['blocked']:>5} "
+              f"{len(row['new_failures']):>7} {len(row['lost']):>6} {len(row['uncompared']):>4}  {', '.join(row['rules'])}")
+    verdicts = Counter(row["verdict"] for row in rows if row["arm"] == "block")
+    print("\nblock arms: " + ", ".join(f"{count} {verdict}" for verdict, count in sorted(verdicts.items())))
+
+    return clean
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--app", action="append", default=[], help="an app of apps.toml; repeat for several")
+    parser.add_argument("--arm", action="append", default=[], choices=ARMS, help="default: baseline, block")
+    parser.add_argument("--agent", type=Path, help="the universal agent JAR (also checks its identity with --report)")
+    parser.add_argument("--skip-prepare", action="store_true", help="the checkout is already prepared")
+    parser.add_argument("--purge", action="store_true", help="remove the app's checkout and home afterwards")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--report", action="store_true")
+    parser.add_argument("--json", action="store_true", help="with --report: the rows as JSON")
+    options = parser.parse_args()
+    apps = load_apps()
+    if options.list:
+        for app in apps.values():
+            print(f"{app['name']:28} java {app['java']:<3} {app['what']}")
+        return
+    if options.report:
+        selected = {name: apps[name] for name in options.app if name in apps} if options.app else apps
+        if set(options.app) - selected.keys():
+            fail("unknown app in --report selection")
+        expected = hashlib.sha256(options.agent.read_bytes()).hexdigest() if options.agent else None
+        clean = print_report(selected, options.json, expected)
+        if expected and not clean:
+            raise SystemExit(1)
+        return
+    if not options.app:
+        fail("name an app with --app, or use --list or --report")
+    arms = options.arm or ["baseline", "block"]
+    agent = (options.agent or DEFAULT_AGENT).resolve()
+    if any(arm in AGENT_ARMS for arm in arms) and not agent.is_file():
+        fail(f"no agent JAR at {agent}; build :agents:all:agentAllJar or pass --agent")
+    for name in options.app:
+        if name not in apps:
+            fail(f"no app {name!r} in apps.toml")
+        app = apps[name]
+        src = checkout(app)
+        if app["prepare"] and not options.skip_prepare:
+            prepared = docker_run(app, "prepare", "prepare", app["prepare"], arm_environment("prepare"), src,
+                                  RESULTS / name / "prepare", None, app["timeout_minutes"] * 60 * 2)
+            if prepared["exit_code"] != 0:
+                fail(f"{name}: prepare failed ({prepared['exit_code']}), see {prepared['console']}")
+        for arm in arms:
+            summary = run_arm(app, arm, src, agent)
+            print(f"{name} {arm}: exit {summary['exit_code']}, {summary['tests']['total']} testcases, "
+                  f"{summary['tests']['failed']} failed, agent starts {summary['agent']['starts']}, "
+                  f"{sum(group['count'] for group in summary['detections'])} detections, "
+                  f"{summary['seconds']} s")
+        if options.purge:
+            for path in (src, CACHE / "home" / name):
+                shutil.rmtree(path, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

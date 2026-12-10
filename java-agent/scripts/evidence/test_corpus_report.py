@@ -1,0 +1,51 @@
+"""A candidate report must distinguish missing, stale and incomplete measurements."""
+import contextlib
+import importlib.util
+import io
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+path = Path(__file__).resolve().parents[2] / "acceptance" / "corpus" / "run.py"
+spec = importlib.util.spec_from_file_location("corpus", path)
+corpus = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(corpus)
+
+
+class CandidateReportTest(unittest.TestCase):
+    def setUp(self):
+        self.app = {"name": "reports", "min_tests": 1, "java": 17, "image": "jdk", "ref": "ref", "test": "test"}
+        self.base = dict(image="jdk", ref="ref", command="test", timed_out=False, seconds=1, exit_code=0,
+                         tests={"total": 1, "passed": 1, "foreign_report_files": 0})
+        self.arm = dict(self.base, identity={"sha256": "candidate"}, detections=[],
+                        agent={"starts": {"java17": 1}, "startup_modes": {"block": 1},
+                               "start_failed": 0, "malformed_event_lines": 0})
+
+    def report(self, expected):
+        def sample(name, arm):
+            saved = self.base if arm == "baseline" else self.arm if arm == "block" else None
+            return (saved, {"Report#list": "passed"}) if saved is not None else None
+
+        output = io.StringIO()
+        with patch.object(corpus, "load_arm", sample), contextlib.redirect_stdout(output):
+            success = corpus.print_report({"reports": self.app}, True, expected)
+        return success, json.loads(output.getvalue())[0]["verdict"]
+
+    def test_candidate_identity_and_absent_measurement(self):
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+        self.assertEqual(self.report("other"), (False, "different-agent"))
+        self.arm = None
+        self.assertEqual(self.report("candidate"), (False, "not-run"))
+
+    def test_different_source_and_failed_commands(self):
+        self.base["ref"] = "older"
+        self.assertEqual(self.report("candidate"), (False, "different-fixture"))
+        self.base["ref"] = "ref"
+        self.arm["exit_code"] = 1
+        self.assertEqual(self.report("candidate"), (False, "command-failed"))
+
+    def test_nonblocking_receipts_still_need_assessment(self):
+        self.arm["detections"] = [{"count": 1, "rule": "sample", "action": "log"}]
+        self.assertEqual(self.report("candidate"), (False, "recorded-only"))
