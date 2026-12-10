@@ -170,6 +170,18 @@ def main():
         probe.run("the universal JAR starts the fitting line and blocks", AGENT_OPTIONS, [universal], [expected]) \
             .expect([expected], True, [])
 
+        if major in (11, 17):
+            # keytool runs with fewer modules than an ordinary application on these JDKs.
+            # A zero exit alone also occurs when the launcher caught an agent startup failure.
+            for jar in dict.fromkeys([agent, universal]):
+                command = ["keytool", f"-J-javaagent:{jar}", *["-J" + opt for opt in AGENT_OPTIONS], "-help"]
+                result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=45)
+                output = result.stdout + result.stderr
+                starts = [agent_track.start_track(line) for line in output.splitlines()]
+                if probe.fits(jar) not in starts or "ohmyrasp-agent-start-failed" in output:
+                    raise SystemExit(f"{jar.name} failed to install in keytool on JDK {major}:\n{output}")
+                print(f"ok   {jar.name} installed in keytool on JDK {major}")
+
         unfit = [jar for jar in line_jars if probe.fits(jar) is None]
         for jar in unfit:
             run = probe.run(f"{jar.name} does not fit Java {major} and is skipped", AGENT_OPTIONS, [jar], [])
