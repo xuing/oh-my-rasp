@@ -61,6 +61,13 @@ class CandidateReportTest(unittest.TestCase):
         self.arm["image_id"] = "sha256:updated"
         self.assertEqual(self.report("candidate"), (False, "different-image"))
 
+    def test_different_indices_with_the_same_selected_runtime_are_comparable(self):
+        self.base.update(image_id="index-before", image_manifest="linux-amd64")
+        self.arm.update(image_id="index-after", image_manifest="linux-amd64")
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+        self.arm["image_manifest"] = "linux-arm64"
+        self.assertEqual(self.report("candidate"), (False, "different-image"))
+
     def test_agent_replaced_during_a_run_is_not_clean(self):
         self.arm["agent_changed"] = True
         self.assertEqual(self.report("candidate"), (False, "agent-changed"))

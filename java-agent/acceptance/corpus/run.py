@@ -169,7 +169,7 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
     home.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
     name = f"corpus-{app['name']}-{phase}-{uuid.uuid4().hex[:12]}"
-    args = ["docker", "run", "--rm", "--init", "--name", name, "--hostname", f"corpus-{marker}",
+    args = ["docker", "create", "--init", "--name", name, "--hostname", f"corpus-{marker}",
             "--user", f"{os.getuid()}:{os.getgid()}", "--workdir", "/work/src", "--entrypoint", "bash",
             "-v", f"{src}:/work/src", "-v", f"{home}:/work/home", "-v", f"{out}:/ohmyrasp/out",
             "-e", "HOME=/work/home", "-e", "USER=corpus", "-e", "LOGNAME=corpus",
@@ -187,16 +187,24 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
     console = out / f"{phase}.console.log"
     started = time.monotonic()
     timed_out = False
-    with console.open("wb") as log:
-        process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT)
-        try:
-            code = process.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            subprocess.run(["docker", "kill", name], capture_output=True)
-            code = process.wait()
-    return {"image_id": image_id, "exit_code": code, "timed_out": timed_out, "seconds": round(time.monotonic() - started, 1),
-            "console": str(console)}
+    container = subprocess.check_output(args, text=True).strip()
+    try:
+        # Two BuildKit indices can carry different attestations for exactly the same
+        # platform manifest. Ask the engine which manifest this container actually uses.
+        info = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]
+        manifest = (info.get("ImageManifestDescriptor") or {}).get("digest")
+        with console.open("wb") as log:
+            process = subprocess.Popen(["docker", "start", "-a", container], stdout=log, stderr=subprocess.STDOUT)
+            try:
+                code = process.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                subprocess.run(["docker", "kill", container], capture_output=True)
+                code = process.wait()
+    finally:
+        subprocess.run(["docker", "rm", "-f", "-v", container], check=True, stdout=subprocess.DEVNULL)
+    return {"image_id": image_id, "image_manifest": manifest, "exit_code": code, "timed_out": timed_out,
+            "seconds": round(time.monotonic() - started, 1), "console": str(console)}
 
 
 def report_files(src: Path, globs: list[str]) -> list[Path]:
@@ -408,9 +416,14 @@ def compare(app: dict, arm: str) -> dict | None:
     arm_repeats = summary["tests"].get("repeated_cases", {})
     row["repeated_cases_differ"] = sorted(ident for ident in base_repeats.keys() | arm_repeats.keys()
                                           if base_repeats.get(ident) != arm_repeats.get(ident))
+    # Missing platform metadata on older engines/receipts: the same immutable image ID
+    # still works, but distinct index IDs alone cannot establish the same runtime.
+    base_manifest, arm_manifest = base_summary.get("image_manifest"), summary.get("image_manifest")
+    comparable_images = (base_manifest == arm_manifest if base_manifest and arm_manifest
+                         else base_summary.get("image_id") == summary.get("image_id"))
     if summary.get("agent_changed"):
         verdict = "agent-changed"
-    elif base_summary.get("image_id") != summary.get("image_id"):
+    elif not comparable_images:
         verdict = "different-image"
     elif any(sample.get(key) != expected for sample in (base_summary, summary)
            for key, expected in (("image", app["image"]), ("ref", app["ref"]), ("command", app["test"]))):
