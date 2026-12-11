@@ -530,6 +530,8 @@ repo = "https://github.com/apache/pdfbox.git"
 ref = "9286e47d89d6877005c9d2d0f2fd38793a62519a"
 image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
+fresh_prepare = true
+prepared_fixture = "corpus-inputs/pdfbox"
 # PDFBOX-6234 documents the mirror of the exact Isartor suite pinned by preflight.
 prepare = '''
 set -eu
@@ -546,6 +548,37 @@ if ! test -f "$cache/$archive" || ! verify "$cache/$archive"; then
     mv -- "$partial" "$cache/$archive"
 fi
 cp "$cache/$archive" "preflight/target/pdfs/$archive"
+# These two upstream methods open Jira attachments inside the measured JVM.
+# Freeze their original document bytes before either arm runs.
+inputs=corpus-inputs/pdfbox
+attachments=/work/home/.cache/pdfbox-attachments
+mkdir -p "$inputs" "$attachments"
+stage_document() (
+    set -eu
+    url=$1 digest=$2 source=$3
+    name=${url##*/}
+    cached="$attachments/$digest"
+    matches_digest() { printf '%s  %s\n' "$digest" "$1" | sha256sum --check --status; }
+    if ! test -f "$cached" || ! matches_digest "$cached"; then
+        partial=$(mktemp "$attachments/.incoming.XXXXXX")
+        trap 'rm -f -- "$partial"' EXIT
+        curl --fail --silent --show-error --location --retry 2 "$url" -o "$partial"
+        matches_digest "$partial"
+        mv -- "$partial" "$cached"
+    fi
+    cp -- "$cached" "$inputs/$name"
+    matches_digest "$inputs/$name"
+    SOURCE_URL="$url" FIXTURE_URL="file:///work/src/$inputs/$name" perl -0777 -i -pe '
+        $count = s/\Q$ENV{SOURCE_URL}\E/$ENV{FIXTURE_URL}/g;
+        die "expected one attachment URL in $ARGV" unless $count == 1;
+    ' "$source"
+)
+base=https://issues.apache.org/jira/secure/attachment
+tests=pdfbox/src/test/java/org/apache/pdfbox
+stage_document "$base/12891316/YTW2VWJQTDAE67PGJT6GS7QSKW3GNUQR.pdf" \
+    b2a10e8eb59d241600073f7c4e3c2905d94c80b251e80a5117ac30c1a5fcf6f2 "$tests/cos/TestCOSIncrement.java"
+stage_document "$base/12558110/Wing.tif" \
+    08a631aedadba7c62d84afe4deb72c69fe8bb98132c0151f8ff1b47dfb37526e "$tests/pdmodel/graphics/image/CCITTFactoryTest.java"
 mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl fontbox,xmpbox,pdfbox,preflight -am install
 '''
 test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl fontbox,xmpbox,pdfbox,preflight test"
