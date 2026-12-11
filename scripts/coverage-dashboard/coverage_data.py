@@ -304,6 +304,60 @@ def corpus_module(repo):
     return module
 
 
+def offline_receipts(report, sha):
+    """Project per-arm provenance, even if a different app in the batch is missing."""
+    if report.get("agent_sha256") != sha:
+        return {}
+    rows = {}
+    for r in report.get("comparisons", []):
+        app = r.get("app")
+        if (
+            not isinstance(app, str)
+            or not KEY.fullmatch(app)
+            or r.get("arm") != "block"
+            or r.get("agent_sha256") != sha
+            or r.get("verdict") not in VERDICTS
+            or not all(
+                type(r.get(k)) is int and r[k] >= 0
+                for k in ("baseline_tests", "tests", "detections", "blocked")
+            )
+            or not isinstance(r.get("lines"), dict)
+            or not all(type(v) is int and v >= 0 for v in r["lines"].values())
+        ):
+            continue
+        arms = {}
+        for arm in ("baseline", "block"):
+            pair = app + "/" + arm
+            p = report.get("recomputed_from", {}).get(pair)
+            if not p or pair in report.get("missing_phases", []):
+                break
+            checks = p.get("agreement") or {}
+            arms[arm] = {
+                "xml": p.get("tests") == "JUnit XML",
+                "xmlMatched": all(
+                    checks.get(k) is True
+                    for k in ("test_counts_match", "test_statuses_match")
+                ),
+                "events": p.get("events") == "raw",
+                "eventsMatched": all(
+                    checks.get(k) is True
+                    for k in ("detection_groups_match", "jvm_starts_match")
+                ),
+                "mismatch": any(result is not True for result in checks.values()),
+            }
+        if len(arms) == 2:
+            rows[app] = {
+                "verdict": r["verdict"],
+                "tests": r["tests"],
+                "baselineTests": r["baseline_tests"],
+                "events": r["detections"],
+                "blocks": r["blocked"],
+                "starts": sum(r["lines"].values()),
+                "arms": arms,
+            }
+    return rows
+
+
 class DashboardData:
     def __init__(self, repo, archive, report_dirs, inventory_path=None):
         self.repo, self.archive = repo, archive
@@ -316,6 +370,12 @@ class DashboardData:
         if not self.archive.is_dir():
             raise FileNotFoundError("configured archive is unavailable")
         audits = sorted(self.archive.glob("*/checks/application-set.json"))
+        reports = sorted(
+            f
+            for a in audits
+            for f in a.parent.glob("*-offline.json")
+            if RUN.fullmatch(f.name.removesuffix("-offline.json"))
+        )
         others = sorted(self.archive.glob("fix*/corpus-progress.json"))
         roots = (
             self.report_dirs
@@ -341,6 +401,7 @@ class DashboardData:
                 for f in ("registry", "general", "product")
             ),
             *audits,
+            *reports,
             *others,
             *summaries,
             *manifests,
@@ -353,10 +414,11 @@ class DashboardData:
             others,
             summaries,
             manifests,
+            reports,
         )
 
     def build(self, sources):
-        index, audits, others, summaries, manifests = sources
+        index, audits, others, summaries, manifests, reports = sources
         parser_stamp = (
             stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
             stamp(self.repo / "java-agent/acceptance/corpus/platform_ids.py"),
@@ -386,17 +448,27 @@ class DashboardData:
         if not summaries:
             notices.append("未找到漏洞验收运行汇总。")
         official, candidates, receipts, default = set(), {}, {}, None
+        audit_candidates = {}
         apps = self.corpus.load_apps()
         for f in sorted(audits, key=lambda p: p.stat().st_mtime_ns):
             doc = read_json(f)
             sha = doc.get("candidate_sha256")
             if valid_sha(sha):
                 candidates.setdefault(sha, {})
+                audit_candidates[f.parent] = sha
                 official = set(doc["applications"]) & apps.keys()
                 default = sha
                 for name, r in doc["applications"].items():
                     if r.get("run") and name in apps and r.get("verdict") in VERDICTS:
-                        receipts[sha, r["run"], name] = r["verdict"]
+                        receipts.setdefault((sha, r["run"], name), {})["ledger"] = r[
+                            "verdict"
+                        ]
+        for path in reports:
+            sha = audit_candidates.get(path.parent)
+            if sha:
+                run = path.name.removesuffix("-offline.json")
+                for name, receipt in offline_receipts(read_json(path), sha).items():
+                    receipts.setdefault((sha, run, name), {})["offline"] = receipt
         if not official and others:
             newest = max(others, key=lambda p: p.stat().st_mtime_ns)
             official = {
@@ -544,47 +616,83 @@ class DashboardData:
                     else "unknown"
                 )
                 verdict, source, native, xml = "incomplete", "index", "", ""
-                if base is not None and block is not None:
-                    bound = receipts.get((sha, run, app))
-                    if not bound or definitions[app].get("junit_platform_ids"):
-                        key = (
-                            run,
-                            app,
-                            *(
-                                manifest["phases"]
-                                .get(app + "/" + arm, {})
-                                .get("files_sha256")
-                                for arm in ("baseline", "block")
-                            ),
+                receipt = receipts.get((sha, run, app), {})
+                bound = receipt.get("ledger")
+                offline = receipt.get("offline")
+                review = None
+                candidate_matched = False
+                if all(
+                    arm is not None and arm["tests"] is not None
+                    for arm in (base, block)
+                ):
+                    key = (
+                        run,
+                        app,
+                        *(
+                            manifest["phases"]
+                            .get(app + "/" + arm, {})
+                            .get("files_sha256")
+                            for arm in ("baseline", "block")
+                        ),
+                    )
+                    if key not in self.comparisons:
+                        self.corpus.RESULTS = directory
+                        measured = {**self.corpus.OPTIONAL, **definitions[app]}
+                        row = self.corpus.compare(measured, "block") or {}
+                        same_candidate = row.get("agent_sha256") == sha
+                        if not same_candidate:
+                            row = {"verdict": "different-agent"}
+                        value = row.get("verdict")
+                        ids = row.get("platform_identity_comparison")
+                        xml_verdict = (row.get("xml_display_comparison") or {}).get(
+                            "verdict"
                         )
-                        if key not in self.comparisons:
-                            self.corpus.RESULTS = directory
-                            measured = {**self.corpus.OPTIONAL, **definitions[app]}
-                            row = self.corpus.compare(measured, "block") or {}
-                            if row.get("agent_sha256") != sha:
-                                row = {}
-                            value = row.get("verdict")
-                            ids = row.get("platform_identity_comparison")
-                            xml_verdict = (row.get("xml_display_comparison") or {}).get(
-                                "verdict"
+                        self.comparisons[key] = (
+                            value if value in VERDICTS else "review",
+                            ids
+                            if ids
+                            in (
+                                "equal",
+                                "different",
+                                "incomplete",
+                                "different-listener",
                             )
-                            self.comparisons[key] = (
-                                value if value in VERDICTS else "review",
-                                ids
-                                if ids
-                                in (
-                                    "equal",
-                                    "different",
-                                    "incomplete",
-                                    "different-listener",
-                                )
-                                else "",
-                                xml_verdict if xml_verdict in VERDICTS else "",
-                            )
-                        verdict, native, xml = self.comparisons[key]
-                        source = "comparison"
-                    if bound and bound not in ("not-run", "incomplete"):
+                            else "",
+                            xml_verdict if xml_verdict in VERDICTS else "",
+                            same_candidate,
+                        )
+                    verdict, native, xml, candidate_matched = self.comparisons[key]
+                    source = "comparison"
+                    if (
+                        candidate_matched
+                        and bound
+                        and bound not in ("not-run", "incomplete")
+                    ):
                         verdict, source = bound, "audit"
+                    if candidate_matched and offline:
+                        if (
+                            offline["baselineTests"],
+                            offline["tests"],
+                            offline["events"],
+                            offline["blocks"],
+                            offline["starts"],
+                        ) != (
+                            base["tests"],
+                            block["tests"],
+                            block["events"],
+                            block["blocks"],
+                            block["jvm_starts"],
+                        ):
+                            verdict, source = "parser-disagreement", "conflict"
+                        else:
+                            review = offline["arms"]
+                            prior = verdict
+                            verdict, source = offline["verdict"], "offline"
+                            if any(arm["mismatch"] for arm in review.values()) or (
+                                bound not in (None, "not-run", "incomplete")
+                                and prior != verdict
+                            ):
+                                verdict = "parser-disagreement"
                 obs = observations[run, app]
                 # Workload identity is checked against the current manifest separately from its archived verdict.
                 same = all(
@@ -600,6 +708,9 @@ class DashboardData:
                         "platformIds": native,
                         "xmlVerdict": xml,
                         "source": source,
+                        "ledgerVerdict": bound,
+                        "offline": review,
+                        "candidateMatched": candidate_matched,
                         "sameWorkload": same,
                         "java": definitions[app]["java"]
                         if type(definitions[app].get("java")) is int

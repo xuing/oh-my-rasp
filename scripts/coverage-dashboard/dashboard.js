@@ -129,7 +129,9 @@ function verdict(r) {
   return [
     vnames[r.verdict] || "待核对",
     r.verdict === "clean"
-      ? "good"
+      ? rawVerified(r)
+        ? "good"
+        : "info"
       : r.verdict === "recorded-only"
         ? "info"
         : "caution",
@@ -139,10 +141,37 @@ function measured(r) {
   return (
     !!r &&
     r.sameWorkload &&
-    r.baseline != null &&
-    r.protected != null &&
-    r.starts > 0
+    r.baseline > 0 &&
+    r.protected > 0 &&
+    r.starts > 0 &&
+    r.candidateMatched
   );
+}
+function rawVerified(r) {
+  return (
+    !!r?.candidateMatched &&
+    r.verdict !== "parser-disagreement" &&
+    ["baseline", "block"].every((arm) => {
+      const receipt = r.offline?.[arm];
+      return receipt && receipt.xml && receipt.xmlMatched && !receipt.mismatch;
+    }) &&
+    r.raw &&
+    r.offline.block.events &&
+    r.offline.block.eventsMatched
+  );
+}
+function reviewLabel(r) {
+  if (!r || r.baseline == null || r.protected == null) return "";
+  if (r.verdict === "parser-disagreement") return "复核记录有差异";
+  if (rawVerified(r)) return "原始文件已复核";
+  return r.offline ? "部分材料已复核" : "缺逐项离线复核记录";
+}
+function materials(arm) {
+  if (!arm) return "缺该应用的核验明细";
+  if (!arm.xml) return "仅使用已保存的测试状态";
+  return arm.xmlMatched && !arm.mismatch
+    ? "从原始 XML 重算且一致"
+    : "XML 核验待确认";
 }
 function signal(r) {
   if (!r || r.protected == null) return ["缺防护组", ""];
@@ -245,13 +274,17 @@ function allRows() {
           ]) &&
           (flt === "all" ||
             (flt === "tested" && measured(r)) ||
+            (flt === "reviewed" && rawVerified(r)) ||
+            (flt === "awaiting" && measured(r) && !rawVerified(r)) ||
             (flt === "not-run" && !r) ||
             (flt === "block" && r?.blocks > 0) ||
             (flt === "log" && r?.events > 0 && !r.blocks) ||
             (flt === "quiet" && signal(r)[0] === "未触发") ||
             (flt === "diff" &&
-              r?.state === "complete" &&
-              !["clean", "recorded-only"].includes(r.verdict)) ||
+              r?.baseline != null &&
+              r.protected != null &&
+              (!r.sameWorkload ||
+                !["clean", "recorded-only"].includes(r.verdict))) ||
             (flt === "pending" &&
               r &&
               r.state !== "complete" &&
@@ -316,6 +349,8 @@ const options = {
   apps: {
     all: "全部状态",
     tested: "已成对测量",
+    reviewed: "已复核原始文件",
+    awaiting: "成对待充分复核",
     quiet: "已测未触发",
     log: "仅日志事件",
     block: "出现阻断",
@@ -357,6 +392,9 @@ function appRow(id) {
     pill(sig, tone) +
     "</td><td>" +
     pill(name, color) +
+    '<small class="sub">' +
+    E(reviewLabel(r)) +
+    "</small>" +
     "</td></tr>"
   );
 }
@@ -587,6 +625,16 @@ function attempts(id) {
         facts([
           ["运行 ID", r.run],
           [
+            "本应用阶段",
+            r.baseline != null && r.protected != null
+              ? "基线和防护组均已落盘"
+              : r.baseline != null
+                ? "仅基线已落盘"
+                : r.protected != null
+                  ? "仅防护组已落盘"
+                  : "尚无测试阶段落盘",
+          ],
+          [
             "整轮采集",
             { complete: "结束", collecting: "未结束", interrupted: "中断" }[
               r.state
@@ -595,14 +643,33 @@ function attempts(id) {
           ["Java", "JDK " + r.java],
           [
             "证据",
-            r.source === "audit"
-              ? "归档离线复核"
-              : r.source === "comparison"
-                ? "归档报告对照"
-                : "阶段索引",
+            r.source === "offline"
+              ? "该应用的逐运行离线报告"
+              : r.source === "conflict"
+                ? "离线报告与当前阶段计数不符"
+                : r.source === "audit"
+                  ? "候选应用验收汇总"
+                  : r.source === "comparison"
+                    ? "归档报告对照"
+                    : "阶段记录",
           ],
           ["负载配置", r.sameWorkload ? "与当前仓库匹配" : "与当前仓库有差别"],
-          ["归档对照判定", vnames[r.verdict] || "待核对"],
+          ["本应用对照判定", vnames[r.verdict] || "待核对"],
+          ...(r.ledgerVerdict && r.ledgerVerdict !== r.verdict
+            ? [["整轮汇总台账中的判定", vnames[r.ledgerVerdict] || "待核对"]]
+            : []),
+          ["基线测试文件复核", materials(r.offline?.baseline)],
+          ["防护测试文件复核", materials(r.offline?.block)],
+          [
+            "防护事件离线复核",
+            !r.offline
+              ? "缺该应用的核验明细"
+              : !r.offline.block.events
+                ? "仅使用归档摘要"
+                : r.offline.block.eventsMatched && !r.offline.block.mismatch
+                  ? "从原始事件流重算且一致"
+                  : "事件核验待确认",
+          ],
           ...(r.platformIds
             ? [
                 [
@@ -624,7 +691,7 @@ function attempts(id) {
           ["失败项（基线 / 防护）", fmt(r.baseFailed) + " / " + fmt(r.failed)],
           ["防护组 JVM 启动记录", fmt(r.starts)],
           ["防护组检测 / 阻断", fmt(r.events) + " / " + fmt(r.blocks)],
-          ["原始事件流", r.raw ? "已保留" : "缺失"],
+          ["原始事件文件登记", r.raw ? "归档清单已列出" : "未列出"],
         ]) +
         (r.rules.length
           ? "<h3>防护组触发规则</h3>" +

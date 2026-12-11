@@ -100,6 +100,153 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(cases[script_id("sample/java7-legacy.sh")]["boundary"])
         self.assertNotIn("SECRET", json.dumps(cases))
 
+    def test_completed_pair_in_incomplete_batch_tracks_report_provenance_and_history(
+        self,
+    ):
+        archive = self.root / "archive"
+        base = archive / "jvm-evidence"
+        audit = archive / "candidate/checks/application-set.json"
+        older = "20261210T012345Z-abcdef123456"
+        workload = (ROOT / "java-agent/acceptance/corpus/apps.toml").read_bytes()
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        pair = ("openmrs/baseline", "openmrs/block")
+        for run_id in (older, RUN):
+            run = base / run_id
+            run.mkdir(parents=True)
+            (run / "apps.toml").write_bytes(workload)
+            phases = {}
+            for name in pair:
+                arm = run / name
+                write(
+                    arm / "summary.json",
+                    {
+                        "tests": {"total": 5, "failed": 0},
+                        "agent": {
+                            "starts": {"java8": 1} if name.endswith("block") else {}
+                        },
+                        "detections": [],
+                    },
+                )
+                files = {"summary.json": sha((arm / "summary.json").read_bytes())}
+                if name.endswith("block"):
+                    (arm / "events.jsonl").write_bytes(b"")
+                    files["events.jsonl"] = sha(b"")
+                write(arm / "files.json", files)
+                phases[name] = {
+                    "summary_present": True,
+                    "files_sha256": sha((arm / "files.json").read_bytes()),
+                }
+            manifest = {
+                "agent_sha256": CANDIDATE,
+                "apps_sha256": sha(workload),
+                "selected_apps": ["openmrs", "dropwizard"],
+                "selected_arms": ["baseline", "block"],
+                "state": "complete" if run_id == older else "collecting",
+                "phases": phases,
+            }
+            write(run / "run.json", manifest)
+        write(
+            audit,
+            {
+                "candidate_sha256": CANDIDATE,
+                "applications": {
+                    "openmrs": {
+                        "run": RUN,
+                        "verdict": "incomplete",
+                        "raw_junit_both": True,
+                    },
+                    "dropwizard": {"run": RUN, "verdict": "incomplete"},
+                },
+            },
+        )
+        source = DashboardData(ROOT, archive, [], None)
+        source.corpus.compare = lambda *_: {
+            "agent_sha256": CANDIDATE,
+            "verdict": "different-outcomes",
+        }
+        store = Snapshots(source, self.root / "page.html")
+
+        def rows():
+            store.refresh()
+            return json.loads(store.snapshot[1])["builds"][CANDIDATE]
+
+        data = rows()
+        first, previous = data["openmrs"]
+        self.assertEqual(
+            (first["state"], first["verdict"], first["source"], first["offline"]),
+            ("collecting", "different-outcomes", "comparison", None),
+        )
+        self.assertEqual((previous["run"], previous["state"]), (older, "complete"))
+        self.assertEqual(
+            (data["dropwizard"][0]["baseline"], data["dropwizard"][0]["verdict"]),
+            (None, "incomplete"),
+        )
+
+        # The run-named report arrives separately, while the aggregate still says incomplete.
+        report = {
+            "agent_sha256": CANDIDATE,
+            "missing_phases": ["dropwizard/block"],
+            "comparisons": [
+                {
+                    "app": "openmrs",
+                    "arm": "block",
+                    "agent_sha256": CANDIDATE,
+                    "tests": 5,
+                    "baseline_tests": 5,
+                    "detections": 0,
+                    "blocked": 0,
+                    "lines": {"java8": 1},
+                    "verdict": "different-outcomes",
+                }
+            ],
+            "recomputed_from": {
+                name: {
+                    "tests": "JUnit XML",
+                    "events": "raw" if name.endswith("block") else "saved summary",
+                    "agreement": {
+                        "test_statuses_match": True,
+                        "test_counts_match": True,
+                        "detection_groups_match": True,
+                        "jvm_starts_match": True,
+                    },
+                }
+                for name in pair
+            },
+        }
+        detail = audit.parent / (RUN + "-offline.json")
+        report["agent_sha256"] = OTHER
+        write(detail, report)
+        self.assertIsNone(rows()["openmrs"][0]["offline"])
+        report["agent_sha256"] = CANDIDATE
+        write(detail, report)
+        manifest["state"] = "interrupted"
+        write(base / RUN / "run.json", manifest)
+        data = rows()
+        first = data["openmrs"][0]
+        self.assertEqual(
+            (first["state"], first["verdict"], first["source"], first["ledgerVerdict"]),
+            ("interrupted", "different-outcomes", "offline", "incomplete"),
+        )
+        self.assertTrue(
+            first["offline"]["baseline"]["xmlMatched"]
+            and first["offline"]["block"]["eventsMatched"]
+        )
+        self.assertIsNone(data["openmrs"][1]["offline"])
+        self.assertIsNone(data["dropwizard"][0]["offline"])
+        report["recomputed_from"][pair[1]]["tests"] = "saved statuses"
+        write(detail, report)
+        self.assertFalse(rows()["openmrs"][0]["offline"]["block"]["xml"])
+        report["recomputed_from"][pair[0]]["agreement"]["test_counts_match"] = False
+        write(detail, report)
+        self.assertEqual(rows()["openmrs"][0]["verdict"], "parser-disagreement")
+        report["comparisons"][0]["tests"] = 6
+        write(detail, report)
+        first = rows()["openmrs"][0]
+        self.assertEqual(
+            (first["source"], first["verdict"], first["offline"]),
+            ("conflict", "parser-disagreement", None),
+        )
+
     def test_live_manifest_snapshot_refresh_and_http(self):
         archive = self.root / "archive"
         run = archive / "jvm-evidence" / RUN
