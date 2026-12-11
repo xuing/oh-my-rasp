@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import functools
 import glob
+import contextlib
 import hashlib
 import json
 import os
@@ -85,7 +86,7 @@ REQUIRED = ("name", "what", "repo", "ref", "image", "java", "test")
 OPTIONAL = {
     "prepare": "", "timeout_minutes": 45, "agent_timeout_factor": 2, "min_tests": 50,
     "docker_socket": False, "docker_args": [], "reports": list(REPORT_GLOBS), "submodules": False,
-    "prepared_fixture": "", "chromium": False, "toolchain": "base", "testcontainers_api": "", "junit_platform_ids": False, "quiet_jfr_startup": False,
+    "prepared_fixture": "", "fresh_prepare": False, "aggregate_report": "", "chromium": False, "toolchain": "base", "testcontainers_api": "", "junit_platform_ids": False, "quiet_jfr_startup": False,
 }
 SAMPLES_PER_GROUP = 5
 # A JVM's line: the universal JAR starts java8 on 8, java11 on 11..16, java17 on 17..20, java21 from 21.
@@ -161,6 +162,16 @@ def checkout(app: dict) -> Path:
     if app["submodules"]:
         git("submodule", "update", "--init", "--recursive", "--depth", "1", cwd=src)
     return src
+
+
+def clean_template(cached, destination, app):
+    """Build a prepared fixture from the pinned tree while preserving the warm checkout."""
+    git("clone", "--quiet", "--shared", "--no-checkout", "--", str(cached), str(destination))
+    git("remote", "set-url", "origin", app["repo"], cwd=destination)
+    git("checkout", "--quiet", "--detach", app["ref"], cwd=destination)
+    if app.get("submodules"):
+        git("submodule", "update", "--init", "--recursive", "--depth", "1", cwd=destination)
+    return destination
 
 
 def agent_identity(jar: Path) -> dict:
@@ -320,12 +331,24 @@ def report_arm(root: ET.Element) -> str | None:
     return None
 
 
-def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None) -> tuple[dict, dict[str, str], dict]:
+def suite_occurrences(root):
+    for suite in root.iter("testsuite"):
+        origin = tuple(suite.get(k) for k in ("name", "hostname", "timestamp"))
+        for case in suite.findall("testcase"):
+            identity = tuple(case.get(k) for k in ("classname", "name", "time"))
+            outcomes = tuple((e.tag, e.get("type"), e.get("message")) for e in case
+                             if e.tag in ("error", "failure", "skipped"))
+            yield origin, identity, outcomes
+
+
+def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None, aggregate_report="") -> tuple[dict, dict[str, str], dict]:
     """Totals, testcase id -> worst status over its occurrences, and counts of the report files."""
     status: dict[str, str] = {}
     totals = Counter()
     kinds = Counter()
     occurrences = {}
+    detailed = Counter()
+    aggregate = None
     for path in files:
         report = path.relative_to(src).as_posix()
         try:
@@ -340,6 +363,11 @@ def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None) ->
             # Not this arm's run: its testcases are not counted.
             kinds["foreign_report_files"] += 1
             continue
+        if aggregate_report:
+            if report == aggregate_report:
+                aggregate = Counter(suite_occurrences(root))
+                continue
+            detailed.update(suite_occurrences(root))
         for case in root.iter("testcase"):
             ident = f"{case.get('classname') or root.get('name') or path.stem}#{case.get('name') or ''}"
             if case.find("failure") is not None or case.find("error") is not None:
@@ -357,6 +385,9 @@ def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None) ->
             if ident not in status or RANK[outcome] > RANK[status[ident]]:
                 status[ident] = outcome
     counts = {key: kinds[key] for key in ("unreadable_report_files", "unmarked_report_files", "foreign_report_files")}
+    if aggregate_report:
+        counts["aggregate_report_status"] = "missing" if aggregate is None else (
+            "matched" if aggregate == detailed else "different")
     counts["repeated_cases"] = {ident: reports for ident, reports in occurrences.items()
                                 if sum(sum(outcomes.values()) for outcomes in reports.values()) > 1}
     return ({key: totals[key] for key in ("total", "passed", "failed", "skipped")}, status, counts)
@@ -558,7 +589,7 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
     import platform_ids
     files = report_files(src, app["reports"])
     platform_rows = Counter() if app.get("junit_platform_ids") else None
-    totals, status, file_counts = parse_reports(files, arm, src, platform_rows)
+    totals, status, file_counts = parse_reports(files, arm, src, platform_rows, app.get("aggregate_report", ""))
     events = parse_events(out / "events.jsonl")
     launcher, crashed = scan_console(out / "test.console.log")
     summary = {
@@ -702,6 +733,9 @@ def compare(app: dict, arm: str) -> dict | None:
     elif any(sample.get(key) != expected for sample in (base_summary, summary)
            for key, expected in (("image", app["image"]), ("ref", app["ref"]), ("command", app["test"]))):
         verdict = "different-fixture"
+    elif app.get("aggregate_report") and any(sample["tests"].get("aggregate_report_status") != "matched"
+                                             for sample in (base_summary, summary)):
+        verdict = "inconsistent-aggregate-report"
     elif base_summary["tests"]["passed"] < app["min_tests"]:
         verdict = "baseline-too-small"
     elif base_summary["timed_out"]:
@@ -899,9 +933,13 @@ def main() -> None:
             import platform_ids
             platform_ids.built_listener()
         for name in options.app:
-            with lock_app(name, RESULTS, CACHE):
+            with lock_app(name, RESULTS, CACHE), contextlib.ExitStack() as temporary:
                 app = apps[name]
-                src = checkout(app)
+                cached = checkout(app)
+                src = cached
+                if app["fresh_prepare"] and not options.skip_prepare:
+                    folder = temporary.enter_context(tempfile.TemporaryDirectory(prefix=name + "-prepare-", dir=CACHE))
+                    src = clean_template(cached, Path(folder) / "src", app)
                 if app["prepare"] and not options.skip_prepare:
                     out = RESULTS / name / "prepare"
                     if out.exists():
@@ -920,7 +958,7 @@ def main() -> None:
                           f"{summary['tests']['failed']} failed, agent starts {summary['agent']['starts']}, "
                           f"{sum(g['count'] for g in summary['detections'])} detections, {summary['seconds']} s")
                 if options.purge:
-                    for path in (src, CACHE / "home" / name):
+                    for path in (cached, CACHE / "home" / name):
                         shutil.rmtree(path, ignore_errors=True)
             if archive and {"baseline", "block"} <= set(arms):
                 # A fresh interpreter uses a coherent verifier if the checkout changed during a long run.

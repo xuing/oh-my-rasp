@@ -526,7 +526,8 @@ def check_run(corpus, path, selected, as_json, class_name):
                             with xml.open(member) as source, result.open("xb") as dest:
                                 shutil.copyfileobj(source, dest)
                             files.append(result)
-                        totals, statuses, details = corpus.parse_reports(files, arm, root, platform_rows)
+                        totals, statuses, details = corpus.parse_reports(
+                            files, arm, root, platform_rows, apps[name].get("aggregate_report", ""))
                         checks["test_statuses_match"] = statuses == json.loads((orig / "tests.json").read_bytes())
                         measured = {**totals, "report_files": len(files), **details}
                         checks["test_counts_match"] = summary["tests"] == measured

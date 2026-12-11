@@ -249,6 +249,50 @@ class CandidateReportTest(unittest.TestCase):
             second.write_bytes(b"recompiled")
             self.assertNotEqual(corpus.fixture_receipt(src, pattern)["sha256"], original["sha256"])
 
+    def test_verified_aggregate_does_not_count_a_second_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            detail, aggregate = root / "inventory.xml", root / "all.xml"
+            suite = ('<testsuite name="inventory" hostname="corpus-block" timestamp="start">'
+                     '<testcase classname="Inventory" name="total" time="0.2"><failure type="error" '
+                     'message="wrong quantity"/></testcase></testsuite>')
+            detail.write_text(suite)
+            aggregate.write_text("<testsuites>" + suite + "</testsuites>")
+            files = [aggregate, detail]
+            legacy, _, _ = corpus.parse_reports(files, "block", root)
+            totals, _, counts = corpus.parse_reports(files, "block", root, aggregate_report="all.xml")
+            self.assertEqual((legacy["total"], totals["total"], totals["failed"]), (2, 1, 1))
+            self.assertEqual(counts["aggregate_report_status"], "matched")
+            aggregate.write_text("<testsuites>" + suite.replace('time="0.2"', 'time="0.3"') + "</testsuites>")
+            totals, _, counts = corpus.parse_reports(files, "block", root, aggregate_report="all.xml")
+            self.assertEqual(counts["aggregate_report_status"], "different")
+            self.app["aggregate_report"] = "all.xml"
+            self.arm["tests"] = dict(self.arm["tests"], aggregate_report_status="different")
+            self.assertEqual(self.report("candidate"), (False, "inconsistent-aggregate-report"))
+            self.assertEqual(corpus.parse_reports([detail], "block", root, aggregate_report="all.xml")[2]
+                             ["aggregate_report_status"], "missing")
+
+    def test_fresh_prepare_leaves_the_cached_database_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cached = root / "cache"
+            cached.mkdir()
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=Corpus", "-c", "user.email=corpus@example.org", *args],
+                               cwd=cached, check=True, stdout=subprocess.DEVNULL)
+            git("init", "-q")
+            (cached / "seed.properties").write_text("upstream")
+            git("add", "seed.properties")
+            git("commit", "-qm", "initial seed configuration")
+            ref = corpus.git("rev-parse", "HEAD", cwd=cached)
+            (cached / "seed.properties").write_text("old setup")
+            (cached / "existing.db").write_bytes(b"preserve")
+            fresh = corpus.clean_template(cached, root / "fresh", {"repo": str(cached), "ref": ref})
+            self.assertEqual((fresh / "seed.properties").read_text(), "upstream")
+            self.assertFalse((fresh / "existing.db").exists())
+            self.assertEqual((cached / "existing.db").read_bytes(), b"preserve")
+            self.assertEqual((cached / "seed.properties").read_text(), "old setup")
+
     def test_different_or_missing_seeded_database_is_inconclusive(self):
         self.app["prepared_fixture"] = "runtime/data"
         self.assertEqual(self.report("candidate"), (False, "missing-prepared-fixture"))
