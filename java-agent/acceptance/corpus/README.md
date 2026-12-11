@@ -11,6 +11,8 @@ python3 java-agent/acceptance/corpus/run.py --app mybatis-3 --agent "$AGENT_JAR"
 
 On S2510082, set `EVIDENCE_DIR` using `python3 scripts/project_storage.py path jvm --create`. Every worktree can share this archive and its content-addressed objects.
 
+Before each archived test arm starts, the runner records the actual Git commit and the binary diff of tracked application files against that commit. `source-tree.json` identifies the shared patch object by SHA-256. This captures local edits such as a changed Maven fork policy. Untracked files, ignored build outputs and uncommitted edits inside submodules are outside this snapshot. Offline replay verifies the patch and compares both starting trees. Older archives without this observation retain their original evidence scope.
+
 The runner prints the run directory before starting the app. `--jfr` enables HotSpot Flight Recorder for child JVMs; `--no-jfr` keeps passive process sampling. JFR is opt-in for checkouts without the local setting. Recording affects timing, so compare arms with the same capture settings. Measurements take place before the evidence is copied to the archive.
 
 | Location | Contents |

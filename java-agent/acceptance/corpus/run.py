@@ -532,17 +532,23 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
         stale.unlink()
     factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
     identity = agent_identity(agent) if arm in AGENT_ARMS else None
+    source_tree = None
+    if archive:
+        from evidence import tracked_source, write_json
+        source_tree = tracked_source(src, archive.store)
     try:
         run = docker_run(app, "test", arm, test_command(app["test"]), arm_environment(arm), src, out,
                          agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor), archive=archive)
     finally:
+        if source_tree is not None:
+            write_json(out / "source-tree.json", source_tree)
         if app.get("junit_platform_ids"):
             import platform_ids
             platform_ids.pack(out)
-    return summarize_arm(app, arm, src, out, agent, identity, run, archive)
+    return summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree)
 
 
-def summarize_arm(app, arm, src, out, agent, identity, run, archive):
+def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree=None):
     """Read the completed arm's XML, step exits, console and detection records."""
     import platform_ids
     files = report_files(src, app["reports"])
@@ -565,6 +571,8 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive):
         "identity": identity,
         "agent_changed": identity is not None and identity["sha256"] != hashlib.sha256(agent.read_bytes()).hexdigest(),
     }
+    if source_tree is not None:
+        summary["source_tree"] = source_tree
     if isinstance(app["test"], list):
         summary["test_step_exits"] = step_exits(out / "test-steps.tsv", len(app["test"]))
     if app.get("junit_platform_ids"):
@@ -662,7 +670,14 @@ def compare(app: dict, arm: str) -> dict | None:
     fixture_path = app.get("prepared_fixture")
     base_fixture = base_summary.get("initial_fixture") or {}
     arm_fixture = summary.get("initial_fixture") or {}
-    if fixture_path and any(f.get("path") != fixture_path or not f.get("sha256") for f in (base_fixture, arm_fixture)):
+    source_pair = [receipt.get("source_tree") for receipt in (base_summary, summary)]
+    if any("source_tree" in receipt for receipt in (base_summary, summary)):
+        row["source_trees"] = {"baseline": source_pair[0], arm: source_pair[1]}
+    if "source_trees" in row and not all(s and s.get("state") == "observed" for s in source_pair):
+        verdict = "source-tree-unobserved"
+    elif "source_trees" in row and (source_pair[0] != source_pair[1] or source_pair[0]["commit"] != app["ref"]):
+        verdict = "different-source-tree"
+    elif fixture_path and any(f.get("path") != fixture_path or not f.get("sha256") for f in (base_fixture, arm_fixture)):
         verdict = "missing-prepared-fixture"
     elif fixture_path and base_fixture["sha256"] != arm_fixture["sha256"]:
         verdict = "different-prepared-fixture"

@@ -72,6 +72,15 @@ class CandidateReportTest(unittest.TestCase):
         self.arm["platform_ids"] = {"state":"missing"}
         self.assertEqual(self.report("candidate"), (False, "platform-identities-incomplete"))
 
+    def test_archived_source_evidence_must_match_on_both_arms(self):
+        observed = {"state": "observed", "commit": self.app["ref"], "patch_sha256": None}
+        self.arm["source_tree"] = observed
+        self.assertEqual(self.report("candidate"), (False, "source-tree-unobserved"))
+        self.base["source_tree"] = observed
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+        self.base["source_tree"] = self.arm["source_tree"] = dict(observed, commit="another")
+        self.assertEqual(self.report("candidate"), (False, "different-source-tree"))
+
     def test_quiet_jfr_settings_must_agree_between_arms(self):
         self.base["quiet_jfr_startup"] = True
         self.assertEqual(self.report("candidate"), (False, "different-jvm-capture"))

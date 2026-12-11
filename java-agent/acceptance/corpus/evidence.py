@@ -20,7 +20,7 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
-FILES = ("test-steps.tsv", "junit-platform.zip", "platform-listener.jar", "platform-init.gradle", "summary.json", "tests.json", "events.jsonl", "initial-fixture.json", "container.json",
+FILES = ("source-tree.json", "test-steps.tsv", "junit-platform.zip", "platform-listener.jar", "platform-init.gradle", "summary.json", "tests.json", "events.jsonl", "initial-fixture.json", "container.json",
          "test.console.log", "prepare.console.log", "origin.json")
 CLASSPATH_KEYS = {"java.class.path", "surefire.test.class.path", "jdk.module.path", "sun.boot.class.path"}
 RUNTIME_KEYS = {"java.home", "java.vendor", "java.version", "java.runtime.version", "java.vm.name",
@@ -81,6 +81,21 @@ def save_object(store, path):
         finally:
             pending.unlink(missing_ok=True)
     return digest
+
+
+def tracked_source(src, store):
+    """Identify the checkout and save its tracked patch before the application starts."""
+    if not (src / ".git").exists():
+        return {"state": "unavailable"}
+    command = ["git", "--no-optional-locks", "-C", str(src)]
+    head = subprocess.check_output([*command, "rev-parse", "--verify", "HEAD"], text=True).strip()
+    with tempfile.NamedTemporaryFile() as patch:
+        subprocess.run([*command, "diff", "--no-ext-diff", "--no-textconv", "--binary", "--full-index",
+                        "--no-color", "--no-renames", "--ignore-submodules=dirty", "--src-prefix=a/",
+                        "--dst-prefix=b/", head, "--"], stdout=patch, check=True)
+        patch.flush()
+        digest = save_object(store, Path(patch.name)) if os.fstat(patch.fileno()).st_size else None
+    return {"state": "observed", "commit": head, "patch_sha256": digest}
 
 
 def class_directory(store, root):
@@ -438,6 +453,14 @@ def check_run(corpus, path, selected, as_json, class_name):
                 if expected and arm in corpus.AGENT_ARMS and (summary.get("identity") or {}).get("sha256") != expected:
                     raise ValueError(f"Agent receipt does not match archived JAR: {pair}")
                 checks = {}
+                if "source-tree.json" in index or "source_tree" in summary:
+                    recorded = json.loads((orig / "source-tree.json").read_bytes()) if "source-tree.json" in index else None
+                    checks["source_tree_matches"] = recorded is not None and recorded == summary.get("source_tree")
+                    summary["source_tree"] = recorded
+                    if recorded and recorded.get("patch_sha256") is not None:
+                        patch_digest = recorded["patch_sha256"]
+                        obj = object_path(path.parent, patch_digest)
+                        verified(path.parent, obj.relative_to(path.parent).as_posix(), patch_digest)
                 platform_rows = Counter() if "junit-platform.zip" in index and "junit.zip" in index else None
                 if "junit.zip" in index:
                     with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(orig / "junit.zip") as xml:

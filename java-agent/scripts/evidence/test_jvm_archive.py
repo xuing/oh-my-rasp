@@ -35,7 +35,7 @@ class JvmArchiveTest(unittest.TestCase):
         self.manifest.write_text('[[app]]\nname="sample"\nwhat="reports"\nrepo="local"\nref="' + '1'*40
                                  + '"\nimage="image"\njava=8\ntest="check"\nmin_tests=1\n')
 
-    def capture(self):
+    def capture(self, source_trees=None):
         archive = evidence.Archive(self.root, self.manifest, self.jar, ["sample"], ["baseline", "block"])
         classdir = self.src / "target/classes/example"
         classdir.mkdir(parents=True)
@@ -59,12 +59,44 @@ class JvmArchiveTest(unittest.TestCase):
                        "ref":"1"*40, "command":"check", "seconds":1.0, "timed_out":False, "exit_code":0,
                        "image_id":"same-image", "agent":parsed, "detections":detections,
                        "identity":{"sha256":evidence.sha256(self.jar)} if arm == "block" else None}
+            if source_trees:
+                summary["source_tree"] = source_trees[arm]
+                evidence.write_json(out / "source-tree.json", source_trees[arm])
             evidence.write_json(out / "summary.json", summary)
             evidence.write_json(out / "tests.json", statuses)
             (out / "test.console.log").write_text("ordinary report\n")
             archive.capture("sample", arm, out, [xml], self.src, self.home)
         archive.finish("complete")
         return archive
+
+    def test_tracked_source_patch_can_be_rechecked_after_checkout_changes(self):
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Corpus", "-c", "user.email=corpus@example.org", *args],
+                           cwd=self.src, check=True, stdout=subprocess.DEVNULL)
+
+        self.assertEqual(evidence.tracked_source(self.src, self.root)["state"], "unavailable")
+        git("init", "-q")
+        pom = self.src / "pom.xml"
+        pom.write_text("<reuseForks>false</reuseForks>")
+        git("add", "pom.xml")
+        git("commit", "-qm", "upstream")
+        clean = evidence.tracked_source(self.src, self.root)
+        pom.write_text("<reuseForks>true</reuseForks>")
+        git("add", "pom.xml")
+        changed = evidence.tracked_source(self.src, self.root)
+        self.assertIsNone(clean["patch_sha256"])
+        self.assertEqual(clean["commit"], changed["commit"])
+        blob = evidence.object_path(self.root, changed["patch_sha256"])
+        self.assertIn(b"+<reuseForks>true", blob.read_bytes())
+        self.assertEqual(changed, evidence.tracked_source(self.src, self.root))
+        archive = self.capture({"baseline": clean, "block": changed})
+        pom.unlink()
+        result = evidence.offline(archive.path, ["sample"], None)
+        self.assertEqual(result["comparisons"][0]["verdict"], "different-source-tree")
+        self.assertTrue(result["recomputed_from"]["sample/block"]["agreement"]["source_tree_matches"])
+        blob.write_text("altered after capture")
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            evidence.offline(archive.path, ["sample"], None)
 
     def test_recheck_class_and_sqlite_without_original_files(self):
         a = self.capture()
