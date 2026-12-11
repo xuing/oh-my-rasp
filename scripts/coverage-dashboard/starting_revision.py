@@ -10,6 +10,7 @@ import subprocess
 from coverage_data import runner_summaries
 from archive_ci_summaries import archived_summaries
 from offline_acceptance import policy_table, policy_key, read_bound
+import cohort_audit
 import policy_comparison
 from recover_advisory_inputs import CASE, NAMES, fingerprint
 
@@ -127,10 +128,40 @@ def compare(args):
                    for i, outcome in table.items() if outcome != after[key][i]}
         if changed:
             differences[key] = changed
-    return dict(reference_revision=commit, hosted_cohort=hosted, packages=variants, recovery_sha256=recovery_sha, cases=cases,
+    return dict(reference_revision=commit, hosted_cohort=hosted, packages=variants, advisory_report_sha256=meta["reportSha"], recovery_sha256=recovery_sha, cases=cases,
                 unique_summaries_scanned=scanned, matched_summaries=sources, fingerprints=counts,
                 starting_revision_to_handoff=dict(status_pairs), projected_policy_scenarios=8 * len(keys),
                 changed_policy_scenarios=sum(len(row) for row in differences.values()), differences=differences)
+
+
+def attach_to_pack(path, result):
+    """Attach verified historical baseline statuses without changing the measured candidate outcomes."""
+    pack = json.loads(read_bound(path, path.stem))
+    hosted = result["hosted_cohort"]
+    names = {k.removeprefix("advisory/") for k in pack["cases"] if k.startswith("advisory/")}
+    if (not hosted or not hosted["single_attempt"] or pack["schema"] != 1
+            or pack["reference_sha256"] != result["packages"]["candidate"]["ohmyrasp-agent-all.jar"]
+            or pack["advisory_report_sha256"] != result["advisory_report_sha256"]
+            or names != result["cases"].keys() or len(names) != hosted["cases"]):
+        raise ValueError("The baseline must cover this pack and its complete original cohort in a single hosted attempt")
+    for name, case in result["cases"].items():
+        item = pack["cases"]["advisory/" + name]
+        historical = item["historical_runner"]
+        if historical["fingerprint"] != case["fingerprints"]["handoff"] or item["status"] != case["original_runner_status"]:
+            raise ValueError("Handoff identity differs from the frozen row: " + name)
+        hit, = case["matches"]["starting_revision"]
+        historical["starting_revision"] = dict(commit=result["reference_revision"], actions_run=hosted["run"],
+                                               fingerprint=case["fingerprints"]["starting_revision"],
+                                               summary_sha256=hit["summary_sha256"], status=hit["status"])
+    pack["hosted_baseline"] = dict(hosted, commit=result["reference_revision"],
+                                   status_transitions=result["starting_revision_to_handoff"])
+    data = cohort_audit.encode(pack)
+    target = path.with_name(hashlib.sha256(data).hexdigest() + ".json")
+    if target.is_file():
+        read_bound(target, target.stem)
+    else:
+        cohort_audit.publish(target, data, "candidates")
+    return target
 
 
 if __name__ == "__main__":
@@ -142,4 +173,13 @@ if __name__ == "__main__":
     selection.add_argument("--actions-run", type=int, help="Require a complete, fingerprint-matched imported CI run")
     selection.add_argument("--runs-dir", type=Path, action="append", help="Search a particular runner runs directory (repeatable)")
     parser.add_argument("--java", default="java")
-    print(json.dumps(compare(parser.parse_args()), indent=2, sort_keys=True))
+    parser.add_argument("--attach-to-pack", type=Path,
+                        help="Publish a new content-addressed pack with these historical results and print its path")
+    args = parser.parse_args()
+    if args.attach_to_pack and args.actions_run is None:
+        parser.error("--attach-to-pack requires --actions-run")
+    result = compare(args)
+    if args.attach_to_pack:
+        print(attach_to_pack(args.attach_to_pack, result))
+    else:
+        print(json.dumps(result, indent=2, sort_keys=True))
