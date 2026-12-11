@@ -29,18 +29,27 @@ public final class TomcatDispatchUriAdvice {
         && !("(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;" + STATE).equals(descriptor)) {
       return visitor;
     }
-    return new ScopedMethodAdvice(Opcodes.ASM9, visitor, access, name, descriptor, true) {
-      @Override protected void enterDispatch() {
-        if (!valve) loadThis();
-        loadArg(0);
-        invokeStatic(SCOPE, valve ? new Method("enterValve", "(Ljava/lang/Object;)Ljava/lang/Object;")
-            : new Method("enterDispatcher", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"));
-      }
+    return new DispatchScope(visitor, access, name, descriptor, valve);
+  }
 
-      @Override protected void exitDispatch() {
-        loadToken();
-        invokeStatic(SCOPE, new Method("leave", "(Ljava/lang/Object;)V"));
-      }
-    };
+  private static final class DispatchScope extends ScopedMethodAdvice {
+    private final boolean valve;
+
+    DispatchScope(MethodVisitor visitor, int access, String name, String descriptor, boolean valve) {
+      super(Opcodes.ASM9, visitor, access, name, descriptor, true);
+      this.valve = valve;
+    }
+
+    @Override protected void enterDispatch() {
+      if (!valve) loadThis();
+      loadArg(0);
+      invokeStatic(SCOPE, valve ? new Method("enterValve", "(Ljava/lang/Object;)Ljava/lang/Object;")
+          : new Method("enterDispatcher", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"));
+    }
+
+    @Override protected void exitDispatch() {
+      loadToken();
+      invokeStatic(SCOPE, new Method("leave", "(Ljava/lang/Object;)V"));
+    }
   }
 }
