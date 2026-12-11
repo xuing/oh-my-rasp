@@ -658,6 +658,8 @@ min_tests = 300
 
 [[app]]
 name = "javalin"
+# ModiTect expects the pre-modularization JAR when the package phase starts.
+fresh_prepare = true
 what = "Javalin javalin-parent-7.3.0, the javalin module test suite, which starts real Jetty servers"
 repo = "https://github.com/javalin/javalin.git"
 ref = "5cfe1d7ab05ea069c8f3a6392749c19ac27308cb"

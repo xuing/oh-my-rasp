@@ -861,7 +861,10 @@ def main() -> None:
     parser.add_argument("--app", action="append", default=[], help="an app of apps.toml; repeat for several")
     parser.add_argument("--arm", action="append", default=[], choices=ARMS, help="default: baseline, block")
     parser.add_argument("--agent", type=Path, help="the universal agent JAR (also checks its identity with --report)")
-    parser.add_argument("--skip-prepare", action="store_true", help="the checkout is already prepared")
+    preparation = parser.add_mutually_exclusive_group()
+    preparation.add_argument("--skip-prepare", action="store_true", help="use the existing prepared checkout")
+    preparation.add_argument("--fresh-prepare", action="store_true",
+                             help="prepare a temporary clean checkout at the pinned commit using the existing dependency cache")
     parser.add_argument("--purge", action="store_true", help="remove the app's checkout and home afterwards")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--report", action="store_true")
@@ -931,6 +934,8 @@ def main() -> None:
         archive = Archive(root, MANIFEST, agent if any(a in AGENT_ARMS for a in arms) else None,
                           options.app, arms, jfr=jfr)
         archive.meta["label"] = options.label
+        if options.fresh_prepare:
+            archive.meta["fresh_prepare_requested"] = True
         archive.meta["runner_head"] = git("rev-parse", "HEAD", cwd=HERE)
         archive.finish("collecting")
         print("JVM evidence:", archive.path, flush=True)
@@ -946,7 +951,7 @@ def main() -> None:
                 app = apps[name]
                 cached = checkout(app)
                 src = cached
-                if app["fresh_prepare"] and not options.skip_prepare:
+                if options.fresh_prepare or (app["fresh_prepare"] and not options.skip_prepare):
                     folder = temporary.enter_context(tempfile.TemporaryDirectory(prefix=name + "-prepare-", dir=CACHE))
                     src = clean_template(cached, Path(folder) / "src", app)
                 if app["prepare"] and not options.skip_prepare:
