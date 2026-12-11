@@ -172,6 +172,39 @@ final class DeferredFormParametersTest {
   }
 
   @Test
+  void formAdoptionCanRecordAnAlertAfterTheEntrySpoolWriteFailed(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+    java.nio.file.Path parent = dir.resolve("spool"), log = parent.resolve("events.jsonl");
+    java.nio.file.Files.createFile(parent);
+    java.io.PrintStream quiet = new java.io.PrintStream(new java.io.ByteArrayOutputStream());
+    var previous = HookEmission.reportingTo();
+    var logger = io.ohmyrasp.agent.log.JsonEventLogger.newForTesting(null, log.toString(), 0, true, quiet, quiet);
+    HookEmission.reportTo(logger);
+    try {
+      CountingRequest request = new CountingRequest("POST", "/management/reports", "",
+          Map.of("label", new String[] {"sample"}),
+          Map.of("Content-Type", "application/x-www-form-urlencoded", "Authorization", "Basic YWRtaW46YWRtaW4="));
+      assertTrue(OhMyRaspHooks.admitServletRequest(request, null));
+      try {
+        assertTrue(java.nio.file.Files.notExists(log));
+        java.nio.file.Files.delete(parent);
+        java.nio.file.Files.createDirectory(parent);
+        OhMyRaspHooks.beforeParameterAccess(request);
+        request.getParameter("label");
+        OhMyRaspHooks.afterParameterAccess(new Object());
+        assertEquals(1, java.nio.file.Files.readAllLines(log).stream()
+            .filter(line -> line.contains("request_default_credential")).count());
+      } finally {
+        OhMyRaspHooks.exitHttpRequest();
+      }
+    } finally {
+      HookEmission.reportTo(previous);
+      logger.cancel();
+      quiet.close();
+    }
+  }
+
+  @Test
   void anEntryFindingIgnoredByPolicyIsReevaluatedAfterFormAdoption() {
     assertAdoptedFieldChangesDecision(true);
   }

@@ -68,18 +68,19 @@ public final class ServletDispatchScope<R, C> {
   }
 
   /** A repeated entry on the same request can observe the same policy decision in both service overloads. */
-  public boolean repeatedAdmission(Object observation) {
+  public boolean consumeRepeatedAdmission(Object observation) {
     Saved<R, C> frame = active.get();
-    if (frame == null || !frame.inspecting || frame.servletRequest == null) return false;
-    if (frame.genericService) {
-      if (frame.observations == null) frame.observations = new java.util.ArrayList<Object>();
-      frame.observations.add(observation);
-    } else {
-      Saved<R, C> parent = frame.parent;
-      return parent != null && parent.servletRequest == frame.servletRequest && parent.observations != null
-          && parent.observations.remove(observation);
-    }
-    return false;
+    if (frame == null || !frame.inspecting || frame.genericService || frame.servletRequest == null) return false;
+    Saved<R, C> parent = frame.parent;
+    return parent != null && parent.servletRequest == frame.servletRequest && parent.observations != null
+        && parent.observations.remove(observation);
+  }
+
+  public void recordAdmission(Object observation) {
+    Saved<R, C> frame = active.get();
+    if (frame == null || !frame.inspecting || !frame.genericService || frame.servletRequest == null) return;
+    if (frame.observations == null) frame.observations = new java.util.ArrayList<Object>();
+    frame.observations.add(observation);
   }
 
   /** The two service overloads and the body reader may all decide the same request rule. */

@@ -376,10 +376,12 @@ public final class JsonEventLogger {
    * to the request path. This is the primary entry point used by the hooks.
    */
   public void record(Detection detection, long latencyUs, long ruleEvaluationUs) {
-    if (detection == null) {
-      return;
-    }
-    submit(new Sample(detection, null, latencyUs, ruleEvaluationUs));
+    tryRecord(detection, latencyUs, ruleEvaluationUs);
+  }
+
+  /** True if the configured output accepted the event, including admission to its asynchronous queue. */
+  public boolean tryRecord(Detection detection, long latencyUs, long ruleEvaluationUs) {
+    return detection != null && submit(new Sample(detection, null, latencyUs, ruleEvaluationUs));
   }
 
   /**
@@ -551,33 +553,19 @@ public final class JsonEventLogger {
     return out == null ? text : out.toString();
   }
 
-  private void submit(Sample sample) {
-    if (cancelled) {
-      return;
-    }
-    if (target != LogTarget.FILE) {
-      if (target == LogTarget.NONE) {
-        return;
-      }
-      flush(List.of(sample));
-      return;
-    }
-    if (syncWrites) {
-      flush(List.of(sample));
-      return;
-    }
-    if (closed) {
-      dropped.incrementAndGet(); // the JVM's exit closed the queue: its writer takes nothing more
-      return;
-    }
-    if (!queue.offer(sample)) {
+  private boolean submit(Sample sample) {
+    if (cancelled || target == LogTarget.NONE) return false;
+    if (target != LogTarget.FILE || syncWrites) return flush(List.of(sample));
+    if (closed || !queue.offer(sample)) {
       dropped.incrementAndGet();
-      return;
+      return false;
     }
     if (closed && writerDone && queue.remove(sample)) {
-      // The admission closed while this event was queued, and the writer has already ended.
+      // The writer ended during admission and cannot take this sample.
       dropped.incrementAndGet();
+      return false;
     }
+    return true;
   }
 
   /**
@@ -693,16 +681,16 @@ public final class JsonEventLogger {
   }
 
   /** Writes a batch as the agent's own I/O, invisible to the hooks. */
-  private void flush(List<Sample> batch) {
+  private boolean flush(List<Sample> batch) {
     boolean ownIo = AgentOwnIo.enter();
     try {
-      write(batch);
+      return write(batch);
     } finally {
       AgentOwnIo.exit(ownIo);
     }
   }
 
-  private void write(List<Sample> batch) {
+  private boolean write(List<Sample> batch) {
     StringBuilder fileBuffer = target == LogTarget.FILE ? new StringBuilder(batch.size() * 256) : null;
     StringBuilder consoleBuffer = target == LogTarget.NONE ? null : new StringBuilder(batch.size() * 256);
     String separator = System.lineSeparator();
@@ -728,8 +716,9 @@ public final class JsonEventLogger {
     if ((fileOutput || consoleOutput) && lockWrites()) {
       try {
         if (cancelled) {
-          return; // cancelled while this batch waited for the lock: a failed start writes nothing
+          return false; // cancelled while this batch waited for the lock: a failed start writes nothing
         }
+        boolean appended = false;
         if (fileOutput) {
           try {
             Path parent = logPath.getParent();
@@ -737,6 +726,7 @@ public final class JsonEventLogger {
               Files.createDirectories(parent);
             }
             appendBytes(logPath, fileBuffer.toString().getBytes(StandardCharsets.UTF_8));
+            appended = true;
           } catch (IOException e) {
             if (!cancelled) {
               errStream().println("[OHMYRASP] failed to write event log: " + e);
@@ -744,16 +734,16 @@ public final class JsonEventLogger {
           }
         }
         if (consoleOutput) {
-          if (target == LogTarget.STDERR) {
-            errStream().print(consoleBuffer);
-          } else if (target == LogTarget.STDOUT || target == LogTarget.FILE) {
-            outStream().print(consoleBuffer);
-          }
+          PrintStream console = target == LogTarget.STDERR ? errStream() : outStream();
+          console.print(consoleBuffer);
+          if (!fileOutput) return !console.checkError();
         }
+        return appended;
       } finally {
         writeLock.unlock();
       }
     }
+    return false;
   }
 
   private PrintStream outStream() {

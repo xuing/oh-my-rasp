@@ -129,6 +129,28 @@ final class JsonEventLoggerTest {
     assertEquals(List.of("before-cancel"), messages(log), "the writer wrote what was queued when cancel ran");
   }
 
+  @Test
+  void detectionReceiptDistinguishesAFullOrClosedQueueFromAnAcceptedSample(@TempDir Path dir) {
+    String previous = System.getProperty("ohmyrasp.log.queue");
+    JsonEventLogger logger;
+    try {
+      System.setProperty("ohmyrasp.log.queue", "256");
+      logger = JsonEventLogger.unstartedForTesting(dir.resolve("events.jsonl").toString(), quiet(), quiet());
+    } finally {
+      if (previous == null) System.clearProperty("ohmyrasp.log.queue");
+      else System.setProperty("ohmyrasp.log.queue", previous);
+    }
+    try {
+      Detection sample = detection("report");
+      for (int i = 0; i < 256; i++) assertTrue(logger.tryRecord(sample, -1, -1));
+      assertFalse(logger.tryRecord(sample, -1, -1));
+      assertEquals(1, logger.droppedCount());
+    } finally {
+      logger.cancel();
+    }
+    assertFalse(logger.tryRecord(detection("closed"), -1, -1));
+  }
+
   /** Creating the logger starts nothing; start starts the writer once; a cancelled logger does not start again. */
   @Test
   void constructionStartsNoThreadAndStartStartsTheWriterOnce(@TempDir Path dir) throws Exception {

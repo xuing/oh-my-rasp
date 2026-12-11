@@ -314,16 +314,17 @@ final class HookEmission {
             ? "log"
             : (willBlock ? "block" : (decision.blocks() ? "log" : decision.action));
     Detection recorded = finalAction.equals(event.action()) ? event : event.withAction(finalAction);
-    if (!willBlock && "request".equals(recorded.hook()) && RequestHooks.dispatch().inspectingRequest()) {
-      RequestContext r = recorded.request();
-      if (RequestHooks.dispatch().repeatedAdmission(List.of(recorded.algorithm(), recorded.action(),
-          recorded.details(), r.method(), r.uri(), r.query(), r.headers(), r.parameters(), r.body()))) {
-        return false;
-      }
-    }
     if (!willBlock) {
-      report(recorded, started, ruleEvaluationUs);
-      return true;
+      List<Object> admission = null;
+      if ("request".equals(recorded.hook()) && RequestHooks.dispatch().inspectingRequest()) {
+        RequestContext r = recorded.request();
+        admission = List.of(recorded.algorithm(), recorded.action(), recorded.details(),
+            r.method(), r.uri(), r.query(), r.headers(), r.parameters(), r.body());
+        if (RequestHooks.dispatch().consumeRepeatedAdmission(admission)) return false;
+      }
+      boolean accepted = report(recorded, started, ruleEvaluationUs);
+      if (accepted && admission != null) RequestHooks.dispatch().recordAdmission(admission);
+      return accepted;
     }
     // Blocking is decided. Nothing that fails while the event is redacted, scrubbed or recorded, or
     // while the response is redirected, stops the block: the block starts from the finding without
@@ -346,14 +347,12 @@ final class HookEmission {
     throw block;
   }
 
-  private static Detection report(Detection event, long started, long ruleEvaluationUs) {
-    Detection recorded = reportable(event);
-    record(recorded, started, ruleEvaluationUs);
-    return recorded;
+  private static boolean report(Detection event, long started, long ruleEvaluationUs) {
+    return record(reportable(event), started, ruleEvaluationUs);
   }
 
-  private static void record(Detection reportable, long started, long ruleEvaluationUs) {
-    events().record(redactHttpObservation(reportable), elapsedMicros(started), ruleEvaluationUs);
+  private static boolean record(Detection reportable, long started, long ruleEvaluationUs) {
+    return events().tryRecord(redactHttpObservation(reportable), elapsedMicros(started), ruleEvaluationUs);
   }
 
   private static Detection reportable(Detection event) {
