@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -113,6 +114,51 @@ class JvmArchiveTest(unittest.TestCase):
         self.assertEqual(result["comparisons"][0]["verdict"], "not-run")
         with self.assertRaises(ValueError):
             evidence.safe_file(a.path, "../outside")
+
+    def test_published_receipt_binds_completed_pair_while_another_app_is_unfinished(self):
+        spec = self.manifest.read_text()
+        self.manifest.write_text(spec + spec.replace('name="sample"', 'name="later"'))
+        a = self.capture()
+        a.meta["selected_apps"].append("later")
+        a.finish("collecting")
+        receipt = evidence.publish_pair(a.path, "sample")
+        self.assertEqual(receipt["replay_status"], "consistent")
+        self.assertEqual(receipt["result"]["archive_state"], "collecting")
+        self.assertEqual(receipt["result"]["comparisons"][0]["verdict"], "clean")
+        self.assertEqual(receipt["workload_sha256"], evidence.sha256(a.path / "apps.toml"))
+        self.assertEqual(receipt["candidate_sha256"], evidence.sha256(a.path / "agent.jar"))
+        for side in ("baseline", "block"):
+            self.assertEqual(receipt["phase_sha256"][side], evidence.sha256(a.path / "sample" / side / "files.json"))
+        path = a.path / "sample/verification.json"
+        version = evidence.verifier_sha256()
+        self.assertEqual(json.loads(path.read_bytes()), receipt)
+        self.assertEqual((path.parent / ("verification." + version + ".json")).read_bytes(), path.read_bytes())
+        a.finish("interrupted")
+        command = [sys.executable, str(HERE / "evidence.py"), str(a.path), "--require-clean"]
+        self.assertEqual(subprocess.run(command + ["--app", "sample"], capture_output=True).returncode, 0)
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        with self.assertRaisesRegex(ValueError, "measured baseline and block"):
+            evidence.publish_pair(a.path, "later")
+        (a.path / "sample/block/events.jsonl").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            evidence.publish_pair(a.path, "sample")
+        self.assertEqual(json.loads(path.read_bytes()), receipt)
+
+    def test_receipt_distinguishes_parser_disagreement_from_a_test_verdict(self):
+        a = self.capture()
+        phase = a.path / "sample/block"
+        original = json.loads((phase / "summary.json").read_bytes())
+        original["tests"]["passed"] = 0
+        evidence.write_json(phase / "summary.json", original)
+        files = json.loads((phase / "files.json").read_bytes())
+        files["summary.json"] = evidence.sha256(phase / "summary.json")
+        evidence.write_json(phase / "files.json", files)
+        a.meta["phases"]["sample/block"]["files_sha256"] = evidence.sha256(phase / "files.json")
+        a.finish("complete")
+        r = evidence.publish_pair(a.path, "sample")
+        self.assertEqual(r["replay_status"], "parser-disagreement")
+        self.assertFalse(r["result"]["recomputed_from"]["sample/block"]["agreement"]["test_counts_match"])
+        self.assertEqual(r["result"]["comparisons"][0]["verdict"], "clean")
 
     def test_recording_settings_cannot_be_mixed_in_a_comparison(self):
         archive = self.capture()

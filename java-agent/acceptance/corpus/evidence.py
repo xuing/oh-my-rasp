@@ -20,7 +20,7 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
-FILES = ("junit-platform.zip", "platform-listener.jar", "platform-init.gradle", "summary.json", "tests.json", "events.jsonl", "initial-fixture.json", "container.json",
+FILES = ("test-steps.tsv", "junit-platform.zip", "platform-listener.jar", "platform-init.gradle", "summary.json", "tests.json", "events.jsonl", "initial-fixture.json", "container.json",
          "test.console.log", "prepare.console.log", "origin.json")
 CLASSPATH_KEYS = {"java.class.path", "surefire.test.class.path", "jdk.module.path", "sun.boot.class.path"}
 RUNTIME_KEYS = {"java.home", "java.vendor", "java.version", "java.runtime.version", "java.vm.name",
@@ -320,6 +320,42 @@ class Archive:
         write_json(self.path / "run.json", self.meta)
 
 
+def verifier_sha256():
+    """Fingerprint the installed raw-file parsers, independently of the candidate agent or unrelated repo edits."""
+    digest = hashlib.sha256()
+    for name in ("evidence.py", "run.py", "platform_ids.py"):
+        digest.update(name.encode() + b"\0" + bytes.fromhex(sha256(Path(__file__).with_name(name))) + b"\n")
+    return digest.hexdigest()
+
+
+def publish_pair(path, app):
+    """Verify immutable arms, then atomically publish an application receipt, even in a larger unfinished run."""
+    path = path.resolve(strict=True)
+    verifier = verifier_sha256()
+    result = offline(path, [app], None)
+    sides = ("baseline", "block")
+    if not result["agent_sha256"] or any(app + "/" + side not in result["recomputed_from"] for side in sides):
+        raise ValueError(f"Need a measured baseline and block pair for {app}")
+    phases = {side: result["verified_phase_sha256"][app + "/" + side] for side in sides}
+    dest = path / app
+    if dest.is_symlink() or dest.parent != path:
+        raise ValueError("Invalid application directory")
+    current = json.loads(safe_file(path, "run.json").read_bytes())
+    if (verifier != verifier_sha256() or result["agent_sha256"] != current["agent_sha256"]
+            or result["workload_sha256"] != current["apps_sha256"]
+            or any(current["phases"].get(app + "/" + side, {}).get("files_sha256") != phases[side] for side in sides)):
+        raise ValueError("Verifier or input receipts changed during replay")
+    consistent = all(all(result["recomputed_from"][app + "/" + arm]["agreement"].values()) for arm in sides)
+    receipt = {"schema": 1, "run": path.name, "app": app, "candidate_sha256": result["agent_sha256"],
+               "replay_status": "consistent" if consistent else "parser-disagreement",
+               "workload_sha256": result["workload_sha256"], "phase_sha256": phases, "verifier_sha256": verifier,
+               "checked_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(), "result": result}
+    # Readers can prefer their own parser's result after another checkout rechecks the same files.
+    write_json(dest / ("verification." + verifier + ".json"), receipt)
+    write_json(dest / "verification.json", receipt)
+    return receipt
+
+
 def offline(path, selected, as_json, class_name=None):
     # The live parsers use module-relative configuration. Restore it for callers embedding this tool.
     import run as corpus
@@ -354,18 +390,10 @@ def check_run(corpus, path, selected, as_json, class_name):
         raise ValueError("App is absent from the archived selection")
     checked_objects = set()
     provenance = {}
+    verified_phases = {}
     headers = {}
     providers = {}
-    images = {}
-    for key, receipt_sha in manifest.get("runtime_images", {}).items():
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", key):
-            raise ValueError("Invalid runtime image key")
-        base = "images/" + key[7:] + "/"
-        data = json.loads(verified(path.parent, base + "image.json", receipt_sha).read_bytes())
-        if (data["platform_manifest"] or data["image_id"]) != key:
-            raise ValueError("Runtime image identity mismatch")
-        verified(path.parent, base + "image.tar", data["sha256"])
-        images[key] = data["sha256"]
+    phase_images = set()
     with tempfile.TemporaryDirectory() as tmp:
         corpus.RESULTS = Path(tmp)
         for name in names:
@@ -378,6 +406,14 @@ def check_run(corpus, path, selected, as_json, class_name):
                 index = json.loads(verified(path, pair + "/files.json", phase["files_sha256"]).read_bytes())
                 for f, digest in index.items():
                     verified(orig, f, digest)
+                verified_phases[pair] = phase["files_sha256"]
+                summary = json.loads((orig / "summary.json").read_bytes()) if "summary.json" in index else {}
+                if selected:
+                    container = json.loads((orig / "container.json").read_bytes()) if "container.json" in index else {}
+                    for src in (container, summary):
+                        image_key = src.get("image_manifest") or src.get("image_id")
+                        if image_key:
+                            phase_images.add(image_key)
                 if "classpath.json" in index:
                     cp = json.loads((orig / "classpath.json").read_bytes())
                     for location, entry in cp["entries"].items():
@@ -396,7 +432,6 @@ def check_run(corpus, path, selected, as_json, class_name):
                     continue
                 target = corpus.RESULTS / pair
                 target.mkdir(parents=True)
-                summary = json.loads((orig / "summary.json").read_bytes())
                 if summary.get("app") != name or summary.get("arm") != arm:
                     raise ValueError(f"Mislabelled sample: {pair}")
                 statuses = json.loads((orig / "tests.json").read_bytes())
@@ -434,6 +469,10 @@ def check_run(corpus, path, selected, as_json, class_name):
                     actual_listener = {f: index[f] for f in ("platform-listener.jar", "platform-init.gradle") if f in index}
                     checks["platform_listener_matches"] = summary.get("platform_listener") == actual_listener
                     summary["platform_listener"] = actual_listener
+                if isinstance(apps[name]["test"], list):
+                    measured_steps = corpus.step_exits(orig / "test-steps.tsv", len(apps[name]["test"]))
+                    checks["test_step_exits_match"] = "test-steps.tsv" in index and summary.get("test_step_exits") == measured_steps
+                    summary["test_step_exits"] = measured_steps
                 raw_events = "events.jsonl" in index
                 if raw_events:
                     events = corpus.parse_events(orig / "events.jsonl")
@@ -466,14 +505,27 @@ def check_run(corpus, path, selected, as_json, class_name):
                 elif arm in manifest["selected_arms"]:
                     rows.append({"app": name, "arm": arm, "verdict": "not-run"})
         missing = [n + "/" + a for n in names for a in manifest["selected_arms"] if n + "/" + a not in provenance]
+    images = {}
+    for key, receipt_sha in manifest.get("runtime_images", {}).items():
+        if selected and key not in phase_images:
+            continue
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", key):
+            raise ValueError("Invalid runtime image key")
+        base = "images/" + key[7:] + "/"
+        data = json.loads(verified(path.parent, base + "image.json", receipt_sha).read_bytes())
+        if (data["platform_manifest"] or data["image_id"]) != key:
+            raise ValueError("Runtime image identity mismatch")
+        verified(path.parent, base + "image.tar", data["sha256"])
+        images[key] = data["sha256"]
     result = {"archive_state": manifest["state"], "agent_sha256": expected, "verified_classpath_objects": len(checked_objects),
-              "verified_runtime_images": images, "recomputed_from": provenance,
+              "verified_runtime_images": images, "workload_sha256": manifest["apps_sha256"],
+              "verified_phase_sha256": verified_phases, "recomputed_from": provenance,
               "missing_phases": missing, "comparisons": rows}
     if class_name:
         result["class_lookup"] = {"class": class_name, "providers_in_saved_artifacts": providers}
     if as_json:
         print(json.dumps(result, indent=2))
-    else:
+    elif as_json is not None:
         print("Verified", len(provenance), "measurements and", len(checked_objects), "classpath objects.")
         for row in rows:
             print(row["app"], row["arm"], row["verdict"], "detections:", row.get("detections", "-"))
@@ -495,12 +547,34 @@ if __name__ == "__main__":
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--class-name", help="find a Java class and its bytecode version in saved artifacts")
     parser.add_argument("--require-clean", action="store_true", help="also require a complete clean block comparison for every selected app")
+    parser.add_argument("--write-receipt", action="store_true",
+                        help="save the raw-file recheck for one --app with a baseline and a block arm")
     opts = parser.parse_args()
+    if opts.write_receipt and (len(opts.app or []) != 1 or opts.class_name):
+        parser.error("--write-receipt requires exactly one --app and no class lookup")
     try:
-        result = offline(opts.run, opts.app, opts.json, opts.class_name)
+        if opts.write_receipt:
+            receipt = publish_pair(opts.run, opts.app[0])
+            result = receipt["result"]
+            if opts.json:
+                print(json.dumps(receipt, indent=2))
+            else:
+                print("Wrote", opts.run / opts.app[0] / "verification.json", "(" + receipt["replay_status"] + ")")
+            if receipt["replay_status"] == "parser-disagreement":
+                raise SystemExit(1)
+        else:
+            result = offline(opts.run, opts.app, opts.json, opts.class_name)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as err:
         parser.exit(2, f"evidence: {err}\n")
     if opts.require_clean:
         blocks = [r for r in result["comparisons"] if r["arm"] == "block"]
-        if result["archive_state"] != "complete" or result["missing_phases"] or not blocks or any(not all(v["agreement"].values()) for v in result["recomputed_from"].values()) or any(r["verdict"] != "clean" for r in blocks):
+        if opts.app:
+            wanted = set(opts.app)
+            sides = [result["recomputed_from"].get(name + "/" + arm) for name in wanted for arm in ("baseline", "block")]
+            complete = {r["app"] for r in blocks} == wanted and all(sides)
+        else:
+            sides = list(result["recomputed_from"].values())
+            complete = result["archive_state"] == "complete" and not result["missing_phases"]
+        if not complete or not blocks or any(not all(v["agreement"].values()) for v in sides) or any(
+                r["verdict"] != "clean" for r in blocks):
             raise SystemExit(1)

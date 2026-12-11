@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -74,6 +75,32 @@ class CandidateReportTest(unittest.TestCase):
     def test_quiet_jfr_settings_must_agree_between_arms(self):
         self.base["quiet_jfr_startup"] = True
         self.assertEqual(self.report("candidate"), (False, "different-jvm-capture"))
+
+    def test_multi_command_workloads_run_remaining_steps_and_keep_earlier_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            receipt = root / "steps with spaces.tsv"
+            steps = ["exit 3", "printf 'ran\\n' > marker", "exit 7", "true"]
+            command = corpus.test_command(steps, receipt)
+            result = subprocess.run(["bash", "-c", command], cwd=root)
+            self.assertEqual(result.returncode, 7)
+            self.assertEqual((root / "marker").read_text(), "ran\n")
+            self.assertEqual(corpus.step_exits(receipt, 4), [3, 0, 7, 0])
+            receipt.write_text("1\t0\n")
+            self.assertEqual(corpus.step_exits(receipt, 2), [0, None])
+            receipt.write_text("2\t0\n")
+            with self.assertRaisesRegex(ValueError, "Invalid test command receipt"):
+                corpus.step_exits(receipt, 2)
+
+    def test_successful_outer_exit_cannot_certify_missing_or_failed_test_steps(self):
+        self.app["test"] = ["one", "two"]
+        for side in (self.arm, self.base):
+            side["command"] = self.app["test"]
+            side["test_step_exits"] = [0, 0]
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+        for statuses in ([1, 0], [0, None], None):
+            self.arm["test_step_exits"] = statuses
+            self.assertEqual(self.report("candidate"), (False, "incomplete-test-steps"))
 
     def test_different_source_and_failed_commands(self):
         self.base["ref"] = "older"

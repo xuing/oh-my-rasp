@@ -54,6 +54,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -123,6 +124,9 @@ def load_apps() -> dict[str, dict]:
             fail(f"apps.toml: app {entry['name']}: unknown corpus image toolchain")
         if entry.get("chromium") and entry.get("toolchain", "chromium") != "chromium":
             fail(f"apps.toml: app {entry['name']}: conflicting Chromium and toolchain settings")
+        commands = entry["test"] if isinstance(entry["test"], list) else [entry["test"]]
+        if not commands or not all(isinstance(step, str) and step.strip() for step in commands):
+            fail(f"apps.toml: app {entry['name']}: test must be a command or a nonempty list of commands")
         socket = entry.get("docker_socket", False)
         if not isinstance(socket, bool) and socket != "test":
             fail(f"apps.toml: {entry['name']}: docker_socket must be true, false, or 'test'")
@@ -490,6 +494,33 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None, archive=None) ->
         return measure(workspace, fixture_receipt(workspace, relative))
 
 
+def test_command(steps, receipt_path="/ohmyrasp/out/test-steps.tsv"):
+    """Run all declared commands and retain any failure independently of the final command."""
+    if isinstance(steps, str):
+        return steps
+    receipt = shlex.quote(str(receipt_path))
+    lines = ['status=0', f': > {receipt} || exit 1']
+    for i, step in enumerate(steps, 1):
+        lines.extend([shlex.join(["bash", "-c", step]), 'code=$?',
+                      f'printf "%s\\t%s\\n" {i} "$code" >> {receipt} || exit 1',
+                      'if [ "$code" -ne 0 ]; then status=$code; fi'])
+    return "\n".join(lines + ['exit "$status"'])
+
+
+def step_exits(path, count):
+    """A status per expected step, including null for unrecorded exits."""
+    result = [None] * count
+    if path.is_symlink():
+        raise ValueError(f"Invalid test command receipt: {path}")
+    if path.is_file():
+        for i, row in enumerate(path.read_text().splitlines(), 1):
+            fields = row.split("\t")
+            if i > count or len(fields) != 2 or fields[0] != str(i) or not re.fullmatch("[0-9]{1,3}", fields[1]) or int(fields[1]) > 255:
+                raise ValueError(f"Invalid test command receipt at {path}:{i}")
+            result[i - 1] = int(fields[1])
+    return result
+
+
 def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dict | None = None, archive=None) -> dict:
     out = RESULTS / app["name"] / arm
     if out.exists():
@@ -502,7 +533,7 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
     factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
     identity = agent_identity(agent) if arm in AGENT_ARMS else None
     try:
-        run = docker_run(app, "test", arm, app["test"], arm_environment(arm), src, out,
+        run = docker_run(app, "test", arm, test_command(app["test"]), arm_environment(arm), src, out,
                          agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor), archive=archive)
     finally:
         if app.get("junit_platform_ids"):
@@ -528,6 +559,8 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
         "identity": identity,
         "agent_changed": identity is not None and identity["sha256"] != hashlib.sha256(agent.read_bytes()).hexdigest(),
     }
+    if isinstance(app["test"], list):
+        summary["test_step_exits"] = step_exits(out / "test-steps.tsv", len(app["test"]))
     if app.get("junit_platform_ids"):
         summary["platform_ids"] = platform_ids.observe(out, arm, platform_rows)
         summary["platform_listener"] = {f: hashlib.sha256((out / f).read_bytes()).hexdigest()
@@ -578,6 +611,8 @@ def compare(app: dict, arm: str) -> dict | None:
     row["baseline_tests"] = base_summary["tests"]["total"]
     row["baseline_passed"] = base_summary["tests"]["passed"]
     row["baseline_seconds"] = base_summary["seconds"]
+    if isinstance(app["test"], list):
+        row["test_step_exits"] = {"baseline": base_summary.get("test_step_exits"), arm: summary.get("test_step_exits")}
     row["crashed_fork_arms"] = [side for side, receipt in (("baseline", base_summary), (arm, summary))
                                 if receipt.get("test_fork_crashed")]
     row["outcome_changes"] = {
@@ -668,6 +703,9 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "command-failed"
     elif row["crashed_fork_arms"]:
         verdict = "test-fork-crashed"
+    elif isinstance(app["test"], list) and any(
+            s.get("test_step_exits") != [0] * len(app["test"]) for s in (base_summary, summary)):
+        verdict = "incomplete-test-steps"
     elif missing_repeats:
         verdict = "missing-repeat-evidence"
     elif row["repeated_cases_differ"]:
@@ -820,6 +858,7 @@ def main() -> None:
         print("JVM evidence:", archive.path, flush=True)
     elif options.jfr or options.label:
         fail("--jfr and --label need an archive destination")
+    replay_failures = []
     try:
         if any(apps[name].get("junit_platform_ids") for name in options.app):
             import platform_ids
@@ -848,6 +887,12 @@ def main() -> None:
                 if options.purge:
                     for path in (src, CACHE / "home" / name):
                         shutil.rmtree(path, ignore_errors=True)
+            if archive and {"baseline", "block"} <= set(arms):
+                # A fresh interpreter uses a coherent verifier if the checkout changed during a long run.
+                check = subprocess.run([sys.executable, str(HERE / "evidence.py"), str(archive.path),
+                                        "--app", name, "--write-receipt"], check=False)
+                if check.returncode:
+                    replay_failures.append(name)
     except BaseException:
         if archive:
             archive.finish("interrupted")
@@ -861,6 +906,8 @@ def main() -> None:
                 refresh(archive.store)
             except (OSError, ValueError, KeyError, sqlite3.Error) as err:
                 print(f"corpus: evidence saved at {archive.path}; index refresh failed: {err}", file=sys.stderr)
+    if replay_failures:
+        fail("measurements saved; offline receipt generation failed for " + ", ".join(replay_failures))
 
 
 if __name__ == "__main__":

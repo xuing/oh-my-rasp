@@ -283,7 +283,10 @@ ref = "0e149c384fcf6538e40ede0e3666f3f683cc35fa"
 image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
 prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl engine,engine-rest/engine-rest -am install"
-test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl engine-rest/engine-rest test; ./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl engine test -Dtest.includes=api.runtime"
+test = [
+    "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl engine-rest/engine-rest test",
+    "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl engine test -Dtest.includes=api.runtime",
+]
 timeout_minutes = 45
 min_tests = 300
 
@@ -295,7 +298,11 @@ ref = "1156b2752aaa28eafc0b4c4d387e63356793268d"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "./gradlew --no-daemon --no-build-cache :connect:runtime:compileTestJava :clients:clients-integration-tests:compileTestJava :streams:integration-tests:compileTestJava"
-test = "./gradlew --no-daemon --continue --no-build-cache :connect:runtime:test; ./gradlew --no-daemon --continue --no-build-cache :clients:clients-integration-tests:test --tests 'org.apache.kafka.clients.consumer.PlaintextConsumerTest' --tests 'org.apache.kafka.clients.producer.ProducerIntegrationTest' --tests 'org.apache.kafka.clients.CreateTopicsRequestTest'; ./gradlew --no-daemon --continue --no-build-cache :streams:integration-tests:test --tests 'org.apache.kafka.streams.integration.RegexSourceIntegrationTest' --tests 'org.apache.kafka.streams.integration.StoreQueryIntegrationTest' --tests 'org.apache.kafka.streams.integration.MetricsIntegrationTest'"
+test = [
+    "./gradlew --no-daemon --continue --no-build-cache :connect:runtime:test",
+    "./gradlew --no-daemon --continue --no-build-cache :clients:clients-integration-tests:test --tests 'org.apache.kafka.clients.consumer.PlaintextConsumerTest' --tests 'org.apache.kafka.clients.producer.ProducerIntegrationTest' --tests 'org.apache.kafka.clients.CreateTopicsRequestTest'",
+    "./gradlew --no-daemon --continue --no-build-cache :streams:integration-tests:test --tests 'org.apache.kafka.streams.integration.RegexSourceIntegrationTest' --tests 'org.apache.kafka.streams.integration.StoreQueryIntegrationTest' --tests 'org.apache.kafka.streams.integration.MetricsIntegrationTest'",
+]
 timeout_minutes = 45
 min_tests = 300
 
@@ -338,13 +345,20 @@ min_tests = 300
 
 [[app]]
 name = "curator"
-what = "Apache Curator apache-curator-5.9.0, the curator-framework and curator-recipes test suites, which start ZooKeeper servers in-process; reuseForks is sed-patched true and forks run six at once because a fresh serial JVM per class cannot fit the budget"
+what = "Apache Curator apache-curator-5.9.0, the curator-framework and curator-recipes test suites, which start ZooKeeper servers in-process; run six parallel Surefire forks with the upstream per-class JVM isolation"
 repo = "https://github.com/apache/curator.git"
 ref = "37c7a713984ef83413c695aee352af2af6daa974"
 image = "maven:3.9.11-eclipse-temurin-8"
 java = 8
-prepare = "sed -i 's#<reuseForks>false</reuseForks>#<reuseForks>true</reuseForks>#' pom.xml && mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl curator-framework,curator-recipes -am install"
-test = "mvn -B -ntp -DforkCount=6 -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl curator-framework,curator-recipes test"
+prepare = '''
+set -eu
+# Older corpus runs rewrote the pinned POM. Undo only that exact edit in a reused cache.
+if git show HEAD:pom.xml | sed 's#<reuseForks>false</reuseForks>#<reuseForks>true</reuseForks>#' | cmp -s - pom.xml; then
+    git restore --source=HEAD --worktree -- pom.xml
+fi
+mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl curator-framework,curator-recipes -am install
+'''
+test = "git diff --quiet HEAD -- pom.xml && mvn -B -ntp -DforkCount=6 -DreuseForks=false -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl curator-framework,curator-recipes test"
 timeout_minutes = 45
 min_tests = 300
 
@@ -566,6 +580,8 @@ repo = "https://github.com/apache/camel.git"
 ref = "7a4dea081f45adffc997ee6dfac03268da4e3104"
 image = "maven:3.9.11-eclipse-temurin-21"
 java = 21
+# The exec component verifies byte-for-byte output from child Java processes.
+quiet_jfr_startup = true
 prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl components/camel-jetty,components/camel-http,components/camel-sql,components/camel-exec,components/camel-file -am install -Dquickly"
 test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl components/camel-jetty,components/camel-http,components/camel-sql,components/camel-exec,components/camel-file test"
 timeout_minutes = 45
@@ -707,7 +723,10 @@ ref = "8d35894433416ef249ebb6ea21f8a8749648e9b6"
 image = "maven:3.9.11-eclipse-temurin-8"
 java = 8
 prepare = "for d in test/infra/framework test/infra/fixture database infra kernel parser; do (cd $d && mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true -Dmaven.javadoc.skip=true install) || exit 1; done"
-test = "cd parser && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test; cd ../infra && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test"
+test = [
+    "cd parser && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test",
+    "cd infra && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test",
+]
 timeout_minutes = 45
 min_tests = 300
 

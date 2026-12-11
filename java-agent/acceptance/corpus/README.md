@@ -26,6 +26,20 @@ The one-second process sampler can miss short-lived launchers. Agent startup eve
 
 For workloads whose child Java processes use stdout as application data, `quiet_jfr_startup` disables the recorder's startup announcement. Enable it only when all measured JVMs support the `jfr+startup` logging tags (the JDK 17+ HotSpot corpus toolchains). The recordings remain in the archive. Each arm records this setting and the comparison checks that they match.
 
+### Automatic application verification
+
+Once the baseline and block arms of an application are committed, the runner rechecks their saved evidence in a fresh local verifier before moving on. The per-application `verification.json` binds the candidate, workload and both phase manifests to the parser fingerprint. The archive also keeps `verification.<fingerprint>.json` so that rechecking with another parser preserves the earlier result. The run state in a receipt is the state at verification time. Another application in the same run can still be collecting or can later fail.
+
+A failing application can have a consistent replay. The receipt records the verdict, the sources available for each field and agreement with the original measurements. To recheck an existing pair after a parser update, run the following from a trusted checkout:
+
+```sh
+python3 java-agent/acceptance/corpus/evidence.py "$RUN" --app "$APP" --write-receipt
+```
+
+### Multi-command workloads
+
+A manifest's `test` can be a list of commands. Each step starts in the application checkout in the same container. Every step runs, and any failed step makes the arm fail. The shell records its exit codes in `test-steps.tsv`. Offline comparison checks the individual exits, including missing steps after interruption, against the saved summary.
+
 ## JUnit Platform identities
 
 Workloads marked `junit_platform_ids` in `apps.toml` add a read-only test listener to the application's own JUnit Platform. The runner builds it with the shared module's test toolchain, mounts it only during measurement, and saves the listener bytes and raw plans in each arm. The workload command specifies the Gradle init script or Surefire additional classpath. Each finished plan records the arm, Gradle task or Maven module, platform ID, node type, reported outcome and display name. A final record binds the number of events in that plan.
