@@ -23,12 +23,18 @@ public final class DeferredServletCheck {
 
   public static final class Reports extends HttpServletRequestWrapper {
     private final HttpServletRequest delegate;
+    private final String label;
     int lookups, mapReads, partReads;
     boolean nestedLookup;
 
     Reports(HttpServletRequest delegate) {
+      this(delegate, "sample");
+    }
+
+    Reports(HttpServletRequest delegate, String label) {
       super(delegate);
       this.delegate = delegate;
+      this.label = label;
     }
 
     @Override public ServletRequest getRequest() {
@@ -50,10 +56,10 @@ public final class DeferredServletCheck {
     }
     @Override public java.util.LinkedHashMap<String,String[]> getParameterMap() {
       mapReads++;
-      return new java.util.LinkedHashMap<String,String[]>(Collections.singletonMap("label", new String[]{"sample"}));
+      return new java.util.LinkedHashMap<String,String[]>(Collections.singletonMap("label", new String[]{label}));
     }
     @Override public FormNames getParameterNames() { return new FormNames(); }
-    @Override public String getParameter(String name) { return "label".equals(name) ? "sample" : null; }
+    @Override public String getParameter(String name) { return "label".equals(name) ? label : null; }
     @Override public Collection<Part> getParts() { partReads++; return Collections.emptyList(); }
     @Override public Part getPart(String name) { partReads++; return null; }
   }
@@ -106,6 +112,32 @@ public final class DeferredServletCheck {
           }
         } catch (RuntimeException failure) {
           throw new AssertionError("ordinary report lookup inherited a servlet denial", failure);
+        }
+        if (block) {
+          Reports separate = new Reports(emptyRequest(), "ordinary");
+          separate.getParts();
+          if (!"ordinary".equals(separate.getParameter("label"))) throw new AssertionError("separate form changed");
+          if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, separate, null);
+          else hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, separate);
+          try {
+            separate.getPart("summary");
+            separate.getParameter("label");
+            Object token = hooks.getMethod("enterBodyRead", Object.class).invoke(null, new Object());
+            if (token != null) {
+              hooks.getMethod("exitBodyRead", int.class, Object.class, byte[].class, int.class)
+                  .invoke(null, -1, token, new byte[0], 0);
+            }
+            if (separate.partReads != 2) throw new AssertionError("nested request lost a part lookup");
+          } finally {
+            hooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
+          }
+          Reports sibling = new Reports(inner);
+          try {
+            sibling.getParts();
+            throw new AssertionError("a sibling wrapper on the denied request returned parts");
+          } catch (RuntimeException ex) {
+            if (denial != ex || sibling.partReads != 0) throw new AssertionError("wrapper denial changed", ex);
+          }
         }
         request.nestedLookup = false;
         if (innerLookup && request.lookups != 1) throw new AssertionError("wrapper lookups: " + request.lookups);

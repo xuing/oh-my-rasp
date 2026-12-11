@@ -58,7 +58,7 @@ final class BackportRequestHooks {
         }
       };
   /**
-   * The sticky denial of this thread's outermost servlet dispatch: set only by the request classification of
+   * The sticky denial of the servlet request being classified: set only by the request classification of
    * form-body parameters (the accessor-adoption route and the form-body stream route), thrown into every later
    * instrumented parameter accessor and body read of the dispatch, nested forwards and includes included, and
    * dropped when the outermost dispatch exits.
@@ -464,7 +464,7 @@ final class BackportRequestHooks {
   /**
    * The request classification of this request's form-body parameters decided to block: the denial is sticky
    * for the request, because the entry block of the un-deferred agent stopped the request before the application
-   * ran. Every later instrumented parameter accessor call throws the same block (see beforeParameterAccess) and
+   * ran. Every later parameter accessor on that request or its wrapper throws the same block (see beforeParameterAccess) and
    * every later body read throws it through the recorder's own denial. Nothing is recorded outside a request,
    * and the snapshot that carries the block is dropped when the request ends, so the next request on the thread
    * is not affected.
@@ -472,7 +472,7 @@ final class BackportRequestHooks {
   public static void noteBlock(RuntimeException block) {
     try {
       if (DISPATCH.inRequest()) {
-        RequestBodyCapture.rememberParameterDenial(block);
+        RequestBodyCapture.rememberParameterDenial(DISPATCH, block);
       }
       io.ohmyrasp.agent.http.RequestBodyCapture.deny(block);
     } catch (Throwable ignored) {
@@ -486,7 +486,7 @@ final class BackportRequestHooks {
   /** One application parameter-accessor call is starting. Nested container calls count until their own return. */
   static Object beforeParameterAccess(Object access) {
     if (READING_DEFERRED_PARAMETERS.get() != null) return null;
-    RuntimeException sticky = RequestBodyCapture.parameterDenial();
+    RuntimeException sticky = RequestBodyCapture.parameterDenial(access);
     if (sticky != null) throw sticky;
     PARAMETER_ACCESS_DEPTH.get()[0]++;
     io.ohmyrasp.agent.http.AccessorReceivers.record(PARAMETER_RECEIVERS.get(), access);

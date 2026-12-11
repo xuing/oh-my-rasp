@@ -67,6 +67,27 @@ public final class ServletDispatchScope<R, C> {
     return contract != 0 && frame != null && frame.parts != null && (frame.flags(part) & contract) != 0;
   }
 
+  void rememberParameterDenial(RuntimeException block) {
+    Saved<R, C> frame = active.get();
+    if (frame == null) return;
+    // A denial follows the underlying request across its forwards and the two service overloads.
+    // A separately dispatched request loses its own denial when its frame is popped.
+    Saved<R, C> owner = frame;
+    for (Saved<R, C> parent = frame.parent; parent != null; parent = parent.parent) {
+      if (MultipartFilename.relatedRequests(frame.servletRequest, parent.servletRequest)) owner = parent;
+    }
+    if (owner.parameterDenial == null) owner.parameterDenial = block;
+  }
+
+  RuntimeException parameterDenial(Object receiver) {
+    for (Saved<R, C> frame = active.get(); frame != null; frame = frame.parent) {
+      if (frame.parameterDenial != null && MultipartFilename.relatedRequests(frame.servletRequest, receiver)) {
+        return frame.parameterDenial;
+      }
+    }
+    return null;
+  }
+
   /** A repeated entry on the same request can observe the same policy decision in both service overloads. */
   public boolean consumeRepeatedAdmission(Object observation) {
     Saved<R, C> frame = active.get();
@@ -221,6 +242,7 @@ public final class ServletDispatchScope<R, C> {
       if (parts == null) parts = new io.ohmyrasp.agent.util.WeakOwners<Integer>();
       parts.put(value, flags(value) | bits);
     }
+    RuntimeException parameterDenial;
     java.util.List<Object> observations;
     Object semanticTrace;
     String uri;

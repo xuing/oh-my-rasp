@@ -30,31 +30,40 @@ import java.nio.CharBuffer;
  */
 public final class RequestBodyCapture {
   private static final ThreadLocal<RequestBody> CURRENT = new ThreadLocal<RequestBody>();
-  private static final int MAX_WRAPPERS = 16;
 
   private RequestBodyCapture() {}
 
   // ---- lifetime, from the engines' servlet entry and exit ------------------------------------------------------
 
-  private static final ThreadLocal<RuntimeException> PARAMETER_DENIAL = new ThreadLocal<RuntimeException>();
+  private static final ThreadLocal<ServletDispatchScope<?, ?>> DENIAL_SCOPE =
+      new ThreadLocal<ServletDispatchScope<?, ?>>();
 
-  public static void rememberParameterDenial(RuntimeException block) {
-    if (PARAMETER_DENIAL.get() == null) PARAMETER_DENIAL.set(block);
+  public static void rememberParameterDenial(ServletDispatchScope<?, ?> scope, RuntimeException block) {
+    scope.rememberParameterDenial(block);
+    DENIAL_SCOPE.set(scope);
   }
 
   public static RuntimeException parameterDenial() {
-    return PARAMETER_DENIAL.get();
+    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
+    return scope == null ? null : scope.parameterDenial(scope.servletRequest());
+  }
+
+  public static RuntimeException parameterDenial(Object receiver) {
+    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
+    return scope == null ? null : scope.parameterDenial(receiver);
   }
 
   public static void clearParameterDenial() {
-    PARAMETER_DENIAL.remove();
+    DENIAL_SCOPE.remove();
   }
 
   /** Called before a servlet multipart lookup can consume or return any parts. */
   public static void beforePartLookup(Object receiver) {
     if (io.ohmyrasp.agent.hook.HookActivation.inactive()) return;
-    RuntimeException block = parameterDenial();
-    if (block != null && MultipartFilename.servletRequest(receiver)) throw block;
+    ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
+    if (scope == null || !MultipartFilename.servletRequest(receiver)) return;
+    RuntimeException block = scope.parameterDenial(receiver);
+    if (block != null) throw block;
   }
 
   /**
@@ -147,48 +156,10 @@ public final class RequestBodyCapture {
     return outermost;
   }
 
-  /**
-   * Whether two servlet request objects are one request: the same object, or one reached from the other through
-   * the servlet API's request wrappers ({@code getRequest()} of javax or jakarta ServletRequestWrapper).
-   */
+  /** A servlet dispatch can reuse the recorder for the same request or one of its API wrappers. */
   static boolean sameRequest(Object outer, Object inner) {
-    if (outer == null || inner == null || outer == inner) return true;
-    return wraps(inner, outer) || wraps(outer, inner);
+    return outer == null || inner == null || MultipartFilename.relatedRequests(outer, inner);
   }
-
-  private static boolean wraps(Object wrapper, Object wrapped) {
-    Object at = wrapper;
-    for (int i = 0; i < MAX_WRAPPERS && at != null; i++) {
-      java.lang.reflect.Method unwrap = UNWRAP.get(at.getClass());
-      if (unwrap == null) return false;
-      try {
-        at = unwrap.invoke(at);
-      } catch (Throwable unreadable) {
-        return false;
-      }
-      if (at == wrapped) return true;
-    }
-    return false;
-  }
-
-  // A nested class, not a lambda: backport hooks reach this.
-  private static final ClassValue<java.lang.reflect.Method> UNWRAP = new ClassValue<java.lang.reflect.Method>() {
-    @Override protected java.lang.reflect.Method computeValue(Class<?> type) {
-      for (Class<?> at = type; at != null; at = at.getSuperclass()) {
-        String name = at.getName();
-        if ("javax.servlet.ServletRequestWrapper".equals(name) || "jakarta.servlet.ServletRequestWrapper".equals(name)) {
-          try {
-            return at.getMethod("getRequest");
-          } catch (Throwable missing) {
-            return null;
-          }
-        }
-      }
-      return null;
-    }
-  };
-
-  // ---- reads ---------------------------------------------------------------------------------------------------
 
   /**
    * At the start of a read of {@code source}: the recorder when this read is the outermost one of a request and

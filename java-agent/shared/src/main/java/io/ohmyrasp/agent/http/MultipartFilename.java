@@ -106,6 +106,51 @@ public final class MultipartFilename {
     return false;
   }
 
+  // A wrapper created before dynamic attach has no observed constructor write. Read only the
+  // standard wrapper's own delegate field; an overridden application getter may have side effects.
+  private static final ClassValue<java.lang.reflect.Field> WRAPPER_FIELD = new ClassValue<java.lang.reflect.Field>() {
+    @Override protected java.lang.reflect.Field computeValue(Class<?> type) {
+      for (Class<?> at = type; at != null; at = at.getSuperclass()) {
+        String name = at.getName();
+        if (!name.equals("javax.servlet.ServletRequestWrapper") && !name.equals("jakarta.servlet.ServletRequestWrapper")) continue;
+        try {
+          java.lang.reflect.Field field = at.getDeclaredField("request");
+          if (!field.getType().getName().equals(name.substring(0, name.length() - "Wrapper".length()))) return null;
+          field.setAccessible(true);
+          return field;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return null; }
+      }
+      return null;
+    }
+  };
+
+  private static Object delegate(Object receiver) {
+    WeakReference<Object> previous = WRAPPED.get(receiver);
+    if (previous != null) return previous.get();
+    java.lang.reflect.Field field = WRAPPER_FIELD.get(receiver.getClass());
+    if (field == null) return null;
+    try { return field.get(receiver); }
+    catch (IllegalAccessException unavailable) { return null; }
+  }
+
+  private static Object rootRequest(Object receiver) {
+    Object next = delegate(receiver);
+    if (next == null) return receiver;
+    Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+    while (next != null && seen.add(receiver)) {
+      receiver = next;
+      next = delegate(receiver);
+    }
+    return next == null ? receiver : null;
+  }
+
+  static boolean relatedRequests(Object first, Object second) {
+    if (first == second) return true;
+    if (first == null || second == null) return false;
+    Object root = rootRequest(first);
+    return root != null && root == rootRequest(second);
+  }
+
   static boolean servletRequest(Object receiver) {
     return receiver != null && (contracts(receiver.getClass()) & SERVLET_REQUEST) != 0;
   }

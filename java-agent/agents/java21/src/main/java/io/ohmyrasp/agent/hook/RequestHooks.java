@@ -100,7 +100,7 @@ final class RequestHooks {
   static void noteBlock(RuntimeException block) {
     try {
       if (DISPATCH.inRequest()) {
-        RequestBodyCapture.rememberParameterDenial(block);
+        RequestBodyCapture.rememberParameterDenial(DISPATCH, block);
       }
       io.ohmyrasp.agent.http.RequestBodyCapture.deny(block);
     } catch (Throwable ignored) {
@@ -800,7 +800,7 @@ final class RequestHooks {
   /** One application parameter-accessor call is starting. Nested container calls count until their own return. */
   static Object beforeParameterAccess(Object access) {
     if (READING_DEFERRED_PARAMETERS.get() != null) return null;
-    RuntimeException sticky = RequestBodyCapture.parameterDenial();
+    RuntimeException sticky = RequestBodyCapture.parameterDenial(access);
     if (sticky != null && DISPATCH.inRequest()) throw sticky;
     PARAMETER_ACCESS_DEPTH.get()[0]++;
     io.ohmyrasp.agent.http.AccessorReceivers.record(PARAMETER_RECEIVERS.get(), access);
