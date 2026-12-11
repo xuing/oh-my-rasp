@@ -1,3 +1,4 @@
+import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -6,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from project_storage import AREAS, PROJECT, audit, guard_output, project_path
+from project_storage import AREAS, PROJECT, audit, candidate_path, guard_output, project_path
 
 
 class ProjectStorageTests(unittest.TestCase):
@@ -31,6 +32,22 @@ class ProjectStorageTests(unittest.TestCase):
         for bad in ('', '.', '..', '../outside', '/absolute', 'nested/name'):
             with self.assertRaises(ValueError):
                 project_path('history', bad, mount=self.mount)
+
+    def test_same_artifact_reuses_its_directory_across_names_and_sessions(self):
+        left, right = self.mount / "a.jar", self.mount / "renamed.jar"
+        left.write_bytes(b"candidate")
+        right.write_bytes(left.read_bytes())
+        digest = hashlib.sha256(left.read_bytes()).hexdigest()
+        first = candidate_path(left, mount=self.mount)
+        self.assertEqual(first.name, "sha256-" + digest)
+        self.assertEqual(first, candidate_path(right, mount=self.mount))
+        old = first.parent / ("previous-agent-" + digest[:12])
+        old.mkdir()
+        (old / "ohmyrasp-agent-all.jar").write_bytes(left.read_bytes())
+        self.assertEqual(old, candidate_path(right, mount=self.mount))
+        first.mkdir()
+        with self.assertRaisesRegex(ValueError, "multiple existing"):
+            candidate_path(left, mount=self.mount)
 
     def test_writes_require_right_area_and_actual_mount(self):
         path = self.root / 'history' / 'jvm-isolation'

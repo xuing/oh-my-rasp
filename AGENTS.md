@@ -13,7 +13,7 @@ python3 scripts/gates.py run --changed    # run them
 
 ## Shared experiment storage
 
-On the S2510082 mount, all sessions and agents use [the project storage helper](scripts/project_storage.py). Run `python3 scripts/project_storage.py path <area> [key] --create` to allocate or reuse a directory. Reuse the same descriptive key for the same artifact. Run `python3 scripts/project_storage.py check` to detect retired paths. The NAS project README links the historical experiments, shared caches and migration inventory.
+On the S2510082 mount, all sessions and agents use [the project storage helper](scripts/project_storage.py). Run `python3 scripts/project_storage.py path <area> [key] --create` to allocate or reuse a directory. Reuse stable keys across sessions. For a candidate build, use `python3 scripts/project_storage.py candidate JAR --create` so even renamed copies resolve by SHA-256. Run `python3 scripts/project_storage.py check` to detect retired paths. The NAS project README links the historical experiments, shared caches and migration inventory.
 
 ## Java source files
 
