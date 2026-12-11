@@ -123,6 +123,23 @@ class JvmArchiveTest(unittest.TestCase):
         with patch.object(corpus, "RESULTS", archive.path), patch.object(corpus, "MANIFEST", self.manifest):
             self.assertEqual(corpus.compare(corpus.load_apps()["sample"], "block")["verdict"], "different-jvm-capture")
 
+    def test_failed_fork_diagnostics_are_preserved_without_copying_stale_outputs(self):
+        archive = evidence.Archive(self.root, self.manifest, None, ["sample"], ["baseline"])
+        folder = self.src / "module/target/surefire-reports"
+        folder.mkdir(parents=True)
+        (folder / "previous.dumpstream").write_text("older arm")
+        output = folder / "Suite-output.txt"
+        output.write_text("previous log")
+        before = evidence.maven_diagnostics(self.src)
+        output.write_text("current arm")
+        (folder / "current.dump").write_text("fork exited")
+        archive.capture("sample", "baseline", self.base / "out", [], self.src, self.home,
+                        diagnostics_before=before)
+        with zipfile.ZipFile(archive.path / "sample/baseline/maven-diagnostics.zip") as z:
+            self.assertEqual(z.namelist(), ["module/target/surefire-reports/Suite-output.txt",
+                                           "module/target/surefire-reports/current.dump"])
+            self.assertEqual(z.read(z.namelist()[0]), b"current arm")
+
     def test_multi_release_class_artifact_is_passive(self):
         lib = self.base / "versions.jar"
         with zipfile.ZipFile(lib, "w") as f:

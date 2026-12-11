@@ -121,6 +121,22 @@ def retain_runtime_image(store, image_id, platform):
     return {"key": key, "receipt_sha256": sha256(dest / "image.json")}
 
 
+def maven_diagnostics(src):
+    """Identify Surefire and Failsafe output, including forks that never produced JUnit XML."""
+    stamps = {}
+    for category in ("surefire-reports", "failsafe-reports"):
+        for directory in src.glob("**/" + category):
+            if not directory.is_dir() or directory.is_symlink():
+                continue
+            for file in directory.iterdir():
+                if file.suffix not in (".txt", ".dump", ".dumpstream") or not file.is_file():
+                    continue
+                relative = file.relative_to(src).as_posix()
+                stat = safe_file(src, relative).stat()
+                stamps[relative] = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return stamps
+
+
 def class_headers(jar, qualified):
     """Report bytecode providers, including versioned entries, without loading the class."""
     internal = qualified.replace(".", "/") + ".class"
@@ -246,7 +262,7 @@ class Archive:
         self.meta["state"] = state
         write_json(self.path / "run.json", self.meta)
 
-    def capture(self, name, arm, out, reports=None, src=None, home=None):
+    def capture(self, name, arm, out, reports=None, src=None, home=None, diagnostics_before=None):
         if (name not in self.meta["selected_apps"] or not re.fullmatch("[a-z0-9][a-z0-9._-]*", name)
                 or arm not in ("prepare", "baseline", "block", "monitor")):
             raise ValueError(f"Invalid archive phase: {name}/{arm}")
@@ -276,6 +292,13 @@ class Archive:
                     for f in reports:
                         rel = f.relative_to(src).as_posix()
                         archive.write(safe_file(src, rel), rel)
+            if diagnostics_before is not None:
+                current = maven_diagnostics(src)
+                changed = sorted(name for name, stamp in current.items() if diagnostics_before.get(name) != stamp)
+                if changed:
+                    with zipfile.ZipFile(stage / "maven-diagnostics.zip", "w", compression=zipfile.ZIP_DEFLATED) as output:
+                        for relative in changed:
+                            output.write(safe_file(src, relative), relative)
             if src is not None:
                 inventory = capture_classpaths(reports or [], stage / "jvm", src, home, self.store)
                 write_json(stage / "classpath.json", inventory)
