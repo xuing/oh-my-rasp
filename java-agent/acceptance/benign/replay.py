@@ -20,7 +20,12 @@ def verify_servlet_io(request):
             raise RuntimeError(f"{media}: sent {len(body)} bytes, received {len(observed)}; raw body changed")
     if request("GET", "/raw-reports/daily/forward") != b"FORWARD":
         raise RuntimeError("application's relative dispatch did not arrive as FORWARD")
-    return {"raw_form_bytes": len(form), "raw_multipart_bytes": len(multipart), "dispatcher": "FORWARD"}
+    report = b'{"section":"balances","month":"December"}'
+    forwarded = request("POST", "/raw-reports/daily/forward", report, "application/json")
+    if forwarded != b"FORWARD\r\n" + report:
+        raise RuntimeError(f"relative POST forward changed the dispatcher or body: {forwarded!r}")
+    return {"raw_form_bytes": len(form), "raw_multipart_bytes": len(multipart),
+            "forwarded_body_bytes": len(report), "dispatcher": "FORWARD"}
 
 
 def run(protected, work):

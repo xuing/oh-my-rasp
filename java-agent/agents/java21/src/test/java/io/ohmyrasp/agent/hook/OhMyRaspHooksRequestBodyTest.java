@@ -42,7 +42,33 @@ final class OhMyRaspHooksRequestBodyTest {
   }
 
   /** A request with a body: its metadata comes from the public servlet method names, as on a container. */
-  public static final class BodyRequest {
+  @Test
+  void forwardedBodyReadPreservesTheDispatchAndItsFormFields() {
+    byte[] bytes = "section=balances".getBytes(StandardCharsets.UTF_8);
+    System.setProperty("ohmyrasp.block", "true");
+    OhMyRaspHooks.enterHttpRequest(new ForwardedReport(bytes.length), null);
+    try {
+      Object stream = new Object();
+      Object token = OhMyRaspHooks.enterBodyRead(stream);
+      assertTrue(token != null, "the application body read must reach the capture hook");
+      OhMyRaspHooks.exitBodyRead(bytes.length, token, bytes, 0);
+      var context = OhMyRaspHooks.currentRequest();
+      for (var view : List.of(context.withBodyParameters(), context.withOnlyBodyParameters())) {
+        assertEquals("FORWARD", view.dispatcherType());
+        assertEquals("/ctx/daily/../receipt", view.uri());
+        assertEquals(List.of("balances"), view.parameters().get("section"));
+      }
+    } finally {
+      OhMyRaspHooks.exitHttpRequest();
+    }
+  }
+
+  public static final class ForwardedReport extends BodyRequest {
+    ForwardedReport(long length) { super("/ctx/daily/../receipt", "application/x-www-form-urlencoded", length); }
+    public String getDispatcherType() { return "FORWARD"; }
+  }
+
+  public static class BodyRequest {
     private final String method;
     private final String path;
     private final String contentType;

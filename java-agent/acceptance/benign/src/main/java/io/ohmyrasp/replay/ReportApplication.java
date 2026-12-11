@@ -46,8 +46,16 @@ public class ReportApplication {
   ServletRegistrationBean<HttpServlet> rawReportServlet() {
     // This handler reads its own input stream. Keep it outside Spring MVC's multipart resolver.
     HttpServlet servlet = new HttpServlet() {
-      @Override protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+      @Override protected void doPost(HttpServletRequest request, HttpServletResponse response)
+          throws IOException, ServletException {
+        if ("/daily/forward".equals(request.getPathInfo())) {
+          request.getRequestDispatcher("../receipt").forward(request, response);
+          return;
+        }
         response.setContentType("application/octet-stream");
+        if ("/receipt".equals(request.getPathInfo())) {
+          response.getOutputStream().println(request.getDispatcherType().name());
+        }
         request.getInputStream().transferTo(response.getOutputStream());
       }
       @Override protected void doGet(HttpServletRequest request, HttpServletResponse response)
