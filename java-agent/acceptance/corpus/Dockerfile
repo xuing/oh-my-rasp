@@ -5,6 +5,10 @@ FROM ${BASE} AS base
 FROM base AS ping
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends iputils-ping && rm -rf /var/lib/apt/lists/*
+FROM base AS python
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python-is-python3 && rm -rf /var/lib/apt/lists/*
+
 FROM base AS xvfb
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \

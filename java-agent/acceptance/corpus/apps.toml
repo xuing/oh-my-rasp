@@ -446,6 +446,7 @@ repo = "https://github.com/apache/zeppelin.git"
 ref = "ae9cb72ffaa6b3c007f57b152e2a3eb2208b910a"
 image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
+toolchain = "python"
 # Zeppelin's Spark integration tests use this Apache release. Stage it before timing either arm.
 prepare = '''
 set -eu
@@ -463,7 +464,18 @@ if ! test -f "$cache/$archive" || ! verify "$cache/$archive"; then
     verify "$partial"
     mv -- "$partial" "$cache/$archive"
 fi
-./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl zeppelin-server,zeppelin-interpreter,shell,jdbc -am install
+./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Pbuild-distr \
+    -pl zeppelin-server,zeppelin-interpreter,markdown,angular,python,shell,jdbc,spark-submit,spark/scala-2.12,spark/scala-2.13 -am install
+for web in zeppelin-web zeppelin-web-angular; do
+    ./mvnw -B -ntp -N org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy \
+        "-Dartifact=org.apache.zeppelin:$web:0.12.1:war" "-DoutputDirectory=/work/src/$web/target"
+done
+printf '%s  %s\n' \
+    7e18112a1e6f0c04b87a9f1e9aa9343fa74d756e15dd70f478c914f21aa52cf7 zeppelin-web/target/zeppelin-web-0.12.1.war \
+    38ae047acbafc33bc0c3a54775c895599bfd72c8969d4965ad1a5c68a6c7b1dd zeppelin-web-angular/target/zeppelin-web-angular-0.12.1.war | sha256sum --check --status
+for interpreter in md angular python sh spark; do
+    test -d "interpreter/$interpreter"
+done
 '''
 test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl zeppelin-server,zeppelin-interpreter,shell,jdbc test"
 timeout_minutes = 45
