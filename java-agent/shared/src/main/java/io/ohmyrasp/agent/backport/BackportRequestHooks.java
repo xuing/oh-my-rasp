@@ -339,7 +339,7 @@ final class BackportRequestHooks {
       Object request, Map<?, ?> merged, Map<?, ?> bodyOnly, String bodyText, Finding admitted) {
     List<Finding> found = new ArrayList<Finding>(2);
     if (request == null) return found;
-    String uri = requestUri(request);
+    String uri = classificationUri(request);
     if (uri.length() == 0) return found;
     String query = requestQuery(request);
     for (int rule = 0; rule < PARAMETER_RULES; rule++) {
@@ -721,6 +721,12 @@ final class BackportRequestHooks {
       return;
     }
     values.add(String.valueOf(value));
+  }
+
+  /** Built-in classification uses the current container route. Explicit policies retain the servlet view. */
+  static String classificationUri(Object request) {
+    String nativeUri = io.ohmyrasp.agent.http.TomcatDispatchUri.forRequest(request);
+    return nativeUri != null ? nativeUri : requestUri(request);
   }
 
   static String requestUri(Object request) {

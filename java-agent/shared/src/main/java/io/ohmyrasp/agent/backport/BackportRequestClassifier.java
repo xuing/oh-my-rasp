@@ -98,7 +98,7 @@ final class BackportRequestClassifier {
     if (request == null) {
       return null;
     }
-    String uri = requestUri(request);
+    String uri = classificationUri(request);
     String query = requestQuery(request);
     if (uri.length() == 0) {
       return null;

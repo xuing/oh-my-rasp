@@ -13,6 +13,7 @@ import io.ohmyrasp.agent.http.ServletContracts;
 import io.ohmyrasp.agent.http.ServletDispatchScope;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.http.ServletSubmitRole;
+import io.ohmyrasp.agent.http.TomcatDispatchUri;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.policy.AgentPolicy;
@@ -895,7 +896,10 @@ final class RequestHooks {
       return RequestContext.empty();
     }
     String method = HookSupport.invokeString(ServletContracts.of(request), request, "getMethod").orElse("");
-    String uri = DISPATCH.observedUri(request);
+    // A live control channel may install a wrapper-URI rule after this context is captured.
+    String uri = AgentRuntime.get().isControlPollingDisabled() && !SemanticHooks.isActive()
+        ? TomcatDispatchUri.forRequest(request) : null;
+    if (uri == null) uri = DISPATCH.observedUri(request);
     if (uri == null) {
       uri = DISPATCH.rememberUri(request, HookSupport.invokeString(ServletContracts.of(request), request, "getRequestURI").orElse(""));
     }

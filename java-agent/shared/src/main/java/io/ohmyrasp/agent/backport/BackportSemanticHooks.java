@@ -581,6 +581,12 @@ final class BackportSemanticHooks {
             && (inReq || (match.outsideRequest && control.outsideRequestBlocks))
             && OutsideRequest.mayBlock(scope, inReq, control.outsideRequestBlocks);
     boolean formBodyStream = operand == FORM_BODY_ARGUMENT;
+    String[] paths = null;
+    if (hookIndex == SemanticConfig.HOOK_REQUEST && operand == REQUEST_LINE_ARGUMENT) {
+      String nativeUri = io.ohmyrasp.agent.http.TomcatDispatchUri.forRequest(explicitServletRequest);
+      if (nativeUri != null) paths = new String[] {"container_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(nativeUri),
+          "request_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(ctx.requestUri)};
+    }
     Finding finding =
         new Finding(
             match.ruleId,
@@ -589,7 +595,7 @@ final class BackportSemanticHooks {
             "payload",
             BackportEventWriter.abbreviate(
                 formBodyStream || "HttpServlet.requestBody".equals(operation) ? "" : ctx.argument, 1200),
-            "declarative_rule");
+            "declarative_rule", null, paths);
     io.ohmyrasp.agent.telemetry.RuleTimer.recordDeclarative(match.ruleId, willBlock, System.nanoTime() - started);
     appendEvent(finding, operation, willBlock ? "block" : "log");
     if (willBlock) {

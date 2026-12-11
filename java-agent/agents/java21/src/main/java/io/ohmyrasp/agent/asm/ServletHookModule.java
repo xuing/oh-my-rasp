@@ -17,7 +17,8 @@ final class ServletHookModule implements HookModule {
 
   @Override
   public boolean matchesClass(String className) {
-    return className.equals("jakarta/servlet/http/HttpServlet")
+    return TomcatDispatchUriAdvice.target(className)
+        || className.equals("jakarta/servlet/http/HttpServlet")
         || className.equals("javax/servlet/http/HttpServlet");
   }
 
@@ -28,6 +29,9 @@ final class ServletHookModule implements HookModule {
       int access,
       String methodName,
       String descriptor) {
+    if (TomcatDispatchUriAdvice.target(className)) {
+      return TomcatDispatchUriAdvice.wrap(className, methodVisitor, access, methodName, descriptor);
+    }
     if (methodName.equals("service")
         && (descriptor.equals(JAKARTA_SERVICE)
             || descriptor.equals(JAVAX_SERVICE)

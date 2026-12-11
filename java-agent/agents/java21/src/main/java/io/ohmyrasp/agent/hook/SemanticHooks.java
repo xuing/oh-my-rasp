@@ -326,6 +326,13 @@ final class SemanticHooks {
         && !RequestHooks.dispatch().firstRequestRule(state.generation(), match.ruleId, RequestHooks.dispatch().servletRequest())) return true;
     Map<String, String> details = new LinkedHashMap<>();
     details.put("decision_basis", "declarative_rule");
+    if (hookIndex == SemanticConfig.HOOK_REQUEST && !"HttpServlet.requestBody".equals(operation)) {
+      String nativeUri = io.ohmyrasp.agent.http.TomcatDispatchUri.forRequest(RequestHooks.dispatch().servletRequest());
+      if (nativeUri != null) {
+        details.put("container_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(nativeUri));
+        details.put("request_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(ctx.requestUri));
+      }
+    }
     details.put("operation", operation == null ? "" : operation);
     if (!"HttpServlet.requestBody".equals(operation) && sinkPayload != null && !sinkPayload.isEmpty()) {
       details.put(

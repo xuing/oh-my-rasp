@@ -281,6 +281,7 @@ public final class OhMyRaspJava11Agent {
     retransformByName(instrumentation, "org.glassfish.jersey.server.ServerRuntime");
     retransformByName(instrumentation, "org.apache.catalina.authenticator.AuthenticatorBase");
     retransformByName(instrumentation, "org.apache.catalina.core.StandardWrapperValve");
+    retransformByName(instrumentation, "org.apache.catalina.core.ApplicationDispatcher");
     if (io.ohmyrasp.agent.process.ProcessLaunchVisitor.platformHandoff()) retransformByName(instrumentation, "java.lang.ProcessImpl");
     retransform(instrumentation, ProcessBuilder.class);
     retransform(instrumentation, Runtime.class);

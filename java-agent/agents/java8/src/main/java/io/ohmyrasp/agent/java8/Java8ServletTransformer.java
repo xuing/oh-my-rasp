@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.java8;
 
 import io.ohmyrasp.agent.asm.ServletDispatchAdvice;
+import io.ohmyrasp.agent.asm.TomcatDispatchUriAdvice;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.reflect.InvocationTargetException;
 import java.security.ProtectionDomain;
@@ -73,7 +74,7 @@ public final class Java8ServletTransformer implements ClassFileTransformer {
       boolean reflectiveHook = requiresReflectiveHook(loader);
       ClassReader reader = new ClassReader(classfileBuffer);
       ClassWriter writer = newClassWriter(reader, reflectiveHook);
-      reader.accept(new ServletClassVisitor(writer, reflectiveHook), ClassReader.EXPAND_FRAMES);
+      reader.accept(new ServletClassVisitor(writer, reflectiveHook, className), ClassReader.EXPAND_FRAMES);
       return writer.toByteArray();
     } catch (Throwable throwable) {
       if (Boolean.getBoolean("ohmyrasp.debug")) {
@@ -89,7 +90,7 @@ public final class Java8ServletTransformer implements ClassFileTransformer {
         || "org/apache/shiro/web/servlet/AbstractShiroFilter".equals(className)
         || "org/glassfish/jersey/server/ServerRuntime".equals(className)
         || "org/apache/catalina/authenticator/AuthenticatorBase".equals(className)
-        || "org/apache/catalina/core/StandardWrapperValve".equals(className);
+        || TomcatDispatchUriAdvice.target(className);
   }
 
   private static boolean requiresReflectiveHook(ClassLoader loader) {
@@ -113,9 +114,12 @@ public final class Java8ServletTransformer implements ClassFileTransformer {
   private static final class ServletClassVisitor extends ClassVisitor {
     private final boolean reflectiveHook;
 
-    ServletClassVisitor(ClassVisitor delegate, boolean reflectiveHook) {
+    private final String owner;
+
+    ServletClassVisitor(ClassVisitor delegate, boolean reflectiveHook, String owner) {
       super(Opcodes.ASM9, delegate);
       this.reflectiveHook = reflectiveHook;
+      this.owner = owner;
     }
 
     @Override
@@ -124,6 +128,9 @@ public final class Java8ServletTransformer implements ClassFileTransformer {
       MethodVisitor methodVisitor = super.visitMethod(access, name, descriptor, signature, exceptions);
       if (methodVisitor == null) {
         return null;
+      }
+      if (!reflectiveHook && TomcatDispatchUriAdvice.target(owner)) {
+        methodVisitor = TomcatDispatchUriAdvice.wrap(owner, methodVisitor, access, name, descriptor);
       }
       if (("service".equals(name) && isServiceDescriptor(descriptor))
           || ("doFilterInternal".equals(name) && isFilterDescriptor(descriptor))
