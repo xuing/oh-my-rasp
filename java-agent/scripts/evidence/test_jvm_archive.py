@@ -1,4 +1,5 @@
 """Local JVM evidence must remain usable after the original checkout and container disappear."""
+from collections import Counter
 import contextlib
 import errno
 import io
@@ -129,6 +130,9 @@ class JvmArchiveTest(unittest.TestCase):
         self.assertEqual(opened[entry]["sha256"], digest)
         (self.home / name).unlink()
         result = evidence.offline(archived.path, ["sample"], None, class_name="billing.Report")
+        block, = [r for r in result["comparisons"] if r["arm"] == "block"]
+        self.assertEqual({"matching": 1, "matching_outcomes": {"passed": 1},
+                          "baseline_only": 0, "observed_only": 0}, block["xml_occurrences"])
         provider, = result["class_lookup"]["providers_in_saved_artifacts"]["sample/block"]
         self.assertFalse(provider["on_observed_classpath"])
         self.assertEqual(provider["observed_open_by"], ["42-203", "63-840"])
@@ -186,6 +190,19 @@ class JvmArchiveTest(unittest.TestCase):
         inventory = json.loads((archive.path / "sample/block/classpath.json").read_bytes())
         for location in expected:
             self.assertNotIn("example/Link.class", inventory["entries"][location]["test_class_sha256"])
+
+    def test_occurrence_counts_preserve_repetitions_report_location_and_outcome(self):
+        old = ("module/TEST.xml", "suite", "Report", "read", "passed")
+        failed = (*old[:-1], "failed")
+        moved = ("elsewhere/TEST.xml", *old[1:])
+        result = evidence.xml_occurrence_comparison(Counter({old: 3, failed: 1}), Counter({old: 1, failed: 2, moved: 1}))
+        self.assertEqual({"matching": 2, "matching_outcomes": {"passed": 1, "failed": 1},
+                          "baseline_only": 2, "observed_only": 2}, result)
+
+    def test_offline_occurrences_require_two_nonempty_xml_archives(self):
+        archive = self.capture(empty_baseline=True)
+        row = evidence.offline(archive.path, ["sample"], None)["comparisons"][0]
+        self.assertNotIn("xml_occurrences", row)
 
     def test_generated_archives_use_store_when_system_temp_is_unavailable(self):
         (self.src / "Report.class").write_bytes(b"report")

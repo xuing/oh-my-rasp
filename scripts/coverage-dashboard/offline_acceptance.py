@@ -114,6 +114,8 @@ def application(ref, original, name, row, reviewed, verifier, digest, worker_jav
                   phase_sha256={arm: reviewed["phase_sha256"][name + "/" + arm] for arm in ("baseline", "block")},
                   tests=verified.get("tests"), blocked=verified.get("blocked"), paired=verified["raw_junit_both"],
                   outcome_changes=verified.get("outcome_changes", {}), new_failures=verified.get("new_failures", []))
+    if "xml_occurrences" in verified:
+        record["xml_occurrences"] = verified["xml_occurrences"]
     if worker_java:
         record["worker_options"] = worker_options.inspect(worker_java, run, name, meta, reviewed["phase_sha256"])
     return record
@@ -353,6 +355,8 @@ def check(args):
             results[name]["historical_runner"] = record["historical_runner"]
         if record.get("paired"):
             results[name].update(reference_tests=record["tests"], reference_blocks=record["blocked"])
+            if "xml_occurrences" in record:
+                results[name]["reference_xml_occurrences"] = record["xml_occurrences"]
             if "outcome_changes" in record:
                 results[name].update(reference_outcome_changes=record["outcome_changes"],
                                      reference_new_failures=record["new_failures"])

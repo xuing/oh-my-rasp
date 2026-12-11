@@ -75,6 +75,8 @@ python3 java-agent/acceptance/corpus/evidence.py "$RUN" --app "$APP" --write-rec
 
 A manifest's `test` can be a list of commands. Each step starts in the application checkout in the same container. Every step runs, and any failed step makes the arm fail. The shell records its exit codes in `test-steps.tsv`. Offline comparison checks the individual exits, including missing steps after interruption, against the saved summary.
 
+The offline JSON reports `xml_occurrences` when both arms have marked, readable JUnit reports that agree with the sealed summaries. It counts matching occurrences by report path, suite, class, test name and outcome, preserving repetitions. The two remaining counts show observations present only on each side. A single assertion changing from passed to failed contributes one to each remaining count. A failed command retains its verdict even when most tests match.
+
 When Gradle reports a test executor exiting with a nonzero status, the comparison records the arm, Gradle task, executor number and exit code under `gradle_worker_exits`. Matching partial XML cannot certify the run even if the outer command returned zero. Offline comparison can recover these exits from older sealed consoles. The cgroup OOM-kill counter gives separate evidence about memory pressure.
 
 ## JUnit Platform identities

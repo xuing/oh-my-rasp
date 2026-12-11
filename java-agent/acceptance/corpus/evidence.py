@@ -541,6 +541,18 @@ def offline(path, selected, as_json, class_name=None):
         corpus.MANIFEST, corpus.RESULTS = original
 
 
+def xml_occurrence_comparison(baseline, observed):
+    """Compare report, suite, class, test name and outcome with multiplicity."""
+    shared = baseline & observed
+    outcomes = Counter()
+    for key, count in shared.items():
+        outcomes[key[-1]] += count
+    matched = sum(shared.values())
+    return {"matching": matched, "matching_outcomes": dict(outcomes),
+            "baseline_only": sum(baseline.values()) - matched,
+            "observed_only": sum(observed.values()) - matched}
+
+
 def check_run(corpus, path, selected, as_json, class_name):
     path = path.resolve(strict=True)
     manifest = json.loads(safe_file(path, "run.json").read_bytes())
@@ -575,7 +587,9 @@ def check_run(corpus, path, selected, as_json, class_name):
     phase_images = set()
     with tempfile.TemporaryDirectory() as tmp:
         corpus.RESULTS = Path(tmp)
+        xml_comparisons = {}
         for name in names:
+            xml_by_arm = {}
             for arm in ("prepare", *corpus.ARMS):
                 pair = name + "/" + arm
                 phase = manifest["phases"].get(pair)
@@ -649,7 +663,7 @@ def check_run(corpus, path, selected, as_json, class_name):
                         obj = object_path(path.parent, patch_digest)
                         verified(path.parent, obj.relative_to(path.parent).as_posix(), patch_digest)
                 test_source = "saved statuses"
-                platform_rows = Counter() if "junit-platform.zip" in index and "junit.zip" in index else None
+                platform_rows = Counter() if "junit.zip" in index else None
                 if "junit.zip" in index:
                     with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(orig / "junit.zip") as xml:
                         root = Path(temp)
@@ -670,6 +684,10 @@ def check_run(corpus, path, selected, as_json, class_name):
                         measured = {**totals, "report_files": len(files), **details}
                         checks["test_counts_match"] = summary["tests"] == measured
                         summary["tests"] = measured
+                        if (platform_rows and checks["test_statuses_match"] and checks["test_counts_match"]
+                                and not any(details.get(k) for k in ("unreadable_report_files", "foreign_report_files", "unmarked_report_files"))
+                                and details.get("aggregate_report_status", "matched") == "matched"):
+                            xml_by_arm[arm] = platform_rows
                 if "junit-platform.zip" in index or "platform_ids" in summary:
                     import platform_ids
                     measured_ids = platform_ids.observe(orig, arm, platform_rows)
@@ -717,11 +735,16 @@ def check_run(corpus, path, selected, as_json, class_name):
                 provenance[pair] = {"tests": test_source,
                                     "events": "raw" if raw_events else "saved summary", "agreement": checks,
                                     "jfr_files": phase["jfr_files"], "sampled_processes": phase["sampled_processes"]}
+            for arm in corpus.AGENT_ARMS:
+                if "baseline" in xml_by_arm and arm in xml_by_arm:
+                    xml_comparisons[name, arm] = xml_occurrence_comparison(xml_by_arm["baseline"], xml_by_arm[arm])
         rows = []
         for name in names:
             for arm in corpus.AGENT_ARMS:
                 row = corpus.compare(apps[name], arm)
                 if row:
+                    if (name, arm) in xml_comparisons:
+                        row["xml_occurrences"] = xml_comparisons[name, arm]
                     if expected and row["agent_sha256"] != expected:
                         row["verdict"] = "different-agent"
                     rows.append(row)
