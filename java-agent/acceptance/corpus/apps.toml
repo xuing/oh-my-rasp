@@ -473,6 +473,9 @@ done
 printf '%s  %s\n' \
     7e18112a1e6f0c04b87a9f1e9aa9343fa74d756e15dd70f478c914f21aa52cf7 zeppelin-web/target/zeppelin-web-0.12.1.war \
     38ae047acbafc33bc0c3a54775c895599bfd72c8969d4965ad1a5c68a6c7b1dd zeppelin-web-angular/target/zeppelin-web-angular-0.12.1.war | sha256sum --check --status
+# The upstream server test opens the classic UI's distribution path directly.
+mkdir -p zeppelin-web/dist
+(cd zeppelin-web/dist && jar xf ../target/zeppelin-web-0.12.1.war index.html && test -s index.html)
 for interpreter in md angular python sh spark; do
     test -d "interpreter/$interpreter"
 done
