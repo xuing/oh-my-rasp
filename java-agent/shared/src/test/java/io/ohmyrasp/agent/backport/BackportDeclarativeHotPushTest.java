@@ -78,7 +78,7 @@ final class BackportDeclarativeHotPushTest {
     assertTrue(RaspRuntime.start());
     CountingReportRequest request = new CountingReportRequest();
     assertThrows(TestBlockException.class,
-        () -> BackportSemanticHooks.probeRequest("HttpServlet.service", request));
+        () -> BackportSemanticHooks.probeRequest("HttpServlet.service", request, true));
     assertEquals(1, request.uris);
     assertEquals(1, request.methods);
     assertEquals(1, request.queries);
