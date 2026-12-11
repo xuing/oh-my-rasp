@@ -106,6 +106,18 @@ Use a full JDK capable of loading the agent classes and running Java source file
 The default behavior gate requires a passing paired result for every selected case. The [command](offline_acceptance.py) lists its time limit and exit codes in `check --help`. The JSON distinguishes changed results, missing evidence and agreement. Freshly observed findings, hooks and application side effects require additional evidence when the candidate changes.
 
 
+### Compare archived Gradle test identities
+
+Use [the Gradle comparison](gradle_identities.py) when XML display names differ. It opens the sealed Gradle binary results and JUnit XML for both arms of the same run. Its isolated reader uses the locally installed Gradle image pinned in the agent Dockerfile. It starts no target JVM or application suite.
+
+```sh
+python3 scripts/coverage-dashboard/gradle_identities.py "$RUN" --app "$APP" --attach-to-pack "$PACK"
+```
+
+Each Gradle leaf must match the task directory, class, XML display name, outcome and occurrence count in its own arm. The comparison then uses Gradle's test name, including its iteration identifier. A changed passing display must have one XML occurrence and an unambiguous native owner on both sides. The report retains the changed native names and both phase fingerprints. A timed-out or failed arm returns a failure even when its surviving results agree.
+
+The optional attachment writes a new immutable pack and prints its path in `output_pack`. Its behavior gate can accept a display-only difference for a measured pair whose tests all passed with zero blocks. The original verdict and raw XML differences remain in the report. Other JARs still require their own behavior evidence.
+
 ### Include findings from the original application runs
 
 Use [the application history reader](application_history.py) to add findings from a retained application archive to a frozen pack:

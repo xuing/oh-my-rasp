@@ -50,6 +50,26 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(["rule|"], result["cases"]["app/report"]["changed_pairs"])
         self.assertEqual("BLOCK", result["changes"]["rule|"]["6"]["candidate"][-1])
 
+    def test_gradle_display_reconciliation_applies_only_to_measured_successful_occurrences(self):
+        row = self.pack["cases"]["app/report"]
+        row.update(status="uncompared-tests", run="original")
+        row["gradle_identities"] = dict(status="different-display-labels", run="original",
+            candidate_sha256=self.pack["reference_sha256"], outcome_counts={arm: {"SUCCESS": 2} for arm in ("baseline", "block")})
+        code, report = self.run_cases(["app/report"], self.golden)
+        self.assertEqual(0, code)
+        measured = report["cases"]["app/report"]
+        self.assertEqual(("uncompared-tests", "matched-tests-different-labels"),
+                         (measured["reference_status"], measured["behavior"]))
+        row["status"] = "command-failed"
+        self.assertEqual(1, self.run_cases(["app/report"], self.golden)[0])
+        row.update(status="uncompared-tests", blocked=1)
+        self.assertEqual(1, self.run_cases(["app/report"], self.golden)[0])
+        row["blocked"] = 0
+        row["gradle_identities"]["outcome_counts"]["baseline"] = {"SUCCESS": 1, "SKIPPED": 1}
+        self.assertEqual(1, self.run_cases(["app/report"], self.golden)[0])
+        self.jar.write_bytes(b"another build")
+        self.assertEqual(2, self.run_cases(["app/report"], self.golden)[0])
+
     def test_missing_advisory_inputs_preserve_uncertainty(self):
         code, result = self.run_cases(["advisory/example"], {})
         self.assertEqual(2, code)

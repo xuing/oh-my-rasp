@@ -110,6 +110,7 @@ def application(ref, original, name, row, reviewed, verifier, digest, worker_jav
     pairs = {policy_key(rule, event.get("decision_basis")) for event in summary["detections"]
              for rule in (event.get("algorithms") or [event["rule"]])}
     record.update(run=rid, receipt_sha256=sha(receipt_bytes), observations=sorted(pairs),
+                  phase_sha256={arm: reviewed["phase_sha256"][name + "/" + arm] for arm in ("baseline", "block")},
                   tests=verified.get("tests"), blocked=verified.get("blocked"), paired=verified["raw_junit_both"],
                   outcome_changes=verified.get("outcome_changes", {}), new_failures=verified.get("new_failures", []))
     if worker_java:
@@ -307,6 +308,13 @@ def check(args):
             behavior = record["status"]
         else:
             behavior = "unverified"
+        gradle = record.get("gradle_identities")
+        if (gradle and same and record.get("paired") and record.get("blocked") == 0
+                and behavior in {"uncompared-tests", "different-repetitions", "different-outcomes", "differs", "detections"}
+                and gradle["status"] == "different-display-labels"
+                and gradle["candidate_sha256"] == fixture["reference_sha256"] and gradle["run"] == record["run"]
+                and gradle["outcome_counts"] == {arm: {"SUCCESS": record["tests"]} for arm in ("baseline", "block")}):
+            behavior = "matched-tests-different-labels"
         workers = record.get("worker_options")
         if workers and same and any(workers[arm]["mismatched_workers"] for arm in worker_options.ARMS):
             behavior = "worker-options-mismatch"
@@ -328,6 +336,8 @@ def check(args):
                        if v["application"] == name.removeprefix("app/")}
             if related:
                 results[name]["reference_supplemental_runs"] = related
+        if gradle:
+            results[name]["reference_gradle_identities"] = gradle
         if workers:
             results[name]["reference_worker_options"] = workers
         if "historical_application" in record:
