@@ -14,6 +14,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import gradle_observations
 import rule_retention
 import handoff_outcomes
 import application_observations
@@ -487,6 +488,7 @@ class DashboardData:
         self.empty_junit_inputs = set()
         self.observations = application_observations.Observations()
         self.handoff = handoff_outcomes.Handoff()
+        self.gradle = handoff_outcomes.Handoff(gradle_observations.project)
         self.retention = handoff_outcomes.Handoff(self.rule_retention_view)
         self.parser_stamp = None
 
@@ -527,6 +529,7 @@ class DashboardData:
             "*/checks/historical-application-outcomes/handoff-failed-tests.json"
         )
         retention = self.candidate_files("*/checks/handoff-rule-cases")
+        gradle = self.candidate_files("*/checks/gradle-native-identities/*/*.json")
         others = self.candidate_files("fix*/corpus-progress.json")
         summaries = runner_summaries(self.archive, self.report_dirs)
         index = self.archive / "jvm-evidence/index.sqlite3"
@@ -565,6 +568,8 @@ class DashboardData:
             *sorted(self.handoff.watched),
             *retention,
             *sorted(self.retention.watched),
+            *gradle,
+            *sorted(self.gradle.watched),
             *sorted(self.observations.watched),
             *comparisons,
             *(p for f in comparisons for p in sorted(f.parent.glob("original-*.json"))),
@@ -590,6 +595,7 @@ class DashboardData:
             observations,
             handoff,
             retention,
+            gradle,
         )
 
     def build(self, sources):
@@ -605,6 +611,7 @@ class DashboardData:
             observations,
             handoff,
             retention,
+            gradle,
         ) = sources
         parser_stamp = (
             stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
@@ -764,6 +771,18 @@ class DashboardData:
             for sha in case["receipts"]:
                 if valid_sha(sha):
                     candidates.setdefault(sha, {})
+        native, invalid = self.gradle.collect(gradle, self.archive, stamp)
+        if invalid:
+            notices.append("一份 Gradle 原生用例对照未通过归档绑定检查。")
+        for collection in (candidates, supplemental):
+            for sha, apps in collection.items():
+                for rows in apps.values():
+                    for row in rows:
+                        proof = native.get((sha, row["run"], row["measurement"]))
+                        if (proof and row["candidateMatched"] and row["protectedArm"] == "block"
+                                and row["baseline"] == proof["arms"]["baseline"]["tests"]
+                                and row["protected"] == proof["arms"]["block"]["tests"]):
+                            row["gradleIdentity"] = proof
         old_tests, invalid = self.handoff.collect(handoff, self.archive, stamp)
         if invalid:
             notices.append("有历史应用用例对照未通过来源核验。")

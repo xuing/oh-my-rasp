@@ -790,6 +790,61 @@ function attempts(id) {
 }
 function observationDetails(r) {
   let body = "";
+  if (r.gradleIdentity) {
+    const g = r.gradleIdentity,
+      a = g.arms.baseline,
+      b = g.arms.block;
+    const executed = (arm) => fmt(arm.executed) + " / " + fmt(arm.tasks);
+    const result = {
+      equal: "原生身份、结果及显示名一致",
+      "different-display-labels": "原生身份与结果一致，显示名变化",
+      "different-native-outcomes": "两组原生身份或结果不同",
+      "failed-native-container": "原生父级存在失败",
+      "nonpassing-native-container": "原生父级存在非通过结果",
+      "ambiguous-or-nonpassing-display": "显示名变化缺少唯一通过记录",
+      "unconfirmed-writer-or-task": "写入器或任务执行证据未确认",
+      "unlinked-xml": "原生记录与 XML 未完整关联",
+      "missing-native-name": "原生身份缺失",
+    };
+    body += box(
+      "Gradle 原生用例对照",
+      facts([
+        ["原生对照结果", result[g.status]],
+        ["测试执行次数（基线 / 防护）", fmt(a.tests) + " / " + fmt(b.tests)],
+        [
+          "原生身份与结果匹配的执行次数",
+          g.matched == null ? "待确认" : fmt(g.matched),
+        ],
+        [
+          "显示名发生变化的原生身份",
+          g.changed == null ? "待确认" : fmt(g.changed),
+        ],
+        ["读取器 Gradle 版本", g.reader],
+        [
+          "写入器版本（基线 / 防护）",
+          (a.writers.join("、") || "未知") +
+            " / " +
+            (b.writers.join("、") || "未知"),
+        ],
+        ["读写版本及读取器证据", g.writerMatches ? "一致" : "未确认一致"],
+        ["确认实际执行的测试任务（基线）", executed(a)],
+        ["确认实际执行的测试任务（防护）", executed(b)],
+        [
+          "两组命令及测试进程",
+          g.commandsPassed
+            ? "退出成功，未见失败信号"
+            : "存在失败或结束状态异常",
+        ],
+      ]) +
+        '<p class="hint">' +
+        (g.explains
+          ? "本次 XML 对照中的差异可由显示名变化解释。"
+          : g.status === "equal"
+            ? "两组原生记录未发现显示名变化。"
+            : "这份原生对照尚不足以将本次差异归因于显示名。") +
+        "</p>",
+    );
+  }
   if (r.junitOutput) {
     const j = r.junitOutput;
     body += box(
