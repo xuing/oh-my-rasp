@@ -65,6 +65,8 @@ The vulnerability view reads [the Vulhub ledger](../../docs/development/vulhub-c
 
 A candidate's `checks/retained-policy-comparison/comparison.json` appears in the vulnerability view. The reader checks the candidate JAR and the build manifest, recomputes the offline totals from the reported decision rows, and links historical observations to existing ledger scenarios. The panel reports candidate-bound runner receipts separately. Offline comparisons never create run receipts, successful tests or actual blocking events. The same separation applies in the portable snapshot.
 
+Application detail can display supplemental observations for one exact candidate, run, application and protected arm. Files in `checks/junit-output-observations/` bind their event stream and JUnit archive to the sealed phase. The reader repeats the archived output comparison and projects counts by rule, output level and stream. Suite output identifies the containing suite only. Files in `checks/process-start-observations/` bind each recording to that phase. Recording metadata distinguishes a missing `jdk.ProcessStart` type from an unknown type. Both panels preserve the formal verdict and omit Java names, event details, commands and private paths.
+
 Only the HTML and the normalized JSON snapshot have HTTP routes. The portable file contains projected counts, identifiers and source references. It omits event payloads, console output, test names, filesystem paths outside the upstream catalogue, and human-entered experiment labels.
 
 ```sh

@@ -766,6 +766,82 @@ function attempts(id) {
       : "")
   );
 }
+function observationDetails(r) {
+  let body = "";
+  if (r.junitOutput) {
+    const j = r.junitOutput;
+    body += box(
+      "JUnit 输出中的事件",
+      j.rules
+        .map((group) => {
+          const caseEvents = group.locations
+            .filter((l) => l.scope === "testcase")
+            .reduce((n, l) => n + l.events, 0);
+          return (
+            "<p>" +
+            (group.rule && D.rules[group.rule]
+              ? chip("rules", group.rule)
+              : "目录外规则") +
+            " · " +
+            { log: "记录", monitor: "监控", block: "阻断" }[group.action] +
+            "</p>" +
+            facts([
+              [
+                "完整事件记录匹配至唯一输出位置",
+                fmt(group.unique) + " / " + fmt(group.events) + " 条",
+              ],
+              ...group.locations.map((l) => [
+                (l.scope === "testsuite" ? "测试套件" : "测试用例") +
+                  " · " +
+                  (l.stream === "system-err"
+                    ? "标准错误（stderr）"
+                    : "标准输出（stdout）"),
+                fmt(l.events) +
+                  " 条，分布于 " +
+                  fmt(l.owners) +
+                  (l.scope === "testsuite" ? " 个测试套件" : " 个测试用例"),
+              ]),
+              ["用例级唯一匹配", fmt(caseEvents) + " 条"],
+              ...(group.ambiguous
+                ? [["归属有歧义", fmt(group.ambiguous) + " 条"]]
+                : []),
+              ...(group.unmatched
+                ? [["未找到相同记录", fmt(group.unmatched) + " 条"]]
+                : []),
+            ])
+          );
+        })
+        .join("") +
+        (j.unreadable || j.foreign
+          ? facts([
+              ["无法解析的报告", fmt(j.unreadable)],
+              ["来自其他分组的报告", fmt(j.foreign)],
+            ])
+          : "") +
+        '<p class="hint">匹配位置表示完整事件出现在何处。套件级输出只归属测试套件。</p>',
+    );
+  }
+  if (r.processRecordings) {
+    const p = r.processRecordings;
+    body += box(
+      "JFR 进程启动事件类型",
+      facts([
+        ["待核对的进程告警", fmt(p.events) + " 条"],
+        ["已读取录制", fmt(p.recordings) + " 份"],
+        ["已声明 jdk.ProcessStart", fmt(p.declared) + " 份"],
+        ...(p.declared
+          ? [["录制中观察到的启动事件", fmt(p.starts) + " 条"]]
+          : []),
+        ["未声明 jdk.ProcessStart", fmt(p.absent) + " 份"],
+        ...(p.unknown ? [["类型信息未知", fmt(p.unknown) + " 份"]] : []),
+      ]) +
+        (p.recordings > 0 && p.absent === p.recordings
+          ? '<p class="hint">这些录制无法确认进程是否启动。</p>'
+          : ""),
+    );
+  }
+  return body;
+}
 function attemptCards(rows, extra) {
   return rows
     .map(
@@ -925,6 +1001,7 @@ function attemptCards(rows, extra) {
               .join("") +
             "</details>"
           : "") +
+        observationDetails(r) +
         (r.rules.length
           ? "<h3>防护组触发规则</h3>" +
             r.rules

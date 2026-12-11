@@ -14,6 +14,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import application_observations
 import pair_receipts
 import policy_comparison
 
@@ -465,6 +466,7 @@ class DashboardData:
         self.corpus = corpus_module(repo)
         self.comparisons = {}
         self.empty_junit_inputs = set()
+        self.observations = application_observations.Observations()
         self.parser_stamp = None
 
     def candidate_files(self, pattern):
@@ -489,6 +491,11 @@ class DashboardData:
         comparisons = self.candidate_files(
             "*/checks/retained-policy-comparison/comparison.json"
         )
+        observations = [
+            p
+            for kind in ("junit-output-observations", "process-start-observations")
+            for p in self.candidate_files("*/checks/" + kind + "/*.json")
+        ]
         others = self.candidate_files("fix*/corpus-progress.json")
         summaries = runner_summaries(self.archive, self.report_dirs)
         index = self.archive / "jvm-evidence/index.sqlite3"
@@ -522,6 +529,8 @@ class DashboardData:
             *(f.with_name("apps.toml") for f in manifests),
             *proofs,
             *sorted(self.empty_junit_inputs),
+            *observations,
+            *sorted(self.observations.watched),
             *comparisons,
             *(
                 f.parents[2] / name
@@ -540,12 +549,21 @@ class DashboardData:
             reports,
             proofs,
             comparisons,
+            observations,
         )
 
     def build(self, sources):
-        index, audits, others, summaries, manifests, reports, proofs, comparisons = (
-            sources
-        )
+        (
+            index,
+            audits,
+            others,
+            summaries,
+            manifests,
+            reports,
+            proofs,
+            comparisons,
+            observations,
+        ) = sources
         parser_stamp = (
             stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
             stamp(self.repo / "java-agent/acceptance/corpus/platform_ids.py"),
@@ -696,6 +714,10 @@ class DashboardData:
                 manifests,
                 verifier,
             )
+        if self.observations.attach(
+            observations, index.parent, (candidates, supplemental), aliases, stamp
+        ):
+            notices.append("有应用补充观察未通过原件绑定检查。")
         for case in cases.values():
             for sha in case["receipts"]:
                 if valid_sha(sha):
