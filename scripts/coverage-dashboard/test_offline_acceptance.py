@@ -64,6 +64,25 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual("unverified", result["cases"]["app/report"]["behavior"])
         self.assertEqual(2, self.run_cases(["advisory/example"], {}, gate="replay")[0])
 
+    def test_unrecognized_rule_cannot_pass_replay_by_agreeing_with_itself(self):
+        unknown = {"rule|": {str(i): [False, "rule", "LOG"] for i in range(8)}}
+        self.pack["expected"] = unknown
+        code, result = self.run_cases(["app/report"], unknown, gate="replay")
+        self.assertEqual(2, code)
+        self.assertEqual({"unknown-rule": 1}, result["replay_counts"])
+        self.assertEqual(["rule|"], result["cases"]["app/report"]["unknown_pairs"])
+
+    def test_classifier_regression_names_the_input_even_when_policy_agrees(self):
+        self.pack["cases"]["app/spring-boot"] = self.pack["cases"]["app/report"]
+        self.pack["smoke"] = {"Lw==|empty": "-"}
+        with patch.object(replay, "classify_smoke", return_value={"Lw==|empty": "unexpected"}):
+            code, result = self.run_cases(["app/spring-boot"], self.golden, gate="replay")
+        self.assertEqual(1, code)
+        row = result["cases"]["app/spring-boot"]
+        self.assertEqual(("equal", "changed"), (row["policy"], row["replay_status"]))
+        self.assertEqual({"reference": "-", "candidate": "unexpected"},
+                         row["credential_classifier"]["differences"]["Lw==|empty"])
+
     def test_direct_jetty_hook_catches_a_regression_without_a_formal_pair(self):
         fixture = {"expected": [["allow", "source_webroot"], ["allow", "source_webroot"]]}
         fixture["expected_events"] = [["log", "source_webroot"]]
@@ -72,6 +91,7 @@ class AcceptanceTest(unittest.TestCase):
         with patch.object(replay.jetty_fixture, "replay", return_value=(fixture["expected"], fixture["expected_events"])):
             code, result = self.run_cases(None, {}, gate="replay", rule="writeFile_script")
         self.assertEqual(0, code)
+        self.assertEqual({"equal": 1}, result["replay_counts"])
         self.assertEqual("unverified", result["cases"]["app/jetty"]["behavior"])
         with patch.object(replay.jetty_fixture, "replay", return_value=([fixture["expected"][0], ["block", "webroot_script"]], [])):
             code, result = self.run_cases(["app/jetty"], {}, gate="replay")
@@ -81,6 +101,7 @@ class AcceptanceTest(unittest.TestCase):
         with patch.object(replay.jetty_fixture, "replay", return_value=(fixture["expected"], [])):
             code, result = self.run_cases(["app/jetty"], {}, gate="replay")
         self.assertEqual(1, code)
+        self.assertEqual("changed", result["cases"]["app/jetty"]["replay_status"])
         self.assertEqual([], result["cases"]["app/jetty"]["fixture_write_hook"]["candidate_events"])
 
     def test_timeout_fails_closed(self):

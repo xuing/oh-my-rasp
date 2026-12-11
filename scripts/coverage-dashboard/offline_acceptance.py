@@ -284,7 +284,8 @@ def check(args):
     if args.rule and args.rule != "request_default_credential":
         smoke = {}
     observed = classify_smoke(args.java, jar, smoke)
-    classifier_changes = sum(observed[key] != expected for key, expected in smoke.items())
+    classifier_changes = {key: {"reference": expected, "candidate": observed[key]}
+                          for key, expected in smoke.items() if observed[key] != expected}
     hook_differences = []
     hook_events_changed = False
     if check_jetty:
@@ -298,6 +299,7 @@ def check(args):
     changes = {key: {i: {"reference": fixture["expected"][key][i], "candidate": v}
                      for i, v in states.items() if fixture["expected"][key][i] != v}
                for key, states in current.items()}
+    unknown = {key for key, states in current.items() if any(not value[0] for value in states.values())}
     results = {}
     for name, record in cases.items():
         pairs = record["observations"]
@@ -314,6 +316,10 @@ def check(args):
                              reference_run=record.get("run"), rules=sorted({k.partition("|")[0] for k in pairs}),
                              comparisons=8 * len(pairs), changed_pairs=changed,
                              shared_sources=record.get("shared_sources", False))
+        unknown_pairs = sorted(unknown.intersection(pairs))
+        if unknown_pairs:
+            results[name]["unknown_pairs"] = unknown_pairs
+        results[name]["replay_status"] = "unknown-rule" if unknown_pairs and not changed else policy
         if name.startswith("sample/"):
             results[name].update(scope="supplemental", workload_sha256=record["workload_sha256"],
                                  description=record["description"])
@@ -332,24 +338,35 @@ def check(args):
                 results[name].update(reference_outcome_changes=record["outcome_changes"],
                                      reference_new_failures=record["new_failures"])
     if "app/spring-boot" in results:
-        results["app/spring-boot"]["credential_classifier"] = dict(comparisons=len(smoke), changed=classifier_changes)
+        row = results["app/spring-boot"]
+        row["credential_classifier"] = dict(comparisons=len(smoke), changed=len(classifier_changes),
+                                           differences=classifier_changes)
+        if classifier_changes:
+            row["replay_status"] = "changed"
+        elif smoke and row["replay_status"] == "no-input":
+            row["replay_status"] = "equal"
     if check_jetty:
-        results[jetty_fixture.CASE]["fixture_write_hook"] = dict(
+        row = results[jetty_fixture.CASE]
+        if hook_differences or hook_events_changed:
+            row["replay_status"] = "changed"
+        elif jetty["expected"] and row["replay_status"] == "no-input":
+            row["replay_status"] = "equal"
+        row["fixture_write_hook"] = dict(
             rule=jetty_fixture.RULE, comparisons=len(jetty["expected"]), differences=hook_differences,
             expected_events=jetty["expected_events"], candidate_events=emitted,
             driver_sha256=sha(jetty_fixture.DRIVER.read_bytes()))
-    report = dict(gate=args.gate, candidate_sha256=digest, reference_sha256=fixture["reference_sha256"],
+    replay_counts = Counter(row["replay_status"] for row in results.values())
+    report = dict(replay_counts=dict(replay_counts), gate=args.gate, candidate_sha256=digest, reference_sha256=fixture["reference_sha256"],
                   harness_sha256=sha((HERE / "OfflinePolicy.java").read_bytes()),
                   pack_sha256=args.pack.stem, seconds=round(time.monotonic() - start, 3),
                   distinct_comparisons=len(current) * 8, policy_counts=dict(Counter(v["policy"] for v in results.values())),
                   behavior_counts=dict(Counter(v["behavior"] for v in results.values())),
                   changes={k: v for k, v in changes.items() if v}, cases=results)
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
-    if classifier_changes or hook_differences or hook_events_changed or any(v["policy"] == "changed" for v in results.values()):
+    if replay_counts["changed"]:
         return 1
     if args.gate == "replay":
-        return 2 if any(v["policy"] == "no-input" and not v.get("credential_classifier", {}).get("comparisons")
-                        and not v.get("fixture_write_hook", {}).get("comparisons") for v in results.values()) else 0
+        return 2 if replay_counts["no-input"] or replay_counts["unknown-rule"] else 0
     if any(v["behavior"] not in MATCHED | {"unverified"} for v in results.values()):
         return 1
     return 2 if any(v["behavior"] == "unverified" for v in results.values()) else 0

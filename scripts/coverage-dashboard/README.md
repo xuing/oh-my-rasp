@@ -96,8 +96,9 @@ Use a full JDK capable of loading the agent classes and running Java source file
 
 | Result field | What the check establishes |
 |---|---|
+| `replay_status` | Per-case result across the policy and all selected classifier and hook checks. A difference takes precedence. Matching outputs from an unrecognized rule yield `unknown-rule`. A case with no replayable input yields `no-input`. The batch totals appear in `replay_counts`. |
 | `policy` | The supplied JAR's rule lookup, canonical ID and block-mode decision for retained findings, across primary/backport, request presence and the outside-request switch. Shared advisory streams are marked. |
-| `credential_classifier` | Where matching Spring Boot source-fixture evidence exists, the packaged classifier is called on recorded paths with a representative public smoke-test credential and an empty-header control. |
+| `credential_classifier` | Where matching Spring Boot source-fixture evidence exists, the packaged classifier is called on recorded paths with a representative public smoke-test credential and an empty-header control. Differences include the input key and both outputs. |
 | `fixture_write_hook` | With the optional Jetty fixture, the packaged Java 17 servlet and write hooks see the archived JSP path before and after a simulated dispatch. The report identifies each write whose action or decision basis changed. |
 | `behavior` | A complete paired application verdict applies to the byte-identical measured JAR. Changed JARs and advisory cases have `unverified` behavior. |
 | `no-input` | This case has no retained rule/basis observation. A clean application pair can still have a verified behavior result. |
