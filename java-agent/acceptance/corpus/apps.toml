@@ -490,7 +490,24 @@ repo = "https://github.com/apache/pdfbox.git"
 ref = "9286e47d89d6877005c9d2d0f2fd38793a62519a"
 image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
-prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl fontbox,xmpbox,pdfbox,preflight -am install"
+# PDFBOX-6234 documents the mirror of the exact Isartor suite pinned by preflight.
+prepare = '''
+set -eu
+archive=isartor-pdfa-2008-08-13.zip
+sha512=66bf4ad470b36079c1e0ceca4438053f32649f964fb1de5cd88babce36c5afc0ba6fa7880bc1c9aac791df872cdfc8dc9851bfd3c75ae96786edd8fac61193ae
+cache=/work/home/.cache/isartor
+mkdir -p "$cache" preflight/target/pdfs
+verify() { printf '%s  %s\n' "$sha512" "$1" | sha512sum --check --status; }
+if ! test -f "$cache/$archive" || ! verify "$cache/$archive"; then
+    partial=$(mktemp "$cache/.isartor.XXXXXX")
+    trap 'rm -f -- "$partial"' EXIT
+    curl --fail --silent --show-error --location --retry 2 "https://corpora.openpreservation.org/veraPDF/$archive" -o "$partial"
+    verify "$partial"
+    mv -- "$partial" "$cache/$archive"
+fi
+cp "$cache/$archive" "preflight/target/pdfs/$archive"
+mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl fontbox,xmpbox,pdfbox,preflight -am install
+'''
 test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl fontbox,xmpbox,pdfbox,preflight test"
 timeout_minutes = 45
 min_tests = 300

@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""Local, versioned JVM evidence for the benign application corpus. See README.md."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import datetime
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import tempfile
+import subprocess
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+
+FILES = ("summary.json", "tests.json", "events.jsonl", "initial-fixture.json", "container.json",
+         "test.console.log", "prepare.console.log", "origin.json")
+CLASSPATH_KEYS = {"java.class.path", "surefire.test.class.path", "jdk.module.path", "sun.boot.class.path"}
+RUNTIME_KEYS = {"java.home", "java.vendor", "java.version", "java.runtime.version", "java.vm.name",
+                "java.vm.vendor", "java.vm.version", "os.name", "os.arch", "os.version"}
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@contextlib.contextmanager
+def lock_app(app, *roots):
+    with contextlib.ExitStack() as locks:
+        for root in sorted({p.resolve() for p in roots}):
+            directory = root / ".corpus-cli-locks"
+            directory.mkdir(parents=True, exist_ok=True)
+            f = locks.enter_context((directory / (app + ".lock")).open("a"))
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def write_json(path, data):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
+        json.dump(data, out, indent=2, sort_keys=True)
+        out.write("\n")
+    Path(out.name).replace(path)
+
+
+def safe_file(root, name):
+    rel = PurePosixPath(name)
+    if not rel.parts or rel.is_absolute() or ".." in rel.parts or "\\" in name:
+        raise ValueError(f"Invalid evidence path {name!r}")
+    path = root / rel
+    if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
+        raise ValueError(f"Missing or invalid evidence file: {path}")
+    return path
+
+
+def object_path(root, digest):
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("Invalid object digest")
+    return root / "objects" / digest[:2] / digest[2:]
+
+
+def save_object(store, path):
+    digest = sha256(path)
+    dest = object_path(store, digest)
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
+            pending = Path(tmp.name)
+        try:
+            shutil.copyfile(path, pending)
+            if sha256(pending) != digest:
+                raise ValueError(f"Artifact changed during collection: {path}")
+            pending.replace(dest)
+        finally:
+            pending.unlink(missing_ok=True)
+    return digest
+
+
+def class_directory(store, root):
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / "classes.jar"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as target:
+            for p in sorted(root.rglob("*.class")):
+                safe_file(root, p.relative_to(root).as_posix())
+                entry = zipfile.ZipInfo(p.relative_to(root).as_posix())
+                target.writestr(entry, p.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+        return save_object(store, archive)
+
+
+def retain_runtime_image(store, image_id, platform):
+    """Store the measured image once. A tag can move, so only accept an immutable ID."""
+    key = platform or image_id
+    if not all(re.fullmatch(r"sha256:[0-9a-f]{64}", v or "") for v in (image_id, key)):
+        raise ValueError("Missing immutable image identity")
+    parent = store / "images"
+    parent.mkdir(exist_ok=True)
+    dest = parent / key[7:]
+    if not dest.exists():
+        with tempfile.TemporaryDirectory(dir=parent, prefix=".incoming-") as tmp:
+            stage = Path(tmp) / "data"
+            stage.mkdir()
+            tar = stage / "image.tar"
+            subprocess.run(["docker", "image", "save", "--output", str(tar), image_id],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            write_json(stage / "image.json", {"image_id": image_id, "platform_manifest": platform,
+                                              "bytes": tar.stat().st_size, "sha256": sha256(tar)})
+            try:
+                stage.rename(dest)
+            except OSError as err:
+                if err.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not dest.is_dir():
+                    raise
+    receipt = json.loads(safe_file(dest, "image.json").read_bytes())
+    if (receipt["platform_manifest"] or receipt["image_id"]) != key:
+        raise ValueError(f"Conflicting runtime image: {dest}")
+    return {"key": key, "receipt_sha256": sha256(dest / "image.json")}
+
+
+def maven_diagnostics(src):
+    """Identify Surefire and Failsafe output, including forks that never produced JUnit XML."""
+    stamps = {}
+    for category in ("surefire-reports", "failsafe-reports"):
+        for directory in src.glob("**/" + category):
+            if not directory.is_dir() or directory.is_symlink():
+                continue
+            for file in directory.iterdir():
+                if file.suffix not in (".txt", ".dump", ".dumpstream") or not file.is_file():
+                    continue
+                relative = file.relative_to(src).as_posix()
+                stat = safe_file(src, relative).stat()
+                stamps[relative] = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return stamps
+
+
+def class_headers(jar, qualified):
+    """Report bytecode providers, including versioned entries, without loading the class."""
+    internal = qualified.replace(".", "/") + ".class"
+    pattern = re.compile(r"(?:META-INF/versions/([0-9]+)/)?" + re.escape(internal))
+    headers = []
+    with zipfile.ZipFile(jar) as z:
+        for name in z.namelist():
+            match = pattern.fullmatch(name)
+            if match:
+                with z.open(name) as stream:
+                    header = stream.read(8)
+                if len(header) != 8 or header[:4] != b"\xca\xfe\xba\xbe":
+                    raise ValueError(f"Invalid class header in {jar}: {name}")
+                headers.append({"entry": name, "major": int.from_bytes(header[6:], "big"),
+                                "versioned_directory": match[1]})
+    return headers
+
+
+def capture_classpaths(reports, snapshots, src, home, store):
+    """Copy artifacts from the workload's mounts only. Keep order, source and unresolved entries."""
+    paths = {}
+    runtimes = {}
+    def remember(mapping, data, origin):
+        key = json.dumps(data, sort_keys=True)
+        mapping.setdefault(key, {"value": data, "sources": []})["sources"].append(origin)
+
+    def classpath(raw, origin, cwd):
+        ordered = []
+        for entry in raw.split(":"):
+            if not PurePosixPath(entry).is_absolute() and cwd and PurePosixPath(cwd).is_absolute():
+                entry = str(PurePosixPath(cwd) / entry)
+            ordered.append(entry)
+        remember(paths, ordered, origin)
+
+    for p in reports:
+        try:
+            doc = ET.parse(p)
+        except ET.ParseError:
+            continue
+        props = {x.get("name"): x.get("value", "") for x in doc.iter("property")}
+        origin = p.relative_to(src).as_posix()
+        runtime = {k: props[k] for k in RUNTIME_KEYS if k in props}
+        if runtime:
+            remember(runtimes, runtime, origin)
+        for key in sorted(CLASSPATH_KEYS & props.keys()):
+            classpath(props[key], origin + ":" + key, props.get("user.dir"))
+
+    for f in sorted(snapshots.glob("*/classpath.nul")):
+        for value in f.read_bytes().decode(errors="replace").split("\0"):
+            if value:
+                cwd = f.with_name("cwd")
+                classpath(value, "jvm/" + f.parent.name, cwd.read_text(errors="replace").strip() if cwd.exists() else None)
+    entries = {}
+    mounts = {PurePosixPath("/work/src"): src, PurePosixPath("/work/home"): home}
+    for obs in paths.values():
+        for raw in obs["value"]:
+            if raw in entries:
+                continue
+            entry = entries[raw] = {"status": "unresolved"}
+            path = PurePosixPath(raw)
+            if ".." in path.parts or not path.is_absolute():
+                continue
+            for mount, host in mounts.items():
+                if host is None or not path.is_relative_to(mount):
+                    continue
+                local = host / path.relative_to(mount)
+                if not local.resolve().is_relative_to(host.resolve()):
+                    break
+                if local.is_file() and local.suffix.lower() in (".jar", ".zip") and zipfile.is_zipfile(local):
+                    entry.update(status="jar", sha256=save_object(store, local))
+                elif local.is_dir() and (local.parts[-2:] == ("target", "classes") or
+                                         ("classes" in local.parts and local.name == "main")):
+                    entry.update(status="class-directory", sha256=class_directory(store, local))
+                elif local.exists():
+                    entry["status"] = "metadata-only"
+                break
+    return {"reported_runtimes": list(runtimes.values()), "classpaths": list(paths.values()), "entries": entries}
+
+
+class Archive:
+    def __init__(self, directory, app_manifest, agent, apps, arms, jfr=False, historical=False):
+        self.store = directory.resolve(strict=True)
+        self.jfr = jfr
+        self.path = self.store / (datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                                  + "-" + uuid.uuid4().hex[:12])
+        self.path.mkdir(mode=0o700)
+        shutil.copyfile(app_manifest, self.path / "apps.toml")
+        self.meta = {"schema": 1, "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                     "state": "collecting", "historical": historical, "jfr_requested": jfr,
+                     "selected_apps": list(apps), "selected_arms": list(arms), "phases": {},
+                     "apps_sha256": sha256(self.path / "apps.toml"), "agent_sha256": None}
+        self.meta["collector_files"] = {}
+        directory = self.path / "collector"
+        directory.mkdir()
+        for filename in ("Dockerfile", "evidence.py", "evidence_index.py", "run.py", "jvm-observe.sh", "jvm-evidence.jfc"):
+            shutil.copyfile(Path(__file__).with_name(filename), directory / filename)
+            self.meta["collector_files"]["collector/" + filename] = sha256(directory / filename)
+        settings = [self.meta["collector_files"]["collector/jvm-observe.sh"]]
+        if jfr:
+            settings.append(self.meta["collector_files"]["collector/jvm-evidence.jfc"])
+        self.capture_signature = hashlib.sha256(" ".join(settings).encode()).hexdigest()
+        self.meta["capture_signature"] = self.capture_signature
+        if agent is not None:
+            shutil.copyfile(agent, self.path / "agent.jar")
+            self.meta["agent_sha256"] = sha256(self.path / "agent.jar")
+            if sha256(agent) != self.meta["agent_sha256"]:
+                raise ValueError("Agent changed during archiving")
+        write_json(self.path / "run.json", self.meta)
+
+    def record_image(self, image_id, platform):
+        key = platform or image_id
+        saved = self.meta.setdefault("runtime_images", {})
+        errors = self.meta.setdefault("unavailable_images", {})
+        if key not in saved and key not in errors:
+            try:
+                record = retain_runtime_image(self.store, image_id, platform)
+                saved[key] = record["receipt_sha256"]
+            except subprocess.CalledProcessError as err:
+                errors[key] = (err.stderr or str(err)).strip()
+            write_json(self.path / "run.json", self.meta)
+
+    def finish(self, state):
+        self.meta["state"] = state
+        write_json(self.path / "run.json", self.meta)
+
+    def capture(self, name, arm, out, reports=None, src=None, home=None, diagnostics_before=None):
+        if (name not in self.meta["selected_apps"] or not re.fullmatch("[a-z0-9][a-z0-9._-]*", name)
+                or arm not in ("prepare", "baseline", "block", "monitor")):
+            raise ValueError(f"Invalid archive phase: {name}/{arm}")
+        parent = self.path / name
+        parent.mkdir(exist_ok=True)
+        dest = parent / arm
+        if dest.exists():
+            raise FileExistsError(dest)
+        with tempfile.TemporaryDirectory(dir=parent, prefix=".incoming-") as tmp:
+            stage = Path(tmp) / "data"
+            stage.mkdir()
+            for filename in FILES:
+                if (out / filename).exists():
+                    shutil.copyfile(safe_file(out, filename), stage / filename)
+            if (out / "jvm").is_symlink():
+                raise ValueError("Invalid JVM evidence directory")
+            if (out / "jvm").is_dir():
+                for f in sorted((out / "jvm").rglob("*")):
+                    if not f.is_file():
+                        continue
+                    rel = f.relative_to(out)
+                    srcfile = safe_file(out, rel.as_posix())
+                    (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(srcfile, stage / rel)
+            if reports is not None:
+                with zipfile.ZipFile(stage / "junit.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                    for f in reports:
+                        rel = f.relative_to(src).as_posix()
+                        archive.write(safe_file(src, rel), rel)
+            if diagnostics_before is not None:
+                current = maven_diagnostics(src)
+                changed = sorted(name for name, stamp in current.items() if diagnostics_before.get(name) != stamp)
+                if changed:
+                    with zipfile.ZipFile(stage / "maven-diagnostics.zip", "w", compression=zipfile.ZIP_DEFLATED) as output:
+                        for relative in changed:
+                            output.write(safe_file(src, relative), relative)
+            if src is not None:
+                inventory = capture_classpaths(reports or [], stage / "jvm", src, home, self.store)
+                write_json(stage / "classpath.json", inventory)
+            files = {f.relative_to(stage).as_posix(): sha256(f) for f in sorted(stage.rglob("*")) if f.is_file()}
+            write_json(stage / "files.json", files)
+            receipt = {"files_sha256": sha256(stage / "files.json"), "junit_xml": None if reports is None else len(reports),
+                       "jfr_files": sum(f.startswith("jvm/jfr/") and f.endswith(".jfr") for f in files),
+                       "jfr_repository_chunks": sum(f.startswith("jvm/repository/") and f.endswith(".jfr") for f in files),
+                       "sampled_processes": sum(f.startswith("jvm/") and f.endswith("/executable") for f in files),
+                       "summary_present": "summary.json" in files}
+            stage.rename(dest)
+        self.meta["phases"][name + "/" + arm] = receipt
+        write_json(self.path / "run.json", self.meta)
+
+
+def offline(path, selected, as_json, class_name=None):
+    # The live parsers use module-relative configuration. Restore it for callers embedding this tool.
+    import run as corpus
+    original = corpus.MANIFEST, corpus.RESULTS
+    try:
+        return check_run(corpus, path, selected, as_json, class_name)
+    finally:
+        corpus.MANIFEST, corpus.RESULTS = original
+
+
+def check_run(corpus, path, selected, as_json, class_name):
+    path = path.resolve(strict=True)
+    manifest = json.loads(safe_file(path, "run.json").read_bytes())
+    if manifest["schema"] != 1:
+        raise ValueError("Unsupported evidence schema")
+    def verified(root, name, digest):
+        f = safe_file(root, name)
+        if sha256(f) != digest:
+            raise ValueError(f"Checksum mismatch: {f}")
+        return f
+    if class_name and not re.fullmatch(r"[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*", class_name):
+        raise ValueError("Use a dotted Java binary class name")
+    for filename, digest in manifest.get("collector_files", {}).items():
+        verified(path, filename, digest)
+    corpus.MANIFEST = verified(path, "apps.toml", manifest["apps_sha256"])
+    expected = manifest["agent_sha256"]
+    if expected:
+        verified(path, "agent.jar", expected)
+    apps = corpus.load_apps()
+    names = list(dict.fromkeys(selected or manifest["selected_apps"]))
+    if not set(names) <= (set(apps) & set(manifest["selected_apps"])):
+        raise ValueError("App is absent from the archived selection")
+    checked_objects = set()
+    provenance = {}
+    headers = {}
+    providers = {}
+    images = {}
+    for key, receipt_sha in manifest.get("runtime_images", {}).items():
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", key):
+            raise ValueError("Invalid runtime image key")
+        base = "images/" + key[7:] + "/"
+        data = json.loads(verified(path.parent, base + "image.json", receipt_sha).read_bytes())
+        if (data["platform_manifest"] or data["image_id"]) != key:
+            raise ValueError("Runtime image identity mismatch")
+        verified(path.parent, base + "image.tar", data["sha256"])
+        images[key] = data["sha256"]
+    with tempfile.TemporaryDirectory() as tmp:
+        corpus.RESULTS = Path(tmp)
+        for name in names:
+            for arm in ("prepare", *corpus.ARMS):
+                pair = name + "/" + arm
+                phase = manifest["phases"].get(pair)
+                if phase is None:
+                    continue
+                orig = path / pair
+                index = json.loads(verified(path, pair + "/files.json", phase["files_sha256"]).read_bytes())
+                for f, digest in index.items():
+                    verified(orig, f, digest)
+                if "classpath.json" in index:
+                    cp = json.loads((orig / "classpath.json").read_bytes())
+                    for location, entry in cp["entries"].items():
+                        digest = entry.get("sha256")
+                        if digest and digest not in checked_objects:
+                            obj = object_path(path.parent, digest)
+                            verified(path.parent, obj.relative_to(path.parent).as_posix(), digest)
+                            checked_objects.add(digest)
+                        if class_name and digest:
+                            if digest not in headers:
+                                headers[digest] = class_headers(object_path(path.parent, digest), class_name)
+                            if headers[digest]:
+                                providers.setdefault(pair, []).append({
+                                    "location": location, "sha256": digest, "classes": headers[digest]})
+                if arm == "prepare" or "summary.json" not in index or "tests.json" not in index:
+                    continue
+                target = corpus.RESULTS / pair
+                target.mkdir(parents=True)
+                summary = json.loads((orig / "summary.json").read_bytes())
+                if summary.get("app") != name or summary.get("arm") != arm:
+                    raise ValueError(f"Mislabelled sample: {pair}")
+                statuses = json.loads((orig / "tests.json").read_bytes())
+                if expected and arm in corpus.AGENT_ARMS and (summary.get("identity") or {}).get("sha256") != expected:
+                    raise ValueError(f"Agent receipt does not match archived JAR: {pair}")
+                checks = {}
+                if "junit.zip" in index:
+                    with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(orig / "junit.zip") as xml:
+                        root = Path(temp)
+                        files = []
+                        for member in xml.namelist():
+                            rel = PurePosixPath(member)
+                            if rel.is_absolute() or ".." in rel.parts or "\\" in member or not member.endswith(".xml"):
+                                raise ValueError(f"Invalid report path: {member}")
+                            result = root / rel
+                            result.parent.mkdir(parents=True, exist_ok=True)
+                            with xml.open(member) as source, result.open("xb") as dest:
+                                shutil.copyfileobj(source, dest)
+                            files.append(result)
+                        totals, statuses, details = corpus.parse_reports(files, arm, root)
+                        checks["test_statuses_match"] = statuses == json.loads((orig / "tests.json").read_bytes())
+                        measured = {**totals, "report_files": len(files), **details}
+                        checks["test_counts_match"] = summary["tests"] == measured
+                        summary["tests"] = measured
+                raw_events = "events.jsonl" in index
+                if raw_events:
+                    events = corpus.parse_events(orig / "events.jsonl")
+                    groups = events.pop("detections")
+                    checks["detection_groups_match"] = summary["detections"] == groups
+                    checks["jvm_starts_match"] = summary["agent"]["starts"] == events["starts"]
+                    summary["detections"] = groups
+                    summary["agent"].update(events)
+                if "test.console.log" in index:
+                    launcher, crashed = corpus.scan_console(orig / "test.console.log")
+                    summary["agent"].update(launcher)
+                    if "test_fork_crashed" in summary:
+                        checks["test_fork_crash_matches"] = summary["test_fork_crashed"] == crashed
+                    summary["test_fork_crashed"] = crashed
+                write_json(target / "summary.json", summary)
+                write_json(target / "tests.json", statuses)
+                if "initial-fixture.json" in index:
+                    shutil.copyfile(orig / "initial-fixture.json", target / "initial-fixture.json")
+                provenance[pair] = {"tests": "JUnit XML" if "junit.zip" in index else "saved statuses",
+                                    "events": "raw" if raw_events else "saved summary", "agreement": checks,
+                                    "jfr_files": phase["jfr_files"], "sampled_processes": phase["sampled_processes"]}
+        rows = []
+        for name in names:
+            for arm in corpus.AGENT_ARMS:
+                row = corpus.compare(apps[name], arm)
+                if row:
+                    if expected and row["agent_sha256"] != expected:
+                        row["verdict"] = "different-agent"
+                    rows.append(row)
+                elif arm in manifest["selected_arms"]:
+                    rows.append({"app": name, "arm": arm, "verdict": "not-run"})
+        missing = [n + "/" + a for n in names for a in manifest["selected_arms"] if n + "/" + a not in provenance]
+    result = {"archive_state": manifest["state"], "agent_sha256": expected, "verified_classpath_objects": len(checked_objects),
+              "verified_runtime_images": images, "recomputed_from": provenance,
+              "missing_phases": missing, "comparisons": rows}
+    if class_name:
+        result["class_lookup"] = {"class": class_name, "providers_in_saved_artifacts": providers}
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print("Verified", len(provenance), "measurements and", len(checked_objects), "classpath objects.")
+        for row in rows:
+            print(row["app"], row["arm"], row["verdict"], "detections:", row.get("detections", "-"))
+        if class_name:
+            for pair, locations in providers.items():
+                for location in locations:
+                    print(pair, location["location"], location["classes"])
+            if not providers:
+                print(class_name, "absent from the saved classpath artifacts")
+        if missing:
+            print("Missing:", ", ".join(missing))
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Verify a local JVM archive and re-evaluate its recorded evidence offline.")
+    parser.add_argument("run", type=Path)
+    parser.add_argument("--app", action="append")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--class-name", help="find a Java class and its bytecode version in saved artifacts")
+    parser.add_argument("--require-clean", action="store_true", help="also require a complete clean block comparison for every selected app")
+    opts = parser.parse_args()
+    try:
+        result = offline(opts.run, opts.app, opts.json, opts.class_name)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as err:
+        parser.exit(2, f"evidence: {err}\n")
+    if opts.require_clean:
+        blocks = [r for r in result["comparisons"] if r["arm"] == "block"]
+        if result["archive_state"] != "complete" or result["missing_phases"] or not blocks or any(not all(v["agreement"].values()) for v in result["recomputed_from"].values()) or any(r["verdict"] != "clean" for r in blocks):
+            raise SystemExit(1)

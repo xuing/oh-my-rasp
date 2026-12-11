@@ -1,0 +1,54 @@
+# Local JVM evidence
+
+The corpus runner can preserve each experiment in a new run directory. Configure the parent directory once in the checkout, or pass `--archive-dir PATH` on an individual run. The directory may be on a mounted filesystem. The application still writes its live measurements locally.
+
+```sh
+mkdir -p "$EVIDENCE_DIR"
+git config --local ohmyrasp.evidenceDir "$EVIDENCE_DIR"
+git config --local ohmyrasp.evidenceJfr true
+python3 java-agent/acceptance/corpus/run.py --app mybatis-3 --agent "$AGENT_JAR" --label "MyBatis compatibility"
+```
+
+The runner prints the run directory before starting the app. `--jfr` enables HotSpot Flight Recorder for child JVMs; `--no-jfr` keeps passive process sampling. JFR is opt-in for checkouts without the local setting. Recording affects timing, so compare arms with the same capture settings. Measurements take place before the evidence is copied to the archive.
+
+| Location | Contents |
+|---|---|
+| `RUN/run.json`, `apps.toml`, `collector/`, `agent.jar` | Selection, completion state, capture settings, digests, pinned workload definition, collector source and the supplied candidate bytes. Baseline-only runs need no agent. |
+| `RUN/APP/ARM/` | Container identity and limits, timestamps and exit status, console, agent event stream when present, test statuses and summary, prepared fixture receipt when configured, and `files.json` with SHA-256 digests. |
+| `junit.zip`, `classpath.json` inside an arm | Original XML and report paths, reported JDKs, observed classpaths, their sources, and the availability of each entry. |
+| `maven-diagnostics.zip` inside an arm | New or rewritten Surefire and Failsafe text reports, captured test stdout and fork dumps, with their original paths. Present when a measured test arm produced these files. |
+| `jvm/` inside an arm | PID and process start ticks, parent, executable, working directory, JDK release, loaded JVM library paths, selected launch options, resource limits and time series. On timeout the sampler attempts a recording dump and a Java thread dump before the container is stopped. |
+| `jvm/jfr/`, `jvm/repository/` | Per-JVM exit recordings and any remaining recorder chunks. Each JVM uses a bounded 64 MiB recording. The profile captures class loading, CPU samples, threads, contention, GC and other runtime statistics. |
+| `objects/`, `images/` beside the run directories | Content-addressed classpath JARs, bytecode from recognized production build directories, and local Docker image archives keyed by the measured platform manifest (or immutable image ID on older engines). Shared objects are stored once. |
+| `index.sqlite3` beside the run directories | Read-only catalog derived from the files. A completed run refreshes the catalog automatically. |
+
+The one-second process sampler can miss short-lived launchers. Agent startup events, test XML and JFR provide independent observations. The archive records unresolved classpath entries, including transient launch JARs, paths outside the application mounts, and build directories for which only metadata is retained. Original output, JVM launch records and test reports can contain application-generated values. The collector does not dump heaps or enumerate the host environment.
+
+## Offline checks
+
+Use a trusted checkout of these tools. The following commands read saved data without starting the application, Docker, or an archived JAR.
+
+```sh
+python3 java-agent/acceptance/corpus/evidence.py "$RUN" --json
+python3 java-agent/acceptance/corpus/evidence.py "$RUN" --app mybatis-3 --class-name org.apache.ibatis.session.SqlSession
+jfr summary "$RECORDING"
+jfr print --events jdk.ClassLoad,jdk.GarbageCollection "$RECORDING"
+```
+
+The checker verifies recorded digests and recomputes startup, detection and test comparisons from available raw files. The JSON identifies summary-only historical fields and reports disagreement with the original parser output. Class lookup reports providers and bytecode major versions, including versioned JAR entries. The recording supplies evidence of what actually loaded. Use `--require-clean` to make a complete clean block comparison part of the exit condition. An archive can be complete even if an application test failed.
+
+A new parser or offline check can use the same saved inputs. Whether a *different* agent would have blocked an operation or changed an HTTP response still requires an appropriate execution with that agent.
+
+## SQLite
+
+The standard Python SQLite library is sufficient. The indexer builds or updates the database on local storage, then atomically publishes a single snapshot under the archive root. Readers can copy it or open it read-only. Keep the run directories, `images/` and `objects/` together when moving archives.
+
+```sh
+python3 java-agent/acceptance/corpus/evidence_index.py "$EVIDENCE_DIR" --rebuild
+python3 java-agent/acceptance/corpus/evidence_index.py "$EVIDENCE_DIR" --query \
+  "SELECT run, app, arm, tests, failed, events, blocks FROM phases WHERE arm='block' ORDER BY run, app"
+python3 java-agent/acceptance/corpus/evidence_index.py "$EVIDENCE_DIR" --query \
+  "SELECT run, app, algorithm, count(*) AS n FROM events WHERE action='block' GROUP BY run,app,algorithm"
+```
+
+`test_cases` stores each displayed ID and its worst outcome; the XML preserves individual occurrences. `events.line` points to the original JSONL line within that phase. `jvms` and `samples` describe observed OS processes. `files`, `classpath` and `runtime_images` locate the captured artifacts. Use a run ID in queries when comparing candidates or importing older records.
