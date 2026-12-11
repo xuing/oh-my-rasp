@@ -289,6 +289,19 @@ def class_headers(jar, qualified):
     return headers
 
 
+def observed_open_archives(snapshots):
+    """Map sampled JAR/ZIP paths in the workload mounts to the JVMs that held them open."""
+    opened = {}
+    for file in sorted(snapshots.glob("*/open-archives.nul")):
+        raw_paths = safe_file(snapshots, file.relative_to(snapshots).as_posix()).read_bytes()
+        for raw in dict.fromkeys(raw_paths.decode(errors="replace").split("\0")):
+            path = PurePosixPath(raw)
+            if (".." not in path.parts and path.suffix.lower() in (".jar", ".zip")
+                    and (path.is_relative_to("/work/src") or path.is_relative_to("/work/home"))):
+                opened.setdefault(raw, []).append(file.parent.name)
+    return opened
+
+
 def capture_classpaths(reports, snapshots, src, home, store):
     """Copy artifacts from the workload's mounts only. Keep order, source and unresolved entries."""
     paths = {}
@@ -323,31 +336,33 @@ def capture_classpaths(reports, snapshots, src, home, store):
             if value:
                 cwd = f.with_name("cwd")
                 classpath(value, "jvm/" + f.parent.name, cwd.read_text(errors="replace").strip() if cwd.exists() else None)
-    entries = {}
+    declared = dict.fromkeys(raw for obs in paths.values() for raw in obs["value"])
     mounts = {PurePosixPath("/work/src"): src, PurePosixPath("/work/home"): home}
-    for obs in paths.values():
-        for raw in obs["value"]:
-            if raw in entries:
+    opened = observed_open_archives(snapshots)
+
+    entries = {}
+    for raw in dict.fromkeys([*declared, *opened]):
+        entry = entries[raw] = {"status": "unresolved"}
+        path = PurePosixPath(raw)
+        if ".." in path.parts or not path.is_absolute():
+            continue
+        for mount, host in mounts.items():
+            if host is None or not path.is_relative_to(mount):
                 continue
-            entry = entries[raw] = {"status": "unresolved"}
-            path = PurePosixPath(raw)
-            if ".." in path.parts or not path.is_absolute():
-                continue
-            for mount, host in mounts.items():
-                if host is None or not path.is_relative_to(mount):
-                    continue
-                local = host / path.relative_to(mount)
-                if not local.resolve().is_relative_to(host.resolve()):
-                    break
-                if local.is_file() and local.suffix.lower() in (".jar", ".zip") and zipfile.is_zipfile(local):
-                    entry.update(status="jar", sha256=save_object(store, local))
-                elif local.is_dir() and (local.parts[-2:] == ("target", "classes") or
-                                         ("classes" in local.parts and local.name == "main")):
-                    entry.update(status="class-directory", sha256=class_directory(store, local))
-                elif local.exists():
-                    entry["status"] = "metadata-only"
+            local = host / path.relative_to(mount)
+            if not local.resolve().is_relative_to(host.resolve()):
                 break
-    return {"reported_runtimes": list(runtimes.values()), "classpaths": list(paths.values()), "entries": entries}
+            if local.is_file() and local.suffix.lower() in (".jar", ".zip") and zipfile.is_zipfile(local):
+                entry.update(status="jar", sha256=save_object(store, local))
+            elif local.is_dir() and (local.parts[-2:] == ("target", "classes") or
+                                     ("classes" in local.parts and local.name == "main")):
+                entry.update(status="class-directory", sha256=class_directory(store, local))
+            elif local.exists():
+                entry["status"] = "metadata-only"
+            break
+    return {"reported_runtimes": list(runtimes.values()), "classpaths": list(paths.values()),
+            "entries": {raw: entries[raw] for raw in declared},
+            "open_archives": {raw: dict(entries[raw], processes=processes) for raw, processes in opened.items()}}
 
 
 class Archive:
@@ -528,6 +543,8 @@ def check_run(corpus, path, selected, as_json, class_name):
     if not set(names) <= (set(apps) & set(manifest["selected_apps"])):
         raise ValueError("App is absent from the archived selection")
     checked_objects = set()
+    classpath_objects = set()
+    open_archive_objects = set()
     provenance = {}
     verified_phases = {}
     fixtures = {}
@@ -556,8 +573,18 @@ def check_run(corpus, path, selected, as_json, class_name):
                             phase_images.add(image_key)
                 if "classpath.json" in index:
                     cp = json.loads((orig / "classpath.json").read_bytes())
-                    for location, entry in cp["entries"].items():
+                    opened = cp.get("open_archives", {})
+                    if {k: v["processes"] for k, v in opened.items()} != observed_open_archives(orig / "jvm"):
+                        raise ValueError(f"Open archive inventory differs from raw JVM observations: {pair}")
+                    for location in cp["entries"].keys() & opened.keys():
+                        if cp["entries"][location] != {k: v for k, v in opened[location].items() if k != "processes"}:
+                            raise ValueError(f"Conflicting archived identity for {location}: {pair}")
+                    for location, entry in (opened | cp["entries"]).items():
                         digest = entry.get("sha256")
+                        if digest and location in cp["entries"]:
+                            classpath_objects.add(digest)
+                        if digest and location in opened:
+                            open_archive_objects.add(digest)
                         if digest and digest not in checked_objects:
                             obj = object_path(path.parent, digest)
                             verified(path.parent, obj.relative_to(path.parent).as_posix(), digest)
@@ -567,7 +594,9 @@ def check_run(corpus, path, selected, as_json, class_name):
                                 headers[digest] = class_headers(object_path(path.parent, digest), class_name)
                             if headers[digest]:
                                 providers.setdefault(pair, []).append({
-                                    "location": location, "sha256": digest, "classes": headers[digest]})
+                                    "location": location, "sha256": digest, "classes": headers[digest],
+                                    "on_observed_classpath": location in cp["entries"],
+                                    "observed_open_by": opened.get(location, {}).get("processes", [])})
                 if arm == "prepare" or "summary.json" not in index or "tests.json" not in index:
                     continue
                 target = corpus.RESULTS / pair
@@ -667,7 +696,8 @@ def check_run(corpus, path, selected, as_json, class_name):
         directory, data = runtime_image_receipt(path.parent, key, receipt_sha)
         verified(path.parent, (directory / "image.tar").as_posix(), data["sha256"])
         images[key] = data["sha256"]
-    result = {"archive_state": manifest["state"], "agent_sha256": expected, "verified_classpath_objects": len(checked_objects),
+    result = {"archive_state": manifest["state"], "agent_sha256": expected, "verified_classpath_objects": len(classpath_objects),
+              "verified_open_archive_objects": len(open_archive_objects),
               "verified_runtime_images": images, "workload_sha256": manifest["apps_sha256"],
               "verified_phase_sha256": verified_phases, "recomputed_from": provenance,
               "missing_phases": missing, "comparisons": rows}
@@ -678,7 +708,7 @@ def check_run(corpus, path, selected, as_json, class_name):
     if as_json:
         print(json.dumps(result, indent=2))
     elif as_json is not None:
-        print("Verified", len(provenance), "measurements and", len(checked_objects), "classpath objects.")
+        print("Verified", len(provenance), "measurements and", len(checked_objects), "runtime artifacts.")
         for row in rows:
             print(row["app"], row["arm"], row["verdict"], "detections:", row.get("detections", "-"))
         if class_name:

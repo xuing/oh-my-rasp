@@ -31,8 +31,10 @@ The runner prints the run directory before starting the app. `--jfr` enables Hot
 | `maven-diagnostics.zip` inside an arm | New or rewritten Surefire and Failsafe text reports, captured test stdout and fork dumps, with their original paths. Present when a measured test arm produced these files. |
 | `jvm/` inside an arm | PID and process start ticks, parent, executable, working directory, JDK release, loaded JVM library paths, selected launch options, resource limits and time series. On timeout the sampler attempts a recording dump and a Java thread dump before the container is stopped. |
 | `jvm/jfr/`, `jvm/repository/` | Per-JVM exit recordings and any remaining recorder chunks. Each JVM uses a bounded 64 MiB recording. The profile captures class loading, CPU samples, threads, contention, GC and, on JDKs that expose it, the process-start event with its Java call stack, child PID, command and working directory. |
-| `objects/`, `images/` beside the run directories | Content-addressed classpath JARs, bytecode from recognized production build directories, and local Docker image archives keyed by the measured platform manifest (or immutable image ID on older engines). Shared objects are stored once. |
+| `objects/`, `images/` beside the run directories | Content-addressed classpath and observed open archives, bytecode from recognized production build directories, and local Docker image archives keyed by the measured platform manifest (or immutable image ID on older engines). Shared objects are stored once. |
 | `index.sqlite3` beside the run directories | Read-only catalog derived from the files. A completed run refreshes the catalog automatically. |
+
+The sampler also records JAR and ZIP paths held open in the mounted project or dependency cache when it first sees a JVM and every fifth polling pass. The phase inventory keeps these paths and JVM identities separately from declared classpath order. The collector saves the file found at that path at the end of the phase. A sampled handle indicates that the JVM opened the path. Class loading and a file replaced between sampling and collection need separate evidence.
 
 The one-second process sampler can miss short-lived launchers. Agent startup events, test XML and JFR provide independent observations. The archive records unresolved classpath entries, including transient launch JARs, paths outside the application mounts, and build directories for which only metadata is retained. Original output, JVM launch records and test reports can contain application-generated values. The collector does not dump heaps or enumerate the host environment.
 
@@ -91,7 +93,7 @@ python3 java-agent/acceptance/corpus/process_events.py "$RUN" --app "$APP" --win
 
 ## SQLite
 
-The standard Python SQLite library is sufficient. The indexer builds or updates the database on local storage, then atomically publishes a single snapshot under the archive root. If the local temporary filesystem runs out of space or reaches its user quota, the indexer retries in a private directory under `/var/tmp` when available. Readers can copy the published snapshot or open it read-only. Keep the run directories, `images/` and `objects/` together when moving archives.
+The `open_archives` table links a sampled process key and archive path to a retained digest when available. The standard Python SQLite library is sufficient. The indexer builds or updates the database on local storage, then atomically publishes a single snapshot under the archive root. If the local temporary filesystem runs out of space or reaches its user quota, the indexer retries in a private directory under `/var/tmp` when available. Readers can copy the published snapshot or open it read-only. Keep the run directories, `images/` and `objects/` together when moving archives.
 
 ```sh
 python3 java-agent/acceptance/corpus/evidence_index.py "$EVIDENCE_DIR" --rebuild

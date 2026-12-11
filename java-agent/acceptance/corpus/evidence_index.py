@@ -17,7 +17,7 @@ from evidence import runtime_image_receipt, safe_file, sha256
 from platform_ids import read_observation
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA = f"""
 PRAGMA user_version={SCHEMA_VERSION};
 CREATE TABLE runs (run TEXT PRIMARY KEY, created_utc TEXT, state TEXT, historical INTEGER,
@@ -39,6 +39,8 @@ CREATE TABLE events (run TEXT, app TEXT, arm TEXT, line INTEGER, timestamp_raw T
                      PRIMARY KEY(run,app,arm,line)) WITHOUT ROWID;
 CREATE TABLE files (run TEXT, app TEXT, arm TEXT, path TEXT, sha256 TEXT,
                     PRIMARY KEY(run,app,arm,path)) WITHOUT ROWID;
+CREATE TABLE open_archives (run TEXT, app TEXT, arm TEXT, process_key TEXT, location TEXT, status TEXT, sha256 TEXT,
+                            PRIMARY KEY(run,app,arm,process_key,location)) WITHOUT ROWID;
 CREATE TABLE classpath (run TEXT, app TEXT, arm TEXT, location TEXT, status TEXT, sha256 TEXT,
                         PRIMARY KEY(run,app,arm,location)) WITHOUT ROWID;
 CREATE TABLE jvms (run TEXT, app TEXT, arm TEXT, process_key TEXT, executable TEXT, java_version TEXT, vendor TEXT, jdk_release TEXT,
@@ -121,9 +123,13 @@ def ingest(db, run_dir, raw):
                        (*key, observed["state"], observed.get("plans", 0), observed.get("identities_sha256")))
             db.executemany("INSERT INTO platform_cases VALUES (?,?,?,?,?,?,?,?)",
                            ((*key, *identity, count) for identity, count in cases.items()))
+        inventory = doc("classpath.json")
+        db.executemany("INSERT INTO open_archives VALUES (?,?,?,?,?,?,?)",
+                       ((*key, proc, location, item["status"], item.get("sha256"))
+                        for location, item in inventory.get("open_archives", {}).items() for proc in item["processes"]))
         db.executemany("INSERT INTO classpath VALUES (?,?,?,?,?,?)",
                        ((*key, loc, item["status"], item.get("sha256"))
-                        for loc, item in doc("classpath.json").get("entries", {}).items()))
+                        for loc, item in inventory.get("entries", {}).items()))
         if "events.jsonl" in index:
             with verified(phase, "events.jsonl", index["events.jsonl"]).open(encoding="utf-8", errors="replace") as f:
                 for number, line in enumerate(f, 1):
@@ -169,7 +175,7 @@ def ingest(db, run_dir, raw):
                                                            for k in ("PPid", "Threads", "VmRSS", "VmHWM", "UserTicks", "SystemTicks", "MinorFaults", "MajorFaults"))))
 
 
-TABLES = ("runs", "runtime_images", "phases", "test_cases", "platform_receipts", "platform_cases", "events", "files", "classpath", "jvms", "samples")
+TABLES = ("runs", "runtime_images", "phases", "test_cases", "platform_receipts", "platform_cases", "events", "files", "classpath", "open_archives", "jvms", "samples")
 
 
 def catalog_counts(db):

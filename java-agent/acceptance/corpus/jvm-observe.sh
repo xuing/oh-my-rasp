@@ -5,6 +5,27 @@ unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
 umask 077
 out=/ohmyrasp/out/jvm
 mkdir -p "$out"
+archive_tick=0
+sample_open_archives() {
+    local proc=$1 dir=$2 key=$3 pending stat
+    pending=$(mktemp "$dir/.open-archives.XXXXXX") || return
+    local -a fields
+    # Gradle can pass a test class loader its dependencies after the worker JVM has started.
+    # Read link names in the measured PID namespace, never the contents of a live descriptor.
+    {
+        if [[ -f $dir/open-archives.nul && ! -L $dir/open-archives.nul ]]; then cat "$dir/open-archives.nul"; fi
+        find "$proc/fd" -mindepth 1 -maxdepth 1 -type l -printf '%l\0' 2>/dev/null |
+            LC_ALL=C grep -ziE '^/work/(src|home)/.*\.(jar|zip)$' || :
+    } | LC_ALL=C sort -zu >"$pending" || { rm -f -- "$pending"; return; }
+    if [[ -s $pending ]] && IFS= read -r stat 2>/dev/null <"$proc/stat"; then
+        read -ra fields <<<"${stat##*) }"
+        if [[ ${proc##*/}-${fields[19]} == "$key" ]] && ! cmp -s "$pending" "$dir/open-archives.nul"; then
+            mv -fT -- "$pending" "$dir/open-archives.nul"
+            return
+        fi
+    fi
+    rm -f -- "$pending"
+}
 snapshot() {
     local proc pid stat exe dir key arg next home resource
     local -a fields
@@ -17,7 +38,9 @@ snapshot() {
         read -ra fields <<<"${stat##*) }"
         key="$pid-${fields[19]}"
         dir="$out/$key"
+        local first=false
         if [[ ! -d $dir ]] && mkdir "$dir" 2>/dev/null; then
+            first=true
             printf '%s\n' "$exe" >"$dir/executable"
             readlink "$proc/cwd" >"$dir/cwd" 2>/dev/null
             cat "$proc/limits" >"$dir/limits" 2>/dev/null
@@ -49,6 +72,9 @@ snapshot() {
                 esac
             done <"$proc/cmdline"
         fi
+        if [[ ${1:-} != timeout ]] && { $first || (( archive_tick % 5 == 0 )); }; then
+            sample_open_archives "$proc" "$dir" "$key"
+        fi
         # VmHWM is the kernel's high-water mark. Short-lived JVMs may exit between samples.
         awk '/^(Name|PPid|Threads|VmRSS|VmHWM):/ {printf "%s%s ",$1,$2} END {print ""}' "$proc/status" 2>/dev/null |
             { read -r stat; printf '%s %s UserTicks:%s SystemTicks:%s MinorFaults:%s MajorFaults:%s\n' "$(date +%s)" "$stat" "${fields[11]}" "${fields[12]}" "${fields[7]}" "${fields[9]}" >>"$dir/samples"; }
@@ -72,4 +98,4 @@ cat /proc/sys/kernel/random/boot_id >"$out/boot-id"
 for f in memory.max cpu.max pids.max; do
     if [[ -r /sys/fs/cgroup/$f ]]; then cat "/sys/fs/cgroup/$f" >"$out/$f"; fi
 done
-while :; do snapshot; sleep 1; done
+while :; do snapshot; archive_tick=$((archive_tick + 1)); sleep 1; done

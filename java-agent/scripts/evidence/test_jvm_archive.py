@@ -36,7 +36,7 @@ class JvmArchiveTest(unittest.TestCase):
         self.manifest.write_text('[[app]]\nname="sample"\nwhat="reports"\nrepo="local"\nref="' + '1'*40
                                  + '"\nimage="image"\njava=8\ntest="check"\nmin_tests=1\n')
 
-    def capture(self, source_trees=None, fixture=None):
+    def capture(self, source_trees=None, fixture=None, open_paths=None):
         archive = evidence.Archive(self.root, self.manifest, self.jar, ["sample"], ["baseline", "block"])
         classdir = self.src / "target/classes/example"
         classdir.mkdir(parents=True)
@@ -45,6 +45,12 @@ class JvmArchiveTest(unittest.TestCase):
         for arm in ("baseline", "block"):
             out = self.base / arm
             out.mkdir()
+            if open_paths:
+                for proc, paths in open_paths.items():
+                    proc_dir = out / "jvm" / proc
+                    proc_dir.mkdir(parents=True)
+                    (proc_dir / "executable").write_text("/jdk/bin/java\n")
+                    (proc_dir / "open-archives.nul").write_bytes(b"\0".join(path.encode() for path in paths) + b"\0")
             xml.write_text(f'<testsuite hostname="corpus-{arm}"><properties><property name="user.dir" value="/work/src"/>'
                            '<property name="java.class.path" value="target/classes:/unavailable"/></properties>'
                            '<testcase classname="Example" name="report"/></testsuite>')
@@ -100,6 +106,40 @@ class JvmArchiveTest(unittest.TestCase):
         blob.write_text("altered after capture")
         with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
             evidence.offline(archive.path, ["sample"], None)
+
+    def test_child_loader_archive_is_retained_without_becoming_a_declared_classpath(self):
+        name = "monthly:accounts report.jar"
+        entry = "/work/home/" + name
+        with zipfile.ZipFile(self.home / name, "w") as jar:
+            jar.writestr("billing/Report.class", bytes.fromhex("cafebabe00000034"))
+        outside = self.base / "private.jar"
+        outside.write_bytes((self.home / name).read_bytes())
+        (self.home / "escape.jar").symlink_to(outside)
+        raw = {"42-203": [entry, entry, "/private.jar", "/work/home/../private.jar", "/work/home/escape.jar"],
+               "63-840": [entry]}
+        archived = self.capture(open_paths=raw)
+        inventory = json.loads((archived.path / "sample/block/classpath.json").read_bytes())
+        self.assertNotIn(entry, inventory["entries"])
+        opened = inventory["open_archives"]
+        self.assertEqual(set(opened), {entry, "/work/home/escape.jar"})
+        self.assertEqual(opened["/work/home/escape.jar"]["status"], "unresolved")
+        self.assertEqual(opened[entry]["processes"], ["42-203", "63-840"])
+        digest = evidence.sha256(self.home / name)
+        self.assertEqual(opened[entry]["sha256"], digest)
+        (self.home / name).unlink()
+        result = evidence.offline(archived.path, ["sample"], None, class_name="billing.Report")
+        provider, = result["class_lookup"]["providers_in_saved_artifacts"]["sample/block"]
+        self.assertFalse(provider["on_observed_classpath"])
+        self.assertEqual(provider["observed_open_by"], ["42-203", "63-840"])
+        counts = evidence_index.refresh(self.root)
+        self.assertEqual(counts["open_archives"], 6)
+        with contextlib.closing(sqlite3.connect(self.root / "index.sqlite3")) as db:
+            rows = db.execute("SELECT process_key, sha256 FROM open_archives WHERE arm='block' AND location=? "
+                              "ORDER BY process_key", (entry,)).fetchall()
+        self.assertEqual(rows, [("42-203", digest), ("63-840", digest)])
+        evidence.object_path(self.root, digest).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            evidence.offline(archived.path, ["sample"], None)
 
     def test_index_retries_only_local_space_errors_and_removes_partial_work(self):
         self.capture()
