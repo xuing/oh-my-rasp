@@ -184,11 +184,19 @@ class CohortTest(unittest.TestCase):
                 self.definition.replace(b'name="demo"', b'name="extra"'),
                 name="extra",
             )
-            self.archive(2, self.definition + b'prepare="unused"\n')
+            self.assertEqual(self.worker.refresh(), "unchanged")
+            sample = self.archive(2, self.definition + b'prepare="unused"\n', state="collecting")
             self.archive(3, sides=["block"])
+            self.assertEqual(self.worker.refresh(), "published")
+            meta = json.loads((sample / "run.json").read_bytes())
+            meta["state"] = "complete"
+            (sample / "run.json").write_bytes(encode(meta))
+            self.assertEqual(self.worker.refresh(), "published")
+            row = json.loads(self.worker.ledger.read_bytes())["applications"]["demo"]
+            self.assertEqual(row["run"], a.name)
+            self.assertIn(dict(run=sample.name, state="complete", eligible=False, reason="different-workload"), row["attempts"])
             self.assertEqual(self.worker.refresh(), "unchanged")
             self.assertEqual(verify.call_count, 1)
-            self.assertEqual(ledger, self.worker.ledger.read_bytes())
             with exclusive(self.worker.operations / "worker.lock"):
                 self.assertEqual(self.worker.refresh(), "busy")
             self.assertEqual(verify.call_count, 1)

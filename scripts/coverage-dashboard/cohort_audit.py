@@ -258,6 +258,7 @@ class CohortAudit:
             verifier=verifier,
             worker=worker,
             rows=keys,
+            attempts=digest(encode(attempts)),
             states={run: meta_by_run[run]["state"] for run in set(selected.values())},
         )
         return digest(encode(inputs)), inputs, selected, attempts, raw
