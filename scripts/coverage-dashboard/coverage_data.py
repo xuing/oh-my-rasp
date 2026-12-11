@@ -14,6 +14,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import handoff_outcomes
 import application_observations
 import pair_receipts
 import policy_comparison
@@ -484,6 +485,7 @@ class DashboardData:
         self.comparisons = {}
         self.empty_junit_inputs = set()
         self.observations = application_observations.Observations()
+        self.handoff = handoff_outcomes.Handoff()
         self.parser_stamp = None
 
     def candidate_files(self, pattern):
@@ -513,6 +515,9 @@ class DashboardData:
             for kind in ("junit-output-observations", "process-start-observations")
             for p in self.candidate_files("*/checks/" + kind + "/*.json")
         ]
+        handoff = self.candidate_files(
+            "*/checks/historical-application-outcomes/handoff-failed-tests.json"
+        )
         others = self.candidate_files("fix*/corpus-progress.json")
         summaries = runner_summaries(self.archive, self.report_dirs)
         index = self.archive / "jvm-evidence/index.sqlite3"
@@ -547,6 +552,8 @@ class DashboardData:
             *proofs,
             *sorted(self.empty_junit_inputs),
             *observations,
+            *handoff,
+            *sorted(self.handoff.watched),
             *sorted(self.observations.watched),
             *comparisons,
             *(p for f in comparisons for p in sorted(f.parent.glob("original-*.json"))),
@@ -570,6 +577,7 @@ class DashboardData:
             proofs,
             comparisons,
             observations,
+            handoff,
         )
 
     def build(self, sources):
@@ -583,6 +591,7 @@ class DashboardData:
             proofs,
             comparisons,
             observations,
+            handoff,
         ) = sources
         parser_stamp = (
             stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
@@ -742,6 +751,9 @@ class DashboardData:
             for sha in case["receipts"]:
                 if valid_sha(sha):
                     candidates.setdefault(sha, {})
+        old_tests, invalid = self.handoff.collect(handoff, self.archive, stamp)
+        if invalid:
+            notices.append("有历史应用用例对照未通过来源核验。")
         offline_policies = {}
         for path in comparisons:
             try:
@@ -772,6 +784,7 @@ class DashboardData:
             "builds": candidates,
             "supplemental": supplemental,
             "policyComparisons": offline_policies,
+            "handoffCases": old_tests,
             "default": default,
             "scope": scope,
             "warnings": notices,

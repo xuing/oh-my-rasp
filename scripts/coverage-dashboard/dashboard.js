@@ -749,6 +749,28 @@ function facts(pairs) {
     "</dl>"
   );
 }
+function handoffDetails(id) {
+  const row = D.handoffCases?.[sha]?.[id];
+  if (!row) return "";
+  const count = (key) => fmt(row[key] || 0) + " / " + fmt(row.total);
+  return box(
+    "Devin 交接时的正常应用回归",
+    row.total
+      ? facts([
+          ["历史基线通过、保护组失败的不同用例", fmt(row.total) + " 项"],
+          ["本候选完整配方 · 两组均通过", count("formalPass")],
+          ...(row.formalOther
+            ? [["本候选完整配方 · 未确认两组均通过", count("formalOther")]]
+            : []),
+          ...(row.localClassCases ? [["上游测试类两组均执行的用例", fmt(row.localClassCases) + " 项"]] : []),
+          ["上游测试类局部复测 · 两组均通过", count("localPass")],
+          ["上游测试类局部复测 · 仍有差异", count("localDifferent")],
+          ["本对照缺本候选对应实测", count("unmeasured")],
+        ]) +
+          '<p class="hint">按历史用例名称去重。局部复测只将匹配的历史失败用例计入结果。</p>'
+      : "历史基线通过、保护组失败的不同用例为 0 项。",
+  );
+}
 function attempts(id) {
   const rows = D.builds[sha]?.[id] || [];
   const extras = supplementalRuns(id);
@@ -1261,7 +1283,7 @@ function renderDetail() {
     body = "";
   if (tab === "apps" && cohortApps().includes(selected)) {
     title = selected;
-    body = attempts(selected);
+    body = handoffDetails(selected) + attempts(selected);
   }
   if (tab === "vulns" && Object.hasOwn(D.targets, selected)) {
     title = nameTarget(D.targets[selected]);
