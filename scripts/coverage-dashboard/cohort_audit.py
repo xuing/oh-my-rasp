@@ -281,7 +281,8 @@ class CohortAudit:
                     n: dict(verdict="not-run", attempts=h) for n, h in attempts.items()
                 }
                 projections = {}
-                recomputed = 0
+                recomputed = []
+                cache_times = {}
                 pending = False
                 for run, apps in groups.items():
                     try:
@@ -293,7 +294,14 @@ class CohortAudit:
                             raise
                         pending = True
                         continue
-                    recomputed += fresh
+                    if fresh:
+                        recomputed.append(run)
+                    receipt = (
+                        self.operations / "groups" / (inputs["groups"][run] + ".json")
+                    )
+                    cache_times[run] = datetime.fromtimestamp(
+                        receipt.stat().st_mtime, timezone.utc
+                    ).isoformat(timespec="seconds")
                     summaries = summarize(result, apps, inputs["candidate"])
                     for name in apps:
                         rows[name].update(run=run, **summaries[name])
@@ -311,6 +319,7 @@ class CohortAudit:
                     started_utc=started,
                     checked_utc=finished,
                     receipts=projections,
+                    group_receipt_written_utc=cache_times,
                 )
                 ledger = dict(
                     generated_utc=finished,
@@ -344,7 +353,8 @@ class CohortAudit:
                             started_utc=started,
                             checked_utc=finished,
                             inputs=inputs,
-                            groups_recomputed=recomputed,
+                            groups_recomputed=len(recomputed),
+                            recomputed_runs=recomputed,
                             selected_groups=len(groups),
                         )
                     ),
@@ -356,7 +366,9 @@ class CohortAudit:
                     state,
                     encode(
                         dict(
-                            status="failed",
+                            status="inputs-changed"
+                            if isinstance(exc, InputsChanged)
+                            else "failed",
                             started_utc=started,
                             checked_utc=now(),
                             error=type(exc).__name__,
@@ -430,7 +442,13 @@ def main():
         project_storage.project_path("jvm"),
         project_storage.project_path("operations", "cohort-audits") / args.candidate,
     )
-    print(worker.refresh(), flush=True)
+    try:
+        print(worker.refresh(), flush=True)
+    except InputsChanged:
+        print(
+            "Inputs changed during review; retaining the published ledger until the next check.",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":
