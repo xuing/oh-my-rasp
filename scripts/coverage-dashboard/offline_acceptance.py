@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""Freeze verified local corpus receipts, then check candidate decision code without starting target applications."""
+
+import argparse
+import base64
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+import cohort_audit
+from coverage_data import KEY, RUN, workloads
+import policy_comparison
+import project_storage
+
+HERE = Path(__file__).resolve().parent
+DEADLINE = 50
+MATCHED = {"clean", "recorded-only", "matched-tests-different-labels"}
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_bound(path, expected):
+    data = path.read_bytes()
+    if sha(data) != expected:
+        raise ValueError(f"Digest mismatch for {path.name}")
+    return data
+
+
+def policy_key(rule, basis):
+    if not policy_comparison.TOKEN.fullmatch(rule) or (basis and not policy_comparison.TOKEN.fullmatch(basis)):
+        raise ValueError("Invalid normalized rule observation")
+    return rule + "|" + (basis or "")
+
+
+def invoke(java, jar, keys, mode):
+    records = "".join(key.replace("|", "\t") + "\n" for key in keys)
+    result = subprocess.run([java, "-cp", str(jar), str(HERE / "OfflinePolicy.java"), str(jar), mode],
+                            input=records, text=True, capture_output=True, timeout=40)
+    if result.returncode:
+        raise ValueError(f"Packaged {mode} replay failed: " + result.stderr[-600:])
+    return result.stdout.splitlines()
+
+
+def policy_table(java, jar, keys):
+    if not keys:
+        return {}
+    table = {key: {} for key in keys}
+    for line in invoke(java, jar, sorted(keys), "policy"):
+        rule, basis, index, known, canonical, outcome = line.split("\t")
+        key = policy_key(rule, basis)
+        if index in table[key] or known not in ("true", "false"):
+            raise ValueError("Invalid or duplicate policy result")
+        value = [known == "true", canonical, outcome]
+        policy_comparison.decision(value)
+        table[key][index] = value
+    for key, rows in table.items():
+        if set(rows) != set("01234567"):
+            raise ValueError("Incomplete policy result for " + key)
+    return table
+
+
+def application(ref, original, name, row, reviewed, verifier, digest):
+    record = {"status": row["verdict"], "observations": [], "paired": False}
+    if not reviewed or row.get("batch_state") != "complete":
+        record["status"] = "not-run" if not row.get("run") else "incomplete"
+        return record
+    rid = row["run"]
+    if not RUN.fullmatch(rid) or reviewed["run"] != rid or not KEY.fullmatch(name):
+        raise ValueError("Invalid formal application selection")
+    run = ref.parents[1] / "jvm-evidence" / rid
+    meta = json.loads((run / "run.json").read_bytes())
+    recipe = workloads(read_bound(run / "apps.toml", meta["apps_sha256"]))
+    if recipe[name] != original or meta["agent_sha256"] != digest or meta["state"] != "complete":
+        raise ValueError("Application workload or candidate changed: " + name)
+    phase = run / name / "block"
+    key = cohort_audit.group_key(meta, digest, verifier, run, [name])
+    if key != reviewed["input_sha256"]:
+        raise ValueError("Stale replay key: " + name)
+    receipt = ref.parents[2] / "operations/cohort-audits" / ref.name / "groups" / (key + ".json")
+    receipt_bytes = receipt.read_bytes()
+    saved = json.loads(receipt_bytes)
+    result = saved["result"]
+    if (saved["key"] != key or sha(cohort_audit.encode(result)) != saved["result_sha256"]
+            or result["agent_sha256"] != digest or result["verified_phase_sha256"] != reviewed["phase_sha256"]):
+        raise ValueError("Invalid replay receipt: " + name)
+    verified = cohort_audit.summarize(result, [name], digest)[name]
+    if verified["verdict"] != row["verdict"]:
+        raise ValueError("Ledger and archived verdict differ: " + name)
+    for arm in ("baseline", "block"):
+        key = name + "/" + arm
+        if reviewed["phase_sha256"][key] != meta["phases"][key]["files_sha256"]:
+            raise ValueError("Reviewed phase mismatch: " + key)
+    files = json.loads(read_bound(phase / "files.json", reviewed["phase_sha256"][name + "/block"]))
+    summary = json.loads(read_bound(phase / "summary.json", files["summary.json"]))
+    pairs = {policy_key(rule, event.get("decision_basis")) for event in summary["detections"]
+             for rule in (event.get("algorithms") or [event["rule"]])}
+    record.update(run=rid, receipt_sha256=sha(receipt_bytes), observations=sorted(pairs),
+                  tests=verified.get("tests"), blocked=verified.get("blocked"), paired=verified["raw_junit_both"])
+    return record
+
+
+def smoke_inputs(ref, app, digest):
+    """Recover only URI inputs associated with the independently attributed public smoke-test fixtures."""
+    path = ref / "checks/spring-boot-credential-observations/source-fixtures.json"
+    if not path.is_file() or not app.get("paired"):
+        return {}
+    saved = json.loads(path.read_bytes())
+    if saved["candidate_sha256"] != digest or saved["source_run"] != app["run"]:
+        return {}
+    phase = ref.parents[1] / "jvm-evidence" / app["run"] / "spring-boot/block"
+    manifest = json.loads((phase.parents[1] / "run.json").read_bytes())
+    files = json.loads(read_bound(phase / "files.json", manifest["phases"]["spring-boot/block"]["files_sha256"]))
+    if files["events.jsonl"] != saved["event_stream_sha256"]:
+        raise ValueError("Spring Boot observations refer to a different event stream")
+    events = read_bound(phase / "events.jsonl", saved["event_stream_sha256"]).splitlines()
+    inputs = {}
+    for line, sources in saved["matched_fixture_lines_by_event_line"].items():
+        if not sources or not (1 <= int(line) <= len(events)):
+            raise ValueError("Unattributed smoke fixture")
+        event = json.loads(events[int(line) - 1])
+        if (event["algorithm"] != "request_default_credential" or event["details"]["mechanism"] != "basic"
+                or event["details"]["credentialId"] != "activemq-admin-default"):
+            raise ValueError("Unsupported smoke fixture")
+        uri = base64.b64encode(event["request"]["uri"].encode()).decode()
+        inputs[uri + "|basic"] = event["details"]["credentialId"]
+        inputs[uri + "|empty"] = "-"
+    return inputs
+
+
+def classify_smoke(java, jar, inputs):
+    if not inputs:
+        return {}
+    keys = sorted(inputs)
+    return dict(zip(keys, invoke(java, jar, keys, "smoke"), strict=True))
+
+
+def freeze(args):
+    ref = args.reference.resolve(strict=True)
+    jar = ref / "ohmyrasp-agent-all.jar"
+    digest = sha(jar.read_bytes())
+    checks = ref / "checks"
+    ledger_raw = (checks / "application-set.json").read_bytes()
+    ledger = json.loads(ledger_raw)
+    if digest != ledger["candidate_sha256"]:
+        raise ValueError("Application ledger belongs to a different JAR")
+    recipe = workloads(read_bound(checks / "complete-applications/workloads.toml", ledger["workload_manifest_sha256"]))
+    cohort = json.loads(read_bound(args.cohort, ledger["cohort_source_sha256"]))
+    names = [row["app"] for row in cohort["applications"]]
+    if len(names) != len(set(names)) or set(names) != set(ledger["applications"]) or not set(names) <= recipe.keys():
+        raise ValueError("Incomplete application inventory")
+    review = ledger["offline_review"]
+    cases = {}
+    for name, row in ledger["applications"].items():
+        reviewed = review["rows"].get(name)
+        cases["app/" + name] = application(ref, recipe[name], name, row, reviewed, review["verifier_sha256"], digest)
+    path = checks / "retained-policy-comparison/comparison.json"
+    policy_sha, info = policy_comparison.read(path, lambda n: n, set(), {})
+    if policy_sha != digest:
+        raise ValueError("Advisory reference belongs to a different JAR")
+    document = json.loads(read_bound(path, info["reportSha"]))
+    for name, case in document["cohort"].items():
+        observations = case["observations"]
+        cases["advisory/" + name] = {
+            "status": case["original_runner_status"], "shared_sources": any(x["shared"] for x in observations),
+            "observations": sorted({policy_key(x["rule"], x["basis"]) for x in observations}),
+        }
+    keys = {key for case in cases.values() for key in case["observations"]}
+    expected = policy_table(args.java, jar, keys)
+    for row in document["policy_comparisons"]:
+        index = 4 * (row["engine"] == "primary") + 2 * row["request"] + row["host_outside_blocks"]
+        if expected[policy_key(row["rule"], row["basis"])][str(index)] != row["candidate"]:
+            raise ValueError("Reference policy differs from retained policy receipt")
+    smoke = smoke_inputs(ref, cases.get("app/spring-boot", {}), digest)
+    if classify_smoke(args.java, jar, smoke) != smoke:
+        raise ValueError("Reference classifier differs from retained Spring Boot observations")
+    if sha(jar.read_bytes()) != digest:
+        raise ValueError("Reference JAR changed while freezing evidence")
+    data = cohort_audit.encode(dict(schema=1, reference_sha256=digest, application_ledger_sha256=sha(ledger_raw),
+                                    advisory_report_sha256=info["reportSha"], cases=cases, expected=expected, smoke=smoke))
+    folder = args.output_dir or checks / "offline-acceptance"
+    project_storage.guard_output(folder, "candidates")
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / (sha(data) + ".json")
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+        tmp.write(data)
+    os.replace(tmp.name, target)
+    print(target)
+
+
+def check(args):
+    start = time.monotonic()
+    fixture = json.loads(read_bound(args.pack, args.pack.stem))
+    if fixture["schema"] != 1:
+        raise ValueError("Unsupported evidence pack version")
+    jar = args.jar.resolve(strict=True)
+    digest = sha(jar.read_bytes())
+    same = digest == fixture["reference_sha256"]
+    chosen = args.case or sorted(fixture["cases"])
+    cases = {key: fixture["cases"][key] for key in chosen}
+    if args.rule:
+        matching = {k for k, outcomes in fixture["expected"].items()
+                    if k.partition("|")[0] == args.rule or outcomes["0"][1] == args.rule}
+        cases = {name: dict(case, observations=[k for k in case["observations"] if k in matching])
+                 for name, case in cases.items() if matching.intersection(case["observations"])}
+        if not cases:
+            raise ValueError("No retained observation for the requested rule")
+    keys = {key for case in cases.values() for key in case["observations"]}
+    current = policy_table(args.java, jar, keys)
+    smoke = fixture["smoke"] if "app/spring-boot" in cases else {}
+    if args.rule and args.rule != "request_default_credential":
+        smoke = {}
+    observed = classify_smoke(args.java, jar, smoke)
+    classifier_changes = sum(observed[key] != expected for key, expected in smoke.items())
+    if sha(jar.read_bytes()) != digest:
+        raise ValueError("Candidate JAR changed during replay")
+    changes = {key: {i: {"reference": fixture["expected"][key][i], "candidate": v}
+                     for i, v in states.items() if fixture["expected"][key][i] != v}
+               for key, states in current.items()}
+    results = {}
+    for name, record in cases.items():
+        pairs = record["observations"]
+        if name.startswith("app/") and same and record.get("paired") and record["status"] != "incomplete":
+            behavior = record["status"]
+        else:
+            behavior = "unverified"
+        changed = [key for key in pairs if changes[key]]
+        policy = "changed" if changed else ("equal" if pairs else "no-input")
+        results[name] = dict(policy=policy, behavior=behavior, reference_status=record["status"],
+                             reference_run=record.get("run"), rules=sorted({k.partition("|")[0] for k in pairs}),
+                             comparisons=8 * len(pairs), changed_pairs=changed,
+                             shared_sources=record.get("shared_sources", False))
+        if record.get("paired"):
+            results[name].update(reference_tests=record["tests"], reference_blocks=record["blocked"])
+    if "app/spring-boot" in results:
+        results["app/spring-boot"]["credential_classifier"] = dict(comparisons=len(smoke), changed=classifier_changes)
+    report = dict(gate=args.gate, candidate_sha256=digest, reference_sha256=fixture["reference_sha256"],
+                  harness_sha256=sha((HERE / "OfflinePolicy.java").read_bytes()),
+                  pack_sha256=args.pack.stem, seconds=round(time.monotonic() - start, 3),
+                  distinct_comparisons=len(current) * 8, policy_counts=dict(Counter(v["policy"] for v in results.values())),
+                  behavior_counts=dict(Counter(v["behavior"] for v in results.values())),
+                  changes={k: v for k, v in changes.items() if v}, cases=results)
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    if classifier_changes or any(v["policy"] == "changed" for v in results.values()):
+        return 1
+    if args.gate == "replay":
+        return 2 if any(v["policy"] == "no-input" and not v.get("credential_classifier", {}).get("comparisons")
+                        for v in results.values()) else 0
+    if any(v["behavior"] not in MATCHED | {"unverified"} for v in results.values()):
+        return 1
+    return 2 if any(v["behavior"] == "unverified" for v in results.values()) else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    make = sub.add_parser("freeze", help="Prepare an immutable local pack from one reference archive")
+    make.add_argument("reference", type=Path)
+    make.add_argument("--cohort", required=True, type=Path, help="Original application roster pinned by the audit")
+    make.add_argument("--output-dir", type=Path)
+    run = sub.add_parser("check", help="Check all rows or selected case IDs within one wall-clock deadline",
+                         epilog=f"Wall-clock budget {DEADLINE}s per invocation. Exit 0 = selected gate passed, "
+                                "1 = changed projection or failing measured behavior, 2 = insufficient evidence "
+                                "for the selected gate, 3 = invalid input, timeout or unavailable harness.")
+    run.add_argument("pack", type=Path)
+    run.add_argument("--jar", required=True, type=Path)
+    run.add_argument("--gate", choices=("behavior", "replay"), default="behavior",
+                     help="Require measured behavior (default) or compare retained inputs only")
+    selection = run.add_mutually_exclusive_group()
+    selection.add_argument("--rule", help="Select comparisons for one observed rule or canonical ID")
+    selection.add_argument("--case", action="append", help="app/NAME or advisory/NAME (repeatable)")
+    for cmd in (make, run):
+        cmd.add_argument("--java", default="java", help="JDK java executable with source-file launch support")
+    args = parser.parse_args()
+    if args.command == "freeze":
+        freeze(args)
+        return 0
+    return check(args)
+
+
+def bounded_command(argv, seconds):
+    proc = subprocess.Popen(argv, start_new_session=True)
+    try:
+        return proc.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        print(json.dumps({"status": "timeout", "seconds": seconds}), flush=True)
+        return 3
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:2] == ["check"]:
+            sys.exit(bounded_command([sys.executable, __file__, "_check", *sys.argv[2:]], DEADLINE))
+        if sys.argv[1:2] == ["_check"]:
+            sys.argv[1] = "check"
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+        print(f"Offline acceptance unavailable: {exc}", file=sys.stderr)
+        sys.exit(3)

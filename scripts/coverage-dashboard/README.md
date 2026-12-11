@@ -72,3 +72,27 @@ Only the HTML and the normalized JSON snapshot have HTTP routes. The portable fi
 ```sh
 python3 -m unittest discover -s scripts/coverage-dashboard
 ```
+
+## Fast offline regression checks
+
+Freeze the original application roster, independently verified paired results and retained advisory observations once. Use the same pack to check successive universal agent JARs. The freeze command prints its content-addressed output path. Keep the pack and JSON reports in the local evidence archive.
+
+```sh
+tool=scripts/coverage-dashboard/offline_acceptance.py
+pack=$(python3 "$tool" freeze "$REFERENCE_CANDIDATE_DIR" --cohort "$ORIGINAL_COHORT_JSON" --java "$JDK_BIN/java")
+python3 "$tool" check "$pack" --jar "$CANDIDATE_JAR" --java "$JDK_BIN/java"
+python3 "$tool" check "$pack" --jar "$CANDIDATE_JAR" --java "$JDK_BIN/java" --case app/spring-boot
+```
+
+For a gate on the available decision inputs after a code change, add `--gate replay`. Select one rule with `--rule RULE_ID` or specific rows with `--case`. The replay gate passes when every selected case has an input and all checked outputs agree. The JSON retains the independent behavior status.
+
+Use a full JDK capable of loading the agent classes and running Java source files. Case IDs appear under `cases` in the JSON output. Repeat `--case` for several applications or advisories. The default runs the entire pack under a single wall-clock budget, including JVM startup. Expiration terminates the worker and its JVM. Pack preparation is a separate archive operation.
+
+| Result field | What the check establishes |
+|---|---|
+| `policy` | The supplied JAR's rule lookup, canonical ID and block-mode decision for retained findings, across primary/backport, request presence and the outside-request switch. Shared advisory streams are marked. |
+| `credential_classifier` | Where matching Spring Boot source-fixture evidence exists, the packaged classifier is called on recorded paths with a representative public smoke-test credential and an empty-header control. |
+| `behavior` | A complete paired application verdict applies to the byte-identical measured JAR. Changed JARs and advisory cases have `unverified` behavior. |
+| `no-input` | This case has no retained rule/basis observation. A clean application pair can still have a verified behavior result. |
+
+The default behavior gate requires a passing paired result for every selected case. The [command](offline_acceptance.py) lists its time limit and exit codes in `check --help`. The JSON distinguishes changed results, missing evidence and agreement. Freshly observed findings, hooks and application side effects require additional evidence when the candidate changes.
