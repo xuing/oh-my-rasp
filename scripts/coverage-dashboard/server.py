@@ -8,6 +8,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import threading
@@ -17,7 +18,10 @@ from coverage_data import DashboardData, stamp
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-DEFAULT_ARCHIVE = Path("/mnt/s2510082/Codex/projects/oh-my-rasp/evidence")
+sys.path.insert(0, str(HERE.parent))
+import project_storage
+
+DEFAULT_ARCHIVE = project_storage.project_path("evidence")
 
 
 def html(template, payload, live):
@@ -37,6 +41,7 @@ def html(template, payload, live):
 
 
 def publish(path, contents):
+    project_storage.guard_output(path, "dashboard")
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         dir=path.parent, prefix=".coverage-", delete=False
@@ -180,8 +185,16 @@ def main():
     if args.interval < 1 or not 0 <= args.port <= 65535:
         parser.error("Invalid interval or port.")
     archive = args.archive.resolve()
-    if archive.name == "evidence" or (archive / "candidates").is_dir():
-        dashboard = archive.parent / "dashboard"
+    if (
+        archive == DEFAULT_ARCHIVE
+        or archive.name == "evidence"
+        or (archive / "candidates").is_dir()
+    ):
+        dashboard = (
+            project_storage.project_path("dashboard")
+            if archive == DEFAULT_ARCHIVE
+            else archive.parent / "dashboard"
+        )
         default_inventory = dashboard / "sources/vulhub-inventory.json"
     else:
         dashboard = archive / "coverage-dashboard"

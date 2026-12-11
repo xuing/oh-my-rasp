@@ -7,8 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from server import DEFAULT_ARCHIVE, HERE
+from server import DEFAULT_ARCHIVE, HERE, project_storage, publish
 
 
 def write(path, data):
@@ -53,9 +54,7 @@ class LayoutTests(unittest.TestCase):
         }
 
     def test_project_defaults_and_canonical_candidate_override(self):
-        self.assertEqual(
-            DEFAULT_ARCHIVE, Path("/mnt/s2510082/Codex/projects/oh-my-rasp/evidence")
-        )
+        self.assertEqual(DEFAULT_ARCHIVE, project_storage.project_path("evidence"))
         project = self.home / "project"
         evidence = project / "evidence"
         name = Path("candidate-one/checks/application-set.json")
@@ -85,6 +84,34 @@ class LayoutTests(unittest.TestCase):
         )
         self.assertIn("CVE-2099-99991", result["targets"])
         self.assertFalse((evidence / "coverage-dashboard/index.html").exists())
+
+    def test_shared_mount_guard_runs_before_creating_or_replacing_a_snapshot(self):
+        # Exercise the real guard against a temporary directory representing the shared mount.
+        mount = self.home / "nas"
+        mount.mkdir()
+        target = project_storage.project_path("dashboard", mount=mount) / "index.html"
+        misplaced = (
+            project_storage.project_path("evidence", mount=mount)
+            / "unwanted/index.html"
+        )
+        outside = self.home / "independent/export.html"
+        guard = project_storage.guard_output
+        with patch.object(
+            project_storage,
+            "guard_output",
+            side_effect=lambda path, area: guard(path, area, mount=mount),
+        ):
+            with patch.object(project_storage.os.path, "ismount", return_value=True):
+                publish(target, b"first")
+                with self.assertRaises(ValueError):
+                    publish(misplaced, b"unexpected")
+                self.assertFalse(misplaced.parent.exists())
+            with patch.object(project_storage.os.path, "ismount", return_value=False):
+                with self.assertRaises(ValueError):
+                    publish(target, b"unexpected")
+                self.assertEqual(target.read_bytes(), b"first")
+                publish(outside, b"independent")
+                self.assertEqual(outside.read_bytes(), b"independent")
 
     def test_new_historical_cohort_and_legacy_explicit_output_and_inventory(self):
         project = self.home / "project"

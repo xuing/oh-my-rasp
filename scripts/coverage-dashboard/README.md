@@ -3,8 +3,7 @@
 Run the dashboard from a trusted checkout with the standard Python library. Open the local URL printed by the server. The portable HTML snapshot includes search, filters and evidence details and opens directly without a network connection.
 
 ```sh
-PROJECT=/mnt/s2510082/Codex/projects/oh-my-rasp
-ARCHIVE="$PROJECT/evidence"
+ARCHIVE=$(python3 scripts/project_storage.py path evidence)
 python3 scripts/coverage-dashboard/server.py --archive "$ARCHIVE"
 ```
 
@@ -19,7 +18,7 @@ python3 scripts/coverage-dashboard/server.py --archive "$ARCHIVE"
 | `dashboard/sources/vulhub-inventory.json` | Optional retained [historical evidence inventory](../../java-agent/scripts/vulhub_evidence.py) |
 | `dashboard/verification/` | Dashboard validation records kept by the operator |
 
-`--archive` defaults to the project's `evidence/` directory shown above. The reader also discovers older candidate directories directly under an archive. If both locations contain the same candidate ledger, the copy under `candidates/` takes precedence. With a legacy archive, use `--snapshot FILE` and `--historical-inventory FILE` to specify independent paths. Archives with the old flat layout and a root name other than `evidence` keep their previous default output locations. A missing optional inventory is identified on the page. The dashboard discovers local Vulhub runner summaries in `~/.cache/oh-my-rasp*/runs`. Pass one or more `--vulhub-reports DIR` options for different runs directories. `--once` writes a snapshot and exits.
+The default archive and dashboard directories come from the [project storage utility](../project_storage.py). Snapshot publication checks the shared mount and dashboard area before creating its output. Paths on other filesystems support independent exports. The reader also discovers older candidate directories directly under an archive. If both locations contain the same candidate ledger, the copy under `candidates/` takes precedence. With a legacy archive, use `--snapshot FILE` and `--historical-inventory FILE` to specify independent paths. Archives with the old flat layout and a root name other than `evidence` keep their previous default output locations. A missing optional inventory is identified on the page. The dashboard discovers local Vulhub runner summaries in `~/.cache/oh-my-rasp*/runs`. Pass one or more `--vulhub-reports DIR` options for different runs directories. `--once` writes a snapshot and exits.
 
 For automatic startup and refresh under the current user's systemd manager:
 
