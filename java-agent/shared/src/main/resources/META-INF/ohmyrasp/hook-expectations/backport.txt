@@ -250,6 +250,10 @@ Java{N}ServletTransformer org/apache/catalina/authenticator/AuthenticatorBase re
 Java{N}ServletTransformer org/apache/catalina/core/ApplicationDispatcher report invoke(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Lorg/apache/catalina/core/ApplicationDispatcher$State;)V=enterDispatcher,leave invoke(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Lorg/apache/catalina/core/ApplicationDispatcher$State;)V=enterDispatcher,leave
 Java{N}ServletTransformer org/apache/catalina/core/StandardWrapperValve report invoke(Lorg/apache/catalina/connector/Request;Lorg/apache/catalina/connector/Response;)V=afterHttpRequest,beforeContainerRequest,enterValve,leave
 Java{N}ServletTransformer org/apache/shiro/web/servlet/AbstractShiroFilter report doFilterInternal(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V=afterHttpRequest,beforeContainerRequest doFilterInternal(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;Ljavax/servlet/FilterChain;)V=afterHttpRequest,beforeContainerRequest
+Java{N}ServletTransformer org/eclipse/jetty/ee10/servlet/ServletChannel report dispatch()V=enterChannel,leave
+Java{N}ServletTransformer org/eclipse/jetty/ee10/servlet/ServletHandler$MappedServlet report handle(Lorg/eclipse/jetty/ee10/servlet/ServletHandler;Ljava/lang/String;Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)V=enter,leave
+Java{N}ServletTransformer org/eclipse/jetty/ee11/servlet/ServletChannel report dispatch()V=enterChannel,leave
+Java{N}ServletTransformer org/eclipse/jetty/ee11/servlet/ServletHandler$MappedServlet report handle(Lorg/eclipse/jetty/ee11/servlet/ServletHandler;Ljava/lang/String;Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;)V=enter,leave
 Java{N}ServletTransformer org/glassfish/jersey/server/ServerRuntime report process(Lorg/glassfish/jersey/server/ContainerRequest;)V=afterHttpRequest,beforeHttpRequest
 Java{N}SparkRestTransformer org/apache/spark/deploy/rest/SubmitRequestServlet report doPost(Ljavax/servlet/http/HttpServletRequest;Ljavax/servlet/http/HttpServletResponse;)V=beforeSparkSubmitDispatch
 Java{N}XxeTransformer jakarta/activation/URLDataSource report <init>(Ljava/net/URL;)V=created getInputStream()Ljava/io/InputStream;=beginRead,endRead
@@ -260,4 +264,4 @@ Java{N}XxeTransformer org/apache/xerces/impl/XMLEntityManager report endEntity()
 Java{N}XxeTransformer org/apache/xerces/util/EntityResolver2Wrapper report resolveEntity(Lorg/apache/xerces/xni/XMLResourceIdentifier;)Lorg/apache/xerces/xni/parser/XMLInputSource;=resolved
 Java{N}XxeTransformer org/apache/xerces/util/EntityResolverWrapper report resolveEntity(Lorg/apache/xerces/xni/XMLResourceIdentifier;)Lorg/apache/xerces/xni/parser/XMLInputSource;=resolved
 Java{N}YarnRestTransformer org/apache/hadoop/yarn/server/resourcemanager/webapp/RMWebServices report submitApplication(Lorg/apache/hadoop/yarn/server/resourcemanager/webapp/dao/ApplicationSubmissionContextInfo;Ljavax/servlet/http/HttpServletRequest;)Ljavax/ws/rs/core/Response;=afterYarnSubmitPrepared
-#! end rows=257 sha256=7b8f165bad55de826fdb68cdc4692d0d05c08bf769833b92c6892cca1d9b0014
+#! end rows=261 sha256=44b0c59166092271a4623759bdfa78529a8c38c243d3c9f18493eec7108c3c83

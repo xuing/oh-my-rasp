@@ -192,7 +192,7 @@ Hook 家族、检测能力、算法签名、验收场景数量与按 JDK 分布�
 
 使用 `request.uri` 的 Servlet 规则默认读取应用包装器看到的路径。在声明式规则上设置 `"uriSource": "container"` 可选择 Tomcat 当前分派的容器路径。转发会取得自己的路径，匹配请求行参数时使用与该规则一致的 URI。缺少所选视图时，agent 记录该规则未能评估。活跃分派中更新策略后，agent 可在下一个检查点读取包装器。
 
-对于内置请求分类，Jetty HTTP/1 路径读取器会核对初始 Servlet 请求与当前线程连接上的请求是否为同一实例。核对成功后直接取得传输层路径，避免额外调用应用定义的 URI getter。如果无法把传输层路径绑定到请求，内置分类可能在处理器执行前调用 Servlet 的 URI getter。业务手工调用 Servlet 时可以观察到这次额外读取。[Jetty 请求绑定实现](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/JettyRequestUri.java)
+对于内置请求分类，Jetty HTTP/1 路径读取器会核对初始 Servlet 请求与当前线程连接上的请求是否为同一实例。核对成功后直接取得传输层路径，避免额外调用应用定义的 URI getter。Jetty 12 的 EE10 和 EE11 进入嵌套 Servlet 映射时会屏蔽外层路径，正常返回或抛异常时恢复外层作用域。如果无法把传输层路径绑定到请求，内置分类可能在处理器执行前调用 Servlet 的 URI getter。业务手工调用 Servlet 时可以观察到这次额外读取。[Jetty 请求绑定实现](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/JettyRequestUri.java)
 
 控制台会在草稿中保留选项，并使用事件中实际记录的 URI 预览规则。缺少所选路径时，预览显示缺少证据。目前云端心跳记录 daemon 级别的状态。容器路径规则可保存在草稿中，下发仍需目标 JVM 提供能力回执。Java agent 的本地控制文件支持该选项。
 

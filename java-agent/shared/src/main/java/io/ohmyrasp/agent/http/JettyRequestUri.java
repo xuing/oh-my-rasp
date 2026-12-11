@@ -48,6 +48,9 @@ public final class JettyRequestUri {
           Access nativeAccess = NATIVE.get(type);
           return nativeAccess == null ? null : nativeAccess.read(request);
         }
+        if (JettyMappedDispatch.EE10.equals(type.getName()) || JettyMappedDispatch.EE11.equals(type.getName())) {
+          return JettyMappedDispatch.forRequest(request);
+        }
         Field delegate = STANDARD_DELEGATE.get(type);
         if (delegate == null) return null;
         request = delegate.get(request);

@@ -333,6 +333,7 @@ public final class OhMyRaspJava17Agent {
       if ("javax/naming/InitialContext".equals(internalName) || "java/sql/DriverManager".equals(internalName)
           || "javax/script/AbstractScriptEngine".equals(internalName)
           || "java/beans/Expression".equals(internalName) || "java/beans/Statement".equals(internalName)
+          || io.ohmyrasp.agent.asm.JettyMappedDispatchAdvice.target(internalName)
           || io.ohmyrasp.agent.rules.product.hessian.HessianAllocationVisitor.matches(internalName)
           || io.ohmyrasp.agent.rules.product.activemq.OpenWireThrowableVisitor.matches(internalName)
           || io.ohmyrasp.agent.rules.product.spring.SpringProcessVisitor.matches(internalName)

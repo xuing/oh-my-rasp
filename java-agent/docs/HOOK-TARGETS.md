@@ -267,9 +267,9 @@ before the hooked code existed). `never`: not reported.
 | `org.eclipse.jetty:jetty-server` | 10.0.26 | 25 | 37 |
 | `org.eclipse.jetty:jetty-server` | 11.0.26 | 25 | 37 |
 | `org.eclipse.jetty:jetty-server` | 12.0.41 | 0 | 1 |
-| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.0.41 | 26 | 29 |
-| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 29 | 32 |
-| `org.eclipse.jetty.ee11:jetty-ee11-servlet` | 12.1.15 | 29 | 32 |
+| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.0.41 | 28 | 31 |
+| `org.eclipse.jetty.ee10:jetty-ee10-servlet` | 12.1.15 | 31 | 34 |
+| `org.eclipse.jetty.ee11:jetty-ee11-servlet` | 12.1.15 | 31 | 34 |
 | `org.eclipse.jetty.ee9:jetty-ee9-nested` | 12.0.41 | 19 | 29 |
 | `org.eclipse.jetty.ee8:jetty-ee8-nested` | 12.0.41 | 19 | 29 |
 | `xerces:xercesImpl` | 2.9.1 | 6 | 6 |

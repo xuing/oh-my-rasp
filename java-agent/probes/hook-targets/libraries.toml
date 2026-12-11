@@ -415,13 +415,13 @@ why = "MultiPartFormInputStream is in jetty-server in 10 and 11; 12 moved the se
 group = "org.eclipse.jetty.ee10"
 artifact = "jetty-ee10-servlet"
 versions = ["12.0.41", "12.1.15"]
-why = "Jetty 12's Jakarta EE 10 servlet layer: ServletApiRequest and ServletMultiPartFormData, which replace the jetty-server classes above; the first 12.0 line shown and the newest 12.1."
+why = "Jetty 12's Jakarta EE 10 servlet layer: ServletApiRequest and ServletMultiPartFormData, which replace the jetty-server classes above; the first 12.0 line shown and the newest 12.1; the MappedServlet.handle scope bounds native HTTP/1 URI observation."
 
 [[library]]
 group = "org.eclipse.jetty.ee11"
 artifact = "jetty-ee11-servlet"
 versions = ["12.1.15"]
-why = "Jetty 12.1's Jakarta EE 11 servlet layer, a copy of ee10's classes under org.eclipse.jetty.ee11.servlet."
+why = "Jetty 12.1's Jakarta EE 11 servlet layer, a copy of ee10's classes under org.eclipse.jetty.ee11.servlet; the MappedServlet.handle scope bounds native HTTP/1 URI observation."
 
 [[library]]
 group = "org.eclipse.jetty.ee9"

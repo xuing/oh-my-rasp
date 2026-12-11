@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.java17;
 
 import io.ohmyrasp.agent.asm.ServletDispatchAdvice;
+import io.ohmyrasp.agent.asm.JettyMappedDispatchAdvice;
 import io.ohmyrasp.agent.asm.TomcatDispatchUriAdvice;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.reflect.InvocationTargetException;
@@ -90,7 +91,7 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
         || "org/apache/shiro/web/servlet/AbstractShiroFilter".equals(className)
         || "org/glassfish/jersey/server/ServerRuntime".equals(className)
         || "org/apache/catalina/authenticator/AuthenticatorBase".equals(className)
-        || TomcatDispatchUriAdvice.target(className);
+        || TomcatDispatchUriAdvice.target(className) || JettyMappedDispatchAdvice.target(className);
   }
 
   private static boolean requiresReflectiveHook(ClassLoader loader) {
@@ -128,6 +129,9 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
       MethodVisitor methodVisitor = super.visitMethod(access, name, descriptor, signature, exceptions);
       if (methodVisitor == null) {
         return null;
+      }
+      if (!reflectiveHook && JettyMappedDispatchAdvice.target(owner)) {
+        methodVisitor = JettyMappedDispatchAdvice.wrap(owner, methodVisitor, access, name, descriptor);
       }
       if (!reflectiveHook && TomcatDispatchUriAdvice.target(owner)) {
         methodVisitor = TomcatDispatchUriAdvice.wrap(owner, methodVisitor, access, name, descriptor);
