@@ -172,6 +172,40 @@ final class DeferredFormParametersTest {
   }
 
   @Test
+  void aGenericServiceReceiptAlsoCoversFormAdoptionInsideItsTypedOverload(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+    var log = dir.resolve("events.jsonl");
+    java.io.PrintStream quiet = new java.io.PrintStream(new java.io.ByteArrayOutputStream());
+    var previous = HookEmission.reportingTo();
+    var logger = io.ohmyrasp.agent.log.JsonEventLogger.newForTesting(null, log.toString(), 0, true, quiet, quiet);
+    HookEmission.reportTo(logger);
+    try {
+      var request = new CountingRequest("POST", "/management/reports", "",
+          Map.of("label", new String[] {"sample"}),
+          Map.of("Content-Type", "application/x-www-form-urlencoded", "Authorization", "Basic YWRtaW46YWRtaW4="));
+      assertTrue(OhMyRaspHooks.admitServletRequest(request, null, true));
+      try {
+        assertTrue(OhMyRaspHooks.admitServletRequest(request, null, false));
+        try {
+          Object token = OhMyRaspHooks.beforeParameterAccess(request);
+          request.getParameter("label");
+          OhMyRaspHooks.afterParameterAccess(token);
+        } finally {
+          OhMyRaspHooks.exitHttpRequest();
+        }
+      } finally {
+        OhMyRaspHooks.exitHttpRequest();
+      }
+      assertEquals(1, java.nio.file.Files.readAllLines(log).stream()
+          .filter(line -> line.contains("request_default_credential")).count());
+    } finally {
+      HookEmission.reportTo(previous);
+      logger.cancel();
+      quiet.close();
+    }
+  }
+
+  @Test
   void formAdoptionCanRecordAnAlertAfterTheEntrySpoolWriteFailed(
       @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
     java.nio.file.Path parent = dir.resolve("spool"), log = parent.resolve("events.jsonl");

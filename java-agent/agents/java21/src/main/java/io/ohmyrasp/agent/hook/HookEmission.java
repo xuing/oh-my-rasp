@@ -320,7 +320,9 @@ final class HookEmission {
         RequestContext r = recorded.request();
         admission = List.of(recorded.algorithm(), recorded.action(), recorded.details(),
             r.method(), r.uri(), r.query(), r.headers(), r.parameters(), r.body());
-        if (RequestHooks.dispatch().consumeRepeatedAdmission(admission)) return false;
+        // The generic service frame already delivered this exact observation. Carry its
+        // receipt into the typed frame so later form adoption also knows it was reported.
+        if (RequestHooks.dispatch().consumeRepeatedAdmission(admission)) return true;
       }
       boolean accepted = report(recorded, started, ruleEvaluationUs);
       if (accepted && admission != null) RequestHooks.dispatch().recordAdmission(admission);
