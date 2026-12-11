@@ -1,13 +1,45 @@
 package io.ohmyrasp.agent.asm;
 
+import java.io.IOException;
+import java.io.InputStream;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Type;
 
 final class JavaCompilationHookModule implements HookModule {
+  private static final JavacTaskInputs PLATFORM_INPUTS = platformInputs();
+
+  // Inspect the platform image, even on late attach. A caller must retain its eager check if
+  // the provider's API does not provably hand non-null units to javac's copying adapter.
+  private static JavacTaskInputs platformInputs() {
+    Module compiler = ModuleLayer.boot().findModule("jdk.compiler").orElse(null);
+    if (compiler == null) return null;
+    try (InputStream bytes = compiler.getResourceAsStream(JavacTaskInputs.TOOL + ".class")) {
+      return bytes == null ? null : new JavacTaskInputs(new ClassReader(bytes));
+    } catch (IOException | RuntimeException | LinkageError unavailable) {
+      return null;
+    }
+  }
+
+  static boolean checksDuringPlatformTraversal(String descriptor) {
+    return PLATFORM_INPUTS != null && PLATFORM_INPUTS.coversCompilerApi(descriptor);
+  }
+
   @Override
   public boolean matchesClass(String className) {
     return className.equals("com/sun/tools/javac/api/JavacTool")
         || className.equals("org/codehaus/commons/compiler/Cookable");
+  }
+
+  @Override
+  public MethodVisitor visitMethod(MethodMatchContext context, MethodVisitor visitor) {
+    JavacTaskInputs tasks = context.state().javacTasks;
+    if (tasks != null && context.methodName().equals("getTask")) {
+      Type hooks = Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks");
+      return tasks.wrap(visitor, context.access(), context.descriptor(), hooks,
+          Type.getObjectType("io/ohmyrasp/agent/hook/JavacInputs"));
+    }
+    return HookModule.super.visitMethod(context, visitor);
   }
 
   @Override

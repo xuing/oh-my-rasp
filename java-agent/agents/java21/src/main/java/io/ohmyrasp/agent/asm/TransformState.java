@@ -5,10 +5,16 @@ final class TransformState {
   private boolean modified;
   final java.util.Set<String> covariantServletAccessors;
 
-  TransformState() { this(java.util.Collections.emptySet()); }
+  final JavacTaskInputs javacTasks;
 
-  TransformState(java.util.Set<String> covariantServletAccessors) {
-    this.covariantServletAccessors = covariantServletAccessors;
+  TransformState() {
+    covariantServletAccessors = java.util.Collections.emptySet();
+    javacTasks = null;
+  }
+
+  TransformState(org.objectweb.asm.ClassReader reader) {
+    covariantServletAccessors = io.ohmyrasp.agent.http.ServletParameterVisitor.covariantAccessors(reader);
+    javacTasks = JavacTaskInputs.TOOL.equals(reader.getClassName()) ? new JavacTaskInputs(reader) : null;
   }
 
   void markModified() {

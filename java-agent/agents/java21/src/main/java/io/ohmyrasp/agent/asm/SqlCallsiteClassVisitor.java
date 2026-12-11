@@ -24,7 +24,7 @@ final class SqlCallsiteClassVisitor extends ClassVisitor {
     this.state = state;
   }
 
-  // Only classes calling a multi-argument JDBC overload need scratch space.
+  // Multi-argument JDBC and JavaCompiler calls need scratch space for their original operands.
   // Read the original limits once and append temporary slots after application locals.
   private int optionBase(String name, String descriptor) {
     if (localLimits == null) {
@@ -59,13 +59,22 @@ final class SqlCallsiteClassVisitor extends ClassVisitor {
           if (state != null) {
             state.markModified();
           }
-          super.visitInsn(Opcodes.DUP);
-          super.visitMethodInsn(
-              Opcodes.INVOKESTATIC,
-              "io/ohmyrasp/agent/hook/OhMyRaspHooks",
-              "beforeJavaCompilationUnits",
-              "(Ljava/lang/Object;)V",
-              false);
+          int base = optionBase(name, descriptor);
+          if (base > 65535 - 6 || !JavaCompilationHookModule.checksDuringPlatformTraversal(methodDescriptor)) {
+            // Keep the entry check for an unrecognized platform layout or a full local-variable table.
+            super.visitInsn(Opcodes.DUP);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, "io/ohmyrasp/agent/hook/OhMyRaspHooks",
+                "beforeJavaCompilationUnits", "(Ljava/lang/Object;)V", false);
+          } else {
+            // The compiler is below six references. Only its compilation-unit argument can change.
+            for (int arg = 5; arg >= 0; arg--) mv.visitVarInsn(Opcodes.ASTORE, base + arg);
+            super.visitInsn(Opcodes.DUP);
+            mv.visitVarInsn(Opcodes.ALOAD, base + 5);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, "io/ohmyrasp/agent/hook/JavacInputs",
+                "forCompilerCall", "(Ljava/lang/Object;Ljava/lang/Iterable;)Ljava/lang/Iterable;", false);
+            mv.visitVarInsn(Opcodes.ASTORE, base + 5);
+            for (int arg = 0; arg < 6; arg++) mv.visitVarInsn(Opcodes.ALOAD, base + arg);
+          }
         }
         if (isSqlStringCall(opcode, owner, methodName, methodDescriptor)) {
           Type[] args = Type.getArgumentTypes(methodDescriptor);

@@ -26,7 +26,8 @@ def main():
     agent = parser.parse_args().agent.resolve(strict=True)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        subprocess.run(["javac", "-proc:none", "-d", tmp, str(Path(__file__).with_name("ReportCompiler.java"))],
+        subprocess.run(["javac", "-proc:none", "-d", tmp, str(Path(__file__).with_name("ReportCompiler.java")),
+                        str(Path(__file__).with_name("OtherReportCompiler.java"))],
                        check=True)
         baseline, baseline_product = compile_report(work, "baseline", [])
         # Cover the canonical managed switch and a historical alias accepted by the shared registry.
@@ -57,6 +58,36 @@ def main():
         if not rows or any(e.get("action") != "log" for e in rows):
             raise AssertionError("Missing active compilation detector observation")
         print("Enabled compiler detector observed the compiled version checker")
+
+        enabled = ["-javaagent:" + str(agent), "-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block",
+                   "-Dohmyrasp.log.sync=true", f"-Dohmyrasp.log={work / 'stream.jsonl'}"]
+        original, expected_class = compile_report(work, "baseline-stream", [], "single")
+        measured, measured_class = compile_report(work, "protected-stream", enabled, "single")
+        if original[1] != 1 or measured[1] != original[1] or measured_class != expected_class:
+            raise AssertionError(f"Single-pass reports differed: baseline {original}, block {measured}")
+
+        denied = work / "denied"
+        denied.mkdir()
+        reply = subprocess.run(["java", "-Xverify:all", *enabled, "-cp", tmp, "ReportCompiler", str(denied),
+                                "single", "version", "expect-denial"], check=True, capture_output=True, text=True, timeout=60)
+        events = [json.loads(s) for s in (work / "stream.jsonl").read_text().splitlines()]
+        if ("Report compilation denied" not in reply.stdout or (denied / "MonthlyReport.class").exists()
+                or not any((e.get("algorithm") == "java_compile_runtime" or e.get("algorithm", "").endswith("java_compile_runtime_execution"))
+                           and e.get("action") == "block" for e in events)):
+            raise AssertionError("Missing request-scoped compilation denial")
+        print("Single-pass report compiled identically; request-scoped policy stopped the version checker")
+
+        provider_log = work / "provider.jsonl"
+        subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
+                        "-Dohmyrasp.mode=monitor", "-Dohmyrasp.log.sync=true", f"-Dohmyrasp.log={provider_log}",
+                        "-cp", tmp, "OtherReportCompiler"], check=True, timeout=60)
+        provider_rows = [e for e in map(json.loads, provider_log.read_text().splitlines())
+                         if "java_compile" in e.get("algorithm", "")]
+        primary = starts[0].get("agent_line") == "java21"
+        if [row.get("action") for row in provider_rows] != (["log"] if primary else []):
+            raise AssertionError("Independent JavaCompiler provider coverage changed")
+        print("Independent provider received its original arguments and retained its expected decision")
+
 
 
 if __name__ == "__main__":

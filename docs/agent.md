@@ -183,7 +183,7 @@ What an attach does to a running application:
 
 ### Hooks that read application objects
 
-A few hooks ask an application object for text through reflection: the source of a Java compilation unit (`getCharContent(true)`), the text of an expression object, the system id of an XML source, the request URI of a wrapped servlet request. The call is made on the hook's thread, on a public type of the object's hierarchy, so it runs application code. With the compilation rule enabled, instrumented calls during task creation can iterate the application's units and call each unit's source getter several times before javac reads it. A lazy getter can therefore repeat work on the application thread, and a one-shot supplier can be exhausted before compilation begins.
+A few hooks ask an application object for text through reflection: the source of a Java compilation unit (`getCharContent(true)`), the text of an expression object, the system id of an XML source, the request URI of a wrapped servlet request. The call is made on the hook's thread, on a public type of the object's hierarchy, so it runs application code. On supported javac paths the enabled compilation rule inspects each unit as the compiler traverses the application’s input. A single-use source stream can therefore compile normally. The rule still calls the unit’s source getter before the compiler does, so a lazy getter can repeat work and a one-shot source getter can be exhausted. Other providers and unrecognized javac layouts retain entry inspection.
 
 ### Request bodies
 

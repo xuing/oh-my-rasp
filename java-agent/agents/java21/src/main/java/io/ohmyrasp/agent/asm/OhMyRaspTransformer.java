@@ -51,7 +51,7 @@ public final class OhMyRaspTransformer implements ClassFileTransformer {
       ClassWriter writer = new ClassWriter(reader,
           io.ohmyrasp.agent.file.PlotWriteVisitor.OWNER.equals(className)
               ? ClassWriter.COMPUTE_FRAMES : ClassWriter.COMPUTE_MAXS);
-      TransformState state = new TransformState(io.ohmyrasp.agent.http.ServletParameterVisitor.covariantAccessors(reader));
+      TransformState state = new TransformState(reader);
       ClassVisitor visitor = new HookClassVisitor(className, registry, writer, jdbc,
           io.ohmyrasp.agent.http.RequestBodyVisitor.loaderSeesAgent(loader), state);
       io.ohmyrasp.agent.http.MultipartCollectionVisitor multipartVisitor = null;
