@@ -263,15 +263,14 @@ final class BackportRequestHooks {
     long started = System.nanoTime();
     try {
       Object servletRequest = DISPATCH.servletRequest() != null ? DISPATCH.servletRequest() : body.servletRequest();
-      BackportSemanticHooks.probeRequestBody(snapshot.text(), servletRequest,
-          snapshot.kind() == io.ohmyrasp.agent.http.RequestBody.FORM);
+      boolean form = snapshot.kind() == RequestBody.FORM;
+      if (!form) BackportSemanticHooks.probeRequestBody(snapshot.text(), servletRequest, false);
       BodyState state = BodyState.of(body);
       Map<Object, Object> merged = BackportRequestBody.withParameters(request.entryParameters, snapshot.values());
       Map<Object, Object> bodyOnly = BackportRequestBody.withParameters(null, snapshot.values());
       List<Finding> findings = bodyFindings(servletRequest, merged, bodyOnly, snapshot.text(), request.admitted);
       if (findings.isEmpty()) {
         recordRuleTiming(ORD_REQUEST_PATH_CONFUSION, false, started);
-        return;
       }
       for (Finding finding : findings) {
         if (request.hasParameterFinding(finding)) continue;
@@ -283,7 +282,6 @@ final class BackportRequestHooks {
         appendEvent(finding, bodyHookName(snapshot), action);
         state.reported.add(once);
         if (block) {
-          boolean form = snapshot.kind() == io.ohmyrasp.agent.http.RequestBody.FORM;
           RuntimeException blockEx = line().block("OhMyRASP " + line().displayName
               + (form ? " blocked suspicious request path" : " blocked a suspicious request body"));
           if (form) {
@@ -294,6 +292,7 @@ final class BackportRequestHooks {
           throw blockEx;
         }
       }
+      if (form) BackportSemanticHooks.probeRequestBody(snapshot.text(), servletRequest, true);
     } catch (RuntimeException failure) {
       if (line().isBlock(failure)) {
         RequestBodyCapture.deny(failure);
@@ -420,7 +419,7 @@ final class BackportRequestHooks {
     if (finding == null) {
       recordRuleTiming(ORD_REQUEST_PATH_CONFUSION, false, started);
       if (BackportSemanticHooks.isActive()) {
-        BackportSemanticHooks.probeRequest("HttpServlet.service", request);
+        BackportSemanticHooks.probeRequest("HttpServlet.service", request, true);
       }
       return;
     }
@@ -428,15 +427,15 @@ final class BackportRequestHooks {
     recordRuleTiming(finding.algorithm, block, started);
     String action = block ? "block" : "log";
     String previous = LAST_LOGGED_REQUEST.get();
-    if (!block && repeats(finding.detailValue, previous)) {
-      return;
-    }
-    LAST_LOGGED_REQUEST.set(finding.detailValue);
     snapshot.admitted = finding;
-    appendEvent(finding, "HttpServlet.service", action);
+    if (block || !repeats(finding.detailValue, previous)) {
+      LAST_LOGGED_REQUEST.set(finding.detailValue);
+      appendEvent(finding, "HttpServlet.service", action);
+    }
     if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious request path");
     }
+    if (BackportSemanticHooks.isActive()) BackportSemanticHooks.probeRequest("HttpServlet.service", request, false);
   }
 
   /**
@@ -557,7 +556,7 @@ final class BackportRequestHooks {
       }
       long started = System.nanoTime();
       List<Finding> findings = bodyFindings(source, parameters, parameters, "", snapshot.admitted);
-      boolean decidingFinding = false;
+      boolean decidingFinding = snapshot.admitted != null;
       for (int i = 0; i < findings.size(); i++) {
         Finding finding = findings.get(i);
         if (io.ohmyrasp.agent.rules.OutsideRequest.scope(
@@ -579,8 +578,8 @@ final class BackportRequestHooks {
           throw denial;
         }
       }
-      if (!decidingFinding && BackportSemanticHooks.isActive()) {
-        BackportSemanticHooks.probeRequest("HttpServlet.service", source);
+      if (BackportSemanticHooks.isActive()) {
+        BackportSemanticHooks.probeRequest("HttpServlet.service", source, !decidingFinding);
       }
     } catch (RuntimeException failure) {
       if (line().isBlock(failure)) {

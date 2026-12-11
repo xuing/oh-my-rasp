@@ -102,12 +102,18 @@ final class SemanticHooks {
         request);
   }
 
-  static void probeRequest(String operation, RequestContext request) {
+  static void probeRequest(String operation, RequestContext request, boolean modelOnMiss) {
     AgentRuntime.ControlState state = AgentRuntime.get().state();
-    if (!state.decisionModel().enabled && !state.declarativeRules().isActive()) return;
-    boolean useWrapper = state.decisionModel().enabled || state.declarativeRules().needsWrapperUri(SemanticConfig.HOOK_REQUEST);
+    boolean model = modelOnMiss && state.decisionModel().enabled;
+    if (!model && !state.declarativeRules().hasHook(SemanticConfig.HOOK_REQUEST)) return;
+    boolean useWrapper = model || state.declarativeRules().needsWrapperUri(SemanticConfig.HOOK_REQUEST);
     String payload = request == null ? "" : SemanticHookSupport.buildRequestPayload(request.method(),
         useWrapper ? RequestHooks.policyUri(request) : request.uri(), request.query());
+    if (!modelOnMiss) {
+      evaluateDeclarative(state.declarativeRules(), state, SemanticConfig.HOOK_REQUEST, "request",
+          operation, payload, request, true);
+      return;
+    }
     probe(
         SemanticConfig.HOOK_REQUEST,
         "request",

@@ -189,7 +189,7 @@ final class BackportSemanticHooks {
     }
   }
 
-  static void probeRequest(String operation, Object servletRequest) {
+  static void probeRequest(String operation, Object servletRequest, boolean modelOnMiss) {
     // Fast path: single atomic snapshot read before ANY ThreadLocal.get() or servlet access.
     ControlSnapshot control = RaspRuntime.controlSnapshot();
     if (control.declarativeRules.hasHook(SemanticConfig.HOOK_REQUEST)) {
@@ -200,7 +200,7 @@ final class BackportSemanticHooks {
       }
     }
     SemanticConfig cfg = control.decisionModel;
-    if (!cfg.enabled
+    if (!modelOnMiss || !cfg.enabled
         || !cfg.isHookEnabled(SemanticConfig.HOOK_REQUEST)
         || !cfg.runsOnSuspiciousMiss()) {
       return;

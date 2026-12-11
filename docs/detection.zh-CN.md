@@ -186,6 +186,8 @@ Hook 家族、检测能力、算法签名、验收场景数量与按 JDK 分布�
 
 ### 热更新声明式规则
 
+Servlet 入口、应用读取表单参数和应用直接读取原始表单流时，均先执行内置请求检测链。内置规则实际阻断后即结束处理。若内置规则只记录或被策略忽略，独立配置的声明式请求规则仍可作出裁决。可选语义模型沿用原有的可疑未命中条件。
+
 除内置检测器外，[`DeclarativeRuleEngine`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/DeclarativeRuleEngine.java)（纯 Java 8、零 `invokedynamic`）会在 [`ControlSnapshot`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlSnapshot.java) 内原子加载来自 `control.json`（`custom_rules`）和云端策略 JSON 的有界声明式规则。当某个 hook 没有关联声明式规则时，单次 volatile `hookMask` 位掩码判断即可零分配、无栈捕获短路返回。活跃规则支持对 `arg`、惰性 `stack`（`contains`/`prefix`）、`request.uri`、`request.method`、`request.query`、`request.header.<name>`、`request.param.<name>` 及 `request.correlated` 的合取谓词，安全默认 `action = "log"`，并遵循 `mode`、单算法开关、`outside_request` 与 shirudo `lock_config=true`。Go 控制平面在 [`api/internal/declarative/`](../api/internal/declarative/declarative.go) 中提供一致的校验与模拟。
 
 程序化安装的策略提供相同谓词，ID 冲突时宿主机规则优先。应用读取请求体时会在预算内重新评估请求类声明式规则，自定义规则耗时汇总上报在 `declarative_rule` 下。

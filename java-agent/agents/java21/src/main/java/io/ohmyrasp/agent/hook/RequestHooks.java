@@ -218,8 +218,10 @@ final class RequestHooks {
         FileHooks.beforeWebdavUpload(request.uri(), destination, request.method());
       }
     }
-    if (SemanticHooks.isActive() && (entryChain.isEmpty() || DetectorEngine.alertOnly(entryChain.get(entryChain.size() - 1)))) {
-      SemanticHooks.probeRequest("HttpServlet.service", request);
+    if (SemanticHooks.isActive()) {
+      // An independent configured rule still decides after a built-in log. The model only handles misses.
+      boolean modelOnMiss = entryChain.isEmpty() || DetectorEngine.alertOnly(entryChain.get(entryChain.size() - 1));
+      SemanticHooks.probeRequest("HttpServlet.service", request, modelOnMiss);
     }
     AgentPolicy policy = HookEmission.policy();
     if (policy.selectsAlgorithm("xss_userinput")) {
@@ -694,7 +696,8 @@ final class RequestHooks {
     if (!body.evaluate()) return;
     long started = System.nanoTime();
     try {
-      SemanticHooks.probeRequestBody(context, snapshot.text());
+      boolean form = snapshot.kind() == RequestBody.FORM;
+      if (!form) SemanticHooks.probeRequestBody(context, snapshot.text());
       BodyFindings seen = BodyFindings.of(body);
       AgentPolicy policy = HookEmission.policy();
       // The request rules read the body's values where they read parameters: with the request's own, and alone,
@@ -703,6 +706,7 @@ final class RequestHooks {
       RequestContext bodyOnly = context.withOnlyBodyParameters();
       for (Detection found : DETECTORS.requestChainFindings(view)) seen.emitOnce(found, context, policy, started);
       for (Detection found : DETECTORS.requestChainFindings(bodyOnly)) seen.emitOnce(found, context, policy, started);
+      if (form) SemanticHooks.probeRequestBody(context, snapshot.text());
       if (policy.selectsAlgorithm("xss_userinput")) {
         seen.emitOnce(ResponseContentDetector.detectMarkupParameter(view), context, policy, started);
         seen.emitOnce(ResponseContentDetector.detectMarkupParameter(bodyOnly), context, policy, started);
