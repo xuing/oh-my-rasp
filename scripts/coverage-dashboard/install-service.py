@@ -34,7 +34,6 @@ if __name__ == "__main__":
     directory = (
         Path(env.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd/user"
     )
-    directory.mkdir(parents=True, exist_ok=True)
     execution = "ExecStart=" + " ".join(map(quote, args)) + "\n"
     if cohort:
         import argparse
@@ -49,6 +48,7 @@ if __name__ == "__main__":
         if not config.cohort.is_absolute() or not config.cohort.is_file():
             parser.error("--cohort must name the absolute path to the original cohort")
         project_storage.project_path("candidates", config.candidate)
+        directory.mkdir(parents=True, exist_ok=True)
         unit = "ohmyrasp-cohort-audit-" + config.candidate
         (directory / (unit + ".service")).write_text(
             "[Unit]\nDescription=Review sealed OhMyRASP application evidence offline\n"
@@ -62,6 +62,10 @@ if __name__ == "__main__":
             "[Install]\nWantedBy=timers.target\n"
         )
     else:
+        from server import parse_options
+
+        parse_options(sys.argv[1:], description=__doc__ + " Use --cohort-timer --help for audit timers.")
+        directory.mkdir(parents=True, exist_ok=True)
         name = "ohmyrasp-coverage-dashboard.service"
         (directory / name).write_text(
             "[Unit]\nDescription=OhMyRASP local coverage dashboard\n"

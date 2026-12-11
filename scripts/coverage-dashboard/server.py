@@ -157,8 +157,8 @@ def handler(store):
     return Handler
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_options(argv=None, description=__doc__):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--archive", type=Path, default=DEFAULT_ARCHIVE)
     parser.add_argument(
         "--snapshot",
@@ -185,11 +185,16 @@ def main():
     parser.add_argument(
         "--once", action="store_true", help="write the HTML snapshot and exit"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.interval < 1 or not 0 <= args.port <= 65535:
         parser.error("Invalid interval or port.")
     if args.default_candidate is not None and not valid_sha(args.default_candidate):
         parser.error("--default-candidate must be a complete lowercase SHA-256 digest")
+    return args
+
+
+def main():
+    args = parse_options()
     archive = args.archive.resolve()
     if (
         archive == DEFAULT_ARCHIVE

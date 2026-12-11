@@ -1,6 +1,7 @@
 """Exercise the actual export CLI in temporary new and legacy archive layouts."""
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -40,6 +41,23 @@ class LayoutTests(unittest.TestCase):
         )
         html = target.read_text()
         return json.loads(re.search(r'id="seed">(.*?)</script>', html, re.S)[1])
+
+    def test_installer_help_and_invalid_arguments_leave_the_existing_unit_alone(self):
+        directory = self.home / "systemd/user"
+        directory.mkdir(parents=True)
+        unit = directory / "ohmyrasp-coverage-dashboard.service"
+        unit.write_text("existing service")
+        # PATH contains no systemctl. Resolving it for a help or error path is itself a failure.
+        env = {**os.environ, "XDG_CONFIG_HOME": str(self.home), "PATH": str(self.home)}
+        for args, expected in [(["--help"], 0), (["--cohort-timer", "--help"], 0),
+                               (["--not-an-option"], 2), (["--port", "-1"], 2)]:
+            with self.subTest(args=args):
+                status = subprocess.run([sys.executable, str(HERE / "install-service.py"), *args],
+                                        env=env, text=True, capture_output=True)
+                self.assertEqual(status.returncode, expected, status.stderr)
+                self.assertIn("usage:", status.stdout + status.stderr)
+                self.assertEqual(list(directory.iterdir()), [unit])
+                self.assertEqual(unit.read_text(), "existing service")
 
     @staticmethod
     def inventory(identifier):
