@@ -88,6 +88,8 @@ For a gate on the available decision inputs after a code change, add `--gate rep
 
 Pass `--jetty-history "$CORPUS_TAR_ZST" "$HISTORICAL_JAR"` to `freeze` to include the ordinary Jetty redeployment regression. The preparer checks the original event sequence against the measured old JAR before recording the reference outputs. Use `--gate replay --case app/jetty` to compare a new JAR. For measured applications the report includes the frozen test IDs with changed outcomes and newly failing assertions when available.
 
+Pass `--inspect-workers` to `freeze` to check the launch options recorded by JFR for identifiable Gradle and Maven Surefire test workers. The pack stores counts by arm, distinct JVM identities are counted once, and unreadable or missing metadata is reported separately. A measured test worker with conflicting arm or agent options fails the behavior gate for its measured JAR. Launch options establish what the JVM was asked to load; execution coverage of individual hooks requires its own evidence. Test processes without a recording or a recognizable entry point remain outside this count.
+
 Use a full JDK capable of loading the agent classes and running Java source files. Case IDs appear under `cases` in the JSON output. Repeat `--case` for several applications or advisories. The default runs the entire pack under a single wall-clock budget, including JVM startup. Expiration terminates the worker and its JVM. Pack preparation is a separate archive operation.
 
 | Result field | What the check establishes |

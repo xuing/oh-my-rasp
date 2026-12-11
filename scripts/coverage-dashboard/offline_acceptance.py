@@ -19,6 +19,7 @@ import jetty_fixture
 from coverage_data import KEY, RUN, workloads
 import policy_comparison
 import project_storage
+import worker_options
 
 HERE = Path(__file__).resolve().parent
 DEADLINE = 50
@@ -69,7 +70,7 @@ def policy_table(java, jar, keys):
     return table
 
 
-def application(ref, original, name, row, reviewed, verifier, digest):
+def application(ref, original, name, row, reviewed, verifier, digest, worker_java=None):
     record = {"status": row["verdict"], "observations": [], "paired": False}
     if not reviewed or row.get("batch_state") != "complete":
         record["status"] = "not-run" if not row.get("run") else "incomplete"
@@ -107,6 +108,8 @@ def application(ref, original, name, row, reviewed, verifier, digest):
     record.update(run=rid, receipt_sha256=sha(receipt_bytes), observations=sorted(pairs),
                   tests=verified.get("tests"), blocked=verified.get("blocked"), paired=verified["raw_junit_both"],
                   outcome_changes=verified.get("outcome_changes", {}), new_failures=verified.get("new_failures", []))
+    if worker_java:
+        record["worker_options"] = worker_options.inspect(worker_java, run, name, meta, reviewed["phase_sha256"])
     return record
 
 
@@ -163,7 +166,8 @@ def freeze(args):
     cases = {}
     for name, row in ledger["applications"].items():
         reviewed = review["rows"].get(name)
-        cases["app/" + name] = application(ref, recipe[name], name, row, reviewed, review["verifier_sha256"], digest)
+        cases["app/" + name] = application(ref, recipe[name], name, row, reviewed, review["verifier_sha256"], digest,
+                                            args.java if args.inspect_workers else None)
     path = checks / "retained-policy-comparison/comparison.json"
     policy_sha, info = policy_comparison.read(path, lambda n: n, set(), {})
     if policy_sha != digest:
@@ -257,12 +261,17 @@ def check(args):
             behavior = record["status"]
         else:
             behavior = "unverified"
+        workers = record.get("worker_options")
+        if workers and same and any(workers[arm]["mismatched_workers"] for arm in worker_options.ARMS):
+            behavior = "worker-options-mismatch"
         changed = [key for key in pairs if changes[key]]
         policy = "changed" if changed else ("equal" if pairs else "no-input")
         results[name] = dict(policy=policy, behavior=behavior, reference_status=record["status"],
                              reference_run=record.get("run"), rules=sorted({k.partition("|")[0] for k in pairs}),
                              comparisons=8 * len(pairs), changed_pairs=changed,
                              shared_sources=record.get("shared_sources", False))
+        if workers:
+            results[name]["reference_worker_options"] = workers
         if "historical_runner" in record:
             results[name]["historical_runner"] = record["historical_runner"]
         if record.get("paired"):
@@ -303,6 +312,7 @@ def main():
                       help="Verify and freeze Devin's Jetty lifecycle regression against both packaged agents")
     make.add_argument("--cohort", required=True, type=Path, help="Original application roster pinned by the audit")
     make.add_argument("--output-dir", type=Path)
+    make.add_argument("--inspect-workers", action="store_true", help="Verify recorded Surefire and Gradle test-worker launch options")
     run = sub.add_parser("check", help="Check all rows or selected case IDs within one wall-clock deadline",
                          epilog=f"Wall-clock budget {DEADLINE}s per invocation. Exit 0 = selected gate passed, "
                                 "1 = changed projection or failing measured behavior, 2 = insufficient evidence "

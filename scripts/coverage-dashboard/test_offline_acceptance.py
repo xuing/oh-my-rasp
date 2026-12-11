@@ -89,6 +89,32 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(3, status)
         self.assertEqual("timeout", json.loads(out.getvalue())["status"])
 
+    def test_parent_agent_does_not_cover_a_worker_with_missing_or_wrong_options(self):
+        sample = self.pack["cases"]["app/report"]
+        parent = "8\t1000\tother\ttrue\tfalse\ttrue"
+        worker = "9\t1100\tsurefire-test\tfalse\tfalse\ttrue"
+        base = "9\t200\tsurefire-test\tfalse\ttrue\tfalse"
+        sample["worker_options"] = {
+            "block": replay.worker_options.summarize("block", [parent, worker, worker, "unreadable"]),
+            "baseline": replay.worker_options.summarize("baseline", [base]),
+        }
+        code, result = self.run_cases(["app/report"], self.golden)
+        self.assertEqual(1, code)
+        case = result["cases"]["app/report"]
+        self.assertEqual("worker-options-mismatch", case["behavior"])
+        self.assertEqual(1, case["reference_worker_options"]["block"]["worker_jvms"])
+        self.assertEqual(0, case["reference_worker_options"]["block"]["candidate_option"])
+        self.assertEqual({"unreadable": 1}, case["reference_worker_options"]["block"]["unavailable"])
+        self.jar.write_bytes(b"new jar")
+        self.assertEqual("unverified", self.run_cases(["app/report"], self.golden)[1]["cases"]["app/report"]["behavior"])
+
+    def test_worker_records_with_same_pid_and_different_boot_times_are_distinct(self):
+        rows = ["5\t10\tgradle-test\ttrue\tfalse\ttrue", "5\t20\tgradle-test\ttrue\ttrue\tfalse"]
+        view = replay.worker_options.summarize("block", rows)
+        self.assertEqual((2, 1), (view["worker_jvms"], view["mismatched_workers"]))
+        with self.assertRaises(ValueError):
+            replay.worker_options.summarize("block", [rows[0], rows[1].replace("\t20\t","\t10\t")])
+
     def test_tamper_fails_before_replay(self):
         path = self.root / ("0" * 64 + ".json")
         path.write_text("{}")
