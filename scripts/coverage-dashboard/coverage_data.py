@@ -15,6 +15,7 @@ import tomllib
 from pathlib import Path
 
 import pair_receipts
+import policy_comparison
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
@@ -478,6 +479,9 @@ class DashboardData:
             for f in a.parent.glob("*-offline.json")
             if RUN.fullmatch(f.name.removesuffix("-offline.json"))
         )
+        comparisons = self.candidate_files(
+            "*/checks/retained-policy-comparison/comparison.json"
+        )
         others = self.candidate_files("fix*/corpus-progress.json")
         summaries = runner_summaries(self.archive, self.report_dirs)
         index = self.archive / "jvm-evidence/index.sqlite3"
@@ -510,6 +514,12 @@ class DashboardData:
             *manifests,
             *(f.with_name("apps.toml") for f in manifests),
             *proofs,
+            *comparisons,
+            *(
+                f.parents[2] / name
+                for f in comparisons
+                for name in ("build.json", "ohmyrasp-agent-all.jar")
+            ),
         ]
         if self.inventory_path:
             tracked.append(self.inventory_path)
@@ -521,10 +531,13 @@ class DashboardData:
             manifests,
             reports,
             proofs,
+            comparisons,
         )
 
     def build(self, sources):
-        index, audits, others, summaries, manifests, reports, proofs = sources
+        index, audits, others, summaries, manifests, reports, proofs, comparisons = (
+            sources
+        )
         parser_stamp = (
             stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
             stamp(self.repo / "java-agent/acceptance/corpus/platform_ids.py"),
@@ -679,6 +692,15 @@ class DashboardData:
             for sha in case["receipts"]:
                 if valid_sha(sha):
                     candidates.setdefault(sha, {})
+        offline_policies = {}
+        for path in comparisons:
+            try:
+                sha, view = policy_comparison.read(path, script_id, cases)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                notices.append("一份离线策略对照的候选指纹或数据未通过核验。")
+                continue
+            offline_policies[sha] = view
+            candidates.setdefault(sha, {})
         if fingerprint and verifier != fingerprint():
             raise ValueError("raw verifier changed during refresh")
         if not default and candidates:
@@ -699,6 +721,7 @@ class DashboardData:
             },
             "builds": candidates,
             "supplemental": supplemental,
+            "policyComparisons": offline_policies,
             "default": default,
             "scope": scope,
             "warnings": notices,

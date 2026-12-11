@@ -218,6 +218,61 @@ function latestStatus(receipts) {
   if (values.length !== 1) return "mixed";
   return values[0];
 }
+function casePolicy(id) {
+  return D.policyComparisons?.[sha]?.cases[id];
+}
+function policyOverview(p) {
+  const linked = Object.keys(p.cases);
+  const actual = linked.map((id) => D.cases[id]?.receipts[sha]).filter(Boolean);
+  const passed = actual.filter((r) => latestStatus([r]) === "passed").length;
+  return (
+    "<h3>离线策略对照</h3><p>历史场景 " +
+    fmt(p.total) +
+    " 个，其中 " +
+    fmt(p.observed) +
+    " 个留有规则动作。" +
+    fmt(p.pairs) +
+    " 种规则与判定依据组合产生 " +
+    fmt(p.comparisons) +
+    " 组离线结果，其中 " +
+    fmt(p.changed) +
+    " 组发生变化。</p>" +
+    "<p><strong>同候选运行回执</strong>　" +
+    fmt(actual.length) +
+    " / " +
+    fmt(p.total) +
+    " 个场景有回执，最近通过 " +
+    fmt(passed) +
+    " 个。离线策略对照单独统计；实际保护需核对该候选的运行与阻断证据。</p>" +
+    "<details><summary>对照来源</summary>" +
+    facts([
+      ["候选 JAR SHA-256", sha],
+      ["历史 JAR SHA-256", p.archivedSha],
+      ["对照报告 SHA-256", p.reportSha],
+      ["已关联台账场景", fmt(linked.length)],
+      ["候选未识别的规则与依据组合", fmt(p.unknownPairs)],
+    ]) +
+    "</details>"
+  );
+}
+function casePolicyDetail(id) {
+  const p = casePolicy(id);
+  if (!p) return "";
+  const body = p.pairs
+    ? fmt(p.pairs) +
+      " 种历史规则与依据组合，" +
+      fmt(p.comparisons) +
+      " 组离线结果，" +
+      fmt(p.changed) +
+      " 组发生变化。"
+    : "该场景已纳入历史名单，缺少可供对照的已存规则动作。";
+  return (
+    '<div class="box"><strong>离线策略对照</strong><p class="hint">' +
+    body +
+    (p.shared ? " 已存动作包含多个场景共享的记录。" : "") +
+    "</p></div>"
+  );
+}
 function vulnStatus(t) {
   const cs = histCases(t).map((c) => D.cases[c]),
     supported = cs.filter((c) => !c.boundary);
@@ -349,6 +404,10 @@ function allRows() {
           ]) &&
           (flt === "all" ||
             vulnStatus(t)[2] === flt ||
+            (flt === "policy" &&
+              histCases(t).some((k) => casePolicy(k)?.pairs)) ||
+            (flt === "policy-empty" &&
+              histCases(t).some((k) => casePolicy(k)?.pairs === 0)) ||
             (["block", "log"].includes(flt) &&
               histCases(t).some((k) =>
                 D.cases[k].observations.some((o) => o.action === flt),
@@ -411,6 +470,8 @@ const options = {
   vulns: {
     all: "全部证据",
     current: "同候选汇总",
+    policy: "有离线策略对照",
+    "policy-empty": "离线名单中缺历史动作",
     history: "历史汇总 / 事件",
     static: "仅静态来源",
     boundary: "边界验收",
@@ -484,6 +545,9 @@ function vulnRow(id) {
       : "—") +
     "</td><td>" +
     pill(...ss.slice(0, 2)) +
+    (histCases(t).some((k) => casePolicy(k)?.pairs)
+      ? '<small class="sub">另有离线策略对照</small>'
+      : "") +
     "</td></tr>"
   );
 }
@@ -617,6 +681,9 @@ function render() {
       : tab === "vulns"
         ? "目标包含 CVE、未编号环境与台账场景。共享脚本的结果归于场景；同包验证按完整 JAR SHA-256 核对。"
         : "规则 ID 已按目录归并别名。漏洞关联来自台账，正常应用的触发关系来自归档事件。";
+  const policy = tab === "vulns" && D.policyComparisons?.[sha];
+  $("policy-review").hidden = !policy;
+  $("policy-review").innerHTML = policy ? policyOverview(policy) : "";
   const labels =
     tab === "apps"
       ? ["应用", "基线 / 防护测试项", "防护组事件", "对照判定"]
@@ -924,6 +991,7 @@ function caseBlock(id, withTargets = false) {
         )
       : "") +
     (table || '<p class="hint">缺少该场景的运行汇总。</p>') +
+    casePolicyDetail(id) +
     (c.observations.length
       ? "<h3>历史事件（未绑定候选）</h3>" +
         c.observations

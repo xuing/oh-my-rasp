@@ -63,6 +63,8 @@ The runner can also write `RUN/APP/verification.json` and a version-named copy b
 
 The vulnerability view reads [the Vulhub ledger](../../docs/development/vulhub-coverage.md). The [rule registry](../../java-agent/rules/registry.json) resolves known aliases. A multi-target ledger row retains the rules associated with the entire row. Acceptance reports describe whole scripts, including legacy and boundary scripts. For a same-candidate receipt the summary must specify the complete agent SHA-256 in the result or run metadata. Historical observations from shared logs retain their shared status. In the application view the XML comparison and observed rule events describe separate aspects of a run.
 
+A candidate's `checks/retained-policy-comparison/comparison.json` appears in the vulnerability view. The reader checks the candidate JAR and the build manifest, recomputes the offline totals from the reported decision rows, and links historical observations to existing ledger scenarios. The panel reports candidate-bound runner receipts separately. Offline comparisons never create run receipts, successful tests or actual blocking events. The same separation applies in the portable snapshot.
+
 Only the HTML and the normalized JSON snapshot have HTTP routes. The portable file contains projected counts, identifiers and source references. It omits event payloads, console output, test names, filesystem paths outside the upstream catalogue, and human-entered experiment labels.
 
 ```sh

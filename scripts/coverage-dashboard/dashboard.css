@@ -269,6 +269,24 @@ input {
   color: #415d52;
   font-size: 12px;
 }
+.policy-review {
+  margin: 0 18px 14px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.policy-review h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.policy-review p,
+.policy-review details {
+  margin: 4px 0;
+  font-size: 13px;
+}
+.policy-review dd {
+  overflow-wrap: anywhere;
+}
+
 .summary {
   display: flex;
   align-items: center;
