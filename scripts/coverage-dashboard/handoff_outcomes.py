@@ -22,7 +22,8 @@ def require(check):
 
 
 class Handoff:
-    def __init__(self):
+    def __init__(self, projector=None):
+        self.projector = projector or project
         self.cache = {}
         self.watched = set()
 
@@ -39,7 +40,7 @@ class Handoff:
                 if old and all(stamp(p) == version for p, version in old[0].items()):
                     deps, sha, view = old
                 else:
-                    sha, view = project(path, archive, track)
+                    sha, view = self.projector(path, archive, track)
                     require(all(stamp(p) == version for p, version in deps.items()))
                 views[sha] = view
                 cache[path] = (deps, sha, view)

@@ -14,6 +14,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import rule_retention
 import handoff_outcomes
 import application_observations
 import pair_receipts
@@ -486,7 +487,14 @@ class DashboardData:
         self.empty_junit_inputs = set()
         self.observations = application_observations.Observations()
         self.handoff = handoff_outcomes.Handoff()
+        self.retention = handoff_outcomes.Handoff(self.rule_retention_view)
         self.parser_stamp = None
+
+    def rule_retention_view(self, folder, archive, track):
+        for name in ("registry", "general", "product"):
+            track(self.repo/"java-agent/rules"/(name+".json"))
+        _, aliases = registry(self.repo)
+        return rule_retention.load(folder, archive, track, self.repo, aliases)
 
     def candidate_files(self, pattern):
         # During a move, an archive can hold old flat directories alongside candidates/.
@@ -518,6 +526,7 @@ class DashboardData:
         handoff = self.candidate_files(
             "*/checks/historical-application-outcomes/handoff-failed-tests.json"
         )
+        retention = self.candidate_files("*/checks/handoff-rule-cases")
         others = self.candidate_files("fix*/corpus-progress.json")
         summaries = runner_summaries(self.archive, self.report_dirs)
         index = self.archive / "jvm-evidence/index.sqlite3"
@@ -554,6 +563,8 @@ class DashboardData:
             *observations,
             *handoff,
             *sorted(self.handoff.watched),
+            *retention,
+            *sorted(self.retention.watched),
             *sorted(self.observations.watched),
             *comparisons,
             *(p for f in comparisons for p in sorted(f.parent.glob("original-*.json"))),
@@ -578,6 +589,7 @@ class DashboardData:
             comparisons,
             observations,
             handoff,
+            retention,
         )
 
     def build(self, sources):
@@ -592,6 +604,7 @@ class DashboardData:
             comparisons,
             observations,
             handoff,
+            retention,
         ) = sources
         parser_stamp = (
             stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
@@ -754,6 +767,9 @@ class DashboardData:
         old_tests, invalid = self.handoff.collect(handoff, self.archive, stamp)
         if invalid:
             notices.append("有历史应用用例对照未通过来源核验。")
+        retained, invalid = self.retention.collect(retention, self.archive, stamp)
+        if invalid:
+            notices.append("一份交接规则用例清单与当前源码或候选回执未能匹配。")
         offline_policies = {}
         for path in comparisons:
             try:
@@ -785,6 +801,7 @@ class DashboardData:
             "supplemental": supplemental,
             "policyComparisons": offline_policies,
             "handoffCases": old_tests,
+            "retainedRuleCases": retained,
             "default": default,
             "scope": scope,
             "warnings": notices,

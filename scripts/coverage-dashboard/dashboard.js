@@ -1167,6 +1167,36 @@ function vulnDetail(id) {
   }
   return body;
 }
+function retainedCaseDetail(id) {
+  const catalogue = D.retainedRuleCases?.[sha],
+    r = catalogue?.rules[id];
+  if (!r) return "";
+  return box(
+    "Devin 交接规则用例",
+    facts([
+      ["交接时的用例", fmt(r.total) + " 条"],
+      ["当前源码逐条一致", fmt(r.identical || 0) + " 条"],
+      ["当前套件缺少原用例", fmt(r.missing || 0) + " 条"],
+      ...(r.changed ? [["同名但定义已变", fmt(r.changed) + " 条"]] : []),
+      ...(r.restored
+        ? [["核验提交较父提交补回的原定义", fmt(r.restored) + " 条"]]
+        : []),
+      ...(r.decisionOnly
+        ? [["缺失用例中另有末端策略对照", fmt(r.decisionOnly) + " 条"]]
+        : []),
+      ["已核对的源码提交", catalogue.sourceRevision.slice(0, 12)],
+    ]) +
+      '<p class="hint">整组交接 ' +
+      fmt(catalogue.total) +
+      " 条，当前逐条一致 " +
+      fmt(catalogue.identical) +
+      " 条，原用例缺失 " +
+      fmt(catalogue.missing) +
+      ' 条。<a target="_blank" rel="noopener noreferrer" href="https://github.com/xuing/oh-my-rasp/actions/runs/' +
+      encodeURIComponent(catalogue.hostedRun) +
+      '">该提交的规则用例套件在 CI 通过</a>。</p>',
+  );
+}
 function ruleDetail(id) {
   const r = D.rules[id],
     as = ruleApps(id),
@@ -1200,6 +1230,7 @@ function ruleDetail(id) {
             "</p></details>"
           : ""),
     ) +
+    retainedCaseDetail(id) +
     (D.policyComparisons?.[sha]?.rules?.[id]
       ? box(
           "离线策略对照",
