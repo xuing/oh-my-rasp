@@ -594,7 +594,35 @@ image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
 docker_socket = "test"
 testcontainers_api = "1.32"
-prepare = "./gradlew --no-daemon --no-build-cache :quartz:compileTestJava"
+fresh_prepare = true
+# Preserve the original startup exception and clear only its failed fixture from the JDBC cache.
+prepare = '''
+set -eu
+git apply - <<'PATCH'
+--- a/quartz/src/test/java/org/quartz/impl/jdbcjobstore/JdbcQuartzTestUtilities.java
++++ b/quartz/src/test/java/org/quartz/impl/jdbcjobstore/JdbcQuartzTestUtilities.java
+@@ -200,7 +200,17 @@
+
+         TestContainerEmbeddedConnectionProvider(String jdbcUrl) throws SQLException {
+             this.jdbcUrl = jdbcUrl;
+-            this.conn = DriverManager.getConnection(this.jdbcUrl);
++            try {
++                this.conn = DriverManager.getConnection(this.jdbcUrl);
++            } catch (org.testcontainers.containers.ContainerLaunchException startup) {
++                // The JDBC driver cached this URL before starting its container. A later test needs a fresh one.
++                try {
++                    org.testcontainers.jdbc.ContainerDatabaseDriver.killContainer(this.jdbcUrl);
++                } catch (RuntimeException cleanup) {
++                    startup.addSuppressed(cleanup);
++                }
++                throw startup;
++            }
+
+             Statement statement = conn.createStatement();
+             if(jdbcUrl.contains("sqlserver")) {
+PATCH
+./gradlew --no-daemon --no-build-cache :quartz:compileTestJava
+'''
 test = "./gradlew --no-daemon --continue --no-build-cache :quartz:test"
 timeout_minutes = 45
 min_tests = 300
