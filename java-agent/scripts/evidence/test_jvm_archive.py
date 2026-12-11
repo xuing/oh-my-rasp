@@ -100,6 +100,22 @@ class JvmArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
             evidence.offline(archive.path, ["sample"], None)
 
+    def test_generated_archives_use_store_when_system_temp_is_unavailable(self):
+        (self.src / "Report.class").write_bytes(b"report")
+        with patch.object(tempfile, "tempdir", str(self.base / "unavailable")):
+            digest = evidence.class_directory(self.root, self.src)
+            self.assertEqual(evidence.class_directory(self.root, self.src), digest)
+            fixture = corpus.fixture_receipt(self.src, "*.class", self.root)
+            self.assertTrue(evidence.verify_fixture(self.root, fixture).is_file())
+            obj = evidence.object_path(self.root, digest)
+            with zipfile.ZipFile(obj) as archive:
+                self.assertEqual(archive.read("Report.class"), b"report")
+            obj.write_bytes(b"incomplete")
+            with self.assertRaisesRegex(ValueError, "Stored archive checksum mismatch"):
+                evidence.class_directory(self.root, self.src)
+        self.assertEqual(list(self.root.glob(".classes-*")), [])
+        self.assertEqual(list(self.root.glob(".fixture-*")), [])
+
     def test_prepared_input_zip_survives_checkout_removal_and_reuses_bytes(self):
         data = self.src / "seed"
         table = data / "nested" / "table.bin"

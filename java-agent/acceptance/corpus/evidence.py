@@ -83,6 +83,19 @@ def save_object(store, path):
     return digest
 
 
+def publish_staged_archive(store, path):
+    """Move a finished ZIP from a private directory on the evidence filesystem into the object store."""
+    digest = sha256(path)
+    dest = object_path(store, digest)
+    if dest.exists():
+        if sha256(dest) != digest:
+            raise ValueError(f"Stored archive checksum mismatch: {dest}")
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        path.replace(dest)
+    return digest
+
+
 def read_fixture(relative, files, archive=None):
     checksum = hashlib.sha256()
     count, size = 0, 0
@@ -139,7 +152,7 @@ def tracked_source(src, store):
         return {"state": "unavailable"}
     command = ["git", "--no-optional-locks", "-C", str(src)]
     head = subprocess.check_output([*command, "rev-parse", "--verify", "HEAD"], text=True).strip()
-    with tempfile.NamedTemporaryFile() as patch:
+    with tempfile.NamedTemporaryFile(dir=store, prefix=".source-") as patch:
         subprocess.run([*command, "diff", "--no-ext-diff", "--no-textconv", "--binary", "--full-index",
                         "--no-color", "--no-renames", "--ignore-submodules=dirty", "--src-prefix=a/",
                         "--dst-prefix=b/", head, "--"], stdout=patch, check=True)
@@ -149,14 +162,14 @@ def tracked_source(src, store):
 
 
 def class_directory(store, root):
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=store, prefix=".classes-") as tmp:
         archive = Path(tmp) / "classes.jar"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as target:
             for p in sorted(root.rglob("*.class")):
                 safe_file(root, p.relative_to(root).as_posix())
                 entry = zipfile.ZipInfo(p.relative_to(root).as_posix())
                 target.writestr(entry, p.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
-        return save_object(store, archive)
+        return publish_staged_archive(store, archive)
 
 
 def runtime_image_receipt(store, key, receipt_sha):

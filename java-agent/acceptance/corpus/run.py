@@ -492,17 +492,17 @@ def fixture_files(src: Path, relative: str):
 
 def fixture_receipt(src: Path, relative: str, store: Path | None = None) -> dict:
     """Identify the initial data files and optionally retain their exact contents."""
-    from evidence import read_fixture, save_object
+    from evidence import publish_staged_archive, read_fixture
     files = fixture_files(src, relative)
     if store is None:
         receipt = read_fixture(relative, files)
     else:
         import zipfile
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir=store, prefix=".fixture-") as tmp:
             path = Path(tmp) / "fixture.zip"
             with zipfile.ZipFile(path, "w") as archive:
                 receipt = read_fixture(relative, files, archive)
-            receipt["zip_sha256"] = save_object(store, path)
+            receipt["zip_sha256"] = publish_staged_archive(store, path)
     return receipt
 
 
