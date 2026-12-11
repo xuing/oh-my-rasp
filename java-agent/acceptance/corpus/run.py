@@ -39,6 +39,9 @@ attack; nothing here decides that.
 With an explicit JAR, the report requires a clean block arm for every selected app from that exact
 artifact. Missing or older measurements remain visible, and the process exits nonzero.
 
+With local archiving enabled, evidence.py rechecks saved inputs without running Docker or the app.
+See README.md in this directory for capture options and the offline command.
+
 Checkouts and each app's home directory (Maven and Gradle caches) live under
 ${OHMYRASP_CORPUS_CACHE:-~/.cache/ohmyrasp-corpus}; --purge removes an app's after its arms.
 """
@@ -52,6 +55,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import sys
@@ -196,7 +200,7 @@ def docker_api_for_tests(default: str, socket: Path) -> str:
 
 
 def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, str], src: Path, out: Path,
-               agent: Path | None, timeout_s: int) -> dict:
+               agent: Path | None, timeout_s: int, archive=None) -> dict:
     home = CACHE / "home" / app["name"]
     home.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
@@ -216,10 +220,25 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
             env = {**env, "JAVA_TOOL_OPTIONS": env["JAVA_TOOL_OPTIONS"] + f" -Dapi.version={client_api}"}
     if agent is not None:
         args += ["-v", f"{agent}:/ohmyrasp/agent.jar:ro"]
+    entrypoint = 'unset MAVEN_CONFIG; exec bash -c "$CORPUS_COMMAND"'
+    if archive:
+        diagnostics = out / "jvm"
+        diagnostics.mkdir()
+        args += ["-v", f"{archive.path / 'collector/jvm-observe.sh'}:/ohmyrasp/observe.sh:ro"]
+        entrypoint = 'bash /ohmyrasp/observe.sh & ' + entrypoint
+        if archive.jfr:
+            (diagnostics / "jfr").mkdir()
+            (diagnostics / "repository").mkdir()
+            args += ["-v", f"{archive.path / 'collector/jvm-evidence.jfc'}:/ohmyrasp/corpus.jfc:ro"]
+            recording = ("-XX:StartFlightRecording=name=corpus,settings=/ohmyrasp/corpus.jfc,"
+                         "dumponexit=true,maxsize=64m,filename=/ohmyrasp/out/jvm/jfr/ "
+                         "-XX:FlightRecorderOptions=repository=/ohmyrasp/out/jvm/repository "
+                         "-XX:ErrorFile=/ohmyrasp/out/jvm/hs_err_pid%p.log")
+            env = {**env, "JAVA_TOOL_OPTIONS": env["JAVA_TOOL_OPTIONS"] + " " + recording}
     for key, value in env.items():
         args += ["-e", f"{key}={value}"]
     image_id = user_image(app["image"], app.get("chromium", False))
-    args += [*app["docker_args"], image_id, "-c", 'unset MAVEN_CONFIG; exec bash -c "$CORPUS_COMMAND"']
+    args += [*app["docker_args"], image_id, "-c", entrypoint]
     console = out / f"{phase}.console.log"
     started = time.monotonic()
     timed_out = False
@@ -229,14 +248,33 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
         # platform manifest. Ask the engine which manifest this container actually uses.
         info = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]
         manifest = (info.get("ImageManifestDescriptor") or {}).get("digest")
+        if archive:
+            archive.record_image(image_id, manifest)
+            config = info["HostConfig"]
+            metadata = {"id": container, "image_id": image_id, "image_manifest": manifest,
+                        "hostname": info["Config"]["Hostname"], "platform": info.get("Platform"),
+                        "limits": {k: config.get(k) for k in ("Memory", "MemorySwap", "NanoCpus", "PidsLimit", "CpusetCpus")},
+                        "jvm_options": env["JAVA_TOOL_OPTIONS"], "phase": phase, "arm": marker}
+            (out / "container.json").write_text(json.dumps(metadata, indent=2) + "\n")
+            started = time.monotonic()
         with console.open("wb") as log:
             process = subprocess.Popen(["docker", "start", "-a", container], stdout=log, stderr=subprocess.STDOUT)
             try:
                 code = process.wait(timeout=timeout_s)
             except subprocess.TimeoutExpired:
                 timed_out = True
+                if archive:
+                    try:
+                        subprocess.run(["docker", "exec", container, "bash", "/ohmyrasp/observe.sh", "timeout"],
+                                       stdout=log, stderr=subprocess.STDOUT, timeout=12)
+                    except subprocess.TimeoutExpired:
+                        pass
                 subprocess.run(["docker", "kill", container], capture_output=True)
                 code = process.wait()
+        if archive:
+            state = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]["State"]
+            metadata["state"] = {k: state.get(k) for k in ("StartedAt", "FinishedAt", "ExitCode", "OOMKilled", "Error")}
+            (out / "container.json").write_text(json.dumps(metadata, indent=2) + "\n")
     finally:
         subprocess.run(["docker", "rm", "-f", "-v", container], check=True, stdout=subprocess.DEVNULL)
     return {"image_id": image_id, "image_manifest": manifest, "testcontainers_api": client_api, "exit_code": code, "timed_out": timed_out,
@@ -398,19 +436,28 @@ def fixture_receipt(src: Path, relative: str) -> dict:
     return {"path": relative, "sha256": digest.hexdigest(), "file_count": count, "bytes": size}
 
 
-def run_arm(app: dict, arm: str, src: Path, agent: Path | None) -> dict:
+def run_arm(app: dict, arm: str, src: Path, agent: Path | None, archive=None) -> dict:
+    def measure(workspace, fixture=None):
+        if archive is None:
+            return measure_arm(app, arm, workspace, agent, fixture)
+        try:
+            return measure_arm(app, arm, workspace, agent, fixture, archive=archive)
+        finally:
+            archive.capture(app["name"], arm, RESULTS / app["name"] / arm,
+                            report_files(workspace, app["reports"]), workspace, CACHE / "home" / app["name"])
+
     relative = app.get("prepared_fixture")
     if not relative:
-        return measure_arm(app, arm, src, agent)
+        return measure(src)
     # Tests can mutate seeded databases or compiled artifacts in the prepared checkout.
     # Keep the prepared checkout as a template; both tests see /work/src inside Docker.
     with tempfile.TemporaryDirectory(prefix=app["name"] + "-arm-", dir=CACHE) as tmp:
         workspace = Path(tmp) / "src"
         shutil.copytree(src, workspace, symlinks=True)
-        return measure_arm(app, arm, workspace, agent, fixture_receipt(workspace, relative))
+        return measure(workspace, fixture_receipt(workspace, relative))
 
 
-def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dict | None = None) -> dict:
+def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dict | None = None, archive=None) -> dict:
     out = RESULTS / app["name"] / arm
     if out.exists():
         shutil.rmtree(out)
@@ -422,7 +469,7 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
     factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
     identity = agent_identity(agent) if arm in AGENT_ARMS else None
     run = docker_run(app, "test", arm, app["test"], arm_environment(arm), src, out,
-                     agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor))
+                     agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor), archive=archive)
     files = report_files(src, app["reports"])
     totals, status, file_counts = parse_reports(files, arm, src)
     events = parse_events(out / "events.jsonl")
@@ -430,6 +477,8 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
     summary = {
         "app": app["name"], "arm": arm, "ref": app["ref"], "image": app["image"], "java": app["java"],
         "command": app["test"], **run,
+        "jvm_capture": ("jfr" if archive.jfr else "sampled") if archive else "none",
+        "capture_signature": archive.capture_signature if archive else None,
         "tests": {**totals, "report_files": len(files), **file_counts},
         "agent": {"starts": events["starts"], "startup_versions": events["startup_versions"],
                   "startup_modes": events["startup_modes"], **launcher,
@@ -531,6 +580,9 @@ def compare(app: dict, arm: str) -> dict | None:
     elif app.get("testcontainers_api") and (not base_summary.get("testcontainers_api")
             or base_summary["testcontainers_api"] != summary.get("testcontainers_api")):
         verdict = "unmatched-docker-api"
+    elif (base_summary.get("jvm_capture", "none") != summary.get("jvm_capture", "none")
+          or base_summary.get("capture_signature") != summary.get("capture_signature")):
+        verdict = "different-jvm-capture"
     elif summary.get("agent_changed"):
         verdict = "agent-changed"
     elif not base_image or not arm_image:
@@ -627,6 +679,10 @@ def main() -> None:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--json", action="store_true", help="with --report: the rows as JSON")
+    parser.add_argument("--archive-dir", type=Path, help="parent for immutable local run directories (git config ohmyrasp.evidenceDir)")
+    parser.add_argument("--label", help="human-readable experiment label in the local archive and SQLite index")
+    parser.add_argument("--jfr", action=argparse.BooleanOptionalAction, default=None,
+                        help="record each HotSpot JVM when archiving (git config ohmyrasp.evidenceJfr)")
     options = parser.parse_args()
     apps = load_apps()
     if options.list:
@@ -648,25 +704,81 @@ def main() -> None:
     agent = (options.agent or DEFAULT_AGENT).resolve()
     if any(arm in AGENT_ARMS for arm in arms) and not agent.is_file():
         fail(f"no agent JAR at {agent}; build :agents:all:agentAllJar or pass --agent")
-    for name in options.app:
-        if name not in apps:
-            fail(f"no app {name!r} in apps.toml")
-        app = apps[name]
-        src = checkout(app)
-        if app["prepare"] and not options.skip_prepare:
-            prepared = docker_run(app, "prepare", "prepare", app["prepare"], arm_environment("prepare"), src,
-                                  RESULTS / name / "prepare", None, app["timeout_minutes"] * 60 * 2)
-            if prepared["exit_code"] != 0:
-                fail(f"{name}: prepare failed ({prepared['exit_code']}), see {prepared['console']}")
-        for arm in arms:
-            summary = run_arm(app, arm, src, agent)
-            print(f"{name} {arm}: exit {summary['exit_code']}, {summary['tests']['total']} testcases, "
-                  f"{summary['tests']['failed']} failed, agent starts {summary['agent']['starts']}, "
-                  f"{sum(group['count'] for group in summary['detections'])} detections, "
-                  f"{summary['seconds']} s")
-        if options.purge:
-            for path in (src, CACHE / "home" / name):
-                shutil.rmtree(path, ignore_errors=True)
+    if set(options.app) - apps.keys():
+        fail("unknown app in selection")
+    if len(set(arms)) != len(arms) or len(set(options.app)) != len(options.app):
+        fail("select each app and arm once per run")
+    root = options.archive_dir
+    if root is None:
+        configured = subprocess.run(["git", "config", "--path", "--get", "ohmyrasp.evidenceDir"],
+                                    cwd=HERE, capture_output=True, text=True, check=False)
+        if configured.returncode == 0:
+            root = Path(configured.stdout.strip())
+    else:
+        root.mkdir(parents=True, exist_ok=True)
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    from evidence import Archive, lock_app
+    archive = None
+    if root is not None:
+        if not root.is_dir():
+            fail(f"configured evidence directory unavailable: {root}")
+        for name in options.app:
+            volatile = (RESULTS / name, CACHE / "src" / name, CACHE / "home" / name)
+            if any(root.resolve().is_relative_to(folder.resolve()) for folder in volatile):
+                fail("archive outside the checkout, app cache and live result directories, which may be removed")
+        jfr = options.jfr
+        if jfr is None:
+            setting = subprocess.run(["git", "config", "--bool", "--get", "ohmyrasp.evidenceJfr"],
+                                     cwd=HERE, capture_output=True, text=True, check=False)
+            jfr = setting.stdout.strip() == "true"
+        archive = Archive(root, MANIFEST, agent if any(a in AGENT_ARMS for a in arms) else None,
+                          options.app, arms, jfr=jfr)
+        archive.meta["label"] = options.label
+        archive.meta["runner_head"] = git("rev-parse", "HEAD", cwd=HERE)
+        archive.finish("collecting")
+        print("JVM evidence:", archive.path, flush=True)
+    elif options.jfr or options.label:
+        fail("--jfr and --label need an archive destination")
+    try:
+        for name in options.app:
+            with lock_app(name, RESULTS, CACHE):
+                app = apps[name]
+                src = checkout(app)
+                if app["prepare"] and not options.skip_prepare:
+                    out = RESULTS / name / "prepare"
+                    if out.exists():
+                        shutil.rmtree(out)
+                    try:
+                        prepared = docker_run(app, "prepare", "prepare", app["prepare"], arm_environment("prepare"),
+                                              src, out, None, app["timeout_minutes"] * 120, archive=archive)
+                    finally:
+                        if archive and out.exists():
+                            archive.capture(name, "prepare", out, src=src, home=CACHE / "home" / name)
+                    if prepared["exit_code"] != 0:
+                        fail(f"{name}: prepare failed ({prepared['exit_code']}), see {prepared['console']}")
+                for arm in arms:
+                    summary = run_arm(app, arm, src, agent, archive=archive)
+                    print(f"{name} {arm}: exit {summary['exit_code']}, {summary['tests']['total']} testcases, "
+                          f"{summary['tests']['failed']} failed, agent starts {summary['agent']['starts']}, "
+                          f"{sum(g['count'] for g in summary['detections'])} detections, {summary['seconds']} s")
+                if options.purge:
+                    for path in (src, CACHE / "home" / name):
+                        shutil.rmtree(path, ignore_errors=True)
+    except BaseException:
+        if archive:
+            archive.finish("interrupted")
+        raise
+    else:
+        if archive:
+            archive.finish("complete")
+    finally:
+        if archive:
+            from evidence_index import refresh
+            try:
+                refresh(archive.store)
+            except (OSError, ValueError, KeyError, sqlite3.Error) as err:
+                print(f"corpus: evidence saved at {archive.path}; index refresh failed: {err}", file=sys.stderr)
 
 
 if __name__ == "__main__":

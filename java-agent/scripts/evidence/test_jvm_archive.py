@@ -1,0 +1,132 @@
+"""Local JVM evidence must remain usable after the original checkout and container disappear."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+HERE = Path(__file__).resolve().parents[2] / "acceptance" / "corpus"
+sys.path.insert(0, str(HERE))
+import evidence
+import evidence_index
+import run as corpus
+
+
+class JvmArchiveTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.root = self.base / "store"
+        self.root.mkdir()
+        self.src = self.base / "src"
+        self.src.mkdir()
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.jar = self.base / "candidate.jar"
+        self.jar.write_bytes(b"fixture")
+        self.manifest = self.base / "apps.toml"
+        self.manifest.write_text('[[app]]\nname="sample"\nwhat="reports"\nrepo="local"\nref="' + '1'*40
+                                 + '"\nimage="image"\njava=8\ntest="check"\nmin_tests=1\n')
+
+    def capture(self):
+        archive = evidence.Archive(self.root, self.manifest, self.jar, ["sample"], ["baseline", "block"])
+        classdir = self.src / "target/classes/example"
+        classdir.mkdir(parents=True)
+        (classdir / "Report.class").write_bytes(bytes.fromhex("cafebabe00000034"))
+        xml = self.src / "report.xml"
+        for arm in ("baseline", "block"):
+            out = self.base / arm
+            out.mkdir()
+            xml.write_text(f'<testsuite hostname="corpus-{arm}"><properties><property name="user.dir" value="/work/src"/>'
+                           '<property name="java.class.path" value="target/classes:/unavailable"/></properties>'
+                           '<testcase classname="Example" name="report"/></testsuite>')
+            totals, statuses, counts = corpus.parse_reports([xml], arm, self.src)
+            events = out / "events.jsonl"
+            if arm == "block":
+                events.write_text(json.dumps({"event": "ohmyrasp-java8-agent-start", "java_version": "1.8.0_472",
+                                               "startup_mode": "block", "timestamp": 1700000000000}) + '\n')
+            parsed = corpus.parse_events(events)
+            detections = parsed.pop("detections")
+            parsed.update(start_failed=0, skipped=0, launcher_samples=[])
+            summary = {"app":"sample", "arm":arm, "tests":{**totals, **counts, "report_files":1}, "image":"image",
+                       "ref":"1"*40, "command":"check", "seconds":1.0, "timed_out":False, "exit_code":0,
+                       "image_id":"same-image", "agent":parsed, "detections":detections,
+                       "identity":{"sha256":evidence.sha256(self.jar)} if arm == "block" else None}
+            evidence.write_json(out / "summary.json", summary)
+            evidence.write_json(out / "tests.json", statuses)
+            (out / "test.console.log").write_text("ordinary report\n")
+            archive.capture("sample", arm, out, [xml], self.src, self.home)
+        archive.finish("complete")
+        return archive
+
+    def test_recheck_class_and_sqlite_without_original_files(self):
+        a = self.capture()
+        (self.src / "report.xml").unlink()
+        (self.src / "target/classes/example/Report.class").unlink()
+        self.jar.unlink()
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = evidence.offline(a.path, [], True, "example.Report")
+        self.assertEqual(result["comparisons"][0]["verdict"], "clean")
+        self.assertEqual(result["verified_classpath_objects"], 1)
+        for side in ("baseline", "block"):
+            key = "sample/" + side
+            self.assertEqual(result["recomputed_from"][key]["tests"], "JUnit XML")
+            headers = result["class_lookup"]["providers_in_saved_artifacts"][key][0]["classes"]
+            self.assertEqual(headers[0]["major"], 52)
+            self.assertTrue(all(result["recomputed_from"][key]["agreement"].values()))
+        counts = evidence_index.refresh(self.root)
+        self.assertEqual((counts["phases"], counts["test_cases"], counts["events"]), (2, 2, 1))
+        self.assertEqual(evidence_index.refresh(self.root), counts)
+        with self.assertRaises(sqlite3.Error):
+            evidence_index.query(self.root, "DELETE FROM phases")
+        (self.root / "index.sqlite3").unlink()
+        self.assertEqual(evidence_index.rebuild(self.root), counts)
+
+    def test_altered_source_is_detected_and_previous_catalog_survives(self):
+        a = self.capture()
+        evidence_index.rebuild(self.root)
+        catalog = evidence.sha256(self.root / "index.sqlite3")
+        (a.path / "sample/block/events.jsonl").write_text("{}\n")
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            evidence.offline(a.path, ["sample"], True)
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            evidence_index.rebuild(self.root)
+        self.assertEqual(evidence.sha256(self.root / "index.sqlite3"), catalog)
+
+    def test_incomplete_run_and_immutable_phase(self):
+        a = self.capture()
+        with self.assertRaises(FileExistsError):
+            a.capture("sample", "block", self.base / "block")
+        b = evidence.Archive(self.root, self.manifest, self.jar, ["sample"], ["baseline", "block"])
+        b.capture("sample", "baseline", self.base / "baseline")
+        b.finish("interrupted")
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = evidence.offline(b.path, [], True)
+        self.assertEqual(result["missing_phases"], ["sample/block"])
+        self.assertEqual(result["recomputed_from"]["sample/baseline"]["tests"], "saved statuses")
+        self.assertEqual(result["comparisons"][0]["verdict"], "not-run")
+        with self.assertRaises(ValueError):
+            evidence.safe_file(a.path, "../outside")
+
+    def test_recording_settings_cannot_be_mixed_in_a_comparison(self):
+        archive = self.capture()
+        p = archive.path / "sample/block/summary.json"
+        sample = json.loads(p.read_bytes())
+        sample["jvm_capture"] = "jfr"
+        evidence.write_json(p, sample)
+        with patch.object(corpus, "RESULTS", archive.path), patch.object(corpus, "MANIFEST", self.manifest):
+            self.assertEqual(corpus.compare(corpus.load_apps()["sample"], "block")["verdict"], "different-jvm-capture")
+
+    def test_multi_release_class_artifact_is_passive(self):
+        lib = self.base / "versions.jar"
+        with zipfile.ZipFile(lib, "w") as f:
+            f.writestr("example/R.class", bytes.fromhex("cafebabe00000034"))
+            f.writestr("META-INF/versions/17/example/R.class", bytes.fromhex("cafebabe0000003d"))
+        rows = evidence.class_headers(lib, "example.R")
+        self.assertEqual([(v["major"], v["versioned_directory"]) for v in rows], [(52,None),(61,"17")])
