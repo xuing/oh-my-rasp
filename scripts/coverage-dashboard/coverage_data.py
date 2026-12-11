@@ -532,6 +532,9 @@ class DashboardData:
             *observations,
             *sorted(self.observations.watched),
             *comparisons,
+            *(p for f in comparisons for p in sorted(f.parent.glob("original-*.json"))),
+            *(p for f in comparisons for p in sorted((f.parent.parent / "advisory-observations").glob("*.json"))
+              if valid_sha(p.stem)),
             *(
                 f.parents[2] / name
                 for f in comparisons

@@ -146,6 +146,33 @@ class PolicyComparisonTest(unittest.TestCase):
         self.assertEqual(wrong["cases"][case]["receipts"][self.sha]["last"], ["failed"])
         self.assertTrue(any("策略对照" in n for n in wrong["warnings"]))
 
+    def test_recovery_is_bound_to_original_report_and_exact_added_observations(self):
+        self.data["shard_sha256"] = ["7" * 64]
+        previous = save(self.path, self.data)
+        self.path.with_name("original-" + previous + ".json").write_bytes(self.path.read_bytes())
+        name = "activemq/java17.sh"
+        added = self.data["cohort"][self.script]["observations"][:1]
+        self.data["cohort"][name]["observations"] = added
+        self.data["counts"]["cases_with_stored_rule_actions"] += 1
+        cases = {n: {"fingerprint": "3" * 24, "script_sha256": "4" * 64, "shard_sha256": "7" * 64}
+                 for n in self.data["cohort"]}
+        encoded = (json.dumps(added, sort_keys=True, indent=2) + "\n").encode()
+        cases[name]["observations_sha256"] = hashlib.sha256(encoded).hexdigest()
+        receipt = {"original_report_sha256": previous, "cases": cases, "recovered_cases": [name], "missing_cases": [],
+                   "historical_jar_sha256": self.data["archived_jar_sha256"], "candidate_sha256": self.sha}
+        raw = json.dumps(receipt).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        path = self.path.parent.parent / "advisory-observations" / (digest + ".json")
+        path.parent.mkdir()
+        path.write_bytes(raw)
+        self.data.update(original_report_sha256=previous, recovery_sha256=digest)
+        save(self.path, self.data)
+        self.assertEqual(2, read(self.path, script_id, self.ids, {})[1]["fingerprintedCases"])
+        self.data["cohort"][name]["observations"] = [{**added[0], "archived_action": "log"}]
+        save(self.path, self.data)
+        with self.assertRaises(ValueError):
+            read(self.path, script_id, self.ids, {})
+
     def test_incomplete_duplicate_or_misbound_comparisons_are_rejected(self):
         rows = self.data["policy_comparisons"]
         for replacement in (rows[:-1], [rows[0], *rows[:-1]]):

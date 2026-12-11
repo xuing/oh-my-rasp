@@ -30,6 +30,45 @@ def decision(value):
     return tuple(value)
 
 
+def recovery(path, doc):
+    if "recovery_sha256" not in doc:
+        require("original_report_sha256" not in doc)
+        return {}
+    prior, receipt = doc["original_report_sha256"], doc["recovery_sha256"]
+    require(SHA.fullmatch(prior) and SHA.fullmatch(receipt))
+    def bound(file, expected):
+        require(file.resolve().is_relative_to(path.parents[2].resolve()))
+        raw = file.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == expected)
+        return json.loads(raw)
+    original = bound(path.parent / ("original-" + prior + ".json"), prior)
+    observed = bound(path.parent.parent / "advisory-observations" / (receipt + ".json"), receipt)
+    require(observed["original_report_sha256"] == prior)
+    for key in ("candidate_sha256", "archived_jar_sha256", "shard_sha256"):
+        require(doc[key] == original[key])
+    require(observed["candidate_sha256"] == doc["candidate_sha256"]
+            and observed["historical_jar_sha256"] == doc["archived_jar_sha256"])
+    require(set(doc["cohort"]) == set(original["cohort"]) == set(observed["cases"]))
+    recovered = set()
+    for name, row in original["cohort"].items():
+        final = doc["cohort"][name]
+        require(final["original_runner_status"] == row["original_runner_status"])
+        if not row["observations"] and final["observations"]:
+            recovered.add(name)
+            raw = (json.dumps(final["observations"], indent=2, sort_keys=True) + "\n").encode()
+            require(hashlib.sha256(raw).hexdigest() == observed["cases"][name]["observations_sha256"])
+        else:
+            require(row["observations"] == final["observations"])
+        proof = observed["cases"][name]
+        require(proof["shard_sha256"] in doc["shard_sha256"] and SHA.fullmatch(proof["script_sha256"])
+                and re.fullmatch("[0-9a-f]{24}", proof["fingerprint"]))
+        if "setup_output_sha256" in proof:
+            require(SHA.fullmatch(proof["setup_output_sha256"]))
+    require(recovered == set(observed["recovered_cases"]))
+    require({n for n,r in doc["cohort"].items() if not r["observations"]} == set(observed["missing_cases"]))
+    return observed["cases"]
+
+
 def read(path, scenario_id, known_cases, aliases):
     folder = path.parents[2]
     build_path, jar = folder / "build.json", folder / "ohmyrasp-agent-all.jar"
@@ -50,6 +89,7 @@ def read(path, scenario_id, known_cases, aliases):
         require(hashlib.file_digest(stream, "sha256").hexdigest() == sha)
     require(doc["decision_columns"] == ["known_rule", "canonical_id", "outcome"])
 
+    runner_cases = recovery(path, doc)
     decisions = defaultdict(dict)
     unknown = set()
     for row in doc["policy_comparisons"]:
@@ -129,6 +169,7 @@ def read(path, scenario_id, known_cases, aliases):
     return sha, {
         "archivedSha": archived,
         "reportSha": hashlib.sha256(raw).hexdigest(),
+        "fingerprintedCases": len(runner_cases),
         "total": total_cases,
         "observed": observed,
         "pairs": len(covered),

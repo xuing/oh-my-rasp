@@ -169,12 +169,18 @@ def freeze(args):
     if policy_sha != digest:
         raise ValueError("Advisory reference belongs to a different JAR")
     document = json.loads(read_bound(path, info["reportSha"]))
+    runner_cases = policy_comparison.recovery(path, document)
     for name, case in document["cohort"].items():
         observations = case["observations"]
         cases["advisory/" + name] = {
             "status": case["original_runner_status"], "shared_sources": any(x["shared"] for x in observations),
             "observations": sorted({policy_key(x["rule"], x["basis"]) for x in observations}),
         }
+        if name in runner_cases:
+            cases["advisory/" + name]["historical_runner"] = {
+                "jar_sha256": document["archived_jar_sha256"], "fingerprint": runner_cases[name]["fingerprint"],
+                "setup_output_verified": "setup_output_sha256" in runner_cases[name],
+            }
     keys = {key for case in cases.values() for key in case["observations"]}
     expected = policy_table(args.java, jar, keys)
     for row in document["policy_comparisons"]:
@@ -257,6 +263,8 @@ def check(args):
                              reference_run=record.get("run"), rules=sorted({k.partition("|")[0] for k in pairs}),
                              comparisons=8 * len(pairs), changed_pairs=changed,
                              shared_sources=record.get("shared_sources", False))
+        if "historical_runner" in record:
+            results[name]["historical_runner"] = record["historical_runner"]
         if record.get("paired"):
             results[name].update(reference_tests=record["tests"], reference_blocks=record["blocked"])
             if "outcome_changes" in record:

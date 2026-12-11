@@ -99,3 +99,10 @@ Use a full JDK capable of loading the agent classes and running Java source file
 | `no-input` | This case has no retained rule/basis observation. A clean application pair can still have a verified behavior result. |
 
 The default behavior gate requires a passing paired result for every selected case. The [command](offline_acceptance.py) lists its time limit and exit codes in `check --help`. The JSON distinguishes changed results, missing evidence and agreement. Freshly observed findings, hooks and application side effects require additional evidence when the candidate changes.
+
+
+### Recover additional historical advisory observations
+
+[The recovery command](recover_advisory_inputs.py) checks the original runner fingerprints against the pinned script blobs and agent line JARs. It reads existing detection streams from the declared log locations, including supported literal arguments to directory templates. It can also validate the original setup-boundary output against the handoff archive. Run `recover_advisory_inputs.py --help` for its source arguments.
+
+Recovery saves the original policy report by digest, archives evidence in the local candidate directory, re-evaluates both packaged decision cores and atomically publishes the augmented report. Freeze a new pack to use the additional inputs. A case's `historical_runner` field identifies the historical build and runner fingerprint. Its `setup_output_verified` flag records a checked setup-boundary result. The original runner status is preserved even where one version or phase recorded a block.
