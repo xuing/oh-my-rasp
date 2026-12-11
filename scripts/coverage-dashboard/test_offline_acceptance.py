@@ -52,14 +52,22 @@ class AcceptanceTest(unittest.TestCase):
 
     def test_gradle_display_reconciliation_applies_only_to_measured_successful_occurrences(self):
         row = self.pack["cases"]["app/report"]
-        row.update(status="uncompared-tests", run="original")
-        row["gradle_identities"] = dict(status="different-display-labels", run="original",
+        row.update(status="uncompared-tests", run="original", new_failures=[],
+                   outcome_changes={"reports#one": {"baseline": "passed", "observed": None},
+                                    "reports#two": {"baseline": None, "observed": "passed"}})
+        row["gradle_identities"] = dict(schema=replay.GRADLE_IDENTITY_SCHEMA, status="different-display-labels", run="original",
+            matching_gradle_version=True, executed_tasks_confirmed=True,
+            xml_outcome_changes_sha256=replay.sha(replay.cohort_audit.encode(row["outcome_changes"])),
             candidate_sha256=self.pack["reference_sha256"], outcome_counts={arm: {"SUCCESS": 2} for arm in ("baseline", "block")})
         code, report = self.run_cases(["app/report"], self.golden)
         self.assertEqual(0, code)
         measured = report["cases"]["app/report"]
         self.assertEqual(("uncompared-tests", "matched-tests-different-labels"),
                          (measured["reference_status"], measured["behavior"]))
+        for key in ("matching_gradle_version", "executed_tasks_confirmed", "xml_outcome_changes_sha256"):
+            original = row["gradle_identities"].pop(key)
+            self.assertEqual(1, self.run_cases(["app/report"], self.golden)[0])
+            row["gradle_identities"][key] = original
         row["status"] = "command-failed"
         self.assertEqual(1, self.run_cases(["app/report"], self.golden)[0])
         row.update(status="uncompared-tests", blocked=1)

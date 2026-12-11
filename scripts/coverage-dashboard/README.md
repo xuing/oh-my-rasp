@@ -108,15 +108,15 @@ The default behavior gate requires a passing paired result for every selected ca
 
 ### Compare archived Gradle test identities
 
-Use [the Gradle comparison](gradle_identities.py) when XML display names differ. It opens the sealed Gradle binary results and JUnit XML for both arms of the same run. Its isolated reader uses the locally installed Gradle image pinned in the agent Dockerfile. It starts no target JVM or application suite.
+Use [the Gradle comparison](gradle_identities.py) when XML display names differ. It opens the sealed Gradle binary results and JUnit XML for both arms of the same run. Its reader runs inside the locally installed Gradle image pinned in the agent Dockerfile. Supply `--gradle-home` to use a trusted installation that matches the writer inside that image. The only workload inputs mounted in the reader are the result stores. No target application runs.
 
 ```sh
 python3 scripts/coverage-dashboard/gradle_identities.py "$RUN" --app "$APP" --attach-to-pack "$PACK"
 ```
 
-Each Gradle leaf must match the task directory, class, XML display name, outcome and occurrence count in its own arm. The comparison then uses Gradle's test name, including its iteration identifier. A changed passing display must have one XML occurrence and an unambiguous native owner on both sides. The report retains the changed native names and both phase fingerprints. A timed-out or failed arm returns a failure even when its surviving results agree.
+Each Gradle leaf must match the task directory, class, XML display name, outcome and occurrence count in its own arm. The comparison then uses Gradle's test name, its iteration identifier and the native parent hierarchy. A changed passing display must have one XML occurrence and an unambiguous native owner on both sides. The report retains the changed native names and both phase fingerprints. A timed-out or failed arm returns a failure even when its surviving results agree. Parent outcomes, the writer version, available Gradle reader JAR fingerprints and the Gradle task execution records are checked before a display-only difference can be accepted. Cached or unconfirmed tasks cannot certify a new measurement.
 
-The optional attachment writes a new immutable pack and prints its path in `output_pack`. Its behavior gate can accept a display-only difference for a measured pair whose tests all passed with zero blocks. The original verdict and raw XML differences remain in the report. Other JARs still require their own behavior evidence.
+The optional attachment writes a new immutable pack and prints its path in `output_pack`. Its behavior gate can accept a display-only difference for a measured pair whose tests all passed with zero blocks when the native result explains the original XML outcome changes. The original verdict and raw XML differences remain in the report. Other JARs still require their own behavior evidence.
 
 ### Include findings from the original application runs
 

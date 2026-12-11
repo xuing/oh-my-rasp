@@ -23,6 +23,7 @@ import worker_options
 
 HERE = Path(__file__).resolve().parent
 DEADLINE = 50
+GRADLE_IDENTITY_SCHEMA = 1
 MATCHED = {"clean", "recorded-only", "matched-tests-different-labels"}
 
 
@@ -310,8 +311,11 @@ def check(args):
             behavior = "unverified"
         gradle = record.get("gradle_identities")
         if (gradle and same and record.get("paired") and record.get("blocked") == 0
-                and behavior in {"uncompared-tests", "different-repetitions", "different-outcomes", "differs", "detections"}
-                and gradle["status"] == "different-display-labels"
+                and behavior in {"uncompared-tests", "different-outcomes", "differs", "detections"}
+                and gradle.get("schema") == GRADLE_IDENTITY_SCHEMA and gradle["status"] == "different-display-labels"
+                and gradle.get("matching_gradle_version") and gradle.get("executed_tasks_confirmed")
+                and record.get("outcome_changes")
+                and gradle.get("xml_outcome_changes_sha256") == sha(cohort_audit.encode(record["outcome_changes"]))
                 and gradle["candidate_sha256"] == fixture["reference_sha256"] and gradle["run"] == record["run"]
                 and gradle["outcome_counts"] == {arm: {"SUCCESS": record["tests"]} for arm in ("baseline", "block")}):
             behavior = "matched-tests-different-labels"
