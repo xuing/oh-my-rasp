@@ -1,0 +1,609 @@
+"""Read local coverage metadata. Only the fields explicitly selected here reach the dashboard."""
+
+from __future__ import annotations
+
+import collections
+import contextlib
+import datetime as dt
+import hashlib
+import importlib.util
+import json
+import re
+import sqlite3
+import sys
+import tomllib
+from pathlib import Path
+
+SHA = re.compile(r"[0-9a-f]{64}\Z")
+KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
+RUN = re.compile(r"\d{8}T\d{6}Z-[a-f0-9]{12}\Z")
+CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I)
+SCRIPT = re.compile(r"(?:acceptance/)?vulhub/([\w.-]+/[\w./-]+\.sh)\b")
+STATUS = {"passed", "failed", "timeout", "skipped", "disk_abort"}
+VERDICTS = {
+    "clean",
+    "recorded-only",
+    "not-run",
+    "detections",
+    "different-outcomes",
+    "differs",
+    "different-repetitions",
+    "uncompared-tests",
+    "incomplete",
+    "command-failed",
+    "timed-out",
+    "baseline-timed-out",
+    "baseline-too-small",
+    "agent-not-started",
+    "agent-start-failed",
+    "different-image",
+    "different-fixture",
+    "different-agent",
+    "test-fork-crashed",
+    "parser-disagreement",
+    "different-workload",
+    "matched-tests-different-labels",
+}
+
+
+def read_json(path):
+    return json.loads(path.read_bytes())
+
+
+def script_id(name):
+    return hashlib.sha256(name.encode()).hexdigest()[:12]
+
+
+def safe_path(value):
+    return (
+        isinstance(value, str)
+        and not value.startswith("/")
+        and len(value) < 180
+        and all(KEY.fullmatch(part) for part in value.split("/"))
+    )
+
+
+def valid_sha(value):
+    return isinstance(value, str) and SHA.fullmatch(value) is not None
+
+
+def stamp(path):
+    try:
+        s = path.stat()
+        return str(path), s.st_ino, s.st_size, s.st_mtime_ns
+    except FileNotFoundError:
+        return str(path), None
+
+
+def registry(repo):
+    root = repo / "java-agent/rules"
+    catalogue = {}
+    for name in ("general", "product"):
+        data = read_json(root / (name + ".json"))
+        for section in ("primary", "backports"):
+            catalogue.update(
+                {k: name for k in data.get(section, {}) if KEY.fullmatch(k)}
+            )
+    rules, alias = {}, {}
+    for row in read_json(root / "registry.json")["rules"]:
+        key = row["canonical_id"]
+        names = sorted({n for n in row["aliases"] if KEY.fullmatch(n) and n != key})
+        if not KEY.fullmatch(key):
+            continue
+        rules[key] = {
+            "id": key,
+            "hook": row["hook"] if KEY.fullmatch(row["hook"]) else "",
+            "category": catalogue.get(key, ""),
+            "aliases": names,
+        }
+        for n in [key, *names]:
+            alias[n] = key
+    for key, category in catalogue.items():
+        if key not in alias:
+            rules[key] = {"id": key, "category": category, "hook": "", "aliases": []}
+            alias[key] = key
+    return rules, alias
+
+
+def ledger(repo, alias, inventory):
+    lines = (repo / "docs/development/vulhub-coverage.md").read_text().splitlines()
+    targets, groups = {}, {}
+    paths, section, heading = {}, "", ""
+
+    def target(key):
+        return targets.setdefault(
+            key, {"id": key, "products": set(), "groups": set(), "paths": set()}
+        )
+
+    def linked_path(path, cves):
+        if not safe_path(path):
+            return
+        ids = set(cves) or {path}
+        paths.setdefault(path, set()).update(ids)
+        for v in ids:
+            t = target(v)
+            t["products"].add(path.split("/")[0])
+            t["paths"].add(path)
+
+    # The upstream inventory also carries CVEs for aliases whose paths have no CVE token.
+    for e in inventory.get("environments", []):
+        if e.get("java_scope"):
+            linked_path(
+                e["path"],
+                {v.upper() for v in e.get("identifiers", []) if CVE.fullmatch(v)},
+            )
+
+    current = None
+    for lineno, line in enumerate(lines, 1):
+        if line.startswith("## "):
+            section, current = line[3:].strip(), None
+        elif line.startswith("### "):
+            heading, current = line[4:].strip(), None
+        elif section == "Source Path Coverage Matrix" and line.startswith("- ["):
+            for path in re.findall(r"`([^`]+)/README(?:\.[a-z-]+)?\.md`", line, re.I):
+                linked_path(
+                    path,
+                    paths.get(path, set()) or {v.upper() for v in CVE.findall(path)},
+                )
+        elif section == "Covered Targets":
+            if line.startswith("- ["):
+                current = str(lineno)
+                groups[current] = {"line": lineno, "heading": heading, "parts": []}
+            if current and (line.startswith("- [") or line.startswith(" ")):
+                groups[current]["parts"].append(line)
+        elif section == "Source Audit" and line.startswith("- ["):
+            for v in CVE.findall(line):
+                target(v.upper())
+
+    path_scripts = collections.defaultdict(set)
+    for e in inventory.get("environments", []):
+        if e.get("java_scope") and safe_path(e.get("path")):
+            for s in e.get("exact_path_script_references", []):
+                path_scripts[s.removeprefix("vulhub/")].add(e["path"])
+    cases = set()
+    for group_id, g in groups.items():
+        row = " ".join(g.pop("parts"))
+        scripts = sorted({s for s in SCRIPT.findall(row) if safe_path(s)})
+        cases.update(scripts)
+        # The explicit row and the exact upstream path are separate evidence. Shared scripts never
+        # create a Cartesian product between their CVEs and their rule IDs.
+        explicit = sorted({v.upper() for v in CVE.findall(row)})
+        linked = set(explicit)
+        if not linked:
+            for s in scripts:
+                for path in path_scripts[s]:
+                    linked.update(paths.get(path, ()))
+        if not linked:
+            linked.add("ledger-" + group_id)
+        tokens = re.findall(r"`([a-zA-Z0-9_.+-]+)`", row)
+        g.update(
+            ids=explicit,
+            targets=sorted(linked),
+            rules=sorted({alias[t] for t in tokens if t in alias}),
+            cases=[script_id(s) for s in scripts],
+            checked=row.startswith("- [x]"),
+        )
+        for key in linked:
+            t = target(key)
+            t["groups"].add(group_id)
+            t["products"].update(s.split("/")[0] for s in scripts)
+            if not t["products"]:
+                t["products"].add(g["heading"])
+    for t in targets.values():
+        for field in ("products", "groups", "paths"):
+            t[field] = sorted(t[field])
+    return targets, groups, cases
+
+
+def case_evidence(names, summaries, inventory, alias):
+    cases = {
+        s: {
+            "id": script_id(s),
+            "product": s.split("/")[0],
+            "receipts": {},
+            "observations": [],
+        }
+        for s in names
+    }
+    by_log = collections.defaultdict(set)
+    for name, item in inventory.get("scripts", {}).items():
+        s = name.removeprefix("vulhub/")
+        if s in cases:
+            for path in item.get("retained_event_files", []):
+                by_log[path].add(s)
+    for path, owners in by_log.items():
+        item = inventory.get("historical_logs", {}).get(path, {})
+        counts = collections.Counter()
+        for e in item.get("decisions", []):
+            action, n = e.get("action"), e.get("count")
+            if action in ("log", "block") and isinstance(n, int) and n > 0:
+                counts[alias.get(e.get("algorithm"), "~other"), action] += n
+        # Emit the observation once per associated script and identify its group. Clients must
+        # not sum it across scripts or treat a shared log as an individual CVE decision.
+        for s in owners:
+            cases[s]["observations"].extend(
+                [
+                    {
+                        "rule": k[0],
+                        "action": k[1],
+                        "count": count,
+                        "shared": len(owners) > 1,
+                        "log": script_id(path),
+                    }
+                    for k, count in sorted(counts.items())
+                ]
+            )
+    seen, invalid = set(), 0
+    for f in summaries:
+        try:
+            raw = f.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            d = json.loads(raw)
+            meta = d["meta"]
+            run_id = str(meta["run_id"])
+            if not re.fullmatch(r"\d{8}T\d{6}Z", run_id):
+                continue
+            for row in d["results"]:
+                s = (
+                    str(row.get("script", ""))
+                    .removeprefix("java-agent/acceptance/")
+                    .removeprefix("vulhub/")
+                )
+                state = row.get("status")
+                if s not in cases or state not in STATUS:
+                    continue
+                h = row.get("agent_sha256", meta.get("agent_sha256"))
+                h = h if valid_sha(h) else "historical"
+                # run_id alone is not unique across different runner cache directories.
+                identity = (f.resolve(), s, h)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                a = cases[s]["receipts"].setdefault(
+                    h, {"counts": {}, "latest": "", "last": [], "files": []}
+                )
+                counts = a["counts"]
+                counts[state] = counts.get(state, 0) + 1
+                if run_id > a["latest"]:
+                    a.update(latest=run_id, last=[state], files=[digest[:12]])
+                elif run_id == a["latest"]:
+                    if state not in a["last"]:
+                        a["last"].append(state)
+                    if digest[:12] not in a["files"]:
+                        a["files"].append(digest[:12])
+        except (OSError, ValueError, KeyError, TypeError):
+            invalid += 1
+    for s, row in cases.items():
+        row["boundary"] = bool(re.search(r"legacy|boundar", s, re.I))
+        jdk = re.search(r"(?:java|jdk)([0-9]+)", s, re.I)
+        row["jdk"] = jdk[1] if jdk else ""
+        row["targets"] = []
+    return {v["id"]: v for v in cases.values()}, invalid
+
+
+def corpus_module(repo):
+    directory = repo / "java-agent/acceptance/corpus"
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
+    spec = importlib.util.spec_from_file_location(
+        "coverage_corpus", directory / "run.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class DashboardData:
+    def __init__(self, repo, archive, report_dirs, inventory_path=None):
+        self.repo, self.archive = repo, archive
+        self.report_dirs, self.inventory_path = report_dirs, inventory_path
+        self.corpus = corpus_module(repo)
+        self.comparisons = {}
+        self.parser_stamp = None
+
+    def inputs(self):
+        audits = sorted(self.archive.glob("*/checks/application-set.json"))
+        others = sorted(self.archive.glob("fix*/corpus-progress.json"))
+        roots = (
+            self.report_dirs
+            if self.report_dirs is not None
+            else Path.home().glob(".cache/oh-my-rasp*/runs")
+        )
+        summaries = sorted(
+            {p.resolve() for root in roots for p in root.glob("*/summary.json")}
+        )
+        index = self.archive / "jvm-evidence/index.sqlite3"
+        manifests = sorted(
+            f for f in index.parent.glob("*/run.json") if RUN.fullmatch(f.parent.name)
+        )
+        tracked = [
+            self.repo / "docs/development/vulhub-coverage.md",
+            self.corpus.MANIFEST,
+            self.repo / "java-agent/acceptance/corpus/run.py",
+            self.repo / "java-agent/acceptance/corpus/platform_ids.py",
+            index,
+            *(
+                self.repo / "java-agent/rules" / (f + ".json")
+                for f in ("registry", "general", "product")
+            ),
+            *audits,
+            *others,
+            *summaries,
+            *manifests,
+        ]
+        if self.inventory_path:
+            tracked.append(self.inventory_path)
+        return [stamp(p) for p in tracked], (
+            index,
+            audits,
+            others,
+            summaries,
+            manifests,
+        )
+
+    def build(self, sources):
+        index, audits, others, summaries, manifests = sources
+        parser_stamp = (
+            stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
+            stamp(self.repo / "java-agent/acceptance/corpus/platform_ids.py"),
+        )
+        if parser_stamp != self.parser_stamp:
+            if self.parser_stamp is not None:
+                sys.modules.pop("platform_ids", None)
+                self.corpus = corpus_module(self.repo)
+                self.comparisons.clear()
+            self.parser_stamp = parser_stamp
+        notices = []
+        rules, aliases = registry(self.repo)
+        inv = {}
+        if self.inventory_path and self.inventory_path.is_file():
+            inv = read_json(self.inventory_path)
+        else:
+            notices.append("保留事件索引不可用，历史事件关联暂缺。")
+        targets, groups, scripts = ledger(self.repo, aliases, inv)
+        cases, invalid = case_evidence(scripts, summaries, inv, aliases)
+        for group in groups.values():
+            for case in group["cases"]:
+                cases[case]["targets"].extend(group["targets"])
+        for case in cases.values():
+            case["targets"] = sorted(set(case["targets"]))
+        if invalid:
+            notices.append(f"有 {invalid} 份验收汇总无法读取。")
+        if not summaries:
+            notices.append("未找到漏洞验收运行汇总。")
+        official, candidates, receipts, default = set(), {}, {}, None
+        apps = self.corpus.load_apps()
+        for f in sorted(audits, key=lambda p: p.stat().st_mtime_ns):
+            doc = read_json(f)
+            sha = doc.get("candidate_sha256")
+            if valid_sha(sha):
+                candidates.setdefault(sha, {})
+                official = set(doc["applications"]) & apps.keys()
+                default = sha
+                for name, r in doc["applications"].items():
+                    if r.get("run") and name in apps and r.get("verdict") in VERDICTS:
+                        receipts[sha, r["run"], name] = r["verdict"]
+        if not official and others:
+            newest = max(others, key=lambda p: p.stat().st_mtime_ns)
+            official = {
+                a["app"] for a in read_json(newest)["applications"]
+            } & apps.keys()
+        scope = "原定应用清单" if official else "仓库应用清单"
+        official = official or set(apps)
+        if index.is_file():
+            with contextlib.closing(
+                sqlite3.connect(index.as_uri() + "?mode=ro&immutable=1", uri=True)
+            ) as db:
+                db.row_factory = sqlite3.Row
+                self.application_rows(
+                    db, official, apps, candidates, aliases, receipts, manifests
+                )
+        else:
+            notices.append("SQLite 索引暂缺，当前读取已归档的阶段摘要。")
+            self.application_rows(
+                None, official, apps, candidates, aliases, receipts, manifests
+            )
+        for case in cases.values():
+            for sha in case["receipts"]:
+                if valid_sha(sha):
+                    candidates.setdefault(sha, {})
+        if not default and candidates:
+            default = max(
+                candidates,
+                key=lambda h: max(
+                    (r["run"] for v in candidates[h].values() for r in v), default=""
+                ),
+            )
+        return {
+            "rules": rules,
+            "targets": targets,
+            "groups": groups,
+            "cases": cases,
+            "apps": sorted(official),
+            "builds": candidates,
+            "default": default,
+            "scope": scope,
+            "warnings": notices,
+        }
+
+    def application_rows(
+        self, db, official, apps, candidates, aliases, receipts, manifests
+    ):
+        def query(sql):
+            return db.execute(sql) if db is not None else ()
+
+        indexed = {
+            r["run"]: r["manifest_sha256"]
+            for r in query("SELECT run,manifest_sha256 FROM runs")
+        }
+        observations = collections.defaultdict(collections.Counter)
+        for r in query("""SELECT run,app,algorithm,action,COUNT(*) AS n FROM events WHERE arm='block'
+                AND (kind='detection' OR event='ohmyrasp-detection') AND action IN ('log','block')
+                GROUP BY run,app,algorithm,action"""):
+            rule = aliases.get(r["algorithm"], "~other")
+            observed_id = r["algorithm"] if r["algorithm"] in aliases else ""
+            observations[r["run"], r["app"]][rule, observed_id, r["action"]] += r["n"]
+        streams = {
+            (r["run"], r["app"])
+            for r in query(
+                "SELECT run,app FROM files WHERE arm='block' AND path='events.jsonl'"
+            )
+        }
+        phases = collections.defaultdict(dict)
+        for row in query("""SELECT run,app,arm,tests,failed,exit_code,jvm_starts,events,blocks,junit_xml
+                                 FROM phases WHERE arm IN ('baseline','block')"""):
+            phases[row["run"], row["app"]][row["arm"]] = row
+        for file in manifests:
+            directory, run = file.parent, file.parent.name
+            raw = file.read_bytes()
+            manifest = json.loads(raw)
+            sha = manifest.get("agent_sha256")
+            if not valid_sha(sha):
+                continue
+            build = candidates.setdefault(sha, {})
+            indexed_now = indexed.get(run) == hashlib.sha256(raw).hexdigest()
+            if not {"block", "baseline"} <= set(manifest["selected_arms"]):
+                continue
+            workload = (directory / "apps.toml").read_bytes()
+            if hashlib.sha256(workload).hexdigest() != manifest["apps_sha256"]:
+                raise ValueError("archived workload digest mismatch")
+            definitions = {
+                a["name"]: a for a in tomllib.loads(workload.decode())["app"]
+            }
+            for app in sorted(set(manifest["selected_apps"]) & official):
+                pair = phases[run, app] if indexed_now else {}
+                if not indexed_now:
+                    for arm in ("baseline", "block"):
+                        entry = manifest["phases"].get(app + "/" + arm)
+                        if not entry or not entry.get("summary_present"):
+                            continue
+                        phase = directory / app / arm
+                        files_raw = (phase / "files.json").read_bytes()
+                        if (
+                            hashlib.sha256(files_raw).hexdigest()
+                            != entry["files_sha256"]
+                        ):
+                            raise ValueError("phase manifest mismatch")
+                        files = json.loads(files_raw)
+                        data = (phase / "summary.json").read_bytes()
+                        if hashlib.sha256(data).hexdigest() != files.get(
+                            "summary.json"
+                        ):
+                            raise ValueError("phase summary mismatch")
+                        summary = json.loads(data)
+                        groups = summary.get("detections", [])
+                        pair[arm] = {
+                            "tests": summary["tests"]["total"],
+                            "failed": summary["tests"]["failed"],
+                            "jvm_starts": sum(summary["agent"]["starts"].values()),
+                            "events": sum(g["count"] for g in groups),
+                            "blocks": sum(
+                                g["count"] for g in groups if g["action"] == "block"
+                            ),
+                        }
+                        if arm == "block":
+                            counter = collections.Counter()
+                            for g in groups:
+                                if g.get("action") in ("log", "block"):
+                                    emitted = g.get("algorithms", [])
+                                    observed_id = (
+                                        emitted[0]
+                                        if len(emitted) == 1 and emitted[0] in aliases
+                                        else ""
+                                    )
+                                    counter[
+                                        aliases.get(
+                                            observed_id,
+                                            aliases.get(g.get("rule"), "~other"),
+                                        ),
+                                        observed_id,
+                                        g["action"],
+                                    ] += g["count"]
+                            observations[run, app] = counter
+                            if "events.jsonl" in files:
+                                streams.add((run, app))
+
+                base, block = pair.get("baseline"), pair.get("block")
+                state = (
+                    manifest["state"]
+                    if manifest["state"] in ("complete", "collecting", "interrupted")
+                    else "unknown"
+                )
+                verdict, source, native, xml = "incomplete", "index", "", ""
+                if base is not None and block is not None:
+                    bound = receipts.get((sha, run, app))
+                    if not bound or definitions[app].get("junit_platform_ids"):
+                        key = (
+                            run,
+                            app,
+                            *(
+                                manifest["phases"]
+                                .get(app + "/" + arm, {})
+                                .get("files_sha256")
+                                for arm in ("baseline", "block")
+                            ),
+                        )
+                        if key not in self.comparisons:
+                            self.corpus.RESULTS = directory
+                            measured = {**self.corpus.OPTIONAL, **definitions[app]}
+                            row = self.corpus.compare(measured, "block") or {}
+                            if row.get("agent_sha256") != sha:
+                                row = {}
+                            value = row.get("verdict")
+                            ids = row.get("platform_identity_comparison")
+                            xml_verdict = (row.get("xml_display_comparison") or {}).get(
+                                "verdict"
+                            )
+                            self.comparisons[key] = (
+                                value if value in VERDICTS else "review",
+                                ids
+                                if ids
+                                in (
+                                    "equal",
+                                    "different",
+                                    "incomplete",
+                                    "different-listener",
+                                )
+                                else "",
+                                xml_verdict if xml_verdict in VERDICTS else "",
+                            )
+                        verdict, native, xml = self.comparisons[key]
+                        source = "comparison"
+                    if bound and bound not in ("not-run", "incomplete"):
+                        verdict, source = bound, "audit"
+                obs = observations[run, app]
+                # Workload identity is checked against the current manifest separately from its archived verdict.
+                same = all(
+                    definitions[app].get(k, self.corpus.OPTIONAL.get(k)) == v
+                    for k, v in apps[app].items()
+                )
+                build.setdefault(app, []).append(
+                    {
+                        "run": run,
+                        "imported": bool(manifest.get("historical")),
+                        "state": state,
+                        "verdict": verdict,
+                        "platformIds": native,
+                        "xmlVerdict": xml,
+                        "source": source,
+                        "sameWorkload": same,
+                        "java": definitions[app]["java"]
+                        if type(definitions[app].get("java")) is int
+                        else None,
+                        "baseline": base["tests"] if base else None,
+                        "protected": block["tests"] if block else None,
+                        "baseFailed": base["failed"] if base else None,
+                        "failed": block["failed"] if block else None,
+                        "starts": block["jvm_starts"] if block else None,
+                        "events": block["events"] if block else None,
+                        "blocks": block["blocks"] if block else None,
+                        "raw": (run, app) in streams,
+                        "rules": [
+                            {"id": k[0], "emitted": k[1], "action": k[2], "count": n}
+                            for k, n in sorted(obs.items())
+                        ],
+                    }
+                )
+        for build in candidates.values():
+            for attempts in build.values():
+                attempts.sort(key=lambda a: a["run"], reverse=True)

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>覆盖看板 · OhMyRASP</title>
+<style>__COVERAGE_STYLES__</style>
+</head>
+<body>
+<header><div><span class="brand"><b>盾</b>OhMyRASP</span><span id="mode" class="mode"><span class="dot"></span><span>本地实验数据</span></span></div></header>
+<main>
+<section class="hero"><div><h1>覆盖看板</h1><p>按候选 JAR 核查漏洞验收、正常应用对照与规则证据。</p></div><label class="build">候选 JAR <select id="build" aria-label="候选 JAR"></select></label></section>
+<div id="warn" aria-live="polite"></div><section class="stats" id="stats" aria-label="覆盖摘要"></section>
+<section class="panel"><nav class="tabs" id="tabs" aria-label="证据分类"></nav>
+<div class="filters"><label class="search"><span class="sr">搜索当前分类</span><i></i><input id="search" type="search" autocomplete="off" placeholder="搜索应用或触发规则"></label><select id="filter" aria-label="筛选状态"></select></div>
+<p class="note" id="note"></p><div class="summary"><span id="summary"></span><span id="tablehint">选择名称查看证据</span></div>
+<div class="tablewrap"><table aria-label="覆盖记录"><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+<div class="pagination"><span id="range" aria-live="polite"></span><div class="pages"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></div></section>
+<footer><span id="stamp"></span><span>来源　仓库台账 · 规则目录 · 本地验收汇总 · JVM 实验档案</span></footer>
+</main><dialog id="drawer" aria-labelledby="detail-title"><div class="dialoghead"><span id="detail-kind">证据详情</span><button class="close" id="close">关闭 ×</button></div><div class="detail" id="detail"></div></dialog>
+<script type="application/json" id="seed">__COVERAGE_DATA__</script>
+<script>__COVERAGE_JS__</script></body></html>

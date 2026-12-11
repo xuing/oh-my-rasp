@@ -1,0 +1,26 @@
+# Local coverage dashboard
+
+Run the dashboard from a trusted checkout with the standard Python library. Open the local URL printed by the server. The standalone HTML file is written under `coverage-dashboard/index.html` in the chosen archive. It includes search, filters and evidence details and can be opened directly without a network connection.
+
+```sh
+python3 scripts/coverage-dashboard/server.py --archive "$ARCHIVE" --historical-inventory "$INVENTORY"
+```
+
+`ARCHIVE` is the parent of the corpus runner's `jvm-evidence` directory. `INVENTORY` is an optional saved JSON inventory from [the offline evidence inventory](../../java-agent/scripts/vulhub_evidence.py). The inventory records historical observations. Omit the option when that source is unavailable. The dashboard discovers local Vulhub runner summaries in `~/.cache/oh-my-rasp*/runs`. Pass one or more `--vulhub-reports DIR` options for different runs directories. `--snapshot FILE` changes the portable file destination and `--once` generates it without starting a server.
+
+For automatic startup and refresh under the current user's systemd manager:
+
+```sh
+python3 scripts/coverage-dashboard/install-service.py --archive "$ARCHIVE" --historical-inventory "$INVENTORY"
+systemctl --user status ohmyrasp-coverage-dashboard
+```
+
+The service binds IPv4 loopback. It checks file changes periodically, including newly committed phases of an in-progress run. It prefers the read-only SQLite index when it matches the run manifest, and verifies phase-summary hashes when a run is ahead of the index. Completed-run comparisons use the archive audit when one names the exact run and candidate, otherwise the corpus report logic is applied to the archived measurements. The running server keeps its last good snapshot when an input read fails. Each successful refresh replaces the portable file atomically.
+
+The vulnerability view reads [the Vulhub ledger](../../docs/development/vulhub-coverage.md). The [rule registry](../../java-agent/rules/registry.json) resolves known aliases. A multi-target ledger row retains the rules associated with the entire row. Acceptance reports describe whole scripts, including legacy and boundary scripts. For a same-candidate receipt the summary must specify the complete agent SHA-256 in the result or run metadata. Historical observations from shared logs retain their shared status. In the application view the XML comparison and observed rule events describe separate aspects of a run.
+
+Only the HTML and the normalized JSON snapshot have HTTP routes. The portable file contains projected counts, identifiers and source references. It omits event payloads, console output, test names, filesystem paths outside the upstream catalogue, and human-entered experiment labels.
+
+```sh
+python3 -m unittest discover -s scripts/coverage-dashboard
+```
