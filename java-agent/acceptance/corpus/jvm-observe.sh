@@ -6,10 +6,16 @@ umask 077
 out=/ohmyrasp/out/jvm
 mkdir -p "$out"
 archive_tick=0
-sample_open_archives() {
-    local proc=$1 dir=$2 key=$3 pending stat
-    pending=$(mktemp "$dir/.open-archives.XXXXXX") || return
+same_process() {
+    local proc=$1 key=$2 stat
     local -a fields
+    IFS= read -r stat 2>/dev/null <"$proc/stat" || return 1
+    read -ra fields <<<"${stat##*) }"
+    [[ ${proc##*/}-${fields[19]} == "$key" ]]
+}
+sample_open_archives() {
+    local proc=$1 dir=$2 key=$3 pending
+    pending=$(mktemp "$dir/.open-archives.XXXXXX") || return
     # Gradle can pass a test class loader its dependencies after the worker JVM has started.
     # Read link names in the measured PID namespace, never the contents of a live descriptor.
     {
@@ -17,18 +23,17 @@ sample_open_archives() {
         find "$proc/fd" -mindepth 1 -maxdepth 1 -type l -printf '%l\0' 2>/dev/null |
             LC_ALL=C grep -ziE '^/work/(src|home)/.*\.(jar|zip)$' || :
     } | LC_ALL=C sort -zu >"$pending" || { rm -f -- "$pending"; return; }
-    if [[ -s $pending ]] && IFS= read -r stat 2>/dev/null <"$proc/stat"; then
-        read -ra fields <<<"${stat##*) }"
-        if [[ ${proc##*/}-${fields[19]} == "$key" ]] && ! cmp -s "$pending" "$dir/open-archives.nul"; then
-            mv -fT -- "$pending" "$dir/open-archives.nul"
-            return
-        fi
+    if [[ -s $pending ]] && same_process "$proc" "$key" && ! cmp -s "$pending" "$dir/open-archives.nul"; then
+        mv -fT -- "$pending" "$dir/open-archives.nul"
+        return
     fi
     rm -f -- "$pending"
 }
 snapshot() {
     local proc pid stat exe dir key arg next home resource
     local -a fields
+    local last previous worker_regex="^Gradle Test Executor ([1-9][0-9]{0,9})$"
+    local run_ns wait_ns slices sched_metrics
     for proc in /proc/[0-9]*; do
         pid=${proc##*/}
         exe=$(readlink "$proc/exe" 2>/dev/null) || continue
@@ -50,8 +55,10 @@ snapshot() {
                 if [[ -r $resource ]]; then cp "$resource" "$dir/jdk-release"; break; fi
             done
             awk '/\/libjvm\.so|\/libjava\.so|\/libjli\.so/ {print $NF}' "$proc/maps" | sort -u >"$dir/jvm-libraries"
-            next=''
+            next='' last='' previous=''
             while IFS= read -r -d '' arg; do
+                previous=$last
+                last=$arg
                 if [[ -n $next ]]; then printf '%s\0' "$arg" >>"$dir/$next"; next=''; continue; fi
                 if [[ $arg =~ ^-Xm[sx][0-9]+[kKmMgGtT]?$ || $arg =~ ^-XX:(InitialHeapSize|MaxHeapSize)=[0-9]+[kKmMgGtT]?$ ]]; then
                     printf '%s\n' "$arg" >>"$dir/heap-options"
@@ -71,13 +78,27 @@ snapshot() {
                     -javaagent:*) printf '%s\n' "${arg%%=*}" >>"$dir/selected-options" ;;
                 esac
             done <"$proc/cmdline"
+            # Gradle's worker label may include literal quotes. Keep only the ordinal from the final
+            # main-class/label pair, so a worker can be identified even if its recording never closes.
+            case "$previous" in
+                worker.org.gradle.process.internal.worker.GradleWorkerMain|org.gradle.process.internal.worker.GradleWorkerMain)
+                    case "$last" in \'*\'|\"*\") last=${last:1:-1} ;; esac
+                    if [[ $last =~ $worker_regex ]] && same_process "$proc" "$key"; then
+                        printf '%s\n' "${BASH_REMATCH[1]}" >"$dir/gradle-test-executor"
+                    fi ;;
+            esac
         fi
         if [[ ${1:-} != timeout ]] && { $first || (( archive_tick % 5 == 0 )); }; then
             sample_open_archives "$proc" "$dir" "$key"
         fi
         # VmHWM is the kernel's high-water mark. Short-lived JVMs may exit between samples.
-        awk '/^(Name|PPid|Threads|VmRSS|VmHWM):/ {printf "%s%s ",$1,$2} END {print ""}' "$proc/status" 2>/dev/null |
-            { read -r stat; printf '%s %s UserTicks:%s SystemTicks:%s MinorFaults:%s MajorFaults:%s\n' "$(date +%s)" "$stat" "${fields[11]}" "${fields[12]}" "${fields[7]}" "${fields[9]}" >>"$dir/samples"; }
+        sched_metrics=''
+        if read -r run_ns wait_ns slices 2>/dev/null <"$proc/schedstat" &&
+                [[ $run_ns =~ ^[0-9]+$ && $wait_ns =~ ^[0-9]+$ && $slices =~ ^[0-9]+$ ]]; then
+            sched_metrics=" MainRunNs:$run_ns MainWaitNs:$wait_ns MainSlices:$slices"
+        fi
+        awk '/^(Name|State|PPid|Threads|VmRSS|VmHWM|voluntary_ctxt_switches|nonvoluntary_ctxt_switches):/ {printf "%s%s ",$1,$2} END {print ""}' "$proc/status" 2>/dev/null |
+            { read -r stat; printf '%s %s UserTicks:%s SystemTicks:%s MinorFaults:%s MajorFaults:%s%s\n' "$(date +%s)" "$stat" "${fields[11]}" "${fields[12]}" "${fields[7]}" "${fields[9]}" "$sched_metrics" >>"$dir/samples"; }
         if [[ ${1:-} == timeout ]]; then
             local tool="${exe%/*}/jcmd"
             if [[ ! -x $tool ]]; then tool="${exe%/jre/bin/*}/bin/jcmd"; fi
