@@ -241,6 +241,22 @@ def host_budget():
     return values
 
 
+@functools.lru_cache(maxsize=1)
+def docker_socket_allowed():
+    setting = subprocess.run(["git", "config", "--bool", "--get", "ohmyrasp.corpusDockerSocket"],
+                             cwd=HERE, capture_output=True, text=True)
+    if setting.returncode == 1:
+        return True
+    setting.check_returncode()
+    return setting.stdout.strip() == "true"
+
+
+def check_socket_access(app):
+    if app.get("docker_socket") and not docker_socket_allowed():
+        fail(f"{app['name']} needs a Docker socket. This checkout disables corpus socket access. "
+             "Run the workload with the daemon inside its private test host.")
+
+
 def budget_docker_args(budget):
     args = []
     if "corpusMemoryMiB" in budget:
@@ -293,6 +309,7 @@ def workload_entrypoint(timeout_s):
 
 def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, str], src: Path, out: Path,
                agent: Path | None, timeout_s: int, archive=None) -> dict:
+    check_socket_access(app)
     home = CACHE / "home" / app["name"]
     home.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
@@ -989,6 +1006,8 @@ def main() -> None:
         fail("unknown app in selection")
     if len(set(arms)) != len(arms) or len(set(options.app)) != len(options.app):
         fail("select each app and arm once per run")
+    for name in options.app:
+        check_socket_access(apps[name])
     root = options.archive_dir
     if root is None:
         configured = subprocess.run(["git", "config", "--path", "--get", "ohmyrasp.evidenceDir"],

@@ -199,6 +199,18 @@ class CandidateReportTest(unittest.TestCase):
         self.arm["jvm_budget"] = ["-XX:ActiveProcessorCount=1"]
         self.assertEqual(self.report("candidate"), (False, "different-jvm-budget"))
 
+    def test_socket_reservation_rejects_both_socket_modes_before_measurement(self):
+        with patch.object(corpus, "docker_socket_allowed", return_value=False):
+            for mode in (True, "test"):
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error), self.assertRaises(SystemExit) as failure:
+                    corpus.check_socket_access({"name": "scheduled", "docker_socket": mode})
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn("private test host", error.getvalue())
+            corpus.check_socket_access({"name": "ordinary", "docker_socket": False})
+        with patch.object(corpus, "docker_socket_allowed", return_value=True):
+            corpus.check_socket_access({"name": "scheduled", "docker_socket": "test"})
+
     def test_host_budget_builds_memory_swap_and_cpu_args_together(self):
         self.assertEqual(corpus.budget_docker_args({}), [])
         args = corpus.budget_docker_args({"corpusMemoryMiB": 1024, "corpusCpus": 2, "corpusMaxApps": 1})
