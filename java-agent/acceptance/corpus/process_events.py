@@ -37,6 +37,24 @@ def read_detections(path):
     return records
 
 
+def process_type_declared(jfr, path):
+    # A verified reader can print an empty event stream when the recording's metadata has no
+    # ProcessStart type. Require a known type as a control before interpreting missing output.
+    try:
+        meta = subprocess.run([jfr, "metadata", "--events", "jdk.JVMInformation,jdk.ProcessStart", str(path)],
+                              capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if meta.returncode != 0:
+        return None
+    lines = {line.strip() for line in meta.stdout.splitlines()}
+    if b'@Name("jdk.ProcessStart")' in lines:
+        return True
+    if b'@Name("jdk.JVMInformation")' in lines:
+        return False
+    return None
+
+
 def read_recording(jfr, path, source):
     proc = subprocess.run([jfr, "print", "--json", "--stack-depth", "64", "--events",
                            "jdk.ProcessStart,jdk.JVMInformation", str(path)], capture_output=True, check=True,
@@ -64,7 +82,8 @@ def read_recording(jfr, path, source):
         starts.append({"source": source, "jvm_pid": jvm_pid, "child_pid": v.get("pid"),
                        "timestamp_ms": when, "command_sha256": command_digest(v["command"]), "stack": frames})
     return starts, {"source": source, "jvm_pid": jvm_pid, "jvm_start": boot, "jvm_version": version,
-                    "process_starts": len(starts)}
+                    "process_starts": len(starts),
+                    "declares_process_start": True if starts else process_type_declared(jfr, path)}
 
 
 def correlate(detections, starts, window_ms):

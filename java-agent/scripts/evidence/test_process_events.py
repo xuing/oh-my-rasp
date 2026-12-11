@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "acceptance" / "corpus"))
@@ -16,6 +17,18 @@ class ProcessCorrelationTest(unittest.TestCase):
 
     def start(self, time, command="report"):
         return {"timestamp_ms": time, "command_sha256": command, "jvm_pid": 7, "child_pid": 123}
+
+    def test_empty_process_stream_reports_its_recorded_metadata(self):
+        empty = SimpleNamespace(stdout=b'{"recording":{"events":[]}}')
+        for response, expected in [
+                (SimpleNamespace(returncode=0, stdout=b'@Name("jdk.JVMInformation")\n'), False),
+                (SimpleNamespace(returncode=0, stdout=b'@Name("jdk.ProcessStart")\n'), True),
+                (SimpleNamespace(returncode=0, stdout=b''), None),
+                (SimpleNamespace(returncode=1, stdout=b''), None)]:
+            with self.subTest(expected=expected), patch("process_events.subprocess.run", side_effect=[empty, response]):
+                starts, info = read_recording("jfr", Path("input.jfr"), "input.jfr")
+                self.assertEqual(starts, [])
+                self.assertIs(info["declares_process_start"], expected)
 
     def test_malformed_agent_stream_cannot_certify_a_match(self):
         with tempfile.TemporaryDirectory() as tmp:

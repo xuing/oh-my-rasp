@@ -100,11 +100,19 @@ python3 java-agent/acceptance/corpus/method_waits.py "$RUN" --app "$APP" --arm b
 
 The result groups wait intervals by recording and shows the recorded GC pause overlap and CPU samples in each interval. The reader uses the local JDK and verifies the JAR, phase manifest, JUnit bundle and selected recordings. Use `--junit-name` when the XML display name differs. XML rows and observed method stacks remain separate where the same method ran more than once. A missing stack, absent counter or truncated recording leaves a gap in what can be inferred.
 
-For a logged process detection, the following check reads the archived JSONL and recordings. A match requires the same rendered command, a subsequent JFR start inside the specified time window and a unique partner in each direction. The output includes the Java caller stack and child PID for such observations. A missing match leaves execution unverified. A block is never counted as a process start. The command itself stays in the raw files.
+For a logged process detection, the following check reads the archived JSONL and recordings. Each recording reports whether its metadata declares the process-start event. This distinguishes a missing event type from a declared type with zero observed starts. Older JFR tools that cannot inspect the metadata leave the field unknown. A match requires the same rendered command, a subsequent JFR start inside the specified time window and a unique partner in each direction. The output includes the Java caller stack and child PID for such observations. A missing match leaves execution unverified. A block is never counted as a process start. The command itself stays in the raw files.
 
 ```sh
 python3 java-agent/acceptance/corpus/process_events.py "$RUN" --app "$APP" --window-ms 100
 ```
+
+Some test frameworks retain the agent's JSON log line in a JUnit output stream. To locate exact copies of a recorded detection, run:
+
+```sh
+python3 java-agent/acceptance/corpus/report_events.py "$RUN" --app "$APP" --rule "$RULE"
+```
+
+The result links the original event line to a report, its suite or test-case ordinal, and stdout or stderr. Ordinals start at one within each report. Suite-level output can cover several tests. Identical agent records and multiple output locations remain ambiguous. The result omits request fields, event operands and captured log text.
 
 ## SQLite
 
