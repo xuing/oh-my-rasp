@@ -254,6 +254,8 @@ min_tests = 300
 
 [[app]]
 name = "nacos"
+# Upstream tests leave rotated log files that its next Maven RAT check rejects.
+fresh_prepare = true
 what = "Nacos 3.3.1, the core, naming, config, console, auth and default auth plugin module test suites"
 repo = "https://github.com/alibaba/nacos.git"
 ref = "a82b95acd29f0a69c6701b4c7d9e68d423c58458"
