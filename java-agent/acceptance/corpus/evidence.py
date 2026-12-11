@@ -159,6 +159,61 @@ def class_directory(store, root):
         return save_object(store, archive)
 
 
+def runtime_image_receipt(store, key, receipt_sha):
+    """Locate the exact export bound to this run, including imports from other engines."""
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", key) or not re.fullmatch(r"[0-9a-f]{64}", receipt_sha):
+        raise ValueError("Invalid runtime image key or receipt digest")
+    base = Path("images") / key[7:]
+    for directory in (base, base / "variants" / receipt_sha):
+        rel = (directory / "image.json").as_posix()
+        if not (store / rel).is_file():
+            continue
+        raw = safe_file(store, rel).read_bytes()
+        if hashlib.sha256(raw).hexdigest() == receipt_sha:
+            data = json.loads(raw)
+            if (data["platform_manifest"] or data["image_id"]) != key:
+                raise ValueError("Runtime image identity mismatch")
+            return directory, data
+    raise ValueError(f"Missing or mismatched runtime image receipt for {key}: {receipt_sha}")
+
+
+def import_runtime_image(source, store, key, receipt_sha):
+    """Publish a sealed export without replacing other representations of the same platform."""
+    source_dir, receipt = runtime_image_receipt(source, key, receipt_sha)
+    source_tar = safe_file(source, (source_dir / "image.tar").as_posix())
+    base = store / "images" / key[7:]
+    for dest in (base, base / "variants" / receipt_sha):
+        if dest.resolve() != store.resolve() / dest.relative_to(store):
+            raise ValueError("Redirected runtime image destination")
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".incoming-") as tmp:
+                stage = Path(tmp) / "data"
+                stage.mkdir()
+                shutil.copyfile(source_tar, stage / "image.tar")
+                shutil.copyfile(safe_file(source, (source_dir / "image.json").as_posix()), stage / "image.json")
+                if (sha256(stage / "image.json") != receipt_sha or (stage / "image.tar").stat().st_size != receipt["bytes"]
+                        or sha256(stage / "image.tar") != receipt["sha256"]):
+                    raise ValueError("Imported runtime image checksum mismatch")
+                try:
+                    stage.rename(dest)
+                    return dest
+                except OSError as err:
+                    if err.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not dest.is_dir():
+                        raise
+        rel = dest.relative_to(store)
+        raw = safe_file(store, (rel / "image.json").as_posix()).read_bytes()
+        existing = json.loads(raw)
+        if (existing["platform_manifest"] or existing["image_id"]) != key:
+            raise ValueError("Conflicting runtime image platform")
+        if hashlib.sha256(raw).hexdigest() == receipt_sha:
+            tar = safe_file(store, (rel / "image.tar").as_posix())
+            if tar.stat().st_size != receipt["bytes"] or sha256(tar) != receipt["sha256"]:
+                raise ValueError("Stored runtime image checksum mismatch")
+            return dest
+    raise ValueError("Conflicting runtime image export receipt")
+
+
 def retain_runtime_image(store, image_id, platform):
     """Store the measured image once. A tag can move, so only accept an immutable ID."""
     key = platform or image_id
@@ -590,13 +645,8 @@ def check_run(corpus, path, selected, as_json, class_name):
     for key, receipt_sha in manifest.get("runtime_images", {}).items():
         if selected and key not in phase_images:
             continue
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", key):
-            raise ValueError("Invalid runtime image key")
-        base = "images/" + key[7:] + "/"
-        data = json.loads(verified(path.parent, base + "image.json", receipt_sha).read_bytes())
-        if (data["platform_manifest"] or data["image_id"]) != key:
-            raise ValueError("Runtime image identity mismatch")
-        verified(path.parent, base + "image.tar", data["sha256"])
+        directory, data = runtime_image_receipt(path.parent, key, receipt_sha)
+        verified(path.parent, (directory / "image.tar").as_posix(), data["sha256"])
         images[key] = data["sha256"]
     result = {"archive_state": manifest["state"], "agent_sha256": expected, "verified_classpath_objects": len(checked_objects),
               "verified_runtime_images": images, "workload_sha256": manifest["apps_sha256"],

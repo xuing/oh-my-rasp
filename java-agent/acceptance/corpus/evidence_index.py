@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import tempfile
 
-from evidence import safe_file, sha256
+from evidence import runtime_image_receipt, safe_file, sha256
 from platform_ids import read_observation
 
 
@@ -81,9 +81,7 @@ def ingest(db, run_dir, raw):
                (run, info.get("created_utc", run.split("-", 1)[0]), info["state"], info["historical"],
                 info["agent_sha256"], info.get("runner_head"), info["jfr_requested"], hashlib.sha256(raw).hexdigest(), info.get("label")))
     for image_key, digest in info.get("runtime_images", {}).items():
-        if not image_key.startswith("sha256:"):
-            raise ValueError(f"Unexpected image key: {image_key}")
-        data = json.loads(verified(run_dir.parent, "images/" + image_key[7:] + "/image.json", digest).read_bytes())
+        _, data = runtime_image_receipt(run_dir.parent, image_key, digest)
         db.execute("INSERT INTO runtime_images VALUES (?,?,?,?,?)",
                    (run, image_key, data["image_id"], data["bytes"], data["sha256"]))
     for pair, receipt in info["phases"].items():

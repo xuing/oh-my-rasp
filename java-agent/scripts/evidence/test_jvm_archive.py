@@ -136,6 +136,40 @@ class JvmArchiveTest(unittest.TestCase):
         with zipfile.ZipFile(evidence.verify_fixture(self.root, receipt)) as z:
             self.assertEqual(z.namelist(), ["module/target/classes/pkg/Example.class"])
 
+    def test_distinct_exports_of_same_platform_are_read_by_their_receipt(self):
+        platform = "sha256:" + "a"*64
+        def store_export(root, image_id, payload):
+            directory = root / "images" / platform[7:]
+            directory.mkdir(parents=True)
+            tar = directory / "image.tar"
+            tar.write_bytes(payload)
+            evidence.write_json(directory / "image.json", {"image_id":image_id, "platform_manifest":platform,
+                                "bytes":len(payload), "sha256":evidence.sha256(tar)})
+            return evidence.sha256(directory / "image.json")
+
+        first = store_export(self.root, "sha256:"+"1"*64, b"first export")
+        source = self.base / "other-engine"
+        second = store_export(source, "sha256:"+"2"*64, b"second export")
+        selected = evidence.import_runtime_image(source, self.root, platform, second)
+        self.assertEqual(selected.name, second)
+        self.assertEqual(evidence.import_runtime_image(source, self.root, platform, second), selected)
+        primary, _ = evidence.runtime_image_receipt(self.root, platform, first)
+        self.assertEqual((self.root / primary / "image.tar").read_bytes(), b"first export")
+        a = self.capture()
+        a.meta["runtime_images"] = {platform:second}
+        a.finish("complete")
+        replay = evidence.offline(a.path, [], None)
+        self.assertEqual(replay["verified_runtime_images"][platform], evidence.sha256(selected / "image.tar"))
+        evidence_index.rebuild(self.root)
+        with contextlib.closing(sqlite3.connect(self.root / "index.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT image_id,bytes FROM runtime_images").fetchone(),
+                             ("sha256:"+"2"*64, len(b"second export")))
+        (selected / "image.tar").write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            evidence.import_runtime_image(source, self.root, platform, second)
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            evidence.offline(a.path, [], None)
+
     def test_recheck_class_and_sqlite_without_original_files(self):
         a = self.capture()
         (self.src / "report.xml").unlink()

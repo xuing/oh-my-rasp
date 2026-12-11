@@ -11,6 +11,8 @@ python3 java-agent/acceptance/corpus/run.py --app mybatis-3 --agent "$AGENT_JAR"
 
 On S2510082, set `EVIDENCE_DIR` using `python3 scripts/project_storage.py path jvm --create`. Every worktree can share this archive and its content-addressed objects.
 
+A run binds its Docker export by the hash of its image receipt. If two engines export different TAR files for the same immutable platform manifest, the importer keeps the alternate under `images/<platform>/variants/<receipt-sha256>/`. Offline replay and SQLite both resolve the exact export recorded by that run.
+
 For sampled JVMs, `heap-options` records explicit numeric initial and maximum heap flags visible on the process command line. JVM ergonomics and values supplied only inside an argument file can be checked separately from runtime diagnostics.
 
 For `fresh_prepare` workloads, preparation runs in a temporary clone at the pinned commit, with the usual dependency cache. This prevents an earlier database from seeding the next run. An explicit `--skip-prepare` instead uses the caller's existing prepared checkout. For workloads that declare an `aggregate_report`, both aggregate and individual XML files are kept. Counts come from individual reports; suite name, host, timestamp, test identity, elapsed time, failure details and multiplicity must agree with the aggregate for a conclusive comparison.
