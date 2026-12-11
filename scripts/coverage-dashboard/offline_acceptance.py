@@ -15,6 +15,7 @@ import tempfile
 import time
 
 import cohort_audit
+import jetty_fixture
 from coverage_data import KEY, RUN, workloads
 import policy_comparison
 import project_storage
@@ -104,7 +105,8 @@ def application(ref, original, name, row, reviewed, verifier, digest):
     pairs = {policy_key(rule, event.get("decision_basis")) for event in summary["detections"]
              for rule in (event.get("algorithms") or [event["rule"]])}
     record.update(run=rid, receipt_sha256=sha(receipt_bytes), observations=sorted(pairs),
-                  tests=verified.get("tests"), blocked=verified.get("blocked"), paired=verified["raw_junit_both"])
+                  tests=verified.get("tests"), blocked=verified.get("blocked"), paired=verified["raw_junit_both"],
+                  outcome_changes=verified.get("outcome_changes", {}), new_failures=verified.get("new_failures", []))
     return record
 
 
@@ -182,10 +184,16 @@ def freeze(args):
     smoke = smoke_inputs(ref, cases.get("app/spring-boot", {}), digest)
     if classify_smoke(args.java, jar, smoke) != smoke:
         raise ValueError("Reference classifier differs from retained Spring Boot observations")
+    jetty = None
+    if args.jetty_history:
+        if "jetty" not in recipe or jetty_fixture.CASE not in cases:
+            raise ValueError("Jetty is missing from the original application roster")
+        archive, historical_jar = args.jetty_history
+        jetty = jetty_fixture.freeze(archive, historical_jar.resolve(strict=True), jar, args.java, recipe["jetty"]["ref"])
     if sha(jar.read_bytes()) != digest:
         raise ValueError("Reference JAR changed while freezing evidence")
     data = cohort_audit.encode(dict(schema=1, reference_sha256=digest, application_ledger_sha256=sha(ledger_raw),
-                                    advisory_report_sha256=info["reportSha"], cases=cases, expected=expected, smoke=smoke))
+                                    advisory_report_sha256=info["reportSha"], cases=cases, expected=expected, smoke=smoke, jetty=jetty))
     folder = args.output_dir or checks / "offline-acceptance"
     project_storage.guard_output(folder, "candidates")
     folder.mkdir(parents=True, exist_ok=True)
@@ -206,11 +214,14 @@ def check(args):
     same = digest == fixture["reference_sha256"]
     chosen = args.case or sorted(fixture["cases"])
     cases = {key: fixture["cases"][key] for key in chosen}
+    jetty = fixture.get("jetty")
+    check_jetty = jetty and jetty_fixture.CASE in cases and args.rule in (None, jetty_fixture.RULE, "writeFile_script", "file_script_write")
     if args.rule:
         matching = {k for k, outcomes in fixture["expected"].items()
                     if k.partition("|")[0] == args.rule or outcomes["0"][1] == args.rule}
         cases = {name: dict(case, observations=[k for k in case["observations"] if k in matching])
-                 for name, case in cases.items() if matching.intersection(case["observations"])}
+                 for name, case in cases.items() if matching.intersection(case["observations"])
+                 or (check_jetty and name == jetty_fixture.CASE)}
         if not cases:
             raise ValueError("No retained observation for the requested rule")
     keys = {key for case in cases.values() for key in case["observations"]}
@@ -220,6 +231,14 @@ def check(args):
         smoke = {}
     observed = classify_smoke(args.java, jar, smoke)
     classifier_changes = sum(observed[key] != expected for key, expected in smoke.items())
+    hook_differences = []
+    hook_events_changed = False
+    if check_jetty:
+        outcomes, emitted = jetty_fixture.replay(args.java, jar, jetty)
+        hook_events_changed = emitted != jetty["expected_events"]
+        for i, (expected, actual) in enumerate(zip(jetty["expected"], outcomes, strict=True)):
+            if actual != expected:
+                hook_differences.append(dict(write=i + 1, expected=expected, candidate=actual))
     if sha(jar.read_bytes()) != digest:
         raise ValueError("Candidate JAR changed during replay")
     changes = {key: {i: {"reference": fixture["expected"][key][i], "candidate": v}
@@ -240,8 +259,16 @@ def check(args):
                              shared_sources=record.get("shared_sources", False))
         if record.get("paired"):
             results[name].update(reference_tests=record["tests"], reference_blocks=record["blocked"])
+            if "outcome_changes" in record:
+                results[name].update(reference_outcome_changes=record["outcome_changes"],
+                                     reference_new_failures=record["new_failures"])
     if "app/spring-boot" in results:
         results["app/spring-boot"]["credential_classifier"] = dict(comparisons=len(smoke), changed=classifier_changes)
+    if check_jetty:
+        results[jetty_fixture.CASE]["fixture_write_hook"] = dict(
+            rule=jetty_fixture.RULE, comparisons=len(jetty["expected"]), differences=hook_differences,
+            expected_events=jetty["expected_events"], candidate_events=emitted,
+            driver_sha256=sha(jetty_fixture.DRIVER.read_bytes()))
     report = dict(gate=args.gate, candidate_sha256=digest, reference_sha256=fixture["reference_sha256"],
                   harness_sha256=sha((HERE / "OfflinePolicy.java").read_bytes()),
                   pack_sha256=args.pack.stem, seconds=round(time.monotonic() - start, 3),
@@ -249,11 +276,11 @@ def check(args):
                   behavior_counts=dict(Counter(v["behavior"] for v in results.values())),
                   changes={k: v for k, v in changes.items() if v}, cases=results)
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
-    if classifier_changes or any(v["policy"] == "changed" for v in results.values()):
+    if classifier_changes or hook_differences or hook_events_changed or any(v["policy"] == "changed" for v in results.values()):
         return 1
     if args.gate == "replay":
         return 2 if any(v["policy"] == "no-input" and not v.get("credential_classifier", {}).get("comparisons")
-                        for v in results.values()) else 0
+                        and not v.get("fixture_write_hook", {}).get("comparisons") for v in results.values()) else 0
     if any(v["behavior"] not in MATCHED | {"unverified"} for v in results.values()):
         return 1
     return 2 if any(v["behavior"] == "unverified" for v in results.values()) else 0
@@ -264,6 +291,8 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     make = sub.add_parser("freeze", help="Prepare an immutable local pack from one reference archive")
     make.add_argument("reference", type=Path)
+    make.add_argument("--jetty-history", nargs=2, type=Path, metavar=("CORPUS_TAR_ZST", "HISTORICAL_JAR"),
+                      help="Verify and freeze Devin's Jetty lifecycle regression against both packaged agents")
     make.add_argument("--cohort", required=True, type=Path, help="Original application roster pinned by the audit")
     make.add_argument("--output-dir", type=Path)
     run = sub.add_parser("check", help="Check all rows or selected case IDs within one wall-clock deadline",

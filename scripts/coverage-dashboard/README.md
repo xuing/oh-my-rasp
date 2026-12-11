@@ -86,12 +86,15 @@ python3 "$tool" check "$pack" --jar "$CANDIDATE_JAR" --java "$JDK_BIN/java" --ca
 
 For a gate on the available decision inputs after a code change, add `--gate replay`. Select one rule with `--rule RULE_ID` or specific rows with `--case`. The replay gate passes when every selected case has an input and all checked outputs agree. The JSON retains the independent behavior status.
 
+Pass `--jetty-history "$CORPUS_TAR_ZST" "$HISTORICAL_JAR"` to `freeze` to include the ordinary Jetty redeployment regression. The preparer checks the original event sequence against the measured old JAR before recording the reference outputs. Use `--gate replay --case app/jetty` to compare a new JAR. For measured applications the report includes the frozen test IDs with changed outcomes and newly failing assertions when available.
+
 Use a full JDK capable of loading the agent classes and running Java source files. Case IDs appear under `cases` in the JSON output. Repeat `--case` for several applications or advisories. The default runs the entire pack under a single wall-clock budget, including JVM startup. Expiration terminates the worker and its JVM. Pack preparation is a separate archive operation.
 
 | Result field | What the check establishes |
 |---|---|
 | `policy` | The supplied JAR's rule lookup, canonical ID and block-mode decision for retained findings, across primary/backport, request presence and the outside-request switch. Shared advisory streams are marked. |
 | `credential_classifier` | Where matching Spring Boot source-fixture evidence exists, the packaged classifier is called on recorded paths with a representative public smoke-test credential and an empty-header control. |
+| `fixture_write_hook` | With the optional Jetty fixture, the packaged Java 17 servlet and write hooks see the archived JSP path before and after a simulated dispatch. The report identifies each write whose action or decision basis changed. |
 | `behavior` | A complete paired application verdict applies to the byte-identical measured JAR. Changed JARs and advisory cases have `unverified` behavior. |
 | `no-input` | This case has no retained rule/basis observation. A clean application pair can still have a verified behavior result. |
 

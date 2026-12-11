@@ -64,6 +64,25 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual("unverified", result["cases"]["app/report"]["behavior"])
         self.assertEqual(2, self.run_cases(["advisory/example"], {}, gate="replay")[0])
 
+    def test_direct_jetty_hook_catches_a_regression_without_a_formal_pair(self):
+        fixture = {"expected": [["allow", "source_webroot"], ["allow", "source_webroot"]]}
+        fixture["expected_events"] = [["log", "source_webroot"]]
+        self.pack["jetty"] = fixture
+        self.pack["cases"]["app/jetty"] = {"status": "not-run", "observations": [], "paired": False}
+        with patch.object(replay.jetty_fixture, "replay", return_value=(fixture["expected"], fixture["expected_events"])):
+            code, result = self.run_cases(None, {}, gate="replay", rule="writeFile_script")
+        self.assertEqual(0, code)
+        self.assertEqual("unverified", result["cases"]["app/jetty"]["behavior"])
+        with patch.object(replay.jetty_fixture, "replay", return_value=([fixture["expected"][0], ["block", "webroot_script"]], [])):
+            code, result = self.run_cases(["app/jetty"], {}, gate="replay")
+        self.assertEqual(1, code)
+        self.assertEqual(2, result["cases"]["app/jetty"]["fixture_write_hook"]["differences"][0]["write"])
+
+        with patch.object(replay.jetty_fixture, "replay", return_value=(fixture["expected"], [])):
+            code, result = self.run_cases(["app/jetty"], {}, gate="replay")
+        self.assertEqual(1, code)
+        self.assertEqual([], result["cases"]["app/jetty"]["fixture_write_hook"]["candidate_events"])
+
     def test_timeout_fails_closed(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             status = replay.bounded_command([sys.executable, "-c", "import time; time.sleep(10)"], 0.1)
