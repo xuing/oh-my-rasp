@@ -103,14 +103,11 @@ final class SemanticHooks {
   }
 
   static void probeRequest(String operation, RequestContext request) {
-    if (!isActive()) {
-      return;
-    }
-    String payload =
-        request == null
-            ? ""
-            : SemanticHookSupport.buildRequestPayload(
-                request.method(), request.uri(), request.query());
+    AgentRuntime.ControlState state = AgentRuntime.get().state();
+    if (!state.decisionModel().enabled && !state.declarativeRules().isActive()) return;
+    boolean useWrapper = state.decisionModel().enabled || state.declarativeRules().needsWrapperUri(SemanticConfig.HOOK_REQUEST);
+    String payload = request == null ? "" : SemanticHookSupport.buildRequestPayload(request.method(),
+        useWrapper ? RequestHooks.policyUri(request) : request.uri(), request.query());
     probe(
         SemanticConfig.HOOK_REQUEST,
         "request",
@@ -318,7 +315,13 @@ final class SemanticHooks {
             inReq ? effectiveRequest.body() : "",
             null,
             null);
-    DeclarativeRule.Match match = engine.evaluate(hookIndex, ctx, state.snapshot());
+    String nativeUri = inReq ? effectiveRequest.containerUri() : null;
+    boolean requestLine = hookIndex == SemanticConfig.HOOK_REQUEST && !"HttpServlet.requestBody".equals(operation);
+    DeclarativeRule.Context container = nativeUri == null ? null : ctx.withUri(nativeUri, requestLine);
+    if (nativeUri != null && engine.needsWrapperUri(hookIndex)) {
+      ctx = ctx.withUri(RequestHooks.policyUri(effectiveRequest), requestLine, effectiveRequest.uriCaptureGeneration());
+    }
+    DeclarativeRule.Match match = engine.evaluate(hookIndex, ctx, container, state.snapshot());
     if (match == null) {
       return false;
     }
@@ -326,13 +329,15 @@ final class SemanticHooks {
         && !RequestHooks.dispatch().firstRequestRule(state.generation(), match.ruleId, RequestHooks.dispatch().servletRequest())) return true;
     Map<String, String> details = new LinkedHashMap<>();
     details.put("decision_basis", "declarative_rule");
-    if (hookIndex == SemanticConfig.HOOK_REQUEST && !"HttpServlet.requestBody".equals(operation)) {
-      String nativeUri = io.ohmyrasp.agent.http.TomcatDispatchUri.forRequest(RequestHooks.dispatch().servletRequest());
-      if (nativeUri != null) {
-        details.put("container_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(nativeUri));
+    if (inReq && nativeUri != null && (match.rule.needsUri || match.rule.containerUri)
+        && !"HttpServlet.requestBody".equals(operation)) {
+      details.put("uri_source", match.rule.containerUri ? "container" : "wrapper");
+      details.put("container_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(nativeUri));
+      if (engine.needsWrapperUri(hookIndex) && ctx.uriObserved) {
         details.put("request_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(ctx.requestUri));
       }
     }
+    sinkPayload = match.rule.containerUri ? container.argument : ctx.argument;
     details.put("operation", operation == null ? "" : operation);
     if (!"HttpServlet.requestBody".equals(operation) && sinkPayload != null && !sinkPayload.isEmpty()) {
       details.put(

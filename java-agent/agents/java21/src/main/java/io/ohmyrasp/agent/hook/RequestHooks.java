@@ -891,18 +891,34 @@ final class RequestHooks {
     return List.of(found.algorithm(), found.details());
   }
 
+  private static String readWrapperUri(Object receiver) {
+    String value = DISPATCH.observedUri(receiver);
+    if (value != null) return value;
+    return DISPATCH.rememberUri(receiver,
+        HookSupport.invokeString(ServletContracts.of(receiver), receiver, "getRequestURI").orElse(""));
+  }
+
+  /** A policy installed during a live dispatch can observe its wrapper at the next check. Never revisit a retired request. */
+  static String policyUri(RequestContext context) {
+    String observed = context.observedWrapperUri();
+    if (observed != null || !context.sharesServletUris(REQUEST.get())) return observed;
+    Object receiver = DISPATCH.servletRequest();
+    if (receiver == null) return null;
+    observed = readWrapperUri(receiver);
+    context.rememberWrapperUri(observed);
+    return observed;
+  }
+
   private static RequestContext buildRequestContext(Object request) throws ReflectiveOperationException {
     if (request == null) {
       return RequestContext.empty();
     }
     String method = HookSupport.invokeString(ServletContracts.of(request), request, "getMethod").orElse("");
-    // A live control channel may install a wrapper-URI rule after this context is captured.
-    String uri = AgentRuntime.get().isControlPollingDisabled() && !SemanticHooks.isActive()
-        ? TomcatDispatchUri.forRequest(request) : null;
-    if (uri == null) uri = DISPATCH.observedUri(request);
-    if (uri == null) {
-      uri = DISPATCH.rememberUri(request, HookSupport.invokeString(ServletContracts.of(request), request, "getRequestURI").orElse(""));
-    }
+    AgentRuntime.ControlState state = AgentRuntime.get().state();
+    String nativeUri = TomcatDispatchUri.forRequest(request);
+    boolean wrapperNeeded = nativeUri == null || state.decisionModel().enabled || state.declarativeRules().needsWrapperUri();
+    String wrapper = wrapperNeeded ? readWrapperUri(request) : DISPATCH.observedUri(request);
+    String uri = wrapperNeeded ? wrapper : nativeUri;
     String query = HookSupport.invokeString(ServletContracts.of(request), request, "getQueryString").orElse("");
     Map<String, String> headers = readHeaders(request);
     boolean deferBodyParameters = formContent(method, headers.get("content-type"));
@@ -912,6 +928,7 @@ final class RequestHooks {
     boolean outermost = DISPATCH.outermost();
     RequestContext context = new RequestContext(method, uri, query, parameters, headers, "", false, false, null,
         dispatcherType, outermost);
+    if (nativeUri != null) context.observeServletUris(nativeUri, wrapper, state.generation());
     if (deferBodyParameters) {
       return context.withBodyParametersPending(request);
     }

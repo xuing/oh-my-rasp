@@ -19,6 +19,34 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
       java.util.concurrent.atomic.AtomicReferenceFieldUpdater.newUpdater(RequestContext.class, Recorded.class, "recorded");
   private final String method;
   private final String uri;
+  // Shared by views of this dispatch. A detached context retains only strings and the capture generation.
+  private ServletUris servletUris;
+
+  private static final class ServletUris {
+    final String container;
+    final long generation;
+    volatile String wrapper;
+    ServletUris(String container, String wrapper, long generation) {
+      this.container = container;
+      this.wrapper = wrapper;
+      this.generation = generation;
+    }
+  }
+
+  public void observeServletUris(String container, String wrapper, long generation) {
+    servletUris = new ServletUris(container, wrapper, generation);
+  }
+
+  public String containerUri() { return servletUris == null ? null : servletUris.container; }
+  public String observedWrapperUri() { return servletUris == null ? uri : servletUris.wrapper; }
+  public long uriCaptureGeneration() { return servletUris == null ? -1 : servletUris.generation; }
+  public boolean sharesServletUris(RequestContext other) {
+    return other != null && servletUris != null && servletUris == other.servletUris;
+  }
+  public void rememberWrapperUri(String wrapper) {
+    if (servletUris != null) servletUris.wrapper = wrapper;
+  }
+
   private final String query;
   private final Map<String, List<String>> parameters;
   private final Map<String, String> headers;
@@ -81,6 +109,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
       boolean bodyParametersPending, Object parameterSource) {
     this.method = from.method;
     this.uri = from.uri;
+    this.servletUris = from.servletUris;
     this.query = query;
     this.parameters = parameters;
     this.headers = from.headers;
@@ -297,6 +326,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
     RequestBodySnapshot snapshot = bodySnapshot();
     var view = new RequestContext(method, uri, query, inputParameters(), headers, "",
         formBody, false, null, dispatcherType, outermostDispatch);
+    view.servletUris = servletUris;
     if (snapshot != null) view.observeBody(snapshot);
     return view;
   }
@@ -307,6 +337,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
     Map<String, List<String>> fields = snapshot == null ? Map.of() : snapshot.values().parameters();
     var view = new RequestContext(method, uri, query, fields, headers, "",
         formBody, false, null, dispatcherType, outermostDispatch);
+    view.servletUris = servletUris;
     if (snapshot != null) view.observeBody(snapshot);
     return view;
   }

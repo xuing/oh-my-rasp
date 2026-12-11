@@ -362,6 +362,7 @@ public final class ControlDocument {
     String message = null;
     Boolean enabled = null;
     Boolean outsideRequest = null;
+    String uriSource = "wrapper";
     String type = null;
     String expression = null;
     List<DeclarativeRule.Condition> conditions = new ArrayList<DeclarativeRule.Condition>();
@@ -380,6 +381,12 @@ public final class ControlDocument {
         hook = string();
       } else if ("action".equals(key) && next == '"') {
         action = string();
+      } else if ("uriSource".equals(key)) {
+        if (next == '"') uriSource = string();
+        else {
+          skipValue(depth);
+          uriSource = null;
+        }
       } else if ("confidence".equals(key) && (next == '-' || (next >= '0' && next <= '9'))) {
         confidence = Integer.valueOf((int) parseNumberAsLong().longValue());
       } else if ("message".equals(key) && next == '"') {
@@ -416,6 +423,7 @@ public final class ControlDocument {
       }
       expect('}');
       String resolvedId = (id != null && !id.trim().isEmpty()) ? id : name;
+      if (!"wrapper".equals(uriSource) && !"container".equals(uriSource)) return null;
       return DeclarativeRuleEngine.buildRule(
           resolvedId,
           hook,
@@ -427,7 +435,7 @@ public final class ControlDocument {
           conditions,
           expression,
           fromPolicy,
-          type);
+          type, "container".equals(uriSource));
     }
   }
 

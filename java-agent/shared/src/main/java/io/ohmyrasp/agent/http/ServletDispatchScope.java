@@ -35,7 +35,11 @@ public final class ServletDispatchScope<R, C> {
 
   public String rememberUri(Object receiver, String uri) {
     Saved<R, C> frame = active.get();
-    if (receiver != null && frame != null && frame.servletRequest == receiver) frame.uri = uri;
+    if (receiver != null && frame != null && frame.servletRequest == receiver) {
+      frame.uri = uri;
+      if (!frame.genericService && frame.parent != null && frame.parent.genericService
+          && frame.parent.servletRequest == receiver) frame.parent.uri = uri;
+    }
     return uri;
   }
 

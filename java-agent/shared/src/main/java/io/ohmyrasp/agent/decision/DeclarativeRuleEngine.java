@@ -27,12 +27,14 @@ public final class DeclarativeRuleEngine {
   private final List<DeclarativeRule> allRules;
   private final DeclarativeRule[][] byHook;
   public final int hookMask;
+  private final int wrapperHooks;
 
   private DeclarativeRuleEngine(List<DeclarativeRule> rules) {
     if (rules == null || rules.isEmpty()) {
       this.allRules = Collections.emptyList();
       this.byHook = new DeclarativeRule[HOOK_SLOTS][];
       this.hookMask = 0;
+      this.wrapperHooks = 0;
       return;
     }
     int capped = Math.min(rules.size(), MAX_RULES);
@@ -40,6 +42,7 @@ public final class DeclarativeRuleEngine {
     @SuppressWarnings("unchecked")
     List<DeclarativeRule>[] buckets = new List[HOOK_SLOTS];
     int mask = 0;
+    int wrapperMask = 0;
     for (int i = 0; i < capped; i++) {
       DeclarativeRule r = rules.get(i);
       if (r == null || r.hookIndex < 0 || r.hookIndex >= HOOK_SLOTS) {
@@ -47,6 +50,7 @@ public final class DeclarativeRuleEngine {
       }
       copy.add(r);
       mask |= (1 << r.hookIndex);
+      if (!r.containerUri && r.needsUri) wrapperMask |= (1 << r.hookIndex);
       if (buckets[r.hookIndex] == null) {
         buckets[r.hookIndex] = new ArrayList<DeclarativeRule>(2);
       }
@@ -60,6 +64,7 @@ public final class DeclarativeRuleEngine {
       }
     }
     this.hookMask = mask;
+    this.wrapperHooks = wrapperMask;
   }
 
   public static DeclarativeRuleEngine of(List<DeclarativeRule> rules) {
@@ -112,6 +117,14 @@ public final class DeclarativeRuleEngine {
     return allRules.size();
   }
 
+  public boolean needsWrapperUri(int hookIndex) {
+    return hasHook(hookIndex) && (wrapperHooks & (1 << hookIndex)) != 0;
+  }
+
+  public boolean needsWrapperUri() {
+    return wrapperHooks != 0;
+  }
+
   public List<DeclarativeRule> rules() {
     return allRules;
   }
@@ -122,7 +135,12 @@ public final class DeclarativeRuleEngine {
    */
   public DeclarativeRule.Match evaluate(
       int hookIndex, DeclarativeRule.Context ctx, ControlSnapshot control) {
-    if (!hasHook(hookIndex) || ctx == null) {
+    return evaluate(hookIndex, ctx, null, control);
+  }
+
+  public DeclarativeRule.Match evaluate(int hookIndex, DeclarativeRule.Context wrapper,
+      DeclarativeRule.Context container, ControlSnapshot control) {
+    if (!hasHook(hookIndex)) {
       return null;
     }
     DeclarativeRule[] candidates = byHook[hookIndex];
@@ -134,8 +152,18 @@ public final class DeclarativeRuleEngine {
       if (control != null && !control.isAlgorithmEnabled(rule.id)) {
         continue;
       }
+      DeclarativeRule.Context ctx = rule.containerUri ? container : wrapper;
+      if (ctx == null) {
+        if (rule.containerUri) rule.missingUri(wrapper == null ? -1 : wrapper.captureGeneration, control == null ? -1 : control.generation);
+        continue;
+      }
       boolean matched = true;
       for (int c = 0; c < rule.conditions.length; c++) {
+        if (!ctx.uriObserved && rule.conditions[c].usesUri(ctx.requestLineArgument)) {
+          rule.missingUri(ctx.captureGeneration, control == null ? -1 : control.generation);
+          matched = false;
+          break;
+        }
         if (!rule.conditions[c].matches(ctx)) {
           matched = false;
           break;
@@ -201,7 +229,7 @@ public final class DeclarativeRuleEngine {
       List<DeclarativeRule.Condition> explicitConditions,
       String expression,
       boolean requireDeclarativeHint,
-      String rawType) {
+      String rawType, boolean containerUri) {
     if (rawEnabled != null && !rawEnabled.booleanValue()) {
       return null;
     }
@@ -249,7 +277,7 @@ public final class DeclarativeRuleEngine {
         confidence,
         message,
         outsideRequest,
-        all.toArray(new DeclarativeRule.Condition[all.size()]));
+        all.toArray(new DeclarativeRule.Condition[all.size()]), containerUri);
   }
 
   private static String sanitizeId(String rawId, int hookIndex) {

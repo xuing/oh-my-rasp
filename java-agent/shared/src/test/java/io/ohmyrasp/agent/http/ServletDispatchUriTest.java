@@ -24,7 +24,9 @@ class ServletDispatchUriTest {
     scope.rememberUri(request, "/forward");
     scope.enter(request, false);
     assertEquals("/forward", scope.observedUri(request));
+    scope.rememberUri(request, "/observed-inside-typed");
     scope.exit();
+    assertEquals("/observed-inside-typed", scope.observedUri(request));
     scope.exit();
     assertEquals("/original", scope.observedUri(request));
     scope.exit();

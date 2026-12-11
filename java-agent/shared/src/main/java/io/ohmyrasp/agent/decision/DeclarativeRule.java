@@ -51,6 +51,9 @@ public final class DeclarativeRule {
   public final boolean outsideRequest;
   public final Condition[] conditions;
   public final boolean needsStack;
+  public final boolean needsUri;
+  public final boolean containerUri;
+  private final java.util.concurrent.atomic.AtomicLong missingUri;
 
   public DeclarativeRule(
       String id,
@@ -61,6 +64,13 @@ public final class DeclarativeRule {
       String message,
       boolean outsideRequest,
       Condition[] conditions) {
+    this(id, hookIndex, hookName, action, confidence, message, outsideRequest, conditions, false);
+  }
+
+  DeclarativeRule(String id, int hookIndex, String hookName, int action, int confidence,
+      String message, boolean outsideRequest, Condition[] conditions, boolean containerUri) {
+    this.containerUri = containerUri;
+    this.missingUri = new java.util.concurrent.atomic.AtomicLong();
     this.id = id;
     this.hookIndex = hookIndex;
     this.hookName = hookName;
@@ -70,13 +80,24 @@ public final class DeclarativeRule {
     this.outsideRequest = outsideRequest;
     this.conditions = conditions;
     boolean stack = false;
-    for (int i = 0; i < conditions.length; i++) {
-      if (conditions[i].field == FIELD_STACK) {
-        stack = true;
-        break;
-      }
+    boolean uri = false;
+    for (Condition condition : conditions) {
+      stack |= condition.field == FIELD_STACK;
+      uri |= condition.usesUri(hookIndex == SemanticConfig.HOOK_REQUEST);
     }
     this.needsStack = stack;
+    this.needsUri = uri;
+  }
+
+  void missingUri(long captured, long current) {
+    if (missingUri.incrementAndGet() == 1) {
+      System.err.println("[OHMYRASP] rule " + id + " not evaluated: " + (containerUri ? "container" : "wrapper")
+          + " URI unobserved, capture generation " + captured + ", policy generation " + current);
+    }
+  }
+
+  public long unavailableUriEvaluations() {
+    return missingUri.get();
   }
 
   public boolean blocksByRule() {
@@ -93,6 +114,7 @@ public final class DeclarativeRule {
     if (hookIndex != other.hookIndex
         || action != other.action
         || confidence != other.confidence
+        || containerUri != other.containerUri
         || outsideRequest != other.outsideRequest
         || !id.equals(other.id)
         || !message.equals(other.message)
@@ -248,6 +270,10 @@ public final class DeclarativeRule {
       }
     }
 
+    boolean usesUri(boolean requestLine) {
+      return field == FIELD_REQUEST_URI || requestLine && (field == FIELD_ARG || field == FIELD_REQUEST_CORRELATED);
+    }
+
     private boolean matchText(String candidate) {
       String safe = candidate == null ? "" : candidate;
       switch (op) {
@@ -309,6 +335,9 @@ public final class DeclarativeRule {
     public final boolean inRequest;
     public final String requestMethod;
     public final String requestUri;
+    public final boolean uriObserved;
+    boolean requestLineArgument;
+    long captureGeneration = -1;
     public final String requestQuery;
     private final Map<String, String> headers;
     private final Map<String, List<String>> parameters;
@@ -331,6 +360,7 @@ public final class DeclarativeRule {
       this.argument = argument == null ? "" : argument;
       this.inRequest = inRequest;
       this.requestMethod = requestMethod == null ? "" : requestMethod;
+      this.uriObserved = requestUri != null;
       this.requestUri = requestUri == null ? "" : requestUri;
       this.requestQuery = requestQuery == null ? "" : requestQuery;
       this.headers = headers;
@@ -338,6 +368,21 @@ public final class DeclarativeRule {
       this.rawBody = rawBody == null ? "" : rawBody;
       this.flatInputValues = flatInputValues;
       this.cachedStack = explicitStack;
+    }
+
+    public Context withUri(String uri, boolean requestLine) {
+      return withUri(uri, requestLine, captureGeneration);
+    }
+
+    public Context withUri(String uri, boolean requestLine, long generation) {
+      String payload = requestLine
+          ? io.ohmyrasp.agent.semantic.SemanticHookSupport.buildRequestPayload(requestMethod, uri, requestQuery)
+          : argument;
+      Context view = new Context(payload, inRequest, requestMethod, uri, requestQuery, headers, parameters,
+          rawBody, flatInputValues, cachedStack);
+      view.requestLineArgument = requestLine;
+      view.captureGeneration = generation;
+      return view;
     }
 
     String headerValue(String lowerName) {
