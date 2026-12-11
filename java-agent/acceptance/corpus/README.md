@@ -74,6 +74,15 @@ The checker verifies recorded digests and recomputes startup, detection and test
 
 A new parser or offline check can use the same saved inputs. Whether a *different* agent would have blocked an operation or changed an HTTP response still requires an appropriate execution with that agent.
 
+To investigate a stalled test, query the sealed recordings for waits containing its exact class and method on the recorded stack:
+
+```sh
+python3 java-agent/acceptance/corpus/method_waits.py "$RUN" --app "$APP" --arm block \
+  --class-name "$TEST_CLASS" --method "$TEST_METHOD" --java "$JDK17_HOME/bin/java"
+```
+
+The result groups wait intervals by recording and shows the recorded GC pause overlap and CPU samples in each interval. The reader uses the local JDK and verifies the JAR, phase manifest, JUnit bundle and selected recordings. Use `--junit-name` when the XML display name differs. XML rows and observed method stacks remain separate where the same method ran more than once. A missing stack, absent counter or truncated recording leaves a gap in what can be inferred.
+
 For a logged process detection, the following check reads the archived JSONL and recordings. A match requires the same rendered command, a subsequent JFR start inside the specified time window and a unique partner in each direction. The output includes the Java caller stack and child PID for such observations. A missing match leaves execution unverified. A block is never counted as a process start. The command itself stays in the raw files.
 
 ```sh
