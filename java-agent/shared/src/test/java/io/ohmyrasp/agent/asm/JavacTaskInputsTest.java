@@ -22,8 +22,8 @@ final class JavacTaskInputsTest {
   private static final String WRAPPER = "com/sun/tools/javac/api/ClientCodeWrapper";
 
   @Test void skipsOnlyAForwarderToAProvenUnitHandoff() {
-    assertEquals(Arrays.asList("forWrapper"), emitted(false, false, false));
-    assertEquals(Arrays.asList("beforeJavaCompilationUnits", "forWrapper"), emitted(true, false, false));
+    assertEquals(Arrays.asList("forWrapper", "finishedWrapper"), emitted(false, false, false));
+    assertEquals(Arrays.asList("beforeJavaCompilationUnits", "forWrapper", "finishedWrapper"), emitted(true, false, false));
   }
 
   @Test void anAlternativeReturnForSuppliedUnitsKeepsBothEntryChecks() {

@@ -27,6 +27,9 @@ public final class ReportCompiler {
     // Compile a normal Java version-checking utility for the positive control; only javac runs.
     boolean checkVersion = Arrays.asList(args).contains("version");
     boolean expectDenial = Arrays.asList(args).contains("expect-denial");
+    final boolean failedRead = Arrays.asList(args).contains("failed-read");
+    final java.io.IOException unavailable = new java.io.IOException("Report template unavailable");
+    final boolean revision = Arrays.asList(args).contains("revision");
     final String source = checkVersion
         ? "public final class MonthlyReport { public Process version() throws java.io.IOException {"
             + "return new ProcessBuilder(\"java\", \"-version\").start(); } }"
@@ -34,9 +37,11 @@ public final class ReportCompiler {
     final JavaFileObject report =
         new SimpleJavaFileObject(URI.create("string:///MonthlyReport.java"), JavaFileObject.Kind.SOURCE) {
           @Override
-          public CharSequence getCharContent(boolean ignoreEncodingErrors) {
+          public CharSequence getCharContent(boolean ignoreEncodingErrors) throws java.io.IOException {
             reads++;
-            return source;
+            if (failedRead) throw unavailable;
+            return revision ? "public final class MonthlyReport { public static final int REVISION = " + reads + "; }"
+                : source;
           }
         };
     final Stream<JavaFileObject> stream = Arrays.asList(args).contains("single") ? Stream.of(report) : null;
@@ -49,19 +54,18 @@ public final class ReportCompiler {
     };
     Class<?> hooks = null;
     boolean primary = "primary".equals(System.getProperty("ohmyrasp.agent.line"));
-    if (expectDenial) {
-      String line = System.getProperty("ohmyrasp.agent.line");
-      if (primary) {
-        hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
-        hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, new ReportRequest(), null);
-      } else {
-        hooks = Class.forName("io.ohmyrasp.agent." + line + ".Java" + line.substring(4) + "RaspHooks");
-        hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, new ReportRequest());
-      }
-    }
+    if (expectDenial) hooks = enterRequest(primary);
     JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
     try (StandardJavaFileManager files = compiler.getStandardFileManager(null, null, null)) {
-      if (!compiler.getTask(null, files, null, Arrays.asList("-proc:none", "-d", args[0]), null, units).call()) {
+      JavaCompiler.CompilationTask task = compiler.getTask(null, files, null, Arrays.asList("-proc:none", "-d", args[0]), null, units);
+      if (Arrays.asList(args).contains("unused") || failedRead) {
+        if (reads != 0) throw new AssertionError("Compiler submission read the template");
+        if (failedRead && (task.call() || reads != 1)) throw new AssertionError("Expected one failed compiler read");
+        System.out.println("Report task source reads " + reads);
+        return;
+      }
+      if (Arrays.asList(args).contains("later-request")) hooks = enterRequest(primary);
+      if (!task.call()) {
         throw new AssertionError("Could not compile the monthly report");
       }
       if (expectDenial) throw new AssertionError("The report compilation should have been denied");
@@ -73,5 +77,18 @@ public final class ReportCompiler {
       if (stream != null) stream.close();
     }
     System.out.println("Report compiler calls " + reads + " " + iterators);
+  }
+
+  private static Class<?> enterRequest(boolean primary) throws Exception {
+    String line = System.getProperty("ohmyrasp.agent.line");
+    Class<?> hooks;
+    if (primary) {
+      hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
+      hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, new ReportRequest(), null);
+    } else {
+      hooks = Class.forName("io.ohmyrasp.agent." + line + ".Java" + line.substring(4) + "RaspHooks");
+      hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, new ReportRequest());
+    }
+    return hooks;
   }
 }

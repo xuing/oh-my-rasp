@@ -61,10 +61,27 @@ def main():
 
         enabled = ["-javaagent:" + str(agent), "-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block",
                    "-Dohmyrasp.log.sync=true", f"-Dohmyrasp.log={work / 'stream.jsonl'}"]
-        original, expected_class = compile_report(work, "baseline-stream", [], "single")
-        measured, measured_class = compile_report(work, "protected-stream", enabled, "single")
-        if original[1] != 1 or measured[1] != original[1] or measured_class != expected_class:
+        original, expected_class = compile_report(work, "baseline-stream", [], "single", "revision")
+        measured, measured_class = compile_report(work, "protected-stream", enabled, "single", "revision")
+        if original[1] != 1 or measured != original or measured_class != expected_class:
             raise AssertionError(f"Single-pass reports differed: baseline {original}, block {measured}")
+
+        # The task was submitted outside HTTP, even though the submitting thread later starts an unrelated request.
+        compile_report(work, "later-request", enabled, "version", "later-request")
+        later = [json.loads(line) for line in (work / "stream.jsonl").read_text().splitlines()]
+        actions = [e["action"] for e in later if "java_compile" in e.get("algorithm", "")]
+        if actions != ["log"]:
+            raise AssertionError(f"Background compilation on a request thread produced {actions}")
+
+        for scenario, expected_reads in (("unused", 0), ("failed-read", 1)):
+            for arm, flags in (("baseline", []), ("protected", enabled)):
+                dest = work / (arm + "-" + scenario)
+                dest.mkdir()
+                result = subprocess.run(["java", "-Xverify:all", *flags, "-cp", tmp, "ReportCompiler", str(dest), scenario],
+                                        check=True, capture_output=True, text=True, timeout=60)
+                if (f"Report task source reads {expected_reads}" not in result.stdout
+                        or (dest / "MonthlyReport.class").exists()):
+                    raise AssertionError(f"{arm} {scenario} changed the compiler outcome")
 
         denied = work / "denied"
         denied.mkdir()

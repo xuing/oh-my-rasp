@@ -79,6 +79,13 @@ public final class JavacTaskInputs {
                 "(Ljava/lang/Object;Ljava/lang/Iterable;Ljava/lang/Class;)Ljava/lang/Iterable;", false);
             super.visitInsn(Opcodes.SWAP);
             super.visitInsn(Opcodes.POP);
+            // Retain the handoff token below the original invocation. The compiler receives its original result.
+            super.visitInsn(Opcodes.DUP_X1);
+            super.visitMethodInsn(op, owner, name, desc, itf);
+            super.visitInsn(Opcodes.DUP_X1);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, traversal.getInternalName(), "finishedWrapper",
+                "(Ljava/lang/Iterable;Ljava/lang/Iterable;)V", false);
+            return;
           }
           super.visitMethodInsn(op, owner, name, desc, itf);
         }

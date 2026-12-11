@@ -1,0 +1,120 @@
+package io.ohmyrasp.agent.hook;
+
+import io.ohmyrasp.agent.util.WeakOwners;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
+
+/** Bind javac's actual source read to its submitted file without asking the application for a preview. */
+public final class JavacSourceReads {
+  /** Present on the JDK implementation only when its normal return was rewritten to check the returned content. */
+  @Retention(RetentionPolicy.RUNTIME)
+  @Target(ElementType.METHOD)
+  public @interface Observed {}
+
+  private static final Class<?> COPIED_LIST = Collections.unmodifiableList(new ArrayList<Object>()).getClass();
+  private static final String WRAPPER = "com.sun.tools.javac.api.ClientCodeWrapper";
+  private static final ClassValue<Boolean> PLATFORM = new ClassValue<Boolean>() {
+    @Override protected Boolean computeValue(Class<?> wrapper) {
+      if (!WRAPPER.equals(wrapper.getName())) return false;
+      try {
+        Method getModule;
+        try {
+          getModule = Class.class.getMethod("getModule");
+        } catch (NoSuchMethodException java8) {
+          Class<?> provider = Class.forName("javax.tools.ToolProvider", false, null);
+          return wrapper.getClassLoader() == provider.getMethod("getSystemToolClassLoader").invoke(null);
+        }
+        Object module = getModule.invoke(wrapper);
+        Class<?> layer = Class.forName("java.lang.ModuleLayer", false, null);
+        return "jdk.compiler".equals(module.getClass().getMethod("getName").invoke(module))
+            && module.getClass().getMethod("getLayer").invoke(module) == layer.getMethod("boot").invoke(null);
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return false; }
+    }
+  };
+  private final WeakOwners<Binding> bound = new WeakOwners<Binding>();
+  private final JavacUnitTraversal.Observer fallback;
+
+  private static final class Binding extends WeakReference<Object> {
+    final Object lifetime = HookActivation.lifetime();
+    Binding(Object file) { super(file); }
+  }
+
+  public JavacSourceReads(JavacUnitTraversal.Observer fallback) { this.fallback = fallback; }
+
+  // Only passed into the platform wrapper's own copy operation, never passed to an arbitrary provider.
+  private final class Input implements Iterable<Object> {
+    final Iterable<?> original;
+    final Class<?> wrapper;
+    final Object lifetime = HookActivation.lifetime();
+    final List<Object> files = new ArrayList<Object>();
+    boolean copying = true;
+    Input(Iterable<?> original, Class<?> wrapper) { this.original = original; this.wrapper = wrapper; }
+    JavacSourceReads owner() { return JavacSourceReads.this; }
+    @Override public Iterator<Object> iterator() {
+      final Iterator<?> it = original.iterator();
+      if (it == null) return null;
+      return new Iterator<Object>() {
+        @Override public boolean hasNext() { return it.hasNext(); }
+        @Override public Object next() {
+          Object file = it.next();
+          if (!HookActivation.inactive() && lifetime == HookActivation.lifetime()) {
+            if (copying) files.add(file);
+            else fallback.inspect(file);
+          }
+          return file;
+        }
+        @Override public void remove() { it.remove(); }
+      };
+    }
+  }
+
+  public Iterable<?> collect(Iterable<?> original, Class<?> wrapper) {
+    if (!PLATFORM.get(wrapper)) return JavacUnitTraversal.checking(original, fallback);
+    return new Input(JavacUnitTraversal.original(original, fallback), wrapper);
+  }
+
+  public void finish(Iterable<?> handoff, Iterable<?> result) {
+    if (!(handoff instanceof Input)) return;
+    Input input = (Input) handoff;
+    if (input.owner() != this || !input.copying || input.lifetime != HookActivation.lifetime()) return;
+    input.copying = false;
+    try {
+      // The standard adapter copies to a new ArrayList and returns its unmodifiable view.
+      List<?> copy = result != null && result.getClass() == COPIED_LIST ? (List<?>) result : null;
+      if (copy != null && copy.size() != input.files.size()) copy = null;
+      for (int i = 0; i < input.files.size(); i++) {
+        Object original = input.files.get(i);
+        if (copy == null || !bind(copy.get(i), original, input.wrapper)) fallback.inspect(original);
+      }
+    } finally {
+      input.files.clear();
+    }
+  }
+
+  private boolean bind(Object copy, Object original, Class<?> wrapper) {
+    if (copy == null || original == null || copy == original
+        || copy.getClass().getClassLoader() != wrapper.getClassLoader()
+        || !"com.sun.tools.javac.api.ClientCodeWrapper$WrappedJavaFileObject".equals(copy.getClass().getName())) return false;
+    try {
+      Method read = copy.getClass().getMethod("getCharContent", Boolean.TYPE);
+      Class<?> owner = read.getDeclaringClass();
+      if (!"com.sun.tools.javac.api.ClientCodeWrapper$WrappedFileObject".equals(owner.getName())
+          || owner.getEnclosingClass() != wrapper || !read.isAnnotationPresent(Observed.class)) return false;
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return false; }
+    Binding binding = new Binding(original);
+    return bound.putIfAbsent(copy, binding) == binding;
+  }
+
+  public boolean owns(Object wrapper, Object source) {
+    Binding value = bound.get(wrapper);
+    return value != null && value.lifetime == HookActivation.lifetime() && value.get() == source;
+  }
+}

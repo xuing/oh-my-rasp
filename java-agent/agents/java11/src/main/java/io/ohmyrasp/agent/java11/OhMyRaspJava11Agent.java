@@ -316,6 +316,7 @@ public final class OhMyRaspJava11Agent {
     retransformByName(instrumentation, "org.jboss.el.ValueExpressionImpl");
     retransformByName(instrumentation, "org.jboss.el.MethodExpressionImpl");
     retransformByName(instrumentation, "com.sun.tools.javac.api.JavacTool");
+    retransformByName(instrumentation, "com.sun.tools.javac.api.ClientCodeWrapper$WrappedFileObject");
     // Janino loaded before a dynamic attach: its compiler base class is hooked like javac.
     retransformByName(instrumentation, "org.codehaus.commons.compiler.Cookable");
     retransformByName(instrumentation, io.ohmyrasp.agent.jmx.JmxDispatchVisitor.TARGET.replace('/', '.'));

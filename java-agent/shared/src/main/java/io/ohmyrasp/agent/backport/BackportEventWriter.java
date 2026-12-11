@@ -380,6 +380,11 @@ final class BackportEventWriter {
   }
 
   static void writeDetection(Finding finding, String hook, String action, String resolvedAddress, int argc) {
+    writeDetection(finding, hook, action, resolvedAddress, argc, false);
+  }
+
+  static void writeDetection(Finding finding, String hook, String action, String resolvedAddress, int argc,
+      boolean outsideOrigin) {
     if (RaspRuntime.detectionOff()
         || !DecisionCore.isAlgorithmEnabled(
             RaspRuntime.controlSnapshot(), finding.algorithm, finding.decisionBasis)) {
@@ -389,7 +394,7 @@ final class BackportEventWriter {
     // body the detail is as the rule wrote it and the credentials are removed from it. With a body publicFinding
     // matches the operand to the inputs as the application built it and replaces the detail with an allow-list;
     // BodyEvidence removes the credentials from the one name and value it shows, before it cuts them.
-    finding = withoutUrlCredentials(publicFinding(finding));
+    finding = withoutUrlCredentials(publicFinding(finding, outsideOrigin));
     if (finding.extra != null) resolvedAddress = null; // derived from an operand a body may have supplied
     String logPath = RaspRuntime.resolveLogPath();
     String event =
@@ -465,7 +470,9 @@ final class BackportEventWriter {
    * decision basis, a fixed message, the one input field it matched with its value, and its detail as a kind and a
    * length; any other finding is as the rule made it. When this fails, the detail and message are dropped.
    */
-  static Finding publicFinding(Finding finding) {
+  static Finding publicFinding(Finding finding) { return publicFinding(finding, false); }
+
+  private static Finding publicFinding(Finding finding, boolean outsideOrigin) {
     try {
       RequestBody body = RequestBodyCapture.current();
       RequestSnapshot request = CURRENT_REQUEST.get();
@@ -473,7 +480,7 @@ final class BackportEventWriter {
           || CARRIED_BODY.get() != null;
       if (!bodied) return finding;
       Map<?, ?> fields = null;
-      if (request != null) {
+      if (!outsideOrigin && request != null) {
         RequestBodySnapshot snapshot = body == null ? null : body.lastSnapshot();
         fields = snapshot == null ? request.entryParameters
             : BackportRequestBody.withParameters(request.entryParameters, snapshot.values());

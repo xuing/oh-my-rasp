@@ -27,7 +27,7 @@ final class JavaCompilationHookModule implements HookModule {
 
   @Override
   public boolean matchesClass(String className) {
-    return className.equals("com/sun/tools/javac/api/JavacTool")
+    return JavacFileRead.OWNER.equals(className) || className.equals("com/sun/tools/javac/api/JavacTool")
         || className.equals("org/codehaus/commons/compiler/Cookable");
   }
 
@@ -49,6 +49,9 @@ final class JavaCompilationHookModule implements HookModule {
       int access,
       String methodName,
       String descriptor) {
+    if (JavacFileRead.OWNER.equals(className)) {
+      return JavacFileRead.wrap(methodVisitor, access, methodName, descriptor, Type.getObjectType("io/ohmyrasp/agent/hook/JavacInputs"));
+    }
     if (className.equals("com/sun/tools/javac/api/JavacTool")
         && methodName.equals("getTask")) {
       int unitsArg = javacCompilationUnitsArgument(descriptor);

@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.detect.CodeExecutionDetector;
+import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 
@@ -85,6 +86,19 @@ final class ExpressionHooks {
       throw blocked;
     } catch (Throwable throwable) {
       HookEmission.quiet("beforeJavaCompilationSource", throwable);
+    }
+  }
+
+  static void observeOutsideJavac(CharSequence text) {
+    if (text == null || HookEmission.detectionDisabled() || !AgentRuntime.get().isAlgorithmEnabled("java_compile_runtime")) return;
+    long started = System.nanoTime();
+    try {
+      HookEmission.emitTimed(CodeExecutionDetector.detectJavaCompilation("javac", text.toString(), RequestContext.empty()),
+          ORD_JAVA_COMPILE_RUNTIME, started);
+    } catch (OhMyRaspBlockException blocked) {
+      throw blocked;
+    } catch (Throwable failure) {
+      HookEmission.quiet("observedSource", failure);
     }
   }
 

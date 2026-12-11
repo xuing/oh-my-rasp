@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.decision.Decision;
+import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.file.ArchiveEntryContext;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
 import io.ohmyrasp.agent.jmx.JmxDispatch;
@@ -286,6 +288,32 @@ final class BackportDeserExpressionHooks {
     if (RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
     long started = System.nanoTime();
     emitJavaCompilationFinding(classifyJavaCompilation(compiler, javaSourceText(source)), started);
+  }
+
+  static void observeOutsideJavac(CharSequence text) {
+    if (text == null || RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
+    long started = System.nanoTime();
+    String content;
+    try {
+      content = text.toString();
+    } catch (Throwable unavailable) {
+      return;
+    }
+    Finding finding = classifyJavaCompilation("javac", content);
+    if (finding == null) {
+      recordRuleTiming(ORD_JAVA_COMPILE_RUNTIME, false, started);
+      return;
+    }
+    Decision decision = DecisionCore.decide(DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
+        RaspRuntime.controlSnapshot(), DecisionCore.RequestEvidence.forBackport(false, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
+    recordRuleTiming(finding.algorithm, decision.blocks(), started);
+    if (decision.suppressed()) return;
+    try {
+      BackportEventWriter.writeDetection(finding, "JavaCompiler.getTask", decision.blocks() ? "block" : "log", null, -1, true);
+    } catch (Throwable reportingFailure) {
+      // Keep the enforcement decision if the event sink fails.
+    }
+    if (decision.blocks()) throw line().block("OhMyRASP blocked suspicious Java compilation");
   }
 
   static void beforeJavaCompilationUnits(String compiler, Object units) {

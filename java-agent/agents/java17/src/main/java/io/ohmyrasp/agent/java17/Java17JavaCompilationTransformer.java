@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.java17;
 
+import io.ohmyrasp.agent.asm.JavacFileRead;
 import io.ohmyrasp.agent.asm.JavacTaskInputs;
 import io.ohmyrasp.agent.backport.JavacInputs;
 import java.lang.instrument.ClassFileTransformer;
@@ -46,7 +47,7 @@ public final class Java17JavaCompilationTransformer implements ClassFileTransfor
   }
 
   private static boolean isTarget(String className) {
-    return "com/sun/tools/javac/api/JavacTool".equals(className)
+    return JavacFileRead.OWNER.equals(className) || JavacTaskInputs.TOOL.equals(className)
         || "org/codehaus/commons/compiler/Cookable".equals(className);
   }
 
@@ -67,6 +68,7 @@ public final class Java17JavaCompilationTransformer implements ClassFileTransfor
       if (methodVisitor == null || (access & Opcodes.ACC_ABSTRACT) != 0) {
         return methodVisitor;
       }
+      if (JavacFileRead.OWNER.equals(className)) return JavacFileRead.wrap(methodVisitor, access, name, descriptor, TRAVERSAL);
       if (javac != null && "getTask".equals(name)) {
         return javac.wrap(methodVisitor, access, descriptor, HOOKS, TRAVERSAL);
       }

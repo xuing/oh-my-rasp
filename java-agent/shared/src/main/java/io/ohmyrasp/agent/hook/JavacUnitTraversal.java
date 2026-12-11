@@ -21,6 +21,14 @@ public final class JavacUnitTraversal implements Iterable<Object> {
     return new JavacUnitTraversal(units, observer);
   }
 
+  static Iterable<?> original(Iterable<?> units, Observer observer) {
+    if (units instanceof JavacUnitTraversal) {
+      JavacUnitTraversal pending = (JavacUnitTraversal) units;
+      if (pending.observer == observer) return pending.input;
+    }
+    return units;
+  }
+
   @Override public Iterator<Object> iterator() {
     final Iterator<?> source = input.iterator();
     if (source == null) return null;
