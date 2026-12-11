@@ -916,9 +916,11 @@ final class RequestHooks {
     String method = HookSupport.invokeString(ServletContracts.of(request), request, "getMethod").orElse("");
     AgentRuntime.ControlState state = AgentRuntime.get().state();
     String nativeUri = TomcatDispatchUri.forRequest(request);
-    boolean wrapperNeeded = nativeUri == null || state.decisionModel().enabled || state.declarativeRules().needsWrapperUri();
+    String classificationUri = nativeUri != null ? nativeUri
+        : io.ohmyrasp.agent.http.JettyRequestUri.forInitialRequest(request);
+    boolean wrapperNeeded = classificationUri == null || state.decisionModel().enabled || state.declarativeRules().needsWrapperUri();
     String wrapper = wrapperNeeded ? readWrapperUri(request) : DISPATCH.observedUri(request);
-    String uri = wrapperNeeded ? wrapper : nativeUri;
+    String uri = wrapperNeeded ? wrapper : classificationUri;
     String query = HookSupport.invokeString(ServletContracts.of(request), request, "getQueryString").orElse("");
     Map<String, String> headers = readHeaders(request);
     boolean deferBodyParameters = formContent(method, headers.get("content-type"));
@@ -928,7 +930,7 @@ final class RequestHooks {
     boolean outermost = DISPATCH.outermost();
     RequestContext context = new RequestContext(method, uri, query, parameters, headers, "", false, false, null,
         dispatcherType, outermost);
-    if (nativeUri != null) context.observeServletUris(nativeUri, wrapper, state.generation());
+    if (classificationUri != null) context.observeServletUris(nativeUri, wrapper, state.generation());
     if (deferBodyParameters) {
       return context.withBodyParametersPending(request);
     }

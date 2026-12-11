@@ -12,6 +12,7 @@ dependencies {
 
     // JUnit 5: JUnit 6 needs Java 17, and these tests compile at release 8 like the code they test.
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testImplementation("org.eclipse.jetty:jetty-servlet:9.4.57.v20241219")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 }
 

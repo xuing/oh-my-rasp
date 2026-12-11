@@ -726,6 +726,7 @@ final class BackportRequestHooks {
   /** Built-in classification uses the current container route. Explicit policies retain the servlet view. */
   static String classificationUri(Object request) {
     String nativeUri = io.ohmyrasp.agent.http.TomcatDispatchUri.forRequest(request);
+    if (nativeUri == null) nativeUri = io.ohmyrasp.agent.http.JettyRequestUri.forInitialRequest(request);
     return nativeUri != null ? nativeUri : requestUri(request);
   }
 
