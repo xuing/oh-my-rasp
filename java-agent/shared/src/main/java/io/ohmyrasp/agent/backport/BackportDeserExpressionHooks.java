@@ -290,7 +290,7 @@ final class BackportDeserExpressionHooks {
     emitJavaCompilationFinding(classifyJavaCompilation(compiler, javaSourceText(source)), started);
   }
 
-  static void observeOutsideJavac(CharSequence text) {
+  static void observeJavac(CharSequence text, boolean requestOrigin, boolean currentOwner) {
     if (text == null || RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
     long started = System.nanoTime();
     String content;
@@ -300,12 +300,21 @@ final class BackportDeserExpressionHooks {
       return;
     }
     Finding finding = classifyJavaCompilation("javac", content);
+    if (currentOwner) {
+      emitJavaCompilationFinding(finding, started);
+      return;
+    }
     if (finding == null) {
       recordRuleTiming(ORD_JAVA_COMPILE_RUNTIME, false, started);
       return;
     }
     Decision decision = DecisionCore.decide(DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
-        RaspRuntime.controlSnapshot(), DecisionCore.RequestEvidence.forBackport(false, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
+        RaspRuntime.controlSnapshot(), DecisionCore.RequestEvidence.forBackport(requestOrigin, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
+    if (requestOrigin) {
+      // A detached task cannot attribute its source to fields on the executing thread.
+      finding = BackportEventWriter.detachedOperand(finding);
+    }
+    decision = BackportSemanticHooks.adjudicate(finding, decision, requestOrigin, false);
     recordRuleTiming(finding.algorithm, decision.blocks(), started);
     if (decision.suppressed()) return;
     try {

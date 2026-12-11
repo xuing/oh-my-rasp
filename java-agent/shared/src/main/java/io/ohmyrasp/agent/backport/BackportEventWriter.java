@@ -470,6 +470,12 @@ final class BackportEventWriter {
    * decision basis, a fixed message, the one input field it matched with its value, and its detail as a kind and a
    * length; any other finding is as the rule made it. When this fails, the detail and message are dropped.
    */
+  static Finding detachedOperand(Finding finding) {
+    String operand = BodyEvidence.operand(finding.detailKey, Collections.singletonList(finding.detailValue));
+    return new Finding(finding.algorithm, finding.confidence, BodyEvidence.fixedMessage(finding.algorithm),
+        BodyEvidence.OPERAND, operand == null ? "" : operand, finding.decisionBasis, finding.policyDigest, new String[0]);
+  }
+
   static Finding publicFinding(Finding finding) { return publicFinding(finding, false); }
 
   private static Finding publicFinding(Finding finding, boolean outsideOrigin) {

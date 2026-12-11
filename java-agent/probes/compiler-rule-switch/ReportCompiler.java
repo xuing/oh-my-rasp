@@ -15,8 +15,10 @@ public final class ReportCompiler {
   private static int iterators;
 
   public static final class ReportRequest {
+    private final String route;
+    ReportRequest(String route) { this.route = route; }
     public String getMethod() { return "GET"; }
-    public String getRequestURI() { return "/billing/compile"; }
+    public String getRequestURI() { return route; }
     public String getQueryString() { return ""; }
     public java.util.Map<String, String[]> getParameterMap() { return Collections.emptyMap(); }
     public java.util.Enumeration<String> getHeaderNames() { return Collections.enumeration(Collections.<String>emptyList()); }
@@ -54,10 +56,18 @@ public final class ReportCompiler {
     };
     Class<?> hooks = null;
     boolean primary = "primary".equals(System.getProperty("ohmyrasp.agent.line"));
-    if (expectDenial) hooks = enterRequest(primary);
+    boolean fromRequest = Arrays.asList(args).contains("from-request");
+    boolean detached = Arrays.asList(args).contains("after-request");
+    if (expectDenial || fromRequest) hooks = enterRequest(primary);
     JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
     try (StandardJavaFileManager files = compiler.getStandardFileManager(null, null, null)) {
       JavaCompiler.CompilationTask task = compiler.getTask(null, files, null, Arrays.asList("-proc:none", "-d", args[0]), null, units);
+      if (detached) {
+        if (reads != 0) throw new AssertionError("Submission read the report before detaching");
+        System.out.println("Submitted before dispatch exit");
+        hooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
+        hooks = null;
+      }
       if (Arrays.asList(args).contains("unused") || failedRead) {
         if (reads != 0) throw new AssertionError("Compiler submission read the template");
         if (failedRead && (task.call() || reads != 1)) throw new AssertionError("Expected one failed compiler read");
@@ -65,12 +75,15 @@ public final class ReportCompiler {
         return;
       }
       if (Arrays.asList(args).contains("later-request")) hooks = enterRequest(primary);
-      if (!task.call()) {
+      if (!(Arrays.asList(args).contains("worker-request") ? callOnWorker(task, primary) : task.call())) {
         throw new AssertionError("Could not compile the monthly report");
       }
       if (expectDenial) throw new AssertionError("The report compilation should have been denied");
     } catch (RuntimeException failure) {
-      if (!expectDenial || !failure.getClass().getSimpleName().endsWith("RaspBlockException")) throw failure;
+      if (!expectDenial) throw failure;
+      Throwable cause = failure;
+      while (cause != null && !cause.getClass().getSimpleName().endsWith("RaspBlockException")) cause = cause.getCause();
+      if (cause == null) throw failure;
       System.out.println("Report compilation denied");
     } finally {
       if (hooks != null) hooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
@@ -79,15 +92,39 @@ public final class ReportCompiler {
     System.out.println("Report compiler calls " + reads + " " + iterators);
   }
 
+  private static boolean callOnWorker(JavaCompiler.CompilationTask task, boolean primary) throws Exception {
+    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+    try {
+      return pool.submit(() -> {
+        Class<?> workerHooks = enterRequest(primary, "/inventory/unrelated");
+        try {
+          return task.call();
+        } finally {
+          workerHooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
+        }
+      }).get();
+    } catch (java.util.concurrent.ExecutionException failed) {
+      Throwable cause = failed.getCause();
+      if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+      throw failed;
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
   private static Class<?> enterRequest(boolean primary) throws Exception {
+    return enterRequest(primary, "/billing/compile");
+  }
+
+  private static Class<?> enterRequest(boolean primary, String route) throws Exception {
     String line = System.getProperty("ohmyrasp.agent.line");
     Class<?> hooks;
     if (primary) {
       hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
-      hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, new ReportRequest(), null);
+      hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, new ReportRequest(route), null);
     } else {
       hooks = Class.forName("io.ohmyrasp.agent." + line + ".Java" + line.substring(4) + "RaspHooks");
-      hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, new ReportRequest());
+      hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, new ReportRequest(route));
     }
     return hooks;
   }

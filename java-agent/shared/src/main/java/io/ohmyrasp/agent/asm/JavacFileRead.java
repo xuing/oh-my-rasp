@@ -9,6 +9,7 @@ import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TryCatchBlockNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 /** Observe the sole successful return of javac's forwarding getCharContent method. */
@@ -42,6 +43,14 @@ public final class JavacFileRead {
     MethodInsnNode call = (MethodInsnNode) n;
     if (call.getOpcode() != Opcodes.INVOKEINTERFACE || !"javax/tools/FileObject".equals(call.owner)
         || !"getCharContent".equals(call.name) || !CONTENT.equals(call.desc)) return null;
+    // A denial must leave through javac's normal client-exception channel, including a task run on a worker.
+    int position = m.instructions.indexOf(call);
+    boolean handled = false;
+    for (TryCatchBlockNode handler : m.tryCatchBlocks) {
+      if ("java/lang/RuntimeException".equals(handler.type) && m.instructions.indexOf(handler.start) <= position
+          && position < m.instructions.indexOf(handler.end)) handled = true;
+    }
+    if (!handled) return null;
     AbstractInsnNode result = code(n.getNext());
     if (result == null || result.getOpcode() != Opcodes.ARETURN) return null;
     for (n = result.getNext(); n != null; n = n.getNext()) if (n.getOpcode() == Opcodes.ARETURN) return null;
@@ -62,7 +71,11 @@ public final class JavacFileRead {
           check.add(new FieldInsnNode(Opcodes.GETFIELD, OWNER, "clientFileObject", "Ljavax/tools/FileObject;"));
           check.add(new MethodInsnNode(Opcodes.INVOKESTATIC, hooks.getInternalName(), "observedSource",
               "(Ljava/lang/CharSequence;Ljava/lang/Object;Ljava/lang/Object;)V", false));
-          instructions.insertBefore(result, check);
+          // Keep this callback in the JDK forwarding call's handler range. javac then propagates a
+          // policy denial like any exception from a client component, before consuming the returned text.
+          AbstractInsnNode call = result.getPrevious();
+          while (call.getOpcode() < 0) call = call.getPrevious();
+          instructions.insert(call, check);
           visitAnnotation("Lio/ohmyrasp/agent/hook/JavacSourceReads$Observed;", true).visitEnd();
         }
         accept(visitor);

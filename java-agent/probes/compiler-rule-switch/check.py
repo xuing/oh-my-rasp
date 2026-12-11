@@ -83,6 +83,24 @@ def main():
                         or (dest / "MonthlyReport.class").exists()):
                     raise AssertionError(f"{arm} {scenario} changed the compiler outcome")
 
+        submitted, submitted_class = compile_report(work, "request-revision", enabled, "single", "revision", "from-request")
+        if submitted != original or submitted_class != expected_class:
+            raise AssertionError(f"Report submitted within HTTP differed: baseline {original}, protected {submitted}")
+        carried = work / "carried-denial"
+        carried.mkdir()
+        reply = subprocess.run(["java", "-Xverify:all", *enabled, "-cp", tmp, "ReportCompiler", str(carried),
+                                "version", "expect-denial", "after-request", "worker-request"], check=True, capture_output=True, text=True, timeout=60)
+        if ("Submitted before dispatch exit" not in reply.stdout or "Report compilation denied" not in reply.stdout
+                or (carried / "MonthlyReport.class").exists()):
+            raise AssertionError("Submission lost its originating request after dispatch exit")
+
+        carried_events = [e for e in map(json.loads, (work / "stream.jsonl").read_text().splitlines())
+                          if "java_compile" in e.get("algorithm", "") and e.get("action") == "block"]
+        if len(carried_events) != 1 or "/inventory/unrelated" in json.dumps(carried_events):
+            raise AssertionError("A detached compilation used the worker's request")
+        if starts[0].get("agent_line") == "java21" and carried_events[0]["request"]["uri"] != "/billing/compile":
+            raise AssertionError("A detached compilation lost the original primary request route")
+
         denied = work / "denied"
         denied.mkdir()
         reply = subprocess.run(["java", "-Xverify:all", *enabled, "-cp", tmp, "ReportCompiler", str(denied),

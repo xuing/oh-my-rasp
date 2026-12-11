@@ -89,12 +89,12 @@ final class ExpressionHooks {
     }
   }
 
-  static void observeOutsideJavac(CharSequence text) {
+  static void observeJavac(CharSequence text, RequestContext origin, boolean currentOwner) {
     if (text == null || HookEmission.detectionDisabled() || !AgentRuntime.get().isAlgorithmEnabled("java_compile_runtime")) return;
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(CodeExecutionDetector.detectJavaCompilation("javac", text.toString(), RequestContext.empty()),
-          ORD_JAVA_COMPILE_RUNTIME, started);
+      HookEmission.emitTimed(CodeExecutionDetector.detectJavaCompilation("javac", text.toString(), origin),
+          null, currentOwner, ORD_JAVA_COMPILE_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable failure) {

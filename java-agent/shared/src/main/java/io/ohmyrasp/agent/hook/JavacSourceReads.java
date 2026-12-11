@@ -19,6 +19,9 @@ public final class JavacSourceReads {
   @Target(ElementType.METHOD)
   public @interface Observed {}
 
+  /** One submitted task's handler. It receives the exact result of the real source read. */
+  public interface Observer { void read(CharSequence source); }
+
   private static final Class<?> COPIED_LIST = Collections.unmodifiableList(new ArrayList<Object>()).getClass();
   private static final String WRAPPER = "com.sun.tools.javac.api.ClientCodeWrapper";
   private static final ClassValue<Boolean> PLATFORM = new ClassValue<Boolean>() {
@@ -44,7 +47,8 @@ public final class JavacSourceReads {
 
   private static final class Binding extends WeakReference<Object> {
     final Object lifetime = HookActivation.lifetime();
-    Binding(Object file) { super(file); }
+    final Observer observer;
+    Binding(Object file, Observer observer) { super(file); this.observer = observer; }
   }
 
   public JavacSourceReads(JavacUnitTraversal.Observer fallback) { this.fallback = fallback; }
@@ -55,8 +59,11 @@ public final class JavacSourceReads {
     final Class<?> wrapper;
     final Object lifetime = HookActivation.lifetime();
     final List<Object> files = new ArrayList<Object>();
+    final Observer observer;
     boolean copying = true;
-    Input(Iterable<?> original, Class<?> wrapper) { this.original = original; this.wrapper = wrapper; }
+    Input(Iterable<?> original, Class<?> wrapper, Observer observer) {
+      this.original = original; this.wrapper = wrapper; this.observer = observer;
+    }
     JavacSourceReads owner() { return JavacSourceReads.this; }
     @Override public Iterator<Object> iterator() {
       final Iterator<?> it = original.iterator();
@@ -76,9 +83,9 @@ public final class JavacSourceReads {
     }
   }
 
-  public Iterable<?> collect(Iterable<?> original, Class<?> wrapper) {
+  public Iterable<?> collect(Iterable<?> original, Class<?> wrapper, Observer observer) {
     if (!PLATFORM.get(wrapper)) return JavacUnitTraversal.checking(original, fallback);
-    return new Input(JavacUnitTraversal.original(original, fallback), wrapper);
+    return new Input(JavacUnitTraversal.original(original, fallback), wrapper, observer);
   }
 
   public void finish(Iterable<?> handoff, Iterable<?> result) {
@@ -92,14 +99,14 @@ public final class JavacSourceReads {
       if (copy != null && copy.size() != input.files.size()) copy = null;
       for (int i = 0; i < input.files.size(); i++) {
         Object original = input.files.get(i);
-        if (copy == null || !bind(copy.get(i), original, input.wrapper)) fallback.inspect(original);
+        if (copy == null || !bind(copy.get(i), original, input.wrapper, input.observer)) fallback.inspect(original);
       }
     } finally {
       input.files.clear();
     }
   }
 
-  private boolean bind(Object copy, Object original, Class<?> wrapper) {
+  private boolean bind(Object copy, Object original, Class<?> wrapper, Observer observer) {
     if (copy == null || original == null || copy == original
         || copy.getClass().getClassLoader() != wrapper.getClassLoader()
         || !"com.sun.tools.javac.api.ClientCodeWrapper$WrappedJavaFileObject".equals(copy.getClass().getName())) return false;
@@ -109,12 +116,12 @@ public final class JavacSourceReads {
       if (!"com.sun.tools.javac.api.ClientCodeWrapper$WrappedFileObject".equals(owner.getName())
           || owner.getEnclosingClass() != wrapper || !read.isAnnotationPresent(Observed.class)) return false;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return false; }
-    Binding binding = new Binding(original);
+    Binding binding = new Binding(original, observer);
     return bound.putIfAbsent(copy, binding) == binding;
   }
 
-  public boolean owns(Object wrapper, Object source) {
+  public void observed(CharSequence text, Object wrapper, Object source) {
     Binding value = bound.get(wrapper);
-    return value != null && value.lifetime == HookActivation.lifetime() && value.get() == source;
+    if (value != null && value.lifetime == HookActivation.lifetime() && value.get() == source) value.observer.read(text);
   }
 }

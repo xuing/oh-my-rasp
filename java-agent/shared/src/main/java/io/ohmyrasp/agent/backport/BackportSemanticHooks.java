@@ -407,7 +407,7 @@ final class BackportSemanticHooks {
           DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
           latest,
           DecisionCore.RequestEvidence.forBackport(
-              heldRequest || DISPATCH.inRequest(),
+              heldRequest || (sameThreadRequest && DISPATCH.inRequest()),
               RaspRuntime.inOwnIo(),
               RaspRuntime.legacyBlockFlag()));
     }

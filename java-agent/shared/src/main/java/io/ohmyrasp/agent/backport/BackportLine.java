@@ -96,6 +96,7 @@ public abstract class BackportLine {
         RuleTimer.class,
         BackportHooks.Finding.class,
         JavacInputs.class,
+        JavacInputs.RequestRead.class,
         BackportEventWriter.class,
         BackportRequestHooks.class,
         BackportRequestHooks.RequestSnapshot.class,
