@@ -136,6 +136,17 @@ final class DeferredFormParametersTest {
 
   @Test
   void aDeclarativeRequestPolicyBlocksAFormFieldAtAdoption() throws Exception {
+    assertFormFieldPolicyAtAdoption("/report", Map.of("Content-Type", "application/x-www-form-urlencoded"));
+  }
+
+  @Test
+  void credentialAdvisoryDoesNotSuppressTheFormFieldPolicyAtAdoption() throws Exception {
+    assertFormFieldPolicyAtAdoption(
+        "/management/reports",
+        Map.of("Content-Type", "application/x-www-form-urlencoded", "Authorization", "Basic YWRtaW46YWRtaW4="));
+  }
+
+  private void assertFormFieldPolicyAtAdoption(String uri, Map<String, String> headers) throws Exception {
     java.lang.reflect.Method apply = io.ohmyrasp.agent.runtime.AgentRuntime.class.getDeclaredMethod("apply", String.class);
     apply.setAccessible(true);
     org.junit.jupiter.api.Assertions.assertTrue((Boolean) apply.invoke(io.ohmyrasp.agent.runtime.AgentRuntime.get(),
@@ -143,20 +154,16 @@ final class DeferredFormParametersTest {
     System.setProperty("ohmyrasp.block", "true");
     try {
       CountingRequest request =
-          new CountingRequest(
-              "POST",
-              "/management/reports",
-              "",
-              Map.of("label", new String[] {"sample"}),
-              Map.of("Content-Type", "application/x-www-form-urlencoded", "Authorization", "Basic YWRtaW46YWRtaW4="));
+          new CountingRequest("POST", uri, "", Map.of("label", new String[] {"sample"}), headers);
       assertTrue(OhMyRaspHooks.admitServletRequest(request, null));
       try {
         // The form field was not read at entry; the application's own access adopts it and the
         // declarative policy decides on it exactly as the entry inspection would have.
-        OhMyRaspHooks.beforeParameterAccess(request);
-        request.getParameter("label");
+        assertEquals(0, request.parameterMapReads);
+        Object token = OhMyRaspHooks.beforeParameterAccess(request);
+        assertEquals("sample", request.getParameter("label"));
         OhMyRaspBlockException denial =
-            assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.afterParameterAccess(new Object()));
+            assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.afterParameterAccess(token));
         assertEquals("custom_adopt", denial.detection().algorithm());
         assertSame(denial, assertThrows(OhMyRaspBlockException.class,
             () -> OhMyRaspHooks.beforeParameterAccess(request)));
