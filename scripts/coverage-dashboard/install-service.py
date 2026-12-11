@@ -21,8 +21,11 @@ def quote(value):
 
 
 if __name__ == "__main__":
-    server = Path(__file__).resolve().with_name("server.py")
-    args = [sys.executable, str(server), *sys.argv[1:]]
+    cohort = sys.argv[1:2] == ["--cohort-timer"]
+    server = (
+        Path(__file__).resolve().with_name("cohort_audit.py" if cohort else "server.py")
+    )
+    args = [sys.executable, str(server), *(sys.argv[2:] if cohort else sys.argv[1:])]
     env = dict(os.environ)
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     env.setdefault(
@@ -32,14 +35,41 @@ if __name__ == "__main__":
         Path(env.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd/user"
     )
     directory.mkdir(parents=True, exist_ok=True)
-    name = "ohmyrasp-coverage-dashboard.service"
-    (directory / name).write_text(
-        "[Unit]\nDescription=OhMyRASP local coverage dashboard\n"
-        "[Service]\nType=simple\nUMask=0077\nExecStart="
-        + " ".join(map(quote, args))
-        + "\n"
-        "Restart=on-failure\nRestartSec=15\n[Install]\nWantedBy=default.target\n"
-    )
+    execution = "ExecStart=" + " ".join(map(quote, args)) + "\n"
+    if cohort:
+        import argparse
+
+        parser = argparse.ArgumentParser(
+            description="Enable one local offline cohort audit timer"
+        )
+        parser.add_argument("--candidate", required=True)
+        parser.add_argument("--cohort", required=True, type=Path)
+        config = parser.parse_args(sys.argv[2:])
+        if not config.cohort.is_absolute() or not config.cohort.is_file():
+            parser.error("--cohort must name the absolute path to the original cohort")
+        from cohort_audit import project_storage
+
+        project_storage.project_path("candidates", config.candidate)
+        unit = "ohmyrasp-cohort-audit-" + config.candidate
+        (directory / (unit + ".service")).write_text(
+            "[Unit]\nDescription=Review sealed OhMyRASP application evidence offline\n"
+            "[Service]\nType=oneshot\nUMask=0077\nNice=10\nIOSchedulingClass=best-effort\n"
+            "IOSchedulingPriority=7\n" + execution
+        )
+        name = unit + ".timer"
+        (directory / name).write_text(
+            "[Unit]\nDescription=Check for changed formal application evidence\n"
+            "[Timer]\nOnStartupSec=30s\nOnUnitInactiveSec=2min\nAccuracySec=10s\n"
+            "[Install]\nWantedBy=timers.target\n"
+        )
+    else:
+        name = "ohmyrasp-coverage-dashboard.service"
+        (directory / name).write_text(
+            "[Unit]\nDescription=OhMyRASP local coverage dashboard\n"
+            "[Service]\nType=simple\nUMask=0077\n"
+            + execution
+            + "Restart=on-failure\nRestartSec=15\n[Install]\nWantedBy=default.target\n"
+        )
     for command in (["daemon-reload"], ["enable", name], ["restart", name]):
         subprocess.run(["systemctl", "--user", *command], env=env, check=True)
     print(name)

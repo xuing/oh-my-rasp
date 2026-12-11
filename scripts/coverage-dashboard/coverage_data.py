@@ -383,10 +383,16 @@ def pinned_workloads(audit_path, doc, manifests):
     if not valid_sha(digest):
         return {}
     sibling = audit_path.with_name("workloads.toml")
-    if sibling.is_file():
-        raw = sibling.read_bytes()
-        if hashlib.sha256(raw).hexdigest() == digest:
-            return workloads(raw)
+    history = sibling.parent / "cohort-history"
+    for copy in (
+        sibling,
+        history / ("workloads-" + digest + ".toml"),
+        history / ("workloads-" + digest[:16] + ".toml"),
+    ):
+        if copy.is_file():
+            raw = copy.read_bytes()
+            if hashlib.sha256(raw).hexdigest() == digest:
+                return workloads(raw)
     # The candidate preparation may replace its working copy before publishing the
     # next ledger. Completed and collecting runs retain the exact content-addressed input.
     for manifest in manifests:
@@ -490,6 +496,11 @@ class DashboardData:
             ),
             *audits,
             *(f.with_name("workloads.toml") for f in audits),
+            *(
+                p
+                for f in audits
+                for p in sorted((f.parent / "cohort-history").glob("workloads-*.toml"))
+            ),
             *reports,
             *others,
             *summaries,
@@ -541,6 +552,7 @@ class DashboardData:
             notices.append("未找到漏洞验收运行汇总。")
         official, candidates, receipts, default = set(), {}, {}, None
         audit_candidates = {}
+        formal_reports = {}
         repo_workloads = workloads(self.corpus.MANIFEST.read_bytes())
         bindings = {}
         for f in sorted(audits, key=lambda p: p.stat().st_mtime_ns):
@@ -567,6 +579,12 @@ class DashboardData:
                     and isinstance(r.get("run"), str)
                     and RUN.fullmatch(r["run"])
                 }
+                bound_reports = doc.get("offline_review", {}).get("receipts", {})
+                for name, run in selected.items():
+                    if run in bound_reports:
+                        formal_reports[(sha, run, name)] = offline_receipts(
+                            bound_reports[run], sha
+                        ).get(name)
                 bindings[sha] = WorkloadScope(pinned, official, selected, basis)
                 default = sha
                 for name, r in doc["applications"].items():
@@ -584,6 +602,12 @@ class DashboardData:
                 run = path.name.removesuffix("-offline.json")
                 for name, receipt in offline_receipts(read_json(path), sha).items():
                     receipts.setdefault((sha, run, name), {})["offline"] = receipt
+        for key, report in formal_reports.items():
+            entry = receipts.setdefault(key, {})
+            if report is None:
+                entry.pop("offline", None)
+            else:
+                entry["offline"] = report
         for proof in proofs:
             run, name = proof.parent.parent.name, proof.parent.name
             if KEY.fullmatch(name):

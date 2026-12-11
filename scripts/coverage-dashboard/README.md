@@ -18,6 +18,7 @@ python3 scripts/coverage-dashboard/server.py --archive "$ARCHIVE"
 | `dashboard/index.html` | Automatically refreshed portable snapshot |
 | `dashboard/sources/vulhub-inventory.json` | Optional retained [historical evidence inventory](../../java-agent/scripts/vulhub_evidence.py) |
 | `dashboard/verification/` | Dashboard validation records kept by the operator |
+| `operations/cohort-audits/<candidate>/` | Audit status, input signatures and reusable offline review results |
 
 The default archive and dashboard directories come from the [project storage utility](../project_storage.py). Snapshot publication checks the shared mount and dashboard area before creating its output. Paths on other filesystems support independent exports. The reader also discovers older candidate directories directly under an archive. If both locations contain the same candidate ledger, the copy under `candidates/` takes precedence. With a legacy archive, use `--snapshot FILE` and `--historical-inventory FILE` to specify independent paths. Archives with the old flat layout and a root name other than `evidence` keep their previous default output locations. A missing optional inventory is identified on the page. The dashboard discovers Vulhub runner summaries in the project cache and in legacy `~/.cache/oh-my-rasp*/runs` directories. SHA-256 of the full file identifies copied summaries. Distinct summaries sharing a run ID retain their reported results, including conflicts. One or more `--vulhub-reports DIR` options replace both default sources. `--once` writes a snapshot and exits.
 
@@ -31,6 +32,17 @@ systemctl --user status ohmyrasp-coverage-dashboard
 The service binds IPv4 loopback. It checks file changes periodically, including newly committed phases of an in-progress run. It prefers the read-only SQLite index when it matches the run manifest, and verifies phase-summary hashes when a run is ahead of the index. Run comparisons use bound per-application receipts, offline reports and the corpus report logic described below. The running server keeps its last good snapshot when an input read fails. Each successful refresh replaces the portable file atomically.
 
 The formal application summary follows the workload manifest whose SHA-256 the candidate ledger declares. It compares the complete workload definition, including preparation and test selection. The ledger's selected run is shown first among exact paired attempts. When no run is designated, the latest exact attempt is shown. Older archives without a pinned workload use the repository definition. If the candidate's working manifest has changed, the dashboard looks for a byte-identical archived input from the same candidate. The formal workload stays unconfirmed if no copy matches the ledger's digest.
+
+For an initialized candidate, enable the formal ledger's separate offline review timer. Set `CANDIDATE` to the candidate directory name and `COHORT` to the absolute path of the original cohort JSON whose digest appears in its ledger.
+
+```sh
+python3 scripts/coverage-dashboard/install-service.py --cohort-timer --candidate "$CANDIDATE" --cohort "$COHORT"
+systemctl --user status "ohmyrasp-cohort-audit-${CANDIDATE}.timer"
+```
+
+The worker reads the candidate's `checks/workloads.toml`, the original cohort and sealed run manifests. It chooses each application's latest exact baseline/block attempt, including an unfinished attempt. A different recipe, a single arm or a separately named measurement cannot advance that application's formal result. Selected-run signatures bind the JAR, archived workload, sealed phases, collector and image manifests, requested arms, batch state and repository verifier version. The worker reuses complete results for unchanged groups. For a changed group it invokes the checkout's [offline verifier](../../java-agent/acceptance/corpus/evidence.py) to check original files, including raw JUnit and protected events. The worker reads archived files as data.
+
+A candidate-specific lock serializes manual and timer invocations. The worker rechecks its inputs before atomically replacing the ledger and its embedded comparison provenance together. Failures leave the last published ledger available. The private status records start and verification times, the last input signature and which groups were rechecked. Earlier ledgers and workload manifests remain in `checks/cohort-history/` by content hash. To trigger the same check immediately, run `cohort_audit.py` with the same candidate and cohort arguments. Page requests continue using the last published results during review.
 
 A changed recipe or separately named workload can appear in the application's supplementary measurements if its upstream repository and complete commit match. An alias with ambiguous ownership stays unlinked. The detail shows the measurement name, recipe fingerprint, test counts and observed rules. The rules view links these events back to the measurement separately from its formal application totals. Only the formal summary contributes to the application's coverage and blocking counts.
 
