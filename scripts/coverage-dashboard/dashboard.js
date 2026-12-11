@@ -46,6 +46,7 @@ const vnames = {
   "command-failed": "命令失败",
   "timed-out": "防护组超时",
   "baseline-timed-out": "基线超时",
+  "incomplete-test-steps": "测试步骤缺少成功退出回执",
   "test-fork-crashed": "测试 JVM 中断",
   "baseline-too-small": "基线不足",
   "agent-not-started": "缺启动证据",
@@ -164,10 +165,12 @@ function reviewLabel(r) {
   if (!r || r.baseline == null || r.protected == null) return "";
   if (r.verdict === "parser-disagreement") return "复核记录有差异";
   if (rawVerified(r)) return "原始文件已复核";
+  if (!r.offline && r.priorVerifications?.length) return "只有旧版逐应用复核";
+  if (!r.offline && r.invalidVerifications) return "逐应用回执未通过绑定检查";
   return r.offline ? "部分材料已复核" : "缺逐项离线复核记录";
 }
 function materials(arm) {
-  if (!arm) return "缺该应用的核验明细";
+  if (!arm) return "当前判定缺少逐项核验明细";
   if (!arm.xml) return "仅使用已保存的测试状态";
   return arm.xmlMatched && !arm.mismatch
     ? "从原始 XML 重算且一致"
@@ -643,16 +646,47 @@ function attempts(id) {
           ["Java", "JDK " + r.java],
           [
             "证据",
-            r.source === "offline"
-              ? "该应用的逐运行离线报告"
-              : r.source === "conflict"
-                ? "离线报告与当前阶段计数不符"
-                : r.source === "audit"
-                  ? "候选应用验收汇总"
-                  : r.source === "comparison"
-                    ? "归档报告对照"
-                    : "阶段记录",
+            r.source === "application"
+              ? "逐应用回执（当前验证器）"
+              : r.source === "offline"
+                ? "该应用的逐运行离线报告"
+                : r.source === "conflict"
+                  ? "回执计数或同时间回执有冲突"
+                  : r.source === "audit"
+                    ? "候选应用验收汇总"
+                    : r.source === "comparison"
+                      ? "归档报告对照"
+                      : "阶段记录",
           ],
+          ...(r.verification
+            ? [
+                ["逐应用回执核验时间", date(r.verification.checked)],
+                ["验证器 SHA-256", r.verification.verifier],
+              ]
+            : []),
+          ...(r.invalidVerifications
+            ? [["未通过绑定检查的逐应用文件", fmt(r.invalidVerifications)]]
+            : []),
+          ...(r.legacyOfflineVerdict && r.legacyOfflineVerdict !== r.verdict
+            ? [
+                [
+                  "原逐运行离线报告判定",
+                  vnames[r.legacyOfflineVerdict] || "待核对",
+                ],
+              ]
+            : []),
+          ...(r.legacyOfflineArms
+            ? [
+                [
+                  "此前逐运行报告 · 基线",
+                  materials(r.legacyOfflineArms.baseline),
+                ],
+                [
+                  "此前逐运行报告 · 防护组",
+                  materials(r.legacyOfflineArms.block),
+                ],
+              ]
+            : []),
           ["负载配置", r.sameWorkload ? "与当前仓库匹配" : "与当前仓库有差别"],
           ["本应用对照判定", vnames[r.verdict] || "待核对"],
           ...(r.ledgerVerdict && r.ledgerVerdict !== r.verdict
@@ -693,6 +727,26 @@ function attempts(id) {
           ["防护组检测 / 阻断", fmt(r.events) + " / " + fmt(r.blocks)],
           ["原始事件文件登记", r.raw ? "归档清单已列出" : "未列出"],
         ]) +
+        (r.priorVerifications?.length
+          ? "<details><summary>其他验证器的历史回执 " +
+            fmt(r.priorVerifications.length) +
+            "</summary>" +
+            r.priorVerifications
+              .map((p) =>
+                facts([
+                  ["验证器", p.verifier],
+                  ["旧基线材料", materials(p.arms?.baseline)],
+                  ["旧防护材料", materials(p.arms?.block)],
+                  ["核验时间", date(p.checked)],
+                  [
+                    "记录判定",
+                    p.conflict ? "回执有冲突" : vnames[p.verdict] || "待核对",
+                  ],
+                ]),
+              )
+              .join("") +
+            "</details>"
+          : "") +
         (r.rules.length
           ? "<h3>防护组触发规则</h3>" +
             r.rules

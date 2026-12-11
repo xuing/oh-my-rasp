@@ -14,6 +14,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pair_receipts
+
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
 RUN = re.compile(r"\d{8}T\d{6}Z-[a-f0-9]{12}\Z")
@@ -40,6 +42,7 @@ VERDICTS = {
     "different-fixture",
     "different-agent",
     "test-fork-crashed",
+    "incomplete-test-steps",
     "parser-disagreement",
     "different-workload",
     "matched-tests-different-labels",
@@ -389,10 +392,12 @@ class DashboardData:
         manifests = sorted(
             f for f in index.parent.glob("*/run.json") if RUN.fullmatch(f.parent.name)
         )
+        proofs = pair_receipts.receipt_paths(manifests)
         tracked = [
             self.repo / "docs/development/vulhub-coverage.md",
             self.repo / "java-agent/docs/DETECTION-COVERAGE.md",
             self.corpus.MANIFEST,
+            self.repo / "java-agent/acceptance/corpus/evidence.py",
             self.repo / "java-agent/acceptance/corpus/run.py",
             self.repo / "java-agent/acceptance/corpus/platform_ids.py",
             index,
@@ -405,6 +410,7 @@ class DashboardData:
             *others,
             *summaries,
             *manifests,
+            *proofs,
         ]
         if self.inventory_path:
             tracked.append(self.inventory_path)
@@ -415,10 +421,11 @@ class DashboardData:
             summaries,
             manifests,
             reports,
+            proofs,
         )
 
     def build(self, sources):
-        index, audits, others, summaries, manifests, reports = sources
+        index, audits, others, summaries, manifests, reports, proofs = sources
         parser_stamp = (
             stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
             stamp(self.repo / "java-agent/acceptance/corpus/platform_ids.py"),
@@ -469,6 +476,20 @@ class DashboardData:
                 run = path.name.removesuffix("-offline.json")
                 for name, receipt in offline_receipts(read_json(path), sha).items():
                     receipts.setdefault((sha, run, name), {})["offline"] = receipt
+        for proof in proofs:
+            run, name = proof.parent.parent.name, proof.parent.name
+            if name in apps:
+                receipts.setdefault((run, name), {}).setdefault("files", []).append(
+                    proof
+                )
+        # Use the same fingerprint function as the producer. An older reader can still show
+        # archived ledger reports without endorsing an unrecognized verifier as current.
+        fingerprint = (
+            pair_receipts.verifier_function(self.corpus.MANIFEST.parent)
+            if proofs
+            else None
+        )
+        verifier = fingerprint() if fingerprint else None
         if not official and others:
             newest = max(others, key=lambda p: p.stat().st_mtime_ns)
             official = {
@@ -482,17 +503,26 @@ class DashboardData:
             ) as db:
                 db.row_factory = sqlite3.Row
                 self.application_rows(
-                    db, official, apps, candidates, aliases, receipts, manifests
+                    db,
+                    official,
+                    apps,
+                    candidates,
+                    aliases,
+                    receipts,
+                    manifests,
+                    verifier,
                 )
         else:
             notices.append("SQLite 索引暂缺，当前读取已归档的阶段摘要。")
             self.application_rows(
-                None, official, apps, candidates, aliases, receipts, manifests
+                None, official, apps, candidates, aliases, receipts, manifests, verifier
             )
         for case in cases.values():
             for sha in case["receipts"]:
                 if valid_sha(sha):
                     candidates.setdefault(sha, {})
+        if fingerprint and verifier != fingerprint():
+            raise ValueError("raw verifier changed during refresh")
         if not default and candidates:
             default = max(
                 candidates,
@@ -513,7 +543,7 @@ class DashboardData:
         }
 
     def application_rows(
-        self, db, official, apps, candidates, aliases, receipts, manifests
+        self, db, official, apps, candidates, aliases, receipts, manifests, verifier
     ):
         def query(sql):
             return db.execute(sql) if db is not None else ()
@@ -693,6 +723,38 @@ class DashboardData:
                                 and prior != verdict
                             ):
                                 verdict = "parser-disagreement"
+                current, history, rejected = pair_receipts.select(
+                    receipts.get((run, app), {}).get("files", ()),
+                    manifest,
+                    app,
+                    verifier,
+                    offline_receipts,
+                    (
+                        base["tests"],
+                        block["tests"],
+                        block["events"],
+                        block["blocks"],
+                        block["jvm_starts"],
+                    )
+                    if base and block
+                    else None,
+                )
+                if current and candidate_matched:
+                    if current.get("conflict"):
+                        verdict, source, review = (
+                            "parser-disagreement",
+                            "conflict",
+                            None,
+                        )
+                    else:
+                        review, source = current["arms"], "application"
+                        verdict = (
+                            "parser-disagreement"
+                            if any(arm["mismatch"] for arm in review.values())
+                            else current["verdict"]
+                        )
+                        native = current["native"]
+                        xml = current["xml"] if current["xml"] in VERDICTS else ""
                 obs = observations[run, app]
                 # Workload identity is checked against the current manifest separately from its archived verdict.
                 same = all(
@@ -709,6 +771,18 @@ class DashboardData:
                         "xmlVerdict": xml,
                         "source": source,
                         "ledgerVerdict": bound,
+                        "legacyOfflineVerdict": offline["verdict"] if offline else None,
+                        "legacyOfflineArms": offline["arms"]
+                        if current and offline
+                        else None,
+                        "verification": {
+                            "checked": current["checked"],
+                            "verifier": current["verifier"],
+                        }
+                        if current and candidate_matched
+                        else None,
+                        "priorVerifications": history,
+                        "invalidVerifications": rejected,
                         "offline": review,
                         "candidateMatched": candidate_matched,
                         "sameWorkload": same,
