@@ -17,7 +17,7 @@ from coverage_data import DashboardData, stamp
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-DEFAULT_ARCHIVE = Path("/mnt/s2510082/ohmyrasp-zero-fp")
+DEFAULT_ARCHIVE = Path("/mnt/s2510082/Codex/projects/oh-my-rasp/evidence")
 
 
 def html(template, payload, live):
@@ -181,8 +181,12 @@ def main():
         parser.error("Invalid interval or port.")
     archive = args.archive.resolve()
     snapshot = args.snapshot or archive / "coverage-dashboard/index.html"
+    inventory = (
+        args.historical_inventory
+        or archive / "coverage-dashboard-evidence/vulhub-inventory.json"
+    )
     store = Snapshots(
-        DashboardData(ROOT, archive, args.vulhub_reports, args.historical_inventory),
+        DashboardData(ROOT, archive, args.vulhub_reports, inventory),
         snapshot,
     )
     store.refresh()

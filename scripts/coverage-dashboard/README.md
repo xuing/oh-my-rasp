@@ -3,15 +3,16 @@
 Run the dashboard from a trusted checkout with the standard Python library. Open the local URL printed by the server. The standalone HTML file is written under `coverage-dashboard/index.html` in the chosen archive. It includes search, filters and evidence details and can be opened directly without a network connection.
 
 ```sh
-python3 scripts/coverage-dashboard/server.py --archive "$ARCHIVE" --historical-inventory "$INVENTORY"
+ARCHIVE=/mnt/s2510082/Codex/projects/oh-my-rasp/evidence
+python3 scripts/coverage-dashboard/server.py --archive "$ARCHIVE"
 ```
 
-`ARCHIVE` is the parent of the corpus runner's `jvm-evidence` directory. `INVENTORY` is an optional saved JSON inventory from [the offline evidence inventory](../../java-agent/scripts/vulhub_evidence.py). The inventory records historical observations. Omit the option when that source is unavailable. The dashboard discovers local Vulhub runner summaries in `~/.cache/oh-my-rasp*/runs`. Pass one or more `--vulhub-reports DIR` options for different runs directories. `--snapshot FILE` changes the portable file destination and `--once` generates it without starting a server.
+The default archive is `/mnt/s2510082/Codex/projects/oh-my-rasp/evidence`, the parent of the corpus runner's `jvm-evidence` directory. The dashboard looks for `coverage-dashboard-evidence/vulhub-inventory.json` there. Use `--historical-inventory FILE` to select a different saved JSON inventory from [the offline evidence inventory](../../java-agent/scripts/vulhub_evidence.py). The inventory records historical observations. When the inventory is absent the page identifies the missing historical event source. The dashboard discovers local Vulhub runner summaries in `~/.cache/oh-my-rasp*/runs`. Pass one or more `--vulhub-reports DIR` options for different runs directories. `--snapshot FILE` changes the portable file destination and `--once` generates it without starting a server.
 
 For automatic startup and refresh under the current user's systemd manager:
 
 ```sh
-python3 scripts/coverage-dashboard/install-service.py --archive "$ARCHIVE" --historical-inventory "$INVENTORY"
+python3 scripts/coverage-dashboard/install-service.py --archive "$ARCHIVE"
 systemctl --user status ohmyrasp-coverage-dashboard
 ```
 
