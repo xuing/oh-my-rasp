@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from cohort_audit import CohortAudit, digest, encode, evidence, exclusive, summarize
@@ -67,6 +68,106 @@ class CohortTest(unittest.TestCase):
             )
         )
         return d
+
+    def test_first_ledger_requires_selected_hashes_and_verified_candidate_originals(
+        self,
+    ):
+        import run as corpus
+
+        worker = self.worker
+        worker.ledger.unlink()
+        candidate = worker.checks.parent
+        source = worker.checks / "complete-applications/workloads.toml"
+        source.parent.mkdir()
+        worker.manifest.rename(source)
+        opts = {
+            "candidate_sha": self.sha,
+            "cohort_sha": digest(worker.cohort.read_bytes()),
+            "workload_file": "complete-applications/workloads.toml",
+        }
+        args = (candidate, worker.cohort, worker.runs, worker.operations)
+        with self.assertRaisesRegex(ValueError, "requires explicit"):
+            worker.refresh()
+        for wrong in ("candidate_sha", "cohort_sha"):
+            with self.assertRaisesRegex(ValueError, "explicitly selected"):
+                CohortAudit(*args, **{**opts, wrong: "f" * 64}).refresh()
+        worker = CohortAudit(*args, **opts)
+        old, selected = self.archive(0), self.archive(1)
+        m = json.loads((old / "run.json").read_bytes())
+        m["agent_sha256"] = "f" * 64
+        (old / "run.json").write_bytes(encode(m))
+        with self.assertRaisesRegex(ValueError, "first independently verified"):
+            worker.refresh()
+        self.assertFalse(worker.ledger.exists())
+
+        meta = json.loads((selected / "run.json").read_bytes())
+        for side in ("baseline", "block"):
+            root = selected / "demo" / side
+            root.mkdir(parents=True)
+            xml = selected / "report.xml"
+            xml.write_text(
+                '<testsuite><testcase classname="Demo" name="ordinary" /></testsuite>'
+            )
+            counts, statuses, details = corpus.parse_reports([xml], side, selected)
+            with zipfile.ZipFile(root / "junit.zip", "w") as z:
+                z.write(xml, "report.xml")
+            events = root / "events.jsonl"
+            if side == "block":
+                events.write_text(
+                    json.dumps(
+                        {
+                            "event": "ohmyrasp-java17-agent-start",
+                            "startup_mode": "block",
+                            "java_version": "17",
+                            "timestamp": 1700000000000,
+                        }
+                    )
+                    + "\n"
+                )
+            agent = corpus.parse_events(events)
+            signals = agent.pop("detections")
+            agent.update(start_failed=0, skipped=0, launcher_samples=[])
+            summary = dict(
+                app="demo",
+                arm=side,
+                tests={**counts, **details, "report_files": 1},
+                image="local",
+                ref="a" * 40,
+                command="unused",
+                seconds=1.0,
+                timed_out=False,
+                exit_code=0,
+                image_id="ordinary-image",
+                agent=agent,
+                detections=signals,
+                identity={"sha256": self.sha} if side == "block" else None,
+            )
+            (root / "summary.json").write_bytes(encode(summary))
+            (root / "tests.json").write_bytes(encode(statuses))
+            files = {p.name: digest(p.read_bytes()) for p in root.iterdir()}
+            (root / "files.json").write_bytes(encode(files))
+            meta["phases"]["demo/" + side] = {
+                "files_sha256": digest(encode(files)),
+                "summary_present": True,
+                "jfr_files": 0,
+                "sampled_processes": 0,
+            }
+        (selected / "run.json").write_bytes(encode(meta))
+        with patch.object(evidence, "offline", wraps=evidence.offline) as verify:
+            self.assertEqual(worker.refresh(), "published")
+            verify.assert_called_once_with(selected, ["demo"], None)
+            self.assertEqual(worker.refresh(), "unchanged")
+        ledger = json.loads(worker.ledger.read_bytes())
+        self.assertEqual(ledger["candidate_sha256"], self.sha)
+        row = ledger["applications"]["demo"]
+        self.assertTrue(row["raw_junit_both"])
+        self.assertEqual(
+            (row["run"], row["tests"], row["baseline_tests"]), (selected.name, 1, 1)
+        )
+        self.assertNotIn(old.name, json.dumps(ledger))
+        self.assertFalse(
+            list((worker.checks / "cohort-history").glob("application-set-*.json"))
+        )
 
     def test_real_offline_replay_trigger_scope_and_lock(self):
         a = self.archive(0)

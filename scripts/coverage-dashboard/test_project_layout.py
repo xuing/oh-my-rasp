@@ -85,6 +85,28 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("CVE-2099-99991", result["targets"])
         self.assertFalse((evidence / "coverage-dashboard/index.html").exists())
 
+    def test_configured_default_survives_alternating_ledgers_and_keeps_cohorts(self):
+        archive = self.home / "project/evidence"
+        target = archive.parent / "dashboard/index.html"
+        current, old = "b" * 64, "a" * 64
+        ledgers = {}
+        for sha, app in [(current, "flink"), (old, "calcite")]:
+            ledger = archive / "candidates" / sha / "checks/application-set.json"
+            data = {
+                "candidate_sha256": sha,
+                "applications": {app: {"verdict": "not-run"}},
+            }
+            write(ledger, data)
+            ledgers[sha] = ledger, data
+        for changed in (old, current, old):
+            write(*ledgers[changed])
+            x = self.export(archive, target, "--default-candidate", current)
+            self.assertEqual(x["default"], current)
+            self.assertEqual(x["cohorts"], {current: ["flink"], old: ["calcite"]})
+            self.assertEqual(x["apps"], ["flink"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.export(archive, target, "--default-candidate", "f" * 64)
+
     def test_shared_mount_guard_runs_before_creating_or_replacing_a_snapshot(self):
         # Exercise the real guard against a temporary directory representing the shared mount.
         mount = self.home / "nas"

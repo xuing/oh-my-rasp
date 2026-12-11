@@ -42,13 +42,12 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(
             description="Enable one local offline cohort audit timer"
         )
-        parser.add_argument("--candidate", required=True)
-        parser.add_argument("--cohort", required=True, type=Path)
+        from cohort_audit import add_arguments, project_storage
+
+        add_arguments(parser)
         config = parser.parse_args(sys.argv[2:])
         if not config.cohort.is_absolute() or not config.cohort.is_file():
             parser.error("--cohort must name the absolute path to the original cohort")
-        from cohort_audit import project_storage
-
         project_storage.project_path("candidates", config.candidate)
         unit = "ohmyrasp-cohort-audit-" + config.candidate
         (directory / (unit + ".service")).write_text(

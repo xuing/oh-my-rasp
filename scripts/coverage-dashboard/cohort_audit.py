@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from coverage_data import KEY, RUN, read_json, workloads
+from coverage_data import KEY, RUN, read_json, valid_sha, workloads
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -136,24 +136,49 @@ def compact_report(result):
 
 
 class CohortAudit:
-    def __init__(self, candidate, cohort, runs, operations):
+    def __init__(
+        self,
+        candidate,
+        cohort,
+        runs,
+        operations,
+        *,
+        candidate_sha=None,
+        cohort_sha=None,
+        workload_file="workloads.toml",
+    ):
         self.checks = candidate / "checks"
         self.ledger = self.checks / "application-set.json"
         self.jar = candidate / "ohmyrasp-agent-all.jar"
-        self.manifest = self.checks / "workloads.toml"
+        self.workload_file = workload_file
+        self.manifest = self.checks / workload_file
+        if (candidate_sha is not None or cohort_sha is not None) and not (
+            valid_sha(candidate_sha) and valid_sha(cohort_sha)
+        ):
+            raise ValueError(
+                "Provide both complete candidate and cohort SHA-256 digests"
+            )
+        self.pins = (candidate_sha, cohort_sha)
         self.cohort, self.runs, self.operations = cohort, runs, operations
 
     def plan(self, prior):
         sha = evidence.sha256(self.jar)
         cohort = self.cohort.read_bytes()
-        if (
-            sha != prior["candidate_sha256"]
-            or digest(cohort) != prior["cohort_source_sha256"]
-        ):
+        identity = sha, digest(cohort)
+        if self.pins[0] is not None and identity != self.pins:
+            raise ValueError(
+                "Candidate or cohort does not match the explicitly selected SHA-256"
+            )
+        if prior is None:
+            if self.pins[0] is None:
+                raise ValueError(
+                    "A first ledger requires explicit candidate and original cohort SHA-256 digests"
+                )
+        elif identity != (prior["candidate_sha256"], prior["cohort_source_sha256"]):
             raise ValueError(
                 "Candidate or cohort does not match the initialized ledger"
             )
-        raw = self.manifest.read_bytes()
+        raw = evidence.safe_file(self.checks, self.workload_file).read_bytes()
         canonical = workloads(raw)
         names = [row["app"] for row in json.loads(cohort)["applications"]]
         if (
@@ -259,10 +284,13 @@ class CohortAudit:
             started = now()
             state = self.operations / "status.json"
             try:
-                prev = self.ledger.read_bytes()
-                old = json.loads(prev)
+                prev = self.ledger.read_bytes() if self.ledger.exists() else None
+                old = json.loads(prev) if prev is not None else None
                 signature, inputs, groups, attempts, raw = self.plan(old)
-                if old.get("offline_review", {}).get("input_sha256") == signature:
+                if (
+                    old is not None
+                    and old.get("offline_review", {}).get("input_sha256") == signature
+                ):
                     status = read_json(state) if state.is_file() else {}
                     if status.get("ledger_sha256") == digest(prev):
                         return "unchanged"
@@ -309,9 +337,19 @@ class CohortAudit:
                 if (
                     pending
                     or self.plan(old)[0] != signature
-                    or self.ledger.read_bytes() != prev
+                    or (self.ledger.read_bytes() if self.ledger.exists() else None)
+                    != prev
                 ):
                     raise InputsChanged("Formal inputs changed during replay")
+                if old is None and not any(
+                    row.get("raw_junit_both")
+                    and row["verdict"]
+                    not in ("incomplete", "not-run", "parser-disagreement")
+                    for row in rows.values()
+                ):
+                    raise InputsChanged(
+                        "Awaiting the first independently verified formal pair for this candidate"
+                    )
                 finished = now()
                 review = dict(
                     input_sha256=signature,
@@ -336,11 +374,12 @@ class CohortAudit:
                     raw,
                     "candidates",
                 )
-                publish(
-                    history / ("application-set-" + digest(prev) + ".json"),
-                    prev,
-                    "candidates",
-                )
+                if prev is not None:
+                    publish(
+                        history / ("application-set-" + digest(prev) + ".json"),
+                        prev,
+                        "candidates",
+                    )
                 packed = encode(ledger)
                 publish(self.ledger, packed, "candidates")
                 publish(
@@ -423,8 +462,7 @@ def summarize(result, names, sha):
     return rows
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_arguments(parser):
     parser.add_argument(
         "--candidate", required=True, help="existing candidate directory key"
     )
@@ -434,6 +472,22 @@ def main():
         type=Path,
         help="original cohort source matching the initialized ledger SHA-256",
     )
+    parser.add_argument(
+        "--candidate-sha256", help="expected complete candidate JAR digest"
+    )
+    parser.add_argument(
+        "--cohort-sha256", help="expected complete original cohort digest"
+    )
+    parser.add_argument(
+        "--workload-file",
+        default="workloads.toml",
+        help="manifest relative to this candidate’s checks/ directory",
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_arguments(parser)
     args = parser.parse_args()
     candidate = project_storage.project_path("candidates", args.candidate)
     worker = CohortAudit(
@@ -441,14 +495,14 @@ def main():
         args.cohort,
         project_storage.project_path("jvm"),
         project_storage.project_path("operations", "cohort-audits") / args.candidate,
+        candidate_sha=args.candidate_sha256,
+        cohort_sha=args.cohort_sha256,
+        workload_file=args.workload_file,
     )
     try:
         print(worker.refresh(), flush=True)
-    except InputsChanged:
-        print(
-            "Inputs changed during review; retaining the published ledger until the next check.",
-            flush=True,
-        )
+    except InputsChanged as exc:
+        print(str(exc), flush=True)
 
 
 if __name__ == "__main__":

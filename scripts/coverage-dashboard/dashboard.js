@@ -69,6 +69,7 @@ let tab = Object.hasOwn(tabNames, query.get("tab")) ? query.get("tab") : "apps",
   sha = Object.hasOwn(D.builds, query.get("sha"))
     ? query.get("sha")
     : D.default,
+  trackDefault = !Object.hasOwn(D.builds, query.get("sha")),
   selected = query.get("id") || "",
   term = "",
   flt = "all",
@@ -116,6 +117,9 @@ function histCases(t) {
 }
 function targetRules(t) {
   return uniq(t.groups.flatMap((g) => D.groups[g].rules));
+}
+function cohortApps() {
+  return D.cohorts?.[sha] || D.apps;
 }
 function latest(name) {
   return (D.builds[sha]?.[name] || [])[0];
@@ -256,7 +260,7 @@ const statusWord = {
   mixed: "同时间有冲突",
 };
 function ruleApps(id) {
-  return D.apps.filter((a) => {
+  return cohortApps().filter((a) => {
     const row = latest(a);
     return row?.candidateMatched && row.rules.some((e) => e.id === id);
   });
@@ -286,7 +290,7 @@ function allRows() {
     contains = (values) =>
       !q || values.some((x) => String(x).toLowerCase().includes(q));
   if (tab === "apps")
-    return D.apps
+    return cohortApps()
       .filter((a) => {
         const r = latest(a);
         const extras = supplementalRuns(a);
@@ -510,15 +514,15 @@ function ruleRow(id) {
   );
 }
 function stats() {
-  const completed = D.apps.filter((a) => measured(latest(a))).length,
-    blocked = D.apps.filter((a) => latest(a)?.blocks > 0).length;
+  const completed = cohortApps().filter((a) => measured(latest(a))).length,
+    blocked = cohortApps().filter((a) => latest(a)?.blocks > 0).length;
   const number = Object.values(D.targets).filter(
     (t) => t.id.startsWith("CVE-") && vulnStatus(t)[2] === "current",
   ).length;
   return [
     [
       "成对测量的应用",
-      fmt(completed) + " <small>/ " + fmt(D.apps.length) + "</small>",
+      fmt(completed) + " <small>/ " + fmt(cohortApps().length) + "</small>",
       "apps",
       "tested",
     ],
@@ -583,7 +587,7 @@ function render() {
         ' <span class="count">' +
         fmt(
           t === "apps"
-            ? D.apps.length
+            ? cohortApps().length
             : t === "vulns"
               ? Object.keys(D.targets).length
               : Object.keys(D.rules).length,
@@ -1070,7 +1074,7 @@ function ruleDetail(id) {
 function renderDetail() {
   let title = "",
     body = "";
-  if (tab === "apps" && D.apps.includes(selected)) {
+  if (tab === "apps" && cohortApps().includes(selected)) {
     title = selected;
     body = attempts(selected);
   }
@@ -1104,7 +1108,7 @@ function writeHash() {
     "#" +
       new URLSearchParams({
         tab,
-        ...(sha ? { sha } : {}),
+        ...(sha && !trackDefault ? { sha } : {}),
         ...(selected ? { id: selected } : {}),
       }),
   );
@@ -1149,6 +1153,7 @@ $("drawer").onclick = (e) => {
 };
 $("build").onchange = (e) => {
   sha = e.target.value;
+  trackDefault = false;
   page = 1;
   render();
   writeHash();
@@ -1187,7 +1192,7 @@ async function refresh() {
     if (!r.ok) throw Error();
     D = await r.json();
     etag = r.headers.get("ETag") || "";
-    if (!D.builds[sha]) sha = D.default;
+    if (trackDefault || !D.builds[sha]) sha = D.default;
     render();
   } catch {
     stale = true;

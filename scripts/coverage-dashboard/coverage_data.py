@@ -449,8 +449,11 @@ class WorkloadScope:
 
 
 class DashboardData:
-    def __init__(self, repo, archive, report_dirs, inventory_path=None):
+    def __init__(
+        self, repo, archive, report_dirs, inventory_path=None, default_candidate=None
+    ):
         self.repo, self.archive = repo, archive
+        self.default_candidate = default_candidate
         self.report_dirs, self.inventory_path = report_dirs, inventory_path
         self.corpus = corpus_module(repo)
         self.comparisons = {}
@@ -586,7 +589,6 @@ class DashboardData:
                             bound_reports[run], sha
                         ).get(name)
                 bindings[sha] = WorkloadScope(pinned, official, selected, basis)
-                default = sha
                 for name, r in doc["applications"].items():
                     if (
                         r.get("run")
@@ -622,6 +624,16 @@ class DashboardData:
             else None
         )
         verifier = fingerprint() if fingerprint else None
+        if (
+            self.default_candidate is not None
+            and self.default_candidate not in bindings
+        ):
+            raise ValueError(
+                "Configured default candidate has no formal coverage ledger"
+            )
+        if bindings:
+            default = self.default_candidate or min(bindings)
+            official = bindings[default].names
         if not official and others:
             newest = max(others, key=lambda p: p.stat().st_mtime_ns)
             official = {
@@ -676,6 +688,9 @@ class DashboardData:
             "groups": groups,
             "cases": cases,
             "apps": sorted(official),
+            "cohorts": {
+                sha: sorted(binding.names) for sha, binding in bindings.items()
+            },
             "builds": candidates,
             "supplemental": supplemental,
             "default": default,
@@ -739,7 +754,7 @@ class DashboardData:
                     continue
                 definition = definitions[app]
                 target, kind = scope.classify(app, definition, paired)
-                if target is None or target not in fallback.names:
+                if target is None:
                     continue
                 pair = phases[run, app] if indexed_now else {}
                 if not indexed_now:

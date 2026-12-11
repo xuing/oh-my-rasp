@@ -40,7 +40,18 @@ python3 scripts/coverage-dashboard/install-service.py --cohort-timer --candidate
 systemctl --user status "ohmyrasp-cohort-audit-${CANDIDATE}.timer"
 ```
 
-The worker reads the candidate's `checks/workloads.toml`, the original cohort and sealed run manifests. It chooses each application's latest exact baseline/block attempt, including an unfinished attempt. A different recipe, a single arm or a separately named measurement cannot advance that application's formal result. Selected-run signatures bind the JAR, archived workload, sealed phases, collector and image manifests, requested arms, batch state and repository verifier version. The worker reuses complete results for unchanged groups. For a changed group it invokes the checkout's [offline verifier](../../java-agent/acceptance/corpus/evidence.py) to check original files, including raw JUnit and protected events. The worker reads archived files as data.
+For the first ledger of a new candidate, also pass the full SHA-256 of the candidate JAR and of the chosen original cohort. The optional workload path is relative to that candidate's `checks/` directory.
+
+```sh
+python3 scripts/coverage-dashboard/install-service.py --cohort-timer \
+  --candidate "$CANDIDATE" --candidate-sha256 "$JAR_SHA256" \
+  --cohort "$COHORT" --cohort-sha256 "$COHORT_SHA256" \
+  --workload-file complete-applications/workloads.toml
+```
+
+The first ledger appears after the repository verifier has compared a matching baseline/block pair using the original JUnit results and protected event stream. Both pins continue to apply on later timer runs. After the ledger exists, choose the dashboard's current candidate explicitly with `install-service.py --default-candidate "$JAR_SHA256"`, preserving any other server options. Both the service and its portable snapshot use this selection. Changing a historical ledger keeps the current candidate fixed. The selector opens historical candidates with their own application cohorts and measurements.
+
+The worker reads the configured candidate workload file (by default `checks/workloads.toml`), the original cohort and sealed run manifests. It chooses each application's latest exact baseline/block attempt, including an unfinished attempt. A different recipe, a single arm or a separately named measurement cannot advance that application's formal result. Selected-run signatures bind the JAR, archived workload, sealed phases, collector and image manifests, requested arms, batch state and repository verifier version. The worker reuses complete results for unchanged groups. For a changed group it invokes the checkout's [offline verifier](../../java-agent/acceptance/corpus/evidence.py) to check original files, including raw JUnit and protected events. The worker reads archived files as data.
 
 A candidate-specific lock serializes manual and timer invocations. The worker rechecks its inputs before atomically replacing the ledger and its embedded comparison provenance together. Failures leave the last published ledger available. The private status records start and verification times, the last input signature and which groups were rechecked. Earlier ledgers and workload manifests remain in `checks/cohort-history/` by content hash. To trigger the same check immediately, run `cohort_audit.py` with the same candidate and cohort arguments. Page requests continue using the last published results during review.
 

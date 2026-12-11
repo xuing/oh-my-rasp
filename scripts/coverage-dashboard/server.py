@@ -14,7 +14,7 @@ import tempfile
 import threading
 from urllib.parse import urlsplit
 
-from coverage_data import DashboardData, stamp
+from coverage_data import DashboardData, stamp, valid_sha
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -176,6 +176,10 @@ def main():
         type=Path,
         help="optional retained vulhub_evidence JSON inventory",
     )
+    parser.add_argument(
+        "--default-candidate",
+        help="full SHA-256 of the formal candidate to open by default",
+    )
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--interval", type=int, default=15)
     parser.add_argument(
@@ -184,6 +188,8 @@ def main():
     args = parser.parse_args()
     if args.interval < 1 or not 0 <= args.port <= 65535:
         parser.error("Invalid interval or port.")
+    if args.default_candidate is not None and not valid_sha(args.default_candidate):
+        parser.error("--default-candidate must be a complete lowercase SHA-256 digest")
     archive = args.archive.resolve()
     if (
         archive == DEFAULT_ARCHIVE
@@ -204,7 +210,9 @@ def main():
     snapshot = args.snapshot or dashboard / "index.html"
     inventory = args.historical_inventory or default_inventory
     store = Snapshots(
-        DashboardData(ROOT, archive, args.vulhub_reports, inventory),
+        DashboardData(
+            ROOT, archive, args.vulhub_reports, inventory, args.default_candidate
+        ),
         snapshot,
     )
     store.refresh()
