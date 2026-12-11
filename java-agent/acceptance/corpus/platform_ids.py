@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 import functools
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tempfile
@@ -56,13 +56,22 @@ def decode(token):
     return base64.b64decode(token, validate=True).decode("utf-8")
 
 
-def read_plan(stream, arm, identities, passed):
+def read_plan(stream, arm, identities, passed, directories=None):
     header = stream.readline().rstrip(b"\n").split(b"\t")
-    if len(header) != 4 or header[:2] != [b"plan", b"1"] or decode(header[2]) != arm:
+    legacy = len(header) == 4 and header[:2] == [b"plan", b"1"]
+    located = len(header) == 5 and header[:2] == [b"plan", b"2"]
+    if not (legacy or located) or decode(header[2]) != arm:
         raise ValueError("missing or foreign plan header")
     task = decode(header[3])
     if not task:
         raise ValueError("missing task or module")
+    directory = None
+    if located:
+        directory = PurePosixPath(decode(header[4]))
+        if not task.startswith(":") or not directory.is_absolute() or ".." in directory.parts:
+            raise ValueError("invalid Gradle XML report directory")
+    if directories is not None:
+        directories[task].add(directory)
     rows = 0
     for line in stream:
         if not line.endswith(b"\n"):
@@ -108,8 +117,14 @@ def fingerprint(counter):
     return digest.hexdigest()
 
 
-def bind_xml(rows, passed, identities):
+def bind_xml(rows, passed, identities, directories=None):
     """Bind whole, indistinguishable passing XML rows to the exact multiset of native executions."""
+    directories = directories or {}
+    owners = defaultdict(set)
+    for task, paths in directories.items():
+        for path in paths:
+            if path is not None:
+                owners[path].add(task)
     linked = {}
     uses = Counter()
     for row, count in rows.items():
@@ -117,6 +132,18 @@ def bind_xml(rows, passed, identities):
         if outcome != "passed":
             continue
         task = report_task(report)
+        folder = PurePosixPath("/work/src", report).parent
+        reported = owners.get(folder)
+        if reported:
+            if len(reported) != 1:
+                continue
+            actual, = reported
+            if directories[actual] != {folder} or (task != actual and None in directories.get(task, ())):
+                continue
+            task = actual
+        elif task in directories and directories[task] != {None}:
+            # A task with recorded output cannot also own XML elsewhere by path convention.
+            continue
         owner = suite if suite and suite.rsplit(".", 1)[-1] == cls else cls
         candidates = passed.get((task, owner, name), {})
         if (candidates and sum(candidates.values()) == count
@@ -147,6 +174,7 @@ def read_observation(out, arm, xml_rows=None):
     if not bundle.exists():
         return receipt, identities
     passed = defaultdict(Counter) if xml_rows is not None else None
+    directories = defaultdict(set)
     problems = []
     try:
         with zipfile.ZipFile(bundle) as z:
@@ -156,7 +184,7 @@ def read_observation(out, arm, xml_rows=None):
             for plan in plans:
                 try:
                     with z.open(plan) as src:
-                        read_plan(src, arm, identities, passed)
+                        read_plan(src, arm, identities, passed, directories)
                 except (ValueError, UnicodeError) as err:
                     problems.append(f"{plan.filename}: {err}")
     except zipfile.BadZipFile as err:
@@ -171,7 +199,7 @@ def read_observation(out, arm, xml_rows=None):
     result = {"state": "observed", "plans": len(plans), "outcomes": dict(outcomes),
               "identities_sha256": fingerprint(identities)}
     if xml_rows is not None:
-        result.update(bind_xml(xml_rows, passed, identities))
+        result.update(bind_xml(xml_rows, passed, identities, directories))
     return result, identities
 
 

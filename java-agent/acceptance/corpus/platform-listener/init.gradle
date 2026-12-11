@@ -1,6 +1,13 @@
 allprojects {
     tasks.withType(Test).configureEach {
-        doFirst { classpath = classpath.plus(project.files('/ohmyrasp/observer/listener.jar')) }
+        doFirst {
+            classpath = classpath.plus(project.files('/ohmyrasp/observer/listener.jar'))
+            def junit = reports.junitXml
+            def directory = junit.hasProperty('outputLocation') ? junit.outputLocation.orNull?.asFile : junit.destination
+            if (directory != null) {
+                systemProperty 'ohmyrasp.corpus.gradleXmlDirectory', directory.toPath().toAbsolutePath().normalize().toString()
+            }
+        }
         systemProperty 'ohmyrasp.corpus.gradleTask', path
     }
 }

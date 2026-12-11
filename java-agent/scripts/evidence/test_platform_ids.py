@@ -14,8 +14,10 @@ def encoded(value):
     return base64.b64encode(value.encode()).decode()
 
 
-def recording(arm, events, footer=None, task=":reports:test"):
+def recording(arm, events, footer=None, task=":reports:test", directory=None):
     lines = [f"plan\t1\t{encoded(arm)}\t{encoded(task)}"]
+    if directory is not None:
+        lines[0] = f"plan\t2\t{encoded(arm)}\t{encoded(task)}\t{encoded(directory)}"
     lines.extend(f"event\t{encoded(uid)}\ttest\t{state}\t{encoded(name)}" for uid, state, name in events)
     if footer is not None:
         lines.append(f"end\t{footer}")
@@ -70,6 +72,33 @@ class PlatformTest(unittest.TestCase):
         duplicate = (path.replace("TEST-", "OTHER-"), *two[1:])
         ambiguous = sample("block", two[3], Counter({two: 2, duplicate: 2}))
         self.assertEqual(ambiguous["linked_xml_cases"], 0)
+
+    def test_use_configured_directory_for_renamed_gradle_projects(self):
+        task = ":billing-api:test"
+        directory = "/work/src/web/out/junit"
+        report = "web/out/junit/TEST-example.Invoice.xml"
+        uid = "[engine:junit-jupiter]/[class:example.Invoice]/[method:total()]"
+        event = [(uid, "SUCCESSFUL", "ordinary invoice")]
+        def sample(location, path=report):
+            return self.sample("block", recording("block", event, 1, task, location),
+                               Counter({(path, "example.Invoice", "example.Invoice", "ordinary invoice", "passed"): 1}))
+        self.assertEqual(sample(directory)["linked_xml_cases"], 1)
+        self.assertEqual(sample(None)["linked_xml_cases"], 0)
+        self.assertEqual(sample(directory, "billing-api/build/test-results/test/TEST-example.Invoice.xml")["linked_xml_cases"], 0)
+        self.assertEqual(sample("../junit")["state"], "incomplete")
+
+    def test_shared_or_disagreeing_gradle_output_paths_leave_xml_unlinked(self):
+        key = ("web/build/test-results/test/TEST-example.Invoice.xml", "example.Invoice", "example.Invoice", "invoice", "passed")
+        uid = "[class:example.Invoice]/[method:invoice()]"
+        path = Path("/work/src/web/build/test-results/test")
+        cases = {(":logical:test", "example.Invoice", "invoice"): {uid: 1}}
+        ids_by_task = Counter({(":logical:test", uid, "test", "SUCCESSFUL"): 1})
+        for dirs in ({":logical:test": {path}, ":other:test": {path}},
+                     {":logical:test": {path, Path("/work/src/other")}},
+                     {":logical:test": {path}, ":web:test": {None}},
+                     {":logical:test": {path, None}}):
+            result = ids.bind_xml(Counter({key: 1}), cases, ids_by_task, dirs)
+            self.assertEqual(result["linked_xml_cases"], 0)
 
     def test_wrong_arm_truncation_and_inconsistent_footer_are_incomplete(self):
         case = [("m", "SUCCESSFUL", "name")]

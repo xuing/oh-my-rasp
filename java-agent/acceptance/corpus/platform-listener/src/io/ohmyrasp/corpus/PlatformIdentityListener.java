@@ -27,12 +27,15 @@ public final class PlatformIdentityListener implements TestExecutionListener {
     String output = System.getenv("OHMYRASP_CORPUS_JUNIT_IDS");
     if (output == null) return;
     String task = System.getProperty("ohmyrasp.corpus.gradleTask");
+    String xml = task == null ? null : System.getProperty("ohmyrasp.corpus.gradleXmlDirectory");
     if (task == null) task = System.getProperty("basedir", System.getProperty("user.dir"));
     String arm = System.getProperty("ohmyrasp.corpus.arm", "");
     try {
       Path file = Files.createTempFile(Paths.get(output), "platform-", ".tsv");
       writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8);
-      writer.write("plan\t1\t" + field(arm) + "\t" + field(task) + "\n");
+      String identity = field(arm) + "\t" + field(task);
+      writer.write(xml == null ? "plan\t1\t" + identity + "\n"
+          : "plan\t2\t" + identity + "\t" + field(xml) + "\n");
       writer.flush();
       records = 0;
     } catch (IOException e) {
