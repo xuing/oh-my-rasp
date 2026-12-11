@@ -36,7 +36,7 @@ class JvmArchiveTest(unittest.TestCase):
         self.manifest.write_text('[[app]]\nname="sample"\nwhat="reports"\nrepo="local"\nref="' + '1'*40
                                  + '"\nimage="image"\njava=8\ntest="check"\nmin_tests=1\n')
 
-    def capture(self, source_trees=None, fixture=None, open_paths=None, empty_baseline=False):
+    def capture(self, source_trees=None, fixture=None, open_paths=None, empty_baseline=False, extra_classpath=""):
         archive = evidence.Archive(self.root, self.manifest, self.jar, ["sample"], ["baseline", "block"])
         classdir = self.src / "target/classes/example"
         classdir.mkdir(parents=True)
@@ -52,7 +52,7 @@ class JvmArchiveTest(unittest.TestCase):
                     (proc_dir / "executable").write_text("/jdk/bin/java\n")
                     (proc_dir / "open-archives.nul").write_bytes(b"\0".join(path.encode() for path in paths) + b"\0")
             xml.write_text(f'<testsuite hostname="corpus-{arm}"><properties><property name="user.dir" value="/work/src"/>'
-                           '<property name="java.class.path" value="target/classes:/unavailable"/></properties>'
+                           f'<property name="java.class.path" value="target/classes:/unavailable{extra_classpath}"/></properties>'
                            '<testcase classname="Example" name="report"/></testsuite>')
             reports = [] if empty_baseline and arm == "baseline" else [xml]
             totals, statuses, counts = corpus.parse_reports(reports, arm, self.src)
@@ -165,6 +165,27 @@ class JvmArchiveTest(unittest.TestCase):
                 evidence_index.rebuild(self.root)
             build.assert_called_once()
         self.assertEqual(saved, evidence.sha256(self.root / "index.sqlite3"))
+
+    def test_class_lookup_preserves_test_output_digests_after_checkout_changes(self):
+        locations = ("target/test-classes", "build/classes/kotlin/integrationTest")
+        expected = {}
+        for location in locations:
+            directory = self.src / location / "example"
+            directory.mkdir(parents=True)
+            target = directory / "ReportTest$Inner.class"
+            target.write_bytes(location.encode())
+            expected["/work/src/" + location] = evidence.sha256(target)
+            (directory / "Link.class").symlink_to(self.jar)
+        archive = self.capture(extra_classpath="".join(":" + path for path in locations))
+        for location in locations:
+            (self.src / location / "example/ReportTest$Inner.class").unlink()
+        lookup = evidence.offline(archive.path, ["sample"], None, "example.ReportTest$Inner")["class_lookup"]
+        self.assertEqual({}, lookup["providers_in_saved_artifacts"])
+        self.assertEqual({"sample/" + arm: expected for arm in ("baseline", "block")},
+                         lookup["fingerprints_in_test_outputs"])
+        inventory = json.loads((archive.path / "sample/block/classpath.json").read_bytes())
+        for location in expected:
+            self.assertNotIn("example/Link.class", inventory["entries"][location]["test_class_sha256"])
 
     def test_generated_archives_use_store_when_system_temp_is_unavailable(self):
         (self.src / "Report.class").write_bytes(b"report")

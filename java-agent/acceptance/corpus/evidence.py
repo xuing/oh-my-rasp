@@ -378,6 +378,13 @@ def capture_classpaths(reports, snapshots, src, home, store):
                 entry.update(status="class-directory", sha256=class_directory(store, local))
             elif local.exists():
                 entry["status"] = "metadata-only"
+                test_output = path.match("target/test-classes") or (
+                    path.match("build/classes/*/*") and "test" in path.name.lower())
+                if local.is_dir() and test_output:
+                    entry["test_class_sha256"] = {
+                        f.relative_to(local).as_posix(): sha256(f)
+                        for f in sorted(local.rglob("*.class")) if f.is_file() and not f.is_symlink()
+                    }
             break
     return {"reported_runtimes": list(runtimes.values()), "classpaths": list(paths.values()),
             "entries": {raw: entries[raw] for raw in declared},
@@ -564,6 +571,7 @@ def check_run(corpus, path, selected, as_json, class_name):
     fixtures = {}
     headers = {}
     providers = {}
+    test_fingerprints = {}
     phase_images = set()
     with tempfile.TemporaryDirectory() as tmp:
         corpus.RESULTS = Path(tmp)
@@ -603,6 +611,10 @@ def check_run(corpus, path, selected, as_json, class_name):
                             obj = object_path(path.parent, digest)
                             verified(path.parent, obj.relative_to(path.parent).as_posix(), digest)
                             checked_objects.add(digest)
+                        if class_name and "test_class_sha256" in entry:
+                            member = class_name.replace(".", "/") + ".class"
+                            if member in entry["test_class_sha256"]:
+                                test_fingerprints.setdefault(pair, {})[location] = entry["test_class_sha256"][member]
                         if class_name and digest:
                             if digest not in headers:
                                 headers[digest] = class_headers(object_path(path.parent, digest), class_name)
@@ -727,7 +739,8 @@ def check_run(corpus, path, selected, as_json, class_name):
     if fixtures:
         result["initial_fixtures"] = fixtures
     if class_name:
-        result["class_lookup"] = {"class": class_name, "providers_in_saved_artifacts": providers}
+        result["class_lookup"] = {"class": class_name, "providers_in_saved_artifacts": providers,
+                                  "fingerprints_in_test_outputs": test_fingerprints}
     if as_json:
         print(json.dumps(result, indent=2))
     elif as_json is not None:
@@ -738,7 +751,10 @@ def check_run(corpus, path, selected, as_json, class_name):
             for pair, locations in providers.items():
                 for location in locations:
                     print(pair, location["location"], location["classes"])
-            if not providers:
+            for pair, locations in test_fingerprints.items():
+                for location, checksum in locations.items():
+                    print(pair, location, "test class SHA-256", checksum)
+            if not providers and not test_fingerprints:
                 print(class_name, "absent from the saved classpath artifacts")
         if missing:
             print("Missing:", ", ".join(missing))
@@ -750,7 +766,7 @@ if __name__ == "__main__":
     parser.add_argument("run", type=Path)
     parser.add_argument("--app", action="append")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--class-name", help="find a Java class and its bytecode version in saved artifacts")
+    parser.add_argument("--class-name", help="find class providers in saved artifacts and class fingerprints in test outputs")
     parser.add_argument("--require-clean", action="store_true", help="also require a complete clean block comparison for every selected app")
     parser.add_argument("--write-receipt", action="store_true",
                         help="save the raw-file recheck for one --app with a baseline and a block arm")
