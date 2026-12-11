@@ -209,6 +209,21 @@ class JvmArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ZIP checksum mismatch"):
             evidence.offline(archive.path, ["sample"], None)
 
+    def test_literal_compiled_fixture_keeps_only_the_named_file(self):
+        name = "module/target/classes/Report$Input.class"
+        f = self.src / name
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"compiled report input")
+        (f.parent / "Report.class").write_bytes(b"unrelated")
+        receipt = corpus.fixture_receipt(self.src, name, self.root)
+        with zipfile.ZipFile(evidence.verify_fixture(self.root, receipt)) as z:
+            self.assertEqual(z.namelist(), [name])
+            self.assertEqual(z.read(name), f.read_bytes())
+        f.unlink()
+        f.symlink_to(self.jar)
+        with self.assertRaises(SystemExit):
+            corpus.fixture_receipt(self.src, name, self.root)
+
     def test_compiled_file_glob_keeps_module_paths(self):
         f = self.src / "module/target/classes/pkg/Example.class"
         f.parent.mkdir(parents=True)

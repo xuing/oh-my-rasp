@@ -140,7 +140,7 @@ def load_apps() -> dict[str, dict]:
         if "prepared_fixture" in entry:
             relative = Path(entry["prepared_fixture"])
             if relative.is_absolute() or not relative.parts or ".." in relative.parts:
-                fail(f"apps.toml: {entry['name']}: prepared_fixture must name a relative directory or file pattern in the checkout")
+                fail(f"apps.toml: {entry['name']}: prepared_fixture must name a relative file, directory or glob in the checkout")
         apps[entry["name"]] = {**OPTIONAL, **entry}
     return apps
 
@@ -576,6 +576,9 @@ def fixture_files(src: Path, relative: str):
     fixture = src / relative
     if fixture.is_dir() and fixture.resolve().is_relative_to(checkout):
         paths = fixture.rglob("*")
+    elif fixture.is_file():
+        paths = (fixture,)
+        fixture = src
     elif not fixture.exists() and glob.has_magic(relative):
         fixture = src
         paths = src.glob(relative)
