@@ -402,7 +402,7 @@ JDK `URLConnection` hook 在响应缓存选择之后、写出请求之前两次�
 
 ### 运行时 Java 编译
 
-`java_compile_runtime` 检查请求交给 Java 编译器的源码文本：覆盖 `JavacTool.getTask` 编译单元与 Janino（commons-compiler 2.7 及以上）的 `Cookable.cook(String fileName, String source)`。已知限制：对 `JavacTool` 单元，Agent 会在 javac 之前先调用一次 `getCharContent(true)` 读取源码（见[读取应用对象的 hook](agent.zh-CN.md#读取应用对象的-hook)）；对 Janino，仅 `Reader`/`InputStream`、数组形式或快速求值工厂以及 2.5 及更早的 `org.codehaus.janino.Cookable` 不会被检查。
+`java_compile_runtime` 检查请求交给 Java 编译器的源码文本：覆盖 `JavacTool.getTask` 编译单元与 Janino（commons-compiler 2.7 及以上）的 `Cookable.cook(String fileName, String source)`。编译检查对应用提供的编译单元的影响见[读取应用对象的 hook](agent.zh-CN.md#读取应用对象的-hook)。对 Janino，仅 `Reader`/`InputStream`、数组形式或快速求值工厂以及 2.5 及更早的 `org.codehaus.janino.Cookable` 不会被检查。
 
 ### 日志写入前脱敏
 
