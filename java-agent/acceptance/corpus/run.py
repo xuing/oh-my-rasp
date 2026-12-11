@@ -251,8 +251,13 @@ def docker_socket_allowed():
     return setting.stdout.strip() == "true"
 
 
-def check_socket_access(app):
-    if app.get("docker_socket") and not docker_socket_allowed():
+def needs_docker_socket(app, phase):
+    mode = app.get("docker_socket", False)
+    return mode is True or (mode == "test" and phase == "test")
+
+
+def check_socket_access(app, phase="test"):
+    if needs_docker_socket(app, phase) and not docker_socket_allowed():
         fail(f"{app['name']} needs a Docker socket. This checkout disables corpus socket access. "
              "Run the workload with the daemon inside its private test host.")
 
@@ -309,7 +314,7 @@ def workload_entrypoint(timeout_s):
 
 def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, str], src: Path, out: Path,
                agent: Path | None, timeout_s: int, archive=None) -> dict:
-    check_socket_access(app)
+    check_socket_access(app, phase)
     home = CACHE / "home" / app["name"]
     home.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
@@ -325,7 +330,7 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
     if jvm_budget:
         env = {**env, "JAVA_TOOL_OPTIONS": " ".join([env["JAVA_TOOL_OPTIONS"], *jvm_budget])}
     client_api = app.get("testcontainers_api", "") if phase == "test" else ""
-    if app["docker_socket"] is True or (app["docker_socket"] == "test" and phase == "test"):
+    if needs_docker_socket(app, phase):
         sock = Path("/var/run/docker.sock")
         args += ["--group-add", str(sock.stat().st_gid), "-v", f"{sock}:{sock}"]
         if client_api:

@@ -208,6 +208,7 @@ class CandidateReportTest(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 self.assertIn("private test host", error.getvalue())
             corpus.check_socket_access({"name": "ordinary", "docker_socket": False})
+            corpus.check_socket_access({"name": "prepare-only", "docker_socket": "test"}, "prepare")
         with patch.object(corpus, "docker_socket_allowed", return_value=True):
             corpus.check_socket_access({"name": "scheduled", "docker_socket": "test"})
 
