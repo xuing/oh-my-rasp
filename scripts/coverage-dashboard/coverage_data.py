@@ -351,7 +351,13 @@ def offline_receipts(report, sha):
             checks = p.get("agreement") or {}
             arms[arm] = {
                 "xml": p.get("tests") == "JUnit XML",
-                "xmlMatched": all(
+                **(
+                    {"emptyXmlArchive": True}
+                    if p.get("tests") == "empty JUnit archive"
+                    else {}
+                ),
+                "xmlMatched": p.get("tests") != "empty JUnit archive"
+                and all(
                     checks.get(k) is True
                     for k in ("test_counts_match", "test_statuses_match")
                 ),
@@ -458,6 +464,7 @@ class DashboardData:
         self.report_dirs, self.inventory_path = report_dirs, inventory_path
         self.corpus = corpus_module(repo)
         self.comparisons = {}
+        self.empty_junit_inputs = set()
         self.parser_stamp = None
 
     def candidate_files(self, pattern):
@@ -514,6 +521,7 @@ class DashboardData:
             *manifests,
             *(f.with_name("apps.toml") for f in manifests),
             *proofs,
+            *sorted(self.empty_junit_inputs),
             *comparisons,
             *(
                 f.parents[2] / name
@@ -757,6 +765,7 @@ class DashboardData:
         for row in query("""SELECT run,app,arm,tests,failed,exit_code,jvm_starts,events,blocks,junit_xml
                                  FROM phases WHERE arm IN ('baseline','block','monitor')"""):
             phases[row["run"], row["app"]][row["arm"]] = row
+        empty_junit_inputs = set()
         for file in manifests:
             directory, run = file.parent, file.parent.name
             raw = file.read_bytes()
@@ -785,6 +794,13 @@ class DashboardData:
                 target, kind = scope.classify(app, definition, paired)
                 if target is None:
                     continue
+                for side in ("baseline", protected):
+                    phase = manifest["phases"].get(app + "/" + side, {})
+                    if type(phase.get("junit_xml")) is int and phase["junit_xml"] == 0:
+                        empty_junit_inputs.update(
+                            directory / app / side / n
+                            for n in ("junit.zip", "files.json")
+                        )
                 pair = phases[run, app] if indexed_now else {}
                 if not indexed_now:
                     for arm in ("baseline", protected):
@@ -864,6 +880,19 @@ class DashboardData:
                     )
                     if pending_review:
                         bound, offline = "incomplete", None
+                if offline:
+                    for side, info in offline["arms"].items():
+                        phase = manifest["phases"].get(app + "/" + side, {})
+                        if info.get("emptyXmlArchive"):
+                            valid = pair_receipts.empty_junit_archive(
+                                directory / app / side, phase
+                            )
+                        else:
+                            # Legacy reports with no XML count keep their historical semantics.
+                            valid = not (info["xml"] and phase.get("junit_xml") == 0)
+                        if not valid:
+                            bound, offline = "incomplete", None
+                            break
                 review = None
                 candidate_matched = False
                 if all(
@@ -1053,4 +1082,5 @@ class DashboardData:
                     attempts.sort(
                         key=lambda a: (a["selectedByLedger"], a["run"]), reverse=True
                     )
+        self.empty_junit_inputs = empty_junit_inputs
         return supplemental

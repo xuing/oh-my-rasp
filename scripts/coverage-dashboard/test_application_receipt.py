@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from coverage_data import DashboardData
@@ -151,6 +152,60 @@ class ApplicationReceiptTest(unittest.TestCase):
                 (state, "application"),
             )
             self.assertIsNone(rows["dropwizard"][0]["offline"])
+
+    def test_empty_zip_binds_to_zero_reports_without_an_xml_pass(self):
+        root = self.app / "baseline"
+        archive = root / "junit.zip"
+        with zipfile.ZipFile(archive, "w"):
+            pass
+        index = json.loads((root / "files.json").read_bytes())
+        index["junit.zip"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+        seal = write(root / "files.json", index)
+        phase = self.meta["phases"]["openmrs/baseline"]
+        phase.update(files_sha256=seal, junit_xml=0)
+        self.receipt["phase_sha256"]["baseline"] = seal
+        self.receipt["result"]["verified_phase_sha256"]["openmrs/baseline"] = seal
+        origin = self.receipt["result"]["recomputed_from"]["openmrs/baseline"]
+        origin["tests"] = "empty JUnit archive"
+        write(self.run / "run.json", self.meta)
+        write(self.latest, self.receipt)
+        row = self.rows()["openmrs"][0]
+        self.assertEqual(row["source"], "application")
+        baseline = row["offline"]["baseline"]
+        self.assertTrue(baseline["emptyXmlArchive"])
+        self.assertFalse(baseline["xml"])
+        self.assertFalse(baseline["xmlMatched"])
+        self.assertTrue(row["offline"]["block"]["xml"])
+        for bad in (None, False, 1):
+            phase["junit_xml"] = bad
+            write(self.run / "run.json", self.meta)
+            self.assertIsNone(self.rows()["openmrs"][0]["offline"])
+        phase["junit_xml"] = 0
+        write(self.run / "run.json", self.meta)
+        self.assertIsNotNone(self.rows()["openmrs"][0]["offline"])
+        self.rows()  # stabilize the file watcher before changing only the sealed material
+        archive.unlink()
+        self.assertIsNone(self.rows()["openmrs"][0]["offline"])
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("unexpected.xml", "<testsuite/>")
+        self.assertIsNone(self.rows()["openmrs"][0]["offline"])
+        # The legacy run-named report cannot restore a disproved empty-ZIP claim.
+        self.latest.unlink()
+        check = self.run.parents[1] / "candidate/checks"
+        write(
+            check / "application-set.json",
+            {
+                "candidate_sha256": SHA,
+                "applications": {"openmrs": {"run": RUN, "verdict": "incomplete"}},
+            },
+        )
+        write(check / (RUN + "-offline.json"), self.receipt["result"])
+        self.assertIsNone(self.rows()["openmrs"][0]["offline"])
+        with zipfile.ZipFile(archive, "w"):
+            pass
+        self.assertTrue(
+            self.rows()["openmrs"][0]["offline"]["baseline"]["emptyXmlArchive"]
+        )
 
     def test_current_version_beats_later_written_old_files_and_conflicts_are_explicit(
         self,

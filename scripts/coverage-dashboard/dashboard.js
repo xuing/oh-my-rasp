@@ -189,6 +189,10 @@ function reviewLabel(r) {
   if (r?.cohortReviewPending) return "正式台账待核当前运行";
   if (!r || r.baseline == null || r.protected == null) return "";
   if (r.verdict === "parser-disagreement") return "复核记录有差异";
+  if (r.offline?.baseline?.emptyXmlArchive && r.offline?.block?.emptyXmlArchive)
+    return "两组 JUnit 归档均无 XML";
+  if (r.offline?.baseline?.emptyXmlArchive) return "基线 JUnit 归档无 XML";
+  if (r.offline?.block?.emptyXmlArchive) return "防护组 JUnit 归档无 XML";
   if (rawVerified(r)) return "原始文件已复核";
   if (!r.offline && r.priorVerifications?.length) return "只有旧版逐应用复核";
   if (!r.offline && r.invalidVerifications) return "逐应用回执未通过绑定检查";
@@ -196,6 +200,7 @@ function reviewLabel(r) {
 }
 function materials(arm) {
   if (!arm) return "当前判定缺少逐项核验明细";
+  if (arm.emptyXmlArchive) return "已核对空 JUnit 归档（0 个 XML 报告）";
   if (!arm.xml) return "仅使用已保存的测试状态";
   return arm.xmlMatched && !arm.mismatch
     ? "从原始 XML 重算且一致"

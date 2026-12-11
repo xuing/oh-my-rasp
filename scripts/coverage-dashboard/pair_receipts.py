@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import zipfile
 from pathlib import Path
 
 
@@ -33,6 +34,30 @@ def receipt_paths(manifests):
             if path.name == "verification.json" or VERSIONED.fullmatch(path.name):
                 paths.append(path)
     return sorted(paths)
+
+
+def empty_junit_archive(phase_dir, metadata):
+    """Bind an empty archive to the sealed phase, including the exact ZIP bytes."""
+    if type(metadata.get("junit_xml")) is not int or metadata["junit_xml"] != 0:
+        return False
+    index = phase_dir / "files.json"
+    archive = phase_dir / "junit.zip"
+    if phase_dir.is_symlink() or index.is_symlink() or archive.is_symlink():
+        return False
+    try:
+        raw = index.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != metadata.get("files_sha256"):
+            return False
+        expected = json.loads(raw).get("junit.zip")
+        if not is_digest(expected):
+            return False
+        with archive.open("rb") as stream, zipfile.ZipFile(stream) as zipped:
+            if zipped.infolist():
+                return False
+            stream.seek(0)
+            return hashlib.file_digest(stream, "sha256").hexdigest() == expected
+    except (OSError, zipfile.BadZipFile, ValueError, AttributeError):
+        return False
 
 
 def bound_receipt(path, manifest, app, project):
@@ -112,7 +137,8 @@ def _bound_receipt(path, manifest, app, project):
             pair in result["missing_phases"]
             or not isinstance(checks, dict)
             or any(type(v) is not bool for v in checks.values())
-            or info.get("tests") not in ("JUnit XML", "saved statuses")
+            or info.get("tests")
+            not in ("JUnit XML", "empty JUnit archive", "saved statuses")
             or info.get("events") not in ("raw", "saved summary")
         ):
             return None
@@ -131,6 +157,10 @@ def _bound_receipt(path, manifest, app, project):
             ):
                 return None
             needed.append("junit.zip")
+        elif info["tests"] == "empty JUnit archive" and not empty_junit_archive(
+            index_path.parent, phases[arm]
+        ):
+            return None
         if info["events"] == "raw":
             needed.append("events.jsonl")
         for key in needed:
