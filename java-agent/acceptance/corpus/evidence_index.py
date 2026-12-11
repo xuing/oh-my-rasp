@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import datetime
+import errno
 import fcntl
 import hashlib
 import json
@@ -175,12 +176,29 @@ def catalog_counts(db):
     return {table: db.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in TABLES}
 
 
+def build_snapshot(root, path, manifests, cached):
+    if cached:
+        shutil.copyfile(root / "index.sqlite3", path)
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        if not cached:
+            db.executescript(SCHEMA)
+        for run in sorted(set(manifests) | set(cached)):
+            raw = manifests.get(run)
+            if raw is not None and cached.get(run) == hashlib.sha256(raw).hexdigest():
+                continue
+            if run in cached:
+                for table in TABLES:
+                    db.execute("DELETE FROM " + table + " WHERE run=?", (run,))
+            if raw is not None:
+                ingest(db, root / run, raw)
+        return catalog_counts(db)
+
+
 def refresh(root, rebuild=False):
     root = root.resolve(strict=True)
     published = root / "index.sqlite3"
-    with (root / ".index.lock").open("a") as lock, tempfile.TemporaryDirectory() as tmp:
+    with (root / ".index.lock").open("a") as lock, contextlib.ExitStack() as staging:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        path = Path(tmp) / "index.sqlite3"
         manifests = {p.parent.name: p.read_bytes() for p in root.glob("*/run.json")}
         cached = {}
         if published.exists():
@@ -192,21 +210,23 @@ def refresh(root, rebuild=False):
                     cached = dict(old.execute("SELECT run, manifest_sha256 FROM runs"))
                     if cached == {k: hashlib.sha256(v).hexdigest() for k, v in manifests.items()}:
                         return catalog_counts(old)
-                    shutil.copyfile(published, path)
-        fresh = not path.exists()
-        with contextlib.closing(sqlite3.connect(path)) as db, db:
-            if fresh:
-                db.executescript(SCHEMA)
-            for run in sorted(set(manifests) | set(cached)):
-                raw = manifests.get(run)
-                if raw is not None and cached.get(run) == hashlib.sha256(raw).hexdigest():
-                    continue
-                if run in cached:
-                    for table in TABLES:
-                        db.execute("DELETE FROM " + table + " WHERE run=?", (run,))
-                if raw is not None:
-                    ingest(db, root / run, raw)
-            counts = catalog_counts(db)
+
+        def build_in(parent):
+            directory = staging.enter_context(tempfile.TemporaryDirectory(dir=parent, prefix="rasp-index-"))
+            path = Path(directory) / "index.sqlite3"
+            return path, build_snapshot(root, path, manifests, cached)
+
+        try:
+            path, counts = build_in(None)
+        except (OSError, sqlite3.OperationalError) as error:
+            # A tmpfs can reject this user's writes while statvfs still reports free space.
+            no_space = (getattr(error, "errno", None) in (errno.EDQUOT, errno.ENOSPC)
+                        or getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL)
+            alternative = Path("/var/tmp")
+            if not no_space or not alternative.is_dir() or alternative.resolve() == Path(tempfile.gettempdir()).resolve():
+                raise
+            staging.close()
+            path, counts = build_in(alternative)
         with tempfile.NamedTemporaryFile(dir=root, prefix=".index-", delete=False) as f:
             pending = Path(f.name)
         try:

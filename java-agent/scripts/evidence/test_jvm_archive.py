@@ -1,5 +1,6 @@
 """Local JVM evidence must remain usable after the original checkout and container disappear."""
 import contextlib
+import errno
 import io
 import json
 from pathlib import Path
@@ -99,6 +100,30 @@ class JvmArchiveTest(unittest.TestCase):
         blob.write_text("altered after capture")
         with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
             evidence.offline(archive.path, ["sample"], None)
+
+    def test_index_retries_only_local_space_errors_and_removes_partial_work(self):
+        self.capture()
+        first_attempt = []
+        original = evidence_index.build_snapshot
+
+        def quota_once(root, path, manifests, cached):
+            if not first_attempt:
+                path.write_bytes(b"incomplete local snapshot")
+                first_attempt.append(path)
+                raise OSError(errno.EDQUOT, "temporary filesystem quota")
+            self.assertFalse(first_attempt[0].exists())
+            self.assertEqual(path.parent.parent, Path("/var/tmp"))
+            return original(root, path, manifests, cached)
+
+        with patch.object(tempfile, "tempdir", str(self.base)), patch.object(evidence_index, "build_snapshot", quota_once):
+            counts = evidence_index.rebuild(self.root)
+        self.assertEqual(counts["runs"], 1)
+        saved = evidence.sha256(self.root / "index.sqlite3")
+        with patch.object(evidence_index, "build_snapshot", side_effect=OSError(errno.EIO, "read failed")) as build:
+            with self.assertRaises(OSError):
+                evidence_index.rebuild(self.root)
+            build.assert_called_once()
+        self.assertEqual(saved, evidence.sha256(self.root / "index.sqlite3"))
 
     def test_generated_archives_use_store_when_system_temp_is_unavailable(self):
         (self.src / "Report.class").write_bytes(b"report")

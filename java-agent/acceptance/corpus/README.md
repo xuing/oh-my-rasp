@@ -91,7 +91,7 @@ python3 java-agent/acceptance/corpus/process_events.py "$RUN" --app "$APP" --win
 
 ## SQLite
 
-The standard Python SQLite library is sufficient. The indexer builds or updates the database on local storage, then atomically publishes a single snapshot under the archive root. Readers can copy it or open it read-only. Keep the run directories, `images/` and `objects/` together when moving archives.
+The standard Python SQLite library is sufficient. The indexer builds or updates the database on local storage, then atomically publishes a single snapshot under the archive root. If the local temporary filesystem runs out of space or reaches its user quota, the indexer retries in a private directory under `/var/tmp` when available. Readers can copy the published snapshot or open it read-only. Keep the run directories, `images/` and `objects/` together when moving archives.
 
 ```sh
 python3 java-agent/acceptance/corpus/evidence_index.py "$EVIDENCE_DIR" --rebuild
