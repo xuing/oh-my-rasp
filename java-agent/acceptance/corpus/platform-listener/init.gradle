@@ -1,0 +1,6 @@
+allprojects {
+    tasks.withType(Test).configureEach {
+        doFirst { classpath = classpath.plus(project.files('/ohmyrasp/observer/listener.jar')) }
+        systemProperty 'ohmyrasp.corpus.gradleTask', path
+    }
+}

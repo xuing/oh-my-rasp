@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from collections import Counter
 import fcntl
 import datetime
 import errno
@@ -19,7 +20,7 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
-FILES = ("summary.json", "tests.json", "events.jsonl", "initial-fixture.json", "container.json",
+FILES = ("junit-platform.zip", "platform-listener.jar", "platform-init.gradle", "summary.json", "tests.json", "events.jsonl", "initial-fixture.json", "container.json",
          "test.console.log", "prepare.console.log", "origin.json")
 CLASSPATH_KEYS = {"java.class.path", "surefire.test.class.path", "jdk.module.path", "sun.boot.class.path"}
 RUNTIME_KEYS = {"java.home", "java.vendor", "java.version", "java.runtime.version", "java.vm.name",
@@ -231,8 +232,13 @@ class Archive:
         self.meta["collector_files"] = {}
         directory = self.path / "collector"
         directory.mkdir()
-        for filename in ("Dockerfile", "evidence.py", "evidence_index.py", "run.py", "jvm-observe.sh", "jvm-evidence.jfc"):
-            shutil.copyfile(Path(__file__).with_name(filename), directory / filename)
+        files = ("Dockerfile", "evidence.py", "evidence_index.py", "platform_ids.py", "run.py", "jvm-observe.sh",
+                 "jvm-evidence.jfc", "platform-listener/build.sh", "platform-listener/init.gradle",
+                 "platform-listener/src/io/ohmyrasp/corpus/PlatformIdentityListener.java",
+                 "platform-listener/resources/META-INF/services/org.junit.platform.launcher.TestExecutionListener")
+        for filename in files:
+            (directory / filename).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(__file__).parent / filename, directory / filename)
             self.meta["collector_files"]["collector/" + filename] = sha256(directory / filename)
         settings = [self.meta["collector_files"]["collector/jvm-observe.sh"]]
         if jfr:
@@ -397,6 +403,7 @@ def check_run(corpus, path, selected, as_json, class_name):
                 if expected and arm in corpus.AGENT_ARMS and (summary.get("identity") or {}).get("sha256") != expected:
                     raise ValueError(f"Agent receipt does not match archived JAR: {pair}")
                 checks = {}
+                platform_rows = Counter() if "junit-platform.zip" in index and "junit.zip" in index else None
                 if "junit.zip" in index:
                     with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(orig / "junit.zip") as xml:
                         root = Path(temp)
@@ -410,11 +417,23 @@ def check_run(corpus, path, selected, as_json, class_name):
                             with xml.open(member) as source, result.open("xb") as dest:
                                 shutil.copyfileobj(source, dest)
                             files.append(result)
-                        totals, statuses, details = corpus.parse_reports(files, arm, root)
+                        totals, statuses, details = corpus.parse_reports(files, arm, root, platform_rows)
                         checks["test_statuses_match"] = statuses == json.loads((orig / "tests.json").read_bytes())
                         measured = {**totals, "report_files": len(files), **details}
                         checks["test_counts_match"] = summary["tests"] == measured
                         summary["tests"] = measured
+                if "junit-platform.zip" in index or "platform_ids" in summary:
+                    import platform_ids
+                    measured_ids = platform_ids.observe(orig, arm, platform_rows)
+                    saved_ids = summary.get("platform_ids", {})
+                    # Early recordings stored the native digest alone; the raw XML and plan can still be linked.
+                    links = {"xml_identities_sha256", "linked_xml_cases", "xml_occurrences"}
+                    checks["platform_ids_match"] = saved_ids == {
+                        k: v for k, v in measured_ids.items() if k not in links or k in saved_ids}
+                    summary["platform_ids"] = measured_ids
+                    actual_listener = {f: index[f] for f in ("platform-listener.jar", "platform-init.gradle") if f in index}
+                    checks["platform_listener_matches"] = summary.get("platform_listener") == actual_listener
+                    summary["platform_listener"] = actual_listener
                 raw_events = "events.jsonl" in index
                 if raw_events:
                     events = corpus.parse_events(orig / "events.jsonl")

@@ -12,6 +12,9 @@
 # timeout_minutes = 45               # for the baseline arm; an agent arm gets agent_timeout_factor (2) times it
 # min_tests = 50                     # a baseline that passes fewer testcases proves nothing
 # chromium = false                   # install the Debian JDK, Chromium and its matching WebDriver in this image
+# toolchain = "base"                 # optional corpus image stage, such as ping for process-lifecycle tests
+# junit_platform_ids = false          # collect native identities using the classpath hook in the test command
+# quiet_jfr_startup = false           # suppress JFR's stdout announcement on an exclusively JDK 17+ workload
 # docker_socket = false              # use "test" for test-only access, true for all phases
 # testcontainers_api = "1.32"        # negotiate from this Testcontainers client default during tests
 # docker_args = []                   # extra `docker run` arguments
@@ -192,7 +195,8 @@ ref = "34a2785748e9e0b14702595e8682c387869deda3"
 image = "eclipse-temurin:17.0.17_10-jdk"
 java = 17
 prepare = "./gradlew --no-daemon --no-build-cache -PchecksumIgnore :src:core:testClasses :src:protocol:http:testClasses :src:protocol:jdbc:testClasses :src:protocol:java:testClasses :src:protocol:ldap:testClasses :src:protocol:native:testClasses"
-test = "./gradlew --no-daemon --continue --no-build-cache -PchecksumIgnore :src:core:test :src:protocol:http:test :src:protocol:jdbc:test :src:protocol:java:test :src:protocol:ldap:test :src:protocol:native:test"
+junit_platform_ids = true
+test = "./gradlew --init-script /ohmyrasp/observer/init.gradle --no-daemon --continue --no-build-cache -PchecksumIgnore :src:core:test :src:protocol:http:test :src:protocol:jdbc:test :src:protocol:java:test :src:protocol:ldap:test :src:protocol:native:test"
 timeout_minutes = 45
 min_tests = 300
 
@@ -413,7 +417,8 @@ ref = "5a63f78a726e0ebe127edc32ea88d31e7adbc8d2"
 image = "maven:3.9.11-eclipse-temurin-21"
 java = 21
 prepare = "./gradlew --no-daemon --no-build-cache :application:testClasses"
-test = "./gradlew --no-daemon --continue --no-build-cache :application:test"
+junit_platform_ids = true
+test = "./gradlew --init-script /ohmyrasp/observer/init.gradle --no-daemon --continue --no-build-cache :application:test"
 timeout_minutes = 45
 min_tests = 300
 
@@ -479,7 +484,8 @@ ref = "2c25134e198054c70da3122b6179b64d2279b1c9"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl liquibase-standard -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl liquibase-standard test"
+junit_platform_ids = true
+test = "mvn -B -ntp -Dmaven.test.additionalClasspath=/ohmyrasp/observer/listener.jar -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl liquibase-standard test"
 timeout_minutes = 45
 min_tests = 300
 
@@ -548,7 +554,8 @@ ref = "69302d1f019718e9ee8e18555c6077fd1c3e915a"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
 prepare = "sed -i 's/reports.junitXml.required = false/reports.junitXml.required = true/' build.gradle && ./gradlew --no-daemon --no-build-cache -PtestJavaVersion=17 :spring-integration-jdbc:compileTestJava :spring-integration-file:compileTestJava :spring-integration-http:compileTestJava :spring-integration-ip:compileTestJava :spring-integration-scripting:compileTestJava"
-test = "./gradlew --no-daemon --continue --no-build-cache -PtestJavaVersion=17 :spring-integration-jdbc:test :spring-integration-file:test :spring-integration-http:test :spring-integration-ip:test :spring-integration-scripting:test"
+junit_platform_ids = true
+test = "./gradlew --init-script /ohmyrasp/observer/init.gradle --no-daemon --continue --no-build-cache -PtestJavaVersion=17 :spring-integration-jdbc:test :spring-integration-file:test :spring-integration-http:test :spring-integration-ip:test :spring-integration-scripting:test"
 timeout_minutes = 45
 min_tests = 300
 
@@ -572,7 +579,8 @@ ref = "094968cfc3d48224db08f0b7f0a6fc341b035114"
 image = "maven:3.9.11-eclipse-temurin-11"
 java = 11
 prepare = "./gradlew --no-daemon --no-build-cache -PjdkVersion=11 :poi:compileTestJava :poi-ooxml:compileTestJava"
-test = "./gradlew --no-daemon --continue --no-build-cache -PjdkVersion=11 :poi:test :poi-ooxml:test"
+junit_platform_ids = true
+test = "./gradlew --init-script /ohmyrasp/observer/init.gradle --no-daemon --continue --no-build-cache -PjdkVersion=11 :poi:test :poi-ooxml:test"
 timeout_minutes = 45
 min_tests = 300
 
@@ -632,6 +640,11 @@ repo = "https://github.com/apache/nifi.git"
 ref = "cb93491d465ebf77c5256a483149bd240d9f421e"
 image = "maven:3.9.11-eclipse-temurin-21"
 java = 21
+# The interrupt-on-stop case needs a real, long-running ping process. Keep its target inside the fixture.
+toolchain = "ping"
+docker_args = ["--add-host", "nifi.apache.org:127.0.0.1"]
+# Child Java processes produce the data this suite inspects on stdout.
+quiet_jfr_startup = true
 prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl nifi-extension-bundles/nifi-standard-bundle/nifi-standard-processors -am install -Dcheckstyle.skip -Drat.skip=true -Dspotless.check.skip=true"
 test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip -Drat.skip=true -Dspotless.check.skip=true -pl nifi-extension-bundles/nifi-standard-bundle/nifi-standard-processors test"
 timeout_minutes = 45

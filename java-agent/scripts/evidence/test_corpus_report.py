@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 
 path = Path(__file__).resolve().parents[2] / "acceptance" / "corpus" / "run.py"
+sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location("corpus", path)
 corpus = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(corpus)
@@ -51,6 +53,27 @@ class CandidateReportTest(unittest.TestCase):
                            "The forked VM terminated without properly saying goodbye. VM crash or System.exit called?\n")
             self.base["test_fork_crashed"] = corpus.scan_console(log)[1]
             self.assertEqual(self.report("candidate"), (False, "test-fork-crashed"))
+
+    def test_platform_ids_cannot_hide_a_missing_native_or_xml_case(self):
+        self.app["junit_platform_ids"] = True
+        listener = {"platform-listener.jar": "listener", "platform-init.gradle": "init"}
+        for sample in (self.base, self.arm):
+            sample["platform_listener"] = listener
+            sample["platform_ids"] = {"state": "observed", "identities_sha256": "ids", "xml_identities_sha256": "bound",
+                                      "linked_xml_cases": 1, "xml_occurrences": 1}
+        self.cases["block"] = {"Report#renamed": "passed"}
+        self.assertEqual(self.report("candidate"), (False, "matched-tests-different-labels"))
+        self.arm["platform_ids"]["xml_identities_sha256"] = "other-xml"
+        self.assertEqual(self.report("candidate"), (False, "uncompared-tests"))
+        self.cases["block"] = self.cases["baseline"]
+        self.arm["platform_ids"]["identities_sha256"] = "other-id"
+        self.assertEqual(self.report("candidate"), (False, "platform-identities-different"))
+        self.arm["platform_ids"] = {"state":"missing"}
+        self.assertEqual(self.report("candidate"), (False, "platform-identities-incomplete"))
+
+    def test_quiet_jfr_settings_must_agree_between_arms(self):
+        self.base["quiet_jfr_startup"] = True
+        self.assertEqual(self.report("candidate"), (False, "different-jvm-capture"))
 
     def test_different_source_and_failed_commands(self):
         self.base["ref"] = "older"

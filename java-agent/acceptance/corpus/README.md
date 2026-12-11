@@ -24,6 +24,14 @@ The runner prints the run directory before starting the app. `--jfr` enables Hot
 
 The one-second process sampler can miss short-lived launchers. Agent startup events, test XML and JFR provide independent observations. The archive records unresolved classpath entries, including transient launch JARs, paths outside the application mounts, and build directories for which only metadata is retained. Original output, JVM launch records and test reports can contain application-generated values. The collector does not dump heaps or enumerate the host environment.
 
+For workloads whose child Java processes use stdout as application data, `quiet_jfr_startup` disables the recorder's startup announcement. Enable it only when all measured JVMs support the `jfr+startup` logging tags (the JDK 17+ HotSpot corpus toolchains). The recordings remain in the archive. Each arm records this setting and the comparison checks that they match.
+
+## JUnit Platform identities
+
+Workloads marked `junit_platform_ids` in `apps.toml` add a read-only test listener to the application's own JUnit Platform. The runner builds it with the shared module's test toolchain, mounts it only during measurement, and saves the listener bytes and raw plans in each arm. The workload command specifies the Gradle init script or Surefire additional classpath. Each finished plan records the arm, Gradle task or Maven module, platform ID, node type, reported outcome and display name. A final record binds the number of events in that plan.
+
+`platform_identity_comparison` compares the multiset of task, ID, node type and outcome across both arms. The JSON also shows XML and platform outcome counts, including skipped containers. A passing XML group can use native identity only when its report task or module, Java class, precise display name, outcome and occurrence count agree in that arm, and each native ID belongs exclusively to that group. Failed, skipped and ambiguous entries retain their exact XML keys. The report can resolve changed display names when both the complete native multiset and the complete linked XML multiset match. This yields `matched-tests-different-labels` for a nonblocking comparison. The original differences remain in `xml_display_comparison`, and strict clean acceptance still requires matching labels. Missing or changed native identities prevent a clean verdict for a workload requesting the listener. Native IDs establish which iterations executed. Parameter values can still change between runs.
+
 ## Offline checks
 
 Use a trusted checkout of these tools. The following commands read saved data without starting the application, Docker, or an archived JAR.
@@ -51,4 +59,4 @@ python3 java-agent/acceptance/corpus/evidence_index.py "$EVIDENCE_DIR" --query \
   "SELECT run, app, algorithm, count(*) AS n FROM events WHERE action='block' GROUP BY run,app,algorithm"
 ```
 
-`test_cases` stores each displayed ID and its worst outcome; the XML preserves individual occurrences. `events.line` points to the original JSONL line within that phase. `jvms` and `samples` describe observed OS processes. `files`, `classpath` and `runtime_images` locate the captured artifacts. Use a run ID in queries when comparing candidates or importing older records.
+`test_cases` stores each displayed ID and its worst outcome; the XML preserves individual occurrences. `platform_receipts` and `platform_cases` index archived JUnit Platform plan completeness, native IDs, outcomes and occurrence counts. `events.line` points to the original JSONL line within that phase. `jvms` and `samples` describe observed OS processes. `files`, `classpath` and `runtime_images` locate the captured artifacts. Use a run ID in queries when comparing candidates or importing older records.

@@ -84,7 +84,7 @@ REQUIRED = ("name", "what", "repo", "ref", "image", "java", "test")
 OPTIONAL = {
     "prepare": "", "timeout_minutes": 45, "agent_timeout_factor": 2, "min_tests": 50,
     "docker_socket": False, "docker_args": [], "reports": list(REPORT_GLOBS), "submodules": False,
-    "prepared_fixture": "", "chromium": False, "testcontainers_api": "",
+    "prepared_fixture": "", "chromium": False, "toolchain": "base", "testcontainers_api": "", "junit_platform_ids": False, "quiet_jfr_startup": False,
 }
 SAMPLES_PER_GROUP = 5
 # A JVM's line: the universal JAR starts java8 on 8, java11 on 11..16, java17 on 17..20, java21 from 21.
@@ -114,6 +114,15 @@ def load_apps() -> dict[str, dict]:
             fail(f"apps.toml: app name {entry['name']!r} must be lower-case letters, digits, '.', '_' or '-'")
         if not re.fullmatch(r"[0-9a-f]{40}", entry["ref"]):
             fail(f"apps.toml: app {entry['name']!r}: ref must be a full commit id, got {entry['ref']!r}")
+        if not isinstance(entry.get("junit_platform_ids", False), bool):
+            fail(f"apps.toml: app {entry['name']}: junit_platform_ids must be true or false")
+        quiet_jfr = entry.get("quiet_jfr_startup", False)
+        if not isinstance(quiet_jfr, bool) or (quiet_jfr and entry["java"] < 17):
+            fail(f"apps.toml: app {entry['name']}: quiet_jfr_startup requires a JDK 17+ workload")
+        if entry.get("toolchain", "base") not in ("base", "chromium", "ping"):
+            fail(f"apps.toml: app {entry['name']}: unknown corpus image toolchain")
+        if entry.get("chromium") and entry.get("toolchain", "chromium") != "chromium":
+            fail(f"apps.toml: app {entry['name']}: conflicting Chromium and toolchain settings")
         socket = entry.get("docker_socket", False)
         if not isinstance(socket, bool) and socket != "test":
             fail(f"apps.toml: {entry['name']}: docker_socket must be true, false, or 'test'")
@@ -176,11 +185,12 @@ def arm_environment(arm: str) -> dict[str, str]:
 # Build the passwd entry and JDK tool links into a small image layer. All application commands
 # (including build-tool child processes) then run as the caller from the start.
 @functools.lru_cache(maxsize=None)
-def user_image(base: str, chromium: bool = False) -> str:
+def user_image(base: str, chromium: bool = False, toolchain: str = "base") -> str:
     with tempfile.TemporaryDirectory(prefix="corpus-image-") as work:
         iid = Path(work) / "image-id"
-        toolchain = ["--build-arg", "TOOLCHAIN=chromium"] if chromium else []
-        subprocess.run(["docker", "build", "--quiet", *toolchain, "--build-arg", f"BASE={base}",
+        stage = "chromium" if chromium else toolchain
+        build_args = ["--build-arg", f"TOOLCHAIN={stage}"] if stage != "base" else []
+        subprocess.run(["docker", "build", "--quiet", *build_args, "--build-arg", f"BASE={base}",
                         "--build-arg", f"UID_NUMBER={os.getuid()}", "--build-arg", f"GID_NUMBER={os.getgid()}",
                         "--iidfile", str(iid), "-f", str(HERE / "Dockerfile"), work], check=True)
         return iid.read_text().strip()
@@ -218,6 +228,10 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
         if client_api:
             client_api = docker_api_for_tests(client_api, sock)
             env = {**env, "JAVA_TOOL_OPTIONS": env["JAVA_TOOL_OPTIONS"] + f" -Dapi.version={client_api}"}
+    if phase == "test" and app.get("junit_platform_ids"):
+        import platform_ids
+        listener = platform_ids.stage_listener(out)
+        args += ["-v", f"{listener}:/ohmyrasp/observer:ro", "-e", platform_ids.OUT_ENV + "=/ohmyrasp/out/junit-platform"]
     if agent is not None:
         args += ["-v", f"{agent}:/ohmyrasp/agent.jar:ro"]
     entrypoint = 'unset MAVEN_CONFIG; exec bash -c "$CORPUS_COMMAND"'
@@ -234,10 +248,12 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
                          "dumponexit=true,maxsize=64m,filename=/ohmyrasp/out/jvm/jfr/ "
                          "-XX:FlightRecorderOptions=repository=/ohmyrasp/out/jvm/repository "
                          "-XX:ErrorFile=/ohmyrasp/out/jvm/hs_err_pid%p.log")
+            if app.get("quiet_jfr_startup"):
+                recording += " -Xlog:jfr+startup=off"
             env = {**env, "JAVA_TOOL_OPTIONS": env["JAVA_TOOL_OPTIONS"] + " " + recording}
     for key, value in env.items():
         args += ["-e", f"{key}={value}"]
-    image_id = user_image(app["image"], app.get("chromium", False))
+    image_id = user_image(app["image"], app.get("chromium", False), app.get("toolchain", "base"))
     args += [*app["docker_args"], image_id, "-c", entrypoint]
     console = out / f"{phase}.console.log"
     started = time.monotonic()
@@ -300,7 +316,7 @@ def report_arm(root: ET.Element) -> str | None:
     return None
 
 
-def parse_reports(files: list[Path], arm: str, src: Path) -> tuple[dict, dict[str, str], dict]:
+def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None) -> tuple[dict, dict[str, str], dict]:
     """Totals, testcase id -> worst status over its occurrences, and counts of the report files."""
     status: dict[str, str] = {}
     totals = Counter()
@@ -328,6 +344,9 @@ def parse_reports(files: list[Path], arm: str, src: Path) -> tuple[dict, dict[st
                 outcome = "skipped"
             else:
                 outcome = "passed"
+            if platform_rows is not None:
+                cls = case.get("classname") or root.get("name") or path.stem
+                platform_rows[(report, root.get("name") or "", cls, case.get("name") or "", outcome)] += 1
             totals["total"] += 1
             totals[outcome] += 1
             occurrences.setdefault(ident, {}).setdefault(report, Counter())[outcome] += 1
@@ -482,10 +501,16 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
         stale.unlink()
     factor = app["agent_timeout_factor"] if arm in AGENT_ARMS else 1
     identity = agent_identity(agent) if arm in AGENT_ARMS else None
-    run = docker_run(app, "test", arm, app["test"], arm_environment(arm), src, out,
-                     agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor), archive=archive)
+    try:
+        run = docker_run(app, "test", arm, app["test"], arm_environment(arm), src, out,
+                         agent if arm in AGENT_ARMS else None, int(app["timeout_minutes"] * 60 * factor), archive=archive)
+    finally:
+        if app.get("junit_platform_ids"):
+            import platform_ids
+            platform_ids.pack(out)
     files = report_files(src, app["reports"])
-    totals, status, file_counts = parse_reports(files, arm, src)
+    platform_rows = Counter() if app.get("junit_platform_ids") else None
+    totals, status, file_counts = parse_reports(files, arm, src, platform_rows)
     events = parse_events(out / "events.jsonl")
     launcher, crashed = scan_console(out / "test.console.log")
     summary = {
@@ -493,6 +518,7 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
         "command": app["test"], **run, "test_fork_crashed": crashed,
         "jvm_capture": ("jfr" if archive.jfr else "sampled") if archive else "none",
         "capture_signature": archive.capture_signature if archive else None,
+        "quiet_jfr_startup": bool(archive and archive.jfr and app.get("quiet_jfr_startup")),
         "tests": {**totals, "report_files": len(files), **file_counts},
         "agent": {"starts": events["starts"], "startup_versions": events["startup_versions"],
                   "startup_modes": events["startup_modes"], **launcher,
@@ -502,6 +528,10 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
         "identity": identity,
         "agent_changed": identity is not None and identity["sha256"] != hashlib.sha256(agent.read_bytes()).hexdigest(),
     }
+    if app.get("junit_platform_ids"):
+        summary["platform_ids"] = platform_ids.observe(out, arm, platform_rows)
+        summary["platform_listener"] = {f: hashlib.sha256((out / f).read_bytes()).hexdigest()
+                                        for f in ("platform-listener.jar", "platform-init.gradle")}
     (out / "tests.json").write_text(json.dumps(status, sort_keys=True))
     (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     return summary
@@ -599,7 +629,8 @@ def compare(app: dict, arm: str) -> dict | None:
             or base_summary["testcontainers_api"] != summary.get("testcontainers_api")):
         verdict = "unmatched-docker-api"
     elif (base_summary.get("jvm_capture", "none") != summary.get("jvm_capture", "none")
-          or base_summary.get("capture_signature") != summary.get("capture_signature")):
+          or base_summary.get("capture_signature") != summary.get("capture_signature")
+          or base_summary.get("quiet_jfr_startup", False) != summary.get("quiet_jfr_startup", False)):
         verdict = "different-jvm-capture"
     elif summary.get("agent_changed"):
         verdict = "agent-changed"
@@ -653,6 +684,33 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "recorded-only"
     else:
         verdict = "clean"
+    if app.get("junit_platform_ids"):
+        import platform_ids
+        native = platform_ids.compare(base_summary.get("platform_ids", {}), summary.get("platform_ids", {}))
+        listener = summary.get("platform_listener") or {}
+        if set(listener) != {"platform-listener.jar", "platform-init.gradle"} or base_summary.get("platform_listener") != listener:
+            native = "different-listener"
+        row["platform_outcomes"] = {side: platform_ids.outcome_counts(sample)
+                                    for side, sample in (("baseline", base_summary), (arm, summary))}
+        row["platform_identity_comparison"] = native
+        before = base_summary.get("platform_ids", {})
+        after = summary.get("platform_ids", {})
+        if (native == "equal" and before.get("xml_identities_sha256")
+                and before["xml_identities_sha256"] == after.get("xml_identities_sha256")
+                and all(v.get("linked_xml_cases", 0) > 0 and v.get("xml_occurrences") == sample["tests"]["total"]
+                        for v, sample in ((before, base_summary), (after, summary)))
+                and verdict in ("different-repetitions", "uncompared-tests", "different-outcomes", "differs")
+                and not row["new_failures"] and not row["uncompared"]):
+            differences = ("new_failures", "lost", "unmatched_ids", "uncompared", "outcome_changes", "repeated_cases_differ")
+            row["xml_display_comparison"] = {"verdict": verdict, **{k: row[k] for k in differences}}
+            for k in differences:
+                row[k] = {} if k == "outcome_changes" else []
+            row["identity_basis"] = "JUnit Platform IDs linked to passing XML occurrences"
+            # Platform IDs establish identity and outcome. A changed display can still describe a
+            # genuinely different generated input, so retain a distinct verdict even for passing cases.
+            verdict = "detections" if blocked else "matched-tests-different-labels"
+        elif native != "equal" and verdict in ("clean", "recorded-only"):
+            verdict = "platform-identities-" + native
     row["verdict"] = verdict
     return row
 
@@ -690,6 +748,8 @@ def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None)
 
 
 def main() -> None:
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", action="append", default=[], help="an app of apps.toml; repeat for several")
     parser.add_argument("--arm", action="append", default=[], choices=ARMS, help="default: baseline, block")
@@ -736,11 +796,11 @@ def main() -> None:
             root = Path(configured.stdout.strip())
     else:
         root.mkdir(parents=True, exist_ok=True)
-    if str(HERE) not in sys.path:
-        sys.path.insert(0, str(HERE))
     from evidence import Archive, lock_app
     archive = None
     if root is not None:
+        # Long measurements must finish with the indexer they started with, even if the checkout is updated.
+        from evidence_index import refresh
         if not root.is_dir():
             fail(f"configured evidence directory unavailable: {root}")
         for name in options.app:
@@ -761,6 +821,9 @@ def main() -> None:
     elif options.jfr or options.label:
         fail("--jfr and --label need an archive destination")
     try:
+        if any(apps[name].get("junit_platform_ids") for name in options.app):
+            import platform_ids
+            platform_ids.built_listener()
         for name in options.app:
             with lock_app(name, RESULTS, CACHE):
                 app = apps[name]
@@ -794,7 +857,6 @@ def main() -> None:
             archive.finish("complete")
     finally:
         if archive:
-            from evidence_index import refresh
             try:
                 refresh(archive.store)
             except (OSError, ValueError, KeyError, sqlite3.Error) as err:

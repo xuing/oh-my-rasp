@@ -13,10 +13,12 @@ import sqlite3
 import tempfile
 
 from evidence import safe_file, sha256
+from platform_ids import read_observation
 
 
-SCHEMA = """
-PRAGMA user_version=3;
+SCHEMA_VERSION = 4
+SCHEMA = f"""
+PRAGMA user_version={SCHEMA_VERSION};
 CREATE TABLE runs (run TEXT PRIMARY KEY, created_utc TEXT, state TEXT, historical INTEGER,
                    agent_sha256 TEXT, runner_head TEXT, jfr_requested INTEGER, manifest_sha256 TEXT, label TEXT);
 CREATE TABLE runtime_images (run TEXT, image_key TEXT, image_id TEXT, bytes INTEGER, tar_sha256 TEXT,
@@ -27,6 +29,10 @@ CREATE TABLE phases (run TEXT, app TEXT, arm TEXT, ref TEXT, image_manifest TEXT
                      sampled_jvms INTEGER, jfr_files INTEGER, PRIMARY KEY(run,app,arm)) WITHOUT ROWID;
 CREATE TABLE test_cases (run TEXT, app TEXT, arm TEXT, test_id TEXT, outcome TEXT,
                          PRIMARY KEY(run,app,arm,test_id)) WITHOUT ROWID;
+CREATE TABLE platform_receipts (run TEXT, app TEXT, arm TEXT, state TEXT, plans INTEGER, identities_sha256 TEXT,
+                                PRIMARY KEY(run,app,arm)) WITHOUT ROWID;
+CREATE TABLE platform_cases (run TEXT, app TEXT, arm TEXT, task TEXT, test_id TEXT, node_type TEXT,
+                             outcome TEXT, occurrences INTEGER, PRIMARY KEY(run,app,arm,task,test_id,node_type,outcome)) WITHOUT ROWID;
 CREATE TABLE events (run TEXT, app TEXT, arm TEXT, line INTEGER, timestamp_raw TEXT, timestamp_ms INTEGER, kind TEXT,
                      event TEXT, algorithm TEXT, action TEXT, hook TEXT, decision_basis TEXT, java_version TEXT,
                      PRIMARY KEY(run,app,arm,line)) WITHOUT ROWID;
@@ -105,6 +111,17 @@ def ingest(db, run_dir, raw):
                     receipt["junit_xml"], receipt["sampled_processes"], receipt["jfr_files"]))
         db.executemany("INSERT INTO test_cases VALUES (?,?,?,?,?)",
                        ((*key, case, status) for case, status in doc("tests.json").items()))
+        if "junit-platform.zip" in index:
+            verified(phase, "junit-platform.zip", index["junit-platform.zip"])
+            observed, cases = read_observation(phase, arm)
+            saved = sample.get("platform_ids", {})
+            if saved and (saved.get("state"), saved.get("identities_sha256")) != (
+                    observed["state"], observed.get("identities_sha256")):
+                raise ValueError(f"JUnit Platform receipt disagrees with raw events: {phase}")
+            db.execute("INSERT INTO platform_receipts VALUES (?,?,?,?,?,?)",
+                       (*key, observed["state"], observed.get("plans", 0), observed.get("identities_sha256")))
+            db.executemany("INSERT INTO platform_cases VALUES (?,?,?,?,?,?,?,?)",
+                           ((*key, *identity, count) for identity, count in cases.items()))
         db.executemany("INSERT INTO classpath VALUES (?,?,?,?,?,?)",
                        ((*key, loc, item["status"], item.get("sha256"))
                         for loc, item in doc("classpath.json").get("entries", {}).items()))
@@ -153,7 +170,7 @@ def ingest(db, run_dir, raw):
                                                            for k in ("PPid", "Threads", "VmRSS", "VmHWM", "UserTicks", "SystemTicks", "MinorFaults", "MajorFaults"))))
 
 
-TABLES = ("runs", "runtime_images", "phases", "test_cases", "events", "files", "classpath", "jvms", "samples")
+TABLES = ("runs", "runtime_images", "phases", "test_cases", "platform_receipts", "platform_cases", "events", "files", "classpath", "jvms", "samples")
 
 
 def catalog_counts(db):
@@ -168,9 +185,12 @@ def refresh(root, rebuild=False):
         path = Path(tmp) / "index.sqlite3"
         manifests = {p.parent.name: p.read_bytes() for p in root.glob("*/run.json")}
         cached = {}
-        if published.exists() and not rebuild:
+        if published.exists():
             with contextlib.closing(sqlite3.connect(published.as_uri() + "?mode=ro&immutable=1", uri=True)) as old:
-                if old.execute("PRAGMA user_version").fetchone()[0] == 3:
+                version = old.execute("PRAGMA user_version").fetchone()[0]
+                if version > SCHEMA_VERSION:
+                    raise ValueError(f"Index schema {version} is newer than this indexer")
+                if not rebuild and version == SCHEMA_VERSION:
                     cached = dict(old.execute("SELECT run, manifest_sha256 FROM runs"))
                     if cached == {k: hashlib.sha256(v).hexdigest() for k, v in manifests.items()}:
                         return catalog_counts(old)

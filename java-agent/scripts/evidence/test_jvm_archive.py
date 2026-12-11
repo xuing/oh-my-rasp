@@ -140,6 +140,30 @@ class JvmArchiveTest(unittest.TestCase):
                                            "module/target/surefire-reports/current.dump"])
             self.assertEqual(z.read(z.namelist()[0]), b"current arm")
 
+    def test_platform_index_is_derived_from_raw_complete_plans(self):
+        import base64
+        import platform_ids
+        archive = evidence.Archive(self.root, self.manifest, None, ["sample"], ["baseline"])
+        out = self.base / "measure"
+        folder = out / "junit-platform"
+        folder.mkdir(parents=True)
+        def b64(s):
+            return base64.b64encode(s.encode()).decode()
+        (folder / "platform-full.tsv").write_text(
+            f"plan\t1\t{b64('baseline')}\t{b64(':mod:test')}\n"
+            f"event\t{b64('case')}\ttest\tSUCCESSFUL\t{b64('name')}\nend\t1\n")
+        platform_ids.pack(out)
+        archive.capture("sample", "baseline", out)
+        archive.finish("complete")
+        counts = evidence_index.rebuild(self.root)
+        self.assertEqual((counts["platform_receipts"], counts["platform_cases"]), (1, 1))
+        with contextlib.closing(sqlite3.connect(self.root / "index.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT task,test_id,outcome,occurrences FROM platform_cases").fetchone(),
+                             (":mod:test", "case", "SUCCESSFUL", 1))
+            db.execute("PRAGMA user_version=99")
+        with self.assertRaisesRegex(ValueError, "newer than this indexer"):
+            evidence_index.rebuild(self.root)
+
     def test_multi_release_class_artifact_is_passive(self):
         lib = self.base / "versions.jar"
         with zipfile.ZipFile(lib, "w") as f:
