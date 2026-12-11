@@ -122,6 +122,23 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(1, view["unknown_entrypoint_jvms"])
         self.assertEqual({"unreadable": 1}, view["unavailable"])
 
+    def test_supplemental_success_cannot_turn_a_missing_original_into_a_pass(self):
+        key = "sample/report/20261201T000000Z-aaaaaaaaaaaa"
+        self.pack["samples"] = {key: dict(self.pack["cases"]["app/report"], application="report",
+                                          workload_sha256="f"*64, description="Ordinary report subset")}
+        self.pack["cases"]["app/report"] = {"status": "not-run", "observations": [], "paired": False}
+        code, result = self.run_cases(None, {})
+        self.assertEqual(2, code)
+        self.assertNotIn(key, result["cases"])
+        app = result["cases"]["app/report"]
+        self.assertEqual("unverified", app["behavior"])
+        self.assertEqual("recorded-only", app["reference_supplemental_runs"][key]["verdict"])
+        code, result = self.run_cases([key], self.golden)
+        self.assertEqual(0, code)
+        self.assertEqual("supplemental", result["cases"][key]["scope"])
+        self.jar.write_bytes(b"changed")
+        self.assertEqual("unverified", self.run_cases([key], self.golden)[1]["cases"][key]["behavior"])
+
     def test_tamper_fails_before_replay(self):
         path = self.root / ("0" * 64 + ".json")
         path.write_text("{}")

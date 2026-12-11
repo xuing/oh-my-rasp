@@ -113,6 +113,40 @@ def application(ref, original, name, row, reviewed, verifier, digest, worker_jav
     return record
 
 
+def sample_records(ref, cohort, originals, ledger, digest, worker_java):
+    """Recheck completed supplemental pairs under their recorded recipe and the original upstream revision."""
+    store = ref.parents[1] / "jvm-evidence"
+    cache = ref.parents[2] / "operations/cohort-audits" / ref.name
+    audit = cohort_audit.CohortAudit(ref, cohort, store, cache)
+    verifier = cohort_audit.evidence.verifier_sha256()
+    samples = {}
+    for name, formal in ledger["applications"].items():
+        for attempt in formal.get("attempts", []):
+            if attempt.get("state") != "complete" or attempt.get("reason") != "different-workload":
+                continue
+            run = attempt["run"]
+            if not RUN.fullmatch(run) or not KEY.fullmatch(name):
+                raise ValueError("Invalid supplemental run selection")
+            directory = store / run
+            meta = json.loads((directory / "run.json").read_bytes())
+            definition = workloads(read_bound(directory / "apps.toml", meta["apps_sha256"]))[name]
+            if (definition == originals[name] or meta["agent_sha256"] != digest or meta["state"] != "complete"
+                    or name not in meta["selected_apps"]):
+                raise ValueError("Supplemental run changed: " + run)
+            if (not {"baseline", "block"}.issubset(meta["selected_arms"])
+                    or any(definition.get(k) != originals[name].get(k) for k in ("repo", "ref"))):
+                continue
+            key = cohort_audit.group_key(meta, digest, verifier, directory, [name])
+            result, _ = audit.reviewed(run, [name], key, {"candidate": digest})
+            summary = cohort_audit.summarize(result, [name], digest)[name]
+            selection = dict(run=run, input_sha256=key, phase_sha256=result["verified_phase_sha256"])
+            record = application(ref, definition, name, dict(summary, run=run, batch_state="complete"),
+                                 selection, verifier, digest, worker_java)
+            record.update(application=name, workload_sha256=meta["apps_sha256"], description=definition["what"])
+            samples[f"sample/{name}/{run}"] = record
+    return samples
+
+
 def smoke_inputs(ref, app, digest):
     """Recover only URI inputs associated with the independently attributed public smoke-test fixtures."""
     path = ref / "checks/spring-boot-credential-observations/source-fixtures.json"
@@ -185,7 +219,10 @@ def freeze(args):
                 "jar_sha256": document["archived_jar_sha256"], "fingerprint": runner_cases[name]["fingerprint"],
                 "setup_output_verified": "setup_output_sha256" in runner_cases[name],
             }
-    keys = {key for case in cases.values() for key in case["observations"]}
+    samples = {}
+    if args.include_samples:
+        samples = sample_records(ref, args.cohort, recipe, ledger, digest, args.java if args.inspect_workers else None)
+    keys = {key for group in (cases, samples) for record in group.values() for key in record["observations"]}
     expected = policy_table(args.java, jar, keys)
     for row in document["policy_comparisons"]:
         index = 4 * (row["engine"] == "primary") + 2 * row["request"] + row["host_outside_blocks"]
@@ -203,7 +240,7 @@ def freeze(args):
     if sha(jar.read_bytes()) != digest:
         raise ValueError("Reference JAR changed while freezing evidence")
     data = cohort_audit.encode(dict(schema=1, reference_sha256=digest, application_ledger_sha256=sha(ledger_raw),
-                                    advisory_report_sha256=info["reportSha"], cases=cases, expected=expected, smoke=smoke, jetty=jetty))
+                                    advisory_report_sha256=info["reportSha"], cases=cases, samples=samples, expected=expected, smoke=smoke, jetty=jetty))
     folder = args.output_dir or checks / "offline-acceptance"
     project_storage.guard_output(folder, "candidates")
     folder.mkdir(parents=True, exist_ok=True)
@@ -222,8 +259,11 @@ def check(args):
     jar = args.jar.resolve(strict=True)
     digest = sha(jar.read_bytes())
     same = digest == fixture["reference_sha256"]
-    chosen = args.case or sorted(fixture["cases"])
-    cases = {key: fixture["cases"][key] for key in chosen}
+    samples = fixture.get("samples", {})
+    cases = dict(fixture["cases"])
+    if args.case:
+        available = {**cases, **samples}
+        cases = {key: available[key] for key in args.case}
     jetty = fixture.get("jetty")
     check_jetty = jetty and jetty_fixture.CASE in cases and args.rule in (None, jetty_fixture.RULE, "writeFile_script", "file_script_write")
     if args.rule:
@@ -257,7 +297,7 @@ def check(args):
     results = {}
     for name, record in cases.items():
         pairs = record["observations"]
-        if name.startswith("app/") and same and record.get("paired") and record["status"] != "incomplete":
+        if name.startswith(("app/", "sample/")) and same and record.get("paired") and record["status"] != "incomplete":
             behavior = record["status"]
         else:
             behavior = "unverified"
@@ -270,6 +310,14 @@ def check(args):
                              reference_run=record.get("run"), rules=sorted({k.partition("|")[0] for k in pairs}),
                              comparisons=8 * len(pairs), changed_pairs=changed,
                              shared_sources=record.get("shared_sources", False))
+        if name.startswith("sample/"):
+            results[name].update(scope="supplemental", workload_sha256=record["workload_sha256"],
+                                 description=record["description"])
+        elif name.startswith("app/") and samples:
+            related = {k: dict(tests=v.get("tests"), verdict=v["status"]) for k, v in samples.items()
+                       if v["application"] == name.removeprefix("app/")}
+            if related:
+                results[name]["reference_supplemental_runs"] = related
         if workers:
             results[name]["reference_worker_options"] = workers
         if "historical_runner" in record:
@@ -312,6 +360,7 @@ def main():
                       help="Verify and freeze Devin's Jetty lifecycle regression against both packaged agents")
     make.add_argument("--cohort", required=True, type=Path, help="Original application roster pinned by the audit")
     make.add_argument("--output-dir", type=Path)
+    make.add_argument("--include-samples", action="store_true", help="Include separately selectable, verified supplemental application runs")
     make.add_argument("--inspect-workers", action="store_true", help="Verify recorded Surefire and Gradle test-worker launch options")
     run = sub.add_parser("check", help="Check all rows or selected case IDs within one wall-clock deadline",
                          epilog=f"Wall-clock budget {DEADLINE}s per invocation. Exit 0 = selected gate passed, "
@@ -323,7 +372,7 @@ def main():
                      help="Require measured behavior (default) or compare retained inputs only")
     selection = run.add_mutually_exclusive_group()
     selection.add_argument("--rule", help="Select comparisons for one observed rule or canonical ID")
-    selection.add_argument("--case", action="append", help="app/NAME or advisory/NAME (repeatable)")
+    selection.add_argument("--case", action="append", help="app/NAME, advisory/NAME or sample/APP/RUN (repeatable)")
     for cmd in (make, run):
         cmd.add_argument("--java", default="java", help="JDK java executable with source-file launch support")
     args = parser.parse_args()

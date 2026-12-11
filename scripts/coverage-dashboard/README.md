@@ -90,6 +90,8 @@ Pass `--jetty-history "$CORPUS_TAR_ZST" "$HISTORICAL_JAR"` to `freeze` to includ
 
 Pass `--inspect-workers` to `freeze` to check the launch options recorded by JFR for identifiable Gradle and Maven Surefire test workers. The pack stores counts by arm, distinct JVM identities are counted once, and unreadable or missing metadata is reported separately. A measured test worker with conflicting arm or agent options fails the behavior gate for its measured JAR. Launch options establish what the JVM was asked to load; execution coverage of individual hooks requires its own evidence. Test processes without a recording or a recognizable entry point remain outside this count.
 
+With `--include-samples`, preparation also verifies completed supplemental recipe pairs for the same candidate, application and upstream revision. A formal application row lists its archived samples under `reference_supplemental_runs`. Select a sample by that ID with `--case sample/APP/RUN`. A supplemental result applies only to that workload; the default case count and original application gate keep their original scope.
+
 Use a full JDK capable of loading the agent classes and running Java source files. Case IDs appear under `cases` in the JSON output. Repeat `--case` for several applications or advisories. The default runs the entire pack under a single wall-clock budget, including JVM startup. Expiration terminates the worker and its JVM. Pack preparation is a separate archive operation.
 
 | Result field | What the check establishes |
