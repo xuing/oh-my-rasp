@@ -48,7 +48,7 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [readFile_userinput_unwanted](../rules/cases/readFile_userinput_unwanted.toml) | 0 | 1 | - | - | - | - |
 | [rename_webshell](../rules/cases/rename_webshell.toml) | 2 | 1 | block 2 | `rename_webshell` | block 2 | `file_script_write` |
 | [request_debug_process_launch](../rules/cases/request_debug_process_launch.toml) | 2 | 1 | block 2 | `request_debug_process_launch` | block 2 | `request_debug_process_launch` |
-| [request_default_credential](../rules/cases/request_default_credential.toml) | 1 | 1 | log 1 | `request_default_credential` | log 1 | `request_default_credential` |
+| [request_default_credential](../rules/cases/request_default_credential.toml) | 2 | 1 | log 2 | `request_default_credential` | log 2 | `request_default_credential` |
 | [request_default_crypto_cookie](../rules/cases/request_default_crypto_cookie.toml) | 1 | 1 | block 1 | `request_default_crypto_cookie` | block 1 | `request_default_crypto_cookie` |
 | [request_default_jwt_secret](../rules/cases/request_default_jwt_secret.toml) | 1 | 1 | block 1 | `request_default_jwt_secret` | block 1 | `request_default_jwt_secret` |
 | [request_dynamic_script_config](../rules/cases/request_dynamic_script_config.toml) | 2 | 1 | block 2 | `request_dynamic_script_config` | block 2 | `request_dynamic_script_config` |
@@ -136,7 +136,7 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `readFile_userinput` | 3 | 2 | block 3 | [readFile_userinput](../rules/cases/readFile_userinput.toml) |
 | `rename_webshell` | 2 | 1 | block 2 | [rename_webshell](../rules/cases/rename_webshell.toml) |
 | `request_debug_process_launch` | 2 | 1 | block 2 | [request_debug_process_launch](../rules/cases/request_debug_process_launch.toml) |
-| `request_default_credential` | 1 | 1 | log 1 | [request_default_credential](../rules/cases/request_default_credential.toml) |
+| `request_default_credential` | 2 | 1 | log 2 | [request_default_credential](../rules/cases/request_default_credential.toml) |
 | `request_default_crypto_cookie` | 1 | 1 | block 1 | [request_default_crypto_cookie](../rules/cases/request_default_crypto_cookie.toml) |
 | `request_default_jwt_secret` | 1 | 1 | block 1 | [request_default_jwt_secret](../rules/cases/request_default_jwt_secret.toml) |
 | `request_dynamic_script_config` | 2 | 1 | block 2 | [request_dynamic_script_config](../rules/cases/request_dynamic_script_config.toml) |
@@ -239,7 +239,7 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `jmx_script_file_write` | 1 | 1 | block 1 | [jmx_file_write](../rules/cases/jmx_file_write.toml) |
 | `jndi_remote_lookup` | 5 | 1 | block 5 | [jndi_disable_all](../rules/cases/jndi_disable_all.toml) |
 | `request_debug_process_launch` | 2 | 1 | block 2 | [request_debug_process_launch](../rules/cases/request_debug_process_launch.toml) |
-| `request_default_credential` | 1 | 1 | log 1 | [request_default_credential](../rules/cases/request_default_credential.toml) |
+| `request_default_credential` | 2 | 1 | log 2 | [request_default_credential](../rules/cases/request_default_credential.toml) |
 | `request_default_crypto_cookie` | 1 | 1 | block 1 | [request_default_crypto_cookie](../rules/cases/request_default_crypto_cookie.toml) |
 | `request_default_jwt_secret` | 1 | 1 | block 1 | [request_default_jwt_secret](../rules/cases/request_default_jwt_secret.toml) |
 | `request_dynamic_script_config` | 2 | 1 | block 2 | [request_dynamic_script_config](../rules/cases/request_dynamic_script_config.toml) |
