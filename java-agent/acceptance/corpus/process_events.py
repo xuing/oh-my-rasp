@@ -128,7 +128,8 @@ def inspect(run, app, arm, jfr, window_ms):
     if app not in manifest["selected_apps"] or arm not in manifest["selected_arms"]:
         raise ValueError("Application or arm not selected in this run")
     phase = f"{app}/{arm}"
-    index = json.loads(verified(run, phase + "/files.json", manifest["phases"][phase]["files_sha256"]).read_bytes())
+    phase_digest = manifest["phases"][phase]["files_sha256"]
+    index = json.loads(verified(run, phase + "/files.json", phase_digest).read_bytes())
     root = run / phase
     expected = manifest.get("agent_sha256")
     agent_verified = False
@@ -155,9 +156,10 @@ def inspect(run, app, arm, jfr, window_ms):
     for f in recordings:
         found, info = read_recording(jfr, verified(root, f, index[f]), f)
         starts.extend(found)
-        recording_info.append(info)
+        recording_info.append({**info, "sha256": index[f]})
     return {"run": run.name, "candidate_sha256": expected, "measured_agent_verified": agent_verified,
             "app": app, "arm": arm,
+            "phase_manifest_sha256": phase_digest, "events_sha256": index.get("events.jsonl"),
             "events_file_present": "events.jsonl" in index, "recordings_read": len(recordings),
             "profile_requested_process_starts": requested, "recordings": recording_info,
             "process_starts_read": len(starts), "window_ms": window_ms,
