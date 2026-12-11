@@ -159,7 +159,7 @@ final class DeferredFormParametersTest {
             assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.afterParameterAccess(new Object()));
         assertEquals("custom_adopt", denial.detection().algorithm());
         assertSame(denial, assertThrows(OhMyRaspBlockException.class,
-            io.ohmyrasp.agent.http.RequestBodyCapture::beforePartLookup));
+            () -> OhMyRaspHooks.beforeParameterAccess(request)));
       } finally {
         OhMyRaspHooks.exitHttpRequest();
       }

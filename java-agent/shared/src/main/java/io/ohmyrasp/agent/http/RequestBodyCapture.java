@@ -51,10 +51,10 @@ public final class RequestBodyCapture {
   }
 
   /** Called before a servlet multipart lookup can consume or return any parts. */
-  public static void beforePartLookup() {
+  public static void beforePartLookup(Object receiver) {
     if (io.ohmyrasp.agent.hook.HookActivation.inactive()) return;
     RuntimeException block = parameterDenial();
-    if (block != null) throw block;
+    if (block != null && MultipartFilename.servletRequest(receiver)) throw block;
   }
 
   /**

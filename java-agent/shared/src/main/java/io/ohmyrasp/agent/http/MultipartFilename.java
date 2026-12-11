@@ -106,6 +106,10 @@ public final class MultipartFilename {
     return false;
   }
 
+  static boolean servletRequest(Object receiver) {
+    return receiver != null && (contracts(receiver.getClass()) & SERVLET_REQUEST) != 0;
+  }
+
   static boolean source(Object dispatch, Object lookup, int kind) {
     return dispatch != null && (contracts(lookup.getClass()) & kind) != 0
         && (dispatch == lookup || wraps(lookup, dispatch) || wraps(dispatch, lookup));

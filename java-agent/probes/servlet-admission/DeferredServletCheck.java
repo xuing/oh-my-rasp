@@ -10,6 +10,12 @@ import javax.servlet.http.Part;
 
 /** A real servlet wrapper serving a form from its own map, without delegating parameter access. */
 public final class DeferredServletCheck {
+  // The error handler also uses part lookups on its ordinary report model.
+  public static final class ReportSections {
+    public String getPart(String name) { return name; }
+    public Collection<String> getParts() { return Collections.singletonList("summary"); }
+  }
+
   public static final class Reports extends HttpServletRequestWrapper {
     private final HttpServletRequest delegate;
     int lookups, mapReads, partReads;
@@ -78,6 +84,14 @@ public final class DeferredServletCheck {
         } catch (RuntimeException ex) {
           if (!block || !ex.getClass().getSimpleName().endsWith("RaspBlockException")) throw ex;
           denial = ex;
+        }
+        ReportSections sections = new ReportSections();
+        try {
+          if (!"summary".equals(sections.getPart("summary")) || !sections.getParts().contains("summary")) {
+            throw new AssertionError("report lookup returned the wrong section");
+          }
+        } catch (RuntimeException failure) {
+          throw new AssertionError("ordinary report lookup inherited a servlet denial", failure);
         }
         request.nestedLookup = false;
         if (innerLookup && request.lookups != 1) throw new AssertionError("wrapper lookups: " + request.lookups);
