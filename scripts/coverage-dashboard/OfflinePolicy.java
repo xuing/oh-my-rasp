@@ -21,6 +21,15 @@ public class OfflinePolicy {
         }
         BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         boolean[] values = {false, true};
+        boolean[] engines = values;
+        if ("native-policy".equals(args[1])) {
+            if (args.length != 3 || !("primary".equals(args[2]) || "backport".equals(args[2]))) {
+                throw new IllegalArgumentException("Expected an agent family");
+            }
+            engines = new boolean[]{ "primary".equals(args[2]) };
+            System.out.println(String.join("\t", "runtime", System.getProperty("java.specification.version"),
+                System.getProperty("java.runtime.version")));
+        }
         for (String line; (line = input.readLine()) != null;) {
             String[] fields = line.split("\\t", -1);
             if (smoke) {
@@ -36,7 +45,7 @@ public class OfflinePolicy {
             String rule = fields[0];
             String basis = fields[1].isEmpty() ? null : fields[1];
             DecisionCore.Finding finding = DecisionCore.Finding.uncontrolled(rule, basis);
-            for (boolean primary : values) {
+            for (boolean primary : engines) {
                 for (boolean request : values) {
                     for (boolean outside : values) {
                         ControlSnapshot control = ControlSnapshot.startup(StartupSettings.Mode.BLOCK, true, outside);

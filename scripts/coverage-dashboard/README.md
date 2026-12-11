@@ -112,3 +112,13 @@ The default behavior gate requires a passing paired result for every selected ca
 Recovery saves the original policy report by digest, archives evidence in the local candidate directory, re-evaluates both packaged decision cores and atomically publishes the augmented report. Freeze a new pack to use the additional inputs. A case's `historical_runner` field identifies the historical build and runner fingerprint. Its `setup_output_verified` flag records a checked setup-boundary result. The original runner status is preserved even where one version or phase recorded a block.
 
 Use the [starting-revision comparison](starting_revision.py) with `--reference`, `--candidate` and `--java` to audit the clean pre-handoff baseline. It authenticates the original script blobs and package fingerprints, deduplicates retained runner summaries by content and compares normalized findings on both packaged decision cores. Missing baseline receipts remain explicit in the result. The handoff, clean starting revision and current candidate each have their own counts.
+
+### Check the packaged policies on the supported JDKs
+
+[The package policy checker](package_policy.py) reads the build digests and uses the JDK/JAR combinations in [the runtime matrix](../../java-agent/probes/lines.toml). Supply a JDK directory with one subdirectory per Java major, as in the local probe image. For example:
+
+```sh
+python3 scripts/coverage-dashboard/package_policy.py "$PACK" --candidate "$CANDIDATE_DIR" --jdks "$JDK_ROOT" --cohort advisories
+```
+
+Each JVM reports its runtime version and evaluates the selected build's rule registry and policy outcomes for its own engine family. The report identifies changed conditions, affected cases and cases without retained finding inputs. Use `--case` to select an individual application, advisory or supplemental workload. The package check shares the offline time limit. The command reports agreement, differences, missing evidence and execution errors through the exit statuses listed by its [CLI](package_policy.py) with `--help`. These decisions begin after a finding has been classified; the application behavior and end-to-end advisory receipts are tracked separately.

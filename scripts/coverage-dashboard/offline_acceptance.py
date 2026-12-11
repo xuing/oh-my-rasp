@@ -55,17 +55,21 @@ def invoke(java, jar, keys, mode):
 def policy_table(java, jar, keys):
     if not keys:
         return {}
+    return parse_policy_table(invoke(java, jar, sorted(keys), "policy"), keys, "01234567")
+
+
+def parse_policy_table(lines, keys, indices):
     table = {key: {} for key in keys}
-    for line in invoke(java, jar, sorted(keys), "policy"):
+    for line in lines:
         rule, basis, index, known, canonical, outcome = line.split("\t")
         key = policy_key(rule, basis)
-        if index in table[key] or known not in ("true", "false"):
+        if key not in table or index in table[key] or known not in ("true", "false"):
             raise ValueError("Invalid or duplicate policy result")
         value = [known == "true", canonical, outcome]
         policy_comparison.decision(value)
         table[key][index] = value
     for key, rows in table.items():
-        if set(rows) != set("01234567"):
+        if set(rows) != set(indices):
             raise ValueError("Incomplete policy result for " + key)
     return table
 
