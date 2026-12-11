@@ -30,6 +30,9 @@ snapshot() {
             next=''
             while IFS= read -r -d '' arg; do
                 if [[ -n $next ]]; then printf '%s\0' "$arg" >>"$dir/$next"; next=''; continue; fi
+                if [[ $arg =~ ^-Xm[sx][0-9]+[kKmMgGtT]?$ || $arg =~ ^-XX:(InitialHeapSize|MaxHeapSize)=[0-9]+[kKmMgGtT]?$ ]]; then
+                    printf '%s\n' "$arg" >>"$dir/heap-options"
+                fi
                 case "$arg" in
                     @*/gradle-worker-classpath*.txt)
                         # Gradle puts the worker classpath on the line after -cp in its argument file.

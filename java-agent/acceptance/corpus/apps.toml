@@ -556,7 +556,7 @@ java = 11
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl vertx-core -am install"
 # The shared HTTP helper classes have no runnable methods. The connect-timeout cases
 # expect TestUtils.NON_ROUTABLE_HOST to drop connections in the test network.
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl vertx-core surefire:test -Dtest='*Http*Test' -DfailIfNoSpecifiedTests=false -DforkCount=1 -DargLine=-Xmx4g"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl vertx-core surefire:test -Dtest='*Http*Test' -DfailIfNoSpecifiedTests=false -DforkCount=1 '-Dvertx.surefire.argLine=-server -Xmx4g'"
 timeout_minutes = 45
 min_tests = 300
 
