@@ -35,7 +35,7 @@ class PolicyComparisonTest(unittest.TestCase):
         )
         self.path = folder / "checks/retained-policy-comparison/comparison.json"
         obs = {
-            "rule": "example_rule",
+            "rule": "archive_traversal",
             "basis": None,
             "archived_action": "block",
             "count": 3,
@@ -61,13 +61,13 @@ class PolicyComparisonTest(unittest.TestCase):
             },
             "policy_comparisons": [
                 dict(
-                    rule="example_rule",
+                    rule="archive_traversal",
                     basis=None,
                     engine=e,
                     request=r,
                     host_outside_blocks=h,
-                    archived=[True, "example_rule", "BLOCK"],
-                    candidate=[True, "example_rule", "BLOCK"],
+                    archived=[True, "archive_traversal", "BLOCK"],
+                    candidate=[True, "archive_traversal", "BLOCK"],
                 )
                 for e, r, h in itertools.product(
                     ["primary", "backport"], [False, True], [False, True]
@@ -97,12 +97,26 @@ class PolicyComparisonTest(unittest.TestCase):
         case = script_id(self.script)
         self.assertEqual(
             entry["cases"][case],
-            {"comparisons": 8, "pairs": 1, "changed": 0, "shared": True},
+            {
+                "comparisons": 8,
+                "pairs": 1,
+                "changed": 0,
+                "shared": True,
+                "rules": ["archive_traversal"],
+            },
+        )
+        self.assertEqual(
+            entry["rules"]["archive_traversal"],
+            {"pairs": 1, "comparisons": 8, "changed": 0},
         )
         self.assertNotIn(self.sha, a["cases"][case]["receipts"])
         self.assertFalse(a["cases"][case]["observations"])
         self.assertNotIn("PRIVATE-", json.dumps(a))
-        self.data["policy_comparisons"][0]["candidate"] = [False, "example_rule", "LOG"]
+        self.data["policy_comparisons"][0]["candidate"] = [
+            False,
+            "archive_traversal",
+            "LOG",
+        ]
         self.data["counts"].update(
             changed_comparisons=1, unknown_rule_pairs_in_candidate=1
         )
@@ -137,7 +151,7 @@ class PolicyComparisonTest(unittest.TestCase):
         for replacement in (rows[:-1], [rows[0], *rows[:-1]]):
             save(self.path, {**self.data, "policy_comparisons": replacement})
             with self.assertRaises(ValueError):
-                read(self.path, script_id, self.ids)
+                read(self.path, script_id, self.ids, {})
         for bad in (
             {"candidate_sha256": "e" * 64},
             {"build_manifest_sha256": "b" * 64},
@@ -145,4 +159,4 @@ class PolicyComparisonTest(unittest.TestCase):
         ):
             save(self.path, {**self.data, **bad})
             with self.assertRaises(ValueError):
-                read(self.path, script_id, self.ids)
+                read(self.path, script_id, self.ids, {})

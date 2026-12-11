@@ -695,7 +695,7 @@ class DashboardData:
         offline_policies = {}
         for path in comparisons:
             try:
-                sha, view = policy_comparison.read(path, script_id, cases)
+                sha, view = policy_comparison.read(path, script_id, cases, aliases)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 notices.append("一份离线策略对照的候选指纹或数据未通过核验。")
                 continue

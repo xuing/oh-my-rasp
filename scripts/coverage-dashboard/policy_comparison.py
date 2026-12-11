@@ -30,7 +30,7 @@ def decision(value):
     return tuple(value)
 
 
-def read(path, scenario_id, known_cases):
+def read(path, scenario_id, known_cases, aliases):
     folder = path.parents[2]
     build_path, jar = folder / "build.json", folder / "ohmyrasp-agent-all.jar"
     for file in (path, build_path, jar):
@@ -96,6 +96,7 @@ def read(path, scenario_id, known_cases):
         ident = scenario_id(name)
         if ident in known_cases:
             cases[ident] = {
+                "rules": sorted({aliases[k[0]] for k in keys if k[0] in aliases}),
                 "pairs": len(keys),
                 "comparisons": sum(len(decisions[k]) for k in keys),
                 "changed": sum(sum(decisions[k].values()) for k in keys),
@@ -116,6 +117,15 @@ def read(path, scenario_id, known_cases):
             for k, v in counts.items()
         )
     )
+    rules = {}
+    for key, results in decisions.items():
+        if key[0] in aliases:
+            row = rules.setdefault(
+                aliases[key[0]], {"pairs": 0, "comparisons": 0, "changed": 0}
+            )
+            row["pairs"] += 1
+            row["comparisons"] += len(results)
+            row["changed"] += sum(results.values())
     return sha, {
         "archivedSha": archived,
         "reportSha": hashlib.sha256(raw).hexdigest(),
@@ -126,4 +136,5 @@ def read(path, scenario_id, known_cases):
         "changed": counts["changed_comparisons"],
         "unknownPairs": len(unknown),
         "cases": cases,
+        "rules": rules,
     }

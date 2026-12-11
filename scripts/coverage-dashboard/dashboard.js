@@ -270,7 +270,9 @@ function casePolicyDetail(id) {
     '<div class="box"><strong>离线策略对照</strong><p class="hint">' +
     body +
     (p.shared ? " 已存动作包含多个场景共享的记录。" : "") +
-    "</p></div>"
+    "</p>" +
+    (p.rules?.length ? chips(p.rules.map((id) => chip("rules", id))) : "") +
+    "</div>"
   );
 }
 function vulnStatus(t) {
@@ -438,6 +440,7 @@ function allRows() {
           (flt === "observed" && as.length) ||
           (flt === "supplement" && extras.length) ||
           (flt === "linked" && ts.length) ||
+          (flt === "policy" && D.policyComparisons?.[sha]?.rules?.[r.id]) ||
           (flt === "history" && historyFor(r.id).length) ||
           (flt === "catalog" &&
             !ts.length &&
@@ -484,6 +487,7 @@ const options = {
     observed: "正式测量触发",
     supplement: "补充测量触发",
     linked: "漏洞台账关联",
+    policy: "纳入离线策略对照",
     history: "历史场景触发",
     catalog: "仅目录声明",
   },
@@ -1078,6 +1082,19 @@ function ruleDetail(id) {
             "</p></details>"
           : ""),
     ) +
+    (D.policyComparisons?.[sha]?.rules?.[id]
+      ? box(
+          "离线策略对照",
+          facts([
+            [
+              "历史规则与依据组合",
+              fmt(D.policyComparisons[sha].rules[id].pairs),
+            ],
+            ["离线结果", fmt(D.policyComparisons[sha].rules[id].comparisons)],
+            ["发生变化", fmt(D.policyComparisons[sha].rules[id].changed)],
+          ]),
+        )
+      : "") +
     box(
       "本候选正式测量中的应用",
       as.length
