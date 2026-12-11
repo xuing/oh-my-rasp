@@ -41,6 +41,17 @@ class CandidateReportTest(unittest.TestCase):
         self.arm = None
         self.assertEqual(self.report("candidate"), (False, "not-run"))
 
+    def test_crashed_surefire_fork_invalidates_matching_partial_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.console.log"
+            self.assertIsNone(corpus.scan_console(log)[1])
+            log.write_text("Example message: The forked VM terminated without properly saying goodbye.\n")
+            self.assertFalse(corpus.scan_console(log)[1])
+            log.write_text("org.apache.maven.surefire.booter.SurefireBooterForkException: ExecutionException "
+                           "The forked VM terminated without properly saying goodbye. VM crash or System.exit called?\n")
+            self.base["test_fork_crashed"] = corpus.scan_console(log)[1]
+            self.assertEqual(self.report("candidate"), (False, "test-fork-crashed"))
+
     def test_different_source_and_failed_commands(self):
         self.base["ref"] = "older"
         self.assertEqual(self.report("candidate"), (False, "different-fixture"))

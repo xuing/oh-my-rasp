@@ -401,7 +401,11 @@ def check_run(corpus, path, selected, as_json, class_name):
                     summary["detections"] = groups
                     summary["agent"].update(events)
                 if "test.console.log" in index:
-                    summary["agent"].update(corpus.scan_console(orig / "test.console.log"))
+                    launcher, crashed = corpus.scan_console(orig / "test.console.log")
+                    summary["agent"].update(launcher)
+                    if "test_fork_crashed" in summary:
+                        checks["test_fork_crash_matches"] = summary["test_fork_crashed"] == crashed
+                    summary["test_fork_crashed"] = crashed
                 write_json(target / "summary.json", summary)
                 write_json(target / "tests.json", statuses)
                 if "initial-fixture.json" in index:

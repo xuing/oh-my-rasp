@@ -394,17 +394,28 @@ def parse_events(path: Path) -> dict:
             "hook_misses": hook_misses, "other_events": dict(other), "detections": detections}
 
 
-def scan_console(path: Path) -> dict:
+# Surefire can log a fork crash and still exit zero with maven.test.failure.ignore.
+SUREFIRE_CRASH = re.compile(
+    r"^(?:\[ERROR\] )?(?:Caused by: )?org\.apache\.maven\.surefire\.booter\.SurefireBooterForkException: "
+    r"(?:ExecutionException )?The forked VM terminated without properly saying goodbye\b"
+)
+
+
+def scan_console(path: Path) -> tuple[dict, bool | None]:
     found = Counter()
     samples: list[str] = []
+    crashed = None
     if path.exists():
+        crashed = False
         with path.open("r", encoding="utf-8", errors="replace") as lines:
             for line in lines:
+                if SUREFIRE_CRASH.match(line):
+                    crashed = True
                 for match in LAUNCHER_LINE.finditer(line):
                     found[match.group(1)] += 1
                     if len(samples) < SAMPLES_PER_GROUP:
                         samples.append(match.group(0)[:600])
-    return {"skipped": found["skipped"], "start_failed": found["start-failed"], "launcher_samples": samples}
+    return {"skipped": found["skipped"], "start_failed": found["start-failed"], "launcher_samples": samples}, crashed
 
 
 def fixture_receipt(src: Path, relative: str) -> dict:
@@ -473,10 +484,10 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
     files = report_files(src, app["reports"])
     totals, status, file_counts = parse_reports(files, arm, src)
     events = parse_events(out / "events.jsonl")
-    launcher = scan_console(out / "test.console.log")
+    launcher, crashed = scan_console(out / "test.console.log")
     summary = {
         "app": app["name"], "arm": arm, "ref": app["ref"], "image": app["image"], "java": app["java"],
-        "command": app["test"], **run,
+        "command": app["test"], **run, "test_fork_crashed": crashed,
         "jvm_capture": ("jfr" if archive.jfr else "sampled") if archive else "none",
         "capture_signature": archive.capture_signature if archive else None,
         "tests": {**totals, "report_files": len(files), **file_counts},
@@ -498,6 +509,8 @@ def load_arm(name: str, arm: str) -> tuple[dict, dict[str, str]] | None:
     if not (out / "summary.json").exists():
         return None
     summary = json.loads((out / "summary.json").read_text())
+    if "test_fork_crashed" not in summary:
+        _, summary["test_fork_crashed"] = scan_console(out / "test.console.log")
     if arm in AGENT_ARMS and "startup_versions" not in summary["agent"]:
         # Older summaries kept agent lines only. The primary line runs on several JDKs.
         summary["agent"]["startup_versions"] = parse_events(out / "events.jsonl")["startup_versions"]
@@ -532,6 +545,8 @@ def compare(app: dict, arm: str) -> dict | None:
     row["baseline_tests"] = base_summary["tests"]["total"]
     row["baseline_passed"] = base_summary["tests"]["passed"]
     row["baseline_seconds"] = base_summary["seconds"]
+    row["crashed_fork_arms"] = [side for side, receipt in (("baseline", base_summary), (arm, summary))
+                                if receipt.get("test_fork_crashed")]
     row["outcome_changes"] = {
         ident: {"baseline": base_status.get(ident), "observed": status.get(ident)}
         for ident in sorted(base_status.keys() | status.keys())
@@ -617,6 +632,8 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "timed-out"
     elif base_summary["exit_code"] or summary["exit_code"]:
         verdict = "command-failed"
+    elif row["crashed_fork_arms"]:
+        verdict = "test-fork-crashed"
     elif missing_repeats:
         verdict = "missing-repeat-evidence"
     elif row["repeated_cases_differ"]:
