@@ -35,7 +35,7 @@ class JvmArchiveTest(unittest.TestCase):
         self.manifest.write_text('[[app]]\nname="sample"\nwhat="reports"\nrepo="local"\nref="' + '1'*40
                                  + '"\nimage="image"\njava=8\ntest="check"\nmin_tests=1\n')
 
-    def capture(self, source_trees=None):
+    def capture(self, source_trees=None, fixture=None):
         archive = evidence.Archive(self.root, self.manifest, self.jar, ["sample"], ["baseline", "block"])
         classdir = self.src / "target/classes/example"
         classdir.mkdir(parents=True)
@@ -59,6 +59,8 @@ class JvmArchiveTest(unittest.TestCase):
                        "ref":"1"*40, "command":"check", "seconds":1.0, "timed_out":False, "exit_code":0,
                        "image_id":"same-image", "agent":parsed, "detections":detections,
                        "identity":{"sha256":evidence.sha256(self.jar)} if arm == "block" else None}
+            if fixture is not None:
+                evidence.write_json(out / "initial-fixture.json", fixture)
             if source_trees:
                 summary["source_tree"] = source_trees[arm]
                 evidence.write_json(out / "source-tree.json", source_trees[arm])
@@ -97,6 +99,42 @@ class JvmArchiveTest(unittest.TestCase):
         blob.write_text("altered after capture")
         with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
             evidence.offline(archive.path, ["sample"], None)
+
+    def test_prepared_input_zip_survives_checkout_removal_and_reuses_bytes(self):
+        data = self.src / "seed"
+        table = data / "nested" / "table.bin"
+        table.parent.mkdir(parents=True)
+        table.write_bytes(b"real database pages")
+        (data / "table.bin").write_bytes(b"another table")
+        (self.src / "outside.txt").write_bytes(b"not part of input")
+        before = corpus.fixture_receipt(self.src, "seed")
+        saved = corpus.fixture_receipt(self.src, "seed", self.root)
+        self.assertEqual({k: saved[k] for k in before}, before)
+        table.touch()
+        self.assertEqual(corpus.fixture_receipt(self.src, "seed", self.root), saved)
+        archive = self.capture(fixture=saved)
+        table.unlink()
+        result = evidence.offline(archive.path, ["sample"], None)
+        entry = result["initial_fixtures"]["sample/block"]
+        obj = self.root / entry["zip_path"]
+        self.assertTrue(result["recomputed_from"]["sample/block"]["agreement"]["fixture_zip_matches"])
+        with zipfile.ZipFile(obj) as z:
+            self.assertEqual(z.namelist(), ["nested/table.bin", "table.bin"])
+            self.assertEqual(z.read("nested/table.bin"), b"real database pages")
+        with self.assertRaisesRegex(ValueError, "content differs"):
+            evidence.verify_fixture(self.root, dict(saved, sha256="0"*64))
+        obj.write_bytes(b"after capture")
+        with self.assertRaisesRegex(ValueError, "ZIP checksum mismatch"):
+            evidence.offline(archive.path, ["sample"], None)
+
+    def test_compiled_file_glob_keeps_module_paths(self):
+        f = self.src / "module/target/classes/pkg/Example.class"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"example")
+        (self.src / "outside.class").write_bytes(b"outside")
+        receipt = corpus.fixture_receipt(self.src, "**/target/**/*.class", self.root)
+        with zipfile.ZipFile(evidence.verify_fixture(self.root, receipt)) as z:
+            self.assertEqual(z.namelist(), ["module/target/classes/pkg/Example.class"])
 
     def test_recheck_class_and_sqlite_without_original_files(self):
         a = self.capture()

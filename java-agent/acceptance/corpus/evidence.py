@@ -83,6 +83,56 @@ def save_object(store, path):
     return digest
 
 
+def read_fixture(relative, files, archive=None):
+    checksum = hashlib.sha256()
+    count, size = 0, 0
+    for name, path in files:
+        output = contextlib.nullcontext()
+        if archive is not None:
+            if "\\" in name:
+                raise ValueError("Prepared fixture member is not a portable relative path")
+            entry = zipfile.ZipInfo(name)  # Fixed ZIP timestamp independent of the checkout.
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            output = archive.open(entry, "w", force_zip64=True)
+        digest = hashlib.sha256()
+        with output as target, path.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                digest.update(chunk)
+                size += len(chunk)
+                if target is not None:
+                    target.write(chunk)
+        checksum.update(name.encode() + b"\0" + digest.digest())
+        count += 1
+    if not count:
+        raise ValueError(f"Prepared fixture {relative} has no data files")
+    return {"path": relative, "sha256": checksum.hexdigest(), "file_count": count, "bytes": size}
+
+
+def verify_fixture(store, receipt):
+    digest = receipt["zip_sha256"]
+    obj = object_path(store, digest)
+    path = safe_file(store, obj.relative_to(store).as_posix())
+    if sha256(path) != digest:
+        raise ValueError("Prepared fixture ZIP checksum mismatch")
+    checksum = hashlib.sha256()
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+        names = [entry.filename for entry in entries]
+        if (not entries or len(entries) != receipt["file_count"] or len(names) != len(set(names))
+                or sum(entry.file_size for entry in entries) != receipt["bytes"]):
+            raise ValueError("Prepared fixture inventory mismatch")
+        for entry in entries:
+            rel = PurePosixPath(entry.filename)
+            if rel.is_absolute() or ".." in rel.parts or rel.as_posix() != entry.filename or "\\" in entry.filename:
+                raise ValueError("Invalid prepared fixture member")
+            with archive.open(entry) as src:
+                contents = hashlib.file_digest(src, "sha256").digest()
+            checksum.update(entry.filename.encode() + b"\0" + contents)
+    if checksum.hexdigest() != receipt["sha256"]:
+        raise ValueError("Prepared fixture content differs from the measured input")
+    return path
+
+
 def tracked_source(src, store):
     """Identify the checkout and save its tracked patch before the application starts."""
     if not (src / ".git").exists():
@@ -406,6 +456,7 @@ def check_run(corpus, path, selected, as_json, class_name):
     checked_objects = set()
     provenance = {}
     verified_phases = {}
+    fixtures = {}
     headers = {}
     providers = {}
     phase_images = set()
@@ -513,6 +564,12 @@ def check_run(corpus, path, selected, as_json, class_name):
                 write_json(target / "summary.json", summary)
                 write_json(target / "tests.json", statuses)
                 if "initial-fixture.json" in index:
+                    fixture = json.loads((orig / "initial-fixture.json").read_bytes())
+                    fixtures[pair] = dict(fixture)
+                    if "zip_sha256" in fixture:
+                        obj = verify_fixture(path.parent, fixture)
+                        fixtures[pair]["zip_path"] = obj.relative_to(path.parent).as_posix()
+                        checks["fixture_zip_matches"] = True
                     shutil.copyfile(orig / "initial-fixture.json", target / "initial-fixture.json")
                 provenance[pair] = {"tests": "JUnit XML" if "junit.zip" in index else "saved statuses",
                                     "events": "raw" if raw_events else "saved summary", "agreement": checks,
@@ -544,6 +601,8 @@ def check_run(corpus, path, selected, as_json, class_name):
               "verified_runtime_images": images, "workload_sha256": manifest["apps_sha256"],
               "verified_phase_sha256": verified_phases, "recomputed_from": provenance,
               "missing_phases": missing, "comparisons": rows}
+    if fixtures:
+        result["initial_fixtures"] = fixtures
     if class_name:
         result["class_lookup"] = {"class": class_name, "providers_in_saved_artifacts": providers}
     if as_json:

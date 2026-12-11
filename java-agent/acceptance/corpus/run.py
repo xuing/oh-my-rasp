@@ -441,8 +441,7 @@ def scan_console(path: Path) -> tuple[dict, bool | None]:
     return {"skipped": found["skipped"], "start_failed": found["start-failed"], "launcher_samples": samples}, crashed
 
 
-def fixture_receipt(src: Path, relative: str) -> dict:
-    """Identify the data files the test starts with, independently of their modification times."""
+def fixture_files(src: Path, relative: str):
     checkout = src.resolve()
     fixture = src / relative
     if fixture.is_dir() and fixture.resolve().is_relative_to(checkout):
@@ -452,22 +451,28 @@ def fixture_receipt(src: Path, relative: str) -> dict:
         paths = src.glob(relative)
     else:
         fail(f"prepared fixture {relative} is missing or outside {src}")
-    digest = hashlib.sha256()
-    count = 0
-    size = 0
     for path in sorted(paths):
         if path.is_symlink() or not path.resolve().is_relative_to(checkout):
             fail(f"expected self-contained fixture files in {relative}; encountered {path}")
         if not path.is_file():
             continue
-        with path.open("rb") as source:
-            contents = hashlib.file_digest(source, "sha256")
-        digest.update(path.relative_to(fixture).as_posix().encode() + b"\0" + contents.digest())
-        count += 1
-        size += path.stat().st_size
-    if not count:
-        fail(f"prepared fixture {relative} has no data files")
-    return {"path": relative, "sha256": digest.hexdigest(), "file_count": count, "bytes": size}
+        yield path.relative_to(fixture).as_posix(), path
+
+
+def fixture_receipt(src: Path, relative: str, store: Path | None = None) -> dict:
+    """Identify the initial data files and optionally retain their exact contents."""
+    from evidence import read_fixture, save_object
+    files = fixture_files(src, relative)
+    if store is None:
+        receipt = read_fixture(relative, files)
+    else:
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixture.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                receipt = read_fixture(relative, files, archive)
+            receipt["zip_sha256"] = save_object(store, path)
+    return receipt
 
 
 def run_arm(app: dict, arm: str, src: Path, agent: Path | None, archive=None) -> dict:
@@ -491,7 +496,7 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None, archive=None) ->
     with tempfile.TemporaryDirectory(prefix=app["name"] + "-arm-", dir=CACHE) as tmp:
         workspace = Path(tmp) / "src"
         shutil.copytree(src, workspace, symlinks=True)
-        return measure(workspace, fixture_receipt(workspace, relative))
+        return measure(workspace, fixture_receipt(workspace, relative, archive.store if archive else None))
 
 
 def test_command(steps, receipt_path="/ohmyrasp/out/test-steps.tsv"):
