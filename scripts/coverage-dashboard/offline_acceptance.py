@@ -330,6 +330,11 @@ def check(args):
                 results[name]["reference_supplemental_runs"] = related
         if workers:
             results[name]["reference_worker_options"] = workers
+        if "historical_application" in record:
+            archived = record["historical_application"]
+            results[name]["historical_application"] = dict(
+                archived, findings={k: v for k, v in archived["findings"].items() if k in pairs})
+            results[name]["reference_observations"] = sorted(set(record["reference_observations"]).intersection(pairs))
         if "historical_runner" in record:
             results[name]["historical_runner"] = record["historical_runner"]
         if record.get("paired"):
@@ -362,6 +367,8 @@ def check(args):
                   distinct_comparisons=len(current) * 8, policy_counts=dict(Counter(v["policy"] for v in results.values())),
                   behavior_counts=dict(Counter(v["behavior"] for v in results.values())),
                   changes={k: v for k, v in changes.items() if v}, cases=results)
+    if "application_history_archive_sha256" in fixture:
+        report["application_history_archive_sha256"] = fixture["application_history_archive_sha256"]
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     if replay_counts["changed"]:
         return 1

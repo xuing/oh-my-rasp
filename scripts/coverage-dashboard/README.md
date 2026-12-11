@@ -106,6 +106,16 @@ Use a full JDK capable of loading the agent classes and running Java source file
 The default behavior gate requires a passing paired result for every selected case. The [command](offline_acceptance.py) lists its time limit and exit codes in `check --help`. The JSON distinguishes changed results, missing evidence and agreement. Freshly observed findings, hooks and application side effects require additional evidence when the candidate changes.
 
 
+### Include findings from the original application runs
+
+Use [the application history reader](application_history.py) to add findings from a retained application archive to a frozen pack:
+
+```sh
+python3 scripts/coverage-dashboard/application_history.py "$PACK" --candidate "$REFERENCE_CANDIDATE_DIR" --archive "$CORPUS_TAR_ZST" --java "$JDK_BIN/java"
+```
+
+Use the immutable pack printed by the command for subsequent checks. The reader verifies both JVM event formats against the archived summary, checks the application source revision and JDK line, and evaluates the normalized rule and decision basis on the reference JAR. Each application row keeps the earlier JAR digest, action counts and command and image-tag comparisons under `historical_application`. Its `reference_observations` field identifies inputs from the measured reference case. Per-case replay and package policy checks include both sources. The paired application verdict still belongs to its measured JAR and workload.
+
 ### Recover additional historical advisory observations
 
 [The recovery command](recover_advisory_inputs.py) checks the original runner fingerprints against the pinned script blobs and agent line JARs. It reads existing detection streams from the declared log locations, including supported literal arguments to directory templates. It can also validate the original setup-boundary output against the handoff archive. Run `recover_advisory_inputs.py --help` for its source arguments.
