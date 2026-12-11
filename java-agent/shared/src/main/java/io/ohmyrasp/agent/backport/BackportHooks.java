@@ -1,9 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
 import static io.ohmyrasp.agent.hook.HookActivation.inactive;
-import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
-import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -49,6 +47,7 @@ public final class BackportHooks {
   private BackportHooks() {}
 
   public static void beforeHttpRequest(Object r) { if (inactive()) return; BackportRequestHooks.beforeHttpRequest(r); }
+  public static void beforeGenericHttpRequest(Object r) { if (inactive()) return; BackportRequestHooks.beforeHttpRequest(r, false, true); }
   public static void beforeContainerRequest(Object r) { if (inactive()) return; BackportRequestHooks.beforeContainerRequest(r); }
   public static Object beforeParameterAccess(Object r) { if (inactive()) return null; return BackportRequestHooks.beforeParameterAccess(r); }
   public static void afterParameterAccess(Object t) { if (t == null) return; BackportRequestHooks.afterParameterAccess(t); }
@@ -405,24 +404,7 @@ public final class BackportHooks {
    * classes, where loading a class can re-enter them. The line's start calls it.
    */
   public static void initialise() {
-    BackportLine.initialise(
-        RuleIds.class,
-        RuleTimer.class,
-        Finding.class,
-        BackportEventWriter.class,
-        BackportRequestHooks.class,
-        BackportRequestHooks.RequestSnapshot.class,
-        BackportRequestHooks.BodyState.class,
-        BackportRequestClassifier.class,
-        BackportRequestClassifier.IncludeAttributes.class,
-        BackportRequestClassifier.TypedPayloadMatch.class,
-        BackportSqlHooks.class,
-        BackportFileHooks.class,
-        BackportProcessNetworkHooks.class,
-        BackportProcessNetworkHooks.UrlParts.class,
-        BackportProcessNetworkHooks.BodyOrigin.class,
-        BackportDeserExpressionHooks.class,
-        BackportRequestBody.class);
+    BackportLine.initialiseHookClasses();
   }
 
   static final class Finding {

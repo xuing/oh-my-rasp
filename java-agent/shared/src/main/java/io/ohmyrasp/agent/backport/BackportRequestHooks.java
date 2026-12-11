@@ -78,15 +78,15 @@ final class BackportRequestHooks {
 
   static void beforeHttpRequest(Object request) {
     if (inactive()) return;
-    beforeHttpRequest(request, false);
+    beforeHttpRequest(request, false, false);
   }
 
   static void beforeContainerRequest(Object request) {
     if (inactive()) return;
-    beforeHttpRequest(request, true);
+    beforeHttpRequest(request, true, false);
   }
 
-  static void beforeHttpRequest(Object request, boolean beforeServlet) {
+  static void beforeHttpRequest(Object request, boolean beforeServlet, boolean genericService) {
     long started = System.nanoTime();
     boolean outermost = !DISPATCH.inRequest();
     if (outermost) {
@@ -95,7 +95,7 @@ final class BackportRequestHooks {
       RequestBodyCapture.clearParameterDenial();
       forgetLoggedValues();
     }
-    DISPATCH.enter(beforeServlet ? null : request);
+    DISPATCH.enter(beforeServlet ? null : request, genericService);
     RequestBodyCapture.dispatchEntered();
     try {
       try {
@@ -724,9 +724,11 @@ final class BackportRequestHooks {
   }
 
   static String requestUri(Object request) {
+    String prior = DISPATCH.observedUri(request);
+    if (prior != null) return prior;
     String uri = stringValue(invokeServlet(request, "getRequestURI"));
     if (uri.length() > 0) {
-      return uri;
+      return DISPATCH.rememberUri(request, uri);
     }
     Object requestUri = invoke(request, "getRequestUri");
     if (requestUri == null) {

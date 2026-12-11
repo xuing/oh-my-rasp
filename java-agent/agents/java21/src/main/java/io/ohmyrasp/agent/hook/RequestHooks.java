@@ -895,7 +895,10 @@ final class RequestHooks {
       return RequestContext.empty();
     }
     String method = HookSupport.invokeString(ServletContracts.of(request), request, "getMethod").orElse("");
-    String uri = HookSupport.invokeString(ServletContracts.of(request), request, "getRequestURI").orElse("");
+    String uri = DISPATCH.observedUri(request);
+    if (uri == null) {
+      uri = DISPATCH.rememberUri(request, HookSupport.invokeString(ServletContracts.of(request), request, "getRequestURI").orElse(""));
+    }
     String query = HookSupport.invokeString(ServletContracts.of(request), request, "getQueryString").orElse("");
     Map<String, String> headers = readHeaders(request);
     boolean deferBodyParameters = formContent(method, headers.get("content-type"));

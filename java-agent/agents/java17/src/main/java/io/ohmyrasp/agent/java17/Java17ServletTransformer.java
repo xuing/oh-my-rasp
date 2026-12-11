@@ -17,6 +17,8 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
   private static final Type HOOKS = Type.getType(Java17RaspHooks.class);
   private static final Method BEFORE_HTTP_REQUEST =
       Method.getMethod("void beforeHttpRequest(java.lang.Object)");
+  private static final Method BEFORE_GENERIC_HTTP_REQUEST =
+      Method.getMethod("void beforeGenericHttpRequest(java.lang.Object)");
   private static final Method BEFORE_CONTAINER_REQUEST =
       Method.getMethod("void beforeContainerRequest(java.lang.Object)");
   private static final Method AFTER_HTTP_REQUEST = Method.getMethod("void afterHttpRequest()");
@@ -127,15 +129,15 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
           || ("doFilterInternal".equals(name) && isFilterDescriptor(descriptor))
           || ("process".equals(name) && JERSEY_CONTAINER_REQUEST.equals(descriptor))
           || ("invoke".equals(name) && TOMCAT_CONNECTOR_VALVE.equals(descriptor))) {
-        boolean beforeServlet = "invoke".equals(name) || "doFilterInternal".equals(name);
+        Method entryHook = entryHook(name, descriptor);
         return new ReflectiveAdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
           @Override
           protected void enterDispatch() {
             if (reflectiveHook) {
-              invokeReflectiveHook(beforeServlet ? "beforeContainerRequest" : "beforeHttpRequest", true);
+              invokeReflectiveHook(entryHook.getName(), true);
             } else {
               loadArg(0);
-              invokeStatic(HOOKS, beforeServlet ? BEFORE_CONTAINER_REQUEST : BEFORE_HTTP_REQUEST);
+              invokeStatic(HOOKS, entryHook);
             }
           }
 
@@ -150,6 +152,12 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
         };
       }
       return methodVisitor;
+    }
+
+    private static Method entryHook(String name, String descriptor) {
+      if ("invoke".equals(name) || "doFilterInternal".equals(name)) return BEFORE_CONTAINER_REQUEST;
+      if (JAKARTA_GENERIC_SERVICE.equals(descriptor) || JAVAX_GENERIC_SERVICE.equals(descriptor)) return BEFORE_GENERIC_HTTP_REQUEST;
+      return BEFORE_HTTP_REQUEST;
     }
 
     private static boolean isServiceDescriptor(String descriptor) {

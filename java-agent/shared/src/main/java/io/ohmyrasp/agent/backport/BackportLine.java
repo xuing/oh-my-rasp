@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.telemetry.RuleTimer;
+import io.ohmyrasp.agent.rules.RuleIds;
 import java.util.Locale;
 
 /**
@@ -86,6 +88,27 @@ public abstract class BackportLine {
             "backport line " + current.token + " is installed; " + line.token + " cannot start in the same JVM");
       }
     }
+  }
+
+  static void initialiseHookClasses() {
+    initialise(
+        RuleIds.class,
+        RuleTimer.class,
+        BackportHooks.Finding.class,
+        BackportEventWriter.class,
+        BackportRequestHooks.class,
+        BackportRequestHooks.RequestSnapshot.class,
+        BackportRequestHooks.BodyState.class,
+        BackportRequestClassifier.class,
+        BackportRequestClassifier.IncludeAttributes.class,
+        BackportRequestClassifier.TypedPayloadMatch.class,
+        BackportSqlHooks.class,
+        BackportFileHooks.class,
+        BackportProcessNetworkHooks.class,
+        BackportProcessNetworkHooks.UrlParts.class,
+        BackportProcessNetworkHooks.BodyOrigin.class,
+        BackportDeserExpressionHooks.class,
+        BackportRequestBody.class);
   }
 
   /**

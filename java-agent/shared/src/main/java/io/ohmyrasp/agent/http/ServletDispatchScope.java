@@ -27,6 +27,18 @@ public final class ServletDispatchScope<R, C> {
     return scope == null ? null : scope.servletRequest;
   }
 
+  /** The URI observed on this exact servlet request during this dispatch. Null means unread. */
+  public String observedUri(Object receiver) {
+    Saved<R, C> frame = active.get();
+    return receiver != null && frame != null && frame.servletRequest == receiver ? frame.uri : null;
+  }
+
+  public String rememberUri(Object receiver, String uri) {
+    Saved<R, C> frame = active.get();
+    if (receiver != null && frame != null && frame.servletRequest == receiver) frame.uri = uri;
+    return uri;
+  }
+
   /** Track a lookup result without asking the request or a collection for its contents again. */
   public void multipartResult(Object lookup, Object result, int kind, boolean bulk) {
     Saved<R, C> frame = active.get();
@@ -151,6 +163,7 @@ public final class ServletDispatchScope<R, C> {
         && servletRequest != null
         && parent.servletRequest == servletRequest) {
       next.semanticTrace = parent.semanticTrace;
+      next.uri = parent.uri;
     }
     active.set(next);
     request.remove();
@@ -205,6 +218,7 @@ public final class ServletDispatchScope<R, C> {
     }
     java.util.List<Object> observations;
     Object semanticTrace;
+    String uri;
     Object ruleRequest;
     long ruleGeneration;
     java.util.Set<String> reportedRules;

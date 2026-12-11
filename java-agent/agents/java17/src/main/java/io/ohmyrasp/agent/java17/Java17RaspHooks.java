@@ -18,6 +18,10 @@ public final class Java17RaspHooks {
     BackportHooks.beforeHttpRequest(request);
   }
 
+  public static void beforeGenericHttpRequest(Object request) {
+    BackportHooks.beforeGenericHttpRequest(request);
+  }
+
   public static void beforeContainerRequest(Object request) {
     BackportHooks.beforeContainerRequest(request);
   }
