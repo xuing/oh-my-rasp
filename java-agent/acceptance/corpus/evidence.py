@@ -695,7 +695,11 @@ def check_run(corpus, path, selected, as_json, class_name):
                     summary["detections"] = groups
                     summary["agent"].update(events)
                 if "test.console.log" in index:
-                    launcher, crashed = corpus.scan_console(orig / "test.console.log")
+                    worker_exits = []
+                    launcher, crashed = corpus.scan_console(orig / "test.console.log", worker_exits=worker_exits)
+                    if "gradle_worker_exits" in summary:
+                        checks["gradle_worker_exits_match"] = summary["gradle_worker_exits"] == worker_exits
+                    summary["gradle_worker_exits"] = worker_exits
                     summary["agent"].update(launcher)
                     if "test_fork_crashed" in summary:
                         checks["test_fork_crash_matches"] = summary["test_fork_crashed"] == crashed

@@ -55,6 +55,20 @@ class CandidateReportTest(unittest.TestCase):
             self.base["test_fork_crashed"] = corpus.scan_console(log)[1]
             self.assertEqual(self.report("candidate"), (False, "test-fork-crashed"))
 
+    def test_gradle_executor_exit_invalidates_matching_reports_even_if_wrapper_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.console.log"
+            log.write_text("   > Process 'Gradle Test Executor 3' finished with non-zero exit value 42\n"
+                           "* What went wrong:\nExecution failed for task ':connect:runtime:test'.\n"
+                           "> Test process encountered an unexpected problem.\n"
+                           "   > Process 'Gradle Test Executor 4' finished with non-zero exit value 137 (SIGKILL)\n")
+            exits = []
+            _, surefire_crash = corpus.scan_console(log, worker_exits=exits)
+            self.assertFalse(surefire_crash)
+            self.assertEqual([{"task": ":connect:runtime:test", "executor": 4, "exit_code": 137}], exits)
+            self.base["gradle_worker_exits"] = exits
+            self.assertEqual(self.report("candidate"), (False, "test-fork-crashed"))
+
     def test_platform_ids_cannot_hide_a_missing_native_or_xml_case(self):
         self.app["junit_platform_ids"] = True
         listener = {"platform-listener.jar": "listener", "platform-init.gradle": "init"}

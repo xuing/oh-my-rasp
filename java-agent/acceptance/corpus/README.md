@@ -75,6 +75,8 @@ python3 java-agent/acceptance/corpus/evidence.py "$RUN" --app "$APP" --write-rec
 
 A manifest's `test` can be a list of commands. Each step starts in the application checkout in the same container. Every step runs, and any failed step makes the arm fail. The shell records its exit codes in `test-steps.tsv`. Offline comparison checks the individual exits, including missing steps after interruption, against the saved summary.
 
+When Gradle reports a test executor exiting with a nonzero status, the comparison records the arm, Gradle task, executor number and exit code under `gradle_worker_exits`. Matching partial XML cannot certify the run even if the outer command returned zero. Offline comparison can recover these exits from older sealed consoles. The cgroup OOM-kill counter gives separate evidence about memory pressure.
+
 ## JUnit Platform identities
 
 Workloads marked `junit_platform_ids` in `apps.toml` add a read-only test listener to the application's own JUnit Platform. The runner builds it with the shared module's test toolchain, mounts it only during measurement, and saves the listener bytes and raw plans in each arm. The workload command specifies the Gradle init script or Surefire additional classpath. Each finished plan records the arm, Gradle task or Maven module, platform ID, node type, reported outcome and display name. New Gradle plans record the test task's configured JUnit XML directory so a logical project name can differ from its checkout directory. A shared or conflicting output location leaves the XML unlinked. Legacy plans use the original checkout-path convention. A final record binds the number of events in that plan.

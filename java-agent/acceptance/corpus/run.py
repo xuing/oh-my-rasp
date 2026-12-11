@@ -554,16 +554,31 @@ SUREFIRE_CRASH = re.compile(
 )
 
 
-def scan_console(path: Path) -> tuple[dict, bool | None]:
+GRADLE_TASK_FAILURE = re.compile(r"^Execution failed for task '(:[^']+)'")
+GRADLE_WORKER_EXIT = re.compile(
+    r"^\s*> Process 'Gradle Test Executor (\d+)' finished with non-zero exit value ([1-9]\d*)\b"
+)
+
+
+def scan_console(path: Path, *, worker_exits=None) -> tuple[dict, bool | None]:
     found = Counter()
     samples: list[str] = []
     crashed = None
+    gradle_failure = False
+    gradle_task = None
     if path.exists():
         crashed = False
         with path.open("r", encoding="utf-8", errors="replace") as lines:
             for line in lines:
                 if SUREFIRE_CRASH.match(line):
                     crashed = True
+                if line.startswith("* ") or (gradle_failure and not line.strip()):
+                    gradle_failure = line.rstrip() == "* What went wrong:"
+                    gradle_task = None
+                elif gradle_failure and (task := GRADLE_TASK_FAILURE.match(line)):
+                    gradle_task = task[1]
+                elif worker_exits is not None and gradle_task and (match := GRADLE_WORKER_EXIT.match(line)):
+                    worker_exits.append({"task": gradle_task, "executor": int(match[1]), "exit_code": int(match[2])})
                 for match in LAUNCHER_LINE.finditer(line):
                     found[match.group(1)] += 1
                     if len(samples) < SAMPLES_PER_GROUP:
@@ -694,10 +709,11 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
     platform_rows = Counter() if app.get("junit_platform_ids") else None
     totals, status, file_counts = parse_reports(files, arm, src, platform_rows, app.get("aggregate_report", ""))
     events = parse_events(out / "events.jsonl")
-    launcher, crashed = scan_console(out / "test.console.log")
+    worker_exits = []
+    launcher, crashed = scan_console(out / "test.console.log", worker_exits=worker_exits)
     summary = {
         "app": app["name"], "arm": arm, "ref": app["ref"], "image": app["image"], "java": app["java"],
-        "command": app["test"], **run, "test_fork_crashed": crashed,
+        "command": app["test"], **run, "test_fork_crashed": crashed, "gradle_worker_exits": worker_exits,
         "jvm_capture": ("jfr" if archive.jfr else "sampled") if archive else "none",
         "capture_signature": archive.capture_signature if archive else None,
         "quiet_jfr_startup": bool(archive and archive.jfr and app.get("quiet_jfr_startup")),
@@ -734,8 +750,11 @@ def load_arm(name: str, arm: str) -> tuple[dict, dict[str, str]] | None:
         for field, key in (("container_limits", "limits"), ("container_end_limits", "end_limits"), ("jvm_budget", "jvm_budget")):
             if key in observed:
                 summary[field] = observed[key]
-    if "test_fork_crashed" not in summary:
-        _, summary["test_fork_crashed"] = scan_console(out / "test.console.log")
+    if "test_fork_crashed" not in summary or "gradle_worker_exits" not in summary:
+        worker_exits = []
+        _, crashed = scan_console(out / "test.console.log", worker_exits=worker_exits)
+        summary.setdefault("test_fork_crashed", crashed)
+        summary.setdefault("gradle_worker_exits", worker_exits)
     if arm in AGENT_ARMS and "startup_versions" not in summary["agent"]:
         # Older summaries kept agent lines only. The primary line runs on several JDKs.
         summary["agent"]["startup_versions"] = parse_events(out / "events.jsonl")["startup_versions"]
@@ -772,8 +791,12 @@ def compare(app: dict, arm: str) -> dict | None:
     row["baseline_seconds"] = base_summary["seconds"]
     if isinstance(app["test"], list):
         row["test_step_exits"] = {"baseline": base_summary.get("test_step_exits"), arm: summary.get("test_step_exits")}
-    row["crashed_fork_arms"] = [side for side, receipt in (("baseline", base_summary), (arm, summary))
-                                if receipt.get("test_fork_crashed")]
+    receipts = (("baseline", base_summary), (arm, summary))
+    row["crashed_fork_arms"] = [side for side, receipt in receipts
+                                if receipt.get("test_fork_crashed") or receipt.get("gradle_worker_exits")]
+    gradle_exits = {side: receipt["gradle_worker_exits"] for side, receipt in receipts if receipt.get("gradle_worker_exits")}
+    if gradle_exits:
+        row["gradle_worker_exits"] = gradle_exits
     row["outcome_changes"] = {
         ident: {"baseline": base_status.get(ident), "observed": status.get(ident)}
         for ident in sorted(base_status.keys() | status.keys())
