@@ -845,6 +845,15 @@ def print_report(apps: dict[str, dict], as_json: bool, expected_sha: str | None)
     return clean
 
 
+def verify_pair_receipt(path, app):
+    command = [sys.executable, str(HERE / "evidence.py"), str(path), "--app", app, "--write-receipt"]
+    for _ in range(3):
+        code = subprocess.run(command, check=False).returncode
+        if code != os.EX_TEMPFAIL:
+            break
+    return code
+
+
 def main() -> None:
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
@@ -962,9 +971,7 @@ def main() -> None:
                         shutil.rmtree(path, ignore_errors=True)
             if archive and {"baseline", "block"} <= set(arms):
                 # A fresh interpreter uses a coherent verifier if the checkout changed during a long run.
-                check = subprocess.run([sys.executable, str(HERE / "evidence.py"), str(archive.path),
-                                        "--app", name, "--write-receipt"], check=False)
-                if check.returncode:
+                if verify_pair_receipt(archive.path, name):
                     replay_failures.append(name)
     except BaseException:
         if archive:

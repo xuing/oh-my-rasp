@@ -248,6 +248,19 @@ class JvmArchiveTest(unittest.TestCase):
             evidence.publish_pair(a.path, "sample")
         self.assertEqual(json.loads(path.read_bytes()), receipt)
 
+    def test_verifier_update_retries_only_the_offline_check(self):
+        archive = self.capture()
+        with patch.object(evidence, "verifier_sha256", side_effect=["1"*64, "2"*64]):
+            with self.assertRaises(evidence.VerifierChanged):
+                evidence.publish_pair(archive.path, "sample")
+        self.assertFalse((archive.path / "sample/verification.json").exists())
+        for codes in ([corpus.os.EX_TEMPFAIL, 0], [2], [1], [corpus.os.EX_TEMPFAIL]*3):
+            with patch.object(corpus.subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], code) for code in codes]) as invoke:
+                self.assertEqual(corpus.verify_pair_receipt(archive.path, "sample"), codes[-1])
+                self.assertEqual(invoke.call_count, len(codes))
+                self.assertIn("--write-receipt", invoke.call_args.args[0])
+
     def test_receipt_distinguishes_parser_disagreement_from_a_test_verdict(self):
         a = self.capture()
         phase = a.path / "sample/block"

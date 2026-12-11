@@ -448,6 +448,10 @@ def verifier_sha256():
     return digest.hexdigest()
 
 
+class VerifierChanged(ValueError):
+    """The verifier changed on disk during a pass; restart in a fresh interpreter."""
+
+
 def publish_pair(path, app):
     """Verify immutable arms, then atomically publish an application receipt, even in a larger unfinished run."""
     path = path.resolve(strict=True)
@@ -461,10 +465,12 @@ def publish_pair(path, app):
     if dest.is_symlink() or dest.parent != path:
         raise ValueError("Invalid application directory")
     current = json.loads(safe_file(path, "run.json").read_bytes())
-    if (verifier != verifier_sha256() or result["agent_sha256"] != current["agent_sha256"]
+    if (result["agent_sha256"] != current["agent_sha256"]
             or result["workload_sha256"] != current["apps_sha256"]
             or any(current["phases"].get(app + "/" + side, {}).get("files_sha256") != phases[side] for side in sides)):
-        raise ValueError("Verifier or input receipts changed during replay")
+        raise ValueError("Input receipts changed during replay")
+    if verifier != verifier_sha256():
+        raise VerifierChanged("Verifier changed during replay")
     consistent = all(all(result["recomputed_from"][app + "/" + arm]["agreement"].values()) for arm in sides)
     receipt = {"schema": 1, "run": path.name, "app": app, "candidate_sha256": result["agent_sha256"],
                "replay_status": "consistent" if consistent else "parser-disagreement",
@@ -697,6 +703,8 @@ if __name__ == "__main__":
                 raise SystemExit(1)
         else:
             result = offline(opts.run, opts.app, opts.json, opts.class_name)
+    except VerifierChanged as err:
+        parser.exit(os.EX_TEMPFAIL, f"evidence: {err}\n")
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as err:
         parser.exit(2, f"evidence: {err}\n")
     if opts.require_clean:
