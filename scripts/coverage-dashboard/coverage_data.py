@@ -369,17 +369,26 @@ class DashboardData:
         self.comparisons = {}
         self.parser_stamp = None
 
+    def candidate_files(self, pattern):
+        # During a move, an archive can hold old flat directories alongside candidates/.
+        # For the same candidate-relative file, take the copy in the project layout.
+        selected = {}
+        for root in (self.archive, self.archive / "candidates"):
+            for file in root.glob(pattern):
+                selected[file.relative_to(root)] = file
+        return [selected[key] for key in sorted(selected)]
+
     def inputs(self):
         if not self.archive.is_dir():
             raise FileNotFoundError("configured archive is unavailable")
-        audits = sorted(self.archive.glob("*/checks/application-set.json"))
+        audits = self.candidate_files("*/checks/application-set.json")
         reports = sorted(
             f
             for a in audits
             for f in a.parent.glob("*-offline.json")
             if RUN.fullmatch(f.name.removesuffix("-offline.json"))
         )
-        others = sorted(self.archive.glob("fix*/corpus-progress.json"))
+        others = self.candidate_files("fix*/corpus-progress.json")
         roots = (
             self.report_dirs
             if self.report_dirs is not None

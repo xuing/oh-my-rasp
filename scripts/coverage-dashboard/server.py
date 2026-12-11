@@ -158,7 +158,7 @@ def main():
     parser.add_argument(
         "--snapshot",
         type=Path,
-        help="portable HTML file (defaults to ARCHIVE/coverage-dashboard/index.html)",
+        help="portable HTML file (defaults to dashboard/index.html in the project layout)",
     )
     parser.add_argument(
         "--vulhub-reports",
@@ -180,11 +180,16 @@ def main():
     if args.interval < 1 or not 0 <= args.port <= 65535:
         parser.error("Invalid interval or port.")
     archive = args.archive.resolve()
-    snapshot = args.snapshot or archive / "coverage-dashboard/index.html"
-    inventory = (
-        args.historical_inventory
-        or archive / "coverage-dashboard-evidence/vulhub-inventory.json"
-    )
+    if archive.name == "evidence" or (archive / "candidates").is_dir():
+        dashboard = archive.parent / "dashboard"
+        default_inventory = dashboard / "sources/vulhub-inventory.json"
+    else:
+        dashboard = archive / "coverage-dashboard"
+        default_inventory = (
+            archive / "coverage-dashboard-evidence/vulhub-inventory.json"
+        )
+    snapshot = args.snapshot or dashboard / "index.html"
+    inventory = args.historical_inventory or default_inventory
     store = Snapshots(
         DashboardData(ROOT, archive, args.vulhub_reports, inventory),
         snapshot,

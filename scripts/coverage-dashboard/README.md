@@ -1,13 +1,25 @@
 # Local coverage dashboard
 
-Run the dashboard from a trusted checkout with the standard Python library. Open the local URL printed by the server. The standalone HTML file is written under `coverage-dashboard/index.html` in the chosen archive. It includes search, filters and evidence details and can be opened directly without a network connection.
+Run the dashboard from a trusted checkout with the standard Python library. Open the local URL printed by the server. The portable HTML snapshot includes search, filters and evidence details and opens directly without a network connection.
 
 ```sh
-ARCHIVE=/mnt/s2510082/Codex/projects/oh-my-rasp/evidence
+PROJECT=/mnt/s2510082/Codex/projects/oh-my-rasp
+ARCHIVE="$PROJECT/evidence"
 python3 scripts/coverage-dashboard/server.py --archive "$ARCHIVE"
 ```
 
-The default archive is `/mnt/s2510082/Codex/projects/oh-my-rasp/evidence`, the parent of the corpus runner's `jvm-evidence` directory. The dashboard looks for `coverage-dashboard-evidence/vulhub-inventory.json` there. Use `--historical-inventory FILE` to select a different saved JSON inventory from [the offline evidence inventory](../../java-agent/scripts/vulhub_evidence.py). The inventory records historical observations. When the inventory is absent the page identifies the missing historical event source. The dashboard discovers local Vulhub runner summaries in `~/.cache/oh-my-rasp*/runs`. Pass one or more `--vulhub-reports DIR` options for different runs directories. `--snapshot FILE` changes the portable file destination and `--once` generates it without starting a server.
+## Project layout
+
+| Location relative to the project | Contents |
+|---|---|
+| `evidence/jvm-evidence/` | Run directories and their SQLite index |
+| `evidence/candidates/<candidate>/checks/` | Candidate application ledger and run-named offline reports |
+| `evidence/candidates/fix*/corpus-progress.json` | Historical application cohort |
+| `dashboard/index.html` | Automatically refreshed portable snapshot |
+| `dashboard/sources/vulhub-inventory.json` | Optional retained [historical evidence inventory](../../java-agent/scripts/vulhub_evidence.py) |
+| `dashboard/verification/` | Dashboard validation records kept by the operator |
+
+`--archive` defaults to the project's `evidence/` directory shown above. The reader also discovers older candidate directories directly under an archive. If both locations contain the same candidate ledger, the copy under `candidates/` takes precedence. With a legacy archive, use `--snapshot FILE` and `--historical-inventory FILE` to specify independent paths. Archives with the old flat layout and a root name other than `evidence` keep their previous default output locations. A missing optional inventory is identified on the page. The dashboard discovers local Vulhub runner summaries in `~/.cache/oh-my-rasp*/runs`. Pass one or more `--vulhub-reports DIR` options for different runs directories. `--once` writes a snapshot and exits.
 
 For automatic startup and refresh under the current user's systemd manager:
 
