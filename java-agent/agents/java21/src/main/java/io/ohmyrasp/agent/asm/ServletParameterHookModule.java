@@ -21,8 +21,13 @@ final class ServletParameterHookModule implements HookModule {
 
   @Override
   public boolean matchesMethod(MethodMatchContext context) {
-    return ServletParameterVisitor.matches(context.superName(), context.interfaces())
-        && ServletParameterVisitor.accessor(context.methodName(), context.descriptor());
+    return ServletParameterVisitor.matches(context.superName(), context.interfaces());
+  }
+
+  @Override
+  public MethodVisitor visitMethod(MethodMatchContext context, MethodVisitor visitor) {
+    return ServletParameterVisitor.wrap(visitor, context.access(), context.methodName(), context.descriptor(),
+        HOOKS, context.state().covariantServletAccessors);
   }
 
   @Override

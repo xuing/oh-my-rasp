@@ -32,6 +32,7 @@ public final class Java17ServletParameterTransformer implements ClassFileTransfo
       ClassReader reader = new ClassReader(classfileBuffer);
       if (!ServletParameterVisitor.matches(reader.getSuperName(), reader.getInterfaces())) return null;
       ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+      final java.util.Set<String> covariant = ServletParameterVisitor.covariantAccessors(reader);
       final boolean[] changed = {false};
       reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
         @Override
@@ -39,7 +40,7 @@ public final class Java17ServletParameterTransformer implements ClassFileTransfo
             String[] exceptions) {
           MethodVisitor original = super.visitMethod(access, name, descriptor, signature, exceptions);
           if (original == null) return null;
-          MethodVisitor result = ServletParameterVisitor.wrap(original, access, name, descriptor, HOOKS);
+          MethodVisitor result = ServletParameterVisitor.wrap(original, access, name, descriptor, HOOKS, covariant);
           if (result != original) changed[0] = true;
           return result;
         }

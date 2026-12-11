@@ -1,6 +1,11 @@
 package io.ohmyrasp.agent.http;
 
 import io.ohmyrasp.agent.asm.ScopedMethodAdvice;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -60,10 +65,36 @@ public final class ServletParameterVisitor {
     return false;
   }
 
+  /** Find concrete return descriptors from the compiler's own servlet bridges without loading application types. */
+  public static Set<String> covariantAccessors(final ClassReader reader) {
+    if (!matches(reader.getSuperName(), reader.getInterfaces())) return Collections.emptySet();
+    final Set<String> targets = new HashSet<String>();
+    reader.accept(new ClassVisitor(Opcodes.ASM9) {
+      @Override public MethodVisitor visitMethod(int access, final String name, final String desc,
+          String signature, String[] exceptions) {
+        if ((access & Opcodes.ACC_BRIDGE) == 0 || !accessor(name, desc)
+            || !("getParameterMap".equals(name) || "getParameterNames".equals(name))) return null;
+        return new MethodVisitor(Opcodes.ASM9) {
+          @Override public void visitMethodInsn(int opcode, String owner, String target, String descriptor,
+              boolean isInterface) {
+            if (opcode == Opcodes.INVOKEVIRTUAL && owner.equals(reader.getClassName()) && name.equals(target)
+                && descriptor.startsWith("()L") && !desc.equals(descriptor)) targets.add(name + descriptor);
+          }
+        };
+      }
+    }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+    return targets;
+  }
+
   /** Advises the entry and normal return of one of the four parameter accessors, or returns {@code visitor} unchanged. */
   public static MethodVisitor wrap(MethodVisitor visitor, int access, String name, String descriptor, Type hooks) {
+    return wrap(visitor, access, name, descriptor, hooks, Collections.<String>emptySet());
+  }
+
+  public static MethodVisitor wrap(MethodVisitor visitor, int access, String name, String descriptor, Type hooks,
+      Set<String> covariant) {
     if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_BRIDGE)) != 0
-        || "<init>".equals(name) || "<clinit>".equals(name) || !accessor(name, descriptor)) {
+        || !(accessor(name, descriptor) || (!covariant.isEmpty() && covariant.contains(name + descriptor)))) {
       return visitor;
     }
     return new Advice(visitor, access, name, descriptor, hooks);

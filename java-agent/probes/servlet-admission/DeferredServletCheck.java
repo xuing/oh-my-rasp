@@ -2,7 +2,6 @@ import java.lang.reflect.Proxy;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.Map;
 import javax.servlet.ServletRequest;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletRequestWrapper;
@@ -14,6 +13,12 @@ public final class DeferredServletCheck {
   public static final class ReportSections {
     public String getPart(String name) { return name; }
     public Collection<String> getParts() { return Collections.singletonList("summary"); }
+  }
+
+  public static final class FormNames implements Enumeration<String> {
+    private final Enumeration<String> keys = Collections.enumeration(Collections.singletonList("label"));
+    public boolean hasMoreElements() { return keys.hasMoreElements(); }
+    public String nextElement() { return keys.nextElement(); }
   }
 
   public static final class Reports extends HttpServletRequestWrapper {
@@ -43,10 +48,11 @@ public final class DeferredServletCheck {
       if (name.equalsIgnoreCase("Content-Type")) return getContentType();
       return name.equalsIgnoreCase("Authorization") ? "Basic YWRtaW46YWRtaW4=" : null;
     }
-    @Override public Map<String,String[]> getParameterMap() {
+    @Override public java.util.LinkedHashMap<String,String[]> getParameterMap() {
       mapReads++;
-      return Collections.singletonMap("label", new String[]{"sample"});
+      return new java.util.LinkedHashMap<String,String[]>(Collections.singletonMap("label", new String[]{"sample"}));
     }
+    @Override public FormNames getParameterNames() { return new FormNames(); }
     @Override public String getParameter(String name) { return "label".equals(name) ? "sample" : null; }
     @Override public Collection<Part> getParts() { partReads++; return Collections.emptyList(); }
     @Override public Part getPart(String name) { partReads++; return null; }
@@ -68,7 +74,8 @@ public final class DeferredServletCheck {
     Class<?> hooks = Class.forName(primary ? "io.ohmyrasp.agent.hook.OhMyRaspHooks" :
         "io.ohmyrasp.agent." + line + ".Java" + line.substring(4) + "RaspHooks");
     boolean block = "block".equals(args[0]);
-    for (boolean innerLookup : new boolean[] {false, true}) {
+    for (int route = 0; route < 6; route++) {
+      boolean innerLookup = route == 1;
       Reports inner = new Reports(emptyRequest());
       Reports request = new Reports(inner);
       if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request, null);
@@ -78,7 +85,14 @@ public final class DeferredServletCheck {
         request.nestedLookup = innerLookup;
         RuntimeException denial;
         try {
-          (innerLookup ? inner : request).getParameter("label");
+          switch (route) {
+            case 0: request.getParameter("label"); break;
+            case 1: inner.getParameter("label"); break;
+            case 2: request.getParameterMap(); break;
+            case 3: ((HttpServletRequest) request).getParameterMap(); break;
+            case 4: request.getParameterNames(); break;
+            default: ((HttpServletRequest) request).getParameterNames();
+          }
           if (block) throw new AssertionError("missed the form rule");
           denial = null;
         } catch (RuntimeException ex) {
@@ -95,7 +109,8 @@ public final class DeferredServletCheck {
         }
         request.nestedLookup = false;
         if (innerLookup && request.lookups != 1) throw new AssertionError("wrapper lookups: " + request.lookups);
-        if (request.mapReads != 1) throw new AssertionError("form reads: " + request.mapReads);
+        if (request.mapReads < 1 || request.mapReads > (route == 2 || route == 3 ? 2 : 1))
+          throw new AssertionError("form reads on route " + route + ": " + request.mapReads);
         for (int i = 0; i < 3; i++) {
           try {
             if (i == 0) request.getParts();
