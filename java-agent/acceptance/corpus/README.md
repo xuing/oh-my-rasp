@@ -43,6 +43,8 @@ The one-second process sampler can miss short-lived launchers. Agent startup eve
 
 For workloads whose child Java processes use stdout as application data, `quiet_jfr_startup` disables the recorder's startup announcement. Enable it only when all measured JVMs support the `jfr+startup` logging tags (the JDK 17+ HotSpot corpus toolchains). The recordings remain in the archive. Each arm records this setting and the comparison checks that they match.
 
+When the sampler can verify its membership in a cgroup v2 filesystem, `jvm/cgroup-samples.tsv` records cumulative CPU usage and quota throttling, current memory and the OOM-kill counter. Each row has timestamps before and after sampling. Method wait analysis reports counter changes only between samples entirely within the wait. These are observations of the container's whole cgroup, including its other processes.
+
 ### Shared host resources
 
 A shared test host can assign a memory budget in MiB, a CPU quota and a limit on concurrently measured applications through local Git configuration. Set the values for that host:

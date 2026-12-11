@@ -29,6 +29,48 @@ sample_open_archives() {
     fi
     rm -f -- "$pending"
 }
+current_cgroup() {
+    local entry relative dir
+    while IFS= read -r entry; do
+        [[ $entry == 0::* ]] || continue
+        relative=${entry#0::}
+        for dir in "/sys/fs/cgroup$relative" /sys/fs/cgroup; do
+            # Some containers expose a namespace-relative root. Never select a host group based on its name alone.
+            if [[ "$dir/" != */../* && -r $dir/cgroup.controllers ]] &&
+                    grep -Fxq "$$" "$dir/cgroup.procs" 2>/dev/null; then
+                printf '%s\n' "$dir"
+                return
+            fi
+        done
+    done </proc/self/cgroup
+}
+sample_cgroup() {
+    local dir=$1 before after name value usage=- periods=- throttled=- wait_us=- memory=- oom=-
+    before=$(date +%s%N)
+    if [[ -r $dir/cpu.stat ]]; then
+        while read -r name value; do
+            [[ $value =~ ^[0-9]+$ ]] || continue
+            case $name in
+                usage_usec) usage=$value ;;
+                nr_periods) periods=$value ;;
+                nr_throttled) throttled=$value ;;
+                throttled_usec) wait_us=$value ;;
+            esac
+        done <"$dir/cpu.stat"
+    fi
+    if [[ -r $dir/memory.current ]] && read -r value <"$dir/memory.current" && [[ $value =~ ^[0-9]+$ ]]; then
+        memory=$value
+    fi
+    if [[ -r $dir/memory.events ]]; then
+        while read -r name value; do
+            if [[ $name == oom_kill && $value =~ ^[0-9]+$ ]]; then oom=$value; fi
+        done <"$dir/memory.events"
+    fi
+    after=$(date +%s%N)
+    if [[ $before =~ ^[0-9]+$ && $after =~ ^[0-9]+$ ]]; then
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$before" "$after" "$usage" "$periods" "$throttled" "$wait_us" "$memory" "$oom" >>"$out/cgroup-samples.tsv"
+    fi
+}
 snapshot() {
     local proc pid stat exe dir key arg next home resource
     local -a fields
@@ -119,4 +161,13 @@ cat /proc/sys/kernel/random/boot_id >"$out/boot-id"
 for f in memory.max cpu.max pids.max; do
     if [[ -r /sys/fs/cgroup/$f ]]; then cat "/sys/fs/cgroup/$f" >"$out/$f"; fi
 done
-while :; do snapshot; archive_tick=$((archive_tick + 1)); sleep 1; done
+group=$(current_cgroup)
+if [[ -n $group ]]; then
+    printf 'begin_ns\tend_ns\tusage_usec\tnr_periods\tnr_throttled\tthrottled_usec\tmemory_current_bytes\toom_kill\n' >"$out/cgroup-samples.tsv"
+fi
+while :; do
+    if [[ -n $group ]]; then sample_cgroup "$group"; fi
+    snapshot
+    archive_tick=$((archive_tick + 1))
+    sleep 1
+done

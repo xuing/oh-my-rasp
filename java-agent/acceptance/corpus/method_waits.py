@@ -2,6 +2,8 @@
 """Inspect waits bearing an exact Java method on their stack in sealed application recordings."""
 import argparse
 import base64
+from bisect import bisect_left, bisect_right
+import csv
 import json
 import math
 from pathlib import Path
@@ -24,6 +26,44 @@ def overlap(pauses, start, end):
         total += max(0, hi - max(lo, prior))
         prior = max(prior, hi)
     return len(intervals), total
+
+
+CGROUP_FIELDS = ("begin_ns", "end_ns", "usage_usec", "nr_periods", "nr_throttled", "throttled_usec",
+                 "memory_current_bytes", "oom_kill")
+
+
+def read_cgroup_samples(stream):
+    rows = csv.reader(stream, delimiter="\t")
+    if next(rows, []) != list(CGROUP_FIELDS):
+        raise ValueError("Unexpected cgroup sample header")
+    samples = []
+    for row in rows:
+        if len(row) != len(CGROUP_FIELDS) or not all(v.isascii() and v.isdecimal() or v == "-" for v in row):
+            raise ValueError("Invalid cgroup sample")
+        values = tuple(None if v == "-" else int(v) for v in row)
+        begin, end = values[:2]
+        if begin is None or end is None or end < begin or (samples and begin < samples[-1][1]):
+            raise ValueError("Unordered cgroup sample times")
+        samples.append(values)
+    return samples
+
+
+def cgroup_window(samples, start, end):
+    # The entire measurement interval must lie within the wait. Never prorate a counter at its boundaries.
+    left = bisect_left(samples, start, key=lambda s: s[0])
+    right = bisect_right(samples, end, key=lambda s: s[1])
+    rows = samples[left:right]
+    result = {"samples": len(rows)}
+    if rows:
+        memory = [r[6] for r in rows if r[6] is not None]
+        result["max_sampled_memory_bytes"] = max(memory, default=None)
+    if len(rows) >= 2:
+        result.update(first_sample_ns=rows[0][0], last_sample_ns=rows[-1][1])
+        for i in (2, 3, 4, 5, 7):
+            values = [r[i] for r in rows]
+            valid = all(v is not None for v in values) and all(a <= b for a, b in zip(values, values[1:]))
+            result[CGROUP_FIELDS[i] + "_delta"] = values[-1] - values[0] if valid else None
+    return result
 
 
 def summarize(events):
@@ -147,10 +187,18 @@ def analyze(folder, app, arm, owner, method, display, java):
                         raise ValueError("Unknown recording in reader output")
                     grouped[number].append((kind, values))
     rows = {k: {"sha256": files[k], **summarize(events)} for k, events in zip(names, grouped)}
+    group_key = "jvm/cgroup-samples.tsv"
+    if group_key in files:
+        source = verified(folder / pair, group_key, files[group_key])
+        with source.open(encoding="ascii", newline="") as stream:
+            samples = read_cgroup_samples(stream)
+        for recording in rows.values():
+            for wait in recording["waits"]:
+                wait["cgroup"] = cgroup_window(samples, wait["start_ns"], wait["end_ns"])
     return {"run": folder.name, "app": app, "arm": arm, "candidate_sha256": jar,
             "measured_agent_verified": measured_agent_verified, "workload_sha256": meta["apps_sha256"],
             "source_ref": definitions[0].get("ref"), "phase_sha256": sha, "class": owner, "method": method,
-            "junit_name": display, "junit_matches": xml, "recordings": rows,
+            "junit_name": display, "junit_matches": xml, "recordings": rows, "cgroup_samples_sha256": files.get(group_key),
             "requested_settings": {name: settings.get(name) for name in
                                    ("jdk.ThreadPark", "jdk.JavaMonitorEnter", "jdk.JavaMonitorWait",
                                     "jdk.SocketRead", "jdk.SocketWrite", "jdk.GCPhasePause", "jdk.CPULoad")}}

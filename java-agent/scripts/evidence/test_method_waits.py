@@ -1,6 +1,7 @@
 """Method attribution keeps JFR intervals local to one recording and raw XML attempts distinct."""
 import base64
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -10,7 +11,7 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "acceptance/corpus"))
-from method_waits import analyze, junit_cases, overlap, summarize
+from method_waits import CGROUP_FIELDS, analyze, cgroup_window, junit_cases, overlap, read_cgroup_samples, summarize
 
 
 class MethodWaitTest(unittest.TestCase):
@@ -31,6 +32,18 @@ class MethodWaitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting JVM"):
             summarize([("jvm", ["37", "1200"]), ("jvm", ["37", "1300"])])
         self.assertIsNone(summarize([("jvm", ["-", "1200"])])["jvm_pid"])
+
+    def test_only_fully_contained_cgroup_samples_contribute(self):
+        text = "\t".join(CGROUP_FIELDS) + "\n"
+        for begin, end, periods, throttle, oom in [(2, 4, 2, 100, "-"), (5, 7, 4, 160, 0), (8, 9, 6, 180, 0)]:
+            text += f"{begin}\t{end}\t50\t{periods}\t1\t{throttle}\t5000\t{oom}\n"
+        rows = read_cgroup_samples(io.StringIO(text))
+        self.assertEqual(cgroup_window(rows, 3, 8), {"samples": 1, "max_sampled_memory_bytes": 5000})
+        inside = cgroup_window(rows, 2, 9)
+        self.assertEqual((inside["nr_periods_delta"], inside["throttled_usec_delta"]), (4, 80))
+        self.assertIsNone(inside["oom_kill_delta"])
+        reset = [(2, 4, 50, 2, 1, 160, 5000, 0), (5, 7, 51, 3, 1, 10, 5000, 0)]
+        self.assertIsNone(cgroup_window(reset, 2, 7)["throttled_usec_delta"])
 
     def test_socket_waits_preserve_counts_and_unknown_fields(self):
         method = base64.b64encode(b"readReport").decode()
