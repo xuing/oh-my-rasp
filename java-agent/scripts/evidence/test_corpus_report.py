@@ -187,6 +187,25 @@ class CandidateReportTest(unittest.TestCase):
         self.base["testcontainers_api"] = "1.44"
         self.assertEqual(self.report("candidate"), (True, "clean"))
 
+    def test_resource_limits_must_match_between_arms_and_at_exit(self):
+        self.base["container_limits"] = {"Memory": 4096, "NanoCpus": 1000000000}
+        self.arm["container_limits"] = {"Memory": 8192, "NanoCpus": 1000000000}
+        self.assertEqual(self.report("candidate"), (False, "different-container-limits"))
+        self.arm["container_limits"] = dict(self.base["container_limits"])
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+        self.arm["container_end_limits"] = {"Memory": 8192, "NanoCpus": 1000000000}
+        self.assertEqual(self.report("candidate"), (False, "container-limits-changed"))
+        self.arm["container_end_limits"] = dict(self.base["container_limits"])
+        self.arm["jvm_budget"] = ["-XX:ActiveProcessorCount=1"]
+        self.assertEqual(self.report("candidate"), (False, "different-jvm-budget"))
+
+    def test_host_budget_builds_memory_swap_and_cpu_args_together(self):
+        self.assertEqual(corpus.budget_docker_args({}), [])
+        args = corpus.budget_docker_args({"corpusMemoryMiB": 1024, "corpusCpus": 2, "corpusMaxApps": 1})
+        self.assertEqual(args, ["--memory", "1024m", "--memory-swap", "1024m", "--cpus", "2"])
+        self.assertEqual(corpus.budget_jvm_options({"corpusMemoryMiB": 1024, "corpusCpus": 2}),
+                         ["-XX:MaxRAM=1024m", "-XX:ActiveProcessorCount=2"])
+
     def test_agent_replaced_during_a_run_is_not_clean(self):
         self.arm["agent_changed"] = True
         self.assertEqual(self.report("candidate"), (False, "agent-changed"))

@@ -621,6 +621,13 @@ def check_run(corpus, path, selected, as_json, class_name):
                 if expected and arm in corpus.AGENT_ARMS and (summary.get("identity") or {}).get("sha256") != expected:
                     raise ValueError(f"Agent receipt does not match archived JAR: {pair}")
                 checks = {}
+                if "container.json" in index:
+                    container = json.loads((orig / "container.json").read_bytes())
+                    for field, key in (("container_limits", "limits"), ("container_end_limits", "end_limits"), ("jvm_budget", "jvm_budget")):
+                        if field in summary:
+                            checks[field + "_match"] = summary[field] == container.get(key)
+                        if key in container:
+                            summary[field] = container[key]
                 if "source-tree.json" in index or "source_tree" in summary:
                     recorded = json.loads((orig / "source-tree.json").read_bytes()) if "source-tree.json" in index else None
                     checks["source_tree_matches"] = recorded is not None and recorded == summary.get("source_tree")

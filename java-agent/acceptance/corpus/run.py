@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import fcntl
 import glob
 import contextlib
 import hashlib
@@ -224,6 +225,72 @@ def docker_api_for_tests(default: str, socket: Path) -> str:
     return maximum if version(default) > version(maximum) else default
 
 
+@functools.lru_cache(maxsize=1)
+def host_budget():
+    """Read this checkout's optional measurement budget once, so both arms use the same settings."""
+    values = {}
+    for key in ("corpusMemoryMiB", "corpusCpus", "corpusMaxApps"):
+        setting = subprocess.run(["git", "config", "--get", "ohmyrasp." + key], cwd=HERE, capture_output=True, text=True)
+        if setting.returncode == 1:
+            continue
+        setting.check_returncode()
+        raw = setting.stdout.strip()
+        if not re.fullmatch(r"[1-9][0-9]*", raw):
+            fail(f"ohmyrasp.{key} must be a positive integer")
+        values[key] = int(raw)
+    return values
+
+
+def budget_docker_args(budget):
+    args = []
+    if "corpusMemoryMiB" in budget:
+        memory = str(budget["corpusMemoryMiB"]) + "m"
+        args += ["--memory", memory, "--memory-swap", memory]
+    if "corpusCpus" in budget:
+        args += ["--cpus", str(budget["corpusCpus"])]
+    return args
+
+
+def budget_jvm_options(budget):
+    options = []
+    if "corpusMemoryMiB" in budget:
+        options.append(f"-XX:MaxRAM={budget['corpusMemoryMiB']}m")
+    if "corpusCpus" in budget:
+        options.append(f"-XX:ActiveProcessorCount={budget['corpusCpus']}")
+    return options
+
+
+@contextlib.contextmanager
+def measurement_slot(cache, limit):
+    if limit is None:
+        yield
+        return
+    folder = cache / ".corpus-cli-locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    while True:
+        for i in range(limit):
+            with (folder / f"active-{i}.slot").open("a") as slot:
+                try:
+                    fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                yield
+                return
+        time.sleep(1)
+
+
+def container_limits(info):
+    config = info["HostConfig"]
+    return {k: config.get(k) for k in ("Memory", "MemorySwap", "NanoCpus", "PidsLimit", "CpusetCpus")}
+
+
+def workload_entrypoint(timeout_s):
+    # The host collects thread/JFR diagnostics at its deadline. If the collector disappears, the
+    # container still has a later deadline of its own. Minimal images can use the host timer alone.
+    return ('unset MAVEN_CONFIG; if command -v timeout >/dev/null 2>&1; then '
+            f'exec timeout -k 10 {timeout_s + 30} bash -c "$CORPUS_COMMAND"; fi; exec bash -c "$CORPUS_COMMAND"')
+
+
 def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, str], src: Path, out: Path,
                agent: Path | None, timeout_s: int, archive=None) -> dict:
     home = CACHE / "home" / app["name"]
@@ -236,6 +303,10 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
             "-e", "HOME=/work/home", "-e", "USER=corpus", "-e", "LOGNAME=corpus",
             "-e", "GRADLE_USER_HOME=/work/home/.gradle",
             "-e", f"CORPUS_COMMAND={command}"]
+    budget = host_budget()
+    jvm_budget = budget_jvm_options(budget)
+    if jvm_budget:
+        env = {**env, "JAVA_TOOL_OPTIONS": " ".join([env["JAVA_TOOL_OPTIONS"], *jvm_budget])}
     client_api = app.get("testcontainers_api", "") if phase == "test" else ""
     if app["docker_socket"] is True or (app["docker_socket"] == "test" and phase == "test"):
         sock = Path("/var/run/docker.sock")
@@ -249,8 +320,10 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
         args += ["-v", f"{listener}:/ohmyrasp/observer:ro", "-e", platform_ids.OUT_ENV + "=/ohmyrasp/out/junit-platform"]
     if agent is not None:
         args += ["-v", f"{agent}:/ohmyrasp/agent.jar:ro"]
-    entrypoint = 'unset MAVEN_CONFIG; exec bash -c "$CORPUS_COMMAND"'
+    entrypoint = workload_entrypoint(timeout_s)
     if archive:
+        args += ["--label", f"io.ohmyrasp.corpus.run={archive.path.name}",
+                 "--label", f"io.ohmyrasp.corpus.app={app['name']}", "--label", f"io.ohmyrasp.corpus.arm={marker}"]
         diagnostics = out / "jvm"
         diagnostics.mkdir()
         args += ["-v", f"{archive.path / 'collector/jvm-observe.sh'}:/ohmyrasp/observe.sh:ro"]
@@ -269,7 +342,7 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
     for key, value in env.items():
         args += ["-e", f"{key}={value}"]
     image_id = user_image(app["image"], app.get("chromium", False), app.get("toolchain", "base"))
-    args += [*app["docker_args"], image_id, "-c", entrypoint]
+    args += [*app["docker_args"], *budget_docker_args(budget), image_id, "-c", entrypoint]
     console = out / f"{phase}.console.log"
     started = time.monotonic()
     timed_out = False
@@ -279,12 +352,12 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
         # platform manifest. Ask the engine which manifest this container actually uses.
         info = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]
         manifest = (info.get("ImageManifestDescriptor") or {}).get("digest")
+        limits = container_limits(info)
         if archive:
             archive.record_image(image_id, manifest)
-            config = info["HostConfig"]
             metadata = {"id": container, "image_id": image_id, "image_manifest": manifest,
                         "hostname": info["Config"]["Hostname"], "platform": info.get("Platform"),
-                        "limits": {k: config.get(k) for k in ("Memory", "MemorySwap", "NanoCpus", "PidsLimit", "CpusetCpus")},
+                        "limits": limits, "jvm_budget": jvm_budget,
                         "jvm_options": env["JAVA_TOOL_OPTIONS"], "phase": phase, "arm": marker}
             (out / "container.json").write_text(json.dumps(metadata, indent=2) + "\n")
             started = time.monotonic()
@@ -302,13 +375,17 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
                         pass
                 subprocess.run(["docker", "kill", container], capture_output=True)
                 code = process.wait()
+        final_info = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]
+        end_limits = container_limits(final_info)
         if archive:
-            state = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]["State"]
+            state = final_info["State"]
+            metadata["end_limits"] = end_limits
             metadata["state"] = {k: state.get(k) for k in ("StartedAt", "FinishedAt", "ExitCode", "OOMKilled", "Error")}
             (out / "container.json").write_text(json.dumps(metadata, indent=2) + "\n")
     finally:
         subprocess.run(["docker", "rm", "-f", "-v", container], check=True, stdout=subprocess.DEVNULL)
-    return {"image_id": image_id, "image_manifest": manifest, "testcontainers_api": client_api, "exit_code": code, "timed_out": timed_out,
+    return {"container_limits": limits, "container_end_limits": end_limits, "jvm_budget": jvm_budget,
+            "image_id": image_id, "image_manifest": manifest, "testcontainers_api": client_api, "exit_code": code, "timed_out": timed_out,
             "seconds": round(time.monotonic() - started, 1), "console": str(console)}
 
 
@@ -626,6 +703,12 @@ def load_arm(name: str, arm: str) -> tuple[dict, dict[str, str]] | None:
     if not (out / "summary.json").exists():
         return None
     summary = json.loads((out / "summary.json").read_text())
+    container = out / "container.json"
+    if container.is_file():
+        observed = json.loads(container.read_text())
+        for field, key in (("container_limits", "limits"), ("container_end_limits", "end_limits"), ("jvm_budget", "jvm_budget")):
+            if key in observed:
+                summary[field] = observed[key]
     if "test_fork_crashed" not in summary:
         _, summary["test_fork_crashed"] = scan_console(out / "test.console.log")
     if arm in AGENT_ARMS and "startup_versions" not in summary["agent"]:
@@ -725,6 +808,13 @@ def compare(app: dict, arm: str) -> dict | None:
           or base_summary.get("capture_signature") != summary.get("capture_signature")
           or base_summary.get("quiet_jfr_startup", False) != summary.get("quiet_jfr_startup", False)):
         verdict = "different-jvm-capture"
+    elif any(arm_info.get("container_limits") != arm_info.get("container_end_limits", arm_info.get("container_limits"))
+             for arm_info in (base_summary, summary)):
+        verdict = "container-limits-changed"
+    elif base_summary.get("container_limits") != summary.get("container_limits"):
+        verdict = "different-container-limits"
+    elif base_summary.get("jvm_budget", []) != summary.get("jvm_budget", []):
+        verdict = "different-jvm-budget"
     elif summary.get("agent_changed"):
         verdict = "agent-changed"
     elif not base_image or not arm_image:
@@ -935,6 +1025,7 @@ def main() -> None:
         archive = Archive(root, MANIFEST, agent if any(a in AGENT_ARMS for a in arms) else None,
                           options.app, arms, jfr=jfr)
         archive.meta["label"] = options.label
+        archive.meta["host_budget"] = host_budget()
         if options.fresh_prepare:
             archive.meta["fresh_prepare_requested"] = True
         archive.meta["runner_head"] = git("rev-parse", "HEAD", cwd=HERE)
@@ -948,7 +1039,7 @@ def main() -> None:
             import platform_ids
             platform_ids.built_listener()
         for name in options.app:
-            with lock_app(name, RESULTS, CACHE), contextlib.ExitStack() as temporary:
+            with lock_app(name, RESULTS, CACHE), measurement_slot(CACHE, host_budget().get("corpusMaxApps")), contextlib.ExitStack() as temporary:
                 app = apps[name]
                 cached = checkout(app)
                 src = cached

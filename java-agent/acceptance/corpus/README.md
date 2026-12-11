@@ -43,6 +43,18 @@ The one-second process sampler can miss short-lived launchers. Agent startup eve
 
 For workloads whose child Java processes use stdout as application data, `quiet_jfr_startup` disables the recorder's startup announcement. Enable it only when all measured JVMs support the `jfr+startup` logging tags (the JDK 17+ HotSpot corpus toolchains). The recordings remain in the archive. Each arm records this setting and the comparison checks that they match.
 
+### Shared host resources
+
+A shared test host can assign a memory budget in MiB, a CPU quota and a limit on concurrently measured applications through local Git configuration. Set the values for that host:
+
+```sh
+git config --local ohmyrasp.corpusMemoryMiB "$MEMORY_MIB"
+git config --local ohmyrasp.corpusCpus "$CPU_COUNT"
+git config --local ohmyrasp.corpusMaxApps "$APP_COUNT"
+```
+
+The runner reads these settings once per invocation. They apply to the preparation and test containers. Database and other sibling containers created by a workload use their own limits. The memory value also caps memory plus swap at the same amount. HotSpot receives matching MaxRAM and ActiveProcessorCount settings so that JVM ergonomics and build worker counts reflect the budget on JDKs that otherwise see host resources. The concurrent application slots are shared by runners using the same corpus cache. Each arm records the Docker limits at startup and exit. A change between these observations or a difference between arms gets its own comparison verdict. Older records with only a startup observation support the between-arm comparison. On images with `timeout`, the test command also has a deadline inside the container. It gives the host an additional 30 seconds to collect diagnostics if needed. Archived containers carry the run, application and arm as Docker labels.
+
 ### Automatic application verification
 
 Once the baseline and block arms of an application are committed, the runner rechecks their saved evidence in a fresh local verifier before moving on. The per-application `verification.json` binds the candidate, workload and both phase manifests to the parser fingerprint. The archive also keeps `verification.<fingerprint>.json` so that rechecking with another parser preserves the earlier result. The run state in a receipt is the state at verification time. Another application in the same run can still be collecting or can later fail.
