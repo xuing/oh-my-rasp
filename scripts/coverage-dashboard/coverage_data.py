@@ -212,18 +212,24 @@ def ledger(repo, alias, inventory):
 
 
 def runner_summaries(archive, report_dirs):
+    from archive_ci_summaries import archived_summaries
+
+    saved = []
     if report_dirs is None:
         roots = list(Path.home().glob(".cache/oh-my-rasp*/runs"))
         if archive.name == "evidence" or (archive / "candidates").is_dir():
             roots.append(archive.parent / "cache/build-and-test/runs")
+            saved = archived_summaries(archive.parent / "history")
     else:
         roots = report_dirs
     return sorted(
-        {file.resolve() for root in roots for file in root.glob("*/summary.json")}
+        set(saved) | {file.resolve() for root in roots for file in root.glob("*/summary.json")}
     )
 
 
 def case_evidence(names, summaries, inventory, alias):
+    from archive_ci_summaries import verified_provenance
+
     cases = {
         s: {
             "id": script_id(s),
@@ -269,7 +275,11 @@ def case_evidence(names, summaries, inventory, alias):
             digest = hashlib.sha256(raw).hexdigest()
             # Migrations and old runner caches can retain byte-identical copies. Distinct
             # summaries may share a run ID, script and timestamp across shards.
-            if digest in seen_contents:
+            duplicate = digest in seen_contents
+            hosted = None
+            if f.parent.parent.parent.name == "github-actions" and f.parent.name.startswith("artifact-"):
+                hosted = verified_provenance(f)
+            if duplicate and not hosted:
                 continue
             seen_contents.add(digest)
             d = json.loads(raw)
@@ -285,6 +295,13 @@ def case_evidence(names, summaries, inventory, alias):
                 )
                 state = row.get("status")
                 if s not in cases or state not in STATUS:
+                    continue
+                if hosted:
+                    cases[s].setdefault("hosted", {})[str(hosted["artifact"])] = {
+                        "run": hosted["run"], "repository": hosted["repository"], "commit": hosted["head_sha"],
+                        "shard": meta["shard"], "status": state,
+                    }
+                if duplicate:
                     continue
                 h = row.get("agent_sha256", meta.get("agent_sha256"))
                 h = h if valid_sha(h) else "historical"

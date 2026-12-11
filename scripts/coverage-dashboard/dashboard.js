@@ -1032,6 +1032,16 @@ function attemptCards(rows, extra) {
     )
     .join("");
 }
+function hostedCaseRuns(receipts) {
+  const rows = Object.values(receipts || {}).sort((a, b) => b.run - a.run);
+  if (!rows.length) return "";
+  return box("GitHub Actions 历史运行", rows.map((r) =>
+    '<div class="record"><a target="_blank" rel="noopener noreferrer" href="https://github.com/' +
+    E(r.repository) + '/actions/runs/' + E(r.run) + '">运行 #' + E(r.run) + '</a> ' +
+    '<span class="mono">' + E(short(r.commit)) + '</span> · 分片 ' + E(r.shard) + ' ' +
+    pill(statusWord[r.status] || r.status, r.status === "passed" ? "good" : "caution") + "</div>"
+  ).join(""));
+}
 function caseBlock(id, withTargets = false) {
   const c = D.cases[id];
   let table = "";
@@ -1080,6 +1090,7 @@ function caseBlock(id, withTargets = false) {
         )
       : "") +
     (table || '<p class="hint">缺少该场景的运行汇总。</p>') +
+    hostedCaseRuns(c.hosted) +
     casePolicyDetail(id) +
     (c.observations.length
       ? "<h3>历史事件（未绑定候选）</h3>" +

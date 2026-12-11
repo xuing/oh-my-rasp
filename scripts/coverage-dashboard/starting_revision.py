@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 
 from coverage_data import runner_summaries
+from archive_ci_summaries import archived_summaries
 from offline_acceptance import policy_table, policy_key, read_bound
 import policy_comparison
 from recover_advisory_inputs import CASE, NAMES, fingerprint
@@ -44,6 +45,29 @@ def historical_rows(files, cases):
     return len(seen), sources
 
 
+def hosted_cohort(files, cases, commit):
+    """Require exactly one fingerprint-matched outcome per original script across a complete shard set."""
+    outcomes = {}
+    indices = set()
+    totals = set()
+    for path in files:
+        report = json.loads(path.read_bytes())
+        index, total = map(int, report["meta"]["shard"].split("/"))
+        if index in indices or not commit.startswith(report["meta"]["git_head"]):
+            raise ValueError("Repeated shard or different baseline commit")
+        indices.add(index)
+        totals.add(total)
+        for row in report["results"]:
+            name = row["script"].removeprefix("java-agent/acceptance/").removeprefix("vulhub/")
+            if (name in outcomes or name not in cases or row.get("fingerprint") != cases[name]["fingerprints"]["starting_revision"]
+                    or row["status"] not in ("passed", "failed")):
+                raise ValueError("Duplicate, unbound or unfinished baseline case: " + name)
+            outcomes[name] = row["status"]
+    if len(totals) != 1 or indices != set(range(1, max(totals) + 1)) or outcomes.keys() != cases.keys():
+        raise ValueError("Hosted shards do not cover the complete original roster")
+    return dict(shards=len(indices), cases=len(outcomes), statuses=dict(Counter(outcomes.values())))
+
+
 def compare(args):
     original = packages(args.reference)
     current = packages(args.candidate)
@@ -71,7 +95,20 @@ def compare(args):
             raise ValueError("Original script or package set no longer matches the handoff")
         cases[name] = dict(script_sha256=script_sha, fingerprints=fingerprints, matches={k: [] for k in variants},
                            original_runner_status=observations["original_runner_status"])
-    scanned, sources = historical_rows(runner_summaries(args.candidate.parents[1], args.runs_dir), cases)
+    archive = args.candidate.parents[1]
+    hosted = None
+    if args.actions_run is not None:
+        history = archive.parent / "history"
+        files = archived_summaries(history, args.actions_run)
+        hosted = hosted_cohort(files, cases, commit)
+        snapshots = [json.loads(p.read_bytes()) for p in
+                     (history / "github-actions" / str(args.actions_run)).glob("attempt-*.json")]
+        if not snapshots or any(s["id"] != args.actions_run or s["head_sha"] != commit for s in snapshots):
+            raise ValueError("Missing matching Actions run metadata")
+        hosted.update(run=args.actions_run, url=snapshots[0]["html_url"], single_attempt=max(s["run_attempt"] for s in snapshots) == 1)
+    else:
+        files = runner_summaries(archive, args.runs_dir)
+    scanned, sources = historical_rows(files, cases)
     counts = {}
     for variant in variants:
         matches = [r["matches"][variant] for r in cases.values() if r["matches"][variant]]
@@ -90,7 +127,7 @@ def compare(args):
                    for i, outcome in table.items() if outcome != after[key][i]}
         if changed:
             differences[key] = changed
-    return dict(reference_revision=commit, packages=variants, recovery_sha256=recovery_sha, cases=cases,
+    return dict(reference_revision=commit, hosted_cohort=hosted, packages=variants, recovery_sha256=recovery_sha, cases=cases,
                 unique_summaries_scanned=scanned, matched_summaries=sources, fingerprints=counts,
                 starting_revision_to_handoff=dict(status_pairs), projected_policy_scenarios=8 * len(keys),
                 changed_policy_scenarios=sum(len(row) for row in differences.values()), differences=differences)
@@ -101,6 +138,8 @@ if __name__ == "__main__":
     parser.add_argument("--reference", required=True, type=Path, help="Sealed build of the original clean revision")
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--repository", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--runs-dir", type=Path, action="append", help="Search a particular runner runs directory (repeatable)")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--actions-run", type=int, help="Require a complete, fingerprint-matched imported CI run")
+    selection.add_argument("--runs-dir", type=Path, action="append", help="Search a particular runner runs directory (repeatable)")
     parser.add_argument("--java", default="java")
     print(json.dumps(compare(parser.parse_args()), indent=2, sort_keys=True))

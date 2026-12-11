@@ -122,3 +122,7 @@ python3 scripts/coverage-dashboard/package_policy.py "$PACK" --candidate "$CANDI
 ```
 
 Each JVM reports its runtime version and evaluates the selected build's rule registry and policy outcomes for its own engine family. The report identifies changed conditions, affected cases and cases without retained finding inputs. Use `--case` to select an individual application, advisory or supplemental workload. The package check shares the offline time limit. The command reports agreement, differences, missing evidence and execution errors through the exit statuses listed by its [CLI](package_policy.py) with `--help`. These decisions begin after a finding has been classified; the application behavior and end-to-end advisory receipts are tracked separately.
+
+### Retain existing CI reports
+
+Use [the Actions report importer](archive_ci_summaries.py) with `--repo OWNER/REPO --run RUN_ID --expected-head COMMIT --history HISTORY_DIR`. It reads completed runs with the local GitHub CLI. It verifies each report artifact's GitHub SHA-256, repository run and commit, and compares the dated summary with its `latest` copy when present. The private project history keeps the original ZIP, one extracted summary and their provenance. Default discovery checks their bindings again before including the summaries. Explicit `--runs-dir` selections keep their own scope. Pass `--actions-run RUN_ID` to the starting-revision comparison to require unique shards, a complete original roster and matching script and package fingerprints before aggregating the individual outcomes.
