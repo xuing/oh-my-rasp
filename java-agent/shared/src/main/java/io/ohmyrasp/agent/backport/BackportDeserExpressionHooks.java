@@ -283,14 +283,14 @@ final class BackportDeserExpressionHooks {
 
   static void beforeJavaCompilationSource(String compiler, Object source) {
     if (inactive()) return;
-    if (RaspRuntime.detectionOff()) return;
+    if (RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
     long started = System.nanoTime();
     emitJavaCompilationFinding(classifyJavaCompilation(compiler, javaSourceText(source)), started);
   }
 
   static void beforeJavaCompilationUnits(String compiler, Object units) {
     if (inactive()) return;
-    if (RaspRuntime.detectionOff()) return;
+    if (RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
     List<String> sources = javaSourceTexts(units);
     for (String source : sources) {
       long started = System.nanoTime();

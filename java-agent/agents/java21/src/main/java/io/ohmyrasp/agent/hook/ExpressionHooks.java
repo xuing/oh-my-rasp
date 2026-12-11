@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.detect.CodeExecutionDetector;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.runtime.AgentRuntime;
 
 /**
  * Expression-language, Java-compilation, script-eval, and native-library hook internals delegated
@@ -72,7 +73,7 @@ final class ExpressionHooks {
   }
 
   static void beforeJavaCompilationSource(String compiler, Object source) {
-    if (HookEmission.detectionDisabled()) {
+    if (HookEmission.detectionDisabled() || !AgentRuntime.get().isAlgorithmEnabled("java_compile_runtime")) {
       return;
     }
     long started = System.nanoTime();
@@ -88,7 +89,7 @@ final class ExpressionHooks {
   }
 
   static void beforeJavaCompilationUnits(String compiler, Object units) {
-    if (HookEmission.detectionDisabled()) {
+    if (HookEmission.detectionDisabled() || !AgentRuntime.get().isAlgorithmEnabled("java_compile_runtime")) {
       return;
     }
     long started = System.nanoTime();
