@@ -209,6 +209,18 @@ def ledger(repo, alias, inventory):
     return targets, groups, cases
 
 
+def runner_summaries(archive, report_dirs):
+    if report_dirs is None:
+        roots = list(Path.home().glob(".cache/oh-my-rasp*/runs"))
+        if archive.name == "evidence" or (archive / "candidates").is_dir():
+            roots.append(archive.parent / "cache/build-and-test/runs")
+    else:
+        roots = report_dirs
+    return sorted(
+        {file.resolve() for root in roots for file in root.glob("*/summary.json")}
+    )
+
+
 def case_evidence(names, summaries, inventory, alias):
     cases = {
         s: {
@@ -247,11 +259,17 @@ def case_evidence(names, summaries, inventory, alias):
                     for k, count in sorted(counts.items())
                 ]
             )
-    seen, invalid = set(), 0
+    seen_contents = set()
+    invalid = 0
     for f in summaries:
         try:
             raw = f.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
+            # Migrations and old runner caches can retain byte-identical copies. Distinct
+            # summaries may share a run ID, script and timestamp across shards.
+            if digest in seen_contents:
+                continue
+            seen_contents.add(digest)
             d = json.loads(raw)
             meta = d["meta"]
             run_id = str(meta["run_id"])
@@ -268,11 +286,6 @@ def case_evidence(names, summaries, inventory, alias):
                     continue
                 h = row.get("agent_sha256", meta.get("agent_sha256"))
                 h = h if valid_sha(h) else "historical"
-                # run_id alone is not unique across different runner cache directories.
-                identity = (f.resolve(), s, h)
-                if identity in seen:
-                    continue
-                seen.add(identity)
                 a = cases[s]["receipts"].setdefault(
                     h, {"counts": {}, "latest": "", "last": [], "files": []}
                 )
@@ -389,14 +402,7 @@ class DashboardData:
             if RUN.fullmatch(f.name.removesuffix("-offline.json"))
         )
         others = self.candidate_files("fix*/corpus-progress.json")
-        roots = (
-            self.report_dirs
-            if self.report_dirs is not None
-            else Path.home().glob(".cache/oh-my-rasp*/runs")
-        )
-        summaries = sorted(
-            {p.resolve() for root in roots for p in root.glob("*/summary.json")}
-        )
+        summaries = runner_summaries(self.archive, self.report_dirs)
         index = self.archive / "jvm-evidence/index.sqlite3"
         manifests = sorted(
             f for f in index.parent.glob("*/run.json") if RUN.fullmatch(f.parent.name)
