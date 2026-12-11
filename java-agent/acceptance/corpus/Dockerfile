@@ -5,6 +5,11 @@ FROM ${BASE} AS base
 FROM base AS ping
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends iputils-ping && rm -rf /var/lib/apt/lists/*
+FROM base AS xvfb
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xvfb xauth libx11-6 libxext6 libxrender1 libxtst6 libxi6 && rm -rf /var/lib/apt/lists/*
+
 FROM base AS chromium
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       default-jdk-headless chromium-driver ca-certificates curl git unzip && rm -rf /var/lib/apt/lists/*

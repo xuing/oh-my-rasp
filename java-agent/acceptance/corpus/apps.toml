@@ -327,8 +327,9 @@ repo = "https://github.com/apache/cxf.git"
 ref = "9c143cb41394530b1c5af96cebe53c9915435b5f"
 image = "maven:3.9.11-eclipse-temurin-17"
 java = 17
+toolchain = "xvfb"
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Dmaven.test.skip.exec=true -pl rt/frontend/jaxrs,rt/transports/http,systests/jaxrs,systests/jaxws -am install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl rt/frontend/jaxrs,rt/transports/http,systests/jaxrs,systests/jaxws test"
+test = "xvfb-run -a mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl rt/frontend/jaxrs,rt/transports/http,systests/jaxrs,systests/jaxws test"
 timeout_minutes = 45
 min_tests = 300
 

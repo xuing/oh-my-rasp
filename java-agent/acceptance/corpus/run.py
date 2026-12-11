@@ -121,7 +121,7 @@ def load_apps() -> dict[str, dict]:
         quiet_jfr = entry.get("quiet_jfr_startup", False)
         if not isinstance(quiet_jfr, bool) or (quiet_jfr and entry["java"] < 17):
             fail(f"apps.toml: app {entry['name']}: quiet_jfr_startup requires a JDK 17+ workload")
-        if entry.get("toolchain", "base") not in ("base", "chromium", "ping"):
+        if entry.get("toolchain", "base") not in ("base", "chromium", "ping", "xvfb"):
             fail(f"apps.toml: app {entry['name']}: unknown corpus image toolchain")
         if entry.get("chromium") and entry.get("toolchain", "chromium") != "chromium":
             fail(f"apps.toml: app {entry['name']}: conflicting Chromium and toolchain settings")
