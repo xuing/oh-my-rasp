@@ -103,6 +103,7 @@ class AcceptanceTest(unittest.TestCase):
         case = result["cases"]["app/report"]
         self.assertEqual("worker-options-mismatch", case["behavior"])
         self.assertEqual(1, case["reference_worker_options"]["block"]["worker_jvms"])
+        self.assertEqual(1, case["reference_worker_options"]["block"]["other_entrypoint_jvms"])
         self.assertEqual(0, case["reference_worker_options"]["block"]["candidate_option"])
         self.assertEqual({"unreadable": 1}, case["reference_worker_options"]["block"]["unavailable"])
         self.jar.write_bytes(b"new jar")
@@ -114,6 +115,12 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual((2, 1), (view["worker_jvms"], view["mismatched_workers"]))
         with self.assertRaises(ValueError):
             replay.worker_options.summarize("block", [rows[0], rows[1].replace("\t20\t","\t10\t")])
+
+    def test_recorded_jvm_with_missing_entrypoint_is_distinct_from_an_unreadable_recording(self):
+        view = replay.worker_options.summarize("block", ["17\t19500\tunknown\ttrue\tfalse\ttrue", "unreadable"])
+        self.assertEqual(0, view["worker_jvms"])
+        self.assertEqual(1, view["unknown_entrypoint_jvms"])
+        self.assertEqual({"unreadable": 1}, view["unavailable"])
 
     def test_tamper_fails_before_replay(self):
         path = self.root / ("0" * 64 + ".json")

@@ -30,7 +30,9 @@ def summarize(arm, rows):
         identities[identity] = value
     workers = [v for v in identities.values() if v[0] in ROLES]
     protected = arm == "block"
-    return dict(recordings=len(rows), unavailable=dict(unavailable), worker_jvms=len(workers),
+    return dict(recordings=len(rows), unavailable=dict(unavailable),
+                unknown_entrypoint_jvms=sum(v[0] == "unknown" for v in identities.values()),
+                other_entrypoint_jvms=sum(v[0] == "other" for v in identities.values()), worker_jvms=len(workers),
                 worker_roles=dict(Counter(w[0] for w in workers)), candidate_option=sum(w[1] for w in workers),
                 mismatched_workers=sum((w[1], w[2], w[3]) != (protected, not protected, protected) for w in workers))
 

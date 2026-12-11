@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Compare a clean starting revision with a candidate using retained runner receipts and normalized policy inputs."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+
+from coverage_data import runner_summaries
+from offline_acceptance import policy_table, policy_key, read_bound
+import policy_comparison
+from recover_advisory_inputs import CASE, NAMES, fingerprint
+
+
+def packages(folder):
+    build = json.loads((folder / "build.json").read_bytes())
+    for name in (*NAMES, "ohmyrasp-agent-all.jar"):
+        path = folder / name if name == "ohmyrasp-agent-all.jar" else folder / "jars" / name
+        read_bound(path, build["package_sha256"][name])
+    return build
+
+
+def historical_rows(files, cases):
+    sources = {}
+    seen = set()
+    for path in files:
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        report = json.loads(data)
+        for item in report["results"]:
+            name = item["script"].removeprefix("java-agent/acceptance/").removeprefix("vulhub/")
+            if name not in cases:
+                continue
+            case = cases[name]
+            for variant, value in case["fingerprints"].items():
+                if value == item.get("fingerprint"):
+                    case["matches"][variant].append(dict(summary_sha256=digest, run=report["meta"]["run_id"],
+                                                         status=item["status"], exit_code=item.get("exit_code")))
+                    sources[digest] = str(path)
+    return len(seen), sources
+
+
+def compare(args):
+    original = packages(args.reference)
+    current = packages(args.candidate)
+    path = args.candidate / "checks/retained-policy-comparison/comparison.json"
+    digest, meta = policy_comparison.read(path, lambda n: n, set(), {})
+    if digest != current["package_sha256"]["ohmyrasp-agent-all.jar"]:
+        raise ValueError("Policy corpus and candidate differ")
+    doc = json.loads(read_bound(path, meta["reportSha"]))
+    recovery_sha = doc["recovery_sha256"]
+    recovery = json.loads(read_bound(path.parent.parent / "advisory-observations" / (recovery_sha + ".json"), recovery_sha))
+    commit = original["git_commit"]
+    if commit != recovery["source_revision"]:
+        raise ValueError("Select the clean Git revision of the original handoff scripts")
+    variants = {"starting_revision": original["package_sha256"], "handoff": recovery["historical_packages"],
+                "candidate": current["package_sha256"]}
+    cases = {}
+    for name, observations in doc["cohort"].items():
+        if not CASE.fullmatch(name):
+            raise ValueError("Unexpected script identifier")
+        script = subprocess.check_output(["git", "-C", args.repository, "show", commit + ":java-agent/acceptance/vulhub/" + name])
+        script_sha = hashlib.sha256(script).hexdigest()
+        fingerprints = {k: fingerprint(script, jars) for k, jars in variants.items()}
+        saved = recovery["cases"][name]
+        if saved["script_sha256"] != script_sha or saved["fingerprint"] != fingerprints["handoff"]:
+            raise ValueError("Original script or package set no longer matches the handoff")
+        cases[name] = dict(script_sha256=script_sha, fingerprints=fingerprints, matches={k: [] for k in variants},
+                           original_runner_status=observations["original_runner_status"])
+    scanned, sources = historical_rows(runner_summaries(args.candidate.parents[1], args.runs_dir), cases)
+    counts = {}
+    for variant in variants:
+        matches = [r["matches"][variant] for r in cases.values() if r["matches"][variant]]
+        counts[variant] = dict(distinct_cases=len(matches),
+                               statuses=dict(Counter(x["status"] for group in matches for x in group)))
+    status_pairs = Counter()
+    for row in cases.values():
+        statuses = sorted({r["status"] for r in row["matches"]["starting_revision"]})
+        status_pairs[("+".join(statuses) or "no-matching-receipt") + " -> " + row["original_runner_status"]] += 1
+    keys = {policy_key(v["rule"], v["basis"]) for row in doc["cohort"].values() for v in row["observations"]}
+    before = policy_table(args.java, (args.reference / "ohmyrasp-agent-all.jar").resolve(), keys)
+    after = policy_table(args.java, (args.candidate / "ohmyrasp-agent-all.jar").resolve(), keys)
+    differences = {}
+    for key, table in before.items():
+        changed = {i: {"starting_revision": outcome, "candidate": after[key][i]}
+                   for i, outcome in table.items() if outcome != after[key][i]}
+        if changed:
+            differences[key] = changed
+    return dict(reference_revision=commit, packages=variants, recovery_sha256=recovery_sha, cases=cases,
+                unique_summaries_scanned=scanned, matched_summaries=sources, fingerprints=counts,
+                starting_revision_to_handoff=dict(status_pairs), projected_policy_scenarios=8 * len(keys),
+                changed_policy_scenarios=sum(len(row) for row in differences.values()), differences=differences)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", required=True, type=Path, help="Sealed build of the original clean revision")
+    parser.add_argument("--candidate", required=True, type=Path)
+    parser.add_argument("--repository", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--runs-dir", type=Path, action="append", help="Search a particular runner runs directory (repeatable)")
+    parser.add_argument("--java", default="java")
+    print(json.dumps(compare(parser.parse_args()), indent=2, sort_keys=True))
