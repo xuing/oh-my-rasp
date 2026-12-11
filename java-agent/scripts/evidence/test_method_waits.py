@@ -32,6 +32,15 @@ class MethodWaitTest(unittest.TestCase):
             summarize([("jvm", ["37", "1200"]), ("jvm", ["37", "1300"])])
         self.assertIsNone(summarize([("jvm", ["-", "1200"])])["jvm_pid"])
 
+    def test_socket_waits_preserve_counts_and_unknown_fields(self):
+        method = base64.b64encode(b"readReport").decode()
+        frames = method + ":41"
+        result = summarize([("wait", ["jdk.SocketRead", "1", "9", "5", frames, "17", "750", "false"]),
+                            ("wait", ["jdk.SocketWrite", "10", "20", "5", frames, "19", "-", "-"])])
+        read, write = result["waits"]
+        self.assertEqual((read["socket_bytes"], read["socket_timeout_ms"], read["end_of_stream"]), (17, 750, False))
+        self.assertEqual((write["socket_bytes"], write["socket_timeout_ms"], write["end_of_stream"]), (19, None, None))
+
     def test_junit_display_name_is_exact_and_repeated_attempts_are_retained(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "junit.zip"

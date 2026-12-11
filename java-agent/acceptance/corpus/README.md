@@ -91,7 +91,7 @@ The checker verifies recorded digests and recomputes startup, detection and test
 
 A new parser or offline check can use the same saved inputs. Whether a *different* agent would have blocked an operation or changed an HTTP response still requires an appropriate execution with that agent.
 
-To investigate a stalled test, query the sealed recordings for waits containing its exact class and method on the recorded stack:
+To investigate a stalled test, query the sealed recordings for waits containing its exact class and method on the recorded stack. The profile requests monitor waits and socket reads and writes lasting at least 20 ms. When the recording supplies them, the offline result includes the transfer size, read timeout and end-of-stream flag. It omits network addresses and application data.
 
 ```sh
 python3 java-agent/acceptance/corpus/method_waits.py "$RUN" --app "$APP" --arm block \

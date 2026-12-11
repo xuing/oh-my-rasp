@@ -52,12 +52,22 @@ public final class JfrWaitReader {
                     case "jdk.ThreadPark":
                     case "jdk.JavaMonitorEnter":
                     case "jdk.JavaMonitorWait":
+                    case "jdk.SocketRead":
+                    case "jdk.SocketWrite":
                         String sites = matchingFrames(event.getStackTrace(), owner, method);
                         if (sites != null) {
                             RecordedThread thread = event.getThread();
-                            System.out.printf("wait\t%d\t%s\t%d\t%d\t%d\t%s%n", index, type,
+                            System.out.printf("wait\t%d\t%s\t%d\t%d\t%d\t%s", index, type,
                                     nanos(event.getStartTime()), nanos(event.getEndTime()),
                                     thread == null ? -1 : thread.getJavaThreadId(), sites);
+                            if (type.equals("jdk.SocketRead") || type.equals("jdk.SocketWrite")) {
+                                String bytes = type.equals("jdk.SocketRead") ? "bytesRead" : "bytesWritten";
+                                System.out.printf("\t%s\t%s\t%s",
+                                        event.hasField(bytes) ? Long.toString(event.getLong(bytes)) : "-",
+                                        event.hasField("timeout") ? Long.toString(event.getDuration("timeout").toMillis()) : "-",
+                                        event.hasField("endOfStream") ? Boolean.toString(event.getBoolean("endOfStream")) : "-");
+                            }
+                            System.out.println();
                         }
                         break;
                     default:

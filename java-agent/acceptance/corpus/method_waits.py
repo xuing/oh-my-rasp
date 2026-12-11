@@ -39,13 +39,21 @@ def summarize(events):
             if math.isfinite(jvm) and math.isfinite(machine):
                 cpu.append((stamp, jvm, machine))
         elif kind == "wait":
-            event_type, start, end, thread, sites = values
+            event_type, start, end, thread, sites, *socket = values
             frames = []
             for site in sites.split(","):
                 name, line = site.split(":")
                 frames.append({"method": base64.b64decode(name, validate=True).decode(), "line": int(line)})
-            waits.append({"event": event_type, "start_ns": int(start), "end_ns": int(end),
-                          "java_thread_id": int(thread), "source_frames": frames})
+            wait = {"event": event_type, "start_ns": int(start), "end_ns": int(end),
+                    "java_thread_id": int(thread), "source_frames": frames}
+            if socket:
+                size, timeout, eof = socket
+                if event_type not in ("jdk.SocketRead", "jdk.SocketWrite") or eof not in ("-", "true", "false"):
+                    raise ValueError("Unexpected socket observation")
+                wait.update(socket_bytes=None if size == "-" else int(size),
+                            socket_timeout_ms=None if timeout == "-" else int(timeout),
+                            end_of_stream=None if eof == "-" else eof == "true")
+            waits.append(wait)
         else:
             raise ValueError(f"Unknown recording reader result {kind!r}")
     if len(identities) > 1:
@@ -145,7 +153,7 @@ def analyze(folder, app, arm, owner, method, display, java):
             "junit_name": display, "junit_matches": xml, "recordings": rows,
             "requested_settings": {name: settings.get(name) for name in
                                    ("jdk.ThreadPark", "jdk.JavaMonitorEnter", "jdk.JavaMonitorWait",
-                                    "jdk.GCPhasePause", "jdk.CPULoad")}}
+                                    "jdk.SocketRead", "jdk.SocketWrite", "jdk.GCPhasePause", "jdk.CPULoad")}}
 
 
 if __name__ == "__main__":
