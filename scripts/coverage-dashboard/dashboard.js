@@ -656,7 +656,7 @@ function attempts(id) {
     )
     .join("");
 }
-function caseBlock(id) {
+function caseBlock(id, withTargets = false) {
   const c = D.cases[id];
   let table = "";
   for (const [key, a] of Object.entries(c.receipts).sort(([a], [b]) =>
@@ -697,6 +697,11 @@ function caseBlock(id) {
       ? '<p class="hint">该场景关联 ' +
         fmt(c.targets.length) +
         " 个目标，验收结果为整组证据。</p>"
+      : "") +
+    (withTargets && c.targets.length
+      ? chips(
+          c.targets.map((id) => chip("vulns", id, nameTarget(D.targets[id]))),
+        )
       : "") +
     (table || '<p class="hint">缺少该场景的运行汇总。</p>') +
     (c.observations.length
@@ -746,7 +751,7 @@ function vulnDetail(id) {
           ? chips(g.rules.map((k) => chip("rules", k)))
           : '<span class="muted">未列出目录内规则</span>') +
         (g.cases.length
-          ? g.cases.map(caseBlock).join("")
+          ? g.cases.map((id) => caseBlock(id)).join("")
           : '<p class="hint">未列出对应验收场景。</p>'),
     );
   }
@@ -762,6 +767,10 @@ function ruleDetail(id) {
       "规则目录",
       facts([
         ["规范 ID", id],
+        [
+          "生成的检测覆盖表",
+          r.asserted ? "验收脚本文本含此规则的断言" : "未标记验收断言",
+        ],
         ["钩子", r.hook || "未登记"],
         [
           "来源",
@@ -812,7 +821,7 @@ function ruleDetail(id) {
     (historical.length
       ? box(
           "历史场景中观察到此规则",
-          historical.map((c) => caseBlock(c.id)).join(""),
+          historical.map((c) => caseBlock(c.id, true)).join(""),
         )
       : "")
   );

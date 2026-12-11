@@ -102,6 +102,17 @@ def registry(repo):
         if key not in alias:
             rules[key] = {"id": key, "category": category, "hook": "", "aliases": []}
             alias[key] = key
+    generated = (repo / "java-agent/docs/DETECTION-COVERAGE.md").read_text()
+    section = generated.partition(
+        "## Algorithm signatures asserted in acceptance scripts"
+    )[2].split("\n## ", 1)[0]
+    asserted = {
+        alias[token]
+        for token in re.findall(r"`([A-Za-z0-9_.+-]+)`", section)
+        if token in alias
+    }
+    for rule in rules.values():
+        rule["asserted"] = rule["id"] in asserted
     return rules, alias
 
 
@@ -302,6 +313,8 @@ class DashboardData:
         self.parser_stamp = None
 
     def inputs(self):
+        if not self.archive.is_dir():
+            raise FileNotFoundError("configured archive is unavailable")
         audits = sorted(self.archive.glob("*/checks/application-set.json"))
         others = sorted(self.archive.glob("fix*/corpus-progress.json"))
         roots = (
@@ -318,6 +331,7 @@ class DashboardData:
         )
         tracked = [
             self.repo / "docs/development/vulhub-coverage.md",
+            self.repo / "java-agent/docs/DETECTION-COVERAGE.md",
             self.corpus.MANIFEST,
             self.repo / "java-agent/acceptance/corpus/run.py",
             self.repo / "java-agent/acceptance/corpus/platform_ids.py",
