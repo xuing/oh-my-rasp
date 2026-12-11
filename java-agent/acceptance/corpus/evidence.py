@@ -232,7 +232,7 @@ class Archive:
         self.meta["collector_files"] = {}
         directory = self.path / "collector"
         directory.mkdir()
-        files = ("Dockerfile", "evidence.py", "evidence_index.py", "platform_ids.py", "run.py", "jvm-observe.sh",
+        files = ("Dockerfile", "evidence.py", "evidence_index.py", "platform_ids.py", "process_events.py", "run.py", "jvm-observe.sh",
                  "jvm-evidence.jfc", "platform-listener/build.sh", "platform-listener/init.gradle",
                  "platform-listener/src/io/ohmyrasp/corpus/PlatformIdentityListener.java",
                  "platform-listener/resources/META-INF/services/org.junit.platform.launcher.TestExecutionListener")

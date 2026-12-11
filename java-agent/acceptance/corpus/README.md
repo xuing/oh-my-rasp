@@ -18,7 +18,7 @@ The runner prints the run directory before starting the app. `--jfr` enables Hot
 | `junit.zip`, `classpath.json` inside an arm | Original XML and report paths, reported JDKs, observed classpaths, their sources, and the availability of each entry. |
 | `maven-diagnostics.zip` inside an arm | New or rewritten Surefire and Failsafe text reports, captured test stdout and fork dumps, with their original paths. Present when a measured test arm produced these files. |
 | `jvm/` inside an arm | PID and process start ticks, parent, executable, working directory, JDK release, loaded JVM library paths, selected launch options, resource limits and time series. On timeout the sampler attempts a recording dump and a Java thread dump before the container is stopped. |
-| `jvm/jfr/`, `jvm/repository/` | Per-JVM exit recordings and any remaining recorder chunks. Each JVM uses a bounded 64 MiB recording. The profile captures class loading, CPU samples, threads, contention, GC and other runtime statistics. |
+| `jvm/jfr/`, `jvm/repository/` | Per-JVM exit recordings and any remaining recorder chunks. Each JVM uses a bounded 64 MiB recording. The profile captures class loading, CPU samples, threads, contention, GC and, on JDKs that expose it, the process-start event with its Java call stack, child PID, command and working directory. |
 | `objects/`, `images/` beside the run directories | Content-addressed classpath JARs, bytecode from recognized production build directories, and local Docker image archives keyed by the measured platform manifest (or immutable image ID on older engines). Shared objects are stored once. |
 | `index.sqlite3` beside the run directories | Read-only catalog derived from the files. A completed run refreshes the catalog automatically. |
 
@@ -41,11 +41,18 @@ python3 java-agent/acceptance/corpus/evidence.py "$RUN" --json
 python3 java-agent/acceptance/corpus/evidence.py "$RUN" --app mybatis-3 --class-name org.apache.ibatis.session.SqlSession
 jfr summary "$RECORDING"
 jfr print --events jdk.ClassLoad,jdk.GarbageCollection "$RECORDING"
+jfr print --events jdk.ProcessStart "$RECORDING"
 ```
 
 The checker verifies recorded digests and recomputes startup, detection and test comparisons from available raw files. The JSON identifies summary-only historical fields and reports disagreement with the original parser output. Class lookup reports providers and bytecode major versions, including versioned JAR entries. The recording supplies evidence of what actually loaded. Use `--require-clean` to make a complete clean block comparison part of the exit condition. An archive can be complete even if an application test failed.
 
 A new parser or offline check can use the same saved inputs. Whether a *different* agent would have blocked an operation or changed an HTTP response still requires an appropriate execution with that agent.
+
+For a logged process detection, the following check reads the archived JSONL and recordings. A match requires the same rendered command, a subsequent JFR start inside the specified time window and a unique partner in each direction. The output includes the Java caller stack and child PID for such observations. A missing match leaves execution unverified. A block is never counted as a process start. The command itself stays in the raw files.
+
+```sh
+python3 java-agent/acceptance/corpus/process_events.py "$RUN" --app "$APP" --window-ms 100
+```
 
 ## SQLite
 
