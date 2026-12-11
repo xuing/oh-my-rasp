@@ -95,7 +95,8 @@ final class BackportRequestHooks {
       RequestBodyCapture.clearParameterDenial();
       forgetLoggedValues();
     }
-    DISPATCH.enter(beforeServlet ? null : request, genericService);
+    if (beforeServlet) DISPATCH.enterContainer(request);
+    else DISPATCH.enter(request, genericService);
     RequestBodyCapture.dispatchEntered();
     try {
       try {

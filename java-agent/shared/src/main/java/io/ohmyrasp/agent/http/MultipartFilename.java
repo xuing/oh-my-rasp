@@ -133,7 +133,9 @@ public final class MultipartFilename {
     catch (IllegalAccessException unavailable) { return null; }
   }
 
-  private static Object rootRequest(Object receiver) {
+  static Object rootRequest(Object receiver) {
+    if (receiver == null) return null;
+    Object original = receiver;
     Object next = delegate(receiver);
     if (next == null) return receiver;
     Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
@@ -141,7 +143,7 @@ public final class MultipartFilename {
       receiver = next;
       next = delegate(receiver);
     }
-    return next == null ? receiver : null;
+    return next == null ? receiver : original;
   }
 
   static boolean relatedRequests(Object first, Object second) {

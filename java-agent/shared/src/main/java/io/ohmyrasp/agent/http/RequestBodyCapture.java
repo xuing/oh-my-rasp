@@ -45,7 +45,7 @@ public final class RequestBodyCapture {
 
   public static RuntimeException parameterDenial() {
     ServletDispatchScope<?, ?> scope = DENIAL_SCOPE.get();
-    return scope == null ? null : scope.parameterDenial(scope.servletRequest());
+    return scope == null ? null : scope.currentParameterDenial();
   }
 
   public static RuntimeException parameterDenial(Object receiver) {

@@ -42,7 +42,7 @@ public final class DeferredServletCheck {
         if (++lookups > 4) throw new AssertionError("re-entered wrapper connection check");
         delegate.getParameter("ordinary");
       }
-      return delegate;
+      return super.getRequest();
     }
     @Override public String getRequestURI() { return "/management/reports"; }
     @Override public String getMethod() { return "POST"; }
@@ -85,7 +85,7 @@ public final class DeferredServletCheck {
       Reports inner = new Reports(emptyRequest());
       Reports request = new Reports(inner);
       if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request, null);
-      else hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, request);
+      else hooks.getMethod(route == 2 ? "beforeContainerRequest" : "beforeHttpRequest", Object.class).invoke(null, request);
       try {
         if (request.mapReads != 0) throw new AssertionError("read form on admission");
         request.nestedLookup = innerLookup;
@@ -118,7 +118,7 @@ public final class DeferredServletCheck {
           separate.getParts();
           if (!"ordinary".equals(separate.getParameter("label"))) throw new AssertionError("separate form changed");
           if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, separate, null);
-          else hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, separate);
+          else hooks.getMethod(route == 2 ? "beforeContainerRequest" : "beforeHttpRequest", Object.class).invoke(null, separate);
           try {
             separate.getPart("summary");
             separate.getParameter("label");
@@ -137,6 +137,18 @@ public final class DeferredServletCheck {
             throw new AssertionError("a sibling wrapper on the denied request returned parts");
           } catch (RuntimeException ex) {
             if (denial != ex || sibling.partReads != 0) throw new AssertionError("wrapper denial changed", ex);
+          }
+          request.setRequest(separate);
+          try {
+            new Reports(separate, "ordinary").getParts();
+            try {
+              sibling.getPart("summary");
+              throw new AssertionError("rebinding lost the original request's denial");
+            } catch (RuntimeException ex) {
+              if (denial != ex || sibling.partReads != 0) throw new AssertionError("rebind changed denial", ex);
+            }
+          } finally {
+            request.setRequest(inner);
           }
         }
         request.nestedLookup = false;

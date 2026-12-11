@@ -69,21 +69,28 @@ public final class ServletDispatchScope<R, C> {
 
   void rememberParameterDenial(RuntimeException block) {
     Saved<R, C> frame = active.get();
-    if (frame == null) return;
-    // A denial follows the underlying request across its forwards and the two service overloads.
-    // A separately dispatched request loses its own denial when its frame is popped.
+    if (frame == null || frame.requestOwner == null) return;
+    // Freeze the owner before a ServletRequestWrapper can be rebound to another request.
+    Object root = MultipartFilename.rootRequest(frame.requestOwner);
     Saved<R, C> owner = frame;
     for (Saved<R, C> parent = frame.parent; parent != null; parent = parent.parent) {
-      if (MultipartFilename.relatedRequests(frame.servletRequest, parent.servletRequest)) owner = parent;
+      if (MultipartFilename.rootRequest(parent.requestOwner) == root) owner = parent;
     }
-    if (owner.parameterDenial == null) owner.parameterDenial = block;
+    if (owner.denials == null) owner.denials = new java.util.IdentityHashMap<Object, RuntimeException>();
+    if (!owner.denials.containsKey(root)) owner.denials.put(root, block);
+  }
+
+  RuntimeException currentParameterDenial() {
+    Saved<R, C> frame = active.get();
+    return frame == null ? null : parameterDenial(frame.requestOwner);
   }
 
   RuntimeException parameterDenial(Object receiver) {
+    if (receiver == null) return null;
+    Object root = MultipartFilename.rootRequest(receiver);
     for (Saved<R, C> frame = active.get(); frame != null; frame = frame.parent) {
-      if (frame.parameterDenial != null && MultipartFilename.relatedRequests(frame.servletRequest, receiver)) {
-        return frame.parameterDenial;
-      }
+      RuntimeException denial = frame.denials == null ? null : frame.denials.get(root);
+      if (denial != null) return denial;
     }
     return null;
   }
@@ -169,6 +176,15 @@ public final class ServletDispatchScope<R, C> {
   }
 
   public void enter(Object servletRequest, boolean genericService) {
+    enter(servletRequest, genericService, servletRequest);
+  }
+
+  /** The container already owns a request before servlet metadata becomes available. */
+  public void enterContainer(Object requestOwner) {
+    enter(null, false, requestOwner);
+  }
+
+  private void enter(Object servletRequest, boolean genericService, Object requestOwner) {
     Saved<R, C> parent = active.get();
     Saved<R, C> next =
         parent == null
@@ -179,6 +195,7 @@ public final class ServletDispatchScope<R, C> {
                 request.get(),
                 companion.get(),
                 restoreLater(archiveEntry));
+    next.requestOwner = requestOwner;
     next.genericService = genericService;
     // Share the lazily-attached semantic trace ONLY across the generic Servlet.service -> typed
     // HttpServlet.service overload pair; a nested RequestDispatcher.forward/include re-enters
@@ -242,7 +259,8 @@ public final class ServletDispatchScope<R, C> {
       if (parts == null) parts = new io.ohmyrasp.agent.util.WeakOwners<Integer>();
       parts.put(value, flags(value) | bits);
     }
-    RuntimeException parameterDenial;
+    Object requestOwner;
+    java.util.IdentityHashMap<Object, RuntimeException> denials;
     java.util.List<Object> observations;
     Object semanticTrace;
     String uri;
