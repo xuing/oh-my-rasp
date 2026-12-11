@@ -256,6 +256,67 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(json.loads(self.worker.ledger.read_bytes()), self.initial)
         self.assertEqual(list((self.worker.operations / "groups").glob("*.json")), [])
 
+    def test_sibling_phase_or_later_run_does_not_discard_verified_row(self):
+        worker = self.worker
+        other = self.definition.replace(b'name="demo"', b'name="other"')
+        raw = self.definition + other
+        worker.manifest.write_bytes(raw)
+        cohort = encode({"applications": [{"app": "demo"}, {"app": "other"}]})
+        worker.cohort.write_bytes(cohort)
+        self.initial["cohort_source_sha256"] = digest(cohort)
+        worker.ledger.write_bytes(encode(self.initial))
+        d = self.archive(0, raw=raw, state="collecting")
+        meta = json.loads((d / "run.json").read_bytes())
+        meta["selected_apps"] = ["demo", "other"]
+        (d / "run.json").write_bytes(encode(meta))
+        offline = evidence.offline
+
+        def sibling_finishes(run, apps, as_json):
+            result = offline(run, apps, as_json)
+            if apps == ["demo"]:
+                files = d / "other/prepare/files.json"
+                files.parent.mkdir(parents=True)
+                files.write_bytes(encode({}))
+                meta["phases"]["other/prepare"] = {"files_sha256": digest(encode({}))}
+                meta["runtime_images"] = {"sha256:" + "a" * 64: "a" * 64}
+                meta["state"] = "complete"
+                (d / "run.json").write_bytes(encode(meta))
+            return result
+
+        with patch.object(evidence, "offline", side_effect=sibling_finishes) as replay:
+            self.assertEqual(worker.refresh(), "published")
+            self.assertEqual(replay.call_count, 1)
+        x = json.loads(worker.ledger.read_bytes())
+        self.assertEqual(x["applications"]["demo"]["batch_state"], "complete")
+        self.assertEqual(x["offline_review"]["pending_applications"], ["other"])
+        self.assertEqual(set(x["offline_review"]["rows"]), {"demo"})
+        self.assertEqual(x["applications"]["other"]["run"], d.name)
+        self.assertNotIn("raw_junit_both", x["applications"]["other"])
+
+        # A newer run for the same application appears while the older row replays.
+        def new_selection(run, apps, as_json):
+            result = offline(run, apps, as_json)
+            self.archive(1, raw=raw, name="other")
+            return result
+
+        with patch.object(evidence, "offline", side_effect=new_selection) as replay:
+            self.assertEqual(worker.refresh(), "published")
+            self.assertEqual(replay.call_count, 1)
+        y = json.loads(worker.ledger.read_bytes())
+        self.assertEqual(
+            x["offline_review"]["rows"]["demo"], y["offline_review"]["rows"]["demo"]
+        )
+        self.assertEqual(y["offline_review"]["pending_applications"], ["other"])
+        self.assertEqual(len(y["applications"]["other"]["attempts"]), 2)
+        self.assertNotEqual(y["applications"]["other"]["run"], d.name)
+        with patch.object(evidence, "offline", wraps=offline) as replay:
+            self.assertEqual(worker.refresh(), "published")
+            self.assertEqual(replay.call_count, 1)
+            self.assertEqual(worker.refresh(), "unchanged")
+        z = json.loads(worker.ledger.read_bytes())
+        self.assertFalse(z["offline_review"]["pending_applications"])
+        self.assertEqual(set(z["offline_review"]["rows"]), {"demo", "other"})
+
     def test_shared_filesystem_lock_contention_is_reported_as_busy(self):
         with patch(
             "cohort_audit.fcntl.flock",

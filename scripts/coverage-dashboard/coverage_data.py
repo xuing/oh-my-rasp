@@ -582,10 +582,16 @@ class DashboardData:
                     and isinstance(r.get("run"), str)
                     and RUN.fullmatch(r["run"])
                 }
-                bound_reports = doc.get("offline_review", {}).get("receipts", {})
+                review = doc.get("offline_review", {})
+                bound_reports = review.get("receipts", {})
                 for name, run in selected.items():
+                    key = (sha, run, name)
+                    if "rows" in review:
+                        entry = receipts.setdefault(key, {})
+                        entry["rowBinding"] = review["rows"].get(name) or {}
+                        formal_reports[key] = None
                     if run in bound_reports:
-                        formal_reports[(sha, run, name)] = offline_receipts(
+                        formal_reports[key] = offline_receipts(
                             bound_reports[run], sha
                         ).get(name)
                 bindings[sha] = WorkloadScope(pinned, official, selected, basis)
@@ -820,6 +826,21 @@ class DashboardData:
                 )
                 bound = receipt.get("ledger")
                 offline = receipt.get("offline")
+                pending_review = False
+                if "rowBinding" in receipt:
+                    bind = receipt["rowBinding"]
+                    current_phases = {
+                        k: v.get("files_sha256")
+                        for k, v in manifest["phases"].items()
+                        if k.partition("/")[0] == app
+                    }
+                    pending_review = (
+                        bind.get("run") != run
+                        or bind.get("workload_sha256") != manifest["apps_sha256"]
+                        or bind.get("phase_sha256") != current_phases
+                    )
+                    if pending_review:
+                        bound, offline = "incomplete", None
                 review = None
                 candidate_matched = False
                 if all(
@@ -970,6 +991,7 @@ class DashboardData:
                         "xmlVerdict": xml,
                         "source": source,
                         "ledgerVerdict": bound,
+                        "cohortReviewPending": pending_review,
                         "legacyOfflineVerdict": offline["verdict"] if offline else None,
                         "legacyOfflineArms": offline["arms"]
                         if current and offline

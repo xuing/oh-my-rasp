@@ -186,6 +186,7 @@ function rawVerified(r) {
   );
 }
 function reviewLabel(r) {
+  if (r?.cohortReviewPending) return "正式台账待核当前运行";
   if (!r || r.baseline == null || r.protected == null) return "";
   if (r.verdict === "parser-disagreement") return "复核记录有差异";
   if (rawVerified(r)) return "原始文件已复核";
@@ -744,6 +745,9 @@ function attemptCards(rows, extra) {
                       ? "归档报告对照"
                       : "阶段记录",
           ],
+          ...(r.cohortReviewPending
+            ? [["正式台账", "此运行的当前原件待逐项复核"]]
+            : []),
           ...(r.verification
             ? [
                 ["逐应用回执核验时间", date(r.verification.checked)],

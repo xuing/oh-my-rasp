@@ -247,6 +247,29 @@ class DashboardTests(unittest.TestCase):
             ("conflict", "parser-disagreement", None),
         )
 
+        # A stale report with identical totals cannot certify a newly sealed phase.
+        report["comparisons"][0]["tests"] = 5
+        doc = json.loads(audit.read_bytes())
+        binding = {
+            "run": RUN,
+            "workload_sha256": sha(workload),
+            "phase_sha256": {k: v["files_sha256"] for k, v in phases.items()},
+        }
+        doc["offline_review"] = {
+            "rows": {"openmrs": binding},
+            "receipts": {RUN: report},
+        }
+        write(audit, doc)
+        self.assertFalse(rows()["openmrs"][0]["cohortReviewPending"])
+        binding["phase_sha256"][pair[1]] = "a" * 64
+        write(audit, doc)
+        stale = rows()["openmrs"][0]
+        self.assertTrue(stale["cohortReviewPending"])
+        self.assertIsNone(stale["offline"])
+        del doc["offline_review"]["rows"]["openmrs"]
+        write(audit, doc)
+        self.assertTrue(rows()["openmrs"][0]["cohortReviewPending"])
+
     def test_live_manifest_snapshot_refresh_and_http(self):
         archive = self.root / "archive"
         run = archive / "jvm-evidence" / RUN

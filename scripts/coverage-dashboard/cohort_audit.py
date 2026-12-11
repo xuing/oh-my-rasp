@@ -2,7 +2,7 @@
 """Refresh one candidate's formal cohort from sealed benign corpus evidence."""
 
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
@@ -95,7 +95,14 @@ class InputsChanged(ValueError):
     pass
 
 
-def group_key(meta, sha, verifier, run, apps):
+def checked_json(root, name, sha):
+    data = evidence.safe_file(root, name).read_bytes()
+    if digest(data) != sha:
+        raise ValueError("Selected phase metadata checksum mismatch")
+    return json.loads(data)
+
+
+def group_key(meta, sha, verifier, directory, apps):
     shared = {
         k: meta.get(k)
         for k in (
@@ -110,7 +117,25 @@ def group_key(meta, sha, verifier, run, apps):
     shared["phases"] = {
         k: v for k, v in meta["phases"].items() if k.partition("/")[0] in apps
     }
-    return digest(encode([1, sha, verifier, run, apps, shared]))
+    if len(meta["selected_apps"]) > 1:
+        # Batch completion and image exports from siblings may arrive while this
+        # app is being verified. Include exactly the image receipts offline() uses.
+        shared.pop("state")
+        images = meta.get("runtime_images", {})
+        relevant = set()
+        if images:
+            for pair, phase in shared["phases"].items():
+                index = checked_json(
+                    directory, pair + "/files.json", phase["files_sha256"]
+                )
+                for name in ("container.json", "summary.json"):
+                    if name in index:
+                        sample = checked_json(directory, pair + "/" + name, index[name])
+                        relevant.add(
+                            sample.get("image_manifest") or sample.get("image_id")
+                        )
+        shared["runtime_images"] = {k: v for k, v in images.items() if k in relevant}
+    return digest(encode([1, sha, verifier, directory.name, apps, shared]))
 
 
 def compact_report(result):
@@ -206,7 +231,7 @@ class CohortAudit:
             if digest(measured) != meta["apps_sha256"]:
                 raise ValueError("Archived workload does not match its run")
             definitions = workloads(measured)
-            for n in overlap:
+            for n in sorted(overlap):
                 reason = None
                 if definitions.get(n) != canonical[n]:
                     reason = "different-workload"
@@ -220,24 +245,22 @@ class CohortAudit:
                 if not reason:
                     selected[n] = run
                     meta_by_run[run] = meta
-        groups = defaultdict(list)
-        for app, run in selected.items():
-            groups[run].append(app)
         verifier = evidence.verifier_sha256()
         worker = evidence.sha256(Path(__file__))
-        groups_input = {}
-        for run, apps in sorted(groups.items()):
-            apps.sort()
-            groups_input[run] = group_key(meta_by_run[run], sha, verifier, run, apps)
+        keys = {
+            app: group_key(meta_by_run[run], sha, verifier, self.runs / run, [app])
+            for app, run in selected.items()
+        }
         inputs = dict(
             candidate=sha,
             cohort=digest(cohort),
             workloads=digest(raw),
             verifier=verifier,
             worker=worker,
-            groups=groups_input,
+            rows=keys,
+            states={run: meta_by_run[run]["state"] for run in set(selected.values())},
         )
-        return digest(encode(inputs)), inputs, groups, attempts, raw
+        return digest(encode(inputs)), inputs, selected, attempts, raw
 
     def reviewed(self, run, apps, key, inputs):
         # Reuse only a complete replay made by this worker and exact verifier on
@@ -261,13 +284,20 @@ class CohortAudit:
                 current,
                 current["agent_sha256"],
                 evidence.verifier_sha256(),
-                run,
+                self.runs / run,
                 apps,
             )
 
         if current_key() != key:
             raise InputsChanged("Selected run changed before replay")
-        result = evidence.offline(self.runs / run, apps, None)
+        try:
+            result = evidence.offline(self.runs / run, apps, None)
+        except (OSError, ValueError) as exc:
+            if current_key() != key:
+                raise InputsChanged(
+                    "Selected row changed while reading its originals"
+                ) from exc
+            raise
         if result["agent_sha256"] != inputs["candidate"] or current_key() != key:
             raise InputsChanged("Candidate or verifier changed during replay")
         publish(
@@ -286,9 +316,10 @@ class CohortAudit:
             try:
                 prev = self.ledger.read_bytes() if self.ledger.exists() else None
                 old = json.loads(prev) if prev is not None else None
-                signature, inputs, groups, attempts, raw = self.plan(old)
+                signature, inputs, selected, attempts, raw = self.plan(old)
                 if (
                     old is not None
+                    and not old.get("offline_review", {}).get("pending_applications")
                     and old.get("offline_review", {}).get("input_sha256") == signature
                 ):
                     status = read_json(state) if state.is_file() else {}
@@ -305,42 +336,83 @@ class CohortAudit:
                     ),
                     "operations",
                 )
-                rows = {
-                    n: dict(verdict="not-run", attempts=h) for n, h in attempts.items()
-                }
-                projections = {}
-                recomputed = []
-                cache_times = {}
-                pending = False
-                for run, apps in groups.items():
+                verified = {}
+                recomputed = set()
+                for app, run in selected.items():
+                    key = inputs["rows"][app]
                     try:
-                        result, fresh = self.reviewed(
-                            run, apps, inputs["groups"][run], inputs
-                        )
+                        result, fresh = self.reviewed(run, [app], key, inputs)
                     except InputsChanged:
                         if evidence.verifier_sha256() != inputs["verifier"]:
                             raise
-                        pending = True
                         continue
                     if fresh:
-                        recomputed.append(run)
-                    receipt = (
-                        self.operations / "groups" / (inputs["groups"][run] + ".json")
-                    )
-                    cache_times[run] = datetime.fromtimestamp(
-                        receipt.stat().st_mtime, timezone.utc
-                    ).isoformat(timespec="seconds")
-                    summaries = summarize(result, apps, inputs["candidate"])
-                    for name in apps:
-                        rows[name].update(run=run, **summaries[name])
-                    projections[run] = compact_report(result)
+                        recomputed.add(run)
+                    verified[app] = (key, result)
+
+                # One publication describes a single final scan. Use a result only if its
+                # exact selected row survived the scan; new or changed rows await the next tick.
+                scan_started = now()
+                signature, final, selected, attempts, raw = self.plan(old)
+                observed = now()
                 if (
-                    pending
-                    or self.plan(old)[0] != signature
+                    any(
+                        final[k] != inputs[k]
+                        for k in (
+                            "candidate",
+                            "cohort",
+                            "workloads",
+                            "worker",
+                            "verifier",
+                        )
+                    )
                     or (self.ledger.read_bytes() if self.ledger.exists() else None)
                     != prev
                 ):
                     raise InputsChanged("Formal inputs changed during replay")
+                inputs = final
+                rows = {
+                    n: dict(verdict="not-run", attempts=h) for n, h in attempts.items()
+                }
+                projections, row_receipts, cache_times = {}, {}, {}
+                pending = []
+                for app, run in selected.items():
+                    key = inputs["rows"][app]
+                    rows[app].update(run=run, verdict="incomplete")
+                    checked = verified.get(app)
+                    if checked is None or checked[0] != key:
+                        pending.append(app)
+                        continue
+                    result = checked[1]
+                    rows[app].update(summarize(result, [app], inputs["candidate"])[app])
+                    rows[app]["batch_state"] = inputs["states"][run]
+                    report = compact_report(result)
+                    into = projections.setdefault(
+                        run,
+                        dict(
+                            agent_sha256=inputs["candidate"],
+                            comparisons=[],
+                            missing_phases=[],
+                            recomputed_from={},
+                        ),
+                    )
+                    into["comparisons"].extend(report["comparisons"])
+                    into["missing_phases"].extend(report["missing_phases"])
+                    into["recomputed_from"].update(report["recomputed_from"])
+                    written = datetime.fromtimestamp(
+                        (self.operations / "groups" / (key + ".json")).stat().st_mtime,
+                        timezone.utc,
+                    ).isoformat(timespec="seconds")
+                    cache_times[run] = max(written, cache_times.get(run, ""))
+                    row_receipts[app] = dict(
+                        run=run,
+                        input_sha256=key,
+                        workload_sha256=result["workload_sha256"],
+                        phase_sha256=result["verified_phase_sha256"],
+                        receipt_written_utc=written,
+                    )
+                if pending and not row_receipts:
+                    raise InputsChanged("All selected rows changed during replay")
                 if old is None and not any(
                     row.get("raw_junit_both")
                     and row["verdict"]
@@ -358,6 +430,10 @@ class CohortAudit:
                     checked_utc=finished,
                     receipts=projections,
                     group_receipt_written_utc=cache_times,
+                    selection_started_utc=scan_started,
+                    selection_checked_utc=observed,
+                    rows=row_receipts,
+                    pending_applications=sorted(pending),
                 )
                 ledger = dict(
                     generated_utc=finished,
@@ -393,8 +469,9 @@ class CohortAudit:
                             checked_utc=finished,
                             inputs=inputs,
                             groups_recomputed=len(recomputed),
-                            recomputed_runs=recomputed,
-                            selected_groups=len(groups),
+                            recomputed_runs=sorted(recomputed),
+                            pending_applications=sorted(pending),
+                            selected_groups=len(set(selected.values())),
                         )
                     ),
                     "operations",
