@@ -3,14 +3,13 @@ package control
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 )
 
-func ensureRuleIDs(rules []Rule) {
+func EnsureRuleIDs(rules []Rule) {
 	for i := range rules {
 		if rules[i].ID == "" {
 			rules[i].ID = newID("rul")
@@ -21,6 +20,9 @@ func ensureRuleIDs(rules []Rule) {
 func ValidateRules(rules []Rule) RuleValidation {
 	var errors []string
 	for i, rule := range rules {
+		if err := rule.ValidateURISource(); err != nil {
+			errors = append(errors, fmt.Sprintf("rules[%d].uriSource %s", i, err))
+		}
 		if strings.TrimSpace(rule.Name) == "" {
 			errors = append(errors, fmt.Sprintf("rules[%d].name is required", i))
 		}
@@ -30,16 +32,8 @@ func ValidateRules(rules []Rule) RuleValidation {
 		if !isSupportedPolicyHook(rule.Hook) {
 			errors = append(errors, fmt.Sprintf("rules[%d].hook is not supported", i))
 		}
-		if strings.TrimSpace(rule.Expression) == "" && len(rule.When) == 0 {
-			errors = append(errors, fmt.Sprintf("rules[%d].expression is required", i))
-		} else if _, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When); err != nil {
-			errors = append(errors, fmt.Sprintf("rules[%d].expression %s", i, err.Error()))
-		}
-		if rule.Action != "" && !slices.Contains([]string{"log", "block", "ignore"}, rule.Action) {
-			errors = append(errors, fmt.Sprintf("rules[%d].action must be log, block, or ignore", i))
-		}
-		if rule.Severity != "" && !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
-			errors = append(errors, fmt.Sprintf("rules[%d].severity is not supported", i))
+		for _, problem := range rule.BehaviorErrors() {
+			errors = append(errors, fmt.Sprintf("rules[%d].%s", i, problem))
 		}
 		if rule.Algorithm != "" && !isSupportedPolicyAlgorithm(rule.Hook, rule.Algorithm) {
 			errors = append(errors, fmt.Sprintf("rules[%d].algorithm is not supported for hook %s", i, rule.Hook))
@@ -53,30 +47,38 @@ func TestRule(rule Rule, event SecurityEvent) RuleTestResult {
 	if err != nil {
 		return RuleTestResult{Matched: false, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: 0}
 	}
-	matched := ruleMatchesEvent(rule, conditions, event)
+	matched, reason := ruleMatchesEvent(rule, conditions, event)
 	confidence := ruleMatchConfidence(rule, conditions, event, matched)
-	return RuleTestResult{Matched: matched, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: confidence}
+	return RuleTestResult{Unobserved: reason, Matched: matched, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: confidence}
 }
 
-func ruleMatchesEvent(rule Rule, conditions []declarative.Condition, event SecurityEvent) bool {
+func ruleMatchesEvent(rule Rule, conditions []declarative.Condition, event SecurityEvent) (bool, string) {
 	if rule.Hook != "" && event.Hook != "" && !strings.EqualFold(rule.Hook, event.Hook) {
-		return false
+		return false, ""
 	}
 	if rule.Algorithm != "" && event.Algorithm != "" {
 		ruleAlg := asciiLowerTrim(rule.Algorithm)
 		ruleHook := asciiLowerTrim(rule.Hook)
 		if ruleHook == "" || ruleAlg != ruleHook+"_match" {
 			if !algorithmsEqual(rule.Algorithm, event.Algorithm) {
-				return false
+				return false, ""
 			}
 		}
 	}
-	for _, condition := range conditions {
-		if !conditionMatches(condition, event) {
-			return false
+	var missing string
+	for _, c := range conditions {
+		projected := event
+		var reason string
+		projected.Attributes, projected.Message, reason = rule.PreviewAttributes(c.Field, event.Attributes, event.Message)
+		if reason != "" {
+			missing = reason
+			continue
+		}
+		if !conditionMatches(c, projected) {
+			return false, ""
 		}
 	}
-	return true
+	return missing == "", missing
 }
 
 func conditionMatches(c declarative.Condition, event SecurityEvent) bool {

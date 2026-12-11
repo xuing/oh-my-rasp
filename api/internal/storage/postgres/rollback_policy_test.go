@@ -43,7 +43,7 @@ func (c *rollbackCaptureConn) QueryContext(_ context.Context, _ string, _ []driv
 	case 1:
 		return &singleIntRows{val: 2}, nil
 	case 2:
-		return &singleIntRows{val: 1}, nil
+		return &singleIntRows{val: 1, withRules: true}, nil
 	default:
 		return nil, errors.New("stop after updates")
 	}
@@ -65,18 +65,27 @@ func (rollbackCaptureTx) Commit() error   { return nil }
 func (rollbackCaptureTx) Rollback() error { return nil }
 
 type singleIntRows struct {
-	val  int64
-	done bool
+	withRules bool
+	val       int64
+	done      bool
 }
 
-func (r *singleIntRows) Columns() []string { return []string{"version"} }
-func (r *singleIntRows) Close() error      { return nil }
+func (r *singleIntRows) Columns() []string {
+	if r.withRules {
+		return []string{"version", "rules"}
+	}
+	return []string{"version"}
+}
+func (r *singleIntRows) Close() error { return nil }
 func (r *singleIntRows) Next(dest []driver.Value) error {
 	if r.done {
 		return io.EOF
 	}
 	r.done = true
 	dest[0] = r.val
+	if r.withRules {
+		dest[1] = []byte("[]")
+	}
 	return nil
 }
 

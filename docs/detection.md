@@ -252,6 +252,10 @@ In addition to built-in detectors, [`DeclarativeRuleEngine`](../java-agent/share
 
 A programmatically installed policy supplies the same predicates. Host rules take precedence for duplicate IDs. When a servlet reads its body, request rules re-evaluate the captured text and extracted parameters within the request's evaluation budget. Repeated observations share a receipt for that rule and control generation. Custom rule timings are reported together under `declarative_rule`.
 
+Servlet rules that use `request.uri` default to the application wrapper's view. Set `"uriSource": "container"` on a declarative rule to use the route captured at the Tomcat dispatch. A forward gets its own route. Request-line argument predicates use the same URI as the rule. When the selected view is unavailable, the agent records an unevaluated rule. On an active dispatch it can observe the wrapper at the next policy check after an update.
+
+The console preserves the selection in a draft and previews it against the event's recorded URI. A preview reports missing evidence when the selected route was unobserved. The cloud heartbeat currently reports daemon-wide state. Container-source versions stay in draft pending capability confirmation from the target JVMs. The Java agent accepts the selector in its local control file.
+
 ### Request bodies
 
 Every agent line sees a request body as the application reads it, and only then: the agent records what the application's own read calls return and never reads the stream or the reader itself, so what the application reads is unchanged. A body the application never reads is never inspected.
