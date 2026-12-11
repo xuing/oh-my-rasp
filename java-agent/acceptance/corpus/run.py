@@ -539,6 +539,12 @@ def measure_arm(app: dict, arm: str, src: Path, agent: Path | None, fixture: dic
         if app.get("junit_platform_ids"):
             import platform_ids
             platform_ids.pack(out)
+    return summarize_arm(app, arm, src, out, agent, identity, run, archive)
+
+
+def summarize_arm(app, arm, src, out, agent, identity, run, archive):
+    """Read the completed arm's XML, step exits, console and detection records."""
+    import platform_ids
     files = report_files(src, app["reports"])
     platform_rows = Counter() if app.get("junit_platform_ids") else None
     totals, status, file_counts = parse_reports(files, arm, src, platform_rows)
@@ -832,7 +838,16 @@ def main() -> None:
                                     cwd=HERE, capture_output=True, text=True, check=False)
         if configured.returncode == 0:
             root = Path(configured.stdout.strip())
-    else:
+    # Validate shared NAS destinations before creating a cache or archive directory.
+    sys.path.insert(0, str(AGENT_DIR.parent / "scripts"))
+    from project_storage import guard_output
+    try:
+        guard_output(CACHE, "cache")
+        if root is not None:
+            guard_output(root, "jvm")
+    except ValueError as error:
+        fail(str(error))
+    if options.archive_dir is not None:
         root.mkdir(parents=True, exist_ok=True)
     from evidence import Archive, lock_app
     archive = None

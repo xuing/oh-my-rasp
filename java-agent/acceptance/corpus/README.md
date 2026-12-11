@@ -9,6 +9,8 @@ git config --local ohmyrasp.evidenceJfr true
 python3 java-agent/acceptance/corpus/run.py --app mybatis-3 --agent "$AGENT_JAR" --label "MyBatis compatibility"
 ```
 
+On S2510082, set `EVIDENCE_DIR` using `python3 scripts/project_storage.py path jvm --create`. Every worktree can share this archive and its content-addressed objects.
+
 The runner prints the run directory before starting the app. `--jfr` enables HotSpot Flight Recorder for child JVMs; `--no-jfr` keeps passive process sampling. JFR is opt-in for checkouts without the local setting. Recording affects timing, so compare arms with the same capture settings. Measurements take place before the evidence is copied to the archive.
 
 | Location | Contents |
