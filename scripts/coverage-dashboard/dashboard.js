@@ -79,12 +79,14 @@ const perPage = 12;
 function pill(text, tone = "") {
   return '<span class="pill ' + tone + '">' + E(text) + "</span>";
 }
-function chip(tab, id, label = id) {
+function chip(tab, id, label = id, record = "") {
   return (
     '<button class="chip" data-go="' +
     tab +
     '" data-id="' +
     E(id) +
+    '" data-record="' +
+    E(record) +
     '">' +
     E(label) +
     "</button>"
@@ -118,13 +120,31 @@ function targetRules(t) {
 function latest(name) {
   return (D.builds[sha]?.[name] || [])[0];
 }
+function supplementalRuns(app) {
+  return D.supplemental?.[sha]?.[app] || [];
+}
+function supplementalRuleHits(id) {
+  const hits = [];
+  for (const [app, rows] of Object.entries(D.supplemental?.[sha] || {})) {
+    for (const row of rows) {
+      if (!row.candidateMatched) continue;
+      for (const event of row.rules)
+        if (event.id === id) hits.push({ app, row, event });
+    }
+  }
+  return hits;
+}
 function verdict(r) {
   if (!r) return ["未测", ""];
   if (r.state === "collecting" && (r.baseline == null || r.protected == null))
     return ["采集未结束", "info"];
   if (r.state === "interrupted" && (r.baseline == null || r.protected == null))
     return ["采集中断", "caution"];
-  if (!r.sameWorkload) return ["工作负载有变", "caution"];
+  if (
+    r.pairedRequested === false &&
+    (r.baseline == null || r.protected == null)
+  )
+    return ["单侧记录", "info"];
   if (r.verdict === "matched-tests-different-labels")
     return [vnames[r.verdict], "info"];
   return [
@@ -236,7 +256,10 @@ const statusWord = {
   mixed: "同时间有冲突",
 };
 function ruleApps(id) {
-  return D.apps.filter((a) => latest(a)?.rules.some((e) => e.id === id));
+  return D.apps.filter((a) => {
+    const row = latest(a);
+    return row?.candidateMatched && row.rules.some((e) => e.id === id);
+  });
 }
 function ruleTargets(id) {
   return Object.values(D.targets).filter((t) => targetRules(t).includes(id));
@@ -266,10 +289,17 @@ function allRows() {
     return D.apps
       .filter((a) => {
         const r = latest(a);
+        const extras = supplementalRuns(a);
         return (
           contains([
             a,
-            ...(r?.rules || []).flatMap((e) => [
+            ...extras.map((x) => x.measurement),
+            ...[
+              ...(r?.rules || []),
+              ...extras
+                .filter((x) => x.candidateMatched)
+                .flatMap((x) => x.rules),
+            ].flatMap((e) => [
               e.id,
               e.emitted || "",
               ...(D.rules[e.id]?.aliases || []),
@@ -277,6 +307,7 @@ function allRows() {
           ]) &&
           (flt === "all" ||
             (flt === "tested" && measured(r)) ||
+            (flt === "supplement" && extras.length) ||
             (flt === "reviewed" && rawVerified(r)) ||
             (flt === "awaiting" && measured(r) && !rawVerified(r)) ||
             (flt === "not-run" && !r) ||
@@ -328,16 +359,26 @@ function allRows() {
   return Object.values(D.rules)
     .filter((r) => {
       const as = ruleApps(r.id),
+        extras = supplementalRuleHits(r.id),
         ts = ruleTargets(r.id);
       return (
-        contains([r.id, r.hook, ...r.aliases, ...as, ...ts.map((t) => t.id)]) &&
+        contains([
+          r.id,
+          r.hook,
+          ...r.aliases,
+          ...as,
+          ...extras.flatMap((x) => [x.app, x.row.measurement]),
+          ...ts.map((t) => t.id),
+        ]) &&
         (flt === "all" ||
           (flt === "observed" && as.length) ||
+          (flt === "supplement" && extras.length) ||
           (flt === "linked" && ts.length) ||
           (flt === "history" && historyFor(r.id).length) ||
           (flt === "catalog" &&
             !ts.length &&
             !as.length &&
+            !extras.length &&
             !historyFor(r.id).length))
       );
     })
@@ -351,7 +392,8 @@ function allRows() {
 const options = {
   apps: {
     all: "全部状态",
-    tested: "已成对测量",
+    tested: "正式成对测量",
+    supplement: "有同源补充测量",
     reviewed: "已复核原始文件",
     awaiting: "成对待充分复核",
     quiet: "已测未触发",
@@ -373,7 +415,8 @@ const options = {
   },
   rules: {
     all: "全部关联",
-    observed: "应用实测触发",
+    observed: "正式测量触发",
+    supplement: "补充测量触发",
     linked: "漏洞台账关联",
     history: "历史场景触发",
     catalog: "仅目录声明",
@@ -387,6 +430,11 @@ function appRow(id) {
     "<tr><td>" +
     item(tab, id) +
     (r ? '<small class="sub">JDK ' + E(r.java) + "</small>" : "") +
+    (supplementalRuns(id).length
+      ? '<small class="sub">同源补充 ' +
+        fmt(supplementalRuns(id).length) +
+        " 次</small>"
+      : "") +
     '</td><td class="number optional">' +
     fmt(r?.baseline) +
     " / " +
@@ -446,13 +494,16 @@ function ruleRow(id) {
     fmt(ruleTargets(id).length) +
     '</td><td class="number">' +
     fmt(ruleApps(id).length) +
+    (supplementalRuleHits(id).length
+      ? '<small class="sub">另有补充记录</small>'
+      : "") +
     "</td><td>" +
     pill(
       c.block
         ? "阻断 " + fmt(c.block)
         : c.log
           ? "记录 " + fmt(c.log)
-          : "无本包事件",
+          : "正式测量无事件",
       c.block ? "bad" : c.log ? "caution" : "",
     ) +
     "</td></tr>"
@@ -557,7 +608,7 @@ function render() {
   $("note").textContent =
     tab === "apps"
       ? D.scope +
-        "。每行显示该候选最新一次成对尝试。事件数来自防护组，详情可查往次记录。"
+        "。正式摘要优先采用台账选定运行，否则显示同配方的最新成对尝试。同源补充另列，正式计数保持独立。"
       : tab === "vulns"
         ? "目标包含 CVE、未编号环境与台账场景。共享脚本的结果归于场景；同包验证按完整 JAR SHA-256 核对。"
         : "规则 ID 已按目录归并别名。漏洞关联来自台账，正常应用的触发关系来自归档事件。";
@@ -616,12 +667,43 @@ function facts(pairs) {
 }
 function attempts(id) {
   const rows = D.builds[sha]?.[id] || [];
-  if (!rows.length) return box("候选测量", "该候选没有此应用的成对测量记录。");
+  const extras = supplementalRuns(id);
+  const formal = rows.length
+    ? attemptCards(rows, false)
+    : box("正式工作负载", "该候选没有此应用正式配方的成对测量记录。");
+  return (
+    formal +
+    (extras.length
+      ? "<section><h3>同源补充测量 · " +
+        fmt(extras.length) +
+        ' 次</h3><p class="hint">以下记录来自同一仓库和源码提交，仅用于核对局部用例或其他配方。</p>' +
+        attemptCards(extras, true) +
+        "</section>"
+      : "")
+  );
+}
+function attemptCards(rows, extra) {
   return rows
     .map(
       (r, i) =>
-        '<section class="box"><div class="pair"><strong>' +
-        (i === 0 ? "最新尝试" : "往次尝试") +
+        '<section class="box" id="attempt-' +
+        E(r.run) +
+        "-" +
+        E(r.measurement) +
+        '"><div class="pair"><strong>' +
+        (extra
+          ? E(r.measurement) +
+            " · " +
+            {
+              variant: "同名不同配方",
+              supplement: "同源专项",
+              "single-arm": "单侧测量",
+            }[r.kind]
+          : r.selectedByLedger
+            ? "台账选定的正式测量"
+            : i === 0
+              ? "同配方最新尝试"
+              : "同配方其他尝试") +
         "</strong>" +
         pill(...verdict(r)) +
         "</div>" +
@@ -687,7 +769,16 @@ function attempts(id) {
                 ],
               ]
             : []),
-          ["负载配置", r.sameWorkload ? "与当前仓库匹配" : "与当前仓库有差别"],
+          [
+            "负载依据",
+            r.workloadBasis === "candidate"
+              ? "候选台账固定清单"
+              : "仓库应用清单",
+          ],
+          ["测量名称", r.measurement],
+          ["配方指纹", r.recipe],
+          ["源码提交", r.sourceRef || "未知"],
+          ["防护组模式", r.protectedArm || "block"],
           ["本应用对照判定", vnames[r.verdict] || "待核对"],
           ...(r.ledgerVerdict && r.ledgerVerdict !== r.verdict
             ? [["整轮汇总台账中的判定", vnames[r.ledgerVerdict] || "待核对"]]
@@ -882,7 +973,8 @@ function ruleDetail(id) {
   const r = D.rules[id],
     as = ruleApps(id),
     ts = ruleTargets(id),
-    historical = historyFor(id);
+    historical = historyFor(id),
+    extras = supplementalRuleHits(id);
   return (
     box(
       "规则目录",
@@ -911,7 +1003,7 @@ function ruleDetail(id) {
           : ""),
     ) +
     box(
-      "本候选的正常应用",
+      "本候选正式测量中的应用",
       as.length
         ? as
             .map(
@@ -931,8 +1023,36 @@ function ruleDetail(id) {
                 "</div>",
             )
             .join("")
-        : "当前候选的最新应用记录中没有该规则事件。",
+        : "目前没有来自正式应用对照的该规则事件。",
     ) +
+    (extras.length
+      ? box(
+          "同源补充测量中的规则事件",
+          extras
+            .map(
+              ({ app, row, event }) =>
+                '<div class="record"><span>' +
+                chip(
+                  "apps",
+                  app,
+                  row.measurement,
+                  "attempt-" + row.run + "-" + row.measurement,
+                ) +
+                '<small class="sub mono">' +
+                E(app) +
+                " · " +
+                E(row.run) +
+                "</small></span>" +
+                pill(
+                  (event.action === "block" ? "阻断 " : "记录 ") +
+                    fmt(event.count),
+                  event.action === "block" ? "bad" : "caution",
+                ) +
+                "</div>",
+            )
+            .join(""),
+        )
+      : "") +
     box(
       "台账关联目标",
       ts.length
@@ -1005,6 +1125,10 @@ document.addEventListener("click", (e) => {
   if (!o) return;
   if (o.dataset.go) {
     show(o.dataset.go, "all", o.dataset.id);
+    if (o.dataset.record)
+      document
+        .getElementById(o.dataset.record)
+        ?.scrollIntoView({ block: "start" });
   } else if (o.dataset.show) {
     show(o.dataset.show, o.dataset.filter || "all");
   }

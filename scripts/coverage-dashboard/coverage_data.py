@@ -374,6 +374,74 @@ def offline_receipts(report, sha):
     return rows
 
 
+def workloads(raw):
+    return {a["name"]: a for a in tomllib.loads(raw.decode())["app"]}
+
+
+def pinned_workloads(audit_path, doc, manifests):
+    digest = doc["workload_manifest_sha256"]
+    if not valid_sha(digest):
+        return {}
+    sibling = audit_path.with_name("workloads.toml")
+    if sibling.is_file():
+        raw = sibling.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == digest:
+            return workloads(raw)
+    # The candidate preparation may replace its working copy before publishing the
+    # next ledger. Completed and collecting runs retain the exact content-addressed input.
+    for manifest in manifests:
+        meta = read_json(manifest)
+        if (
+            meta.get("agent_sha256") == doc["candidate_sha256"]
+            and meta.get("apps_sha256") == digest
+        ):
+            archived = manifest.with_name("apps.toml")
+            if archived.is_file():
+                raw = archived.read_bytes()
+                if hashlib.sha256(raw).hexdigest() == digest:
+                    return workloads(raw)
+    return {}
+
+
+def source_key(definition):
+    repo, ref = definition.get("repo"), definition.get("ref")
+    if (
+        isinstance(repo, str)
+        and repo
+        and isinstance(ref, str)
+        and re.fullmatch("[0-9a-f]{40}", ref)
+    ):
+        return repo, ref
+    return None
+
+
+class WorkloadScope:
+    def __init__(self, definitions, names, selected, basis):
+        self.names = names
+        self.definitions = {
+            name: definitions[name] for name in names if name in definitions
+        }
+        self.selected = selected
+        self.basis = basis
+        self.by_source = collections.defaultdict(list)
+        for name, definition in self.definitions.items():
+            key = source_key(definition)
+            if key:
+                self.by_source[key].append(name)
+
+    def classify(self, name, definition, paired):
+        # The cohort audit compares the complete TOML definition, including preparation.
+        expected = self.definitions.get(name)
+        if paired and expected is not None and expected == definition:
+            return name, "formal"
+        owners = self.by_source.get(source_key(definition), [])
+        if name in owners:
+            return name, "variant" if expected != definition else "single-arm"
+        if expected is None and len(owners) == 1:
+            return owners[0], "supplement"
+        return None, None
+
+
 class DashboardData:
     def __init__(self, repo, archive, report_dirs, inventory_path=None):
         self.repo, self.archive = repo, archive
@@ -421,10 +489,12 @@ class DashboardData:
                 for f in ("registry", "general", "product")
             ),
             *audits,
+            *(f.with_name("workloads.toml") for f in audits),
             *reports,
             *others,
             *summaries,
             *manifests,
+            *(f.with_name("apps.toml") for f in manifests),
             *proofs,
         ]
         if self.inventory_path:
@@ -471,17 +541,40 @@ class DashboardData:
             notices.append("未找到漏洞验收运行汇总。")
         official, candidates, receipts, default = set(), {}, {}, None
         audit_candidates = {}
-        apps = self.corpus.load_apps()
+        repo_workloads = workloads(self.corpus.MANIFEST.read_bytes())
+        bindings = {}
         for f in sorted(audits, key=lambda p: p.stat().st_mtime_ns):
             doc = read_json(f)
             sha = doc.get("candidate_sha256")
             if valid_sha(sha):
                 candidates.setdefault(sha, {})
                 audit_candidates[f.parent] = sha
-                official = set(doc["applications"]) & apps.keys()
+                pinned, basis = repo_workloads, "repository"
+                if "workload_manifest_sha256" in doc:
+                    pinned = pinned_workloads(f, doc, manifests)
+                    basis = "candidate" if pinned else "unconfirmed"
+                    if not pinned:
+                        notices.append(
+                            "候选 "
+                            + sha[:12]
+                            + " 的配方文件缺失或指纹不符，无法确认正式工作负载。"
+                        )
+                official = {n for n in doc["applications"] if KEY.fullmatch(n)}
+                selected = {
+                    n: r["run"]
+                    for n, r in doc["applications"].items()
+                    if n in official
+                    and isinstance(r.get("run"), str)
+                    and RUN.fullmatch(r["run"])
+                }
+                bindings[sha] = WorkloadScope(pinned, official, selected, basis)
                 default = sha
                 for name, r in doc["applications"].items():
-                    if r.get("run") and name in apps and r.get("verdict") in VERDICTS:
+                    if (
+                        r.get("run")
+                        and name in official
+                        and r.get("verdict") in VERDICTS
+                    ):
                         receipts.setdefault((sha, r["run"], name), {})["ledger"] = r[
                             "verdict"
                         ]
@@ -493,7 +586,7 @@ class DashboardData:
                     receipts.setdefault((sha, run, name), {})["offline"] = receipt
         for proof in proofs:
             run, name = proof.parent.parent.name, proof.parent.name
-            if name in apps:
+            if KEY.fullmatch(name):
                 receipts.setdefault((run, name), {}).setdefault("files", []).append(
                     proof
                 )
@@ -509,18 +602,19 @@ class DashboardData:
             newest = max(others, key=lambda p: p.stat().st_mtime_ns)
             official = {
                 a["app"] for a in read_json(newest)["applications"]
-            } & apps.keys()
+            } & repo_workloads.keys()
         scope = "原定应用清单" if official else "仓库应用清单"
-        official = official or set(apps)
+        official = official or set(repo_workloads)
+        fallback = WorkloadScope(repo_workloads, official, {}, "repository")
         if index.is_file():
             with contextlib.closing(
                 sqlite3.connect(index.as_uri() + "?mode=ro&immutable=1", uri=True)
             ) as db:
                 db.row_factory = sqlite3.Row
-                self.application_rows(
+                supplemental = self.application_rows(
                     db,
-                    official,
-                    apps,
+                    fallback,
+                    bindings,
                     candidates,
                     aliases,
                     receipts,
@@ -529,8 +623,15 @@ class DashboardData:
                 )
         else:
             notices.append("SQLite 索引暂缺，当前读取已归档的阶段摘要。")
-            self.application_rows(
-                None, official, apps, candidates, aliases, receipts, manifests, verifier
+            supplemental = self.application_rows(
+                None,
+                fallback,
+                bindings,
+                candidates,
+                aliases,
+                receipts,
+                manifests,
+                verifier,
             )
         for case in cases.values():
             for sha in case["receipts"]:
@@ -552,37 +653,41 @@ class DashboardData:
             "cases": cases,
             "apps": sorted(official),
             "builds": candidates,
+            "supplemental": supplemental,
             "default": default,
             "scope": scope,
             "warnings": notices,
         }
 
     def application_rows(
-        self, db, official, apps, candidates, aliases, receipts, manifests, verifier
+        self, db, fallback, bindings, candidates, aliases, receipts, manifests, verifier
     ):
         def query(sql):
             return db.execute(sql) if db is not None else ()
 
+        supplemental = {}
         indexed = {
             r["run"]: r["manifest_sha256"]
             for r in query("SELECT run,manifest_sha256 FROM runs")
         }
         observations = collections.defaultdict(collections.Counter)
-        for r in query("""SELECT run,app,algorithm,action,COUNT(*) AS n FROM events WHERE arm='block'
+        for r in query("""SELECT run,app,arm,algorithm,action,COUNT(*) AS n FROM events WHERE arm IN ('block','monitor')
                 AND (kind='detection' OR event='ohmyrasp-detection') AND action IN ('log','block')
-                GROUP BY run,app,algorithm,action"""):
+                GROUP BY run,app,arm,algorithm,action"""):
             rule = aliases.get(r["algorithm"], "~other")
             observed_id = r["algorithm"] if r["algorithm"] in aliases else ""
-            observations[r["run"], r["app"]][rule, observed_id, r["action"]] += r["n"]
+            observations[r["run"], r["app"], r["arm"]][
+                rule, observed_id, r["action"]
+            ] += r["n"]
         streams = {
-            (r["run"], r["app"])
+            (r["run"], r["app"], r["arm"])
             for r in query(
-                "SELECT run,app FROM files WHERE arm='block' AND path='events.jsonl'"
+                "SELECT run,app,arm FROM files WHERE arm IN ('block','monitor') AND path='events.jsonl'"
             )
         }
         phases = collections.defaultdict(dict)
         for row in query("""SELECT run,app,arm,tests,failed,exit_code,jvm_starts,events,blocks,junit_xml
-                                 FROM phases WHERE arm IN ('baseline','block')"""):
+                                 FROM phases WHERE arm IN ('baseline','block','monitor')"""):
             phases[row["run"], row["app"]][row["arm"]] = row
         for file in manifests:
             directory, run = file.parent, file.parent.name
@@ -593,18 +698,28 @@ class DashboardData:
                 continue
             build = candidates.setdefault(sha, {})
             indexed_now = indexed.get(run) == hashlib.sha256(raw).hexdigest()
-            if not {"block", "baseline"} <= set(manifest["selected_arms"]):
-                continue
+            scope = bindings.get(sha, fallback)
+            selected_arms = set(manifest["selected_arms"])
+            paired = {"block", "baseline"} <= selected_arms
+            protected = (
+                "monitor"
+                if "block" not in selected_arms and "monitor" in selected_arms
+                else "block"
+            )
             workload = (directory / "apps.toml").read_bytes()
             if hashlib.sha256(workload).hexdigest() != manifest["apps_sha256"]:
                 raise ValueError("archived workload digest mismatch")
-            definitions = {
-                a["name"]: a for a in tomllib.loads(workload.decode())["app"]
-            }
-            for app in sorted(set(manifest["selected_apps"]) & official):
+            definitions = workloads(workload)
+            for app in sorted(set(manifest["selected_apps"])):
+                if not KEY.fullmatch(app) or app not in definitions:
+                    continue
+                definition = definitions[app]
+                target, kind = scope.classify(app, definition, paired)
+                if target is None or target not in fallback.names:
+                    continue
                 pair = phases[run, app] if indexed_now else {}
                 if not indexed_now:
-                    for arm in ("baseline", "block"):
+                    for arm in ("baseline", protected):
                         entry = manifest["phases"].get(app + "/" + arm)
                         if not entry or not entry.get("summary_present"):
                             continue
@@ -632,7 +747,7 @@ class DashboardData:
                                 g["count"] for g in groups if g["action"] == "block"
                             ),
                         }
-                        if arm == "block":
+                        if arm == protected:
                             counter = collections.Counter()
                             for g in groups:
                                 if g.get("action") in ("log", "block"):
@@ -650,18 +765,20 @@ class DashboardData:
                                         observed_id,
                                         g["action"],
                                     ] += g["count"]
-                            observations[run, app] = counter
+                            observations[run, app, protected] = counter
                             if "events.jsonl" in files:
-                                streams.add((run, app))
+                                streams.add((run, app, protected))
 
-                base, block = pair.get("baseline"), pair.get("block")
+                base, block = pair.get("baseline"), pair.get(protected)
                 state = (
                     manifest["state"]
                     if manifest["state"] in ("complete", "collecting", "interrupted")
                     else "unknown"
                 )
                 verdict, source, native, xml = "incomplete", "index", "", ""
-                receipt = receipts.get((sha, run, app), {})
+                receipt = (
+                    receipts.get((sha, run, app), {}) if protected == "block" else {}
+                )
                 bound = receipt.get("ledger")
                 offline = receipt.get("offline")
                 review = None
@@ -677,13 +794,13 @@ class DashboardData:
                             manifest["phases"]
                             .get(app + "/" + arm, {})
                             .get("files_sha256")
-                            for arm in ("baseline", "block")
+                            for arm in ("baseline", protected)
                         ),
                     )
                     if key not in self.comparisons:
                         self.corpus.RESULTS = directory
                         measured = {**self.corpus.OPTIONAL, **definitions[app]}
-                        row = self.corpus.compare(measured, "block") or {}
+                        row = self.corpus.compare(measured, protected) or {}
                         same_candidate = row.get("agent_sha256") == sha
                         if not same_candidate:
                             row = {"verdict": "different-agent"}
@@ -739,7 +856,9 @@ class DashboardData:
                             ):
                                 verdict = "parser-disagreement"
                 current, history, rejected = pair_receipts.select(
-                    receipts.get((run, app), {}).get("files", ()),
+                    receipts.get((run, app), {}).get("files", ())
+                    if protected == "block"
+                    else (),
                     manifest,
                     app,
                     verifier,
@@ -770,15 +889,41 @@ class DashboardData:
                         )
                         native = current["native"]
                         xml = current["xml"] if current["xml"] in VERDICTS else ""
-                obs = observations[run, app]
-                # Workload identity is checked against the current manifest separately from its archived verdict.
-                same = all(
-                    definitions[app].get(k, self.corpus.OPTIONAL.get(k)) == v
-                    for k, v in apps[app].items()
+                if (
+                    not paired
+                    and block is not None
+                    and block["tests"] is not None
+                    and base is None
+                ):
+                    self.corpus.RESULTS = directory
+                    loaded = self.corpus.load_arm(app, protected)
+                    if loaded:
+                        sample, _ = loaded
+                        candidate_matched = (sample.get("identity") or {}).get(
+                            "sha256"
+                        ) == sha and not sample.get("agent_changed")
+                obs = observations[run, app, protected]
+                destination = (
+                    build if kind == "formal" else supplemental.setdefault(sha, {})
                 )
-                build.setdefault(app, []).append(
+                destination.setdefault(target, []).append(
                     {
                         "run": run,
+                        "kind": kind,
+                        "measurement": app,
+                        "protectedArm": protected,
+                        "pairedRequested": paired,
+                        "recipe": hashlib.sha256(
+                            json.dumps(
+                                definition, sort_keys=True, ensure_ascii=True
+                            ).encode()
+                        ).hexdigest()[:12],
+                        "sourceRef": definition["ref"]
+                        if source_key(definition)
+                        else "",
+                        "workloadBasis": scope.basis,
+                        "selectedByLedger": kind == "formal"
+                        and scope.selected.get(app) == run,
                         "imported": bool(manifest.get("historical")),
                         "state": state,
                         "verdict": verdict,
@@ -800,7 +945,7 @@ class DashboardData:
                         "invalidVerifications": rejected,
                         "offline": review,
                         "candidateMatched": candidate_matched,
-                        "sameWorkload": same,
+                        "sameWorkload": kind == "formal",
                         "java": definitions[app]["java"]
                         if type(definitions[app].get("java")) is int
                         else None,
@@ -811,13 +956,17 @@ class DashboardData:
                         "starts": block["jvm_starts"] if block else None,
                         "events": block["events"] if block else None,
                         "blocks": block["blocks"] if block else None,
-                        "raw": (run, app) in streams,
+                        "raw": (run, app, protected) in streams,
                         "rules": [
                             {"id": k[0], "emitted": k[1], "action": k[2], "count": n}
                             for k, n in sorted(obs.items())
                         ],
                     }
                 )
-        for build in candidates.values():
-            for attempts in build.values():
-                attempts.sort(key=lambda a: a["run"], reverse=True)
+        for collection in (candidates, supplemental):
+            for build in collection.values():
+                for attempts in build.values():
+                    attempts.sort(
+                        key=lambda a: (a["selectedByLedger"], a["run"]), reverse=True
+                    )
+        return supplemental
