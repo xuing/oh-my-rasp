@@ -510,14 +510,15 @@ def run_arm(app: dict, arm: str, src: Path, agent: Path | None, archive=None) ->
     def measure(workspace, fixture=None):
         if archive is None:
             return measure_arm(app, arm, workspace, agent, fixture)
-        from evidence import maven_diagnostics
+        from evidence import gradle_test_results, maven_diagnostics
         diagnostics_before = maven_diagnostics(workspace)
+        gradle_before = gradle_test_results(workspace)
         try:
             return measure_arm(app, arm, workspace, agent, fixture, archive=archive)
         finally:
             archive.capture(app["name"], arm, RESULTS / app["name"] / arm,
                             report_files(workspace, app["reports"]), workspace, CACHE / "home" / app["name"],
-                            diagnostics_before=diagnostics_before)
+                            diagnostics_before=diagnostics_before, gradle_before=gradle_before)
 
     relative = app.get("prepared_fixture")
     if not relative:

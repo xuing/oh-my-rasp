@@ -255,20 +255,39 @@ def retain_runtime_image(store, image_id, platform):
     return {"key": key, "receipt_sha256": sha256(dest / "image.json")}
 
 
+def diagnostic_stamps(src, directories, suffixes):
+    stamps = {}
+    for directory in directories:
+        if not directory.is_dir() or directory.is_symlink():
+            continue
+        for file in directory.iterdir():
+            if not file.name.endswith(suffixes) or not file.is_file():
+                continue
+            relative = file.relative_to(src).as_posix()
+            stat = safe_file(src, relative).stat()
+            stamps[relative] = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return stamps
+
+
 def maven_diagnostics(src):
     """Identify Surefire and Failsafe output, including forks that never produced JUnit XML."""
-    stamps = {}
-    for category in ("surefire-reports", "failsafe-reports"):
-        for directory in src.glob("**/" + category):
-            if not directory.is_dir() or directory.is_symlink():
-                continue
-            for file in directory.iterdir():
-                if file.suffix not in (".txt", ".dump", ".dumpstream") or not file.is_file():
-                    continue
-                relative = file.relative_to(src).as_posix()
-                stat = safe_file(src, relative).stat()
-                stamps[relative] = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-    return stamps
+    directories = (directory for name in ("surefire-reports", "failsafe-reports") for directory in src.glob("**/" + name))
+    return diagnostic_stamps(src, directories, (".txt", ".dump", ".dumpstream"))
+
+
+def gradle_test_results(src):
+    """Gradle can leave partial binary test output when a worker exits before XML publication."""
+    return diagnostic_stamps(src, src.glob("**/test-results/*/binary"), (".bin", ".bin.idx"))
+
+
+def archive_changed_diagnostics(stage, filename, src, before, snapshot):
+    if before is None:
+        return
+    changed = sorted(relative for relative, stamp in snapshot(src).items() if before.get(relative) != stamp)
+    if changed:
+        with zipfile.ZipFile(stage / filename, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for relative in changed:
+                archive.write(safe_file(src, relative), relative)
 
 
 def class_headers(jar, qualified):
@@ -416,7 +435,7 @@ class Archive:
         self.meta["state"] = state
         write_json(self.path / "run.json", self.meta)
 
-    def capture(self, name, arm, out, reports=None, src=None, home=None, diagnostics_before=None):
+    def capture(self, name, arm, out, reports=None, src=None, home=None, diagnostics_before=None, gradle_before=None):
         if (name not in self.meta["selected_apps"] or not re.fullmatch("[a-z0-9][a-z0-9._-]*", name)
                 or arm not in ("prepare", "baseline", "block", "monitor")):
             raise ValueError(f"Invalid archive phase: {name}/{arm}")
@@ -446,13 +465,8 @@ class Archive:
                     for f in reports:
                         rel = f.relative_to(src).as_posix()
                         archive.write(safe_file(src, rel), rel)
-            if diagnostics_before is not None:
-                current = maven_diagnostics(src)
-                changed = sorted(name for name, stamp in current.items() if diagnostics_before.get(name) != stamp)
-                if changed:
-                    with zipfile.ZipFile(stage / "maven-diagnostics.zip", "w", compression=zipfile.ZIP_DEFLATED) as output:
-                        for relative in changed:
-                            output.write(safe_file(src, relative), relative)
+            archive_changed_diagnostics(stage, "maven-diagnostics.zip", src, diagnostics_before, maven_diagnostics)
+            archive_changed_diagnostics(stage, "gradle-test-results.zip", src, gradle_before, gradle_test_results)
             if src is not None:
                 inventory = capture_classpaths(reports or [], stage / "jvm", src, home, self.store)
                 write_json(stage / "classpath.json", inventory)
@@ -615,6 +629,7 @@ def check_run(corpus, path, selected, as_json, class_name):
                         patch_digest = recorded["patch_sha256"]
                         obj = object_path(path.parent, patch_digest)
                         verified(path.parent, obj.relative_to(path.parent).as_posix(), patch_digest)
+                test_source = "saved statuses"
                 platform_rows = Counter() if "junit-platform.zip" in index and "junit.zip" in index else None
                 if "junit.zip" in index:
                     with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(orig / "junit.zip") as xml:
@@ -629,6 +644,7 @@ def check_run(corpus, path, selected, as_json, class_name):
                             with xml.open(member) as source, result.open("xb") as dest:
                                 shutil.copyfileobj(source, dest)
                             files.append(result)
+                        test_source = "JUnit XML" if files else "empty JUnit archive"
                         totals, statuses, details = corpus.parse_reports(
                             files, arm, root, platform_rows, apps[name].get("aggregate_report", ""))
                         checks["test_statuses_match"] = statuses == json.loads((orig / "tests.json").read_bytes())
@@ -675,7 +691,7 @@ def check_run(corpus, path, selected, as_json, class_name):
                         fixtures[pair]["zip_path"] = obj.relative_to(path.parent).as_posix()
                         checks["fixture_zip_matches"] = True
                     shutil.copyfile(orig / "initial-fixture.json", target / "initial-fixture.json")
-                provenance[pair] = {"tests": "JUnit XML" if "junit.zip" in index else "saved statuses",
+                provenance[pair] = {"tests": test_source,
                                     "events": "raw" if raw_events else "saved summary", "agreement": checks,
                                     "jfr_files": phase["jfr_files"], "sampled_processes": phase["sampled_processes"]}
         rows = []

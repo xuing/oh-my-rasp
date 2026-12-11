@@ -36,7 +36,7 @@ class JvmArchiveTest(unittest.TestCase):
         self.manifest.write_text('[[app]]\nname="sample"\nwhat="reports"\nrepo="local"\nref="' + '1'*40
                                  + '"\nimage="image"\njava=8\ntest="check"\nmin_tests=1\n')
 
-    def capture(self, source_trees=None, fixture=None, open_paths=None):
+    def capture(self, source_trees=None, fixture=None, open_paths=None, empty_baseline=False):
         archive = evidence.Archive(self.root, self.manifest, self.jar, ["sample"], ["baseline", "block"])
         classdir = self.src / "target/classes/example"
         classdir.mkdir(parents=True)
@@ -54,7 +54,8 @@ class JvmArchiveTest(unittest.TestCase):
             xml.write_text(f'<testsuite hostname="corpus-{arm}"><properties><property name="user.dir" value="/work/src"/>'
                            '<property name="java.class.path" value="target/classes:/unavailable"/></properties>'
                            '<testcase classname="Example" name="report"/></testsuite>')
-            totals, statuses, counts = corpus.parse_reports([xml], arm, self.src)
+            reports = [] if empty_baseline and arm == "baseline" else [xml]
+            totals, statuses, counts = corpus.parse_reports(reports, arm, self.src)
             events = out / "events.jsonl"
             if arm == "block":
                 events.write_text(json.dumps({"event": "ohmyrasp-java8-agent-start", "java_version": "1.8.0_472",
@@ -62,7 +63,7 @@ class JvmArchiveTest(unittest.TestCase):
             parsed = corpus.parse_events(events)
             detections = parsed.pop("detections")
             parsed.update(start_failed=0, skipped=0, launcher_samples=[])
-            summary = {"app":"sample", "arm":arm, "tests":{**totals, **counts, "report_files":1}, "image":"image",
+            summary = {"app":"sample", "arm":arm, "tests":{**totals, **counts, "report_files":len(reports)}, "image":"image",
                        "ref":"1"*40, "command":"check", "seconds":1.0, "timed_out":False, "exit_code":0,
                        "image_id":"same-image", "agent":parsed, "detections":detections,
                        "identity":{"sha256":evidence.sha256(self.jar)} if arm == "block" else None}
@@ -74,7 +75,7 @@ class JvmArchiveTest(unittest.TestCase):
             evidence.write_json(out / "summary.json", summary)
             evidence.write_json(out / "tests.json", statuses)
             (out / "test.console.log").write_text("ordinary report\n")
-            archive.capture("sample", arm, out, [xml], self.src, self.home)
+            archive.capture("sample", arm, out, reports, self.src, self.home)
         archive.finish("complete")
         return archive
 
@@ -383,6 +384,27 @@ class JvmArchiveTest(unittest.TestCase):
             self.assertEqual(z.namelist(), ["module/target/surefire-reports/Suite-output.txt",
                                            "module/target/surefire-reports/current.dump"])
             self.assertEqual(z.read(z.namelist()[0]), b"current arm")
+
+    def test_partial_gradle_binary_data_is_archived_without_counting_it_as_xml(self):
+        archive = self.capture(empty_baseline=True)
+        data = evidence.offline(archive.path, ["sample"], None)
+        baseline = data["recomputed_from"]["sample/baseline"]
+        self.assertEqual(baseline["tests"], "empty JUnit archive")
+        self.assertTrue(baseline["agreement"]["test_counts_match"])
+        self.assertEqual(data["comparisons"][0]["verdict"], "baseline-too-small")
+        self.assertEqual(data["recomputed_from"]["sample/block"]["tests"], "JUnit XML")
+
+        archive = evidence.Archive(self.root, self.manifest, None, ["sample"], ["baseline"])
+        folder = self.src / "module/build/test-results/test/binary"
+        folder.mkdir(parents=True)
+        (folder / "results.bin").write_bytes(b"older execution")
+        before = evidence.gradle_test_results(self.src)
+        (folder / "in-progress-results-generic.bin").write_bytes(b"partial results")
+        (folder / "output.bin.idx").write_bytes(b"current index")
+        archive.capture("sample", "baseline", self.base / "baseline", [], self.src, self.home, gradle_before=before)
+        with zipfile.ZipFile(archive.path / "sample/baseline/gradle-test-results.zip") as z:
+            self.assertEqual([Path(p).name for p in z.namelist()], ["in-progress-results-generic.bin", "output.bin.idx"])
+            self.assertEqual(z.read(z.namelist()[0]), b"partial results")
 
     def test_platform_index_is_derived_from_raw_complete_plans(self):
         import base64
