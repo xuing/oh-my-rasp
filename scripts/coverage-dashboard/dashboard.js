@@ -790,6 +790,22 @@ function attempts(id) {
 }
 function observationDetails(r) {
   let body = "";
+  if (r.xmlOccurrences) {
+    const x = r.xmlOccurrences;
+    body += box(
+      "原始 JUnit XML 执行次数对照",
+      facts([
+        ["两组匹配", fmt(x.matching) + " 次"],
+        [
+          "匹配结果（通过 / 失败 / 跳过）",
+          [x.passed, x.failed, x.skipped].map(fmt).join(" / "),
+        ],
+        ["仅基线出现", fmt(x.baselineOnly) + " 次"],
+        ["仅防护组出现", fmt(x.protectedOnly) + " 次"],
+      ]) +
+        '<p class="hint">按报告、套件、类、用例名称和结果逐次匹配，重复执行分别计数。</p>',
+    );
+  }
   if (r.gradleIdentity) {
     const g = r.gradleIdentity,
       a = g.arms.baseline,

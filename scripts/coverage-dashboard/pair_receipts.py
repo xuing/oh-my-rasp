@@ -40,6 +40,13 @@ def empty_junit_archive(phase_dir, metadata):
     """Bind an empty archive to the sealed phase, including the exact ZIP bytes."""
     if type(metadata.get("junit_xml")) is not int or metadata["junit_xml"] != 0:
         return False
+    return sealed_junit_archive(phase_dir, metadata)
+
+
+def sealed_junit_archive(phase_dir, metadata):
+    count = metadata.get("junit_xml")
+    if type(count) is not int or count < 0:
+        return False
     index = phase_dir / "files.json"
     archive = phase_dir / "junit.zip"
     if phase_dir.is_symlink() or index.is_symlink() or archive.is_symlink():
@@ -52,7 +59,9 @@ def empty_junit_archive(phase_dir, metadata):
         if not is_digest(expected):
             return False
         with archive.open("rb") as stream, zipfile.ZipFile(stream) as zipped:
-            if zipped.infolist():
+            if len(zipped.infolist()) != count or any(
+                not f.filename.endswith(".xml") for f in zipped.infolist()
+            ):
                 return False
             stream.seek(0)
             return hashlib.file_digest(stream, "sha256").hexdigest() == expected
@@ -210,7 +219,16 @@ def select(paths, manifest, app, current, project, totals):
         if prior is None or prior["checked"] < record["checked"]:
             versions[version] = record
         elif prior["checked"] == record["checked"] and prior != record:
-            prior["conflict"] = True
+            # Compare the formal claims separately from the optional counts.
+            disputed = prior.pop("xmlCountsDisputed", False)
+            if prior.get("xmlOccurrences") != record.get("xmlOccurrences"):
+                prior.pop("xmlOccurrences", None)
+                record.pop("xmlOccurrences", None)
+                disputed = True
+            if prior != record:
+                prior["conflict"] = True
+            if disputed:
+                prior["xmlCountsDisputed"] = True
     chosen = versions.pop(current, None)
     history = [
         {

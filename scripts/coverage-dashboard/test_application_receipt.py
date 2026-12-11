@@ -153,6 +153,123 @@ class ApplicationReceiptTest(unittest.TestCase):
             )
             self.assertIsNone(rows["dropwizard"][0]["offline"])
 
+    def seal_real_xml(self):
+        for arm in ("baseline", "block"):
+            folder = self.app / arm
+            with zipfile.ZipFile(folder / "junit.zip", "w") as z:
+                z.writestr(
+                    "PRIVATE marker.xml",
+                    '<testsuite><testcase classname="demo" name="a"/><testcase classname="demo" name="b"/></testsuite>',
+                )
+            files = json.loads((folder / "files.json").read_bytes())
+            files["junit.zip"] = hashlib.sha256(
+                (folder / "junit.zip").read_bytes()
+            ).hexdigest()
+            seal = write(folder / "files.json", files)
+            self.meta["phases"]["openmrs/" + arm]["files_sha256"] = seal
+            self.receipt["phase_sha256"][arm] = seal
+            self.receipt["result"]["verified_phase_sha256"]["openmrs/" + arm] = seal
+        write(self.run / "run.json", self.meta)
+
+    def test_xml_counts_need_bound_originals_and_consistent_multiplicities(self):
+        self.seal_real_xml()
+        item = self.receipt["result"]["comparisons"][0]
+        valid = {
+            "matching": 2,
+            "matching_outcomes": {"passed": 2},
+            "baseline_only": 0,
+            "observed_only": 0,
+        }
+        item["xml_occurrences"] = valid
+        write(self.latest, self.receipt)
+        row = self.rows()["openmrs"][0]
+        self.assertEqual(
+            row["xmlOccurrences"],
+            dict(
+                matching=2,
+                passed=2,
+                failed=0,
+                skipped=0,
+                baselineOnly=0,
+                protectedOnly=0,
+            ),
+        )
+        for bad in (
+            {"matching": True},
+            {"matching_outcomes": {"passed": True}},
+            {"observed_only": 1},
+            {"baseline_only": -1},
+            {"matching_outcomes": {"passed": 1}},
+            {"matching_outcomes": {"PRIVATE marker": 2}},
+        ):
+            item["xml_occurrences"] = {**valid, **bad}
+            write(self.latest, self.receipt)
+            r = self.rows()["openmrs"][0]
+            self.assertEqual(r["verdict"], row["verdict"])
+            self.assertNotIn("xmlOccurrences", r)
+        item["xml_occurrences"] = valid
+        write(self.latest, self.receipt)
+        self.assertIn("xmlOccurrences", self.rows()["openmrs"][0])
+        self.rows()
+        (self.app / "block/junit.zip").write_bytes(b"changed sealed file")
+        self.assertNotIn("xmlOccurrences", self.rows()["openmrs"][0])
+
+    def test_disputed_optional_counts_do_not_turn_a_clean_verdict_into_conflict(self):
+        self.seal_real_xml()
+        self.receipt["result"]["comparisons"][0]["xml_occurrences"] = {
+            "matching": 2,
+            "matching_outcomes": {"passed": 2},
+            "baseline_only": 0,
+            "observed_only": 0,
+        }
+        write(self.latest, self.receipt)
+        other = copy.deepcopy(self.receipt)
+        other["result"]["comparisons"][0]["xml_occurrences"] = {
+            "matching": 1,
+            "matching_outcomes": {"passed": 1},
+            "baseline_only": 1,
+            "observed_only": 1,
+        }
+        write(self.app / ("verification." + CURRENT + ".json"), other)
+        row = self.rows()["openmrs"][0]
+        self.assertEqual(row["verdict"], "clean")
+        self.assertNotIn("xmlOccurrences", row)
+
+    def test_an_unbound_legacy_summary_cannot_publish_occurrences(self):
+        self.seal_real_xml()
+        item = self.receipt["result"]["comparisons"][0]
+        item["xml_occurrences"] = {
+            "matching": 2,
+            "matching_outcomes": {"passed": 2},
+            "baseline_only": 0,
+            "observed_only": 0,
+        }
+        check = self.run.parents[1] / "candidate/checks"
+        ledger = {
+            "candidate_sha256": SHA,
+            "applications": {"openmrs": {"run": RUN, "verdict": "clean"}},
+        }
+        write(check / "application-set.json", ledger)
+        write(check / (RUN + "-offline.json"), self.receipt["result"])
+        self.assertNotIn("xmlOccurrences", self.rows()["openmrs"][0])
+        ledger["offline_review"] = {
+            "verifier_sha256": CURRENT,
+            "rows": {
+                "openmrs": {
+                    "input_sha256": "d" * 64,
+                    "run": RUN,
+                    "workload_sha256": self.meta["apps_sha256"],
+                    "phase_sha256": self.receipt["result"]["verified_phase_sha256"],
+                }
+            },
+            "receipts": {RUN: self.receipt["result"]},
+        }
+        write(check / "application-set.json", ledger)
+        self.assertEqual(self.rows()["openmrs"][0]["xmlOccurrences"]["matching"], 2)
+        ledger["offline_review"]["rows"]["openmrs"]["workload_sha256"] = "f" * 64
+        write(check / "application-set.json", ledger)
+        self.assertNotIn("xmlOccurrences", self.rows()["openmrs"][0])
+
     def test_empty_zip_binds_to_zero_reports_without_an_xml_pass(self):
         root = self.app / "baseline"
         archive = root / "junit.zip"

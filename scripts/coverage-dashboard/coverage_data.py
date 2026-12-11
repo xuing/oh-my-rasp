@@ -342,11 +342,54 @@ def corpus_module(repo):
     return module
 
 
+def xml_occurrence_counts(row, arms):
+    """Only export validated counts from agreement on two original JUnit arms."""
+    data = row.get("xml_occurrences")
+    if (
+        not isinstance(data, dict)
+        or set(data)
+        != {"matching", "matching_outcomes", "baseline_only", "observed_only"}
+        or not all(
+            arm["xml"] and arm["xmlMatched"] and not arm["mismatch"]
+            for arm in arms.values()
+        )
+    ):
+        return None
+    outcomes = data["matching_outcomes"]
+    labels = ("passed", "failed", "skipped")
+    if not isinstance(outcomes, dict) or not outcomes.keys() <= set(labels):
+        return None
+    matched, baseline, protected = (
+        data[k] for k in ("matching", "baseline_only", "observed_only")
+    )
+    if (
+        not all(
+            type(n) is int and n >= 0
+            for n in (matched, baseline, protected, *outcomes.values())
+        )
+        or sum(outcomes.values()) != matched
+        or matched + baseline != row["baseline_tests"]
+        or matched + protected != row["tests"]
+    ):
+        return None
+    return dict(
+        matching=matched,
+        baselineOnly=baseline,
+        protectedOnly=protected,
+        **{key: outcomes.get(key, 0) for key in labels},
+    )
+
+
 def offline_receipts(report, sha):
     """Project per-arm provenance, even if a different app in the batch is missing."""
     if report.get("agent_sha256") != sha:
         return {}
     rows = {}
+    block_rows = collections.Counter(
+        r["app"]
+        for r in report.get("comparisons", [])
+        if r.get("arm") == "block" and isinstance(r.get("app"), str)
+    )
     for r in report.get("comparisons", []):
         app = r.get("app")
         if (
@@ -399,6 +442,9 @@ def offline_receipts(report, sha):
                 "starts": sum(r["lines"].values()),
                 "arms": arms,
             }
+            counts = xml_occurrence_counts(r, arms)
+            if counts is not None and block_rows[app] == 1:
+                rows[app]["xmlOccurrences"] = counts
     return rows
 
 
@@ -485,7 +531,8 @@ class DashboardData:
         self.report_dirs, self.inventory_path = report_dirs, inventory_path
         self.corpus = corpus_module(repo)
         self.comparisons = {}
-        self.empty_junit_inputs = set()
+        self.junit_inputs = set()
+        self.junit_seals = {}
         self.observations = application_observations.Observations()
         self.handoff = handoff_outcomes.Handoff()
         self.gradle = handoff_outcomes.Handoff(gradle_observations.project)
@@ -562,7 +609,7 @@ class DashboardData:
             *manifests,
             *(f.with_name("apps.toml") for f in manifests),
             *proofs,
-            *sorted(self.empty_junit_inputs),
+            *sorted(self.junit_inputs),
             *observations,
             *handoff,
             *sorted(self.handoff.watched),
@@ -677,6 +724,7 @@ class DashboardData:
                     if "rows" in review:
                         entry = receipts.setdefault(key, {})
                         entry["rowBinding"] = review["rows"].get(name) or {}
+                        entry["cohortVerifier"] = review.get("verifier_sha256")
                         formal_reports[key] = None
                     if run in bound_reports:
                         formal_reports[key] = offline_receipts(
@@ -714,7 +762,7 @@ class DashboardData:
         # archived ledger reports without endorsing an unrecognized verifier as current.
         fingerprint = (
             pair_receipts.verifier_function(self.corpus.MANIFEST.parent)
-            if proofs
+            if proofs or formal_reports
             else None
         )
         verifier = fingerprint() if fingerprint else None
@@ -826,6 +874,28 @@ class DashboardData:
             "warnings": notices,
         }
 
+    def bound_xml_counts(self, directory, app, manifest, watch):
+        for side in ("baseline", "block"):
+            folder = directory / app / side
+            files = (folder / "files.json", folder / "junit.zip")
+            watch.update(files)
+            phase = manifest["phases"].get(app + "/" + side, {})
+            if type(phase.get("junit_xml")) is not int or phase["junit_xml"] <= 0:
+                return False
+            key = (
+                phase.get("files_sha256"),
+                phase["junit_xml"],
+                *(stamp(f) for f in files),
+            )
+            if folder not in self.junit_seals or key != self.junit_seals[folder][0]:
+                self.junit_seals[folder] = (
+                    key,
+                    pair_receipts.sealed_junit_archive(folder, phase),
+                )
+            if not self.junit_seals[folder][1]:
+                return False
+        return True
+
     def application_rows(
         self, db, fallback, bindings, candidates, aliases, receipts, manifests, verifier
     ):
@@ -856,7 +926,7 @@ class DashboardData:
         for row in query("""SELECT run,app,arm,tests,failed,exit_code,jvm_starts,events,blocks,junit_xml
                                  FROM phases WHERE arm IN ('baseline','block','monitor')"""):
             phases[row["run"], row["app"]][row["arm"]] = row
-        empty_junit_inputs = set()
+        junit_inputs = set()
         for file in manifests:
             directory, run = file.parent, file.parent.name
             raw = file.read_bytes()
@@ -888,7 +958,7 @@ class DashboardData:
                 for side in ("baseline", protected):
                     phase = manifest["phases"].get(app + "/" + side, {})
                     if type(phase.get("junit_xml")) is int and phase["junit_xml"] == 0:
-                        empty_junit_inputs.update(
+                        junit_inputs.update(
                             directory / app / side / n
                             for n in ("junit.zip", "files.json")
                         )
@@ -956,6 +1026,7 @@ class DashboardData:
                 )
                 bound = receipt.get("ledger")
                 offline = receipt.get("offline")
+                occurrences = None
                 pending_review = False
                 if "rowBinding" in receipt:
                     bind = receipt["rowBinding"]
@@ -1058,6 +1129,16 @@ class DashboardData:
                                 and prior != verdict
                             ):
                                 verdict = "parser-disagreement"
+                            if (
+                                verdict != "parser-disagreement"
+                                and valid_sha(verifier)
+                                and receipt.get("cohortVerifier") == verifier
+                                and valid_sha(
+                                    receipt.get("rowBinding", {}).get("input_sha256")
+                                )
+                                and not pending_review
+                            ):
+                                occurrences = offline.get("xmlOccurrences")
                 current, history, rejected = pair_receipts.select(
                     receipts.get((run, app), {}).get("files", ())
                     if protected == "block"
@@ -1092,6 +1173,25 @@ class DashboardData:
                         )
                         native = current["native"]
                         xml = current["xml"] if current["xml"] in VERDICTS else ""
+                    if (
+                        verdict == "parser-disagreement"
+                        or current.get("conflict")
+                        or current.get("xmlCountsDisputed")
+                        or not all(
+                            p["xml"] and p["xmlMatched"] and not p["mismatch"]
+                            for p in current["arms"].values()
+                        )
+                    ):
+                        occurrences = None
+                    elif "xmlOccurrences" in current:
+                        pair_counts = current["xmlOccurrences"]
+                        occurrences = (
+                            pair_counts if occurrences in (None, pair_counts) else None
+                        )
+                if occurrences is not None and not self.bound_xml_counts(
+                    directory, app, manifest, junit_inputs
+                ):
+                    occurrences = None
                 if (
                     not paired
                     and block is not None
@@ -1132,6 +1232,11 @@ class DashboardData:
                         "verdict": verdict,
                         "platformIds": native,
                         "xmlVerdict": xml,
+                        **(
+                            {"xmlOccurrences": occurrences}
+                            if occurrences is not None
+                            else {}
+                        ),
                         "source": source,
                         "ledgerVerdict": bound,
                         "cohortReviewPending": pending_review,
@@ -1173,5 +1278,5 @@ class DashboardData:
                     attempts.sort(
                         key=lambda a: (a["selectedByLedger"], a["run"]), reverse=True
                     )
-        self.empty_junit_inputs = empty_junit_inputs
+        self.junit_inputs = junit_inputs
         return supplemental
