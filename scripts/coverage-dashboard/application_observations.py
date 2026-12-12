@@ -5,6 +5,8 @@ import hashlib
 import json
 import zipfile
 
+import alert_context
+
 
 def require(test):
     if not test:
@@ -19,6 +21,7 @@ def file_hash(path):
 def junit_view(report, directory, app, arm, aliases):
     # The trusted reader only parses retained files. Compare complete event records
     # and their location lists before discarding names, report IDs and line numbers.
+    from evidence import safe_file
     import report_events
 
     raw = report_events.inspect(directory, app, arm)
@@ -71,6 +74,8 @@ def junit_view(report, directory, app, arm, aliases):
         )
     return {
         "rules": result,
+        "contexts": alert_context.summarize(safe_file(directory / app / arm, "events.jsonl"),
+                                            raw["events_sha256"], rows, aliases),
         "reports": raw["reports"],
         "unreadable": raw["unreadable_reports"],
         "foreign": raw["foreign_reports"],

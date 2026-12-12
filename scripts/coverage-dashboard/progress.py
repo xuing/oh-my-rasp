@@ -45,6 +45,9 @@ def tree(rows, descriptions=None):
                           "离线检查" if evidence - {"script"} else "仅测试代码中提到")
                 yield f"    {method['operation']}　{name}（{origin}）"
                 yield "      " + method["signal"]
+                for context in row.get("alertContexts", []):
+                    if context["rule"] == name:
+                        yield "      " + context["label"]
                 if actions := row.get("actions", {}).get(name):
                     labels = {"BLOCK": "拦截", "LOG": "仅告警", "MONITOR": "监控", "SUPPRESS": "不记录"}
                     decisions = {k: "或".join(labels[x] for x in items) for k, items in actions.items()}
@@ -104,6 +107,9 @@ def rule_summary(result, rule):
         state = ("本版拦截" if "block" in kinds else "本版告警" if "log" in kinds else
                  "本版监控" if "monitor" in kinds else "离线检查" if kinds - {"script"} else "仅测试代码中提到")
         yield f"  {state}　{row['product']}　{row['title'] if row['title'] != row['product'] else ''}".rstrip()
+        for context in row.get("alertContexts", []):
+            if context["rule"] == rule:
+                yield "    " + context["label"]
     if result["hookUses"]:
         yield "正常应用经过同类检查位置的记录。这里不推断规则是否命中。"
         for item in result["hookUses"]:

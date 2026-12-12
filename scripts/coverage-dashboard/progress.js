@@ -127,7 +127,10 @@ const overview = (() => {
     for (const row of rows.values()) {
       row.related = [...row.links].map(([id, facts]) => {
         const kinds = Object.keys(sources).filter((key) => Object.hasOwn(facts, key));
-        return { item: rows.get(id), facts, kinds, actual: kinds.some(runtimeEvent) };
+        const item = rows.get(id);
+        const app = row.goal === "applications" ? row : item;
+        const contexts = (app.alertContexts || []).filter((c) => c.rule === (app === row ? id : row.id));
+        return { item, facts, kinds, contexts, actual: kinds.some(runtimeEvent) };
       }).sort((a, b) => Object.keys(sources).indexOf(a.kinds[0]) - Object.keys(sources).indexOf(b.kinds[0])
         || compare(shortTitle(a.item), shortTitle(b.item)));
       const info = row.explanation;
@@ -141,7 +144,8 @@ const overview = (() => {
       // the directly matching rule or application under a less relevant hit.
       for (const entry of row.related) {
         const item = entry.item;
-        entry.text = words(item.id, title(item), item.product, appName(item.product), item.operation, item.targets, item.aliases, item.types);
+        entry.text = words(item.id, title(item), item.product, appName(item.product), item.operation, item.targets,
+          item.aliases, item.types, entry.contexts.map((c) => c.label));
       }
       row.linkText = words(row.related.map((entry) => entry.text));
       const sameHook = row.goal === "applications" ? uniq(row.uses.map((u) => u.hook))
@@ -431,6 +435,7 @@ const overview = (() => {
       ].filter(Boolean).join(" · ");
     }
     return link(item, `<span class="related-title"><b>${E(title(item))}</b>${sub ? `<small>${E(sub)}</small>` : ""}
+      ${entry.contexts.map((c) => `<small class="alert-operation">${E(c.label)}</small>`).join("")}
       ${next ? `<small class="connection">${icon("link")} ${E(next)}</small>` : ""}</span>
       <span class="basis-list">${evidence(entry)}</span>`);
   }

@@ -44,6 +44,32 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_only_current_verified_alerts_have_operation_examples(self):
+        data = view()
+        rule = "command_execution_exploit_primitive"
+        context = dict(rule=rule, operation="git-version", count=1, located=1, suites=1, tests=0)
+        sample = pair(verdict="recorded-only", events=1, rules=[dict(id=rule, action="log", count=1)],
+                      junitOutput=dict(contexts=[context]))
+        runs = data["builds"][BUILD][APP] = [sample]
+        with closing(progress_store.build_database(data)) as db:
+            self.assertEqual([(RUN, "full", rule, "git-version", 1)], [tuple(r) for r in db.execute(
+                "SELECT run,scope,rule,operation,occurrences FROM alert_contexts")])
+            result = progress_store.project(db)
+            app = result["scenarios"][SCENARIO]
+            self.assertIn("查询 Git 版本", app["alertContexts"][0]["label"])
+            self.assertIn("1 组测试", app["alertContexts"][0]["label"])
+            self.assertEqual(1, result["totals"]["applications"]["alerts"])
+            self.assertIn("误报", app["next_step"])
+        context["count"] = 2
+        with self.assertRaisesRegex(ValueError, "More described"):
+            read(data)
+        context["count"] = 1
+        runs.append(pair("20261211T130000Z-000000000002"))
+        self.assertNotIn("alertContexts", read(data)["scenarios"][SCENARIO])
+        runs.pop()
+        sample["candidateMatched"] = False
+        self.assertNotIn("alertContexts", read(data)["scenarios"][SCENARIO])
+
     def test_guest_is_visible_during_collection_and_cannot_grant_test_credit(self):
         import fcntl
         with tempfile.TemporaryDirectory() as tmp:

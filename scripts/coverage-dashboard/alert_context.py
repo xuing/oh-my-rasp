@@ -1,0 +1,137 @@
+"""Describe observations from protected runs without exporting arguments or inferring intent."""
+from collections import Counter, defaultdict
+import hashlib
+import json
+import re
+
+
+LABELS = {
+    "git-version": "查询 Git 版本",
+    "git-config": "读取 Git 系统配置",
+    "git-branch": "查询 Git 当前分支",
+    "git-directory": "查询 Git 仓库目录",
+    "compiler": "在编译 Java 源码时告警，无法据此判断代码是否执行",
+    "local-jmx": "通过 RMI 查询本机 JMX 管理服务",
+    "class-file": "打开 Java 类文件准备写入",
+    "basic-auth": "HTTP 基本认证请求命中默认凭据规则",
+    "local-entity": "XML 解析器处理本地实体引用",
+}
+GIT = {
+    "--version": "git-version",
+    "config --system --show-origin --list -z": "git-config",
+    "branch --show-current": "git-branch",
+}
+
+
+def operation(event):
+    """Recognize only the recorded operation. Nothing here changes policy or marks an alert benign."""
+    data = event.get("details")
+    if not isinstance(data, dict) or event.get("action") != "log":
+        return None
+    rule = re.sub(r"^java(?:8|11|17)_", "", event["algorithm"])
+    hook, basis = event.get("hook"), data.get("decision_basis")
+    if rule == "command_execution_exploit_primitive" and hook in ("ProcessBuilder.start", "Runtime.exec(String)"):
+        command = data.get("command")
+        if (not isinstance(command, str) or data.get("process_operation") != "ProcessImpl.start"
+                or str(data.get("argument_count")) != str(len(command.split()))):
+            return None
+        match = re.fullmatch(r"(?:/usr/bin/)?git (.+)", command)
+        if match:
+            args = match[1]
+            if re.fullmatch(r"-C /[\w./-]+ rev-parse --git-common-dir", args):
+                return "git-directory"
+            return GIT.get(args)
+    if rule == "java_compile_runtime_execution" and hook == "JavaCompiler.getTask":
+        source = data.get("source")
+        if isinstance(source, str) and source.startswith("javac "):
+            return "compiler"
+    if rule == "jndi_remote_lookup" and hook == "InitialContext.lookup" and basis == "jmx_connector_lookup":
+        name = data.get("lookup")
+        if isinstance(name, str) and re.fullmatch(r"rmi://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?/jmxrmi", name):
+            return "local-jmx"
+    if rule == "file_script_write" and hook == "FileOutputStream.open" and basis == "deployment_artifact":
+        path = data.get("path")
+        if isinstance(path, str) and path.endswith(".class"):
+            return "class-file"
+    if rule == "request_default_credential" and hook == "request" and data.get("mechanism") == "basic":
+        return "basic-auth"
+    if rule == "xxe_external_entity_protocol" and hook == "XMLEntityManager.setupCurrentEntity" and basis == "local_entity":
+        return "local-entity"
+    return None
+
+
+def summarize(path, digest, rows, aliases):
+    """Rows were matched against the original JUnit reports. Count each event only once."""
+    wanted = {r["event_line"]: r for r in rows if r["action"] == "log" and r["rule"] in aliases}
+    if not wanted:
+        return []
+    counts, located = Counter(), Counter()
+    owners = defaultdict(set)
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        for line, raw in enumerate(stream, 1):
+            checksum.update(raw)
+            row = wanted.pop(line, None)
+            if not row:
+                continue
+            event = json.loads(raw)
+            if event["algorithm"] != row["rule"] or event["action"] != row["action"]:
+                raise ValueError("Different event at the recorded position")
+            kind = operation(event)
+            if kind is None:
+                continue
+            key = aliases[row["rule"]], kind
+            counts[key] += 1
+            if row["status"] == "one-output-location":
+                location, = row["locations"]
+                owners[key, location["scope"]].add((location["report_path_sha256"], location["ordinal"]))
+                located[key] += 1
+    if wanted or checksum.hexdigest() != digest:
+        raise ValueError("Different event stream from the archived test")
+    return [dict(rule=key[0], operation=key[1], count=n, located=located[key],
+                 suites=len(owners[key, "testsuite"]), tests=len(owners[key, "testcase"]))
+            for key, n in sorted(counts.items())]
+
+
+def store(db, scenario, scope, selected):
+    """The database keeps the operation and counts for this run. Labels are a display choice."""
+    report = selected.get("junitOutput") or {}
+    contexts = report.get("contexts", [])
+    if not contexts:
+        return
+    expected = dict(db.execute("SELECT rule,occurrences FROM rules WHERE scenario=? AND stage=? AND source='log'",
+                               (scenario, scope)))
+    actual = Counter()
+    for row in contexts:
+        actual[row["rule"]] += row["count"]
+    if any(n > expected.get(rule, 0) for rule, n in actual.items()):
+        raise ValueError("More described observations than measured alerts")
+    for row in contexts:
+        if row["operation"] not in LABELS:
+            raise ValueError("Unknown alert operation")
+        db.execute("INSERT INTO alert_contexts VALUES(?,?,?,?,?,?,?,?,?)",
+                   (scenario, selected["run"], scope, row["rule"], row["operation"], row["count"],
+                    row["located"], row["suites"], row["tests"]))
+
+
+def describe(row):
+    description = f"{LABELS[row['operation']]} · {row['occurrences']} 次"
+    if row["scope"] == "components":
+        description += "（局部测试）"
+    if row["located"]:
+        targets = []
+        if row["suites"]:
+            targets.append(f"{row['suites']} 组测试")
+        if row["tests"]:
+            targets.append(f"{row['tests']} 个用例")
+        partial = "" if row["located"] == row["occurrences"] else f"其中 {row['located']} 次"
+        description += f"（{partial}也见于 {' 和 '.join(targets)}的输出）"
+    return description
+
+
+def project(db, groups):
+    for row in db.execute("""SELECT scenario,scope,rule,operation,occurrences,located,suites,tests
+                            FROM alert_contexts ORDER BY scenario,rule,scope,operation"""):
+        groups[row["scenario"]].setdefault("alertContexts", []).append(
+            dict(rule=row["rule"], scope=row["scope"], label=describe(row), count=row["occurrences"],
+                 located=row["located"], suites=row["suites"], tests=row["tests"]))

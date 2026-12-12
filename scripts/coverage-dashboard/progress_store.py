@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 import sqlite3
 
+import alert_context
 import stages
 import explorer
 import rule_sources
@@ -328,6 +329,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                 if selected:
                     for hit in selected["rules"]:
                         _rules(db, key, scope, [hit["id"]], hit["action"], hit["count"])
+                    alert_context.store(db, key, scope, selected)
             if partial:
                 part = checks["components"]
                 part["comparisons"] += _number(partial["protected"])
@@ -412,6 +414,7 @@ def project(db, locations=None):
         actions.setdefault(context, {})[action] = n
     for row in db.execute("SELECT scenario,before,later,unknown FROM alert_timing"):
         groups[row["scenario"]]["alertTiming"] = dict(row)
+    alert_context.project(db, groups)
     for row in db.execute("SELECT scenario,started,scope,verdict,state,verified,selected,baseline_tests,"
                           "protected_tests,baseline_failed,protected_failed,blocks,events FROM experiments "
                           "ORDER BY started DESC,run DESC"):

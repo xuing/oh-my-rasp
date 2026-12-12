@@ -96,6 +96,32 @@ class ObservationTest(unittest.TestCase):
         self.assertNotIn("junitOutput", self.wrong)
         return invalid
 
+    def test_log_examples_are_derived_from_the_original_event_and_not_editable_report_fields(self):
+        import report_events
+
+        self.alias["request_default_credential"] = "request_default_credential"
+        event = dict(kind="detection", algorithm="request_default_credential", hook="request", action="log",
+                     details=dict(mechanism="basic", username="PRIVATE-user", uri="PRIVATE-path"))
+        self.files["events.jsonl"] = write(self.root / "events.jsonl", (json.dumps(event) + "\n").encode())
+        suite = ET.Element("testsuite", name="PrivateTest", hostname="corpus-block")
+        ET.SubElement(suite, "system-err").text = "\n".join([json.dumps(event)] * 2)
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("PRIVATE-report.xml", ET.tostring(suite))
+        self.files["junit.zip"] = hashlib.sha256(self.zip.read_bytes()).hexdigest()
+        self.manifest["phases"]["demo/block"]["files_sha256"] = write(self.root / "files.json", self.files)
+        write(self.root.parents[1] / "run.json", self.manifest)
+        report = report_events.inspect(self.root.parents[1], "demo", "block")
+        report["contexts"] = [dict(operation="PRIVATE-spoof", count=999)]
+        source = self.cand / "checks/junit-output-observations/demo.json"
+        write(source, report)
+        self.assertEqual(0, self.check(source))
+        self.assertEqual([dict(rule=event["algorithm"], operation="basic-auth", count=1, located=1, suites=1, tests=0)],
+                         self.row["junitOutput"]["contexts"])
+        self.assertNotIn("PrivateTest", json.dumps(self.row))
+        write(self.root / "events.jsonl", dict(event, action="block"))
+        self.assertEqual(1, self.check(source))
+        self.assertNotIn("junitOutput", self.row)
+
     def test_real_junit_matching_private_names_ambiguity_and_hash_invalidation(self):
         import report_events
 
