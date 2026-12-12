@@ -42,6 +42,27 @@ class JavaCompilationTest {
   }
 
   @Test
+  void ordinaryRegexAndConnectionCallsDoNotExecuteSampleText() {
+    String data = "String caption = \"ProcessBuilder\"; String smile = \"\\uD83D\\uDE42\"; ";
+    assertEquals(NONE, classify(data + "Pattern.compile(pattern); connection.start();"));
+    assertEquals(PROCESS, classify(data + "Pattern.compile(pattern); new ProcessBuilder().start();"));
+    assertEquals(PROCESS, classify("compiler.compile(\"new ProcessBuilder().start();\");"));
+  }
+
+  @Test
+  void unicodeTranslationFollowsJavaInputRules() {
+    String slash = "\\";
+    assertEquals("AB", unicode("\\u0041\\uuu0042"));
+    assertEquals(slash + slash + "u0041", unicode(slash + slash + "u0041"));
+    assertEquals(slash + slash + "A", unicode(slash + slash + slash + "u0041"));
+    assertEquals(slash + "A", unicode("\\u005c\\u0041"));
+    assertEquals(slash + "u0041", unicode("\\u005cu0041"));
+    assertEquals(null, unicode("\\u12"));
+    assertEquals(null, unicode("\\u12zz"));
+    assertEquals(NONE, classify("String label = \"\\u00e9\"; connection.start(); // ProcessBuilder"));
+  }
+
+  @Test
   void incompleteOrAmbiguousSourcesKeepTheConservativeCheck() {
     assertEquals(PROCESS, classify("new ProcessBuilder().start(); /*"));
     assertEquals(PROCESS, classify("String caption = \"unfinished\nProcessBuilder.start();"));

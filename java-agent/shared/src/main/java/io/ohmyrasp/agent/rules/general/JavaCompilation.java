@@ -12,7 +12,8 @@ public enum JavaCompilation {
     if (source == null || source.isEmpty()) {
       return NONE;
     }
-    String text = compact(source, true);
+    String translated = unicode(source);
+    String text = translated == null ? null : compact(translated, null);
     if (text == null) {
       return match(source.toLowerCase(Locale.ROOT).replaceAll("\\s+", ""));
     }
@@ -22,14 +23,23 @@ public enum JavaCompilation {
     if (potential == NONE || reflectiveStart(text) || (text.indexOf('"') < 0 && text.indexOf('\'') < 0)) {
       return potential;
     }
-    String code = compact(source, false);
-    // Names in strings can be operands of reflection, or code consumed by another evaluator.
+    StringBuilder data = new StringBuilder();
+    String code = compact(translated, data);
+    // Reflection uses names in strings to select classes and methods in the surrounding code.
     if (code.contains("getmethod(") || code.contains("getdeclaredmethod(")
-        || code.contains(".forname(") || code.contains(".invoke(") || code.contains(".eval(")
-        || code.contains(".compile(") || code.contains(".gettask(")) {
+        || code.contains(".forname(") || code.contains(".invoke(")) {
       return potential;
     }
-    return match(code);
+    JavaCompilation direct = match(code);
+    // An evaluator can consume embedded source. Keep its operations separate from
+    // those of the outer program, including unrelated starts of connections or threads.
+    if (code.contains(".eval(") || code.contains(".compile(") || code.contains(".gettask(")) {
+      JavaCompilation nested = match(data.toString().toLowerCase(Locale.ROOT));
+      if (nested == PROCESS || direct == NONE) {
+        return nested;
+      }
+    }
+    return direct;
   }
 
   private static boolean reflectiveStart(String code) {
@@ -47,11 +57,48 @@ public enum JavaCompilation {
     return code.contains("scriptenginemanager") && code.contains(".eval(") ? SCRIPT : NONE;
   }
 
-  // A compiler hook cannot invoke javac recursively. Skip comments and quoted data
-  // in a single scan, leaving a separator where a literal occurred. Keep the original
-  // check when preprocessing or incomplete input makes the token boundaries uncertain.
-  private static String compact(String source, boolean keepLiterals) {
-    if (source.contains("\\u") || source.contains("\\{")) {
+  // JLS 3.3. Unicode escapes are processed once, before comments and quoted text.
+  // A raw backslash is eligible after an escape or an even run of backslashes.
+  static String unicode(String source) {
+    if (!source.contains("\\u")) {
+      return source;
+    }
+    StringBuilder result = new StringBuilder(source.length());
+    int slashes = 0;
+    boolean previousEscape = false;
+    for (int i = 0; i < source.length(); ) {
+      char c = source.charAt(i++);
+      boolean escape = c == '\\' && (previousEscape || (slashes & 1) == 0)
+          && i < source.length() && source.charAt(i) == 'u';
+      if (escape) {
+        while (i < source.length() && source.charAt(i) == 'u') {
+          i++;
+        }
+        if (source.length() - i < 4) {
+          return null;
+        }
+        int value = 0;
+        for (int n = 0; n < 4; n++) {
+          char hex = source.charAt(i++);
+          int digit = Character.digit(hex, 16);
+          if (hex > 127 || digit < 0) {
+            return null;
+          }
+          value = value * 16 + digit;
+        }
+        c = (char) value;
+      }
+      result.append(c);
+      slashes = c == '\\' ? slashes + 1 : 0;
+      previousEscape = escape;
+    }
+    return result.toString();
+  }
+
+  // A compiler hook cannot invoke javac recursively. Strip comments on the first
+  // pass. Only possible matches need a second pass separating code and literal data.
+  private static String compact(String source, StringBuilder data) {
+    if (source.contains("\\{")) {
       return null;
     }
     int length = source.length();
@@ -75,13 +122,13 @@ public enum JavaCompilation {
         if (i < 0) {
           return null;
         }
-        if (keepLiterals) {
-          for (int j = start; j < i; j++) {
-            if (!Character.isWhitespace(source.charAt(j))) {
-              code.append(source.charAt(j));
-            }
+        StringBuilder target = data == null ? code : data;
+        for (int j = start; j < i; j++) {
+          if (!Character.isWhitespace(source.charAt(j))) {
+            target.append(source.charAt(j));
           }
-        } else {
+        }
+        if (data != null) {
           code.append(c);
         }
       } else if (!Character.isWhitespace(c)) {
