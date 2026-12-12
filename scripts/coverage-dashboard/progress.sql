@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -63,7 +63,7 @@ CREATE TABLE experiments(
   scenario TEXT REFERENCES scenarios(id), run TEXT, scope TEXT, selected INTEGER, verified INTEGER,
   state TEXT, verdict TEXT, runtime TEXT, started TEXT, test_definition TEXT,
   baseline_tests INTEGER, protected_tests INTEGER, baseline_failed INTEGER, protected_failed INTEGER,
-  blocks INTEGER, events INTEGER, starts INTEGER,
+  blocks INTEGER, events INTEGER, starts INTEGER, minimum_passed INTEGER,
   PRIMARY KEY(scenario,run,scope)
 ) WITHOUT ROWID;
 CREATE TABLE phases(

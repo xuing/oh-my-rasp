@@ -581,7 +581,7 @@ const overview = (() => {
       : (row.has_full && row.has_partial ? "完整和局部测试" : row.has_full ? "完整测试" : "局部测试") + "中有 "
         + fmt(row.logged) + " 次告警、" + fmt(row.blocked) + " 次拦截。");
     return `<div class="finding ${isIssue(row) ? "issue" : ""}">${icon("test")}<div><p>${E(summary)}</p>${nextStep(row)}</div></div>
-      ${compare}${timing}
+      ${compare}${(row.limitations || []).map((message) => note(message)).join("")}${timing}
       <section class="reading-section" id="relatedRules">${subheading("rules", "实际触发的规则", triggered.length)}
         ${relatedList("triggered", triggered) || note("暂无本版实际触发规则的记录。")}
         ${hookExamples(row)}
@@ -673,7 +673,7 @@ const overview = (() => {
         if (run) return "局部实测 " + fmt(run.protected_tests) + " 项。关闭防护时失败 " + fmt(run.baseline_failed)
           + " 项，开启后失败 " + fmt(run.protected_failed) + " 项。";
         const unfinished = row.attempts.find((a) => a.scope === "components" && a.state !== "collecting");
-        if (unfinished?.verdict === "baseline-too-small") return "关闭防护时未跑够计划中的测试，暂时无法对比。";
+        if (unfinished?.verdict === "baseline-too-small") return "关闭防护时通过的测试数量不足，暂时无法对比。";
         if (unfinished) return "最近的局部测试没有可核实的完整对比记录。";
         return item.checks ? fmt(item.checks) + " 次单项检查，未运行完整应用。" : "暂无局部测试记录。";
       }
@@ -703,7 +703,7 @@ const overview = (() => {
       `<li><div><b>${E(stageNames[s.stage])}</b><p>${E(stageText(row, s))}</p></div>${flag(s.status)}</li>`).join("");
     const attempts = row.attempts.map((a) => {
       const label = row.goal === "applications" ? (a.scope === "full" ? "完整" : "局部") : "场景";
-      const result = a.state === "collecting" ? "尚未完成" : !a.verified ? "未核实" :
+      const result = a.state === "collecting" ? "尚未完成" : a.verdict === "baseline-too-small" ? vnames[a.verdict] : !a.verified ? "未核实" :
         vnames[a.verdict] || statusNames[a.verdict] || "待核对";
       return `<li><time>${E(a.started ? date(a.started) : "时间未知")}</time><span>${label}</span><span>${E(result)}</span></li>`;
     }).join("");

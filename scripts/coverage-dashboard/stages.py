@@ -51,9 +51,12 @@ def split(row):
 def sample_status(samples):
     """Compare current partial runs separately. A retry replaces only the same test selection."""
     latest = {item["workload_sha256"]: item for _, item in sorted(samples.items())}
-    if any(item["blocked"] or item["behavior"] not in MATCHED | {"unverified"} for item in latest.values()):
+    if any(item["behavior"] in COMPARABLE and (item["blocked"] or item["behavior"] not in MATCHED)
+           for item in latest.values()):
         return "changed"
-    if any(item["behavior"] in MATCHED and item["tests"] > 0 for item in latest.values()):
+    if any(item["behavior"] not in COMPARABLE or not item["tests"] for item in latest.values()):
+        return "unknown"
+    if latest:
         return "equal"
     return "no-input"
 
@@ -63,11 +66,13 @@ def status(row, stage):
         verdict = row["behavior"]
         if verdict == "unverified":
             return "no-input"
+        if verdict in ("baseline-too-small", "baseline-timed-out"):
+            return "unknown"
         return "equal" if verdict in MATCHED else "changed"
     state = split(row)[stage]["status"]
     if stage == "components":
         partial = sample_status(row.get("measured_samples", {}))
-        if partial == "changed" or state == "no-input":
+        if state != "changed" and (partial in ("changed", "unknown") or state == "no-input"):
             return partial
     return state
 

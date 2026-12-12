@@ -47,7 +47,7 @@ const vnames = {
   "baseline-timed-out": "不开防护的测试超时",
   "incomplete-test-steps": "部分步骤没有正常结束的记录",
   "test-fork-crashed": "运行测试的 JVM 异常退出",
-  "baseline-too-small": "不开防护时测到的用例太少",
+  "baseline-too-small": "关闭防护时通过的用例太少",
   "agent-not-started": "没有防护程序的启动记录",
   "agent-start-failed": "防护程序启动失败",
   "different-image": "镜像不同",

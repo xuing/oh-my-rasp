@@ -153,6 +153,23 @@ class PlanTest(TestCase):
             self.assertEqual(status, outcome["status"])
             self.assertEqual("components" if status == "changed" else "full", outcome["steps"][-1]["stage"])
 
+    def test_insufficient_baseline_is_inconclusive_and_cannot_hide_a_real_difference(self):
+        sample = dict(behavior="baseline-too-small", blocked=0, tests=19, workload_sha256="1"*64)
+        def execute(stage, ids):
+            row = dict(example(stage), measured_samples={"a": sample})
+            if stage == "full":
+                row["behavior"] = "command-failed"
+            return {"demo": row}
+        result = verification_plan.exercise({"demo": "collected"}, "behavior", execute)["demo"]
+        self.assertEqual("changed", result["status"])
+        self.assertEqual([{"stage":"components", "status":"unknown"}, {"stage":"full", "status":"changed"}],
+                         result["steps"][-2:])
+        local = verification_plan.exercise({"demo": "collected"}, "component", execute)["demo"]
+        self.assertEqual("needs_evidence", local["status"])
+        self.assertEqual("unknown", stages.status({"behavior":"baseline-too-small"}, "full"))
+        failed = dict(example("components", "changed"), measured_samples={"a": sample})
+        self.assertEqual("changed", stages.status(failed, "components"))
+
     def test_a_basic_rule_control_stops_immediately_without_upgrading_other_cases(self):
         visited = []
         def execute(stage, selected):

@@ -108,6 +108,11 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual((2, "advisories", {"advisory/example"}),
                          (code, advisories["selection"], set(advisories["cases"])))
 
+    def test_insufficient_baseline_cannot_establish_an_application_difference(self):
+        for reason in ("baseline-too-small", "baseline-timed-out"):
+            self.pack["cases"]["app/report"]["status"] = reason
+            self.assertEqual(2, self.run_cases(["app/report"], self.golden)[0])
+
     def test_measured_subset_is_counted_separately_and_cannot_upgrade_the_original(self):
         self.jar.write_bytes(b"another measured build")
         self.pack["application_ledger_sha256"] = "a" * 64

@@ -166,10 +166,28 @@ def _started(run):
 
 
 def _experiment(db, key, item, scope, selected):
-    db.execute("INSERT INTO experiments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+    db.execute("INSERT INTO experiments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
         key, item["run"], scope, int(selected), int(verified(item)), item["state"], item.get("verdict"),
         item.get("java"), _started(item["run"]), item.get("recipe"), item.get("baseline"), item.get("protected"),
-        item.get("baseFailed"), item.get("failed"), item.get("blocks"), item.get("events"), item.get("starts")))
+        item.get("baseFailed"), item.get("failed"), item.get("blocks"), item.get("events"), item.get("starts"),
+        item.get("minimumPassed")))
+
+
+def _incomplete_tests(item):
+    """Only the latest finished attempt of each scope can explain a missing comparison."""
+    for scope, title in (("full", "完整测试"), ("components", "局部测试")):
+        attempt = next((a for a in item["attempts"] if a["scope"] == scope and a["state"] != "collecting"), None)
+        if not attempt or attempt["verdict"] != "baseline-too-small":
+            continue
+        passed, minimum = attempt["baseline_passed"], attempt["minimum_passed"]
+        if type(passed) is int and type(minimum) is int and 0 <= passed < minimum:
+            message = f"{title}未计入对比。关闭防护时有 {passed} 项通过，至少需要 {minimum} 项。"
+        else:
+            message = title + "未计入对比。关闭防护时通过的测试数量不足。"
+        before, after = attempt["baseline_failed"], attempt["protected_failed"]
+        if type(before) is int and type(after) is int:
+            message += f"关闭防护时失败 {before} 项，开启后失败 {after} 项。"
+        yield message
 
 
 def _rules(db, key, stage, values, source, count=1):
@@ -420,10 +438,18 @@ def project(db, locations=None):
         groups[row["scenario"]]["alertTiming"] = dict(row)
     alert_context.project(db, groups)
     junit_failures.project(db, groups)
-    for row in db.execute("SELECT scenario,started,scope,verdict,state,verified,selected,baseline_tests,"
-                          "protected_tests,baseline_failed,protected_failed,blocks,events FROM experiments "
-                          "ORDER BY started DESC,run DESC"):
+    for row in db.execute("""SELECT e.scenario,e.started,e.scope,e.verdict,e.state,e.verified,e.selected,
+                            e.baseline_tests,e.protected_tests,e.baseline_failed,e.protected_failed,e.blocks,e.events,
+                            e.minimum_passed,p.passed AS baseline_passed
+                           FROM experiments e JOIN scenarios s ON e.scenario=s.id
+                           LEFT JOIN phases p ON p.run=e.run AND p.app=s.product AND p.arm='baseline'
+                                AND p.tests=e.baseline_tests AND p.failed=e.baseline_failed
+                                AND p.tests=p.passed+p.failed+p.skipped
+                           ORDER BY e.started DESC,e.run DESC"""):
         groups[row["scenario"]]["attempts"].append(dict(row))
+    for item in groups.values():
+        if item["goal"] == APPLICATIONS:
+            item["limitations"] = list(_incomplete_tests(item))
     for item in db.execute("SELECT scenario,checked_utc,question,rule,seconds,stage,result FROM latest_checks"):
         groups[item["scenario"]]["latestCheck"] = dict(item)
     queue = [row[0] for row in db.execute("SELECT id FROM work_queue")]

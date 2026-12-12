@@ -119,7 +119,7 @@ def verify(args, run_check, read_bound):
     initial = {k: "collected" if stages.capture(k, measurements.get(k, {})) == "collected"
                else stages.capture(k, pack["cases"][k]) for k in sorted(names)}
     for name in names & samples.keys():
-        if initial[name] != "collected" and stages.sample_status(samples[name]) != "no-input":
+        if initial[name] != "collected" and stages.sample_status(samples[name]) in ("equal", "changed"):
             initial[name] = "partial"
     actions = {}
     if args.verify in PROTECTION:

@@ -15,6 +15,7 @@ LABELS = {
     "storage-busy": "写入时存储组件报告繁忙",
     "storage-full": "存储写入繁忙，测试报告同时记录了磁盘空间不足",
     "extra-call": "方法调用次数超过预期",
+    "java-options": "Java 启动时打印了环境变量提示，标准错误输出与预期不符",
     "timeout": "测试超时",
     "assertion": "其他断言失败",
     "other": "其他错误",
@@ -36,9 +37,11 @@ def category(error, disk_full):
         return "storage-full" if disk_full else "storage-busy"
     if kind.endswith(".TooManyActualInvocations"):
         return "extra-call"
+    if kind.endswith((".AssertionFailedError", ".AssertionError")) and "but was: <Picked up JAVA_TOOL_OPTIONS:" in message:
+        return "java-options"
     if kind.endswith((".TestTimedOutException", ".TimeoutException")):
         return "timeout"
-    return "assertion" if kind.endswith("AssertionError") else "other"
+    return "assertion" if kind.endswith(("AssertionError", ".AssertionFailedError")) else "other"
 
 
 def inspect(folder, phase, arm, expected, report_arm):

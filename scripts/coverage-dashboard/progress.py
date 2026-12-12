@@ -31,6 +31,8 @@ def tree(rows, descriptions=None):
             scope = STAGES[failure["scope"]]
             yield (f"    {scope}　{failure['label']}　"
                    f"关闭防护 {failure['baseline']} 项，开启防护 {failure['protected']} 项")
+        for message in row.get("limitations", []):
+            yield "    " + message
         if info := row.get("explanation"):
             yield "    " + info["title"] + "　" + info["cause"]
             if descriptions is not None:

@@ -1309,6 +1309,7 @@ class DashboardData:
                         "kind": kind,
                         "measurement": app,
                         "protectedArm": protected,
+                        "minimumPassed": definition.get("min_tests"),
                         "pairedRequested": paired,
                         "recipe": hashlib.sha256(
                             json.dumps(

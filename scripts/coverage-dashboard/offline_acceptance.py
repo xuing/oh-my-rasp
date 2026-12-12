@@ -505,9 +505,7 @@ def check(args, *, return_report=False):
         return 2 if replay_counts["no-input"] or replay_counts["unknown-rule"] else 0
     if any(stages.sample_status(v.get("measured_samples", {})) == "changed" for v in results.values()):
         return 1
-    if any(v["behavior"] not in MATCHED | {"unverified"} for v in results.values()):
-        return 1
-    return 2 if any(v["behavior"] == "unverified" for v in results.values()) else 0
+    return stages.exit_code(stages.counts(results, "full"))
 
 
 def main():

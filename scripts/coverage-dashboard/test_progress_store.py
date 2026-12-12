@@ -222,6 +222,26 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual("unknown", row["stages"][2]["status"])
         self.assertEqual(("matched", 1, 0), (row["status"], row["has_full"], row["has_partial"]))
 
+    def test_too_few_passing_tests_do_not_mean_too_few_executed_tests(self):
+        data = view()
+        trial = "20261211T140000Z-000000000004"
+        sample = pair(trial, verdict="baseline-too-small", baseline=19, protected=19, minimumPassed=18,
+                      baseFailed=4, failed=5)
+        data["supplemental"] = {BUILD: {APP: [sample]}}
+        # The skipped item cannot contribute to the minimum pass count.
+        phase = (trial, APP, "baseline", 1, 19, 14, 4, 1, 0, 0, 0, 1, 1, None, None)
+        with closing(progress_store.build_database(data, phases=[phase])) as db:
+            item = progress_store.project(db)["scenarios"][SCENARIO]
+            self.assertEqual(0, item["has_partial"])
+            self.assertEqual("matched", item["status"])
+            message, = item["limitations"]
+            self.assertIn("14 项通过", message)
+            self.assertIn("至少需要 18 项", message)
+            self.assertIn("失败 4 项", message)
+            self.assertIn("失败 5 项", message)
+        data["supplemental"][BUILD][APP].append(pair("20261211T150000Z-000000000005"))
+        self.assertEqual([], read(data)["scenarios"][SCENARIO]["limitations"])
+
     def test_observation_binds_current_source_run_rules_and_explicit_result(self):
         metadata = {SCRIPT:dict(scriptSha="c"*64,rules=["test_rule"])}
         doc = dict(schema=1,run_id="20261212T080000Z",agent_sha256=BUILD,script=SCRIPT,script_sha256="c"*64,

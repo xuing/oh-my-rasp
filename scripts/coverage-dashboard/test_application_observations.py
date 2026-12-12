@@ -11,6 +11,7 @@ from xml.etree import ElementTree as ET
 import zipfile
 
 from application_observations import Observations
+import junit_failures
 from coverage_data import DashboardData, stamp
 from server import ROOT
 
@@ -22,6 +23,13 @@ def write(path, data):
 
 
 class ObservationTest(unittest.TestCase):
+    def test_stderr_explanation_requires_the_actual_java_notice(self):
+        error = ET.Element("failure", type="org.opentest4j.AssertionFailedError",
+                           message="expected: <50> but was: <51>")
+        self.assertEqual("assertion", junit_failures.category(error, False))
+        error.set("message", "expected: <expected> but was: <Picked up JAVA_TOOL_OPTIONS: PRIVATE>")
+        self.assertEqual("java-options", junit_failures.category(error, False))
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
