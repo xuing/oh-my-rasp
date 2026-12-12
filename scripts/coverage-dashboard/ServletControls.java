@@ -32,6 +32,8 @@ public final class ServletControls extends HttpServlet {
         private final String method;
         private final String uri;
         private final String label;
+        private final String[] values;
+        private final RuntimeException unavailable = new IllegalArgumentException("temporary form error");
         private int uriReads;
         private int mapReads;
 
@@ -40,6 +42,7 @@ public final class ServletControls extends HttpServlet {
             this.method = method;
             this.uri = uri;
             this.label = label;
+            this.values = new String[]{label};
         }
 
         @Override public String getMethod() { return method; }
@@ -53,7 +56,12 @@ public final class ServletControls extends HttpServlet {
         }
         @Override public Map<String, String[]> getParameterMap() {
             mapReads++;
-            return Collections.singletonMap("label", new String[]{label});
+            if (mapReads == 1 && "null-first".equals(label)) return null;
+            if (mapReads == 1 && "retry".equals(label)) throw unavailable;
+            if (mapReads == 2 && ("single".equals(label) || "changing".equals(label))) {
+                values[0] = "requires-review";
+            }
+            return Collections.singletonMap("label", values);
         }
     }
 
@@ -64,7 +72,22 @@ public final class ServletControls extends HttpServlet {
 
     @Override protected void doPost(HttpServletRequest request, HttpServletResponse response) {
         calls++;
+        Request form = (Request) request;
+        if ("null-first".equals(form.label) && request.getParameterMap() != null) {
+            result = "lost-null";
+            return;
+        }
+        if ("retry".equals(form.label)) {
+            try {
+                request.getParameterMap();
+                result = "lost-error";
+                return;
+            } catch (RuntimeException failure) {
+                if (failure != form.unavailable) throw failure;
+            }
+        }
         String label = request.getParameterMap().get("label")[0];
+        if ("changing".equals(label)) label = request.getParameterMap().get("label")[0];
         if ("error".equals(label)) throw sentinel;
         result = label;
     }

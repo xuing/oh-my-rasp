@@ -143,6 +143,17 @@ Every gate fails on an observed difference. The detector gate also requires subs
 
 To update the local **快速验收** tab add `--publish` to a full check on a content-addressed candidate. Publication writes a digest-named report and atomically replaces the local pointer even for a measured failure. Invalid input or a partial selection cannot publish. The dashboard validates the pointer, report bytes, candidate JAR, reference pack and roster, then exposes only coverage metadata. Existing formal verdicts remain separate.
 
+#### Compare two packaged builds
+
+Run a full check on the earlier candidate with `--publish`. Supply its published pointer or immutable report on a subsequent full check.
+
+```sh
+python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" \
+  --all --gate replay --summary --compare-to "$PREVIOUS_CANDIDATE_DIR/checks/offline-acceptance/latest-layers.json"
+```
+
+The checker requires the same pack, test readers, JDK release metadata and per-layer scope. It reports fixed, persistent, different and new failures separately. Changes in the evidence available for a layer remain separate from a fix. A known discrepancy still fails the gate. The comparison covers the quick checks. Application measurements continue to require the measured JAR.
+
 ### Compare archived Gradle test identities
 
 Use [the Gradle comparison](gradle_identities.py) when XML display names differ. It opens the sealed Gradle binary results and JUnit XML for both arms of the same run. Its reader runs inside the locally installed Gradle image pinned in the agent Dockerfile. Supply `--gradle-home` to use a trusted installation that matches the writer inside that image. The only workload inputs mounted in the reader are the result stores. No target application runs.

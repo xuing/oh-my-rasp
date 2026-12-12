@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 
+import acceptance_diff
 import acceptance_layers
 import cohort_audit
 import detector_replay
@@ -264,6 +265,7 @@ def freeze(args):
 
 def check(args):
     start = time.monotonic()
+    reader = acceptance_diff.environment(args.java)
     fixture = json.loads(read_bound(args.pack, args.pack.stem))
     if fixture["schema"] != 1:
         raise ValueError("Unsupported evidence pack version")
@@ -292,13 +294,20 @@ def check(args):
             raise ValueError("No retained observation for the requested rule")
     if not cases:
         raise ValueError("No selected cases")
+    compare = getattr(args, "compare_to", None)
+    if compare and (args.case or args.rule):
+        raise ValueError("Cross-build comparison requires the complete pack")
+    previous = acceptance_diff.previous(compare) if compare else None
     if getattr(args, "publish", False) and (args.case or args.rule or "detectors" not in fixture):
         raise ValueError("Only a full layered check can be published")
     timings = {}
     mark = time.monotonic()
     servlet = {}
-    if fixture.get("servlet"):
-        store = getattr(args, "jvm_store", None) or args.pack.resolve().parents[4] / "jvm-evidence"
+    if fixture.get("servlet") and cases.keys() & fixture["servlet"]["cases"].keys():
+        store = getattr(args, "jvm_store", None)
+        if store is None:
+            pack_folder = args.pack.resolve().parent
+            store = pack_folder.parent.parent.parent.parent / "jvm-evidence"
         servlet = servlet_controls.replay(args.java, jar, fixture["servlet"], store, cases, args.rule)
     timings["servlet"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
@@ -416,12 +425,17 @@ def check(args):
                   changes={k: v for k, v in changes.items() if v}, cases=results)
     if "application_history_archive_sha256" in fixture:
         report["application_history_archive_sha256"] = fixture["application_history_archive_sha256"]
-    report.update(layers_schema=1, timings=timings, classifiers=details,
+    if acceptance_diff.environment(args.java) != reader:
+        raise ValueError("Offline readers changed during replay")
+    report.update(layers_schema=1, reader_sha256=reader, timings=timings, classifiers=details,
                   selection="rule" if args.rule else "case" if args.case else "all",
                   layer_counts={name: dict(Counter(v["layers"][name]["status"] for v in results.values()))
                                 for name in ("policy", "detector", "hook")})
     if revision:
         report["impact"] = dict(base=revision, changed_files=len(paths), priority=priority, checked=len(results))
+    if previous:
+        checksum, before = previous
+        report["comparison"] = dict(acceptance_diff.compare(before, report), previous_report_sha256=checksum)
     data = cohort_audit.encode(report)
     if getattr(args, "publish", False):
         acceptance_layers.publish(report, jar, data)
@@ -458,6 +472,7 @@ def main():
     run.add_argument("--jar", type=Path, default=HERE.parents[1] / "java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar",
                      help="Universal JAR to test (default: local universal build output, no rebuild)")
     run.add_argument("--summary", action="store_true", help="Print a compact summary without raw case data")
+    run.add_argument("--compare-to", type=Path, help="Highlight differences from a sealed full report or latest-layers.json")
     run.add_argument("--publish", action="store_true", help="Save the full report and update the local dashboard")
     run.add_argument("--jvm-store", type=Path, help="Retained JVM object store for servlet API dependencies")
     run.add_argument("--base", default="HEAD", help="Compare the worktree to this revision for --changed")

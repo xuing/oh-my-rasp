@@ -100,6 +100,23 @@ class AcceptanceLayersTest(unittest.TestCase):
         self.assertIn(self.app, doc["impact"]["priority"])
         self.assertEqual([], layers.impact(self.pack, ["unknown.java"]))
 
+    def test_comparison_preserves_exit_status_and_rejects_a_partial_check(self):
+        def mutate(result):
+            key = next(k for k, v in result.items() if v == "protected")
+            result[key] = "-"
+        _, previous = self.check(mutate)
+        data = encode(previous)
+        report = self.root / ("layers-" + digest(data) + ".json")
+        report.write_bytes(data)
+        code, changed = self.check(mutate, compare_to=report)
+        self.assertEqual(1, code)
+        self.assertEqual({"persistent"}, changed["comparison"]["transitions"].keys())
+        code, fixed = self.check(gate="detector", compare_to=report)
+        self.assertEqual(0, code)
+        self.assertEqual({"fixed"}, fixed["comparison"]["transitions"].keys())
+        with self.assertRaisesRegex(ValueError, "complete"):
+            self.check(case=[self.app], compare_to=report)
+
     def test_partial_selection_and_unsealed_jar_cannot_replace_dashboard_pointer(self):
         with self.assertRaisesRegex(ValueError, "full"):
             self.check(case=[self.app], publish=True)
@@ -134,6 +151,15 @@ class ServletControlsTest(unittest.TestCase):
         self.assertEqual(4, len(servlet.compare(entries, base, wrong, [])[servlet.FORM]["differences"]))
         with self.assertRaisesRegex(ValueError, "baseline"):
             servlet.compare(entries, wrong, wrong, events)
+
+    def test_earlier_plain_return_cannot_substitute_for_a_changed_map(self):
+        entries = [(servlet.FORM, "uri", "changing")]
+        base = {0: [1, 2, "requires-review"]}
+        result = servlet.compare(entries, base, base, [])[servlet.FORM]
+        self.assertEqual(2, len(result["differences"]))
+        correct = {0: [1, 2, "blocked"]}
+        result = servlet.compare(entries, base, correct, [[servlet.RULE, "block"]])[servlet.FORM]
+        self.assertEqual([], result["differences"])
 
     def test_missing_or_duplicated_control_response_is_invalid(self):
         for text in ("", "CONTROL\t1\t1\t1\tplain", "CONTROL\t0\t1\t1\tplain\nCONTROL\t0\t1\t1\tplain"):
