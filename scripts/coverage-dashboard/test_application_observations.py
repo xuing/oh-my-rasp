@@ -1,0 +1,184 @@
+"""Supplemental reports are private inputs, scoped to one candidate, run, app and arm."""
+
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from xml.etree import ElementTree as ET
+import zipfile
+
+from application_observations import Observations
+from coverage_data import DashboardData, stamp
+from server import ROOT
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class ObservationTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.archive = Path(temp.name)
+        # Sets up the same trusted corpus parser imports as the server entry point.
+        self.data = DashboardData(ROOT, self.archive, [], None)
+        self.run = "20261211T000000Z-aaaaaaaaaaaa"
+        self.runs = self.archive / "jvm-evidence"
+        self.root = self.runs / self.run / "demo/block"
+        self.sha = write(self.root.parents[1] / "agent.jar", b"ordinary identity")
+        self.cand = self.archive / "candidates" / ("sha256-" + self.sha)
+        write(self.cand / "ohmyrasp-agent-all.jar", b"ordinary identity")
+        self.row = dict(
+            run=self.run,
+            measurement="demo",
+            protectedArm="block",
+            candidateMatched=True,
+            verdict="recorded-only",
+        )
+        self.wrong = {**self.row, "run": "20261211T000000Z-bbbbbbbbbbbb"}
+        self.attacher = Observations()
+        self.ident = dict(app="demo", arm="block", identity=dict(sha256=self.sha))
+        self.files = {"summary.json": write(self.root / "summary.json", self.ident)}
+        self.events = [
+            dict(
+                kind="detection",
+                algorithm="archive_traversal",
+                action="log",
+                details={"command": "PRIVATE-DATA-" + str(i)},
+            )
+            for i in range(4)
+        ]
+        self.files["events.jsonl"] = write(
+            self.root / "events.jsonl",
+            ("\n".join(json.dumps(x) for x in self.events) + "\n").encode(),
+        )
+        suite = ET.Element("testsuite", name="PRIVATE-SUITE", hostname="corpus-block")
+        ET.SubElement(suite, "system-err").text = "\n".join(
+            json.dumps(self.events[i]) for i in (0, 0, 3)
+        )
+        case = ET.SubElement(suite, "testcase", classname="PRIVATE-CASE")
+        ET.SubElement(case, "system-out").text = "\n".join(
+            json.dumps(self.events[i]) for i in (1, 3)
+        )
+        self.zip = self.root / "junit.zip"
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("PRIVATE-report.xml", ET.tostring(suite))
+        self.files["junit.zip"] = hashlib.sha256(self.zip.read_bytes()).hexdigest()
+        self.jfr = "jvm/jfr/PRIVATE.jfr"
+        self.files[self.jfr] = write(self.root / self.jfr, b"recording fixture")
+        self.seal = write(self.root / "files.json", self.files)
+        self.manifest = dict(
+            agent_sha256=self.sha,
+            selected_apps=["demo"],
+            selected_arms=["block"],
+            phases={"demo/block": dict(files_sha256=self.seal, junit_xml=1)},
+        )
+        write(self.root.parents[1] / "run.json", self.manifest)
+        self.alias = {"archive_traversal": "archive_traversal"}
+
+    def check(self, source):
+        self.row.pop("junitOutput", None)
+        self.row.pop("processRecordings", None)
+        invalid = self.attacher.attach(
+            [source],
+            self.runs,
+            ({self.sha: {"demo": [self.wrong, self.row]}}, {}),
+            self.alias,
+            stamp,
+        )
+        self.assertEqual(self.row["verdict"], "recorded-only")
+        self.assertNotIn("PRIVATE", json.dumps(self.row))
+        self.assertNotIn("junitOutput", self.wrong)
+        return invalid
+
+    def test_real_junit_matching_private_names_ambiguity_and_hash_invalidation(self):
+        import report_events
+
+        report = report_events.inspect(self.root.parents[1], "demo", "block")
+        source = self.cand / "checks/junit-output-observations/demo.json"
+        write(source, report)
+        with patch.object(
+            report_events, "inspect", wraps=report_events.inspect
+        ) as inspect:
+            self.assertEqual(self.check(source), 0)
+            view = self.row["junitOutput"]["rules"][0]
+            self.assertEqual(
+                (view["events"], view["unique"], view["ambiguous"], view["unmatched"]),
+                (4, 2, 1, 1),
+            )
+            self.assertEqual(
+                [
+                    (x["scope"], x["stream"], x["events"], x["owners"])
+                    for x in view["locations"]
+                ],
+                [("testcase", "system-out", 1, 1), ("testsuite", "system-err", 1, 1)],
+            )
+            self.assertEqual(self.check(source), 0)
+            self.assertEqual(inspect.call_count, 1)
+            # A fabricated attribution still names the correct files but disagrees with the raw XML.
+            report["rows"][0]["locations"][0]["scope"] = "testcase"
+            write(source, report)
+            self.assertEqual(self.check(source), 1)
+            self.assertNotIn("junitOutput", self.row)
+            report["rows"][0]["locations"][0]["scope"] = "testsuite"
+            write(source, report)
+            self.assertEqual(self.check(source), 0)
+            self.zip.write_bytes(b"tampered archive")
+            self.assertEqual(self.check(source), 1)
+            self.assertNotIn("junitOutput", self.row)
+        versions, _ = self.data.inputs()
+        source.unlink()
+        self.assertNotEqual(versions, self.data.inputs()[0])
+
+    def test_jfr_members_and_hashes_not_control_or_zero_inferred_from_unknown(self):
+        from process_events import read_detections
+
+        source = self.cand / "checks/process-start-observations/demo.json"
+        doc = dict(
+            run=self.run,
+            candidate_sha256=self.sha,
+            app="demo",
+            arm="block",
+            phase_manifest_sha256=self.seal,
+            measured_agent_verified=True,
+            events_file_present=True,
+            events_sha256=self.files["events.jsonl"],
+            rows=read_detections(self.root / "events.jsonl"),
+            recordings_read=1,
+            process_starts_read=0,
+            recordings=[
+                dict(
+                    source=self.jfr,
+                    sha256=self.files[self.jfr],
+                    declares_process_start=False,
+                    process_starts=0,
+                )
+            ],
+        )
+        write(source, doc)
+        self.assertEqual(self.check(source), 0)
+        self.assertEqual(
+            self.row["processRecordings"],
+            dict(events=4, recordings=1, starts=0, declared=0, absent=1, unknown=0),
+        )
+        for field, value in (
+            ("declares_process_start", None),
+            ("declares_process_start", True),
+        ):
+            doc["recordings"][0][field] = value
+            write(source, doc)
+            self.assertEqual(self.check(source), 0)
+            self.assertEqual(self.row["processRecordings"]["absent"], 0)
+        doc["recordings"][0]["sha256"] = "f" * 64
+        write(source, doc)
+        self.assertEqual(self.check(source), 1)
+        self.assertNotIn("processRecordings", self.row)
+        doc["recordings"][0]["sha256"] = self.files[self.jfr]
+        doc["phase_manifest_sha256"] = "f" * 64
+        write(source, doc)
+        self.assertEqual(self.check(source), 1)

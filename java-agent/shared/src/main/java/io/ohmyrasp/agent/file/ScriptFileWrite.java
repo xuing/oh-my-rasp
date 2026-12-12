@@ -4,9 +4,11 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * The write of a server-side script or executable that every agent line blocks wherever it happens: a script,
- * archive or class file in a web root, or behind a {@code ../} segment. The backport lines decide every file write
- * with it; the primary decides with it the writes made outside an HTTP request (inside one it has its own rule).
+ * The write of a server-side script or executable that every agent line protects: a script, archive or class file
+ * in a web root, or behind a {@code ../} segment. {@link #protectedWriteBasis} names which shape matched; outside a
+ * request a traversal or deployment-web-root script follows {@code outside_request}, while a deployment artifact and
+ * a source directory merely named {@code webapp} only record. The backport lines decide every file write with it;
+ * the primary decides with it the writes made outside an HTTP request (inside one it has its own rule).
  *
  * <p>Benign writes that match the shape are left alone: class files and JARs a deployment puts under
  * {@code WEB-INF/classes} or {@code WEB-INF/lib}, JARs a build tool stores in a local Maven repository, the
@@ -34,20 +36,71 @@ public final class ScriptFileWrite {
 
   /** Whether writing {@code path} is a protected script write; {@code path} as the hook saw it. */
   public static boolean protectedWrite(String path) {
+    return protectedWriteBasis(path) != null;
+  }
+
+  /**
+   * The kind of protected script write {@code path} is, or null when it is not one: a path traversal, a deployment
+   * artifact, a file whose only web-root segment is a source directory named {@code webapp}, or a script in a
+   * deployment web root.
+   */
+  public static String protectedWriteBasis(String path) {
     String normalized = normalize(path);
     if (normalized.length() == 0 || !isScriptFile(normalized)) {
-      return false;
+      return null;
     }
     String resolved = resolve(normalized);
     if (isWebInfDeploymentArtifact(resolved)
         || isTeamCityPluginStartupWrite(resolved)
         || isMavenRepositoryArtifactWrite(resolved)) {
-      return false;
+      return null;
     }
-    if (!WEBROOT_PATH.matcher(normalized).find() && normalized.indexOf("../") < 0) {
-      return false;
+    boolean traversal = normalized.indexOf("../") >= 0;
+    if (!WEBROOT_PATH.matcher(normalized).find() && !traversal) {
+      return null;
     }
-    return !isContainerDeploymentWrite(resolved);
+    if (isContainerDeploymentWrite(resolved)) {
+      return null;
+    }
+    if (traversal) {
+      return "path_traversal";
+    }
+    if (isDeploymentArtifactExtension(normalized)) {
+      return "deployment_artifact";
+    }
+    if (hasOnlySingularWebappSegment(normalized)) {
+      return "source_webroot";
+    }
+    return "webroot_script";
+  }
+
+  private static boolean isDeploymentArtifactExtension(String normalized) {
+    String lower = normalized.toLowerCase(Locale.ROOT);
+    return lower.endsWith(".war") || lower.endsWith(".jar") || lower.endsWith(".class");
+  }
+
+  private static boolean hasOnlySingularWebappSegment(String normalized) {
+    boolean singular = false;
+    String[] segments = normalized.split("/");
+    for (int i = 0; i < segments.length; i++) {
+      String segment = segments[i].toLowerCase(Locale.ROOT);
+      if ("webapp".equals(segment)) {
+        singular = true;
+      } else if ("webapps".equals(segment)
+          || "webroot".equals(segment)
+          || "root".equals(segment)
+          || "www".equals(segment)
+          || "wwwroot".equals(segment)
+          || "htdocs".equals(segment)
+          || "html".equals(segment)
+          || "public".equals(segment)
+          || "static".equals(segment)
+          || "upload".equals(segment)
+          || "uploads".equals(segment)) {
+        return false;
+      }
+    }
+    return singular;
   }
 
   /**

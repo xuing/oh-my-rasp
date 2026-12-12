@@ -41,13 +41,18 @@ def main():
                                 e["details"].get("decision_basis")) for e in events)
             if any(e["details"].get("requestControlled") == "true" for e in events):
                 raise SystemExit("shared report name was treated as control over the directory URL")
-            expected = {(rule, "InitialContext.lookup", "url_scheme_selection"): 3,
+            expected = {(rule, "InitialContext.lookup", "jmx_connector_lookup"): 1,
+                        (rule, "InitialContext.lookup", "url_scheme_selection"): 3,
                         (rule, "InitialContext.lookupLink", "url_scheme_selection"): 1,
                         (rule, "URLContext.lookup", "provider_root_lookup"): 1,
                         (login_rule, "JndiLoginModule.lookup", "url_scheme_selection"): 1}
             if track == "main" and mode == "block":
                 expected[(rule, "InitialContext.lookup", "url_scheme_selection")] += 1
-            if observed != expected or any((e["action"] == "block") != (mode == "block") for e in events):
+            connector = [e for e in events if e["details"].get("decision_basis") == "jmx_connector_lookup"]
+            if len(connector) != 1 or connector[0]["action"] != "log":
+                raise SystemExit(f"the JMX connector lookup must be logged once in {mode}: {dict(observed)}")
+            rest = [e for e in events if e["details"].get("decision_basis") != "jmx_connector_lookup"]
+            if observed != expected or any((e["action"] == "block") != (mode == "block") for e in rest):
                 raise SystemExit(f"unexpected JNDI decisions in {mode}: {dict(observed)}")
 
 

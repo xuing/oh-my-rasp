@@ -11,6 +11,10 @@ python3 scripts/gates.py run --changed    # run them
 
 `scripts/gates.py` holds the table of checks per path. Add `--slow` before a pull request that touches the Java agents: it runs every probe on every agent line. Rules for one component live beside it: [java-agent/AGENTS.md](java-agent/AGENTS.md).
 
+## Shared experiment storage
+
+On the S2510082 mount, all sessions and agents use [the project storage helper](scripts/project_storage.py). Run `python3 scripts/project_storage.py path <area> [key] --create` to allocate or reuse a directory. Reuse stable keys across sessions. For a candidate build, use `python3 scripts/project_storage.py candidate JAR --create` so even renamed copies resolve by SHA-256. Run `python3 scripts/project_storage.py check` to detect retired paths. The NAS project README links the historical experiments, shared caches and migration inventory.
+
 ## Java source files
 
 Keep each Java file at or below 5,000 physical lines. Split production code and tests by responsibility. Run `python3 scripts/check-java-size.py` to check the working tree.

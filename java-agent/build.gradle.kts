@@ -218,6 +218,18 @@ tasks.register<Sync>("stageReplayJdbc") {
     into(layout.buildDirectory.dir("replay-jdbc"))
 }
 
+// Keep Jetty servlet editions and Jakarta API versions in separate runtime classpaths.
+val jettyDispatchFixtures = mapOf("ee10" to "6.0.0", "ee11" to "6.1.0").mapValues { (edition, apiVersion) ->
+    val runtime = configurations.create("jettyDispatch" + edition + "Runtime") { isCanBeConsumed = false }
+    dependencies.add(runtime.name, "org.eclipse.jetty.${edition}:jetty-${edition}-servlet:12.1.15")
+    dependencies.add(runtime.name, "jakarta.servlet:jakarta.servlet-api:${apiVersion}")
+    runtime
+}
+tasks.register<Sync>("stageJettyDispatchProbe") {
+    into(layout.buildDirectory.dir("jetty-dispatch"))
+    jettyDispatchFixtures.forEach { (edition, runtime) -> from(runtime) { into(edition) } }
+}
+
 // A real transport codec for the isolated release check; it is outside the agent classpaths.
 tasks.register<Sync>("stageElasticLz4Probe") {
     val release = rootProject.dependencies.create("org.elasticsearch:elasticsearch:8.19.23")

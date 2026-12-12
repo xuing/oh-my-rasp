@@ -49,3 +49,19 @@ effect = "none"
 
 [case.backport]
 effect = "none"
+
+[[case]]
+name = "benign-embedded-absolute-url"
+kind = "benign"
+via = "request"
+
+[case.request]
+method = "GET"
+uri = "/jenkins/administrativeMonitor/hudson.diagnosis.ReverseProxySetupMonitor/testForReverseProxySetup/http%3A%2F%2Flocalhost%3A34779%2Fjenkins%2Fmanage%2F/"
+headers = { User-Agent = "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0", Accept = "text/html" }
+
+[case.primary]
+effect = "none"
+
+[case.backport]
+effect = "none"

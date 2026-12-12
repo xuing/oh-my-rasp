@@ -13,6 +13,25 @@ import agent_track  # noqa: E402
 from servlet_fixture import APIS, api_jar
 
 
+def check_deferred(work, cp, namespace, agent, mode):
+    control = Path(work) / "reports.json"
+    control.write_text(json.dumps({"mode": mode, "custom_rules": [{"id": "report_label", "hook": "request",
+        "when": [{"field": "request.param.label", "op": "equals", "value": "sample"}], "action": "block"}]}))
+    evidence = Path(work) / f"reports-{mode}.jsonl"
+    # Explicit block mode suffices on its own. Monitor mode wins even with the legacy flag set.
+    flags = ["-Dohmyrasp.block=true"] if mode == "monitor" else []
+    subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", f"-Dohmyrasp.control={control}",
+                    f"-Dohmyrasp.mode={mode}", f"-Dohmyrasp.log={evidence}", "-Dohmyrasp.log.sync=true", *flags,
+                    "-cp", cp, "DeferredServletCheck", mode], check=True, timeout=45)
+    events = [json.loads(line) for line in evidence.read_text().splitlines()]
+    actions = [e["action"] for e in events if e.get("algorithm") == "report_label"]
+    expected = "block" if mode == "block" else "log"
+    if actions != [expected] * 12:
+        raise SystemExit(f"unexpected {namespace} {mode} declarative actions: {actions}")
+    if not any(e.get("algorithm", "").endswith("request_default_credential") and e.get("action") == "log" for e in events):
+        raise SystemExit(f"missing {namespace} credential advisory")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", type=Path)
@@ -29,6 +48,11 @@ def main():
             fixture = Path(work) / source.name
             fixture.write_text(source.read_text().replace("import javax.servlet", f"import {namespace}.servlet"))
             subprocess.run(["javac", "-cp", cp, "-d", work, fixture], check=True)
+            deferred = Path(work) / "DeferredServletCheck.java"
+            deferred.write_text(source.with_name(deferred.name).read_text().replace("import javax.servlet", f"import {namespace}.servlet"))
+            subprocess.run(["javac", "-cp", cp, "-d", work, deferred], check=True)
+            for mode in ("monitor", "block"):
+                check_deferred(work, cp, namespace, agent, mode)
             for mode in ("block", "monitor"):
                 log = Path(work) / f"{mode}.jsonl"
                 subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.control=none",

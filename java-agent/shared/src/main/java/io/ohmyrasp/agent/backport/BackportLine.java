@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.telemetry.RuleTimer;
+import io.ohmyrasp.agent.rules.RuleIds;
 import java.util.Locale;
 
 /**
@@ -26,6 +28,8 @@ public abstract class BackportLine {
   public final String logPrefix;
   /** The line's entry class, which the runtime uses to find the agent's own JAR. */
   public final String entryClass;
+  /** Binary name of the hooks called by the transformed bytecode. */
+  public final String hooksClass;
   /** The name of the thread that polls the control file. */
   public final String controlThreadName;
   /** The name of the thread that writes queued events. */
@@ -53,6 +57,7 @@ public abstract class BackportLine {
     environmentPrefix = "OHMYRASP_" + upper + "_";
     logPrefix = "[OHMYRASP-" + upper + "]";
     entryClass = "io.ohmyrasp.agent." + token + ".OhMyRaspJava" + release + "Agent";
+    hooksClass = "io.ohmyrasp.agent." + token + ".Java" + release + "RaspHooks";
     controlThreadName = "ohmyrasp-" + token + "-control";
     writerThreadName = "ohmyrasp-" + token + "-writer";
     logProperty = propertyPrefix + "log";
@@ -85,6 +90,29 @@ public abstract class BackportLine {
     }
   }
 
+  static void initialiseHookClasses() {
+    initialise(
+        RuleIds.class,
+        RuleTimer.class,
+        BackportHooks.Finding.class,
+        JavacInputs.class,
+        JavacInputs.RequestRead.class,
+        BackportEventWriter.class,
+        BackportRequestHooks.class,
+        BackportRequestHooks.RequestSnapshot.class,
+        BackportRequestHooks.BodyState.class,
+        BackportRequestClassifier.class,
+        BackportRequestClassifier.IncludeAttributes.class,
+        BackportRequestClassifier.TypedPayloadMatch.class,
+        BackportSqlHooks.class,
+        BackportFileHooks.class,
+        BackportProcessNetworkHooks.class,
+        BackportProcessNetworkHooks.UrlParts.class,
+        BackportProcessNetworkHooks.BodyOrigin.class,
+        BackportDeserExpressionHooks.class,
+        BackportRequestBody.class);
+  }
+
   /**
    * Loads and initialises {@code types} now, through their own loaders. The line's start uses it for the classes a
    * hook would otherwise load first, inside a JDK class where loading one can re-enter the hook.
@@ -108,5 +136,10 @@ public abstract class BackportLine {
               + "io.ohmyrasp.agent.backport runs");
     }
     return line;
+  }
+
+  /** One hook of this request decided to block: the denial is sticky for the request; see BackportRequestHooks. */
+  protected static void noteBlock(RuntimeException block) {
+    BackportRequestHooks.noteBlock(block);
   }
 }

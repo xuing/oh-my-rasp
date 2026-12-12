@@ -12,6 +12,7 @@ dependencies {
 
     // JUnit 5: JUnit 6 needs Java 17, and these tests compile at release 8 like the code they test.
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testImplementation("org.eclipse.jetty:jetty-servlet:9.4.57.v20241219")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 }
 
@@ -61,4 +62,16 @@ tasks.test {
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         paths.map { (line, files) -> "-Dohmyrasp.test.tomcat$line=${files.asPath}" }
     })
+}
+
+// A test-runtime listener for the external application corpus. Only its own class and SPI entry go in the JAR.
+val corpusPlatformListener by sourceSets.creating {
+    java.setSrcDirs(listOf(rootProject.file("acceptance/corpus/platform-listener/src")))
+    resources.setSrcDirs(listOf(rootProject.file("acceptance/corpus/platform-listener/resources")))
+    compileClasspath = configurations.testRuntimeClasspath.get()
+}
+
+tasks.register<Jar>("corpusPlatformListenerJar") {
+    archiveFileName.set("corpus-platform-listener.jar")
+    from(corpusPlatformListener.output)
 }

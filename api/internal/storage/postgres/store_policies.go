@@ -79,12 +79,7 @@ func (s *Store) CreatePolicy(ctx context.Context, actorID string, input control.
 }
 
 func (s *Store) AddPolicyVersion(ctx context.Context, actorID string, policyID string, rules []control.Rule) (control.PolicySet, error) {
-	validation := control.ValidateRules(rules)
-	if !validation.Valid {
-		return control.PolicySet{}, fmt.Errorf("%w: %s", control.ErrInvalid, strings.Join(validation.Errors, "; "))
-	}
-	ensureRuleIDs(rules)
-	rulesJSON, err := json.Marshal(rules)
+	rulesJSON, err := encodePolicyRules(rules)
 	if err != nil {
 		return control.PolicySet{}, err
 	}
@@ -126,12 +121,7 @@ func (s *Store) UpdatePolicyVersionRules(ctx context.Context, actorID string, po
 	if version <= 0 {
 		return control.PolicySet{}, fmt.Errorf("%w: policy version must be positive", control.ErrInvalid)
 	}
-	validation := control.ValidateRules(rules)
-	if !validation.Valid {
-		return control.PolicySet{}, fmt.Errorf("%w: %s", control.ErrInvalid, strings.Join(validation.Errors, "; "))
-	}
-	ensureRuleIDs(rules)
-	rulesJSON, err := json.Marshal(rules)
+	rulesJSON, err := encodePolicyRules(rules)
 	if err != nil {
 		return control.PolicySet{}, err
 	}
@@ -175,12 +165,7 @@ func (s *Store) UpdatePolicyVersionRules(ctx context.Context, actorID string, po
 
 func (s *Store) RestoreDefaultPolicy(ctx context.Context, actorID string, policyID string) (control.PolicySet, error) {
 	rules := control.DefaultPolicyRules()
-	validation := control.ValidateRules(rules)
-	if !validation.Valid {
-		return control.PolicySet{}, fmt.Errorf("%w: %s", control.ErrInvalid, strings.Join(validation.Errors, "; "))
-	}
-	ensureRuleIDs(rules)
-	rulesJSON, err := json.Marshal(rules)
+	rulesJSON, err := encodePolicyRules(rules)
 	if err != nil {
 		return control.PolicySet{}, err
 	}
@@ -218,12 +203,12 @@ func (s *Store) RestoreDefaultPolicy(ctx context.Context, actorID string, policy
 	return s.policyByID(ctx, s.db, policyID)
 }
 
-func ensureRuleIDs(rules []control.Rule) {
-	for i := range rules {
-		if rules[i].ID == "" {
-			rules[i].ID = control.NewID("rul")
-		}
+func encodePolicyRules(rules []control.Rule) ([]byte, error) {
+	if validation := control.ValidateRules(rules); !validation.Valid {
+		return nil, fmt.Errorf("%w: %s", control.ErrInvalid, strings.Join(validation.Errors, "; "))
 	}
+	control.EnsureRuleIDs(rules)
+	return json.Marshal(rules)
 }
 
 func (s *Store) ValidateRules(_ context.Context, rules []control.Rule) control.RuleValidation {
@@ -232,6 +217,14 @@ func (s *Store) ValidateRules(_ context.Context, rules []control.Rule) control.R
 
 func (s *Store) TestRule(_ context.Context, rule control.Rule, event control.SecurityEvent) control.RuleTestResult {
 	return control.TestRule(rule, event)
+}
+
+func checkRolloutURISources(data []byte) error {
+	var rules []control.Rule
+	if err := json.Unmarshal(data, &rules); err != nil {
+		return err
+	}
+	return control.CheckUnverifiedURISources(rules)
 }
 
 func (s *Store) RolloutPolicy(ctx context.Context, actorID string, policyID string, rollout control.PolicyRollout) (control.PolicySet, error) {
@@ -260,12 +253,17 @@ func (s *Store) RolloutPolicy(ctx context.Context, actorID string, policyID stri
 	if owner != "" && owner != rollout.ApplicationID {
 		return control.PolicySet{}, control.ErrForbidden
 	}
-	exists, err := rowExists(ctx, tx, `SELECT 1 FROM policy_versions WHERE policy_id = $1 AND version = $2`, policyID, rollout.Version)
+	var rulesJSON []byte
+	err = tx.QueryRowContext(ctx, `SELECT rules FROM policy_versions WHERE policy_id = $1 AND version = $2 FOR UPDATE`,
+		policyID, rollout.Version).Scan(&rulesJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return control.PolicySet{}, control.ErrNotFound
+	}
 	if err != nil {
 		return control.PolicySet{}, err
 	}
-	if !exists {
-		return control.PolicySet{}, control.ErrNotFound
+	if err := checkRolloutURISources(rulesJSON); err != nil {
+		return control.PolicySet{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE policy_versions
@@ -422,17 +420,21 @@ func (s *Store) RollbackPolicy(ctx context.Context, actorID string, policyID str
 		return control.PolicySet{}, err
 	}
 	var targetVersion int
+	var rulesJSON []byte
 	err = tx.QueryRowContext(ctx, `
-		SELECT version
+		SELECT version, rules
 		FROM policy_versions
 		WHERE policy_id = $1 AND version < $2
 		ORDER BY version DESC
-		LIMIT 1
-	`, policyID, activeVersion).Scan(&targetVersion)
+		LIMIT 1 FOR UPDATE
+	`, policyID, activeVersion).Scan(&targetVersion, &rulesJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.PolicySet{}, control.ErrNotFound
 	}
 	if err != nil {
+		return control.PolicySet{}, err
+	}
+	if err := checkRolloutURISources(rulesJSON); err != nil {
 		return control.PolicySet{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `

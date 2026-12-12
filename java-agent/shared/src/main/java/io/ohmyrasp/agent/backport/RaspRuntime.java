@@ -878,7 +878,7 @@ public final class RaspRuntime {
         && !normalized.equals("none");
   }
 
-  /** Write a startup line synchronously, honoring stderr/stdout/none special targets. */
+  /** Write a startup line synchronously, honoring stderr/stdout/none special targets; stdout is an alias of stderr. */
   public static void writeStartupLine(String logPath, String line) {
     Started state = started();
     if (state.stopped) {
@@ -954,7 +954,7 @@ public final class RaspRuntime {
     if (normalized.length() == 0 || normalized.equals("stderr")) {
       stream = System.err;
     } else if (normalized.equals("stdout")) {
-      stream = System.out;
+      stream = System.err;
     } else {
       return normalized.equals("none");
     }

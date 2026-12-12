@@ -13,6 +13,7 @@ import io.ohmyrasp.agent.http.ServletContracts;
 import io.ohmyrasp.agent.http.ServletDispatchScope;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.http.ServletSubmitRole;
+import io.ohmyrasp.agent.http.TomcatDispatchUri;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.policy.AgentPolicy;
@@ -25,8 +26,9 @@ import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.util.Enumeration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -56,6 +58,16 @@ final class RequestHooks {
   private static final ThreadLocal<RequestContext> REQUEST =
       ThreadLocal.withInitial(RequestContext::empty);
   private static final ThreadLocal<Object> RESPONSE = new ThreadLocal<>();
+  /** Finding keys each dispatch of this thread already emitted, one frame per dispatch: adoption re-runs the
+   *  entry inspection, and a finding the same dispatch already emitted is not emitted twice, while a nested
+   *  forward or include decides and emits its own. */
+  private static final ThreadLocal<ArrayDeque<Set<List<Object>>>> EMITTED_REQUEST_FINDINGS =
+      ThreadLocal.withInitial(
+          () -> {
+            ArrayDeque<Set<List<Object>>> stack = new ArrayDeque<>();
+            stack.push(new HashSet<>());
+            return stack;
+          });
   private static final ServletDispatchScope<RequestContext, Object> DISPATCH =
       new ServletDispatchScope<>(REQUEST, RESPONSE, HookSupport.ARCHIVE_ENTRY);
 
@@ -74,8 +86,34 @@ final class RequestHooks {
     return RESPONSE.get();
   }
 
+  /**
+   * The request classification of this request's form-body parameters decided to block: the denial is sticky
+   * for the request, because HEAD's entry block stopped the request before the application ran. Every later
+   * instrumented parameter accessor call throws the same block (see beforeParameterAccess) and every later body
+   * read throws it through the recorder's own denial, inside nested forwards and includes too. Outside a request
+   * nothing is recorded, and the exit of the outermost dispatch of the thread clears it.
+   */
+  static void noteBlock(RuntimeException block) {
+    try {
+      if (DISPATCH.inRequest()) {
+        RequestBodyCapture.rememberParameterDenial(DISPATCH, block);
+      }
+      io.ohmyrasp.agent.http.RequestBodyCapture.deny(block);
+    } catch (Throwable ignored) {
+      // Recording a denial never fails the operation that was blocked.
+    }
+  }
+
   static void enterHttpRequest(Object request, Object response, boolean genericService) {
     boolean outermost = !DISPATCH.inRequest();
+    ArrayDeque<Set<List<Object>>> emitted = EMITTED_REQUEST_FINDINGS.get();
+    if (outermost) {
+      emitted.clear();
+      emitted.push(new HashSet<>());
+      RequestBodyCapture.clearParameterDenial();
+    } else {
+      emitted.push(new HashSet<>());
+    }
     DISPATCH.enter(request, genericService);
     RequestBodyCapture.dispatchEntered();
     try {
@@ -85,7 +123,10 @@ final class RequestHooks {
     } catch (RuntimeException | Error failure) {
       forgetBody();
       DISPATCH.exit();
-      RequestBodyCapture.dispatchExited(!DISPATCH.inRequest());
+      popEmittedFrame();
+      boolean ended = !DISPATCH.inRequest();
+      RequestBodyCapture.dispatchExited(ended);
+      if (ended) RequestBodyCapture.clearParameterDenial();
       throw failure;
     }
   }
@@ -126,27 +167,64 @@ final class RequestHooks {
     HookEmission.events().sampleHookLatency("http_request", HookEmission.elapsedMicros(started));
   }
 
+  /** Drops the closed dispatch's emission frame; the base frame of the thread always stays. */
+  private static void popEmittedFrame() {
+    ArrayDeque<Set<List<Object>>> stack = EMITTED_REQUEST_FINDINGS.get();
+    if (stack.size() > 1) stack.pop();
+    else EMITTED_REQUEST_FINDINGS.remove();
+  }
+
+  private static final Predicate<String> ALREADY_RECORDED = new Predicate<>() {
+    @Override public boolean test(String algorithm) { return true; }
+  };
+
+  private static void emitRequestFinding(Optional<Detection> detection, int fallbackOrdinal, long started) {
+    if (detection.isEmpty()) {
+      HookEmission.emitTimed(detection, fallbackOrdinal, started);
+      return;
+    }
+    Set<List<Object>> emitted = EMITTED_REQUEST_FINDINGS.get().peek();
+    List<Object> key = findingKey(detection.orElseThrow());
+    Predicate<String> duplicate = emitted.contains(key) ? ALREADY_RECORDED : null;
+    try {
+      if (HookEmission.emitTimed(detection, duplicate, fallbackOrdinal, started)) emitted.add(key);
+    } catch (OhMyRaspBlockException blocked) {
+      emitted.add(key);
+      throw blocked;
+    }
+  }
+
   private static void inspectRequest(RequestContext request) {
     long reqStarted = System.nanoTime();
-    var reqFinding = DETECTORS.detectRequest(request);
-    HookEmission.emitTimed(reqFinding, ORD_REQUEST_PATH_CONFUSION, reqStarted);
+    // The alert-only findings of the chain are their own log events; the first other finding decides the
+    // request. All of them go through the same emission path, which decides log or block by scope and control.
+    List<Detection> entryChain = DETECTORS.detectRequestEntryChain(request);
+    if (entryChain.isEmpty()) {
+      emitRequestFinding(Optional.empty(), ORD_REQUEST_PATH_CONFUSION, reqStarted);
+    } else {
+      for (Detection chainFinding : entryChain) {
+        emitRequestFinding(Optional.of(chainFinding), ORD_REQUEST_PATH_CONFUSION, reqStarted);
+      }
+    }
     if ("MOVE".equalsIgnoreCase(request.method()) || "COPY".equalsIgnoreCase(request.method())) {
       String destination = headerIgnoreCase(request, "destination");
       if (destination != null && !destination.isBlank()) {
         FileHooks.beforeWebdavUpload(request.uri(), destination, request.method());
       }
     }
-    if (reqFinding.isEmpty() && SemanticHooks.isActive()) {
-      SemanticHooks.probeRequest("HttpServlet.service", request);
+    if (SemanticHooks.isActive()) {
+      // An independent configured rule still decides after a built-in log. The model only handles misses.
+      boolean modelOnMiss = entryChain.isEmpty() || DetectorEngine.alertOnly(entryChain.get(entryChain.size() - 1));
+      SemanticHooks.probeRequest("HttpServlet.service", request, modelOnMiss);
     }
     AgentPolicy policy = HookEmission.policy();
     if (policy.selectsAlgorithm("xss_userinput")) {
       long xssStarted = System.nanoTime();
-      HookEmission.emitTimed(ResponseContentDetector.detectMarkupParameter(request), ORD_XSS_USERINPUT, xssStarted);
+      emitRequestFinding(ResponseContentDetector.detectMarkupParameter(request), ORD_XSS_USERINPUT, xssStarted);
     }
     if (policy.selectsAlgorithm("request_scanner")) {
       long scannerStarted = System.nanoTime();
-      HookEmission.emitTimed(DETECTORS.detectScannerUserAgent(request), ORD_REQUEST_SCANNER, scannerStarted);
+      emitRequestFinding(DETECTORS.detectScannerUserAgent(request), ORD_REQUEST_SCANNER, scannerStarted);
     }
     if (policy.loaded() && !request.body().isBlank()) {
       long sqlReqStarted = System.nanoTime();
@@ -167,7 +245,12 @@ final class RequestHooks {
     }
     try {
       RequestContext context = new RequestContext(method, uri, query, parameters, headers);
-      inspectRequest(context);
+      EMITTED_REQUEST_FINDINGS.get().push(new HashSet<>());
+      try {
+        inspectRequest(context);
+      } finally {
+        popEmittedFrame();
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -187,7 +270,12 @@ final class RequestHooks {
     }
     try {
       RequestContext context = new RequestContext(method, uri, query, parameters, headers, body);
-      inspectRequest(context);
+      EMITTED_REQUEST_FINDINGS.get().push(new HashSet<>());
+      try {
+        inspectRequest(context);
+      } finally {
+        popEmittedFrame();
+      }
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -507,7 +595,10 @@ final class RequestHooks {
       SqlHooks.clearRequestSql();
       forgetBody();
       DISPATCH.exit();
-      RequestBodyCapture.dispatchExited(!DISPATCH.inRequest());
+      popEmittedFrame();
+      boolean ended = !DISPATCH.inRequest();
+      RequestBodyCapture.dispatchExited(ended);
+      if (ended) RequestBodyCapture.clearParameterDenial();
     }
   }
 
@@ -517,6 +608,8 @@ final class RequestHooks {
   }
 
   static Object enterBodyRead(Object source) {
+    RuntimeException sticky = RequestBodyCapture.parameterDenial();
+    if (sticky != null && DISPATCH.inRequest() && !DISPATCH.adoptingParameters()) throw sticky;
     try {
       return RequestBodyCapture.enter(source);
     } catch (OhMyRaspBlockException blocked) {
@@ -527,6 +620,8 @@ final class RequestHooks {
   }
 
   static Object enterBodyRead(Object source, Buffer buffer) {
+    RuntimeException sticky = RequestBodyCapture.parameterDenial();
+    if (sticky != null && DISPATCH.inRequest() && !DISPATCH.adoptingParameters()) throw sticky;
     try {
       return RequestBodyCapture.enter(source, buffer);
     } catch (OhMyRaspBlockException blocked) {
@@ -595,8 +690,9 @@ final class RequestHooks {
     if (!body.evaluate()) return;
     long started = System.nanoTime();
     try {
-      SemanticHooks.probeRequestBody(context, snapshot.text());
-      BodyFindings seen = BodyFindings.of(body, context);
+      boolean form = snapshot.kind() == RequestBody.FORM;
+      if (!form) SemanticHooks.probeRequestBody(context, snapshot.text());
+      BodyFindings seen = BodyFindings.of(body);
       AgentPolicy policy = HookEmission.policy();
       // The request rules read the body's values where they read parameters: with the request's own, and alone,
       // so that a parameter's match does not hide a body field's inside one rule.
@@ -604,6 +700,7 @@ final class RequestHooks {
       RequestContext bodyOnly = context.withOnlyBodyParameters();
       for (Detection found : DETECTORS.requestChainFindings(view)) seen.emitOnce(found, context, policy, started);
       for (Detection found : DETECTORS.requestChainFindings(bodyOnly)) seen.emitOnce(found, context, policy, started);
+      if (form) SemanticHooks.probeRequestBody(context, snapshot.text());
       if (policy.selectsAlgorithm("xss_userinput")) {
         seen.emitOnce(ResponseContentDetector.detectMarkupParameter(view), context, policy, started);
         seen.emitOnce(ResponseContentDetector.detectMarkupParameter(bodyOnly), context, policy, started);
@@ -614,7 +711,11 @@ final class RequestHooks {
         }
       }
     } catch (OhMyRaspBlockException blocked) {
-      RequestBodyCapture.deny(blocked);
+      if (snapshot.kind() == io.ohmyrasp.agent.http.RequestBody.FORM) {
+        noteBlock(blocked);
+      } else {
+        RequestBodyCapture.deny(blocked);
+      }
       throw blocked;
     } catch (Throwable throwable) {
       context.bodyDecided(decided); // not decided: the next hook decides it again, within the request's budget
@@ -637,26 +738,16 @@ final class RequestHooks {
   }
 
   /**
-   * The body findings one request has reported, per dispatch and policy, and the finding the servlet entry of a
-   * dispatch reported for the request without its body: kept on the request's body recorder, which drops them
-   * when the request ends.
+   * Body receipts are kept on the request's recorder, per dispatch and policy. Admission receipts belong
+   * to the current dispatch frame. A receipt suppresses a repeated log after the current policy has decided.
    */
   private static final class BodyFindings {
     private final Set<List<Object>> reported = new HashSet<>();
-    private final Map<RequestContext, List<Object>> admitted = new IdentityHashMap<>();
 
-    static BodyFindings of(RequestBody body, RequestContext context) {
-      BodyFindings seen = body.engineState instanceof BodyFindings kept ? kept : new BodyFindings();
+    static BodyFindings of(RequestBody body) {
+      if (body.engineState instanceof BodyFindings seen) return seen;
+      BodyFindings seen = new BodyFindings();
       body.engineState = seen;
-      if (!seen.admitted.containsKey(context)) {
-        // What the servlet entry reported for this dispatch's request without its body: the chain's first finding,
-        // when the policy and the runtime switches let it be reported.
-        RequestContext withoutBody = new RequestContext(
-            context.method(), context.uri(), context.query(), context.parameters(), context.headers());
-        Optional<Detection> first = DETECTORS.detectRequest(withoutBody);
-        seen.admitted.put(context,
-            first.isPresent() && reportable(first.orElseThrow()) ? key(first.orElseThrow()) : List.of());
-      }
       return seen;
     }
 
@@ -665,25 +756,18 @@ final class RequestHooks {
     }
 
     void emitOnce(Detection found, RequestContext context, AgentPolicy policy, long started) {
-      List<Object> finding = key(found);
-      if (finding.equals(admitted.get(context))) return;
+      List<Object> finding = findingKey(found);
+      // The current policy can differ from the one used at admission. Only an actual receipt
+      // in this dispatch can establish that admission already handled this finding.
+      boolean admitted = DISPATCH.inRequest() && EMITTED_REQUEST_FINDINGS.get().peek().contains(finding);
       List<Object> once = List.of(finding, new Identity(context), new Identity(policy));
-      if (reported.contains(once)) return;
+      Predicate<String> duplicate = admitted || reported.contains(once) ? ALREADY_RECORDED : null;
       try {
-        HookEmission.emitTimed(Optional.of(found), -1, started);
-      } finally {
+        if (HookEmission.emitTimed(Optional.of(found), duplicate, -1, started)) reported.add(once);
+      } catch (OhMyRaspBlockException blocked) {
         reported.add(once);
+        throw blocked;
       }
-    }
-
-    private static boolean reportable(Detection found) {
-      AgentRuntime.ControlState runtime = AgentRuntime.get().state();
-      return runtime.detectionEnabled() && runtime.isAlgorithmEnabled(found.algorithm())
-          && !runtime.policy().evaluate(found, runtime.policyAgentKey()).ignored();
-    }
-
-    private static List<Object> key(Detection found) {
-      return List.of(found.algorithm(), found.details());
     }
   }
 
@@ -704,16 +788,139 @@ final class RequestHooks {
     }
   }
 
+  /** The accessor receiver is also its scope token. Only the outermost return decides. */
+  static Object beforeParameterAccess(Object access) {
+    if (access == null || DISPATCH.adoptingParameters()) return null;
+    RuntimeException sticky = RequestBodyCapture.parameterDenial(access);
+    if (sticky != null && DISPATCH.inRequest()) throw sticky;
+    return DISPATCH.beginParameterAccess(access);
+  }
+
+  static void afterParameterAccess(Object token) {
+    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, null, null));
+  }
+
+  static void afterParameterAccess(Object token, Object result) {
+    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, token, result));
+  }
+
+  /** Discard partial observations on an exceptional outer return. */
+  static void afterParameterAccessExceptionally(Object token) {
+    if (token != null) DISPATCH.endParameterAccess(false, null, null);
+  }
+
+  private static void finishParameterAccess(ServletDispatchScope.ParameterAccess access) {
+    if (access == null) return;
+    RequestContext before = REQUEST.get();
+    Object source = before.bodyParametersPending() ? before.parameterSource() : access.owner;
+    Map<?, ?> returned = access.returnedFor(source);
+    if (!before.bodyParametersPending() && (returned == null
+        || !formContent(before.method(), before.headers().get("content-type")))) return;
+    adoptParameters(before, access.receivers, source, returned);
+  }
+
+  /**
+   * The application's own {@code getParts()}/{@code getPart()} returned normally on {@code receiver}: the container
+   * has parsed the parts, so the form fields of a multipart body are in its parameter map now. Adopts them under the
+   * same connection rule a parameter accessor follows.
+   */
+  static void adoptAfterMultipartLookup(Object receiver) {
+    if (DISPATCH.adoptingParameters()) return;
+    RequestContext before = REQUEST.get();
+    if (!before.bodyParametersPending()) return;
+    List<Object> receivers = new ArrayList<>(1);
+    receivers.add(receiver);
+    adoptParameters(before, receivers, before.parameterSource(), null);
+  }
+
+  /**
+   * Use the map returned by the entry request itself. A different wrapper can expose a different view,
+   * so connected accessors on other receivers and part lookups still consult the entry request.
+   */
+  private static void adoptParameters(RequestContext before, List<Object> receivers, Object source, Map<?, ?> returned) {
+    if (source == null) return;
+    DISPATCH.adoptingParameters(true);
+    try {
+      if (!io.ohmyrasp.agent.http.AccessorReceivers.connected(receivers, source)) return;
+      Map<String, List<String>> parameters;
+      try {
+        parameters = returned == null ? readParameterMap(source, before.query()) : copyParameters(returned);
+      } catch (OhMyRaspBlockException blocked) {
+        throw blocked;
+      } catch (Throwable failure) {
+        // An unreadable returned view cannot supersede a previously observed form. A later
+        // successful accessor can still supply the missing or changed values.
+        if (returned != null) return;
+        parameters = ServletQueryParameters.parse(before.query());
+      }
+      if (!before.bodyParametersPending() && before.parameters().equals(parameters)) return;
+      RequestContext after = before.withParameters(parameters, parsedFromBody(parameters, before.query()));
+      REQUEST.set(after);
+      inspectDeferredParameters(before, after);
+    } catch (OhMyRaspBlockException blocked) {
+      noteBlock(blocked);
+      throw blocked;
+    } catch (Throwable throwable) {
+      HookEmission.quiet("afterParameterAccess", throwable);
+    } finally {
+      DISPATCH.adoptingParameters(false);
+    }
+  }
+
+  private static void inspectDeferredParameters(RequestContext before, RequestContext after) {
+    // The adoption runs the same inspection the entry ran, with the adopted parameters: the deterministic chain,
+    // the declarative and semantic request policies and the markup check alike. What the entry already emitted
+    // for this dispatch is suppressed by the emitted-key set inside inspectRequest.
+    inspectRequest(after);
+  }
+
+  private static List<Object> findingKey(Detection found) {
+    return List.of(found.algorithm(), found.details());
+  }
+
+  private static String readWrapperUri(Object receiver) {
+    String value = DISPATCH.observedUri(receiver);
+    if (value != null) return value;
+    return DISPATCH.rememberUri(receiver,
+        HookSupport.invokeString(ServletContracts.of(receiver), receiver, "getRequestURI").orElse(""));
+  }
+
+  /** A policy installed during a live dispatch can observe its wrapper at the next check. Never revisit a retired request. */
+  static String policyUri(RequestContext context) {
+    String observed = context.observedWrapperUri();
+    if (observed != null || !context.sharesServletUris(REQUEST.get())) return observed;
+    Object receiver = DISPATCH.servletRequest();
+    if (receiver == null) return null;
+    observed = readWrapperUri(receiver);
+    context.rememberWrapperUri(observed);
+    return observed;
+  }
+
   private static RequestContext buildRequestContext(Object request) throws ReflectiveOperationException {
     if (request == null) {
       return RequestContext.empty();
     }
     String method = HookSupport.invokeString(ServletContracts.of(request), request, "getMethod").orElse("");
-    String uri = HookSupport.invokeString(ServletContracts.of(request), request, "getRequestURI").orElse("");
+    AgentRuntime.ControlState state = AgentRuntime.get().state();
+    String nativeUri = TomcatDispatchUri.forRequest(request);
+    String classificationUri = nativeUri != null ? nativeUri
+        : io.ohmyrasp.agent.http.JettyRequestUri.forInitialRequest(request);
+    boolean wrapperNeeded = classificationUri == null || state.decisionModel().enabled || state.declarativeRules().needsWrapperUri();
+    String wrapper = wrapperNeeded ? readWrapperUri(request) : DISPATCH.observedUri(request);
+    String uri = wrapperNeeded ? wrapper : classificationUri;
     String query = HookSupport.invokeString(ServletContracts.of(request), request, "getQueryString").orElse("");
-    Map<String, List<String>> parameters = readParameterMap(request, query);
     Map<String, String> headers = readHeaders(request);
-    RequestContext context = new RequestContext(method, uri, query, parameters, headers);
+    boolean deferBodyParameters = formContent(method, headers.get("content-type"));
+    Map<String, List<String>> parameters = deferBodyParameters
+        ? ServletQueryParameters.parse(query) : readParameterMap(request, query);
+    String dispatcherType = HookSupport.invokeString(ServletContracts.of(request), request, "getDispatcherType").orElse(null);
+    boolean outermost = DISPATCH.outermost();
+    RequestContext context = new RequestContext(method, uri, query, parameters, headers, "", false, false, null,
+        dispatcherType, outermost);
+    if (classificationUri != null) context.observeServletUris(nativeUri, wrapper, state.generation());
+    if (deferBodyParameters) {
+      return context.withBodyParametersPending(request);
+    }
     return formContent(method, headers.get("content-type")) && parsedFromBody(parameters, query)
         ? context.withFormBody() : context;
   }
@@ -745,7 +952,10 @@ final class RequestHooks {
       // Containers may reject form parsing while request-line and header metadata are still available.
       return ServletQueryParameters.parse(query);
     }
-    if (!(raw instanceof Map<?, ?> map)) return ServletQueryParameters.parse(query);
+    return raw instanceof Map<?, ?> map ? copyParameters(map) : ServletQueryParameters.parse(query);
+  }
+
+  private static Map<String, List<String>> copyParameters(Map<?, ?> map) {
     var copy = new LinkedHashMap<String, List<String>>();
     for (var field : map.entrySet()) {
       copy.put(String.valueOf(field.getKey()), HookSupport.toStringList(field.getValue()));

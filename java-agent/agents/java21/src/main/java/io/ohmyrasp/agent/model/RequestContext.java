@@ -19,12 +19,46 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
       java.util.concurrent.atomic.AtomicReferenceFieldUpdater.newUpdater(RequestContext.class, Recorded.class, "recorded");
   private final String method;
   private final String uri;
+  // Shared by views of this dispatch. A detached context retains only strings and the capture generation.
+  private ServletUris servletUris;
+
+  private static final class ServletUris {
+    final String container;
+    final long generation;
+    volatile String wrapper;
+    ServletUris(String container, String wrapper, long generation) {
+      this.container = container;
+      this.wrapper = wrapper;
+      this.generation = generation;
+    }
+  }
+
+  public void observeServletUris(String container, String wrapper, long generation) {
+    servletUris = new ServletUris(container, wrapper, generation);
+  }
+
+  public String containerUri() { return servletUris == null ? null : servletUris.container; }
+  public String observedWrapperUri() { return servletUris == null ? uri : servletUris.wrapper; }
+  public long uriCaptureGeneration() { return servletUris == null ? -1 : servletUris.generation; }
+  public boolean sharesServletUris(RequestContext other) {
+    return other != null && servletUris != null && servletUris == other.servletUris;
+  }
+  public void rememberWrapperUri(String wrapper) {
+    if (servletUris != null) servletUris.wrapper = wrapper;
+  }
+
   private final String query;
   private final Map<String, List<String>> parameters;
   private final Map<String, String> headers;
   private final String body;
   // The container parsed some of the parameters from the request's body (a form or multipart body).
   private final boolean formBody;
+  // The entry hook deliberately did not ask the container for a form or multipart body's parameters. The source is
+  // the live request only while the dispatch's context is current; event copies do not carry it.
+  private final boolean bodyParametersPending;
+  private final Object parameterSource;
+  private final String dispatcherType;
+  private final boolean outermostDispatch;
   // What the application has read of the body so far, set by the request-body hooks, with the inputs derived from
   // it: one object, replaced whole, so that a cache made from a state that forgetBody dropped is never published.
   private volatile Recorded recorded;
@@ -60,22 +94,88 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
     this.headers = Map.copyOf(headers == null ? Map.of() : headers);
     this.body = boundedBody(body);
     this.formBody = false;
+    this.bodyParametersPending = false;
+    this.parameterSource = null;
+    this.dispatcherType = "REQUEST";
+    this.outermostDispatch = true;
   }
 
   /** A copy that shares this context's immutable request line, parameters and headers; no body state. */
   private RequestContext(RequestContext from, String query, Map<String, List<String>> parameters, boolean formBody) {
+    this(from, query, parameters, formBody, false, null);
+  }
+
+  private RequestContext(RequestContext from, String query, Map<String, List<String>> parameters, boolean formBody,
+      boolean bodyParametersPending, Object parameterSource) {
     this.method = from.method;
     this.uri = from.uri;
+    this.servletUris = from.servletUris;
     this.query = query;
     this.parameters = parameters;
     this.headers = from.headers;
     this.body = "";
     this.formBody = formBody;
+    this.bodyParametersPending = bodyParametersPending;
+    this.parameterSource = parameterSource;
+    this.dispatcherType = from.dispatcherType;
+    this.outermostDispatch = from.outermostDispatch;
   }
 
   /** This request, marked as one whose parameters the container parsed (in part) from its body. */
   public RequestContext withFormBody() {
     return new RequestContext(this, query, parameters, true);
+  }
+
+  /** This request with container form or multipart parameters deliberately not read yet. */
+  public RequestContext withBodyParametersPending(Object source) {
+    return new RequestContext(this, query, parameters, formBody, true, source);
+  }
+
+  public boolean bodyParametersPending() {
+    return bodyParametersPending;
+  }
+
+  /** The servlet dispatcher type of this dispatch, or null when the request object cannot say (Servlet 2.5). */
+  public String dispatcherType() {
+    return dispatcherType;
+  }
+
+  /** Whether this dispatch is the outermost servlet dispatch of its thread. */
+  public boolean outermostDispatch() {
+    return outermostDispatch;
+  }
+
+  /** Full constructor with dispatch metadata; the two public constructors default to an outermost client REQUEST. */
+  public RequestContext(String method, String uri, String query, Map<String, List<String>> parameters,
+      Map<String, String> headers, String body, boolean formBody, boolean bodyParametersPending,
+      Object parameterSource, String dispatcherType, boolean outermostDispatch) {
+    this.method = method == null ? "" : method;
+    this.uri = uri == null ? "" : uri;
+    this.query = query == null ? "" : query;
+    this.parameters = immutableCopy(parameters);
+    this.headers = Map.copyOf(headers == null ? Map.of() : headers);
+    this.body = boundedBody(body);
+    this.formBody = formBody;
+    this.bodyParametersPending = bodyParametersPending;
+    this.parameterSource = parameterSource;
+    this.dispatcherType = dispatcherType;
+    this.outermostDispatch = outermostDispatch;
+  }
+
+  public Object parameterSource() {
+    return parameterSource;
+  }
+
+  /**
+   * This request with the container's parsed parameters after the application itself asked for them. Any body the
+   * application already read stays observed; the live request reference and pending marker do not survive.
+   */
+  public RequestContext withParameters(Map<String, List<String>> newParameters, boolean parsedFormBody) {
+    var next = new RequestContext(this, query, immutableCopy(newParameters), parsedFormBody);
+    RequestBodySnapshot seen = bodySnapshot();
+    if (seen != null) next.observeBody(seen);
+    next.bodyDecided(bodyDecided);
+    return next;
   }
 
   public static RequestContext empty() {
@@ -224,7 +324,9 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
    */
   public RequestContext withBodyParameters() {
     RequestBodySnapshot snapshot = bodySnapshot();
-    var view = new RequestContext(method, uri, query, inputParameters(), headers, "");
+    var view = new RequestContext(method, uri, query, inputParameters(), headers, "",
+        formBody, false, null, dispatcherType, outermostDispatch);
+    view.servletUris = servletUris;
     if (snapshot != null) view.observeBody(snapshot);
     return view;
   }
@@ -233,7 +335,9 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   public RequestContext withOnlyBodyParameters() {
     RequestBodySnapshot snapshot = bodySnapshot();
     Map<String, List<String>> fields = snapshot == null ? Map.of() : snapshot.values().parameters();
-    var view = new RequestContext(method, uri, query, fields, headers, "");
+    var view = new RequestContext(method, uri, query, fields, headers, "",
+        formBody, false, null, dispatcherType, outermostDispatch);
+    view.servletUris = servletUris;
     if (snapshot != null) view.observeBody(snapshot);
     return view;
   }

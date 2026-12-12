@@ -8,8 +8,8 @@
 
 | Metric | Count |
 |--------|------:|
-| Hook families (instrumentation points) | 36 |
-| Detector capabilities (public `detect*` entry points) | 63 |
+| Hook families (instrumentation points) | 37 |
+| Detector capabilities (public `detect*` entry points) | 64 |
 | Algorithm signatures asserted in acceptance scripts | 191 |
 | End-to-end vulnerability acceptance scenarios | 139 |
 | JDK lines exercised | 6 |
@@ -49,6 +49,7 @@ rewrites a family of risky call sites and routes them to a detector class.
 | Response | `ResponseHookModule` |
 | RmiRegistry | `RmiRegistryHookModule` |
 | Servlet | `ServletHookModule` |
+| ServletParameter | `ServletParameterHookModule` |
 | Session | `SessionHookModule` |
 | SparkSubmit | `SparkSubmitHookModule` |
 | SpringConfig | `SpringConfigHookModule` |
@@ -61,7 +62,7 @@ rewrites a family of risky call sites and routes them to a detector class.
 
 ## Detector capabilities
 
-The detector classes in `agents/java21/src/main/java/io/ohmyrasp/agent/detect/` expose **63**
+The detector classes in `agents/java21/src/main/java/io/ohmyrasp/agent/detect/` expose **64**
 distinct public `detect*` entry points. Hooks call the class that owns each one;
 `DetectorEngine.detectRequest` runs the request-level detectors in a fixed first-match order.
 
@@ -71,7 +72,7 @@ distinct public `detect*` entry points. Hooks call the class that owns each one;
 | `CodeExecutionDetector` | `detectEval` · `detectExpression` · `detectJavaCompilation` · `detectLoadLibrary` · `detectOgnl` · `detectWebshellCallable` · `detectWebshellCallableDispatch` · `detectWebshellEval` · `detectWebshellEvalFromHook` |
 | `CredentialDetector` | `detectJwtVerificationFailure` |
 | `DeserializationDetector` | `detectDeserialization` · `detectFastjsonClassResource` · `detectHessianAllocation` · `detectHttpInvokerDeserialization` · `detectHttpObjectStreamDeserialization` · `detectOpenWireThrowable` · `detectPolymorphicType` · `detectRmiRegistryBind` · `detectSessionDeserialization` · `detectXmlDecoderExpression` · `detectXmlDecoderOperation` · `detectXmlRpcSerializableValue` |
-| `DetectorEngine` | `detectRequest` · `detectScannerUserAgent` |
+| `DetectorEngine` | `detectRequest` · `detectRequestEntryChain` · `detectScannerUserAgent` |
 | `FileAccessDetector` | `detectArgumentFileExpansion` · `detectDirectoryList` · `detectFileRead` · `detectInclude` · `detectServletIncludeAttributes` |
 | `FileUploadDetector` | `detectFileUpload` · `detectWebdavUpload` |
 | `HostFileMutationDetector` | `detectArchiveExtraction` · `detectFileDelete` · `detectFileWrite` · `detectGeneratedScriptFileWrite` · `detectJmxFileWrite` · `detectLink` · `detectRename` · `detectWebshellFileWrite` · `detectWebshellFileWriteFromHook` · `detectWindowsStreamWrite` |

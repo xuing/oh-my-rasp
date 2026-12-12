@@ -6,8 +6,8 @@ import io.ohmyrasp.agent.rules.request.HttpRequestInput;
 import io.ohmyrasp.agent.rules.request.RequestRuleMatch;
 import io.ohmyrasp.agent.rules.request.SharedRequestEvaluator;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
+import io.ohmyrasp.agent.http.ServletContracts;
 import io.ohmyrasp.agent.http.PercentEncodedText;
-import java.lang.reflect.Array;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -98,7 +98,7 @@ final class BackportRequestClassifier {
     if (request == null) {
       return null;
     }
-    String uri = requestUri(request);
+    String uri = classificationUri(request);
     String query = requestQuery(request);
     if (uri.length() == 0) {
       return null;
@@ -147,12 +147,26 @@ final class BackportRequestClassifier {
     if (webdavScript != null) {
       return webdavScript;
     }
-    RequestRuleMatch sharedMatch =
-        SharedRequestEvaluator.evaluateEntry(buildHttpRequestInput(request, uri, query, parameters, ""));
+    List<RequestRuleMatch> sharedChain =
+        SharedRequestEvaluator.evaluateEntryChain(buildHttpRequestInput(request, uri, query, parameters, ""));
+    RequestRuleMatch sharedMatch = null;
+    for (int i = 0; i < sharedChain.size(); i++) {
+      RequestRuleMatch match = sharedChain.get(i);
+      if (SharedRequestEvaluator.alertOnly(match)) {
+        // An alert-only match is its own log event and never ends the chain: the rules after it still decide.
+        BackportRequestHooks.logAlertOnlyRequestFinding(toFinding(match));
+        continue;
+      }
+      sharedMatch = match;
+      break;
+    }
     if (sharedMatch != null) {
       return toFinding(sharedMatch);
     }
     if (isTeamCityInstallLinksFragmentPath(uri)) {
+      return null;
+    }
+    if (!clientRequestDispatch(request)) {
       return null;
     }
     String inspected = query.length() == 0 ? uri : uri + "?" + query;
@@ -166,6 +180,17 @@ final class BackportRequestClassifier {
         "HTTP request URI contains " + line().displayName + " path normalization confusion",
         "uri",
         abbreviate(uri + " -> " + confusingPath, 1200));
+  }
+
+  /** Whether this dispatch is the client's own request line: a server-side forward, include, async or error
+   * dispatch is the application's own code, not what the client sent. When the request object cannot say
+   * (Servlet 2.5), only the outermost dispatch of the thread counts as the client's. */
+  static boolean clientRequestDispatch(Object request) {
+    Object type = invokeServlet(request, "getDispatcherType");
+    if (type != null) {
+      return "REQUEST".equals(type.toString());
+    }
+    return BackportRequestHooks.DISPATCH.outermost();
   }
 
   static Finding toFinding(RequestRuleMatch match) {
@@ -754,19 +779,63 @@ final class BackportRequestClassifier {
     return "";
   }
 
-  static Finding classifySessionFileDeserializationRequest(Object request, String uri) {
-    Object cookies = invokeServlet(request, "getCookies");
-    if (cookies == null || !cookies.getClass().isArray()) {
-      return null;
+  /**
+   * The values of one cookie of the request, read from its Cookie headers rather than getCookies(): containers
+   * may cache the parsed cookies as a request attribute the application can observe (Jetty 12 does), and the
+   * agent's entry must not change what the application observes. Pairs are separated by ';' and trimmed, and one
+   * pair of surrounding double quotes is removed from a value.
+   */
+  static List<String> cookieValues(Object request, String wanted) {
+    return cookieValues(request, wanted, false);
+  }
+
+  static List<String> cookieValues(Object request, String wanted, boolean caseSensitive) {
+    List<String> values = new ArrayList<String>();
+    if (request == null || wanted == null) {
+      return values;
     }
-    int length = Array.getLength(cookies);
-    for (int i = 0; i < length; i++) {
-      Object cookie = Array.get(cookies, i);
-      String name = invokeString(cookie, "getName");
-      if (!"JSESSIONID".equalsIgnoreCase(name)) {
-        continue;
+    try {
+      Class<?> api = ServletContracts.of(request);
+      Object headers = api.getMethod("getHeaders", String.class).invoke(request, "Cookie");
+      if (!(headers instanceof java.util.Enumeration<?>)) {
+        return values;
       }
-      String value = invokeString(cookie, "getValue");
+      java.util.Enumeration<?> en = (java.util.Enumeration<?>) headers;
+      while (en.hasMoreElements()) {
+        Object header = en.nextElement();
+        if (!(header instanceof String)) {
+          continue;
+        }
+        String[] pairs = ((String) header).split(";");
+        for (int i = 0; i < pairs.length; i++) {
+          String pair = pairs[i].trim();
+          int eq = pair.indexOf('=');
+          if (eq <= 0) {
+            continue;
+          }
+          boolean nameMatch = caseSensitive
+              ? wanted.equals(pair.substring(0, eq).trim())
+              : wanted.equalsIgnoreCase(pair.substring(0, eq).trim());
+          if (!nameMatch) {
+            continue;
+          }
+          String value = pair.substring(eq + 1).trim();
+          if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            value = value.substring(1, value.length() - 1);
+          }
+          values.add(value);
+        }
+      }
+    } catch (Throwable unavailable) {
+      values.clear();
+    }
+    return values;
+  }
+
+  static Finding classifySessionFileDeserializationRequest(Object request, String uri) {
+    List<String> sessions = cookieValues(request, "JSESSIONID");
+    for (int i = 0; i < sessions.size(); i++) {
+      String value = sessions.get(i);
       String reason = sessionFileSessionIdReason(value);
       if (reason.length() == 0) {
         continue;
@@ -1010,18 +1079,9 @@ final class BackportRequestClassifier {
   }
 
   static Finding classifyDefaultCryptoCookie(Object request) {
-    Object cookies = invokeServlet(request, "getCookies");
-    if (cookies == null || !cookies.getClass().isArray()) {
-      return null;
-    }
-    int length = Array.getLength(cookies);
-    for (int i = 0; i < length; i++) {
-      Object cookie = Array.get(cookies, i);
-      String name = invokeString(cookie, "getName");
-      if (!"rememberMe".equals(name)) {
-        continue;
-      }
-      String value = invokeString(cookie, "getValue");
+    List<String> rememberMe = cookieValues(request, "rememberMe", true);
+    for (int i = 0; i < rememberMe.size(); i++) {
+      String value = rememberMe.get(i);
       if (isDefaultEncryptedSerializedCookie(value)) {
         return new Finding(
             rule("request_default_crypto_cookie"),
@@ -1123,7 +1183,7 @@ final class BackportRequestClassifier {
       return "";
     }
     String normalized = stripServletPathParameters(path.replace('\\', '/'));
-    if (!hasSingleDotSegment(normalized) && normalized.indexOf("//") < 0) {
+    if (!hasSingleDotSegment(normalized) && !hasDuplicateSlash(normalized)) {
       return "";
     }
     String canonical = collapsePathDotSegments(normalized);
@@ -1131,6 +1191,43 @@ final class BackportRequestClassifier {
       return "";
     }
     return canonical;
+  }
+
+  static boolean hasDuplicateSlash(String path) {
+    if (path == null) {
+      return false;
+    }
+    int at = path.indexOf("//");
+    if (at < 0) {
+      return false;
+    }
+    int url = path.indexOf("://");
+    // The slashes of an embedded URL are not a duplicate, and the URL runs to the end of the path — but only
+    // when a real scheme starts its path segment before the colon; otherwise the first // counts as before.
+    if (url >= 0 && at == url + 1 && urlSchemeStartsSegment(path, url)) {
+      return false;
+    }
+    return true;
+  }
+
+  static boolean urlSchemeStartsSegment(String path, int colon) {
+    int start = path.lastIndexOf('/', colon - 1) + 1;
+    if (colon - start < 1) {
+      return false;
+    }
+    char first = path.charAt(start);
+    if (!((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z'))) {
+      return false;
+    }
+    for (int i = start + 1; i < colon; i++) {
+      char c = path.charAt(i);
+      boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+          || c == '+' || c == '.' || c == '-';
+      if (!ok) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static String canonicalProtectedWebResourcePath(String path) {

@@ -9,6 +9,25 @@ import time
 
 from measurements import latency_summary, verify_block_mode
 
+def verify_servlet_io(request):
+    form = b"label=weekly+report&tag=red&tag=blue&format=a%2Bb"
+    multipart = (b"--reports\r\nContent-Disposition: form-data; name=\"file\"; filename=\"report.csv\"\r\n"
+                 b"Content-Type: text/csv\r\n\r\ncode,value\r\nA,7\r\n--reports--\r\n")
+    for body, media in ((form, "application/x-www-form-urlencoded"),
+                        (multipart, "multipart/form-data; boundary=reports")):
+        observed = request("POST", "/raw-reports/import", body, media)
+        if observed != body:
+            raise RuntimeError(f"{media}: sent {len(body)} bytes, received {len(observed)}; raw body changed")
+    if request("GET", "/raw-reports/daily/forward") != b"FORWARD":
+        raise RuntimeError("application's relative dispatch did not arrive as FORWARD")
+    report = b'{"section":"balances","month":"December"}'
+    forwarded = request("POST", "/raw-reports/daily/forward", report, "application/json")
+    if forwarded != b"FORWARD\r\n" + report:
+        raise RuntimeError(f"relative POST forward changed the dispatcher or body: {forwarded!r}")
+    return {"raw_form_bytes": len(form), "raw_multipart_bytes": len(multipart),
+            "forwarded_body_bytes": len(report), "dispatcher": "FORWARD"}
+
+
 def run(protected, work):
     log = work / "events.jsonl"
     options = (["-javaagent:/agent.jar", "-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block",
@@ -41,6 +60,7 @@ def run(protected, work):
                 time.sleep(0.2)
         else:
             raise RuntimeError("application startup timed out")
+        servlet_io = verify_servlet_io(request)
         timings.clear()
         for i in range(100):
             title = f"Report {i}"
@@ -66,7 +86,7 @@ def run(protected, work):
             proc.wait()
     if protected:
         verify_block_mode(log)
-    return latency_summary(timings)
+    return {**latency_summary(timings), "servlet_io": servlet_io}
 
 
 if __name__ == "__main__":

@@ -7,8 +7,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * A backport transformer as a backport line registers it: the transformer itself, and after it the hook-miss check
- * for the classes the {@link HookExpectations} table expects it to instrument.
+ * A backport transformer as a backport line registers it: the transformer itself, the class-loader reach check
+ * that keeps direct hook calls out of loaders unable to resolve them, and after it the hook-miss check for the
+ * classes the {@link HookExpectations} table expects it to instrument.
  *
  * <p>For any other class the check adds one hash lookup on the class name, which the JVM hands every transformer
  * as the same string, so its hash is computed once per class. For an expected class it reads what the transformer
@@ -47,16 +48,16 @@ public final class HookMissWatch implements ClassFileTransformer {
 
   /**
    * The transformer to register in place of {@code transformer}: skips OSGi bundle loaders for
-   * direct-call backport transformers (keeping bootstrap and ordinary application loaders active),
-   * and wraps with the hook-miss watch when the table expects library targets.
+   * direct-call backport transformers, suppresses a direct-call transformation whose loader cannot resolve the
+   * agent, and applies the hook-miss watch when the table expects library targets.
    */
   public static ClassFileTransformer wrap(ClassFileTransformer transformer) {
     HookExpectations table = HookMisses.table();
     String simpleName = transformer.getClass().getSimpleName();
     boolean skipOsgi = !supportsOsgiReflectiveHook(simpleName);
     Map<String, HookExpectation> mine = table == null ? null : table.forUnit(HookExpectations.unitName(simpleName));
-    if (mine == null || mine.isEmpty()) {
-      return transformer;
+    if (mine == null) {
+      mine = java.util.Collections.emptyMap();
     }
     return new HookMissWatch(transformer, simpleName, mine,
         transformer instanceof NamedTargets ? (NamedTargets) transformer : null,
@@ -87,6 +88,9 @@ public final class HookMissWatch implements ClassFileTransformer {
     } catch (Error failure) {
       failed(loader, className, protectionDomain, classfileBuffer, failure);
       throw failure;
+    }
+    if (result != null && skipOsgi && loader != null && !reachesFacade(loader)) {
+      result = null;
     }
     if (className == null || classfileBuffer == null) {
       return result;
@@ -133,4 +137,29 @@ public final class HookMissWatch implements ClassFileTransformer {
   private boolean claimed(ClassLoader loader, String className) {
     return (named == null || named.selectsByName(className)) && (scope == null || scope.inScope(loader, className));
   }
+  /**
+   * Whether {@code loader} resolves the hooks facade of this JVM's line. Probe harnesses wrap transformers without
+   * installing a line; there any of the line facades the loader resolves is the one the harness's transformer
+   * calls, and they travel in the same JAR.
+   */
+  private static boolean reachesFacade(ClassLoader loader) {
+    String facade = null;
+    try {
+      facade = io.ohmyrasp.agent.backport.BackportLine.current().hooksClass;
+    } catch (IllegalStateException notInstalled) {
+      // A probe harness installs no line.
+    }
+    if (facade != null) {
+      return io.ohmyrasp.agent.hook.AgentReach.reaches(loader, facade);
+    }
+    String[] releases = {"8", "11", "17"};
+    for (int i = 0; i < releases.length; i++) {
+      if (io.ohmyrasp.agent.hook.AgentReach.reaches(
+          loader, "io.ohmyrasp.agent.java" + releases[i] + ".Java" + releases[i] + "RaspHooks")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
 }

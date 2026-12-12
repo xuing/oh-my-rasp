@@ -47,7 +47,7 @@ final class BootstrapAgentRealJvmTest {
   @Test
   void aStartThatFailsAfterAClassWasRewrittenLeavesThatClassInert() throws Exception {
     Result result = run("fails-after-rewrite");
-    assertTrue(result.ended.startsWith("threw IllegalStateException: the application's standard output refuses"),
+    assertTrue(result.ended.startsWith("threw IllegalStateException: the application's standard error refuses"),
         result.ended);
     assertEquals("false", result.loadedBefore, "InitialContext was loaded before the start: it was not rewritten on load");
     assertTrue(result.lookup.startsWith("naming javax.naming."), "the rewritten lookup acted: " + result.lookup);

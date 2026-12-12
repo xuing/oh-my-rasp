@@ -7,7 +7,9 @@ import static io.ohmyrasp.agent.detect.DetectorStrings.protocolOf;
 import static io.ohmyrasp.agent.detect.FilePaths.requestControlsReadPath;
 import static io.ohmyrasp.agent.detect.FilePaths.sensitiveFileLocation;
 import static io.ohmyrasp.agent.net.OutboundUrlRules.SSRF_PROTOCOLS;
+import static io.ohmyrasp.agent.net.OutboundUrlRules.isFileOrJarFileUrl;
 import static io.ohmyrasp.agent.net.OutboundUrlRules.isLocalArchiveUrl;
+import static io.ohmyrasp.agent.net.OutboundUrlRules.isProtectedHostFileUrl;
 import static io.ohmyrasp.agent.net.OutboundUrlRules.looksObfuscatedHost;
 import static io.ohmyrasp.agent.detect.RequestDecoding.PROTECTED_WEBAPP_RESOURCE;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonConfigBody;
@@ -261,11 +263,14 @@ public final class NetworkDestinationDetector {
     if (!unc && !SSRF_PROTOCOLS.contains(protocol) && !"http".equals(protocol) && !"https".equals(protocol)) {
       return Optional.empty();
     }
+    boolean localUrl = isFileOrJarFileUrl(systemId);
+    String basis = localUrl && isProtectedHostFileUrl(systemId)
+        ? "protected_host_entity" : localUrl ? "local_entity" : parserOpen ? "parser_url_open" : "declared_identifier";
     return Optional.of(Detection.log(
         "xxe", "xxe_protocol", unc ? 100 : 90,
         unc ? "XML external entity uses SMB/UNC path" : "XML external entity uses protocol " + protocol,
         request, Map.of("name", String.valueOf(name), "systemId", abbreviate(systemId),
-            "decision_basis", parserOpen ? "parser_url_open" : "declared_identifier")));
+            "decision_basis", basis)));
   }
 
   public static boolean requestSuppliesHttpUrl(URI uri, String address, String host, RequestContext request) {

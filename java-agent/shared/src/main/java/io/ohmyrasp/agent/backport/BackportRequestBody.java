@@ -17,6 +17,27 @@ import java.util.Map;
 final class BackportRequestBody {
   private BackportRequestBody() {}
 
+  /** Preserve a servlet form independently of later changes to its map and String arrays. */
+  static Map<?, ?> copyForm(Map<?, ?> raw) {
+    Map<Object, Object> copy = new LinkedHashMap<Object, Object>();
+    for (Map.Entry<?, ?> field : raw.entrySet()) {
+      Object value = field.getValue();
+      copy.put(field.getKey(), value instanceof String[] ? ((String[]) value).clone() : value);
+    }
+    return copy;
+  }
+
+  static boolean sameForm(Map<?, ?> before, Map<?, ?> after) {
+    if (before.size() != after.size()) return false;
+    for (Map.Entry<?, ?> field : after.entrySet()) {
+      Object a = before.get(field.getKey());
+      Object b = field.getValue();
+      if (!(a instanceof String[]) || !(b instanceof String[])
+          || !java.util.Arrays.equals((String[]) a, (String[]) b)) return false;
+    }
+    return true;
+  }
+
   /** The state of the body the current request has read, or null before its first byte or outside a request. */
   static RequestBodySnapshot current() {
     RequestBody body = RequestBodyCapture.current();

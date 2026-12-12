@@ -316,4 +316,15 @@ final class ProcessDetectorTest {
 
     assertAlgorithm(result, "webshell_ld_preload");
   }
+
+  @Test
+  void elasticsearchScriptServiceGetsTheSearchScriptBasis() {
+    var search = ProcessDetector.detectCommand(List.of("id"), RequestContext.empty(),
+        List.of("org.codehaus.groovy.runtime.ProcessGroovyMethods", "org.elasticsearch.script.GroovyScriptEngineService"));
+    var build = ProcessDetector.detectCommand(List.of("id"), RequestContext.empty(),
+        List.of("org.codehaus.groovy.runtime.ProcessGroovyMethods", "org.gradle.execution.ExecuteBuildAction"));
+
+    assertEquals("search_script_evaluation", search.orElseThrow().details().get("decision_basis"));
+    assertEquals("script_evaluation", build.orElseThrow().details().get("decision_basis"));
+  }
 }

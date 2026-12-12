@@ -294,7 +294,7 @@ function PolicyEditorPanel({
       return api.testRule(rule, { application_id: appId, environment_id: environmentId ?? "", agent_id: "sample-agent",
         severity: rule.severity ?? "info", message: "", hook: rule.hook, attributes });
     },
-    onSuccess: (result) => setMessage(t("Rule test: {matched} · {action}", { matched: result.matched ? t("matched") : t("not matched"), action: result.action || "—" }))
+    onSuccess: (result) => setMessage(result.unobserved ? t("Rule test needs more evidence: {reason}", {reason: result.unobserved}) : t("Rule test: {matched} · {action}", { matched: result.matched ? t("matched") : t("not matched"), action: result.action || "—" }))
   });
   const addVersion = useMutation({
     mutationFn: async () => {
@@ -429,6 +429,13 @@ function PolicyEditorPanel({
             </div>)}
             <Button size="sm" onClick={() => setRule({ ...rule, when: [...(rule.when ?? []), {field:"arg", op:"contains", value:""}] })}>{t("Add condition")}</Button>
           </fieldset>
+          <Field label={t("URI source")}>
+            <SelectInput aria-label={t("URI source")} value={rule.uriSource ?? "wrapper"} onChange={e => setRule({ ...rule, uriSource: e.target.value === "container" ? "container" : undefined })}>
+              <option value="wrapper">{t("Application wrapper")}</option>
+              <option value="container">{t("Container dispatch")}</option>
+            </SelectInput>
+          </Field>
+          {rule.uriSource === "container" && <p className="text-sm text-muted-foreground">{t("Cloud rollout requires verified container URI support in each target JVM.")}</p>}
           <label className="flex gap-2"><input type="checkbox" checked={rule.outside_request ?? false}
             onChange={e => setRule({ ...rule, outside_request: e.target.checked })} />{t("Apply outside a request")}</label>
         </>}

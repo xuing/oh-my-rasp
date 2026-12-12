@@ -17,6 +17,46 @@ import org.junit.jupiter.api.Test;
 
 final class DeclarativeRuleEngineTest {
 
+  private static String reportRule(String id, String source, String field, String expected) {
+    return "{\"id\":\"" + id + "\",\"type\":\"declarative\",\"hook\":\"request\","
+        + (source == null ? "" : "\"uriSource\":" + source + ",")
+        + "\"when\":[{\"field\":\"" + field + "\",\"op\":\"equals\",\"value\":\"" + expected + "\"}]}";
+  }
+
+  @Test
+  void uriSourcesRespectRuleOrderAndUseOneRouteForBothPredicateAndRequestArgument() {
+    String raw = reportRule("raw", "\"container\"", "arg", "GET /original?page=1");
+    String legacy = reportRule("legacy", null, "request.uri", "/view");
+    DeclarativeRuleEngine engine = DeclarativeRuleEngine.fromControlAndPolicy(null, "{\"rules\":[" + raw + "," + legacy + "]}");
+    DeclarativeRule.Context wrapper = new DeclarativeRule.Context("GET /view?page=1", true, "GET", "/view",
+        "page=1", null, null, "", null, null);
+    DeclarativeRule.Context nativeView = wrapper.withUri("/original", true);
+    assertEquals("raw", engine.evaluate(SemanticConfig.HOOK_REQUEST, wrapper, nativeView, null).ruleId);
+    assertEquals("legacy", engine.evaluate(SemanticConfig.HOOK_REQUEST, wrapper, null, null).ruleId);
+    assertEquals(1L, engine.rules().get(0).unavailableUriEvaluations());
+    DeclarativeRuleEngine reordered = DeclarativeRuleEngine.fromControlAndPolicy(null, "{\"rules\":[" + legacy + "," + raw + "]}");
+    assertEquals("legacy", reordered.evaluate(SemanticConfig.HOOK_REQUEST, wrapper, nativeView, null).ruleId);
+    DeclarativeRuleEngine changed = DeclarativeRuleEngine.fromControlAndPolicy(null, "{\"rules\":[" + raw.replace("container","wrapper") + "," + legacy + "]}");
+    assertFalse(engine.sameRules(changed));
+  }
+
+  @Test
+  void unknownViewsNeverBecomeWrapperRulesAndDetachedRequestsCanStillMatchMethodRules() {
+    String raw = reportRule("raw", "\"unsupported\"", "request.uri", "/native");
+    String wrongType = reportRule("number", "7", "request.uri", "/native");
+    String uri = reportRule("view", null, "request.uri", "/native");
+    String method = reportRule("method", null, "request.method", "GET");
+    DeclarativeRuleEngine engine = DeclarativeRuleEngine.fromControlAndPolicy(null,
+        "{\"rules\":[" + raw + "," + wrongType + "," + uri + "," + method + "]}");
+    assertEquals(2, engine.size());
+    assertFalse(DeclarativeRuleEngine.fromControlAndPolicy(null, "{\"rules\":[" + method + "]}").needsWrapperUri());
+    DeclarativeRule.Context captured = new DeclarativeRule.Context("GET /native", true, "GET", "/native",
+        "", null, null, "", null, null);
+    DeclarativeRule.Context unobserved = captured.withUri(null, true, 12L);
+    assertEquals("method", engine.evaluate(SemanticConfig.HOOK_REQUEST, unobserved, captured, null).ruleId);
+    assertEquals(1L, engine.rules().get(0).unavailableUriEvaluations());
+  }
+
   @Test
   void invalidConjunctionNeverTurnsIntoAPartialMatch() {
     String prefix = "{\"rules\":[{\"id\":\"sample_rule\",\"hook\":\"request\",\"type\":\"declarative\",";

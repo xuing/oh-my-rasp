@@ -1,9 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
 import static io.ohmyrasp.agent.hook.HookActivation.inactive;
-import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
-import io.ohmyrasp.agent.telemetry.RuleTimer;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -48,19 +46,24 @@ public final class BackportHooks {
 
   private BackportHooks() {}
 
-  public static void beforeHttpRequest(Object request) { if (inactive()) return; BackportRequestHooks.beforeHttpRequest(request); }
-  public static void beforeContainerRequest(Object request) { if (inactive()) return; BackportRequestHooks.beforeContainerRequest(request); }
-  public static Object enterBodyRead(Object source) { if (inactive()) return null; return BackportRequestHooks.enterBodyRead(source); }
-  public static Object enterBodyRead(Object source, Buffer buffer) { if (inactive()) return null; return BackportRequestHooks.enterBodyRead(source, buffer); }
+  public static void beforeHttpRequest(Object r) { if (inactive()) return; BackportRequestHooks.beforeHttpRequest(r); }
+  public static void beforeGenericHttpRequest(Object r) { if (inactive()) return; BackportRequestHooks.beforeHttpRequest(r, false, true); }
+  public static void beforeContainerRequest(Object r) { if (inactive()) return; BackportRequestHooks.beforeContainerRequest(r); }
+  public static Object beforeParameterAccess(Object r) { if (inactive()) return null; return BackportRequestHooks.beforeParameterAccess(r); }
+  public static void afterParameterAccess(Object t) { if (t == null) return; BackportRequestHooks.afterParameterAccess(t); }
+  public static void afterParameterAccess(Object t, Object result) { if (t == null) return; BackportRequestHooks.afterParameterAccess(t, result); }
+  public static void afterParameterAccessExceptionally(Object t) { if (t == null) return; BackportRequestHooks.afterParameterAccessExceptionally(t); }
+  public static Object enterBodyRead(Object s) { if (inactive()) return null; return BackportRequestHooks.enterBodyRead(s); }
+  public static Object enterBodyRead(Object s, Buffer b) { if (inactive()) return null; return BackportRequestHooks.enterBodyRead(s, b); }
   public static void abortBodyRead() { if (inactive()) return; BackportRequestHooks.abortBodyRead(); }
-  public static void exitBodyRead(int result, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyRead(result, token); }
-  public static void exitBodyRead(int result, Object token, byte[] buffer, int offset) { if (inactive()) return; BackportRequestHooks.exitBodyRead(result, token, buffer, offset); }
-  public static void exitBodyRead(int result, Object token, ByteBuffer buffer) { if (inactive()) return; BackportRequestHooks.exitBodyRead(result, token, buffer); }
-  public static void exitBodyRead(byte[] result, Object token, boolean toEnd) { if (inactive()) return; BackportRequestHooks.exitBodyRead(result, token, toEnd); }
-  public static void exitBodyChars(int result, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyChars(result, token); }
-  public static void exitBodyChars(int result, Object token, char[] buffer, int offset) { if (inactive()) return; BackportRequestHooks.exitBodyChars(result, token, buffer, offset); }
-  public static void exitBodyChars(int result, Object token, CharBuffer buffer) { if (inactive()) return; BackportRequestHooks.exitBodyChars(result, token, buffer); }
-  public static void exitBodyLine(String result, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyLine(result, token); }
+  public static void exitBodyRead(int r, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyRead(r, token); }
+  public static void exitBodyRead(int r, Object t, byte[] b, int o) { if (inactive()) return; BackportRequestHooks.exitBodyRead(r, t, b, o); }
+  public static void exitBodyRead(int r, Object t, ByteBuffer b) { if (inactive()) return; BackportRequestHooks.exitBodyRead(r, t, b); }
+  public static void exitBodyRead(byte[] r, Object t, boolean e) { if (inactive()) return; BackportRequestHooks.exitBodyRead(r, t, e); }
+  public static void exitBodyChars(int r, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyChars(r, token); }
+  public static void exitBodyChars(int r, Object t, char[] b, int o) { if (inactive()) return; BackportRequestHooks.exitBodyChars(r, t, b, o); }
+  public static void exitBodyChars(int r, Object t, CharBuffer b) { if (inactive()) return; BackportRequestHooks.exitBodyChars(r, t, b); }
+  public static void exitBodyLine(String r, Object t) { if (inactive()) return; BackportRequestHooks.exitBodyLine(r, t); }
   public static void afterHttpRequest() { if (inactive()) return; BackportRequestHooks.afterHttpRequest(); }
 
   public static void afterMultipartAccess(Object s, Object r, boolean i) { if (inactive()) return; BackportFileHooks.afterMultipartAccess(s, r, i); }
@@ -103,9 +106,9 @@ public final class BackportHooks {
     BackportDeserExpressionHooks.afterObjectStreamProxyResolve(selected);
   }
 
-  public static void afterObjectStreamObjectReplace(Object replacement) {
+  public static void afterObjectStreamObjectReplace(Object repl) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.afterObjectStreamObjectReplace(replacement);
+    BackportDeserExpressionHooks.afterObjectStreamObjectReplace(repl);
   }
 
   public static void beforeHessianType(String type) {}
@@ -145,10 +148,10 @@ public final class BackportHooks {
     BackportFileHooks.beforeHostDelete(path);
   }
 
-  public static void beforeSecureDelete(int directoryFd, SecureDirectoryStream<Path> directory,
+  public static void beforeSecureDelete(int dirFd, SecureDirectoryStream<Path> directory,
       Path path, int flags) {
     if (inactive()) return;
-    BackportFileHooks.beforeSecureDelete(directoryFd, directory, path, flags);
+    BackportFileHooks.beforeSecureDelete(dirFd, directory, path, flags);
   }
 
   public static void beforeStreamFileRead(String path, String hook) {
@@ -235,9 +238,9 @@ public final class BackportHooks {
     BackportSqlHooks.beforeMyBatisBoundSql(sql, ignored);
   }
 
-  public static void observeMyBatisSubstitution(StringBuilder builder, String value, Object handler, String expression) {
+  public static void observeMyBatisSubstitution(StringBuilder builder, String value, Object handler, String expr) {
     if (inactive()) return;
-    BackportSqlHooks.observeMyBatisSubstitution(builder, value, handler, expression);
+    BackportSqlHooks.observeMyBatisSubstitution(builder, value, handler, expr);
   }
 
   public static void beforeSqlStatement(String sql) {
@@ -291,70 +294,70 @@ public final class BackportHooks {
     BackportDeserExpressionHooks.beforeScriptEval(script);
   }
 
-  public static void beforeJexlExpression(Object expression) {
+  public static void beforeJexlExpression(Object expr) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeJexlExpression(expression);
+    BackportDeserExpressionHooks.beforeJexlExpression(expr);
   }
 
-  public static void beforeElExpression(Object expression) {
+  public static void beforeElExpression(Object expr) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeElExpression(expression);
+    BackportDeserExpressionHooks.beforeElExpression(expr);
   }
 
-  public static void beforeJavaCompilationSource(String compiler, Object source) {
+  public static void beforeJavaCompilationSource(String comp, Object source) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeJavaCompilationSource(compiler, source);
+    BackportDeserExpressionHooks.beforeJavaCompilationSource(comp, source);
   }
 
-  public static void beforeJavaCompilationUnits(String compiler, Object units) {
+  public static void beforeJavaCompilationUnits(String comp, Object units) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeJavaCompilationUnits(compiler, units);
+    BackportDeserExpressionHooks.beforeJavaCompilationUnits(comp, units);
   }
 
   /** Retained for older instrumentation. Creating a configuration entry does not open a directory. */
-  public static void beforeJaasConfigEntry(Object loginModuleName, Object options) {}
+  public static void beforeJaasConfigEntry(Object lmn, Object options) {}
 
   public static void beforeJmxStreamWrite(String path, int write) {
     if (inactive()) return;
     BackportDeserExpressionHooks.beforeJmxStreamWrite(path, write);
   }
 
-  public static void beforeUnixChannelWrite(Path path, int directoryFd, boolean write) {
+  public static void beforeUnixChannelWrite(Path path, int dirFd, boolean write) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeUnixChannelWrite(path, directoryFd, write);
+    BackportDeserExpressionHooks.beforeUnixChannelWrite(path, dirFd, write);
   }
 
-  public static void beforeJmxChannelWrite(Path path, int directoryFd, boolean write) {
+  public static void beforeJmxChannelWrite(Path path, int dirFd, boolean write) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeJmxChannelWrite(path, directoryFd, write);
+    BackportDeserExpressionHooks.beforeJmxChannelWrite(path, dirFd, write);
   }
 
-  public static void beforeResolvedJmxInvoke(Object bean, String operation, Object arguments) {
+  public static void beforeResolvedJmxInvoke(Object bean, String oper, Object args) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeResolvedJmxInvoke(bean, operation, arguments);
+    BackportDeserExpressionHooks.beforeResolvedJmxInvoke(bean, oper, args);
   }
 
-  public static void beforeJmxMBeanInvoke(Object bean, String operation, Object arguments) {
+  public static void beforeJmxMBeanInvoke(Object bean, String oper, Object args) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeJmxMBeanInvoke(bean, operation, arguments);
+    BackportDeserExpressionHooks.beforeJmxMBeanInvoke(bean, oper, args);
   }
 
   /** Previously transformed verifier frames have no downstream dispatch evidence. */
   public static void beforeJwtVerificationFailure(Object token, Throwable failure) {}
 
-  public static void beforeDataEaseFilterContinuation(String rejection, Object request) {
+  public static void beforeDataEaseFilterContinuation(String rejection, Object r) {
     if (inactive()) return;
-    BackportRequestHooks.beforeDataEaseFilterContinuation(rejection, request);
+    BackportRequestHooks.beforeDataEaseFilterContinuation(rejection, r);
   }
 
-  public static void beforeJavaBeansStatement(Object statement) {
+  public static void beforeJavaBeansStatement(Object stmt) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeJavaBeansStatement(statement);
+    BackportDeserExpressionHooks.beforeJavaBeansStatement(stmt);
   }
 
-  public static void beforeJavaBeansStatement(Object statement, List<String> stackClassNames) {
+  public static void beforeJavaBeansStatement(Object stmt, List<String> stackClassNames) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeJavaBeansStatement(statement, stackClassNames);
+    BackportDeserExpressionHooks.beforeJavaBeansStatement(stmt, stackClassNames);
   }
 
   public static Object[] beforeXmlDecoderInvoke(Object[] arguments, Method method, Object target) {
@@ -367,9 +370,9 @@ public final class BackportHooks {
     BackportDeserExpressionHooks.beforeXmlDecoderNew(type, arguments);
   }
 
-  public static void rethrowIfBlock(Object throwable) {
+  public static void rethrowIfBlock(Object thrown) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.rethrowIfBlock(throwable);
+    BackportDeserExpressionHooks.rethrowIfBlock(thrown);
   }
 
   public static Object beginAttachmentReference(String id) {
@@ -382,9 +385,9 @@ public final class BackportHooks {
     BackportDeserExpressionHooks.beforeXmlEntity(name, source);
   }
 
-  public static void beforeXmlEntityOpen(URL target, String name, Object parserInput, Object document, String literal) {
+  public static void beforeXmlEntityOpen(URL target, String name, Object pinput, Object document, String literal) {
     if (inactive()) return;
-    BackportDeserExpressionHooks.beforeXmlEntityOpen(target, name, parserInput, document, literal);
+    BackportDeserExpressionHooks.beforeXmlEntityOpen(target, name, pinput, document, literal);
   }
 
   public static Object jmxAttributeDisplayReceiver(Object value) {
@@ -402,24 +405,7 @@ public final class BackportHooks {
    * classes, where loading a class can re-enter them. The line's start calls it.
    */
   public static void initialise() {
-    BackportLine.initialise(
-        RuleIds.class,
-        RuleTimer.class,
-        Finding.class,
-        BackportEventWriter.class,
-        BackportRequestHooks.class,
-        BackportRequestHooks.RequestSnapshot.class,
-        BackportRequestHooks.BodyState.class,
-        BackportRequestClassifier.class,
-        BackportRequestClassifier.IncludeAttributes.class,
-        BackportRequestClassifier.TypedPayloadMatch.class,
-        BackportSqlHooks.class,
-        BackportFileHooks.class,
-        BackportProcessNetworkHooks.class,
-        BackportProcessNetworkHooks.UrlParts.class,
-        BackportProcessNetworkHooks.BodyOrigin.class,
-        BackportDeserExpressionHooks.class,
-        BackportRequestBody.class);
+    BackportLine.initialiseHookClasses();
   }
 
   static final class Finding {

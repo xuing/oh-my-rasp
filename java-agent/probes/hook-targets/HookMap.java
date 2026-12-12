@@ -73,11 +73,11 @@ public final class HookMap {
     private final String name;
     private final Object transformer;
     private final Method method;
-    private final ClassLoader loader = new ClassLoader(null) {
-      @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        throw new ClassNotFoundException(name);
-      }
-    };
+    // A loader that reaches the agent, as the container and library loaders production instruments do: the
+    // transformer deliberately leaves classes of an isolated loader unrewritten (AgentReach), and this unit tests
+    // the rewriting decision, not that reachability guard. Verification below still defines the rewritten class in
+    // a fresh loader for every library.
+    private final ClassLoader loader = HookMap.class.getClassLoader();
 
     Transform(String name, Object transformer) {
       this.name = name;

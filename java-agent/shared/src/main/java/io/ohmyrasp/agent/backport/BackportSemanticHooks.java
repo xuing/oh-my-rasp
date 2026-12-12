@@ -178,31 +178,29 @@ final class BackportSemanticHooks {
     emitSemanticFinding(finding, outcome, operation, "file read");
   }
 
-  static void probeRequestBody(String payload, Object servletRequest) {
+  static void probeRequestBody(String payload, Object servletRequest, boolean formBody) {
     ControlSnapshot control = RaspRuntime.controlSnapshot();
     if (control.declarativeRules.hasHook(SemanticConfig.HOOK_REQUEST)) {
-      evaluateDeclarative(control, SemanticConfig.HOOK_REQUEST, "HttpServlet.requestBody", payload, servletRequest);
+      // A form body's fields are the request's parameters: the declarative match reports and blocks exactly as
+      // the deterministic form-body findings of the same route do (HttpServlet.service, sticky denial).
+      evaluateDeclarative(control, SemanticConfig.HOOK_REQUEST,
+          formBody ? "HttpServlet.service" : "HttpServlet.requestBody", payload, servletRequest,
+          formBody ? FORM_BODY_ARGUMENT : SUPPLIED_ARGUMENT);
     }
   }
 
-  static void probeRequest(String operation, Object servletRequest) {
+  static void probeRequest(String operation, Object servletRequest, boolean modelOnMiss) {
     // Fast path: single atomic snapshot read before ANY ThreadLocal.get() or servlet access.
     ControlSnapshot control = RaspRuntime.controlSnapshot();
     if (control.declarativeRules.hasHook(SemanticConfig.HOOK_REQUEST)) {
-      String declPayload =
-          servletRequest == null
-              ? ""
-              : SemanticHookSupport.buildRequestPayload(
-                  stringValue(invokeServlet(servletRequest, "getMethod")),
-                  requestUri(servletRequest),
-                  requestQuery(servletRequest));
       if (evaluateDeclarative(
-          control, SemanticConfig.HOOK_REQUEST, operation, declPayload, servletRequest)) {
+          control, SemanticConfig.HOOK_REQUEST, operation, "", servletRequest,
+          servletRequest == null ? SUPPLIED_ARGUMENT : REQUEST_LINE_ARGUMENT)) {
         return;
       }
     }
     SemanticConfig cfg = control.decisionModel;
-    if (!cfg.enabled
+    if (!modelOnMiss || !cfg.enabled
         || !cfg.isHookEnabled(SemanticConfig.HOOK_REQUEST)
         || !cfg.runsOnSuspiciousMiss()) {
       return;
@@ -409,7 +407,7 @@ final class BackportSemanticHooks {
           DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
           latest,
           DecisionCore.RequestEvidence.forBackport(
-              heldRequest || DISPATCH.inRequest(),
+              heldRequest || (sameThreadRequest && DISPATCH.inRequest()),
               RaspRuntime.inOwnIo(),
               RaspRuntime.legacyBlockFlag()));
     }
@@ -428,7 +426,7 @@ final class BackportSemanticHooks {
     // Fast path: single atomic snapshot read before ANY ThreadLocal.get() or DISPATCH access.
     ControlSnapshot control = RaspRuntime.controlSnapshot();
     if (control.declarativeRules.hasHook(hookIndex)) {
-      if (evaluateDeclarative(control, hookIndex, operation, sinkPayload, null)) {
+      if (evaluateDeclarative(control, hookIndex, operation, sinkPayload, null, SUPPLIED_ARGUMENT)) {
         return null;
       }
     }
@@ -548,57 +546,83 @@ final class BackportSemanticHooks {
         method, uri, query, contentType, remoteAddr, null, params);
   }
 
+  private static final int SUPPLIED_ARGUMENT = 0;
+  private static final int REQUEST_LINE_ARGUMENT = 1;
+  private static final int FORM_BODY_ARGUMENT = 2;
+
   private static boolean evaluateDeclarative(
       ControlSnapshot control,
       int hookIndex,
       String operation,
       String sinkPayload,
-      Object explicitServletRequest) {
+      Object explicitServletRequest,
+      int operand) {
     DeclarativeRuleEngine engine = control.declarativeRules;
     if (!engine.hasHook(hookIndex) || RaspRuntime.inOwnIo() || !control.detectionEnabled()) {
       return false;
     }
     long started = System.nanoTime();
     boolean inReq = explicitServletRequest != null || DISPATCH.inRequest();
-    DeclarativeRule.Context ctx =
-        buildDeclarativeContextSafe(
-            sinkPayload,
-            inReq,
-            explicitServletRequest != null ? explicitServletRequest : DISPATCH.servletRequest());
-    DeclarativeRule.Match match = engine.evaluate(hookIndex, ctx, control);
+    Object receiver = explicitServletRequest != null ? explicitServletRequest : DISPATCH.servletRequest();
+    String nativeUri = io.ohmyrasp.agent.http.TomcatDispatchUri.forRequest(receiver);
+    boolean needWrapper = engine.needsWrapperUri(hookIndex);
+    DeclarativeRule.Context observed = buildDeclarativeContextSafe(
+        sinkPayload, inReq, receiver, operand, needWrapper);
+    DeclarativeRule.Context container = nativeUri == null ? null
+        : observed.withUri(nativeUri, operand == REQUEST_LINE_ARGUMENT);
+    DeclarativeRule.Match match = engine.evaluate(hookIndex, observed, container, control);
     if (match == null) {
       return false;
     }
     if (hookIndex == SemanticConfig.HOOK_REQUEST && !DISPATCH.firstRequestRule(
         control.generation, match.ruleId, explicitServletRequest)) return true;
+    int scope = OutsideRequest.scopeHere(OutsideRequest.family(match.ruleId), "declarative_rule", inReq);
     boolean willBlock =
         match.blocksByRule
             && control.blockingAllowed(RaspRuntime.legacyBlockFlag())
-            && (inReq || (match.outsideRequest && control.outsideRequestBlocks));
+            && (inReq || (match.outsideRequest && control.outsideRequestBlocks))
+            && OutsideRequest.mayBlock(scope, inReq, control.outsideRequestBlocks);
+    boolean formBodyStream = operand == FORM_BODY_ARGUMENT;
+    DeclarativeRule.Context ctx = match.rule.containerUri ? container : observed;
+    String[] paths = null;
+    if (inReq && nativeUri != null && (match.rule.needsUri || match.rule.containerUri)
+        && !formBodyStream && !"HttpServlet.requestBody".equals(operation)) {
+      String source = match.rule.containerUri ? "container" : "wrapper";
+      String path = io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(nativeUri);
+      paths = needWrapper ? new String[] {"uri_source", source, "container_uri", path,
+          "request_uri", io.ohmyrasp.agent.http.TomcatDispatchUri.eventPath(observed.requestUri)}
+          : new String[] {"uri_source", source, "container_uri", path};
+    }
     Finding finding =
         new Finding(
             match.ruleId,
             match.confidence,
             match.message,
             "payload",
-            BackportEventWriter.abbreviate("HttpServlet.requestBody".equals(operation) || sinkPayload == null ? "" : sinkPayload, 1200),
-            "declarative_rule");
+            BackportEventWriter.abbreviate(
+                formBodyStream || "HttpServlet.requestBody".equals(operation) ? "" : ctx.argument, 1200),
+            "declarative_rule", null, paths);
     io.ohmyrasp.agent.telemetry.RuleTimer.recordDeclarative(match.ruleId, willBlock, System.nanoTime() - started);
     appendEvent(finding, operation, willBlock ? "block" : "log");
     if (willBlock) {
-      throw line().block(
-          "OhMyRASP "
+      RuntimeException block = line().block(formBodyStream
+          ? "OhMyRASP " + line().displayName + " blocked suspicious request path"
+          : "OhMyRASP "
               + line().displayName
               + " declarative rule "
               + match.ruleId
               + " blocked "
               + match.hookName);
+      if (formBodyStream) {
+        BackportRequestHooks.noteBlock(block);
+      }
+      throw block;
     }
     return true;
   }
 
   private static DeclarativeRule.Context buildDeclarativeContextSafe(
-      String sinkPayload, boolean inReq, Object servletRequest) {
+      String sinkPayload, boolean inReq, Object servletRequest, int operand, boolean needWrapper) {
     boolean enteredOwnIo = RaspRuntime.enterOwnIo();
     try {
       String method = "";
@@ -611,7 +635,7 @@ final class BackportSemanticHooks {
       if (inReq) {
         if (servletRequest != null) {
           method = stringValue(invokeServlet(servletRequest, "getMethod"));
-          uri = requestUri(servletRequest);
+          uri = needWrapper ? requestUri(servletRequest) : null;
           query = requestQuery(servletRequest);
           headers = BackportRequestClassifier.readRequestHeaders(servletRequest);
         }
@@ -637,8 +661,12 @@ final class BackportSemanticHooks {
           rawBody = body.text();
         }
       }
+      // The combined argument and the field predicates must describe the same servlet observation.
+      String argument = operand == REQUEST_LINE_ARGUMENT
+          ? SemanticHookSupport.buildRequestPayload(method, uri, query)
+          : sinkPayload;
       return new DeclarativeRule.Context(
-          sinkPayload, inReq, method, uri, query, headers, params, rawBody, flatValues, null);
+          argument, inReq, method, uri, query, headers, params, rawBody, flatValues, null);
     } finally {
       RaspRuntime.exitOwnIo(enteredOwnIo);
     }

@@ -750,11 +750,13 @@ test("declarative rule editor simulates operator-provided attributes", async ({p
   await page.getByLabel("Condition 1 value").fill("preview");
   await page.getByRole("button", {name:"Validate",exact:true}).click();
   await expect(page.getByText("Rule validation passed.")).toBeVisible();
-  await page.getByLabel("Simulation attributes (JSON)").fill('{"payload":"report-preview","request.uri":"/reports"}');
+  await page.getByLabel("URI source", {exact:true}).selectOption("container");
+  await expect(page.getByText("Cloud rollout requires verified container URI support in each target JVM.")).toBeVisible();
+  await page.getByLabel("Simulation attributes (JSON)").fill('{"payload":"report-preview","container_uri":"/reports","uri_source":"container"}');
   await page.getByRole("button", {name:"Test rule"}).click();
   await expect(page.getByText(/Rule test:/)).toBeVisible();
   expect(requests.find(r => r.path === "/policies/test")?.body).toMatchObject({
-    rule:{id:"report-preview",type:"declarative",action:"log",when:[{field:"arg",op:"contains",value:"preview"}],expression:'arg contains "report-preview" && request.uri == "/reports"'},
-    event:{attributes:{payload:"report-preview","request.uri":"/reports"}}
+    rule:{id:"report-preview",uriSource:"container",type:"declarative",action:"log",when:[{field:"arg",op:"contains",value:"preview"}],expression:'arg contains "report-preview" && request.uri == "/reports"'},
+    event:{attributes:{payload:"report-preview",container_uri:"/reports",uri_source:"container"}}
   });
 });

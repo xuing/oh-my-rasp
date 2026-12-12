@@ -27,6 +27,76 @@ public final class ServletDispatchScope<R, C> {
     return scope == null ? null : scope.servletRequest;
   }
 
+  /** A single outer accessor call and the container or wrapper calls it made. No map is inspected
+   * until the outer call finishes. Only the exact entry request can supply the parameter view. */
+  public static final class ParameterAccess {
+    public final java.util.List<Object> receivers = AccessorReceivers.newList();
+    public final Object owner;
+    private int depth;
+    private boolean observedMap;
+    private java.util.Map<?, ?> result;
+
+    private ParameterAccess(Object owner) {
+      this.owner = owner;
+    }
+
+    public java.util.Map<?, ?> returnedFor(Object source) {
+      return source == owner ? result : null;
+    }
+  }
+
+  /** A nested dispatch gets its own frame even when the parent's getter is still active. */
+  public Object beginParameterAccess(Object receiver) {
+    Saved<R, C> frame = active.get();
+    if (frame == null || receiver == null || frame.adopting) return null;
+    if (frame.access == null) frame.access = new ParameterAccess(frame.requestOwner);
+    AccessorReceivers.record(frame.access.receivers, receiver);
+    frame.access.depth++;
+    return receiver;
+  }
+
+  /** mapReceiver is null for other accessors. A wrapper may return null after the entry request
+   * supplied a valid map. Keep that observation, but never use a wrapper's own map in its place. */
+  public ParameterAccess endParameterAccess(boolean normal, Object mapReceiver, Object result) {
+    Saved<R, C> frame = active.get();
+    if (frame == null || frame.access == null) return null;
+    ParameterAccess access = frame.access;
+    if (normal && mapReceiver != null && mapReceiver == access.owner) {
+      access.observedMap = true;
+      if (result instanceof java.util.Map<?, ?>) access.result = (java.util.Map<?, ?>) result;
+    }
+    if (--access.depth != 0) return null;
+    frame.access = null;
+    if (!normal || (access.observedMap && access.result == null)) return null;
+    return access;
+  }
+
+  public boolean adoptingParameters() {
+    Saved<R, C> frame = active.get();
+    return frame != null && frame.adopting;
+  }
+
+  public void adoptingParameters(boolean value) {
+    Saved<R, C> frame = active.get();
+    if (frame != null) frame.adopting = value;
+  }
+
+  /** The URI observed on this exact servlet request during this dispatch. Null means unread. */
+  public String observedUri(Object receiver) {
+    Saved<R, C> frame = active.get();
+    return receiver != null && frame != null && frame.servletRequest == receiver ? frame.uri : null;
+  }
+
+  public String rememberUri(Object receiver, String uri) {
+    Saved<R, C> frame = active.get();
+    if (receiver != null && frame != null && frame.servletRequest == receiver) {
+      frame.uri = uri;
+      if (!frame.genericService && frame.parent != null && frame.parent.genericService
+          && frame.parent.servletRequest == receiver) frame.parent.uri = uri;
+    }
+    return uri;
+  }
+
   /** Track a lookup result without asking the request or a collection for its contents again. */
   public void multipartResult(Object lookup, Object result, int kind, boolean bulk) {
     Saved<R, C> frame = active.get();
@@ -51,19 +121,48 @@ public final class ServletDispatchScope<R, C> {
     return contract != 0 && frame != null && frame.parts != null && (frame.flags(part) & contract) != 0;
   }
 
-  /** A repeated entry on the same request can observe the same policy decision in both service overloads. */
-  public boolean repeatedAdmission(Object observation) {
+  void rememberParameterDenial(RuntimeException block) {
     Saved<R, C> frame = active.get();
-    if (frame == null || !frame.inspecting || frame.servletRequest == null) return false;
-    if (frame.genericService) {
-      if (frame.observations == null) frame.observations = new java.util.ArrayList<Object>();
-      frame.observations.add(observation);
-    } else {
-      Saved<R, C> parent = frame.parent;
-      return parent != null && parent.servletRequest == frame.servletRequest && parent.observations != null
-          && parent.observations.remove(observation);
+    if (frame == null || frame.requestOwner == null) return;
+    // Freeze the owner before a ServletRequestWrapper can be rebound to another request.
+    Object root = MultipartFilename.rootRequest(frame.requestOwner);
+    Saved<R, C> owner = frame;
+    for (Saved<R, C> parent = frame.parent; parent != null; parent = parent.parent) {
+      if (MultipartFilename.rootRequest(parent.requestOwner) == root) owner = parent;
     }
-    return false;
+    if (owner.denials == null) owner.denials = new java.util.IdentityHashMap<Object, RuntimeException>();
+    if (!owner.denials.containsKey(root)) owner.denials.put(root, block);
+  }
+
+  RuntimeException currentParameterDenial() {
+    Saved<R, C> frame = active.get();
+    return frame == null ? null : parameterDenial(frame.requestOwner);
+  }
+
+  RuntimeException parameterDenial(Object receiver) {
+    if (receiver == null) return null;
+    Object root = MultipartFilename.rootRequest(receiver);
+    for (Saved<R, C> frame = active.get(); frame != null; frame = frame.parent) {
+      RuntimeException denial = frame.denials == null ? null : frame.denials.get(root);
+      if (denial != null) return denial;
+    }
+    return null;
+  }
+
+  /** A repeated entry on the same request can observe the same policy decision in both service overloads. */
+  public boolean consumeRepeatedAdmission(Object observation) {
+    Saved<R, C> frame = active.get();
+    if (frame == null || !frame.inspecting || frame.genericService || frame.servletRequest == null) return false;
+    Saved<R, C> parent = frame.parent;
+    return parent != null && parent.servletRequest == frame.servletRequest && parent.observations != null
+        && parent.observations.remove(observation);
+  }
+
+  public void recordAdmission(Object observation) {
+    Saved<R, C> frame = active.get();
+    if (frame == null || !frame.inspecting || !frame.genericService || frame.servletRequest == null) return;
+    if (frame.observations == null) frame.observations = new java.util.ArrayList<Object>();
+    frame.observations.add(observation);
   }
 
   /** The two service overloads and the body reader may all decide the same request rule. */
@@ -112,11 +211,34 @@ public final class ServletDispatchScope<R, C> {
     return active.get() != null;
   }
 
+  /** Whether the current frame is the outermost servlet dispatch of the thread, the generic service overload
+   * pair of one dispatch counting as one frame pair. */
+  public boolean outermost() {
+    Saved<R, C> frame = active.get();
+    if (frame == null) return false;
+    while (frame.parent != null
+        && frame.parent.genericService
+        && frame.parent.servletRequest != null
+        && frame.parent.servletRequest == frame.servletRequest) {
+      frame = frame.parent;
+    }
+    return frame.parent == null;
+  }
+
   public void enter(Object servletRequest) {
     enter(servletRequest, false);
   }
 
   public void enter(Object servletRequest, boolean genericService) {
+    enter(servletRequest, genericService, servletRequest);
+  }
+
+  /** The container already owns a request before servlet metadata becomes available. */
+  public void enterContainer(Object requestOwner) {
+    enter(null, false, requestOwner);
+  }
+
+  private void enter(Object servletRequest, boolean genericService, Object requestOwner) {
     Saved<R, C> parent = active.get();
     Saved<R, C> next =
         parent == null
@@ -127,6 +249,7 @@ public final class ServletDispatchScope<R, C> {
                 request.get(),
                 companion.get(),
                 restoreLater(archiveEntry));
+    next.requestOwner = requestOwner;
     next.genericService = genericService;
     // Share the lazily-attached semantic trace ONLY across the generic Servlet.service -> typed
     // HttpServlet.service overload pair; a nested RequestDispatcher.forward/include re-enters
@@ -137,6 +260,7 @@ public final class ServletDispatchScope<R, C> {
         && servletRequest != null
         && parent.servletRequest == servletRequest) {
       next.semanticTrace = parent.semanticTrace;
+      next.uri = parent.uri;
     }
     active.set(next);
     request.remove();
@@ -189,8 +313,13 @@ public final class ServletDispatchScope<R, C> {
       if (parts == null) parts = new io.ohmyrasp.agent.util.WeakOwners<Integer>();
       parts.put(value, flags(value) | bits);
     }
+    Object requestOwner;
+    ParameterAccess access;
+    boolean adopting;
+    java.util.IdentityHashMap<Object, RuntimeException> denials;
     java.util.List<Object> observations;
     Object semanticTrace;
+    String uri;
     Object ruleRequest;
     long ruleGeneration;
     java.util.Set<String> reportedRules;

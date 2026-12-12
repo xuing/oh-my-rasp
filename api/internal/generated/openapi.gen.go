@@ -421,6 +421,24 @@ func (e EventCaseExportResponseKind) Valid() bool {
 	}
 }
 
+// Defines values for RuleUriSource.
+const (
+	RuleUriSourceContainer RuleUriSource = "container"
+	RuleUriSourceWrapper   RuleUriSource = "wrapper"
+)
+
+// Valid indicates whether the value is a known member of the RuleUriSource enum.
+func (e RuleUriSource) Valid() bool {
+	switch e {
+	case RuleUriSourceContainer:
+		return true
+	case RuleUriSourceWrapper:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuleInputAction.
 const (
 	Block  RuleInputAction = "block"
@@ -436,6 +454,24 @@ func (e RuleInputAction) Valid() bool {
 	case Ignore:
 		return true
 	case Log:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleInputUriSource.
+const (
+	RuleInputUriSourceContainer RuleInputUriSource = "container"
+	RuleInputUriSourceWrapper   RuleInputUriSource = "wrapper"
+)
+
+// Valid indicates whether the value is a known member of the RuleInputUriSource enum.
+func (e RuleInputUriSource) Valid() bool {
+	switch e {
+	case RuleInputUriSourceContainer:
+		return true
+	case RuleInputUriSourceWrapper:
 		return true
 	default:
 		return false
@@ -1353,19 +1389,25 @@ type ReadyResponse struct {
 
 // Rule defines model for Rule.
 type Rule struct {
-	Action         string           `json:"action"`
-	Algorithm      string           `json:"algorithm"`
-	Description    string           `json:"description"`
-	Expression     string           `json:"expression"`
-	Hook           string           `json:"hook"`
-	Id             string           `json:"id"`
-	Name           string           `json:"name"`
-	OutsideRequest *bool            `json:"outside_request,omitempty"`
-	Severity       string           `json:"severity"`
-	Tags           []string         `json:"tags"`
-	Type           *RuleType        `json:"type,omitempty"`
-	When           *[]RulePredicate `json:"when,omitempty"`
+	Action         string    `json:"action"`
+	Algorithm      string    `json:"algorithm"`
+	Description    string    `json:"description"`
+	Expression     string    `json:"expression"`
+	Hook           string    `json:"hook"`
+	Id             string    `json:"id"`
+	Name           string    `json:"name"`
+	OutsideRequest *bool     `json:"outside_request,omitempty"`
+	Severity       string    `json:"severity"`
+	Tags           []string  `json:"tags"`
+	Type           *RuleType `json:"type,omitempty"`
+
+	// UriSource Servlet URI view used by this rule. Omission selects the application wrapper.
+	UriSource *RuleUriSource   `json:"uriSource,omitempty"`
+	When      *[]RulePredicate `json:"when,omitempty"`
 }
+
+// RuleUriSource Servlet URI view used by this rule. Omission selects the application wrapper.
+type RuleUriSource string
 
 // RuleInput defines model for RuleInput.
 type RuleInput struct {
@@ -1380,11 +1422,17 @@ type RuleInput struct {
 	Severity       *string          `json:"severity,omitempty"`
 	Tags           *[]string        `json:"tags,omitempty"`
 	Type           *RuleType        `json:"type,omitempty"`
-	When           *[]RulePredicate `json:"when,omitempty"`
+
+	// UriSource Servlet URI view used by this rule. Omission selects the application wrapper.
+	UriSource *RuleInputUriSource `json:"uriSource,omitempty"`
+	When      *[]RulePredicate    `json:"when,omitempty"`
 }
 
 // RuleInputAction defines model for RuleInput.Action.
 type RuleInputAction string
+
+// RuleInputUriSource Servlet URI view used by this rule. Omission selects the application wrapper.
+type RuleInputUriSource string
 
 // RuleListInput defines model for RuleListInput.
 type RuleListInput struct {
@@ -1449,6 +1497,9 @@ type RuleTestResult struct {
 	Algorithm  string `json:"algorithm"`
 	Confidence int    `json:"confidence"`
 	Matched    bool   `json:"matched"`
+
+	// Unobserved Required URI evidence was unavailable for this preview.
+	Unobserved *string `json:"unobserved,omitempty"`
 }
 
 // RuleType defines model for RuleType.

@@ -1,0 +1,13 @@
+[applies]
+lines = ["java17", "java17-on-21", "java21", "java25"]
+why = "Jetty 12 servlet distributions require Java 17 or newer"
+
+[[fixture]]
+flag = "--ee10"
+path = "build/jetty-dispatch/ee10"
+gradle = ":stageJettyDispatchProbe"
+
+[[fixture]]
+flag = "--ee11"
+path = "build/jetty-dispatch/ee11"
+gradle = ":stageJettyDispatchProbe"

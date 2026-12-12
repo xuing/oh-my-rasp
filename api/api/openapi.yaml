@@ -1686,6 +1686,10 @@ components:
       properties:
         type:
           $ref: "#/components/schemas/RuleType"
+        uriSource:
+          type: string
+          enum: [wrapper, container]
+          description: Servlet URI view used by this rule. Omission selects the application wrapper.
         outside_request: { type: boolean }
         when:
           type: array
@@ -1725,6 +1729,10 @@ components:
       properties:
         type:
           $ref: "#/components/schemas/RuleType"
+        uriSource:
+          type: string
+          enum: [wrapper, container]
+          description: Servlet URI view used by this rule. Omission selects the application wrapper.
         outside_request: { type: boolean }
         when:
           type: array
@@ -1764,6 +1772,7 @@ components:
       type: object
       required: [matched, action, algorithm, confidence]
       properties:
+        unobserved: { type: string, description: Required URI evidence was unavailable for this preview. }
         matched: { type: boolean }
         action: { type: string }
         algorithm: { type: string }

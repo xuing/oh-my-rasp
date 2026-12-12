@@ -3,10 +3,12 @@ package io.ohmyrasp.agent.java8;
 import io.ohmyrasp.agent.backport.OwnIoAccess;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +23,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,7 +52,14 @@ final class Java8RaspHooksTest {
           + "7zfY8mKIUd0Q6AMp3_hxGNgF-KMkED7vc0PSH5vO4cQ";
 
   @AfterEach
-  void clearProperties() {
+  void clearProperties() throws Exception {
+    // Admission-only fixtures often leave servlet dispatch scopes open; exitRequest() is a no-op at the outermost scope.
+    java.lang.reflect.Method exit =
+        Class.forName("io.ohmyrasp.agent.backport.BackportRequestHooks").getDeclaredMethod("exitRequest");
+    exit.setAccessible(true);
+    for (int i = 0; i < 64; i++) {
+      exit.invoke(null);
+    }
     System.clearProperty("ohmyrasp.java8.log");
     System.clearProperty("ohmyrasp.java8.block");
     System.clearProperty("catalina.home");
@@ -621,22 +632,29 @@ final class Java8RaspHooksTest {
             + "<var name='autoCommit'><boolean value='true'/></var>"
             + "</struct></data></wddxPacket>";
 
-    assertThrows(
-        Java8RaspBlockException.class,
-        () ->
-            Java8RaspHooks.beforeHttpRequest(
-                new RequestStub(
-                        "POST",
-                        "/CFIDE/adminapi/accessmanager.cfc",
-                        "method=foo&_cfclient=true")
-                    .withHeader("Content-Type", "application/x-www-form-urlencoded")
-                    .withParameter("argumentCollection", payload)));
+    RequestStub request =
+        new RequestStub(
+                "POST",
+                "/CFIDE/adminapi/accessmanager.cfc",
+                "method=foo&_cfclient=true")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("argumentCollection", payload);
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      assertEquals(0, request.parameterMapReads);
+      Java8RaspHooks.beforeParameterAccess(request);
+      request.getParameter("argumentCollection");
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.afterParameterAccess(new Object()));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
 
     // A form POST: its parameters came from the body, so the event is built from structured evidence. It names the
     // field the rule decided on with that field's value (the payload, cut), and withholds the rule's composite detail.
     String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
     assertTrue(text.contains("\"algorithm\":\"java8_request_typed_payload_deserialization\""));
     assertTrue(text.contains("\"action\":\"block\""));
+    assertTrue(text.contains("\"hook\":\"HttpServlet.service\""), text);
     assertTrue(text.contains("\"input_field\":\"argumentCollection\""), text);
     assertTrue(text.contains("\"operand\":\"payload, "), text);
     assertFalse(text.contains("method=foo"), "the rule's detail as written: " + text);
@@ -683,19 +701,25 @@ final class Java8RaspHooksTest {
     System.setProperty("ohmyrasp.java8.log", log.toString());
     System.setProperty("ohmyrasp.java8.block", "true");
 
-    assertThrows(
-        Java8RaspBlockException.class,
-        () ->
-            Java8RaspHooks.beforeHttpRequest(
-                new RequestStub("POST", "/app/rest/debug/processes", "exePath=id")
-                    .withParameter("exePath", "id")));
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/debug/processes", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("exePath", "id");
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      assertEquals(0, request.parameterMapReads);
+      Java8RaspHooks.beforeParameterAccess(request);
+      request.getParameter("exePath");
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.afterParameterAccess(new Object()));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
 
     String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
     assertTrue(text.contains("\"algorithm\":\"java8_request_debug_process_launch\""));
     assertTrue(text.contains("\"action\":\"block\""));
-    assertTrue(text.contains("parameter=exePath"));
-    assertTrue(text.contains("commandLength=2"));
-    assertTrue(text.contains("value=[redacted]"));
+    assertTrue(text.contains("\"input_field\":\"exePath\""), text);
+    assertTrue(text.contains("\"input_value\":\"id\""), text);
     assertFalse(text.contains("exePath=id"));
   }
 
@@ -867,6 +891,40 @@ final class Java8RaspHooksTest {
             .withAttribute("javax.servlet.include.servlet_path", "/dynamic_include/top_head.jsp"));
 
     assertFalse(Files.exists(log));
+  }
+
+
+  @Test
+  void ignoresAnAbsoluteUrlEmbeddedInAPathSegment() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-java8-jenkins-uri", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+
+    Java8RaspHooks.beforeHttpRequest(
+        new RequestStub(
+            "GET",
+            "/jenkins/administrativeMonitor/hudson.diagnosis.ReverseProxySetupMonitor/"
+                + "testForReverseProxySetup/http%3A%2F%2Flocalhost%3A34779%2Fjenkins%2Fmanage%2F/",
+            ""));
+    Java8RaspHooks.afterHttpRequest();
+
+    assertFalse(Files.exists(log));
+  }
+
+  @Test
+  void blocksLeadingTrailingAndInteriorDuplicateSlashControlPaths() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-java8-duplicate-slash", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+
+    for (String uri : new String[] {"/admin//", "//admin/users", "/foo//admin"}) {
+      assertThrows(
+          Java8RaspBlockException.class,
+          () -> Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", uri, "")),
+          uri);
+    }
   }
 
   @Test
@@ -1525,8 +1583,11 @@ final class Java8RaspHooksTest {
     assertFalse(OwnIoAccess.inOwnIo());
     assertFalse(Files.exists(log), "nothing reported");
 
-    // The same write by the application is blocked.
+    // The same write by the application is a deployment-web-root script write and blocks.
     assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeFileWrite(spool));
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"action\":\"block\""));
+    assertTrue(text.contains("\"decision_basis\":\"webroot_script\""));
   }
 
   @Test
@@ -1583,6 +1644,7 @@ final class Java8RaspHooksTest {
     assertTrue(text.contains("\"algorithm\":\"java8_file_script_write\""));
     assertTrue(text.contains("\"action\":\"log\""));
     assertTrue(text.contains("\"path\":\"/tmp/webapps/ROOT/shell.jsp\""));
+    assertTrue(text.contains("\"decision_basis\":\"webroot_script\""));
   }
 
   @Test
@@ -1599,6 +1661,7 @@ final class Java8RaspHooksTest {
     assertTrue(
         text.contains(
             "\"path\":\"./applications/accounting/webapp/accounting/index.jsp\""));
+    assertTrue(text.contains("\"decision_basis\":\"source_webroot\""));
   }
 
   @Test
@@ -1613,6 +1676,7 @@ final class Java8RaspHooksTest {
     assertTrue(text.contains("\"algorithm\":\"java8_file_script_write\""));
     assertTrue(text.contains("\"action\":\"log\""));
     assertTrue(text.contains("\"path\":\"/tmp/flink-upload/../../tmp/evil.jar\""));
+    assertTrue(text.contains("\"decision_basis\":\"path_traversal\""));
   }
 
   @Test
@@ -1720,7 +1784,7 @@ final class Java8RaspHooksTest {
     Files.delete(log);
     System.setProperty("ohmyrasp.java8.log", log.toString());
 
-    Java8RaspHooks.beforeHttpRequest(new RequestStub("POST", "/plugin/add", "").archivePolicy("role:installer", false));
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("POST", "/plugin/add", "").withHeader("Content-Type", "multipart/form-data; boundary=policy").archivePolicy("role:installer", false));
     try {
       Java8RaspHooks.beforeFileUpload("Evil.jar");
     } finally {
@@ -1749,6 +1813,10 @@ final class Java8RaspHooksTest {
       assertEquals(0, request.parameterMapReads);
       Java8RaspHooks.beforeHttpRequest(request);
       try {
+        assertEquals(0, request.parameterMapReads);
+        Java8RaspHooks.beforeParameterAccess(request);
+        request.getParameter("title");
+        Java8RaspHooks.afterParameterAccess(new Object());
         assertEquals(1, request.parameterMapReads);
         Java8RaspHooks.beforeUrlOpen(calendar);
       } finally {
@@ -1762,13 +1830,555 @@ final class Java8RaspHooksTest {
   }
 
   @Test
+  void multipartPartsLookupAdoptsTheFormFields() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-multipart-adopt", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/debug/processes", "")
+            .withHeader("Content-Type", "multipart/form-data; boundary=weekly")
+            .withParameter("exePath", "id");
+
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      assertEquals(0, request.parameterMapReads);
+      assertThrows(
+          Java8RaspBlockException.class,
+          () ->
+              Java8RaspHooks.afterMultipartLookup(
+                  null, request, io.ohmyrasp.agent.http.MultipartFilename.SERVLET_REQUEST, true));
+      assertEquals(1, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"algorithm\":\"java8_request_debug_process_launch\""), text);
+  }
+
+  @Test
+  void multipartPartsLookupOnAnUnrelatedRequestAdoptsNothing() {
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/debug/processes", "")
+            .withHeader("Content-Type", "multipart/form-data; boundary=weekly")
+            .withParameter("exePath", "id");
+
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      RequestStub unrelated =
+          new RequestStub("POST", "/elsewhere", "")
+              .withHeader("Content-Type", "multipart/form-data; boundary=weekly");
+      Java8RaspHooks.afterMultipartLookup(
+          null, unrelated, io.ohmyrasp.agent.http.MultipartFilename.SERVLET_REQUEST, true);
+      assertEquals(0, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void formEntryReadsNoParametersAndApplicationParameterAccessAdoptsThem() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-form-deferred", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/debug/processes", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("exePath", "id");
+
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      assertEquals(0, request.parameterMapReads);
+      Java8RaspHooks.beforeParameterAccess(request);
+      request.getParameter("exePath");
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.afterParameterAccess(new Object()));
+      assertEquals(1, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"algorithm\":\"java8_request_debug_process_launch\""), text);
+    assertTrue(text.contains("\"action\":\"block\""), text);
+  }
+
+
+  @Test
+  void anAccessorExitingByExceptionKeepsAdoptionAliveForTheNextCall() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-accessor-throws", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/debug/processes", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("exePath", "id");
+
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      // The first accessor call exits by exception: the scope closes, the depth is restored, nothing adopts.
+      Object first = Java8RaspHooks.beforeParameterAccess(request);
+      Java8RaspHooks.afterParameterAccessExceptionally(first);
+      assertEquals(0, request.parameterMapReads);
+      // The application's retry is a fresh call and adopts the parsed parameters.
+      Java8RaspHooks.beforeParameterAccess(request);
+      request.getParameter("exePath");
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.afterParameterAccess(new Object()));
+      assertEquals(1, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"algorithm\":\"java8_request_debug_process_launch\""), text);
+  }
+
+  @Test
+  void adoptionHappensOnlyForAReceiverConnectedToTheEntryRequest() throws Exception {
+    System.setProperty("ohmyrasp.java8.block", "true");
+    // An accessor call on an unrelated request object adopts nothing: the entry request's parameter
+    // map is never read and the state stays pending for a later connected call, which then adopts.
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/debug/processes", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("exePath", "id");
+    Path log = Files.createTempFile("ohmyrasp-connected", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      Object unrelated = new Object();
+      Java8RaspHooks.beforeParameterAccess(unrelated);
+      Java8RaspHooks.afterParameterAccess(new Object());
+      assertEquals(0, request.parameterMapReads);
+      Java8RaspHooks.beforeParameterAccess(request);
+      request.getParameter("exePath");
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.afterParameterAccess(new Object()));
+      assertEquals(1, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void receiverConnectionFollowsTheServletWrapperChainBothWays() {
+    Object entry = new Object();
+    Object unrelated = new Object();
+    Object wrapperOfEntry = new javax.servlet.ServletRequestWrapper(entry);
+    Object inner = new Object();
+    Object entryWrappingInner = new javax.servlet.ServletRequestWrapper(inner);
+    java.util.List<Object> receivers = io.ohmyrasp.agent.http.AccessorReceivers.newList();
+    io.ohmyrasp.agent.http.AccessorReceivers.record(receivers, unrelated);
+    org.junit.jupiter.api.Assertions.assertFalse(
+        io.ohmyrasp.agent.http.AccessorReceivers.connected(receivers, entry));
+    receivers.clear();
+    io.ohmyrasp.agent.http.AccessorReceivers.record(receivers, wrapperOfEntry);
+    org.junit.jupiter.api.Assertions.assertTrue(
+        io.ohmyrasp.agent.http.AccessorReceivers.connected(receivers, entry),
+        "a receiver wrapping the entry request is connected");
+    receivers.clear();
+    io.ohmyrasp.agent.http.AccessorReceivers.record(receivers, inner);
+    org.junit.jupiter.api.Assertions.assertTrue(
+        io.ohmyrasp.agent.http.AccessorReceivers.connected(receivers, entryWrappingInner),
+        "the entry request wrapping the receiver is connected");
+    receivers.clear();
+    io.ohmyrasp.agent.http.AccessorReceivers.record(receivers, entry);
+    org.junit.jupiter.api.Assertions.assertTrue(
+        io.ohmyrasp.agent.http.AccessorReceivers.connected(receivers, entry));
+  }
+
+  @Test
+  void stickyDenialReachesNestedDispatchesAndEndsWithTheOutermostExit() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-sticky-nested", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/debug/processes", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("exePath", "id");
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      Java8RaspHooks.beforeParameterAccess(request);
+      request.getParameter("exePath");
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.afterParameterAccess(new Object()));
+      // A nested forward/include dispatch of the same outermost request gets the same denial.
+      Java8RaspHooks.beforeHttpRequest(request);
+      try {
+        assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeParameterAccess(request));
+        Object stream = new Object();
+        assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.enterBodyRead(stream));
+      } finally {
+        Java8RaspHooks.afterHttpRequest();
+      }
+      // Still inside the outermost dispatch: the denial holds.
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeParameterAccess(request));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    // After the outermost exit the thread is clean: an accessor outside any request and the next request.
+    Java8RaspHooks.beforeParameterAccess(request);
+    Java8RaspHooks.afterParameterAccess(new Object());
+    RequestStub next =
+        new RequestStub("POST", "/app/rest/users", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("name", "harmless");
+    Java8RaspHooks.beforeHttpRequest(next);
+    try {
+      Java8RaspHooks.beforeParameterAccess(next);
+      Java8RaspHooks.afterParameterAccess(new Object());
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void anAlertOnlyCredentialMatchDoesNotEndTheRequestChain() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-alert-chain", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request =
+        new RequestStub("GET", "/management/console", "valueReference=x")
+            .withHeader("Authorization", "Basic YWRtaW46YWRtaW4=")
+            .withParameter("valueReference", "exec(java.lang.Runtime.getRuntime(),'touch /tmp/x')");
+    // The default-credential evidence is logged AND the expression parameter behind it still blocks.
+    assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeHttpRequest(request));
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"algorithm\":\"java8_request_default_credential\""), text);
+    assertTrue(text.contains("\"action\":\"log\""), text);
+    // On a credential control path the dynamic-script-config rule precedes the expression rule in the
+    // chain, so it decides this input; what matters is that the chain continued past the credential.
+    assertTrue(text.contains("\"algorithm\":\"java8_request_dynamic_script_config\""), text);
+    assertTrue(text.contains("\"action\":\"block\""), text);
+  }
+
+  @Test
+  void aParameterBlockIsStickyForTheRequestAndDoesNotLeakToTheNext() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-form-sticky", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/debug/processes", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("exePath", "id");
+
+    Java8RaspHooks.beforeHttpRequest(request);
+    Java8RaspBlockException first;
+    try {
+      Java8RaspHooks.beforeParameterAccess(request);
+      request.getParameter("exePath");
+      first = assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.afterParameterAccess(new Object()));
+      // The application caught the block and asks again: the same denial is thrown into every later accessor call.
+      Java8RaspBlockException second =
+          assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeParameterAccess(request));
+      assertSame(first, second);
+      // And into every later read of a request body stream inside the dispatch.
+      Object stream = new Object();
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.enterBodyRead(stream));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    // The next request on this thread is not affected.
+    RequestStub next =
+        new RequestStub("POST", "/app/rest/users", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("name", "harmless");
+    Java8RaspHooks.beforeHttpRequest(next);
+    try {
+      Java8RaspHooks.beforeParameterAccess(next);
+      Java8RaspHooks.afterParameterAccess(new Object());
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void aSinkBlockInsideARequestIsNotSticky() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-sink-not-sticky", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request =
+        new RequestStub("POST", "/app/rest/users", "")
+            .withHeader("Content-Type", "application/x-www-form-urlencoded")
+            .withParameter("name", "harmless");
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      // A sink hook blocks once, as on HEAD: the JNDI lookup of a remote name inside the request.
+      assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeJndiLookup("rmi://127.0.0.1:1099/x"));
+      // The application caught it: neither a later parameter accessor nor a later body read throws.
+      Java8RaspHooks.beforeParameterAccess(request);
+      Java8RaspHooks.afterParameterAccess(new Object());
+      Object stream = new Object();
+      Java8RaspHooks.enterBodyRead(stream);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void pathConfusionIsNotJudgedForApplicationDispatches() throws Exception {
+    for (String type : new String[] {"FORWARD", "INCLUDE", "ASYNC", "ERROR"}) {
+      Path log = Files.createTempFile("ohmyrasp-dispatch-confusion", ".jsonl");
+      Files.delete(log);
+      System.setProperty("ohmyrasp.java8.log", log.toString());
+      System.setProperty("ohmyrasp.java8.block", "true");
+      RequestStub request = new RequestStub("GET", "/ctx/prefix/../target", "").withDispatcherType(type);
+      try {
+        Java8RaspHooks.beforeHttpRequest(request);
+      } catch (Java8RaspBlockException blocked) {
+        throw new AssertionError("dispatcher type " + type + " must not be judged: " + read(log));
+      } finally {
+        Java8RaspHooks.afterHttpRequest();
+      }
+      assertFalse(read(log).contains("request_path_confusion"), type + ": " + read(log));
+    }
+  }
+
+  public interface Servlet25Ops {
+    String getMethod();
+    String getRequestURI();
+    String getQueryString();
+    String getHeader(String name);
+    java.util.Enumeration<String> getHeaders(String name);
+  }
+
+  static final class Servlet25Handler implements java.lang.reflect.InvocationHandler {
+    private final RequestStub inner = new RequestStub("GET", "/ctx/prefix/../target", "");
+    @Override public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) throws Throwable {
+      for (java.lang.reflect.Method candidate : RequestStub.class.getMethods()) {
+        if (!candidate.getName().equals(method.getName())) continue;
+        return candidate.invoke(inner, args == null ? new Object[0] : args);
+      }
+      throw new UnsupportedOperationException(method.getName());
+    }
+  }
+
+  private static Object servlet25Request() {
+    // A dynamic proxy has no getDispatcherType method, as a Servlet 2.5 request object: the fallback applies.
+    return java.lang.reflect.Proxy.newProxyInstance(
+        Java8RaspHooksTest.class.getClassLoader(), new Class<?>[] {Servlet25Ops.class}, new Servlet25Handler());
+  }
+
+  @Test
+  void pathConfusionFallsBackToOutermostWhenTheRequestCannotSay() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-legacy-dispatch", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    // The outermost dispatch is the client's request line: the finding fires.
+    try {
+      Java8RaspHooks.beforeHttpRequest(servlet25Request());
+    } catch (Java8RaspBlockException expected) {
+      // blocked
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    assertTrue(read(log).contains("request_path_confusion"), read(log));
+    // A nested dispatch with the same URI is the application's own: no new confusion finding.
+    Files.delete(log);
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/x", ""));
+    try {
+      try {
+        Java8RaspHooks.beforeHttpRequest(servlet25Request());
+      } catch (Java8RaspBlockException unexpected) {
+        throw new AssertionError("a nested dispatch must not be judged: " + read(log));
+      } finally {
+        Java8RaspHooks.afterHttpRequest();
+      }
+      assertFalse(read(log).contains("request_path_confusion"), read(log));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void pathConfusionIsJudgedForTheClientRequestLine() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-request-confusion", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    RequestStub request = new RequestStub("GET", "/ctx/prefix/../target", "");
+    try {
+      Java8RaspHooks.beforeHttpRequest(request);
+    } catch (Java8RaspBlockException expected) {
+      // blocked as before
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    assertTrue(read(log).contains("request_path_confusion"), read(log));
+  }
+
+  @Test
+  void theJmxConnectorStackTestIsQuietWithoutItsFrames() {
+    // The connector-lookup recognition needs real JDK frames, which only an instrumented JVM has; the packaged
+    // jndi-route probe exercises them. In a plain JVM the check must say no, so ordinary lookups keep their basis.
+    assertFalse(io.ohmyrasp.agent.naming.JmxConnectorLookup.onStack());
+  }
+
+  @Test
+  void cookieRulesReadTheCookieHeaderNotGetCookies() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-cookie-header", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    // A rememberMe cookie carrying the shiro default-key encrypted serialization prefix, through the header.
+    String attack = "AAECAwQFBgcICQoLDA0OD99XrYvceC/RUMm6dUki3C8=";
+    RequestStub request = new RequestStub("GET", "/app", "") {
+      @Override public Object[] getCookies() {
+        throw new AssertionError("the agent must not call getCookies");
+      }
+    }.withHeader("Cookie", "rememberMe=" + attack + "; other=1");
+    try {
+      Java8RaspHooks.beforeHttpRequest(request);
+    } catch (Java8RaspBlockException expected) {
+      // blocked
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    assertTrue(read(log).contains("request_default_crypto_cookie"), read(log));
+  }
+
+  @Test
+  void duplicateSlashNeedsARealSchemeForTheEmbeddedUrlException() throws Exception {
+    // /a/x y://admin//users: "x y" is no scheme, so the slashes count — the finding fires as for /admin//users.
+    for (String uri : new String[] {"/a/x y://admin//users", "/a/é://admin//users", "/a/a١://admin//users", "/admin//users"}) {
+      Path log = Files.createTempFile("ohmyrasp-dupslash", ".jsonl");
+      Files.delete(log);
+      System.setProperty("ohmyrasp.java8.log", log.toString());
+      System.setProperty("ohmyrasp.java8.block", "true");
+      try {
+        Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", uri, ""));
+      } catch (Java8RaspBlockException expected) {
+        // blocked
+      } finally {
+        Java8RaspHooks.afterHttpRequest();
+      }
+      assertTrue(read(log).contains("request_path_confusion"), uri + ": " + read(log));
+    }
+    // /p/http://h/q//r: a real scheme embeds a URL that runs to the end — no finding.
+    Path log = Files.createTempFile("ohmyrasp-dupslash-none", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    try {
+      Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/p/http://h/q//r", ""));
+    } catch (Java8RaspBlockException unexpected) {
+      throw new AssertionError("an embedded URL must not be judged: " + read(log));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    assertFalse(read(log).contains("request_path_confusion"), read(log));
+  }
+
+  @Test
+  void rememberMeMatchesCaseSensitivelyAndJsessionidCaseInsensitively() throws Exception {
+    // rememberme lowercase must NOT fire (HEAD matched exactly); JSESSIONID lowercase must fire.
+    Path log = Files.createTempFile("ohmyrasp-cookie-case", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    try {
+      Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/", "")
+          .withHeader("Cookie", "rememberme=AAECAwQFBgcICQoLDA0OD99XrYvceC/RUMm6dUki3C8="));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    assertFalse(read(log).contains("request_default_crypto_cookie"), read(log));
+    Files.deleteIfExists(log);
+    try {
+      Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/", "")
+          .withHeader("Cookie", "jsessionid=.deserialize"));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    assertTrue(read(log).contains("request_session_file_deserialization"), read(log));
+  }
+
+  @Test
+  void aWrapperReturningNullDoesNotLoseTheObservedEntryMap() throws Exception {
+    RequestStub request = new RequestStub("POST", "/reports", "")
+        .withHeader("Content-Type", "application/x-www-form-urlencoded").withParameter("title", "weekly");
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      Object wrapper = Java8RaspHooks.beforeParameterAccess(new javax.servlet.ServletRequestWrapper(request));
+      Java8RaspHooks.afterParameterAccess(Java8RaspHooks.beforeParameterAccess(request), request.getParameterMap());
+      assertTrue(currentEntryParameters().isEmpty());
+      Java8RaspHooks.afterParameterAccess(wrapper, null);
+      assertEquals("weekly", ((String[]) currentEntryParameters().get("title"))[0]);
+      assertEquals(1, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void nestedContainerParameterAccessAdoptsOnlyAfterTheOutermostReturn() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-form-nested", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    ReentrantRequestStub request =
+        new ReentrantRequestStub("POST", "/reports", "")
+            .withFormHeader()
+            .withParameter("title", "report");
+
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      Map<String, String[]> returned = request.getParameterMap();
+      assertEquals("report", returned.get("title")[0]);
+      assertEquals(1, request.parameterMapReads);
+      returned.get("title")[0] = "changed";
+      Object adopted = currentEntryParameters().get("title");
+      assertTrue(adopted instanceof String[]);
+      assertEquals("report", ((String[]) adopted)[0]);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void nestedContainerParameterAccessStillRunsTheParameterRules() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-form-nested-block", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    ReentrantRequestStub request =
+        new ReentrantRequestStub("POST", "/app/rest/debug/processes", "")
+            .withFormHeader()
+            .withParameter("exePath", "id");
+
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      assertThrows(Java8RaspBlockException.class, request::getParameterMap);
+      assertEquals(1, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"algorithm\":\"java8_request_debug_process_launch\""), text);
+    assertTrue(text.contains("\"action\":\"block\""), text);
+  }
+
+  @Test
+  void getEntryStillReadsParametersAtRequestEntry() {
+    RequestStub request = new RequestStub("GET", "/reports", "id=7").withParameter("id", "7");
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      assertEquals(1, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
   void allowsAuthorizedAndUndeclaredDeploymentWithoutAnAlert() throws Exception {
     Path log = Files.createTempFile("ohmyrasp-upload-policy", ".jsonl");
     Files.delete(log);
     System.setProperty("ohmyrasp.java8.log", log.toString());
     System.setProperty("ohmyrasp.java8.block", "true");
     for (String policy : new String[] {null, "role:installer"}) {
-      Java8RaspHooks.beforeHttpRequest(new RequestStub("POST", "/plugin/add", "").archivePolicy(policy, true));
+      Java8RaspHooks.beforeHttpRequest(new RequestStub("POST", "/plugin/add", "").withHeader("Content-Type", "multipart/form-data; boundary=policy").archivePolicy(policy, true));
       try {
         Java8RaspHooks.beforeFileUpload("release.jar");
       } finally {
@@ -1801,7 +2411,7 @@ final class Java8RaspHooksTest {
     System.setProperty("ohmyrasp.java8.log", log.toString());
     System.setProperty("ohmyrasp.java8.block", "true");
 
-    Java8RaspHooks.beforeHttpRequest(new RequestStub("POST", "/plugin/add", "").archivePolicy("role:installer", false));
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("POST", "/plugin/add", "").withHeader("Content-Type", "multipart/form-data; boundary=policy").archivePolicy("role:installer", false));
     try {
       assertThrows(
           Java8RaspBlockException.class,
@@ -1833,7 +2443,7 @@ final class Java8RaspHooksTest {
   }
 
   @Test
-  void blocksWebrootScriptFileWriteWhenBlockModeIsEnabled() throws Exception {
+  void webrootScriptFileWriteBlocksOutsideAndInsideARequestWhenBlockModeIsEnabled() throws Exception {
     Path log = Files.createTempFile("ohmyrasp-java8-file-block", ".jsonl");
     Files.delete(log);
     System.setProperty("ohmyrasp.java8.log", log.toString());
@@ -1846,6 +2456,33 @@ final class Java8RaspHooksTest {
     String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
     assertTrue(text.contains("\"algorithm\":\"java8_file_script_write\""));
     assertTrue(text.contains("\"action\":\"block\""));
+    assertTrue(text.contains("\"decision_basis\":\"webroot_script\""));
+
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/deploy", ""));
+    try {
+      assertThrows(
+          Java8RaspBlockException.class,
+          () -> Java8RaspHooks.beforeRandomAccessFileOpen("/tmp/webapps/ROOT/shell.jsp", "rw"));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void deploymentArtifactAndSourceWebrootWritesLogOutsideARequestWhenBlockModeIsEnabled() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-java8-file-build-write", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+
+    assertDoesNotThrow(() -> Java8RaspHooks.beforeFileWrite("/tmp/webapps/myapp.war"));
+    assertDoesNotThrow(() -> Java8RaspHooks.beforeFileWrite("/tmp/target/tests/webapp/hello.jsp"));
+
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"decision_basis\":\"deployment_artifact\""));
+    assertTrue(text.contains("\"decision_basis\":\"source_webroot\""));
+    assertTrue(text.contains("\"action\":\"log\""));
+    assertFalse(text.contains("\"action\":\"block\""));
   }
 
   @Test
@@ -2551,21 +3188,27 @@ final class Java8RaspHooksTest {
   }
 
   @Test
-  void blocksJavaCompilationProcessBuilderWhenBlockModeIsEnabled() throws Exception {
+  void javaCompilationProcessBuilderIsRequestOnlyWhenBlockModeIsEnabled() throws Exception {
     Path log = Files.createTempFile("ohmyrasp-java8-compile-block", ".jsonl");
     Files.delete(log);
     System.setProperty("ohmyrasp.java8.log", log.toString());
     System.setProperty("ohmyrasp.java8.block", "true");
+    String source = "class Demo { void run() throws Exception { new ProcessBuilder(\"id\").start(); } }";
 
-    assertThrows(
-        Java8RaspBlockException.class,
-        () ->
-            Java8RaspHooks.beforeJavaCompilationSource(
-                "janino",
-                "class Demo { void run() throws Exception { new ProcessBuilder(\"id\").start(); } }"));
+    Java8RaspHooks.afterHttpRequest();
+    assertDoesNotThrow(() -> Java8RaspHooks.beforeJavaCompilationSource("janino", source));
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("GET", "/reports", ""));
+    try {
+      assertThrows(
+          Java8RaspBlockException.class,
+          () -> Java8RaspHooks.beforeJavaCompilationSource("janino", source));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
 
     String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
     assertTrue(text.contains("\"algorithm\":\"java8_java_compile_runtime_execution\""));
+    assertTrue(text.contains("\"action\":\"log\""));
     assertTrue(text.contains("\"action\":\"block\""));
   }
 
@@ -2743,20 +3386,54 @@ final class Java8RaspHooksTest {
   }
 
   @Test
-  void blocksXxeExternalEntityProtocolWhenBlockModeIsEnabled() throws Exception {
+  void remoteXxeExternalEntityLogsOutsideARequestAndBlocksInsideOne() throws Exception {
     Path log = Files.createTempFile("ohmyrasp-java8-xxe-block", ".jsonl");
     Files.delete(log);
     System.setProperty("ohmyrasp.java8.log", log.toString());
     System.setProperty("ohmyrasp.java8.block", "true");
 
-    assertThrows(
-        Java8RaspBlockException.class,
-        () -> Java8RaspHooks.beforeXmlEntity("xxe", "http://127.0.0.1:9/evil.dtd"));
+    assertDoesNotThrow(() -> Java8RaspHooks.beforeXmlEntity("xxe", "http://127.0.0.1:9/evil.dtd"));
 
     String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
     assertTrue(text.contains("\"algorithm\":\"java8_xxe_external_entity_protocol\""));
-    assertTrue(text.contains("\"action\":\"block\""));
+    assertTrue(text.contains("\"action\":\"log\""));
     assertTrue(text.contains("http://127.0.0.1:9/evil.dtd"));
+
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("POST", "/xml", ""));
+    try {
+      assertThrows(
+          Java8RaspBlockException.class,
+          () -> Java8RaspHooks.beforeXmlEntity("xxe", "http://127.0.0.1:9/evil.dtd"));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
+  void localXxeExternalEntityLogsOutsideARequestAndBlocksInsideOne() throws Exception {
+    Path log = Files.createTempFile("ohmyrasp-java8-xxe-local", ".jsonl");
+    Files.delete(log);
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+
+    assertDoesNotThrow(() -> Java8RaspHooks.beforeXmlEntity("xxe", "file:/work/src/webapps/docs/project.xml"));
+    assertDoesNotThrow(() -> Java8RaspHooks.beforeXmlEntity("xxe",
+        "jar:file:///opt/solr/server/solr-webapp/webapp/WEB-INF/lib/lucene-queryparser-7.0.1.jar!/queries.dtd"));
+    assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeXmlEntity("xxe", "file:/etc/passwd"));
+
+    String text = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"decision_basis\":\"protected_host_entity\""));
+    assertTrue(text.contains("\"action\":\"log\""));
+    assertTrue(text.contains("\"decision_basis\":\"local_entity\""));
+
+    Java8RaspHooks.beforeHttpRequest(new RequestStub("POST", "/xml", ""));
+    try {
+      assertThrows(
+          Java8RaspBlockException.class,
+          () -> Java8RaspHooks.beforeXmlEntity("xxe", "file:/tmp/attack.dtd"));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
   }
 
   @Test
@@ -2966,16 +3643,32 @@ final class Java8RaspHooksTest {
     }
   }
 
-  public static final class RequestStub {
+
+  private static Map<?, ?> currentEntryParameters() throws Exception {
+    Class<?> hooks = Class.forName("io.ohmyrasp.agent.backport.BackportRequestHooks");
+    java.lang.reflect.Field current = hooks.getDeclaredField("CURRENT_REQUEST");
+    current.setAccessible(true);
+    Object snapshot = ((ThreadLocal<?>) current.get(null)).get();
+    assertNotNull(snapshot);
+    java.lang.reflect.Field entryParameters = snapshot.getClass().getDeclaredField("entryParameters");
+    entryParameters.setAccessible(true);
+    return (Map<?, ?>) entryParameters.get(snapshot);
+  }
+
+  private static String read(Path log) throws Exception {
+    return Files.exists(log) ? new String(Files.readAllBytes(log), StandardCharsets.UTF_8) : "";
+  }
+
+  public static class RequestStub {
     private String archivePolicy;
     private boolean installer;
-    private int parameterMapReads;
+    int parameterMapReads;
     private final String method;
     private final String uri;
     private final String query;
     private final Object[] cookies;
     private final Map<String, String> headers = new HashMap<String, String>();
-    private final Map<String, String[]> parameters = new HashMap<String, String[]>();
+    final Map<String, String[]> parameters = new HashMap<String, String[]>();
     private final Map<String, Object> attributes = new HashMap<String, Object>();
 
     RequestStub(String method, String uri, String query) {
@@ -2987,6 +3680,25 @@ final class Java8RaspHooksTest {
       this.uri = uri;
       this.query = query;
       this.cookies = cookies;
+      if (cookies.length > 0) {
+        StringBuilder header = new StringBuilder();
+        for (Object cookie : cookies) {
+          if (header.length() > 0) header.append("; ");
+          try {
+            header.append(cookie.getClass().getMethod("getName").invoke(cookie)).append('=')
+                .append(cookie.getClass().getMethod("getValue").invoke(cookie));
+          } catch (Exception failure) {
+            throw new IllegalStateException(failure);
+          }
+        }
+        headers.put("Cookie", header.toString());
+      }
+    }
+
+    public java.util.Enumeration<String> getHeaders(String name) {
+      String value = headers.get(name);
+      return java.util.Collections.enumeration(
+          value == null ? java.util.Collections.<String>emptyList() : java.util.Collections.singletonList(value));
     }
 
     public String getMethod() {
@@ -3009,9 +3721,11 @@ final class Java8RaspHooksTest {
       return headers.get(name);
     }
 
-    public String getContentType() { return "multipart/form-data"; }
+    public String getContentType() { return headers.get("Content-Type"); }
     public RequestStub getServletContext() { return this; }
-    public String getDispatcherType() { return "REQUEST"; }
+    private String dispatcherType = "REQUEST";
+    public String getDispatcherType() { return dispatcherType; }
+    RequestStub withDispatcherType(String type) { dispatcherType = type; return this; }
     public String getServletPath() { return uri; }
     public String getPathInfo() { return null; }
     public String getInitParameter(String key) {
@@ -3028,6 +3742,11 @@ final class Java8RaspHooksTest {
     public Map<String, String[]> getParameterMap() {
       parameterMapReads++;
       return parameters;
+    }
+
+    public String getParameter(String name) {
+      String[] values = parameters.get(name);
+      return values == null || values.length == 0 ? null : values[0];
     }
 
     public Object getAttribute(String name) {
@@ -3047,6 +3766,70 @@ final class Java8RaspHooksTest {
     RequestStub withAttribute(String name, Object value) {
       attributes.put(name, value);
       return this;
+    }
+  }
+
+
+  /** Mirrors Tomcat: filling the parameter map enters the other accessors before the outer call returns. */
+  static final class ReentrantRequestStub extends RequestStub {
+    private boolean filling;
+
+    ReentrantRequestStub(String method, String uri, String query) {
+      super(method, uri, query);
+    }
+
+    ReentrantRequestStub withFormHeader() {
+      withHeader("Content-Type", "application/x-www-form-urlencoded");
+      return this;
+    }
+
+    @Override
+    ReentrantRequestStub withParameter(String name, String value) {
+      super.withParameter(name, value);
+      return this;
+    }
+
+    @Override
+    public Map<String, String[]> getParameterMap() {
+      Object token = Java8RaspHooks.beforeParameterAccess(this);
+      try {
+        if (filling) {
+          throw new AssertionError("getParameterMap re-entered while it was running");
+        }
+        filling = true;
+        try {
+          Enumeration<String> names = getParameterNames();
+          while (names.hasMoreElements()) {
+            getParameterValues(names.nextElement());
+          }
+          parameterMapReads++;
+        } finally {
+          filling = false;
+        }
+      } catch (RuntimeException | Error failure) {
+        Java8RaspHooks.afterParameterAccessExceptionally(token);
+        throw failure;
+      }
+      Java8RaspHooks.afterParameterAccess(token, parameters);
+      return parameters;
+    }
+
+    public Enumeration<String> getParameterNames() {
+      Object token = Java8RaspHooks.beforeParameterAccess(this);
+      try {
+        return Collections.enumeration(parameters.keySet());
+      } finally {
+        Java8RaspHooks.afterParameterAccess(token);
+      }
+    }
+
+    public String[] getParameterValues(String name) {
+      Object token = Java8RaspHooks.beforeParameterAccess(this);
+      try {
+        return parameters.get(name);
+      } finally {
+        Java8RaspHooks.afterParameterAccess(token);
+      }
     }
   }
 

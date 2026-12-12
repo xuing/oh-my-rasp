@@ -34,7 +34,6 @@ public final class OhMyRaspJava17Agent {
   }
 
   private static void install(String mode, String agentArgs, Instrumentation instrumentation) {
-    Class<?>[] outsideJavaBase = null;
     File agentJar = null;
     boolean claimed = false;
     if (instrumentation != null) {
@@ -60,9 +59,8 @@ public final class OhMyRaspJava17Agent {
         } catch (IOException e) {
           throw new IllegalStateException("cannot read the preload list of " + agentJar, e);
         }
-        outsideJavaBase = typesOutsideJavaBase();
       }
-      begin(mode, agentArgs, instrumentation, outsideJavaBase, claimed);
+      begin(mode, agentArgs, instrumentation, claimed);
       committed = true;
     } finally {
       if (claimed) {
@@ -77,8 +75,7 @@ public final class OhMyRaspJava17Agent {
    * start line is written, and nothing after it can fail the start. A failure before it undoes everything this call
    * did; what was recorded is undone, so each step records what it is about to do before it does it.
    */
-  private static void begin(String mode, String agentArgs, Instrumentation instrumentation, Class<?>[] outsideJavaBase,
-      boolean claimed) {
+  private static void begin(String mode, String agentArgs, Instrumentation instrumentation, boolean claimed) {
     List<ClassFileTransformer> registered = null;
     boolean startedHere = false;
     boolean hookMisses = false;
@@ -97,7 +94,7 @@ public final class OhMyRaspJava17Agent {
       // held: misses of classes loaded during the start are queued, and its worker thread is created only once the
       // start has committed, below.
       hookMisses = io.ohmyrasp.agent.backport.BackportHookMisses.start();
-      installTransformer(instrumentation, outsideJavaBase, registered);
+      installTransformer(instrumentation, registered);
       RaspRuntime.writeStartupLine(logPath, startupMessage(mode, agentArgs, instrumentation));
     } catch (RuntimeException | Error failure) {
       undo(instrumentation, registered, claimed, startedHere, hookMisses, failure);
@@ -144,21 +141,6 @@ public final class OhMyRaspJava17Agent {
         failure.addSuppressed(other);
       }
     }
-  }
-
-  /**
-   * The types outside java.base that the transformers or the retransform list use, resolved before the line starts.
-   * A type this JVM cannot link (java.sql is not visible to the bootstrap loader on Java 9 and later) then fails the
-   * start before anything is started or registered.
-   */
-  private static Class<?>[] typesOutsideJavaBase() {
-    return new Class<?>[] {
-      javax.naming.InitialContext.class,
-      java.sql.DriverManager.class,
-      javax.script.AbstractScriptEngine.class,
-      java.beans.Expression.class,
-      java.beans.Statement.class,
-    };
   }
 
   private static void register(Instrumentation instrumentation, List<ClassFileTransformer> registered,
@@ -258,16 +240,11 @@ public final class OhMyRaspJava17Agent {
         + "}";
   }
 
-  private static void installTransformer(Instrumentation instrumentation, Class<?>[] outsideJavaBase,
+  private static void installTransformer(Instrumentation instrumentation,
       List<ClassFileTransformer> registered) {
     if (instrumentation == null) {
       return;
     }
-    Class<?> initialContext = outsideJavaBase[0];
-    Class<?> driverManager = outsideJavaBase[1];
-    Class<?> scriptEngine = outsideJavaBase[2];
-    Class<?> beanExpression = outsideJavaBase[3];
-    Class<?> beanStatement = outsideJavaBase[4];
     boolean canRetransform = instrumentation.isRetransformClassesSupported();
     register(instrumentation, registered, new Java17ServletTransformer(), canRetransform);
     register(instrumentation, registered, new Java17SparkRestTransformer(), canRetransform);
@@ -280,6 +257,7 @@ public final class OhMyRaspJava17Agent {
     register(instrumentation, registered, new Java17FileTransformer(), canRetransform);
     register(instrumentation, registered, new Java17MultipartUploadTransformer(), canRetransform);
     register(instrumentation, registered, new Java17RequestBodyTransformer(), canRetransform);
+    register(instrumentation, registered, new Java17ServletParameterTransformer(), canRetransform);
     register(instrumentation, registered, new Java17ArchiveTransformer(), canRetransform);
     register(instrumentation, registered, new Java17UrlTransformer(), canRetransform);
     register(instrumentation, registered, new Java17ClassLoaderTransformer(), canRetransform);
@@ -303,10 +281,10 @@ public final class OhMyRaspJava17Agent {
     retransformByName(instrumentation, "org.glassfish.jersey.server.ServerRuntime");
     retransformByName(instrumentation, "org.apache.catalina.authenticator.AuthenticatorBase");
     retransformByName(instrumentation, "org.apache.catalina.core.StandardWrapperValve");
+    retransformByName(instrumentation, "org.apache.catalina.core.ApplicationDispatcher");
     if (io.ohmyrasp.agent.process.ProcessLaunchVisitor.platformHandoff()) retransformByName(instrumentation, "java.lang.ProcessImpl");
     retransform(instrumentation, ProcessBuilder.class);
     retransform(instrumentation, Runtime.class);
-    retransform(instrumentation, initialContext);
     retransform(instrumentation, ObjectInputStream.class);
     retransformByName(instrumentation, "com.alibaba.fastjson.parser.ParserConfig");
     retransform(instrumentation, File.class);
@@ -318,13 +296,11 @@ public final class OhMyRaspJava17Agent {
     retransform(instrumentation, ZipEntry.class);
     retransform(instrumentation, URL.class);
     retransform(instrumentation, URLClassLoader.class);
-    retransform(instrumentation, driverManager);
     retransformByName(
         instrumentation, "org.apache.skywalking.oap.server.storage.plugin.jdbc.h2.dao.H2LogQueryDAO");
     retransformByName(
         instrumentation,
         "org.apache.skywalking.oap.server.storage.plugin.jdbc.common.dao.JDBCLogQueryDAO");
-    retransform(instrumentation, scriptEngine);
     retransformByName(instrumentation, "com.sun.org.apache.xpath.internal.jaxp.XPathImpl");
     retransformByName(instrumentation, "com.sun.org.apache.xpath.internal.jaxp.XPathExpressionImpl");
     retransformByName(instrumentation, "org.apache.commons.jexl3.internal.Script");
@@ -339,9 +315,8 @@ public final class OhMyRaspJava17Agent {
     retransformByName(instrumentation, "de.odysseus.el.TreeMethodExpression");
     retransformByName(instrumentation, "org.jboss.el.ValueExpressionImpl");
     retransformByName(instrumentation, "org.jboss.el.MethodExpressionImpl");
-    retransform(instrumentation, beanExpression);
-    retransform(instrumentation, beanStatement);
     retransformByName(instrumentation, "com.sun.tools.javac.api.JavacTool");
+    retransformByName(instrumentation, "com.sun.tools.javac.api.ClientCodeWrapper$WrappedFileObject");
     // Janino loaded before a dynamic attach: its compiler base class is hooked like javac.
     retransformByName(instrumentation, "org.codehaus.commons.compiler.Cookable");
     retransformByName(instrumentation, io.ohmyrasp.agent.jmx.JmxDispatchVisitor.TARGET.replace('/', '.'));
@@ -354,7 +329,13 @@ public final class OhMyRaspJava17Agent {
     java.util.Set<Class<?>> multipartOwners = io.ohmyrasp.agent.http.MultipartFilename.loadedOwners(loadedClasses);
     for (Class<?> loaded : loadedClasses) {
       String internalName = loaded.getName().replace('.', '/');
-      if (io.ohmyrasp.agent.rules.product.hessian.HessianAllocationVisitor.matches(internalName)
+      // A tool JVM may omit optional modules. Transform their targets if already loaded;
+      // the registered transformers handle classes defined later as usual.
+      if ("javax/naming/InitialContext".equals(internalName) || "java/sql/DriverManager".equals(internalName)
+          || "javax/script/AbstractScriptEngine".equals(internalName)
+          || "java/beans/Expression".equals(internalName) || "java/beans/Statement".equals(internalName)
+          || io.ohmyrasp.agent.asm.JettyMappedDispatchAdvice.target(internalName)
+          || io.ohmyrasp.agent.rules.product.hessian.HessianAllocationVisitor.matches(internalName)
           || io.ohmyrasp.agent.rules.product.activemq.OpenWireThrowableVisitor.matches(internalName)
           || io.ohmyrasp.agent.rules.product.spring.SpringProcessVisitor.matches(internalName)
           || io.ohmyrasp.agent.loading.CodebaseVisitor.RMI_ROUTER.equals(internalName)
@@ -368,6 +349,7 @@ public final class OhMyRaspJava17Agent {
           || io.ohmyrasp.agent.rules.product.dataease.FilterVerificationVisitor.OWNER.equals(internalName)
           || multipartOwners.contains(loaded) || io.ohmyrasp.agent.http.MultipartFilenameVisitor.known(internalName, true)
           || io.ohmyrasp.agent.http.RequestBodyVisitor.loadedTarget(loaded)
+          || io.ohmyrasp.agent.http.ServletParameterVisitor.loadedTarget(loaded)
           || io.ohmyrasp.agent.file.ContainerDeploymentVisitor.matches(internalName)
           || io.ohmyrasp.agent.file.DirectoryListVisitor.matches(internalName) || io.ohmyrasp.agent.xml.AttachmentFileVisitor.matches(internalName) || XmlEntityOpenVisitor.matches(internalName) || MyBatisSqlVisitor.matches(internalName)
           || (HttpTransportVisitor.matches(internalName) && !"java/net/URL".equals(internalName))

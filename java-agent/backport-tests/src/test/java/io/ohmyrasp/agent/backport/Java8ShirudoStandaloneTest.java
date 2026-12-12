@@ -553,13 +553,13 @@ final class Java8ShirudoStandaloneTest {
     assertTrue(errText.contains("err-line"));
     assertTrue(errText.contains("err-start"));
     assertTrue(errText.contains("err-upper-line"));
+    assertTrue(errText.contains("out-line"));
+    assertTrue(errText.contains("out-start"));
+    assertTrue(errText.contains("out-upper-line"));
     assertTrue(errText.contains("null-line"));
     assertTrue(errText.contains("null-start"));
     assertFalse(errText.contains("drop-"));
-    assertTrue(outText.contains("out-line"));
-    assertTrue(outText.contains("out-start"));
-    assertTrue(outText.contains("out-upper-line"));
-    assertFalse(outText.contains("drop-"));
+    assertEquals("", outText);
     assertFalse(Files.exists(Paths.get("stderr")));
     assertFalse(Files.exists(Paths.get("stdout")));
     assertFalse(Files.exists(Paths.get("none")));

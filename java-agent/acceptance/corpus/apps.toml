@@ -1,0 +1,826 @@
+# Third-party programs whose own test suites run.py runs without and with the agent.
+#
+# [[app]]
+# name = "mybatis-3"                 # lower-case; names the results directory logs/corpus/<name>
+# what = "..."                       # one sentence: what the program is and which of its tests run
+# repo = "https://github.com/mybatis/mybatis-3.git"
+# ref = "<40 hex digits>"            # a commit, never a branch or tag: say the tag it is in `what`
+# image = "maven:3.9.11-eclipse-temurin-17"   # Debian or Ubuntu based (bash and su), with the app's JDK
+# java = 17                          # the JDK the tests run on: 8, 11, 17, 21 or 25. It selects the agent line
+# prepare = "..."                    # optional; runs once, without the agent: fetch dependencies and compile
+# test = "..."                       # runs once per arm, in the same checkout
+# timeout_minutes = 45               # for the baseline arm; an agent arm gets agent_timeout_factor (2) times it
+# min_tests = 50                     # a baseline that passes fewer testcases proves nothing
+# chromium = false                   # install the Debian JDK, Chromium and its matching WebDriver in this image
+# toolchain = "base"                 # optional corpus image stage, such as ping for process-lifecycle tests
+# junit_platform_ids = false          # collect native identities using the classpath hook in the test command
+# quiet_jfr_startup = false           # suppress JFR's stdout announcement on an exclusively JDK 17+ workload
+# docker_socket = false              # use "test" for test-only access, true for all phases
+# testcontainers_api = "1.32"        # negotiate from this Testcontainers client default during tests
+# docker_args = []                   # extra `docker run` arguments
+# reports = ["**/surefire-reports/TEST-*.xml"]   # where the command writes JUnit XML, when not the defaults
+# prepared_fixture = "runtime/data"    # copy the prepared checkout per arm and fingerprint this directory or file glob
+# submodules = false
+#
+# The test command has to run every test whatever fails, and has to run them again in the second arm:
+#   Maven   -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false
+#   Gradle  --continue --no-build-cache (run.py removes the old XML reports, so the test task is out of date)
+# run.py marks an arm `stale-reports` when a report was written in another arm.
+[[app]]
+name = "spring-framework"
+what = "Spring Framework v7.1.0, the spring-core module test suite; substituted for spring-petclinic, whose release line has too few tests"
+repo = "https://github.com/spring-projects/spring-framework.git"
+ref = "f2e4863de60e6a20e827a0aa3c524ffb3ae96ad4"
+image = "eclipse-temurin:25-jdk"
+java = 25
+prepare = "./gradlew --no-daemon --no-build-cache :spring-core:testClasses"
+test = "./gradlew --no-daemon --continue --no-build-cache :spring-core:test"
+timeout_minutes = 30
+min_tests = 300
+
+[[app]]
+name = "mybatis-3"
+what = "MyBatis 3.5.19, the complete unit test suite with its default exclusions"
+repo = "https://github.com/mybatis/mybatis-3.git"
+ref = "ee0d4f4831ffdd311b0183c202f4ad6492a3f404"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests test-compile"
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false test"
+timeout_minutes = 30
+min_tests = 300
+
+[[app]]
+name = "struts"
+what = "Apache Struts STRUTS_6_13_0, the core and tiles plugin unit test suites"
+repo = "https://github.com/apache/struts.git"
+ref = "19b3c22bb47b9578aa765f19ea86ec704981dae6"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl core,plugins/tiles -am install"
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl core,plugins/tiles test"
+timeout_minutes = 30
+min_tests = 300
+
+[[app]]
+name = "rocketmq"
+what = "Apache RocketMQ rocketmq-all-5.5.1, the broker, namesrv, client, store and remoting module unit test suites"
+repo = "https://github.com/apache/rocketmq.git"
+ref = "efa1be59d6fc747ad220f036c86030f05f0419f9"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+# surefire:test runs bytecode already produced by the shared Maven preparation.
+prepared_fixture = "**/target/**/*.class"
+prepare = "sed -i 's#<skipAfterFailureCount>1</skipAfterFailureCount>#<skipAfterFailureCount>0</skipAfterFailureCount>#' pom.xml && mvn -B -ntp -T 1C -Dmaven.build.cache.enabled=false -DskipTests -pl broker,namesrv,client,store,remoting -am install"
+test = "mvn -B -ntp -T 1C -Dmaven.test.failure.ignore=true -Dsurefire.skipAfterFailureCount=0 -Dmaven.build.cache.enabled=false -pl broker,namesrv,client,store,remoting surefire:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "undertow"
+what = "Undertow 2.3.27.Final, the core and servlet module test suites"
+repo = "https://github.com/undertow-io/undertow.git"
+ref = "052cf717a4a169b9a3719bf583d97720e5428705"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl core,servlet -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl core,servlet test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "tika"
+what = "Apache Tika 3.3.3, tika-core, the standard parsers package, and tika-server-core tests"
+repo = "https://github.com/apache/tika.git"
+ref = "f82f5d34ffab24069ca222fe4f8888a9d07f9062"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl tika-core,tika-parsers/tika-parsers-standard/tika-parsers-standard-package,tika-server/tika-server-core -am install"
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl tika-core,tika-parsers/tika-parsers-standard/tika-parsers-standard-package,tika-server/tika-server-core test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "zookeeper"
+what = "Apache ZooKeeper release-3.9.7, selected zookeeper-server tests that start servers and clients"
+repo = "https://github.com/apache/zookeeper.git"
+ref = "0cc8919035e246f6a6e3ebb4ef1df15c4243bce7"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl zookeeper-server -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl zookeeper-server test -Dtest=ACLTest,AsyncOpsTest,AuthTest,BufferSizeTest,ChrootClientTest,ChrootTest,ClientPortBindTest,ClientRetryTest,ClientTest,CreateModeTest,CreateTest,DisconnectedWatcherTest,EventTypeTest,FourLetterWordsTest,GetChildren2Test,KeeperStateTest,LocalSessionRequestTest,MaxCnxnsTest,MultiAsyncTransactionTest,MultiOperationTest,NettyNettySuiteTest,NioNettySuiteTest,NullDataTest,PersistentWatcherTest,RecoveryTest,RepeatStartupTest,ServerCnxnTest,SessionTest,SessionTimeoutTest,StandaloneTest,StatTest,SyncCallTest,WatcherTest,ACLCountTest,ACLRootTest,AsyncTest,CheckTest,ChrootAsyncTest,FourLetterWordsQuorumTest,HierarchicalQuorumTest,IPAuthTest,KeyAuthClientTest,LocalSessionsOnlyTest,PersistentRecursiveWatcherTest,PersistentWatcherACLTest,QuorumMajorityTest,QuorumTest,QuotasTest,ReadOnlyModeTest,ResponseCacheTest,SessionInvalidationTest,SessionUpgradeTest,StatsTrackTest,TruncateTest,UnsupportedAddWatcherTest,WatchEventWhenAutoResetTest,WatcherFuncTest,ZooKeeperQuotaTest"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "dubbo"
+what = "Apache Dubbo dubbo-2.7.23, dubbo-rpc-dubbo, serialization, dubbo-remoting-netty4 and dubbo-config-api tests"
+repo = "https://github.com/apache/dubbo.git"
+ref = "80aef49ab51f4ccdc0ee6e2e1a7ca63f2fda509c"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl dubbo-rpc/dubbo-rpc-dubbo,dubbo-remoting/dubbo-remoting-netty4,dubbo-config/dubbo-config-api,dubbo-serialization/dubbo-serialization-api,dubbo-serialization/dubbo-serialization-jdk,dubbo-serialization/dubbo-serialization-hessian2 -am install"
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl dubbo-rpc/dubbo-rpc-dubbo,dubbo-remoting/dubbo-remoting-netty4,dubbo-config/dubbo-config-api,dubbo-serialization/dubbo-serialization-api,dubbo-serialization/dubbo-serialization-jdk,dubbo-serialization/dubbo-serialization-hessian2 test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "geoserver"
+what = "GeoServer 2.28.6, the src main, ows, wfs, wms and restconfig module test suites"
+repo = "https://github.com/geoserver/geoserver.git"
+ref = "3897cf8e926cb2385e1e3f1dabc52b611945eda5"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "cd src && mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl main,ows,wfs,wms,restconfig -am install"
+test = "cd src && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dallow.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl main,ows,wfs,wms,restconfig test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "flowable"
+what = "Flowable flowable-7.2.0, the flowable-rest real-server tests plus a runtime, task, history and variables slice of flowable-engine"
+repo = "https://github.com/flowable/flowable-engine.git"
+ref = "11a1cf83a8c03e343040b4d8edc751f9534d7323"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "./mvnw -B -ntp -Pdistro -Dmaven.build.cache.enabled=false -DskipTests -pl :flowable-rest,:flowable-engine -am install"
+test = "./mvnw -B -ntp -Pdistro -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl :flowable-rest test && ./mvnw -B -ntp -Pdistro -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dsurefire.failIfNoSpecifiedTests=false -pl :flowable-engine test -Dtest=ChangeHistoryLevelTest,DelegateTaskTest,ExecutionAndProcessInstanceQueryVersionTest,ExecutionQueryTest,HistoricProcessInstanceAndVariablesQueryTest,HistoricProcessInstanceQueryAndWithExceptionTest,HistoricProcessInstanceQueryTest,HistoricProcessInstanceQueryVersionTest,HistoricTaskAndVariablesQueryTest,HistoryLevelServiceTest,HistoryServiceDisableTaskLogTest,HistoryServiceTaskLogTest,HistoryServiceTest,InstanceInvolvementTest,InstantVariableTest,LocalDateTimeVariableTest,LocalDateVariableTest,NonCascadeDeleteTest,ProcessInstanceAndVariablesQueryTest,ProcessInstanceBuilderIdentityLinkTest,ProcessInstanceCommentTest,ProcessInstanceCreateWithBusinessStatusTest,ProcessInstanceIdentityLinksTest,ProcessInstanceLogQueryTest,ProcessInstanceQueryAndWithExceptionTest,ProcessInstanceQueryTest,ProcessInstanceSuspensionTest,ProcessInstanceUpdateBusinessKeyTest,ProcessInstanceUpdateBusinessStatusTest,RecordRuntimeActivitiesTest,RuntimeActivityInstanceTest,RuntimeServiceTest,RuntimeVariablesTest,SerializableVariableTest,SubTaskQueryTest,SubTaskTest,TaskAndVariablesQueryTest,TaskBatchDeleteTest,TaskDueDateTest,TaskFindByProcessInstanceTest,TaskIdentityLinksTest,TaskInfoQueryTest,TaskQueryTest,TaskServiceTest,TaskVariablesTest,TransientVariablesTest,VariableAsyncTest,VariableInstanceValueModifierBpmnTest,VariablesTest"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "jenkins"
+what = "Jenkins jenkins-2.580.3 LTS, selected JenkinsRule tests from hudson.cli, hudson.tasks and jenkins.security, reduced to fit the 45-minute arm budget"
+repo = "https://github.com/jenkinsci/jenkins.git"
+ref = "134a68096eb24391de1d12108606f268c7a95645"
+image = "maven:3.9.11-eclipse-temurin-21"
+java = 21
+prepare = "mvn -B -ntp -q spotless:apply && mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl test -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dsurefire.skipAfterFailureCount=0 -Dsurefire.failIfNoSpecifiedTests=false -pl test test -Dtest=AddJobToViewCommandTest,BuildCommandTest,CLIActionTest,CLIEnvVarTest,CLITest,CancelQuietDownCommandTest,ClearQueueCommandTest,ComputerStateTest,ConnectNodeCommandTest,ConsoleCommandTest,ArtifactArchiverTest,BatchFileTest,BuildTriggerTest,CommandInterpreterTest,EnvVarsInConfigTasksTest,FingerprinterTest,LogRotatorTest,MavenTest,ShellTest,UserAvatarResolverTest,AgentToControllerSecurityTest,ApiCrumbExclusionTest,ApiTokenPropertyTest,BasicHeaderApiTokenAuthenticatorTest,BasicHeaderProcessorTest,ClassFilterImplTest,CustomClassFilterTest,FilePathSecureTest,FrameOptionsPageDecoratorTest,Jenkins67105Test,JettySameSiteCookieSetupTest,LastGrantedAuthoritiesPropertyTest,RedactSecretJsonInErrorMessageSanitizerHtmlTest,ResourceDomainTest,Security1166Test,Security177Test,Security1809Test,Security218Test,Security2278Test,Security2458Test,Security2761Test,Security2776Test,Security2777Test,Security2779Test,Security2780Test,Security3030Test,Security3135Test,Security3188Test,Security3245Test,Security3314Test,Security3430Test,Security3448Test,Security3501Test,Security3512Test,Security3625Test,Security3657Test,Security3658Test,Security3669Test,Security3707Test,Security3712Test,Security380Test,Security3878Test,Security3924Test,Security3972QueueRestartTest,Security3972Test,Security4006Test,Security4025Test,Security4122Test,Security4125Test,Security4189Test,Security4226Test,Security4229Test,Security4243Test,Security637Test,Security857Test,SecurityContextExecutorServiceTest,StackTraceSuppressionTest,SuspiciousRequestFilterTest,UserDetailsCacheTest,ApiTokenPropertyConfigurationTest"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "hibernate-orm"
+what = "Hibernate ORM 7.1.36, hibernate-core H2 tests in the query.hql, sql and jpa.query packages; 7.1.x is the newest line whose build supports JDK 21"
+repo = "https://github.com/hibernate/hibernate-orm.git"
+ref = "ca7715d7c1afbd46d518752115848bffd9322413"
+image = "eclipse-temurin:21.0.9_10-jdk"
+java = 21
+prepare = "./gradlew --no-daemon --no-build-cache :hibernate-core:testClasses"
+test = "./gradlew --no-daemon --continue --no-build-cache :hibernate-core:test --tests 'org.hibernate.orm.test.query.hql.*' --tests 'org.hibernate.orm.test.sql.*' --tests 'org.hibernate.orm.test.jpa.query.*'"
+reports = ["hibernate-core/target/test-results/test/TEST-*.xml"]
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "ofbiz"
+fresh_prepare = true
+prepared_fixture = "runtime/data"
+aggregate_report = "runtime/logs/test-results/TESTS-TestSuites.xml"
+what = "Apache OFBiz release24.09.09, the loadAll-backed integration test suite"
+repo = "https://github.com/apache/ofbiz-framework.git"
+ref = "71067f24d15fb567b00af4dedba5b6a626d2051b"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "sh gradle/init-gradle-wrapper.sh && ./gradlew --no-daemon --no-build-cache loadAll"
+test = "./gradlew --no-daemon --continue --no-build-cache testIntegration"
+timeout_minutes = 45
+min_tests = 300
+reports = ["runtime/logs/test-results/*.xml"]
+
+[[app]]
+name = "jmeter"
+what = "Apache JMeter rel/v5.6.3, core and HTTP, JDBC, Java, LDAP and native protocol module tests"
+repo = "https://github.com/apache/jmeter.git"
+ref = "34a2785748e9e0b14702595e8682c387869deda3"
+image = "eclipse-temurin:17.0.17_10-jdk"
+java = 17
+prepare = "./gradlew --no-daemon --no-build-cache -PchecksumIgnore :src:core:testClasses :src:protocol:http:testClasses :src:protocol:jdbc:testClasses :src:protocol:java:testClasses :src:protocol:ldap:testClasses :src:protocol:native:testClasses"
+junit_platform_ids = true
+test = "./gradlew --init-script /ohmyrasp/observer/init.gradle --no-daemon --continue --no-build-cache -PchecksumIgnore :src:core:test :src:protocol:http:test :src:protocol:jdbc:test :src:protocol:java:test :src:protocol:ldap:test :src:protocol:native:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "tomcat9"
+what = "Apache Tomcat 9.0.125, NIO-connector tests over catalina servlets, connector, core and startup plus coyote.http11; the build uses JDK17 as upstream requires, tests run on JDK8"
+repo = "https://github.com/apache/tomcat.git"
+ref = "7e8acf1bedb983ff8cb416ca58139d084407189a"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "curl -fsSL https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.15-bin.tar.gz | tar xz -C /work/home && mkdir -p /work/home/jdk17 && curl -fsSL https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse | tar xz --strip-components=1 -C /work/home/jdk17 && JAVA_HOME=/work/home/jdk17 PATH=/work/home/jdk17/bin:$PATH /work/home/apache-ant-1.10.15/bin/ant deploy test-compile"
+test = "/work/home/apache-ant-1.10.15/bin/ant -Dskip.build.java.version=true -Dexecute.test.nio2=false -Dexecute.test.apr=false -Djunit.formatter.type=xml -Djunit.formatter.extension=.xml -Dtest.name=org/apache/catalina/servlets/Test*.java,org/apache/catalina/connector/Test*.java,org/apache/catalina/core/Test*.java,org/apache/catalina/startup/Test*.java,org/apache/coyote/http11/Test*.java test"
+timeout_minutes = 45
+min_tests = 300
+reports = ["output/build/logs/TEST-*.xml"]
+
+[[app]]
+name = "spring-boot"
+what = "Spring Boot v3.5.16, self-contained smoke-test applications that start embedded web servers, data access, actuator, security and websocket stacks"
+repo = "https://github.com/spring-projects/spring-boot.git"
+ref = "0566f6933049aca6bc5ffc6d559fffade9cd2e0c"
+image = "eclipse-temurin:21.0.9_10-jdk"
+java = 21
+prepare = "./gradlew --no-daemon --no-build-cache :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-custom-security:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-extension:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-log4j2:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-noweb:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-ui:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-aop:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-batch:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-cache:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-config:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-jdbc:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-jpa:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-ldap:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-r2dbc:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-rest:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-devtools:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-flyway:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-graphql:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-hateoas:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-integration:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jersey:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jetty:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jetty-jsp:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jetty-ssl:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jpa:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-junit-vintage:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-liquibase:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-log4j2:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-logback:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-oauth2-authorization-server:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-oauth2-client:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-oauth2-resource-server:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-parent-context:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-profile:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-prometheus:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-property-validation:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-quartz:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-reactive-oauth2-client:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-reactive-oauth2-resource-server:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-rsocket:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-saml2-service-provider:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-secure:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-secure-jersey:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-secure-webflux:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-servlet:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-session-jdbc:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-simple:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-structured-logging:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-structured-logging-log4j2:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-test:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-test-nomockito:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-testng:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat-jsp:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat-multi-connectors:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat-ssl:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat11:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat11-ssl:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-traditional:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-undertow:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-undertow-ssl:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-war:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-application-type:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-freemarker:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-groovy-templates:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-jsp:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-method-security:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-mustache:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-secure:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-secure-custom:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-secure-jdbc:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-static:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-thymeleaf:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-webflux:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-webservices:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-websocket-jetty:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-websocket-tomcat:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-websocket-undertow:testClasses :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-xml:testClasses"
+test = "find spring-boot-tests/spring-boot-smoke-tests -path '*/build/test-results/test' -type d -exec rm -rf {} + 2>/dev/null; ./gradlew --no-daemon --continue --no-build-cache :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-custom-security:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-extension:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-log4j2:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-noweb:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-actuator-ui:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-aop:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-batch:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-cache:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-config:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-jdbc:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-jpa:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-ldap:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-r2dbc:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-data-rest:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-devtools:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-flyway:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-graphql:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-hateoas:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-integration:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jersey:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jetty:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jetty-jsp:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jetty-ssl:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-jpa:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-junit-vintage:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-liquibase:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-log4j2:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-logback:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-oauth2-authorization-server:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-oauth2-client:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-oauth2-resource-server:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-parent-context:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-profile:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-prometheus:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-property-validation:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-quartz:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-reactive-oauth2-client:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-reactive-oauth2-resource-server:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-rsocket:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-saml2-service-provider:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-secure:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-secure-jersey:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-secure-webflux:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-servlet:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-session-jdbc:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-simple:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-structured-logging:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-structured-logging-log4j2:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-test:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-test-nomockito:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-testng:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat-jsp:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat-multi-connectors:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat-ssl:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat11:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-tomcat11-ssl:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-traditional:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-undertow:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-undertow-ssl:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-war:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-application-type:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-freemarker:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-groovy-templates:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-jsp:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-method-security:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-mustache:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-secure:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-secure-custom:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-secure-jdbc:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-static:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-web-thymeleaf:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-webflux:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-webservices:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-websocket-jetty:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-websocket-tomcat:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-websocket-undertow:test :spring-boot-tests:spring-boot-smoke-tests:spring-boot-smoke-test-xml:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "activemq"
+what = "Apache ActiveMQ activemq-6.4.0, broker, client, HTTP, JAAS and STOMP module test slices; reserve substitute for JMeter"
+repo = "https://github.com/apache/activemq.git"
+ref = "d0daf6310c82bd056be128264f4093b9fd9c236f"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl activemq-broker,activemq-client,activemq-http,activemq-jaas,activemq-stomp -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl activemq-broker,activemq-client,activemq-http,activemq-jaas,activemq-stomp test"
+timeout_minutes = 45
+min_tests = 300
+
+
+[[app]]
+name = "spring-security"
+what = "Spring Security 7.0.9, the web, config and ldap module test suites, including embedded LDAP lookup tests"
+repo = "https://github.com/spring-projects/spring-security.git"
+ref = "53ec868598b35fbada72f8d88cc86e4bde628956"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "./gradlew --no-daemon --no-build-cache -PtestToolchain=17 :spring-security-web:compileTestJava :spring-security-config:compileTestJava :spring-security-ldap:compileTestJava"
+test = "./gradlew --no-daemon --continue --no-build-cache -PtestToolchain=17 :spring-security-web:test :spring-security-config:test :spring-security-ldap:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "nacos"
+# Upstream tests leave rotated log files that its next Maven RAT check rejects.
+fresh_prepare = true
+what = "Nacos 3.3.1, the core, naming, config, console, auth and default auth plugin module test suites"
+repo = "https://github.com/alibaba/nacos.git"
+ref = "a82b95acd29f0a69c6701b4c7d9e68d423c58458"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl core,naming,config,console,auth,plugin-default-impl/nacos-default-auth-plugin -am install"
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl core,naming,config,console,auth,plugin-default-impl/nacos-default-auth-plugin test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "shiro"
+what = "Apache Shiro shiro-root-1.13.0, all reactor modules including the embedded-Jetty integration tests"
+repo = "https://github.com/apache/shiro.git"
+ref = "86819589b3fe4442f4ec1b1cf34e6113afbba73b"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false verify"
+timeout_minutes = 45
+min_tests = 300
+
+
+[[app]]
+name = "camunda"
+what = "Camunda BPM 7.23.0 (the newest 7.x line supporting JDK 11), engine-rest plus the api.runtime slice of engine tests"
+repo = "https://github.com/camunda/camunda-bpm-platform.git"
+ref = "0e149c384fcf6538e40ede0e3666f3f683cc35fa"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl engine,engine-rest/engine-rest -am install"
+test = [
+    "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl engine-rest/engine-rest test",
+    "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl engine test -Dtest.includes=api.runtime",
+]
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "kafka"
+what = "Apache Kafka 4.4.0, connect runtime tests plus a clients and streams in-process-broker integration slice"
+repo = "https://github.com/apache/kafka.git"
+ref = "1156b2752aaa28eafc0b4c4d387e63356793268d"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "./gradlew --no-daemon --no-build-cache :connect:runtime:compileTestJava :clients:clients-integration-tests:compileTestJava :streams:integration-tests:compileTestJava"
+test = [
+    "./gradlew --no-daemon --continue --no-build-cache :connect:runtime:test",
+    "./gradlew --no-daemon --continue --no-build-cache :clients:clients-integration-tests:test --tests 'org.apache.kafka.clients.consumer.PlaintextConsumerTest' --tests 'org.apache.kafka.clients.producer.ProducerIntegrationTest' --tests 'org.apache.kafka.clients.CreateTopicsRequestTest'",
+    "./gradlew --no-daemon --continue --no-build-cache :streams:integration-tests:test --tests 'org.apache.kafka.streams.integration.RegexSourceIntegrationTest' --tests 'org.apache.kafka.streams.integration.StoreQueryIntegrationTest' --tests 'org.apache.kafka.streams.integration.MetricsIntegrationTest'",
+]
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "jetty"
+what = "Jetty jetty-12.0.42, jetty-server, jetty-http, and the ee10 servlet and webapp module test suites"
+repo = "https://github.com/jetty/jetty.project.git"
+ref = "b8773838490b76bd8540cc22ab99ff78374e35fe"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl jetty-core/jetty-server,jetty-core/jetty-http,jetty-ee10/jetty-ee10-servlet,jetty-ee10/jetty-ee10-webapp -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl jetty-core/jetty-server,jetty-core/jetty-http,jetty-ee10/jetty-ee10-servlet,jetty-ee10/jetty-ee10-webapp test; status=$?; rm -f jetty-ee10/jetty-ee10-webapp/target/tests/test-HugeResourceTest-static-base/*.dat; exit $status"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "cxf"
+what = "Apache CXF cxf-4.2.5, rt frontend jaxrs and transport http tests plus the jaxrs and jaxws system-test modules"
+repo = "https://github.com/apache/cxf.git"
+ref = "9c143cb41394530b1c5af96cebe53c9915435b5f"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+toolchain = "xvfb"
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Dmaven.test.skip.exec=true -pl rt/frontend/jaxrs,rt/transports/http,systests/jaxrs,systests/jaxws -am install"
+test = "xvfb-run -a mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl rt/frontend/jaxrs,rt/transports/http,systests/jaxrs,systests/jaxws test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "hadoop-common"
+what = "Apache Hadoop rel/release-3.4.3, a hadoop-common slice covering Shell, security and local filesystem tests"
+repo = "https://github.com/apache/hadoop.git"
+ref = "9d50c6884666e794e45102260a4017bb31802e1b"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl hadoop-common-project/hadoop-common -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dsurefire.failIfNoSpecifiedTests=false -Dmaven.build.cache.enabled=false -pl hadoop-common-project/hadoop-common test -Dtest=TestAccessControlList,TestAuthenticationFilter,TestCompositeGroupMapping,TestCredShell,TestCredentialProvider,TestCredentialProviderFactory,TestCredentials,TestCrossOriginFilter,TestDefaultImpersonationProvider,TestDelegatingSSLSocketFactory,TestDelegationToken,TestDelegationTokenAuthenticationHandlerWithMocks,TestDelegationTokenManager,TestDoAsEffectiveUser,TestDtFetcher,TestDtUtilShell,TestFixKerberosTicketOrder,TestGroupFallback,TestGroupsCaching,TestHttpCrossOriginFilterInitializer,TestIngressPortBasedResolver,TestJNIGroupsMapping,TestKDiag,TestKDiagNoKDC,TestLdapGroupsMapping,TestLdapGroupsMappingBase,TestLdapGroupsMappingWithBindUserSwitch,TestLdapGroupsMappingWithFailover,TestLdapGroupsMappingWithOneQuery,TestLdapGroupsMappingWithPosixGroup,TestNetgroupCache,TestNullGroupsMapping,TestProxyServers,TestProxyUserAuthenticationFilter,TestProxyUserFromEnv,TestProxyUsers,TestRaceWhenRelogin,TestReloadingX509KeyManager,TestReloadingX509TrustManager,TestRestCsrfPreventionFilter,TestRuleBasedLdapGroupsMapping,TestSSLFactory,TestSecurityUtil,TestServiceAuthorization,TestShellBasedIdMapping,TestShellBasedUnixGroupsMapping,TestToken,TestUGILoginFromKeytab,TestUGIWithExternalKdc,TestUGIWithMiniKdc,TestUserFromEnv,TestUserGroupInformation,TestWebDelegationToken,TestWhitelistBasedResolver,TestXFrameOptionsFilter,TestZKDelegationTokenSecretManager,TestShell,TestBlockLocation,TestChecksumFileSystem,TestFileSystemCaching,TestFileSystemCanonicalization,TestFileSystemInitialization,TestFileSystemStorageStatistics,TestFileSystemTokens,TestFileUtil,TestFilterFileSystem,TestFsShell,TestFsShellCopy,TestFsShellList,TestFsShellReturnCode,TestFsShellTouch,TestLocalFileSystem,TestLocalFileSystemPermission,TestPath"
+timeout_minutes = 45
+min_tests = 300
+
+
+[[app]]
+name = "curator"
+what = "Apache Curator apache-curator-5.9.0, the curator-framework and curator-recipes test suites, which start ZooKeeper servers in-process; run six parallel Surefire forks with the upstream per-class JVM isolation"
+repo = "https://github.com/apache/curator.git"
+ref = "37c7a713984ef83413c695aee352af2af6daa974"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = '''
+set -eu
+# Older corpus runs rewrote the pinned POM. Undo only that exact edit in a reused cache.
+if git show HEAD:pom.xml | sed 's#<reuseForks>false</reuseForks>#<reuseForks>true</reuseForks>#' | cmp -s - pom.xml; then
+    git restore --source=HEAD --worktree -- pom.xml
+fi
+mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl curator-framework,curator-recipes -am install
+'''
+test = "git diff --quiet HEAD -- pom.xml && mvn -B -ntp -DforkCount=6 -DreuseForks=false -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl curator-framework,curator-recipes test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "spring-batch"
+what = "Spring Batch v6.1.0, the spring-batch-core test suite; the ErrorProne javac plugin is patched out in prepare because error-prone 2.50.0 needs JDK 21"
+repo = "https://github.com/spring-projects/spring-batch.git"
+ref = "61150f6c2e00de624f1dbf729af895f17c59cc3e"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "perl -0pi -e 's|<compilerArg>\\s*-Xplugin:ErrorProne.*?</compilerArg>||s; s|<annotationProcessorPaths>.*?</annotationProcessorPaths>||s' pom.xml && ./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl spring-batch-core -am install"
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl spring-batch-core test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "spring-cloud-gateway"
+what = "Spring Cloud Gateway v5.1.0, the server-webflux and server-webmvc module test suites, which start in-process servers"
+repo = "https://github.com/spring-cloud/spring-cloud-gateway.git"
+ref = "0ee45e669f48e20c14fdb3ac9592d37330932b32"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl spring-cloud-gateway-server-webflux,spring-cloud-gateway-server-webmvc -am install"
+test = "./mvnw -B -ntp -Djdk.httpclient.allowRestrictedHeaders=host -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl spring-cloud-gateway-server-webflux,spring-cloud-gateway-server-webmvc test"
+timeout_minutes = 45
+min_tests = 300
+docker_socket = true
+
+[[app]]
+name = "apollo"
+what = "Apollo Config v3.1.0, the apollo-configservice, apollo-adminservice, apollo-portal and apollo-biz module test suites; system maven because the wrapper fails its distribution checksum"
+repo = "https://github.com/apolloconfig/apollo.git"
+ref = "5849bdc9edc45a1323eafba5ee022ffdb5f32d91"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl apollo-configservice,apollo-adminservice,apollo-portal,apollo-biz -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl apollo-configservice,apollo-adminservice,apollo-portal,apollo-biz test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "calcite"
+what = "Apache Calcite calcite-1.42.0, the parser, validation, SQL test and type slices of the core module test suite"
+repo = "https://github.com/apache/calcite.git"
+ref = "c01f6b5519d4a906cf41bbe7843f5929662cf5fd"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+prepare = "./gradlew --no-daemon --no-build-cache :core:testClasses"
+test = "./gradlew --no-daemon --continue --no-build-cache :core:test --tests 'org.apache.calcite.sql.parser.*' --tests 'org.apache.calcite.sql.validate.*' --tests 'org.apache.calcite.sql.test.*' --tests 'org.apache.calcite.sql.type.*' --tests 'org.apache.calcite.util.*'"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "keycloak"
+what = "Keycloak 26.8.2, the services and server-spi-private module test suites plus the H2-backed model/jpa tests"
+repo = "https://github.com/keycloak/keycloak.git"
+ref = "e514445f9dcdabc5bdcf67cab56c1e49655de067"
+image = "maven:3.9.11-eclipse-temurin-21"
+java = 21
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl services,server-spi-private,model/jpa -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl services,server-spi-private,model/jpa test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "halo"
+what = "Halo v2.27.4, the application module test suite"
+repo = "https://github.com/halo-dev/halo.git"
+ref = "5a63f78a726e0ebe127edc32ea88d31e7adbc8d2"
+image = "maven:3.9.11-eclipse-temurin-21"
+java = 21
+prepare = "./gradlew --no-daemon --no-build-cache :application:testClasses"
+junit_platform_ids = true
+test = "./gradlew --init-script /ohmyrasp/observer/init.gradle --no-daemon --continue --no-build-cache :application:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "zeppelin"
+what = "Apache Zeppelin v0.12.1, the zeppelin-server, zeppelin-interpreter, shell and jdbc interpreter module test suites"
+repo = "https://github.com/apache/zeppelin.git"
+ref = "ae9cb72ffaa6b3c007f57b152e2a3eb2208b910a"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+toolchain = "python"
+# Zeppelin's Spark integration tests use this Apache release. Stage it before timing either arm.
+prepare = '''
+set -eu
+spark_release=spark-3.5.6
+archive=$spark_release-bin-hadoop3.tgz
+release=https://dist.apache.org/repos/dist/!svn/rvr/77163/release/spark/$spark_release
+sha512=1b9ce1cd6e1b78d08f5f36a0b2b9b6802c1e22a20c6b0c6f53ef56bb352ad1b5812e0de7927cb0d2eadcca17cfaa701d6ee0b8ebf8f0689e80a36679e15cd3a3
+cache=/work/home/.cache/spark
+mkdir -p "$cache"
+verify() { printf '%s  %s\n' "$sha512" "$1" | sha512sum --check --status; }
+if ! test -f "$cache/$archive" || ! verify "$cache/$archive"; then
+    partial=$(mktemp "$cache/.spark.XXXXXX")
+    trap 'rm -f -- "$partial"' EXIT
+    curl --fail --silent --show-error --location --retry 2 "$release/$archive" -o "$partial"
+    verify "$partial"
+    mv -- "$partial" "$cache/$archive"
+fi
+./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Pbuild-distr \
+    -pl zeppelin-server,zeppelin-interpreter,markdown,angular,python,shell,jdbc,spark-submit,spark/scala-2.12,spark/scala-2.13 -am install
+for web in zeppelin-web zeppelin-web-angular; do
+    ./mvnw -B -ntp -N org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy \
+        "-Dartifact=org.apache.zeppelin:$web:0.12.1:war" "-DoutputDirectory=/work/src/$web/target"
+done
+printf '%s  %s\n' \
+    7e18112a1e6f0c04b87a9f1e9aa9343fa74d756e15dd70f478c914f21aa52cf7 zeppelin-web/target/zeppelin-web-0.12.1.war \
+    38ae047acbafc33bc0c3a54775c895599bfd72c8969d4965ad1a5c68a6c7b1dd zeppelin-web-angular/target/zeppelin-web-angular-0.12.1.war | sha256sum --check --status
+# The upstream server test opens the classic UI's distribution path directly.
+mkdir -p zeppelin-web/dist
+(cd zeppelin-web/dist && jar xf ../target/zeppelin-web-0.12.1.war index.html && test -s index.html)
+for interpreter in md angular python sh spark; do
+    test -d "interpreter/$interpreter"
+done
+'''
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl zeppelin-server,zeppelin-interpreter,shell,jdbc test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "dolphinscheduler"
+what = "Apache DolphinScheduler 3.4.3, the api, service and shell task plugin module test suites with the UI build and jacoco offline instrumentation skipped; jacoco instruments in place and a second arm cannot recompile over it"
+repo = "https://github.com/apache/dolphinscheduler.git"
+ref = "a190201acffa03d199d4ca216288734a6513de3d"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "sed -i 's#<skipAfterFailureCount>1</skipAfterFailureCount>#<skipAfterFailureCount>0</skipAfterFailureCount>#' pom.xml && ./mvnw -B -ntp -Djacoco.skip=true -Dspotless.check.skip=true -Dbuild.ui.skip=true -Dmaven.build.cache.enabled=false -DskipTests -pl dolphinscheduler-api,dolphinscheduler-service,dolphinscheduler-task-plugin/dolphinscheduler-task-shell -am install"
+test = "./mvnw -B -ntp -Djacoco.skip=true -Dspotless.check.skip=true -Dbuild.ui.skip=true -Dmaven.test.failure.ignore=true -Dsurefire.skipAfterFailureCount=0 -Dmaven.build.cache.enabled=false -pl dolphinscheduler-api,dolphinscheduler-service,dolphinscheduler-task-plugin/dolphinscheduler-task-shell test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "mybatis-plus"
+what = "MyBatis-Plus v3.5.19, the mybatis-plus-core and mybatis-plus-extension test suites; reserve substitute for jhipster-sample-app, whose whole backend suite is only 220 testcases"
+repo = "https://github.com/baomidou/mybatis-plus.git"
+ref = "b1a6898691982111a00f1693e29b6607bc15e883"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "./gradlew --no-daemon --no-build-cache :mybatis-plus-core:testClasses :mybatis-plus-extension:testClasses"
+test = "./gradlew --no-daemon --continue --no-build-cache :mybatis-plus-core:test :mybatis-plus-extension:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "liquibase"
+what = "Liquibase v5.0.4, the liquibase-core test suite, which runs against H2 in-process"
+repo = "https://github.com/liquibase/liquibase.git"
+ref = "2c25134e198054c70da3122b6179b64d2279b1c9"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl liquibase-standard -am install"
+junit_platform_ids = true
+test = "mvn -B -ntp -Dmaven.test.additionalClasspath=/ohmyrasp/observer/listener.jar -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl liquibase-standard test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "pdfbox"
+what = "Apache PDFBox 3.0.8, the fontbox, xmpbox, pdfbox and preflight module test suites"
+repo = "https://github.com/apache/pdfbox.git"
+ref = "9286e47d89d6877005c9d2d0f2fd38793a62519a"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+fresh_prepare = true
+prepared_fixture = "corpus-inputs/pdfbox"
+# PDFBOX-6234 documents the mirror of the exact Isartor suite pinned by preflight.
+prepare = '''
+set -eu
+archive=isartor-pdfa-2008-08-13.zip
+sha512=66bf4ad470b36079c1e0ceca4438053f32649f964fb1de5cd88babce36c5afc0ba6fa7880bc1c9aac791df872cdfc8dc9851bfd3c75ae96786edd8fac61193ae
+cache=/work/home/.cache/isartor
+mkdir -p "$cache" preflight/target/pdfs
+verify() { printf '%s  %s\n' "$sha512" "$1" | sha512sum --check --status; }
+if ! test -f "$cache/$archive" || ! verify "$cache/$archive"; then
+    partial=$(mktemp "$cache/.isartor.XXXXXX")
+    trap 'rm -f -- "$partial"' EXIT
+    curl --fail --silent --show-error --location --retry 2 "https://corpora.openpreservation.org/veraPDF/$archive" -o "$partial"
+    verify "$partial"
+    mv -- "$partial" "$cache/$archive"
+fi
+cp "$cache/$archive" "preflight/target/pdfs/$archive"
+# These two upstream methods open Jira attachments inside the measured JVM.
+# Freeze their original document bytes before either arm runs.
+inputs=corpus-inputs/pdfbox
+attachments=/work/home/.cache/pdfbox-attachments
+mkdir -p "$inputs" "$attachments"
+stage_document() (
+    set -eu
+    url=$1 digest=$2 source=$3
+    name=${url##*/}
+    cached="$attachments/$digest"
+    matches_digest() { printf '%s  %s\n' "$digest" "$1" | sha256sum --check --status; }
+    if ! test -f "$cached" || ! matches_digest "$cached"; then
+        partial=$(mktemp "$attachments/.incoming.XXXXXX")
+        trap 'rm -f -- "$partial"' EXIT
+        curl --fail --silent --show-error --location --retry 2 "$url" -o "$partial"
+        matches_digest "$partial"
+        mv -- "$partial" "$cached"
+    fi
+    cp -- "$cached" "$inputs/$name"
+    matches_digest "$inputs/$name"
+    SOURCE_URL="$url" FIXTURE_URL="file:///work/src/$inputs/$name" perl -0777 -i -pe '
+        $count = s/\Q$ENV{SOURCE_URL}\E/$ENV{FIXTURE_URL}/g;
+        die "expected one attachment URL in $ARGV" unless $count == 1;
+    ' "$source"
+)
+base=https://issues.apache.org/jira/secure/attachment
+tests=pdfbox/src/test/java/org/apache/pdfbox
+stage_document "$base/12891316/YTW2VWJQTDAE67PGJT6GS7QSKW3GNUQR.pdf" \
+    b2a10e8eb59d241600073f7c4e3c2905d94c80b251e80a5117ac30c1a5fcf6f2 "$tests/cos/TestCOSIncrement.java"
+stage_document "$base/12558110/Wing.tif" \
+    08a631aedadba7c62d84afe4deb72c69fe8bb98132c0151f8ff1b47dfb37526e "$tests/pdmodel/graphics/image/CCITTFactoryTest.java"
+mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl fontbox,xmpbox,pdfbox,preflight -am install
+'''
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl fontbox,xmpbox,pdfbox,preflight test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "quartz"
+what = "Quartz v2.5.2, the quartz module test suite"
+repo = "https://github.com/quartz-scheduler/quartz.git"
+ref = "ed52d39452d156874afb2188c461ff0e7c90cae8"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+docker_socket = "test"
+testcontainers_api = "1.32"
+fresh_prepare = true
+# Preserve the original startup exception and clear only its failed fixture from the JDBC cache.
+prepare = '''
+set -eu
+git apply - <<'PATCH'
+--- a/quartz/src/test/java/org/quartz/impl/jdbcjobstore/JdbcQuartzTestUtilities.java
++++ b/quartz/src/test/java/org/quartz/impl/jdbcjobstore/JdbcQuartzTestUtilities.java
+@@ -200,7 +200,17 @@
+
+         TestContainerEmbeddedConnectionProvider(String jdbcUrl) throws SQLException {
+             this.jdbcUrl = jdbcUrl;
+-            this.conn = DriverManager.getConnection(this.jdbcUrl);
++            try {
++                this.conn = DriverManager.getConnection(this.jdbcUrl);
++            } catch (org.testcontainers.containers.ContainerLaunchException startup) {
++                // The JDBC driver cached this URL before starting its container. A later test needs a fresh one.
++                try {
++                    org.testcontainers.jdbc.ContainerDatabaseDriver.killContainer(this.jdbcUrl);
++                } catch (RuntimeException cleanup) {
++                    startup.addSuppressed(cleanup);
++                }
++                throw startup;
++            }
+
+             Statement statement = conn.createStatement();
+             if(jdbcUrl.contains("sqlserver")) {
+PATCH
+./gradlew --no-daemon --no-build-cache :quartz:compileTestJava
+'''
+test = "./gradlew --no-daemon --continue --no-build-cache :quartz:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "vertx"
+what = "Eclipse Vert.x 5.2.3, the vertx-core HTTP test slice, which starts real HTTP servers and clients in-process"
+repo = "https://github.com/eclipse-vertx/vert.x.git"
+ref = "e9df54ae446b920df126139f0128957b9ed9b2c7"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl vertx-core -am install"
+# The shared HTTP helper classes have no runnable methods. The connect-timeout cases
+# expect TestUtils.NON_ROUTABLE_HOST to drop connections in the test network.
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl vertx-core surefire:test -Dtest='*Http*Test' -DfailIfNoSpecifiedTests=false -DforkCount=1 '-Dvertx.surefire.argLine=-server -Xmx4g'"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "spring-integration"
+what = "Spring Integration v7.2.0, the jdbc, file, http, ip and scripting module test suites"
+repo = "https://github.com/spring-projects/spring-integration.git"
+ref = "69302d1f019718e9ee8e18555c6077fd1c3e915a"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "sed -i 's/reports.junitXml.required = false/reports.junitXml.required = true/' build.gradle && ./gradlew --no-daemon --no-build-cache -PtestJavaVersion=17 :spring-integration-jdbc:compileTestJava :spring-integration-file:compileTestJava :spring-integration-http:compileTestJava :spring-integration-ip:compileTestJava :spring-integration-scripting:compileTestJava"
+junit_platform_ids = true
+test = "./gradlew --init-script /ohmyrasp/observer/init.gradle --no-daemon --continue --no-build-cache -PtestJavaVersion=17 :spring-integration-jdbc:test :spring-integration-file:test :spring-integration-http:test :spring-integration-ip:test :spring-integration-scripting:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "camel"
+what = "Apache Camel camel-4.24.0, built with its maven wrapper because it enforces Maven >= 3.9.12, the camel-jetty, camel-http, camel-sql, camel-exec and camel-file component test suites"
+repo = "https://github.com/apache/camel.git"
+ref = "7a4dea081f45adffc997ee6dfac03268da4e3104"
+image = "maven:3.9.11-eclipse-temurin-21"
+java = 21
+# The exec component verifies byte-for-byte output from child Java processes.
+quiet_jfr_startup = true
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl components/camel-jetty,components/camel-http,components/camel-sql,components/camel-exec,components/camel-file -am install -Dquickly"
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl components/camel-jetty,components/camel-http,components/camel-sql,components/camel-exec,components/camel-file test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "poi"
+what = "Apache POI REL_5_5_1, the poi and poi-ooxml module test suites"
+repo = "https://github.com/apache/poi.git"
+ref = "094968cfc3d48224db08f0b7f0a6fc341b035114"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+prepare = "./gradlew --no-daemon --no-build-cache -PjdkVersion=11 :poi:compileTestJava :poi-ooxml:compileTestJava"
+junit_platform_ids = true
+test = "./gradlew --init-script /ohmyrasp/observer/init.gradle --no-daemon --continue --no-build-cache -PjdkVersion=11 :poi:test :poi-ooxml:test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "maven-core"
+what = "Apache Maven maven-3.10.2, the maven-core, maven-embedder and maven-compat module test suites"
+repo = "https://github.com/apache/maven.git"
+ref = "61b8bc355f4c4325463c22aa9afe4e7811a290f8"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl maven-core,maven-embedder,maven-compat -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl maven-core,maven-embedder,maven-compat test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "jgit"
+what = "Eclipse JGit v7.8.1.202611041320-r, the org.eclipse.jgit module test suite and the http tests; v8 requires JDK 25 so the newest line building on JDK 17 is 7.x"
+repo = "https://github.com/eclipse-jgit/jgit.git"
+ref = "2784b2cb0164726a2923848dc9c8087925d51b97"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl org.eclipse.jgit,org.eclipse.jgit.http.server,org.eclipse.jgit.http.apache,org.eclipse.jgit.junit,org.eclipse.jgit.junit.http,org.eclipse.jgit.test,org.eclipse.jgit.http.test -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl org.eclipse.jgit.test,org.eclipse.jgit.http.test test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "dropwizard"
+what = "Dropwizard v5.0.2, the full module test suites, which start embedded Jetty servers"
+repo = "https://github.com/dropwizard/dropwizard.git"
+ref = "ffa3a36fdc9105a15455fcab0836383ac99ce1d7"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Dpgpverify.skip=true install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dpgpverify.skip=true test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "javalin"
+# ModiTect expects the pre-modularization JAR when the package phase starts.
+fresh_prepare = true
+what = "Javalin javalin-parent-7.3.0, the javalin module test suite, which starts real Jetty servers"
+repo = "https://github.com/javalin/javalin.git"
+ref = "5cfe1d7ab05ea069c8f3a6392749c19ac27308cb"
+image = "debian:bookworm-slim"
+chromium = true
+java = 17
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl javalin -am install"
+test = "./mvnw -DRunningOnCi=true -Dwebdriver.chrome.driver=/usr/bin/chromedriver -Dwdm.avoidExport=true -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl javalin test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "nifi"
+what = "Apache NiFi rel/nifi-2.13.0, the nifi-standard-processors test slice"
+repo = "https://github.com/apache/nifi.git"
+ref = "cb93491d465ebf77c5256a483149bd240d9f421e"
+image = "maven:3.9.11-eclipse-temurin-21"
+java = 21
+# The interrupt-on-stop case needs a real, long-running ping process. Keep its target inside the fixture.
+toolchain = "ping"
+docker_args = ["--add-host", "nifi.apache.org:127.0.0.1"]
+# Child Java processes produce the data this suite inspects on stdout.
+quiet_jfr_startup = true
+prepare = "./mvnw -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl nifi-extension-bundles/nifi-standard-bundle/nifi-standard-processors -am install -Dcheckstyle.skip -Drat.skip=true -Dspotless.check.skip=true"
+test = "./mvnw -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip -Drat.skip=true -Dspotless.check.skip=true -pl nifi-extension-bundles/nifi-standard-bundle/nifi-standard-processors test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "solr"
+what = "Apache Solr releases/solr/9.11.0, a slice of the solr core test suite"
+repo = "https://github.com/apache/solr.git"
+ref = "e62cb3b65f979f17ad988a11542e7a21d42244bc"
+image = "maven:3.9.11-eclipse-temurin-21"
+java = 21
+prepare = "./gradlew --no-daemon --no-build-cache :solr:core:compileTestJava"
+# Use the pinned upstream revision to generate the same randomized inputs in both arms.
+test = "./gradlew --no-daemon --continue --no-build-cache -Ptests.seed=$(git rev-parse --short=16 HEAD) :solr:core:test --tests 'org.apache.solr.handler.*' --tests 'org.apache.solr.request.*' --tests 'org.apache.solr.response.*' --tests 'org.apache.solr.util.*'"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "mybatis-pagehelper"
+what = "Mybatis-PageHelper v6.1.1, the complete test suite"
+repo = "https://github.com/pagehelper/Mybatis-PageHelper.git"
+ref = "4db191cd241904e8c63cc9c2413a4ca74c2fd662"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "openmrs"
+what = "OpenMRS openmrs-core 2.8.10, the api and web module test suites, which run against H2 in-process"
+repo = "https://github.com/openmrs/openmrs-core.git"
+ref = "a7f6314dd430cbc393313dcfcdc6dd2edecea377"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl api,web -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl api,web test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "flink"
+what = "Apache Flink release-1.20.6, the flink-core module test suite; system mvn because the wrapper fails its distribution SHA-256 in the container"
+repo = "https://github.com/apache/flink.git"
+ref = "d0c1816e2f3c2b3f9de782e093e231d04409369a"
+image = "maven:3.9.11-eclipse-temurin-11"
+java = 11
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Dcheckstyle.skip -Drat.skip=true -Dspotless.check.skip=true -Denforcer.skip=true -pl flink-core -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip -Drat.skip=true -Dspotless.check.skip=true -Denforcer.skip=true -pl flink-core test"
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "shardingsphere"
+what = "Apache ShardingSphere 5.5.3, the parser and infra module test suites, substituted for mybatis-pagehelper whose whole suite is 139 testcases"
+repo = "https://github.com/apache/shardingsphere.git"
+ref = "8d35894433416ef249ebb6ea21f8a8749648e9b6"
+image = "maven:3.9.11-eclipse-temurin-8"
+java = 8
+prepare = "for d in test/infra/framework test/infra/fixture database infra kernel parser; do (cd $d && mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true -Dmaven.javadoc.skip=true install) || exit 1; done"
+test = [
+    "cd parser && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test",
+    "cd infra && mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -Dcheckstyle.skip=true -Drat.skip=true -Dspotless.check.skip=true test",
+]
+timeout_minutes = 45
+min_tests = 300
+
+[[app]]
+name = "spring-data-relational"
+what = "Spring Data Relational 4.2.0, the spring-data-relational and spring-data-jdbc test suites; substituted for shardingsphere, whose test fixture dependency closure does not fit the hunting budget"
+repo = "https://github.com/spring-projects/spring-data-relational.git"
+ref = "a855930a12539fd3f44e42f29527f87d02c03406"
+image = "maven:3.9.11-eclipse-temurin-17"
+java = 17
+prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -pl spring-data-relational,spring-data-jdbc -am install"
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false -pl spring-data-relational,spring-data-jdbc test"
+timeout_minutes = 45
+min_tests = 300

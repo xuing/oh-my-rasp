@@ -1,6 +1,8 @@
 package io.ohmyrasp.agent.java17;
 
 import io.ohmyrasp.agent.asm.ServletDispatchAdvice;
+import io.ohmyrasp.agent.asm.JettyMappedDispatchAdvice;
+import io.ohmyrasp.agent.asm.TomcatDispatchUriAdvice;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.reflect.InvocationTargetException;
 import java.security.ProtectionDomain;
@@ -17,6 +19,8 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
   private static final Type HOOKS = Type.getType(Java17RaspHooks.class);
   private static final Method BEFORE_HTTP_REQUEST =
       Method.getMethod("void beforeHttpRequest(java.lang.Object)");
+  private static final Method BEFORE_GENERIC_HTTP_REQUEST =
+      Method.getMethod("void beforeGenericHttpRequest(java.lang.Object)");
   private static final Method BEFORE_CONTAINER_REQUEST =
       Method.getMethod("void beforeContainerRequest(java.lang.Object)");
   private static final Method AFTER_HTTP_REQUEST = Method.getMethod("void afterHttpRequest()");
@@ -71,7 +75,7 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
       boolean reflectiveHook = requiresReflectiveHook(loader);
       var reader = new ClassReader(classfileBuffer);
       ClassWriter writer = newClassWriter(reader, reflectiveHook);
-      reader.accept(new ServletClassVisitor(writer, reflectiveHook), ClassReader.EXPAND_FRAMES);
+      reader.accept(new ServletClassVisitor(writer, reflectiveHook, className), ClassReader.EXPAND_FRAMES);
       return writer.toByteArray();
     } catch (Throwable throwable) {
       if (Boolean.getBoolean("ohmyrasp.debug")) {
@@ -87,11 +91,12 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
         || "org/apache/shiro/web/servlet/AbstractShiroFilter".equals(className)
         || "org/glassfish/jersey/server/ServerRuntime".equals(className)
         || "org/apache/catalina/authenticator/AuthenticatorBase".equals(className)
-        || "org/apache/catalina/core/StandardWrapperValve".equals(className);
+        || TomcatDispatchUriAdvice.target(className) || JettyMappedDispatchAdvice.target(className);
   }
 
   private static boolean requiresReflectiveHook(ClassLoader loader) {
-    return io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader);
+    return io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)
+        || !io.ohmyrasp.agent.hook.AgentReach.reaches(loader, "io.ohmyrasp.agent.java17.Java17RaspHooks");
   }
 
   private static ClassWriter newClassWriter(ClassReader reader, boolean reflectiveHook) {
@@ -110,9 +115,12 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
   private static final class ServletClassVisitor extends ClassVisitor {
     private final boolean reflectiveHook;
 
-    ServletClassVisitor(ClassVisitor delegate, boolean reflectiveHook) {
+    private final String owner;
+
+    ServletClassVisitor(ClassVisitor delegate, boolean reflectiveHook, String owner) {
       super(Opcodes.ASM9, delegate);
       this.reflectiveHook = reflectiveHook;
+      this.owner = owner;
     }
 
     @Override
@@ -122,19 +130,25 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
       if (methodVisitor == null) {
         return null;
       }
+      if (!reflectiveHook && JettyMappedDispatchAdvice.target(owner)) {
+        methodVisitor = JettyMappedDispatchAdvice.wrap(owner, methodVisitor, access, name, descriptor);
+      }
+      if (!reflectiveHook && TomcatDispatchUriAdvice.target(owner)) {
+        methodVisitor = TomcatDispatchUriAdvice.wrap(owner, methodVisitor, access, name, descriptor);
+      }
       if (("service".equals(name) && isServiceDescriptor(descriptor))
           || ("doFilterInternal".equals(name) && isFilterDescriptor(descriptor))
           || ("process".equals(name) && JERSEY_CONTAINER_REQUEST.equals(descriptor))
           || ("invoke".equals(name) && TOMCAT_CONNECTOR_VALVE.equals(descriptor))) {
-        boolean beforeServlet = "invoke".equals(name) || "doFilterInternal".equals(name);
+        Method entryHook = entryHook(name, descriptor);
         return new ReflectiveAdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
           @Override
           protected void enterDispatch() {
             if (reflectiveHook) {
-              invokeReflectiveHook(beforeServlet ? "beforeContainerRequest" : "beforeHttpRequest", true);
+              invokeReflectiveHook(entryHook.getName(), true);
             } else {
               loadArg(0);
-              invokeStatic(HOOKS, beforeServlet ? BEFORE_CONTAINER_REQUEST : BEFORE_HTTP_REQUEST);
+              invokeStatic(HOOKS, entryHook);
             }
           }
 
@@ -149,6 +163,12 @@ public final class Java17ServletTransformer implements ClassFileTransformer {
         };
       }
       return methodVisitor;
+    }
+
+    private static Method entryHook(String name, String descriptor) {
+      if ("invoke".equals(name) || "doFilterInternal".equals(name)) return BEFORE_CONTAINER_REQUEST;
+      if (JAKARTA_GENERIC_SERVICE.equals(descriptor) || JAVAX_GENERIC_SERVICE.equals(descriptor)) return BEFORE_GENERIC_HTTP_REQUEST;
+      return BEFORE_HTTP_REQUEST;
     }
 
     private static boolean isServiceDescriptor(String descriptor) {
