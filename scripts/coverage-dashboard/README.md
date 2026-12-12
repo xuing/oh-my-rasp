@@ -75,6 +75,8 @@ python3 -m unittest discover -s scripts/coverage-dashboard
 
 ## Fast offline regression checks
 
+Without a private archive, run `python3 scripts/gates.py run packaged-readers`. The [public controls](check_packaged_readers.py) exercise the policy, classifier and hook readers on temporary synthetic inputs. The [wrapper](check-packaged-readers.sh) reuses the build helper and runs the checks in a networkless container. Agent CI supplies the JAR it has just packaged. These controls never publish corpus results.
+
 Freeze the original application roster, independently verified paired results and retained advisory observations once. Use the same pack to check successive universal agent JARs. The freeze command prints its content-addressed output path. Keep the pack and JSON reports in the local evidence archive.
 
 ```sh

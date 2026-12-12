@@ -67,6 +67,10 @@ jobs:
             :agents:java21:shirudoUpatchJar \
             :playgrounds:jakarta:war \
             :playgrounds:javax:war
+      - name: Verify the offline readers against the packaged agent without private recordings
+        env:
+          OHMYRASP_SKIP_AGENT_BUILD: "1"
+        run: scripts/coverage-dashboard/check-packaged-readers.sh
       - name: Gate invokedynamic call sites in the backport agent JARs
         run: |
           set -euo pipefail

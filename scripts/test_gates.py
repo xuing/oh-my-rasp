@@ -73,8 +73,10 @@ class GatesTest(unittest.TestCase):
             return [gate.id for gate, _ in gates.select(paths, slow)]
         self.assertEqual(ids(["README.md"]), ["docs"])
         self.assertEqual(ids(["daemon/src/main.rs"]), ["docs", "daemon"])
-        self.assertEqual(ids(["java-agent/agents/java11/src/main/java/X.java"]), ["docs", "agent-parity", "agent-backports"])
-        self.assertEqual(ids(["java-agent/shared/src/main/java/X.java"]), ["docs", "agent-primary", "agent-backports"])
+        self.assertEqual(ids(["java-agent/agents/java11/src/main/java/X.java"]), ["docs", "agent-parity", "agent-backports", "packaged-readers"])
+        self.assertEqual(ids(["java-agent/shared/src/main/java/X.java"]), ["docs", "agent-primary", "agent-backports", "packaged-readers"])
+        self.assertIn("packaged-readers", ids(["scripts/coverage-dashboard/ArchivedClassifiers.java"]))
+        self.assertNotIn("packaged-readers", ids(["scripts/coverage-dashboard/dashboard.css"]))
         self.assertIn("agent-probes", ids(["java-agent/shared/src/main/java/X.java"], slow=True))
         # The agent-daemon contract examples are read by the agent tests on every line and by the daemon tests.
         self.assertEqual(ids(["java-agent/contracts/agent-daemon/control/mode-block.json"]),
