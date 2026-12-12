@@ -153,6 +153,9 @@ class AcceptanceLayersTest(unittest.TestCase):
         folder.mkdir(parents=True)
         data = encode(self.pack)
         (folder / (digest(data) + ".json")).write_bytes(data)
+        _, reference = self.check(jar=jar, seal=True)
+        self.assertFalse((folder / "latest-layers.json").exists())
+        self.assertTrue((folder / ("layers-" + digest(encode(reference)) + ".json")).is_file())
         _, report = self.check(jar=jar, publish=True)
         pointer = json.loads((folder / "latest-layers.json").read_bytes())
         saved = (folder / ("layers-" + pointer["report_sha256"] + ".json")).read_bytes()
@@ -180,6 +183,17 @@ class ServletControlsTest(unittest.TestCase):
         correct = {0: [1, 2, "blocked"]}
         result = servlet.compare(entries, base, correct, [[servlet.RULE, "block"]])[servlet.FORM]
         self.assertEqual([], result["differences"])
+
+    def test_previous_controller_uri_cannot_authorize_or_deny_the_next_dispatch(self):
+        entries = [(servlet.HEALTH, "uri", label) for label in ("route-denied", "route-allowed")]
+        events = [[servlet.ROUTE_RULE, "block"]]
+        baseline = {0: [1, 1, "healthy"], 1: [1, 1, "healthy"]}
+        candidate = {0: [0, 2, "redirected"], 1: [1, 2, "healthy"]}
+        self.assertFalse(servlet.compare(entries, baseline, candidate, events)[servlet.HEALTH]["differences"])
+        stale = {0: candidate[1], 1: candidate[0]}
+        self.assertEqual(2, len(servlet.compare(entries, baseline, stale, events)[servlet.HEALTH]["differences"]))
+        self.assertTrue(servlet.compare(entries, baseline, candidate, [])[servlet.HEALTH]["differences"])
+        self.assertTrue(servlet.compare(entries, baseline, {**candidate, 0:[0, 2, "-"]}, events)[servlet.HEALTH]["differences"])
 
     def test_missing_or_duplicated_control_response_is_invalid(self):
         for text in ("", "CONTROL\t1\t1\t1\tplain", "CONTROL\t0\t1\t1\tplain\nCONTROL\t0\t1\t1\tplain"):

@@ -82,6 +82,7 @@ GATES = (
           "scripts/coverage-dashboard/*.java", "scripts/coverage-dashboard/check-packaged-readers.sh",
           "scripts/coverage-dashboard/check_packaged_readers.py", "scripts/coverage-dashboard/offline_acceptance.py",
           "scripts/coverage-dashboard/detector_", "scripts/coverage-dashboard/acceptance_layers.py",
+          "scripts/coverage-dashboard/archive_reads.py", "scripts/coverage-dashboard/junit_inputs.py",
           "scripts/coverage-dashboard/servlet_controls.py", "scripts/coverage-dashboard/jetty_fixture.py"),
          ("scripts/coverage-dashboard/check-packaged-readers.sh",), ci="agent.yml", needs="docker"),
     Gate("agent-tooling", "unit tests of the Java agent checkers, and the rule-case files against the catalogue",

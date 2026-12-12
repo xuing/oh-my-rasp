@@ -8,8 +8,8 @@ DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
 SOURCES = {
     "policy": {"finding"},
-    "detector": {"archived-event", "archive-read", "test-class", "smoke", "control"},
-    "hook": {"fixture-write", "servlet"},
+    "detector": {"archived-event", "archive-read", "test-class", "test-resource", "smoke", "control"},
+    "hook": {"fixture-write", "servlet", "uri-policy", "archive-path", "resource-path", "form-encoding"},
 }
 GAPS = {"unsupported", "incomplete", "mismatch", "missing", "shared"}
 STATES = {"equal", "changed", "unknown-rule", "no-input"}
@@ -63,7 +63,9 @@ def health_reads(row):
     """Only expose call counts when every observed health check has the same discrepancy."""
     runs = row.get("servlet_controls", {}).get("namespaces", {})
     counts = set()
-    for run in runs.values():
+    for namespace, run in runs.items():
+        if namespace.endswith("-route"):
+            continue
         changes = [v for v in run["differences"] if v.get("label") == "health"]
         if len(changes) != 1:
             return None
@@ -185,11 +187,48 @@ def read(pointer, archive, track, *, app_states, run_states):
             behavior=behavior,
             referenceStatus=status,
             replayStatus=replay,
+            setupOnly=(kind == "advisory" and replay == "no-input" and not seed.get("observations")
+                       and seed.get("historical_runner", {}).get("setup_output_verified") is True),
             shared=row["shared_sources"],
             gaps=counts(row["gaps"], GAPS),
             layers={k: layer(row["layers"][k], k) for k in SOURCES},
         )
-        if case == "app/cxf" and checked[case]["layers"]["hook"]["differences"]:
+        hook = checked[case]["layers"]["hook"]
+        profile = reference.get("archive_reads", {}).get(case)
+        if profile or {"archive-path", "resource-path"}.intersection(hook["sources"]):
+            import archive_reads
+
+            require(profile and kind == "app")
+            receipt = row["archive_read_hook"]
+            engine = archive_reads.LINES[profile["java"]]
+            keys = archive_reads.selected_paths(reference["detectors"], case, profile, seed)
+            is_resource = profile.get("source") == "test-resource"
+            category = "resource-path" if is_resource else "archive-path"
+            require(receipt["source_java"] == profile["java"] and receipt["engine"] == engine
+                    and receipt["rule"] == archive_reads.rule_id(engine) and receipt["rule"] in hook["rules"]
+                    and receipt["comparisons"] == len(keys) == hook["sources"][category]
+                    and set(receipt["differences"]) <= keys.keys()
+                    and len(receipt["differences"]) <= hook["differences"])
+            if is_resource:
+                proof = seed["historical_application"]["argument_proof"]
+                require(proof["archive"] == reference["application_history_archive_sha256"])
+        if "form-encoding" in hook["sources"]:
+            from servlet_controls import encoding_rows
+
+            proof = seed["historical_application"]["argument_proof"]
+            entries = encoding_rows(reference["servlet"]["cases"][case], seed)
+            require(case == "app/keycloak" and proof["archive"] == reference["application_history_archive_sha256"]
+                    and hook["sources"]["form-encoding"] == (len(entries) + 1) * len(reference["servlet"]["apis"]))
+        if "uri-policy" in hook["sources"]:
+            runs = row["servlet_controls"]["namespaces"]
+            route = {k: v for k, v in runs.items() if k.endswith("-route")}
+            n = hook["sources"]["uri-policy"]
+            changed = sum(len(v["differences"]) for v in route.values())
+            require(case == "app/cxf" and set(route) == {s + "-route" for s in reference["servlet"]["apis"]}
+                    and sum(v["comparisons"] for v in route.values()) == n
+                    and changed <= min(n, hook["differences"]))
+            hook["uriDifferences"] = changed
+        if case == "app/cxf" and hook["differences"]:
             checked[case]["uriReads"] = health_reads(row)
     previous_sha = None
     if "comparison" in report:
@@ -226,7 +265,7 @@ def read(pointer, archive, track, *, app_states, run_states):
     timings = {
         k: n
         for k, n in report.get("timings", {}).items()
-        if k in {"classifier", "policy", "smoke", "servlet", "jetty"}
+        if k in {"classifier", "policy", "smoke", "servlet", "jetty", "archive_reads"}
     }
     require(all(type(n) in (int, float) and 0 <= n <= 50 for n in timings.values()))
     return current, dict(
@@ -269,14 +308,19 @@ def project(report, apps, cases, aliases, scenario_id):
                 and v["sources"].get("servlet", 0) > 0
                 and "report_label" in v["rules"]
             )
+            route = k == "hook" and case == "app/cxf" and v["sources"].get("uri-policy") and "report_route" in v["rules"]
+            encoding = k == "hook" and case == "app/keycloak" and v["sources"].get("form-encoding") and "report_encoding" in v["rules"]
             layers[k] = {
                 **v,
                 "rules": sorted({aliases[r] for r in v["rules"] if r in aliases}),
                 "outsideCatalogue": sum(
-                    r not in aliases and not (form and r == "report_label")
+                    r not in aliases and not (form and r == "report_label") and not (route and r == "report_route")
+                    and not (encoding and r == "report_encoding")
                     for r in v["rules"]
                 ),
                 **({"syntheticForm": True} if form else {}),
+                **({"syntheticRoute": True} if route else {}),
+                **({"syntheticEncoding": True} if encoding else {}),
             }
         require(ident not in public)
         public[ident] = {

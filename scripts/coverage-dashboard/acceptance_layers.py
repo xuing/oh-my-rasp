@@ -4,8 +4,10 @@ from pathlib import Path
 import subprocess
 
 from cohort_audit import digest, encode
+import archive_reads
 import detector_replay
 import jetty_fixture
+import junit_inputs
 import project_storage
 import servlet_controls
 
@@ -40,6 +42,12 @@ def combine(results, changes, classifier, servlet):
             labels.append("request_default_credential")
         detector = layer(sources, changed, labels)
         sources, labels, changed = {}, [], 0
+        reads = row.get("archive_read_hook")
+        if reads:
+            source = "resource-path" if reads.get("source") == "test-resource" else "archive-path"
+            sources[source] = reads["comparisons"]
+            labels.append(reads["rule"])
+            changed += len(reads["differences"])
         writes = row.get("fixture_write_hook")
         if writes:
             sources["fixture-write"] = writes["comparisons"] + 1
@@ -47,11 +55,17 @@ def combine(results, changes, classifier, servlet):
             changed += len(writes["differences"]) + (writes["expected_events"] != writes["candidate_events"])
         if name in servlet:
             row["servlet_controls"] = servlet[name]
-            runs = list(servlet[name]["namespaces"].values())
-            sources["servlet"] = sum(v["comparisons"] for v in runs)
-            changed += sum(len(v["differences"]) for v in runs)
+            for key, result in servlet[name]["namespaces"].items():
+                category = ("uri-policy" if key.endswith("-route") else
+                            "form-encoding" if key.endswith("-encoding") else "servlet")
+                sources[category] = sources.get(category, 0) + result["comparisons"]
+                changed += len(result["differences"])
             if name == servlet_controls.FORM:
                 labels.append(servlet_controls.RULE)
+            if "uri-policy" in sources:
+                labels.append(servlet_controls.ROUTE_RULE)
+            if "form-encoding" in sources:
+                labels.append(servlet_controls.ENCODING_RULE)
         hook = layer(sources, changed, labels)
         row["layers"] = dict(policy=policy, detector=detector, hook=hook)
         # A derived negative control does not supply the missing historical finding.
@@ -80,8 +94,12 @@ def for_rule(fixture, rule):
     matches = detector_replay.select(fixture, rule)
     selected = {name for name, item in fixture.get("detectors", {}).get("cases", {}).items()
                 if any(matches(check[1]) for check in item["checks"]) or any(matches(gap[0]) for gap in item["gaps"])}
-    if rule == servlet_controls.RULE and servlet_controls.FORM in fixture.get("servlet", {}).get("cases", {}):
-        selected.add(servlet_controls.FORM)
+    selected.update(name for name, profile in fixture.get("archive_reads", {}).items()
+                    if archive_reads.matches(profile, rule))
+    for scope, label in ((servlet_controls.FORM, servlet_controls.RULE), (servlet_controls.HEALTH, servlet_controls.ROUTE_RULE),
+                         (junit_inputs.FORM, servlet_controls.ENCODING_RULE)):
+        if rule == label and scope in fixture.get("servlet", {}).get("cases", {}):
+            selected.add(scope)
     return selected
 
 
@@ -107,8 +125,10 @@ def impact(fixture, paths):
                          if any(matches(key.partition("|")[0]) for key in row["observations"]))
         elif filename in ("StreamTypeNames.java", "BeanShellTypes.java"):
             names.update(for_rule(fixture, "deserialization_gadget_class"))
-        elif filename in ("HostReadPath.java", "HostFileSystem.java"):
+        elif filename in ("HostReadPath.java", "HostFileSystem.java", "FileAccessDetector.java",
+                          "BackportFileHooks.java", "FileHooks.java", "ArchiveReadHooks.java"):
             names.update(for_rule(fixture, "file_sensitive_read"))
+            names.update(for_rule(fixture, "readFile_unwanted"))
         elif filename in ("ScriptFileWrite.java", "ContainerDeployment.java"):
             names.update(for_rule(fixture, "writeFile_script"))
             names.add(jetty_fixture.CASE)
@@ -118,7 +138,7 @@ def impact(fixture, paths):
     return sorted(names.intersection(fixture["cases"]))
 
 
-def publish(report, jar, data):
+def publish(report, jar, data, *, current=True):
     """Only a full check against a sealed candidate may update the dashboard pointer."""
     from recover_advisory_inputs import save
     if (report["selection"] != "all" or jar.name != "ohmyrasp-agent-all.jar"
@@ -131,9 +151,17 @@ def publish(report, jar, data):
     pack = reference / (report["pack_sha256"] + ".json")
     if project_storage.file_digest(pack) != report["pack_sha256"]:
         raise ValueError("Missing or corrupt dashboard evidence pack")
+    if "comparison" in report:
+        previous = report["comparison"]
+        folder_name = "sha256-" + previous["previous_candidate_sha256"]
+        prior = jar.parent.parent / folder_name / "checks/offline-acceptance"
+        expected = previous["previous_report_sha256"]
+        if project_storage.file_digest(prior / ("layers-" + expected + ".json")) != expected:
+            raise ValueError("Missing or corrupt sealed comparison reference")
     checksum = digest(data)
     save(folder / ("layers-" + checksum + ".json"), data)
-    save(folder / "latest-layers.json", encode(dict(schema=1, report_sha256=checksum)))
+    if current:
+        save(folder / "latest-layers.json", encode(dict(schema=1, report_sha256=checksum)))
 
 
 def summary(report):

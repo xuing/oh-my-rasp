@@ -6,7 +6,10 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
+import archive_reads
+import junit_inputs
 from cohort_audit import encode, evidence
 from detector_inputs import Corpus
 from offline_acceptance import DEADLINE, read_bound, sha
@@ -53,9 +56,36 @@ def main():
     parser.add_argument("jar", type=Path)
     parser.add_argument("apis", type=Path)
     args = parser.parse_args()
+    started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="offline-reader-check-") as tmp:
         store = Path(tmp)
-        data = encode(controls(args.jar, store, args.apis))
+        fixture = controls(args.jar, store, args.apis)
+        jar = args.jar.resolve(strict=True)
+        paths = {name: {sha(b"demo.jar"): "/reports/demo.jar"} for name in set(archive_reads.LINES.values())}
+        if any(archive_reads.run("java", jar, paths).values()):
+            raise SystemExit("An ordinary archive path triggered the packaged hook")
+        # The URI control has its own policy and baseline, independent of the generic health fixture.
+        scope = servlet_controls.HEALTH
+        route = dict(apis=fixture["servlet"]["apis"], cases={scope: [base64.b64encode(b"/services").decode()]})
+        results = servlet_controls.replay("java", jar, route, store, [scope], servlet_controls.ROUTE_RULE)
+        runs = results[scope]["namespaces"]
+        if (set(runs) != {ns + "-route" for ns in APIS}
+                or any(item["comparisons"] != 3 or item["differences"] for item in runs.values())):
+            raise SystemExit("A changed servlet URI did not receive the expected admission decision")
+        # Use public Unicode text to exercise the same field projection as the local archived test.
+        field = junit_inputs.FORM
+        tests = encode({"org.keycloak.http.simple.SimpleHttpTest$RequestConsideringEncodingTest"
+                        "#requestWithEncodingParam[0: requestWithEncoding(Café)]": "passed"})
+        record = {"cases": {field: {"historical_application": {}}}, "application_history_archive_sha256": sha(tests)}
+        junit_inputs.attach(record, None, {field: {"baseline/tests.json":tests, "block/tests.json":tests, "java":21}})
+        values = [base64.b64encode(v.encode()).decode() for v in record["form_arguments"]]
+        form = dict(apis=fixture["servlet"]["apis"], cases={field: values})
+        results = servlet_controls.replay("java", jar, form, store, record["cases"], servlet_controls.ENCODING_RULE)
+        runs = results[field]["namespaces"]
+        if (set(runs) != {ns + "-encoding" for ns in APIS}
+                or any(item["comparisons"] != 3 or item["differences"] for item in runs.values())):
+            raise SystemExit("The encoded form and its protected control differed")
+        data = encode(fixture)
         pack = store / (sha(data) + ".json")
         pack.write_bytes(data)
         result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("offline_acceptance.py"), "check",
@@ -69,7 +99,7 @@ def main():
                 or report["classifiers"]["distinct_inputs"] != 8 or report["distinct_comparisons"] != 8
                 or report["layer_counts"]["hook"] != {"equal": 2}):
             raise SystemExit("Incomplete packaged reader coverage")
-        print(f"Public policy, classifier and hook reader controls passed in {report['seconds']}s")
+        print(f"Public policy, classifier and hook reader controls passed in {time.monotonic() - started:.3f}s")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,9 @@ import tarfile
 from cohort_audit import encode
 from coverage_data import KEY, RUN, valid_sha
 from offline_acceptance import read_bound, sha
+import archive_reads
 import detector_replay
+import junit_inputs
 import project_storage
 import servlet_controls
 import process_events
@@ -145,6 +147,8 @@ def historical_apps(pack, archive, corpus):
     apps = {k: v["historical_application"] for k, v in pack["cases"].items() if k.startswith("app/")}
     wanted = {(name, "block/events.jsonl") for name in apps}
     historical_controls = {name for name in apps if not pack["cases"][name].get("paired")}
+    parameters = {name: {} for name in historical_controls & {junit_inputs.FILES, junit_inputs.FORM}}
+    wanted.update((name, "block/tests.json") for name in parameters)
     wanted.update((name, path) for name in historical_controls for path in ("baseline/tests.json", "baseline/summary.json"))
     with archive.open("rb") as source:
         if project_storage.file_digest(archive) != pack["application_history_archive_sha256"]:
@@ -156,7 +160,10 @@ def historical_apps(pack, archive, corpus):
                     if len(parts) != 5 or parts[:2] != ["logs", "corpus"]:
                         continue
                     case, field = "app/" + parts[2], "/".join(parts[3:])
-                    if case not in apps or field not in ("block/events.jsonl", "baseline/tests.json", "baseline/summary.json"):
+                    if field == "block/tests.json":
+                        if case not in parameters:
+                            continue
+                    elif case not in apps or field not in ("block/events.jsonl", "baseline/tests.json", "baseline/summary.json"):
                         continue
                     if field.startswith("baseline/") and case not in historical_controls:
                         continue
@@ -164,6 +171,8 @@ def historical_apps(pack, archive, corpus):
                         raise ValueError("Unexpected or duplicate application archive member")
                     wanted.remove((case, field))
                     raw = members.extractfile(member).read()
+                    if case in parameters and field.endswith("/tests.json"):
+                        parameters[case][field] = raw
                     if field == "block/events.jsonl":
                         if sha(raw) != apps[case]["events_sha256"]:
                             raise ValueError("Changed application events")
@@ -173,12 +182,15 @@ def historical_apps(pack, archive, corpus):
                         if (info["ref"] != apps[case]["upstream_commit"] or info["app"] != parts[2]
                                 or info["arm"] != "baseline"):
                             raise ValueError("Unrelated baseline application")
-                    else:
+                        if case in parameters:
+                            parameters[case]["java"] = info["java"]
+                    elif field == "baseline/tests.json":
                         test_classes(corpus, case, raw)
             if proc.wait():
                 raise ValueError("Incomplete compressed application archive")
         if wanted or project_storage.file_digest(archive) != pack["application_history_archive_sha256"]:
             raise ValueError("Changed or incomplete application archive")
+    return junit_inputs.attach(pack, corpus, parameters)
 
 
 def stack_samples(corpus, case, events, observation, files, expected):
@@ -217,7 +229,7 @@ def stack_samples(corpus, case, events, observation, files, expected):
 
 
 def measured_apps(pack, store, corpus, jfr=None):
-    process_links = {}
+    process_links, profiles = {}, {}
     for case, row in {**pack["cases"], **pack.get("samples", {})}.items():
         if not row.get("paired"):
             continue
@@ -247,14 +259,22 @@ def measured_apps(pack, store, corpus, jfr=None):
             if "tests.json" in files:
                 test_classes(corpus, case, read_bound(phase / "tests.json", files["tests.json"]))
             if "classpath.json" in files:
-                digest = files["classpath.json"]
-                paths = json.loads(read_bound(phase / "classpath.json", digest)).get("open_archives", {})
+                classpath = files["classpath.json"]
+                paths = json.loads(read_bound(phase / "classpath.json", classpath)).get("open_archives", {})
+                observed = 0
                 for path, item in paths.items():
                     if (path.startswith("/") and item.get("processes") and item.get("status") == "jar"
                             and valid_sha(item.get("sha256"))):
-                        corpus.add(case, "file_sensitive_read", "archive-read", digest, "read", path, "-")
+                        corpus.add(case, "file_sensitive_read", "archive-read", classpath, "read", path, "-")
+                        observed += 1
+                if observed:
+                    summary = json.loads(read_bound(phase / "summary.json", files["summary.json"]))
+                    if (summary["app"] != name or summary["arm"] != arm or summary["java"] not in archive_reads.LINES):
+                        raise ValueError("Archive input does not match the application's baseline")
+                    profiles[case] = dict(java=summary["java"], paths=observed, baseline_sha256=digest,
+                                          classpath_sha256=classpath)
 
-    return process_links
+    return process_links, profiles
 
 
 def grouped(events):
@@ -359,8 +379,7 @@ def attach(args):
     if project_storage.file_digest(checks.parent / "ohmyrasp-agent-all.jar") != pack["reference_sha256"]:
         raise ValueError("Wrong reference candidate")
     corpus = Corpus([*pack["cases"], *pack.get("samples", {})])
-    if args.archive:
-        historical_apps(pack, args.archive, corpus)
+    historical = historical_apps(pack, args.archive, corpus) if args.archive else {}
     prior = None
     if args.reuse:
         previous = json.loads(read_bound(args.reuse, args.reuse.stem))
@@ -374,10 +393,12 @@ def attach(args):
     proof = qualify_paths(corpus, handoff, args.java)
     if project_storage.file_digest(handoff) != archived:
         raise ValueError("Historical JAR changed during calibration")
-    process_links = measured_apps(pack, checks.parents[2] / "jvm-evidence", corpus, args.jfr)
+    process_links, pack["archive_reads"] = measured_apps(pack, checks.parents[2] / "jvm-evidence", corpus, args.jfr)
+    pack["archive_reads"].update(historical)
     pack["detectors"] = dict(corpus.document(), streams=streams, parent_pack_sha256=args.pack.stem,
                              process_links=process_links,
                              historical_paths=dict(proof, handoff_sha256=archived),
+                             junit_reader_sha256=sha(Path(junit_inputs.__file__).read_bytes()),
                              extractor_sha256=sha(Path(__file__).read_bytes()))
     if args.servlet:
         pack["servlet"] = servlet_controls.fixtures(pack, checks.parents[2] / "jvm-evidence")

@@ -8,7 +8,7 @@ from cohort_audit import digest, encode
 from coverage_data import valid_sha
 
 HERE = Path(__file__).resolve().parent
-READERS = ("offline_acceptance.py", "acceptance_layers.py", "acceptance_diff.py", "detector_replay.py",
+READERS = ("junit_inputs.py", "archive_reads.py", "ArchiveReadHooks.java", "offline_acceptance.py", "acceptance_layers.py", "acceptance_diff.py", "detector_replay.py",
            "jetty_fixture.py", "servlet_controls.py", "OfflinePolicy.java", "ArchivedClassifiers.java",
            "JettyFixtureWrites.java", "ServletControls.java")
 
@@ -43,7 +43,7 @@ def signature(report, row, layer):
     if layer == "detector":
         return [row.get("credential_classifier", {}).get("differences", {}),
                 {k: report["classifiers"]["changes"][k] for k in row.get("classifier_changed_inputs", [])}]
-    return [row.get("fixture_write_hook"), row.get("servlet_controls")]
+    return [row.get("archive_read_hook"), row.get("fixture_write_hook"), row.get("servlet_controls")]
 
 
 def compare(prior, current):

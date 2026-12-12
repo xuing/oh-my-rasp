@@ -355,10 +355,15 @@ const layerSources = {
   finding: "已分类发现",
   "archived-event": "存档命中事件",
   "archive-read": "JVM 归档读取",
+  "test-resource": "上游测试资源路径",
   "test-class": "测试类阴性对照",
   smoke: "Spring 对照",
   control: "固定对照",
   "fixture-write": "独立 Jetty 写入夹具",
+  "archive-path": "归档路径读取检查",
+  "resource-path": "测试资源路径读取检查",
+  "form-encoding": "表单编码对照",
+  "uri-policy": "URI 变更策略检查",
   servlet: "独立 Servlet 兼容性夹具",
 };
 const layerGaps = {
@@ -426,13 +431,20 @@ function renderOverview(report) {
     issue.hidden = false;
   }
 }
+function inputCheckOnly(row) {
+  const { policy, hook } = row.layers;
+  return row.kind === "app" && row.replayStatus === "equal" && !policy.comparisons &&
+    (hook.sources["archive-path"] || hook.sources["resource-path"] || hook.sources["form-encoding"]);
+}
 function layerNote(report) {
   const rows = Object.values(report.rows);
+  const limited = rows.filter(inputCheckOnly).length;
   const withInput = (k) =>
     fmt(rows.filter((r) => r.layers[k].comparisons > 0).length);
   return (
     "策略检查 " + withInput("policy") + " 个场景，检测器检查 " + withInput("detector") +
-    " 个（含对照），Hook 检查 " + withInput("hook") + " 个。回放一致只表示已检查的部分符合预期。"+
+    " 个（含对照），Hook 检查 " + withInput("hook") + " 个。回放一致只表示已检查的部分符合预期。" +
+    (limited ? " 其中 " + fmt(limited) + " 个正常应用仅验证了输入对照。" : "") +
     (report.standalone
       ? " 另有 " + fmt(report.standalone.comparisons) + " 次独立分类对照，差异 " +
         fmt(report.standalone.differences) + " 次，未计入场景覆盖。"
@@ -466,6 +478,7 @@ function layerRows(contains) {
           flt === row.kind ||
           (flt === "changed" && layers.some((l) => l.differences > 0)) ||
           (flt === "equal" && row.replayStatus === "equal") ||
+          (flt === "inputs" && inputCheckOnly(row)) ||
           (flt === "insufficient" && ["no-input", "unknown-rule"].includes(row.replayStatus)) ||
           (flt === "unknown" &&
             layers.some((l) => l.status === "unknown-rule")) ||
@@ -526,6 +539,8 @@ function layerRow(id) {
       .join("") +
     '<td data-label="回放结果">' +
     layerStatus(row.replayStatus) +
+    (inputCheckOnly(row) ? '<small class="sub">仅输入对照</small>' : "") +
+    (row.setupOnly ? '<small class="sub">仅环境准备记录</small>' : "") +
     "</td></tr>"
   );
 }
@@ -535,6 +550,8 @@ function layerDetail(row, report) {
     facts([
       ["范围", row.kind === "app" ? "正常应用" : "公告场景"],
       ["回放结果", layerStates[row.replayStatus]],
+      ...(inputCheckOnly(row) ? [["范围说明", "仅检查正常输入，未取得该场景的策略命中记录。"]] : []),
+      ...(row.setupOnly ? [["范围说明", "仅有环境准备记录，没有可用于检测回放的输入。"]] : []),
       ...(row.kind === "app" ? [["完整应用测试", fastBehavior(row)]] : []),
       ...(row.uriReads ? [["健康检查 · URI 读取", fmt(row.uriReads.actual) + " 次，预期 " +
         fmt(row.uriReads.expected) + " 次"]] : []),
@@ -547,6 +564,7 @@ function layerDetail(row, report) {
             smoke: "Spring 对照",
             servlet: "Servlet 夹具",
             jetty: "Jetty 夹具",
+            archive_reads: "归档路径读取检查",
           }[k] +
           "耗时",
         fmt(t) + " 秒",
@@ -568,6 +586,11 @@ function layerDetail(row, report) {
           ["差异次数", fmt(l.differences)],
           ["来源及比较次数", layerSourceSummary(k, l) || "缺少输入"],
           ...(l.syntheticForm ? [["夹具自定义规则", "report_label"]] : []),
+          ...(l.syntheticRoute ? [["路径变更对照", "report_route · " +
+            (l.uriDifferences ? fmt(l.uriDifferences) + " 项差异" : "拒绝与放行均符合预期")]] : []),
+          ...(l.syntheticEncoding ? [["表单编码", "用上游两组测试中匹配的字段值检查 Servlet 读次数、编码和拒绝规则。"]] : []),
+          ...(l.sources["resource-path"] ? [["测试资源", "只回放上游通过的测试中记录的资源路径，未读取文件或反序列化对象。"]] : []),
+          ...(l.sources["archive-path"] ? [["归档路径", "仅把实测路径交给文件读取 Hook，未打开文件或启动应用。"]] : []),
           ...(l.outsideCatalogue
             ? [["目录外规则标识数量", fmt(l.outsideCatalogue)]]
             : []),
@@ -707,6 +730,7 @@ const options = {
     advisory: "公告场景",
     changed: "有比较差异",
     equal: "回放一致",
+    inputs: "仅正常输入对照",
     insufficient: "回放输入不足",
     unknown: "含未识别规则",
     event: "检测器 · 有存档命中输入",

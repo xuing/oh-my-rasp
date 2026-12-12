@@ -12,6 +12,8 @@ import time
 import tomllib
 import zipfile
 
+import archive_reads
+
 from offline_acceptance import DEADLINE, HERE, bounded_command, parse_policy_table, policy_key, read_bound, sha
 
 LINES = HERE.parents[1] / "java-agent/probes/lines.toml"
@@ -74,6 +76,16 @@ def matrix(args):
     failures = set()
     unknown = set()
     results = []
+    paths, owners = {}, {}
+    if getattr(args, "archive_reads", False):
+        for case, profile in pack.get("archive_reads", {}).items():
+            if case in cases:
+                observed = archive_reads.selected_paths(pack["detectors"], case, profile, cases[case])
+                owners[case] = set(observed)
+                paths.update(observed)
+        if not paths:
+            raise ValueError("No archived paths for the requested scope")
+    affected_reads = set()
     with tempfile.TemporaryDirectory(prefix="rasp-package-policy-") as tmp:
         work = Path(tmp)
         classes = work / "classes"
@@ -87,6 +99,8 @@ def matrix(args):
         newest = max(int(line["jdk"]) for line in lines)
         invoke([args.jdks / str(newest) / "bin/javac", "--release", "8", "-proc:none", "-cp", work / universal,
                 "-d", classes, HERE / "OfflinePolicy.java"])
+        if paths:
+            archive_reads.compile_reader(args.jdks / str(newest) / "bin/java", classes)
         for line in lines:
             names = [Path(line["jar"]).name]
             if not line.get("no_universal"):
@@ -105,14 +119,23 @@ def matrix(args):
                     if delta:
                         changes[key] = delta
                 failures.update(changes)
-                results.append(dict(line=line["id"], jdk=version, family=line["family"], package=name,
-                                    sha256=packages[name], comparisons=sum(map(len, table.values())), changes=changes))
+                result = dict(line=line["id"], jdk=version, family=line["family"], package=name,
+                              sha256=packages[name], comparisons=sum(map(len, table.values())), changes=changes)
+                if paths:
+                    engine = "primary" if line["family"] == "primary" else line["id"].removeprefix("java").split("-")[0]
+                    unexpected = archive_reads.evaluate(args.jdks / line["jdk"] / "bin/java", jar, classes, engine,
+                                                        paths, attached=True)
+                    affected_reads.update(k for k, ids in owners.items() if ids.intersection(unexpected))
+                    result["archive_reads"] = dict(comparisons=len(paths), rule=archive_reads.rule_id(engine),
+                                                   differences=unexpected)
+                results.append(result)
     missing = sorted(k for k, v in cases.items() if not v["observations"])
     return dict(pack_sha256=args.pack.stem, reference_sha256=pack["reference_sha256"], candidate_sha256=packages[universal],
                 registry_sha256=sha(registry_bytes), harness_sha256=sha((HERE / "OfflinePolicy.java").read_bytes()),
                 cases=len(cases), cases_without_inputs=missing, distinct_findings=len(keys),
                 cases_with_unknown_rules=sorted(k for k, v in cases.items() if unknown.intersection(v["observations"])),
-                affected_cases=sorted(k for k, v in cases.items() if failures.intersection(v["observations"])),
+                affected_cases=sorted(affected_reads | {k for k, v in cases.items() if failures.intersection(v["observations"])}),
+                archive_read_cases=sorted(owners), archive_reader_sha256=sha(archive_reads.DRIVER.read_bytes()) if paths else None,
                 results=results, seconds=round(time.monotonic() - started, 3))
 
 
@@ -122,10 +145,14 @@ def main():
     parser.add_argument("pack", type=Path)
     parser.add_argument("--candidate", type=Path, required=True, help="Sealed build directory including the line JARs")
     parser.add_argument("--jdks", required=True, type=Path, help="Directory containing JDKs by major version")
+    parser.add_argument("--archive-reads", action="store_true",
+                        help="Check every selected observed archive path on every native package and JDK")
     select = parser.add_mutually_exclusive_group()
     select.add_argument("--cohort", choices=("advisories", "applications", "all"), default="all")
     select.add_argument("--case", action="append", help="Select a case ID from the frozen pack (repeatable)")
-    result = matrix(parser.parse_args())
+    args = parser.parse_args()
+    args.jdks = args.jdks.resolve()
+    result = matrix(args)
     print(json.dumps(result, sort_keys=True))
     if result["affected_cases"]:
         return 1

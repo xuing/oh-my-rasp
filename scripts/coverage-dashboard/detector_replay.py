@@ -14,7 +14,7 @@ from coverage_data import valid_sha
 DRIVER = Path(__file__).with_name("ArchivedClassifiers.java")
 MAIN = "io.ohmyrasp.agent.backport.ArchivedClassifiers"
 KINDS = {"upload", "entity", "path", "read", "write", "naming", "type", "process-stack"}
-SOURCES = {"control", "test-class", "archive-read", "archived-event"}
+SOURCES = {"control", "test-class", "archive-read", "test-resource", "archived-event"}
 GAPS = {"unsupported", "incomplete", "missing", "shared", "mismatch"}
 RESULT = re.compile(r"-|[a-zA-Z0-9_]{1,160}")
 

@@ -113,6 +113,40 @@ class LayerViewTest(unittest.TestCase):
         self.store.refresh()
         return json.loads(self.store.snapshot[1])
 
+    def test_only_setup_receipts_with_no_inputs_are_labeled(self):
+        self.seed["cases"][self.case]["historical_runner"] = {"setup_output_verified": True}
+        self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
+        self.report["cases"][self.case]["replay_status"] = "no-input"
+        self.publish(self.report)
+        key = "advisory-" + script_id("activemq/java11.sh")
+        self.assertTrue(self.snapshot()["layerReports"][self.sha]["rows"][key]["setupOnly"])
+        self.seed["cases"][self.case]["observations"] = ["rule|"]
+        self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
+        self.publish(self.report)
+        self.assertFalse(self.snapshot()["layerReports"][self.sha]["rows"][key]["setupOnly"])
+
+    def test_archive_receipt_must_match_runtime_and_exact_input_set(self):
+        from detector_inputs import Corpus
+
+        phase, origin = "a" * 64, "b" * 64
+        self.seed["cases"][self.app]["phase_sha256"] = {"baseline": phase}
+        self.seed["archive_reads"] = {self.app: dict(java=17, paths=1, baseline_sha256=phase, classpath_sha256=origin)}
+        corpus = Corpus([self.app])
+        corpus.add(self.app, "file_sensitive_read", "archive-read", origin, "read", "/private/SECRET.jar", "-")
+        self.seed["detectors"] = corpus.document()
+        self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
+        row = self.report["cases"][self.app]
+        receipt = dict(engine="17", source_java=17, rule="java17_file_sensitive_read", comparisons=1, differences={})
+        row["archive_read_hook"] = receipt
+        row["layers"]["hook"].update(sources={"archive-path": 1}, rules=[receipt["rule"]])
+        self.publish(self.report)
+        self.assertNotIn("SECRET", json.dumps(self.snapshot()["layerReports"][self.sha]))
+        for field, value in (("engine", "primary"), ("source_java", 8), ("comparisons", 0),
+                             ("differences", {"unrelated": {}})):
+            row["archive_read_hook"] = {**receipt, field: value}
+            self.publish(self.report)
+            self.assertFalse(self.snapshot()["layerReports"])
+
     def test_latest_publication_replaces_the_screen_even_with_an_older_ledger_pin(self):
         self.store.data.default_candidate = self.sha
         self.publish(self.report)

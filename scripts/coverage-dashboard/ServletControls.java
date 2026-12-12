@@ -12,11 +12,13 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletRequestWrapper;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpServletResponseWrapper;
 
 /** Local, connection-free servlet controls. The same bytecode runs with and without the agent. */
 public final class ServletControls extends HttpServlet {
     private int calls;
     private String result;
+    private Request routed;
     private final RuntimeException sentinel = new IllegalStateException("report unavailable");
 
     private static <T> T empty(Class<T> type) {
@@ -28,9 +30,20 @@ public final class ServletControls extends HttpServlet {
         }));
     }
 
+    public static final class Response extends HttpServletResponseWrapper {
+        private int redirects;
+
+        Response() { super(empty(HttpServletResponse.class)); }
+
+        @Override public void sendRedirect(String location) {
+            if (location == null || location.isEmpty()) throw new IllegalArgumentException("missing redirect");
+            redirects++;
+        }
+    }
+
     public static final class Request extends HttpServletRequestWrapper {
         private final String method;
-        private final String uri;
+        private String uri;
         private final String label;
         private final String[] values;
         private final RuntimeException unavailable = new IllegalArgumentException("temporary form error");
@@ -61,7 +74,7 @@ public final class ServletControls extends HttpServlet {
             if (mapReads == 2 && ("single".equals(label) || "changing".equals(label))) {
                 values[0] = "requires-review";
             }
-            return Collections.singletonMap("label", values);
+            return Collections.singletonMap(label.startsWith("encoding-") ? "dummy" : "label", values);
         }
     }
 
@@ -73,6 +86,17 @@ public final class ServletControls extends HttpServlet {
     @Override protected void doPost(HttpServletRequest request, HttpServletResponse response) {
         calls++;
         Request form = (Request) request;
+        if (form.label.startsWith("encoding-")) {
+            String value = request.getParameterMap().get("dummy")[0];
+            String encoded = "dummy=" + java.net.URLEncoder.encode(value, StandardCharsets.UTF_8);
+            try {
+                result = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(encoded.getBytes(StandardCharsets.UTF_8)));
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new AssertionError(impossible);
+            }
+            return;
+        }
         if ("wrapped-null".equals(form.label)) {
             HttpServletRequestWrapper wrapper = new HttpServletRequestWrapper(request) {
                 @Override public Map<String, String[]> getParameterMap() {
@@ -103,18 +127,40 @@ public final class ServletControls extends HttpServlet {
     }
 
     private void measure(String id, String uri, String label) throws Exception {
-        boolean health = "health".equals(label);
-        Request request = new Request(health ? "HEAD" : "POST", uri, label);
+        boolean route = label.startsWith("route-");
+        boolean health = "health".equals(label) || route;
+        Request request;
+        if (label.startsWith("encoding-")) {
+            // This row carries a recorded form value, never a URI.
+            request = new Request("POST", "/reports", label);
+            request.values[0] = uri;
+        } else if (route) {
+            if (routed == null) routed = new Request("HEAD", uri, "health");
+            request = routed;
+            request.uriReads = 0;
+        } else {
+            request = new Request(health ? "HEAD" : "POST", uri, label);
+        }
         int before = calls;
         result = "-";
         // The controller reads once before handing off to HttpServlet.service.
         if (health && !request.getRequestURI().equals(uri)) throw new AssertionError("URI changed");
+        // The controller can run application code between selecting the route and entering service.
+        // Use the same request object for both directions of the change.
+        if (route) request.uri = "route-denied".equals(label) ? "/reports/approval" : "/services";
+        Response response = new Response();
         try {
-            service((ServletRequest) request, (ServletResponse) empty(HttpServletResponse.class));
+            service((ServletRequest) request, (ServletResponse) response);
         } catch (RuntimeException ex) {
             if (ex == sentinel) result = "same-exception";
             else if (ex.getClass().getName().equals("io.ohmyrasp.agent.hook.OhMyRaspBlockException")) result = "blocked";
             else result = "unexpected-exception";
+        }
+        if ("blocked".equals(result)) {
+            // A deferred denial interrupts the active callback after sending the block response.
+            if (response.redirects != 1) result = "wrong-redirect-count";
+        } else if (response.redirects != 0) {
+            result = response.redirects == 1 && "-".equals(result) ? "redirected" : "unexpected-redirect";
         }
         System.out.println("CONTROL\t" + id + "\t" + (calls - before) + "\t"
             + (health ? request.uriReads : request.mapReads) + "\t" + result);

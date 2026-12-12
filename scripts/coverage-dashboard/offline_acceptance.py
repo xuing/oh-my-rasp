@@ -16,6 +16,7 @@ import time
 
 import acceptance_diff
 import acceptance_layers
+import archive_reads
 import cohort_audit
 import detector_replay
 import servlet_controls
@@ -298,7 +299,9 @@ def check(args):
     if compare and (args.case or args.rule):
         raise ValueError("Cross-build comparison requires the complete pack")
     previous = acceptance_diff.previous(compare) if compare else None
-    if getattr(args, "publish", False) and (args.case or args.rule or "detectors" not in fixture):
+    publish = getattr(args, "publish", False)
+    store_report = publish or getattr(args, "seal", False)
+    if store_report and (args.case or args.rule or "detectors" not in fixture):
         raise ValueError("Only a full layered check can be published")
     timings = {}
     mark = time.monotonic()
@@ -310,6 +313,9 @@ def check(args):
             store = pack_folder.parent.parent.parent.parent / "jvm-evidence"
         servlet = servlet_controls.replay(args.java, jar, fixture["servlet"], store, cases, args.rule)
     timings["servlet"] = round(time.monotonic() - mark, 3)
+    mark = time.monotonic()
+    archive_hooks = archive_reads.replay(args.java, jar, fixture, cases, args.rule)
+    timings["archive_reads"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
     classifiers, details = detector_replay.replay(args.java, jar, fixture, cases, args.rule,
                                                   include_unassigned=not args.case)
@@ -416,6 +422,8 @@ def check(args):
             rule=jetty_fixture.RULE, comparisons=len(jetty["expected"]), differences=hook_differences,
             expected_events=jetty["expected_events"], candidate_events=emitted,
             driver_sha256=sha(jetty_fixture.DRIVER.read_bytes()))
+    for name, receipt in archive_hooks.items():
+        results[name]["archive_read_hook"] = receipt
     acceptance_layers.combine(results, changes, classifiers, servlet)
     replay_counts = Counter(row["replay_status"] for row in results.values())
     report = dict(replay_counts=dict(replay_counts), gate=args.gate, candidate_sha256=digest, reference_sha256=fixture["reference_sha256"],
@@ -438,10 +446,13 @@ def check(args):
         checksum, before = previous
         report["comparison"] = dict(acceptance_diff.compare(before, report), previous_report_sha256=checksum)
     data = cohort_audit.encode(report)
-    if getattr(args, "publish", False):
-        acceptance_layers.publish(report, jar, data)
+    if store_report:
+        acceptance_layers.publish(report, jar, data, current=publish)
     if getattr(args, "summary", False):
-        print(json.dumps(acceptance_layers.summary(report), indent=2, sort_keys=True))
+        summary = acceptance_layers.summary(report)
+        if store_report:
+            summary["report_sha256"] = sha(data)
+        print(json.dumps(summary, indent=2, sort_keys=True))
     else:
         print(data.decode(), end="")
     if details.get("changes"):
@@ -476,7 +487,9 @@ def main():
                      help="Universal JAR to test (default: local universal build output, no rebuild)")
     run.add_argument("--summary", action="store_true", help="Print a compact summary without raw case data")
     run.add_argument("--compare-to", type=Path, help="Highlight differences from a sealed full report or latest-layers.json")
-    run.add_argument("--publish", action="store_true", help="Save the full report and update the local dashboard")
+    output = run.add_mutually_exclusive_group()
+    output.add_argument("--publish", action="store_true", help="Save the full report and update the local dashboard")
+    output.add_argument("--seal", action="store_true", help="Save an immutable comparison reference without changing the dashboard")
     run.add_argument("--jvm-store", type=Path, help="Retained JVM object store for servlet API dependencies")
     run.add_argument("--base", default="HEAD", help="Compare the worktree to this revision for --changed")
     run.add_argument("--gate", choices=("behavior", "replay", "detector", "hook"), default="behavior",
