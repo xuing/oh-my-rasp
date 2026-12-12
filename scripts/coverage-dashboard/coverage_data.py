@@ -15,6 +15,7 @@ import tomllib
 from pathlib import Path
 
 import gradle_observations
+import layer_view
 import rule_retention
 import handoff_outcomes
 import application_observations
@@ -535,6 +536,11 @@ class DashboardData:
         self.junit_seals = {}
         self.observations = application_observations.Observations()
         self.handoff = handoff_outcomes.Handoff()
+        self.layers = handoff_outcomes.Handoff(
+            lambda p, a, t: layer_view.read(
+                p, a, t, app_states=VERDICTS, run_states=STATUS
+            )
+        )
         self.gradle = handoff_outcomes.Handoff(gradle_observations.project)
         self.retention = handoff_outcomes.Handoff(self.rule_retention_view)
         self.parser_stamp = None
@@ -580,6 +586,7 @@ class DashboardData:
             if not folder.is_dir() or any(folder.glob("catalogue-*.json")) or any(folder.glob("hosted-rule-cases-*.json"))
         ]
         gradle = self.candidate_files("*/checks/gradle-native-identities/*/*.json")
+        layer_pointers = self.candidate_files("*/checks/offline-acceptance/latest-layers.json")
         others = self.candidate_files("fix*/corpus-progress.json")
         summaries = runner_summaries(self.archive, self.report_dirs)
         index = self.archive / "jvm-evidence/index.sqlite3"
@@ -620,6 +627,8 @@ class DashboardData:
             *sorted(self.retention.watched),
             *gradle,
             *sorted(self.gradle.watched),
+            *layer_pointers,
+            *sorted(self.layers.watched),
             *sorted(self.observations.watched),
             *comparisons,
             *(p for f in comparisons for p in sorted(f.parent.glob("original-*.json"))),
@@ -646,6 +655,7 @@ class DashboardData:
             handoff,
             retention,
             gradle,
+            layer_pointers,
         )
 
     def build(self, sources):
@@ -662,6 +672,7 @@ class DashboardData:
             handoff,
             retention,
             gradle,
+            layer_pointers,
         ) = sources
         parser_stamp = (
             stamp(self.repo / "java-agent/acceptance/corpus/run.py"),
@@ -849,6 +860,18 @@ class DashboardData:
                 continue
             offline_policies[sha] = view
             candidates.setdefault(sha, {})
+        reports, bad_layers = self.layers.collect(layer_pointers, self.archive, stamp)
+        layer_views = {}
+        for sha, report in reports.items():
+            try:
+                reference = bindings.get(report["referenceSha"])
+                names = reference.names if reference else official | set(repo_workloads)
+                layer_views[sha] = layer_view.project(report, names, cases, aliases, script_id)
+                candidates.setdefault(sha, {})
+            except ValueError:
+                bad_layers += 1
+        if bad_layers:
+            notices.append("有快速验收报告与候选 JAR 或参考包不匹配，或报告数据无效。")
         if fingerprint and verifier != fingerprint():
             raise ValueError("raw verifier changed during refresh")
         if not default and candidates:
@@ -872,6 +895,7 @@ class DashboardData:
             "policyComparisons": offline_policies,
             "handoffCases": old_tests,
             "retainedRuleCases": retained,
+            "layerReports": layer_views,
             "default": default,
             "scope": scope,
             "warnings": notices,

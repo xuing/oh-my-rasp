@@ -14,7 +14,10 @@ import sys
 import tempfile
 import time
 
+import acceptance_layers
 import cohort_audit
+import detector_replay
+import servlet_controls
 import jetty_fixture
 from coverage_data import KEY, RUN, workloads
 import policy_comparison
@@ -269,27 +272,51 @@ def check(args):
     same = digest == fixture["reference_sha256"]
     samples = fixture.get("samples", {})
     cases = dict(fixture["cases"])
+    revision, paths, priority = None, [], []
+    if getattr(args, "changed", False):
+        revision, paths = acceptance_layers.changed_files(args.base)
+        priority = acceptance_layers.impact(fixture, paths)
     if args.case:
         available = {**cases, **samples}
         cases = {key: available[key] for key in args.case}
     jetty = fixture.get("jetty")
     check_jetty = jetty and jetty_fixture.CASE in cases and args.rule in (None, jetty_fixture.RULE, "writeFile_script", "file_script_write")
     if args.rule:
+        extended = acceptance_layers.for_rule(fixture, args.rule)
         matching = {k for k, outcomes in fixture["expected"].items()
                     if k.partition("|")[0] == args.rule or outcomes["0"][1] == args.rule}
         cases = {name: dict(case, observations=[k for k in case["observations"] if k in matching])
                  for name, case in cases.items() if matching.intersection(case["observations"])
-                 or (check_jetty and name == jetty_fixture.CASE)}
+                 or name in extended or (check_jetty and name == jetty_fixture.CASE)}
         if not cases:
             raise ValueError("No retained observation for the requested rule")
+    if not cases:
+        raise ValueError("No selected cases")
+    if getattr(args, "publish", False) and (args.case or args.rule or "detectors" not in fixture):
+        raise ValueError("Only a full layered check can be published")
+    timings = {}
+    mark = time.monotonic()
+    servlet = {}
+    if fixture.get("servlet"):
+        store = getattr(args, "jvm_store", None) or args.pack.resolve().parents[4] / "jvm-evidence"
+        servlet = servlet_controls.replay(args.java, jar, fixture["servlet"], store, cases, args.rule)
+    timings["servlet"] = round(time.monotonic() - mark, 3)
+    mark = time.monotonic()
+    classifiers, details = detector_replay.replay(args.java, jar, fixture, cases, args.rule)
+    timings["classifier"] = round(time.monotonic() - mark, 3)
+    mark = time.monotonic()
     keys = {key for case in cases.values() for key in case["observations"]}
     current = policy_table(args.java, jar, keys)
+    timings["policy"] = round(time.monotonic() - mark, 3)
+    mark = time.monotonic()
     smoke = fixture["smoke"] if "app/spring-boot" in cases else {}
     if args.rule and args.rule != "request_default_credential":
         smoke = {}
     observed = classify_smoke(args.java, jar, smoke)
     classifier_changes = {key: {"reference": expected, "candidate": observed[key]}
                           for key, expected in smoke.items() if observed[key] != expected}
+    timings["smoke"] = round(time.monotonic() - mark, 3)
+    mark = time.monotonic()
     hook_differences = []
     hook_events_changed = False
     if check_jetty:
@@ -298,6 +325,7 @@ def check(args):
         for i, (expected, actual) in enumerate(zip(jetty["expected"], outcomes, strict=True)):
             if actual != expected:
                 hook_differences.append(dict(write=i + 1, expected=expected, candidate=actual))
+    timings["jetty"] = round(time.monotonic() - mark, 3)
     if sha(jar.read_bytes()) != digest:
         raise ValueError("Candidate JAR changed during replay")
     changes = {key: {i: {"reference": fixture["expected"][key][i], "candidate": v}
@@ -378,6 +406,7 @@ def check(args):
             rule=jetty_fixture.RULE, comparisons=len(jetty["expected"]), differences=hook_differences,
             expected_events=jetty["expected_events"], candidate_events=emitted,
             driver_sha256=sha(jetty_fixture.DRIVER.read_bytes()))
+    acceptance_layers.combine(results, changes, classifiers, servlet)
     replay_counts = Counter(row["replay_status"] for row in results.values())
     report = dict(replay_counts=dict(replay_counts), gate=args.gate, candidate_sha256=digest, reference_sha256=fixture["reference_sha256"],
                   harness_sha256=sha((HERE / "OfflinePolicy.java").read_bytes()),
@@ -387,9 +416,22 @@ def check(args):
                   changes={k: v for k, v in changes.items() if v}, cases=results)
     if "application_history_archive_sha256" in fixture:
         report["application_history_archive_sha256"] = fixture["application_history_archive_sha256"]
-    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
-    if replay_counts["changed"]:
-        return 1
+    report.update(layers_schema=1, timings=timings, classifiers=details,
+                  selection="rule" if args.rule else "case" if args.case else "all",
+                  layer_counts={name: dict(Counter(v["layers"][name]["status"] for v in results.values()))
+                                for name in ("policy", "detector", "hook")})
+    if revision:
+        report["impact"] = dict(base=revision, changed_files=len(paths), priority=priority, checked=len(results))
+    data = cohort_audit.encode(report)
+    if getattr(args, "publish", False):
+        acceptance_layers.publish(report, jar, data)
+    if getattr(args, "summary", False):
+        print(json.dumps(acceptance_layers.summary(report), indent=2, sort_keys=True))
+    else:
+        print(data.decode(), end="")
+    status = acceptance_layers.gate(results, args.gate)
+    if status is not None:
+        return status
     if args.gate == "replay":
         return 2 if replay_counts["no-input"] or replay_counts["unknown-rule"] else 0
     if any(v["behavior"] not in MATCHED | {"unverified"} for v in results.values()):
@@ -413,10 +455,17 @@ def main():
                                 "1 = changed projection or failing measured behavior, 2 = insufficient evidence "
                                 "for the selected gate, 3 = invalid input, timeout or unavailable harness.")
     run.add_argument("pack", type=Path)
-    run.add_argument("--jar", required=True, type=Path)
-    run.add_argument("--gate", choices=("behavior", "replay"), default="behavior",
-                     help="Require measured behavior (default) or compare retained inputs only")
+    run.add_argument("--jar", type=Path, default=HERE.parents[1] / "java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar",
+                     help="Universal JAR to test (default: local universal build output, no rebuild)")
+    run.add_argument("--summary", action="store_true", help="Print a compact summary without raw case data")
+    run.add_argument("--publish", action="store_true", help="Save the full report and update the local dashboard")
+    run.add_argument("--jvm-store", type=Path, help="Retained JVM object store for servlet API dependencies")
+    run.add_argument("--base", default="HEAD", help="Compare the worktree to this revision for --changed")
+    run.add_argument("--gate", choices=("behavior", "replay", "detector", "hook"), default="behavior",
+                     help="Require measured behavior (default), replayable inputs, complete detector inputs or hook evidence")
     selection = run.add_mutually_exclusive_group()
+    selection.add_argument("--all", action="store_true", help="Check every formal case (default)")
+    selection.add_argument("--changed", action="store_true", help="Identify likely affected cases and check the full set")
     selection.add_argument("--rule", help="Select comparisons for one observed rule or canonical ID")
     selection.add_argument("--case", action="append", help="app/NAME, advisory/NAME or sample/APP/RUN (repeatable)")
     for cmd in (make, run):
@@ -446,6 +495,6 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["_check"]:
             sys.argv[1] = "check"
         sys.exit(main())
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as exc:
         print(f"Offline acceptance unavailable: {exc}", file=sys.stderr)
         sys.exit(3)

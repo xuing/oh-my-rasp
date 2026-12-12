@@ -295,6 +295,7 @@ input {
   font-size: 12px;
   padding: 0 18px 10px;
 }
+.layer-table { min-width: 580px; }
 .tablewrap {
   overflow-x: auto;
 }

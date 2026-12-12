@@ -106,6 +106,43 @@ Use a full JDK capable of loading the agent classes and running Java source file
 The default behavior gate requires a passing paired result for every selected case. The [command](offline_acceptance.py) lists its time limit and exit codes in `check --help`. The JSON distinguishes changed results, missing evidence and agreement. Freshly observed findings, hooks and application side effects require additional evidence when the candidate changes.
 
 
+### Exercise the packaged classifiers and servlet hooks
+
+[Prepare a detector pack](detector_inputs.py) from a frozen policy pack. Pass the original application archive after [adding application history](#include-findings-from-the-original-application-runs). The servlet option uses the [pinned servlet APIs](../../java-agent/probes/common/servlet_fixture.py) from the JVM object store and the smoke and supplemental measurements in the pack.
+
+```sh
+layered=$(python3 scripts/coverage-dashboard/detector_inputs.py "$pack" \
+  --candidate "$REFERENCE_CANDIDATE_DIR" --archive "$CORPUS_TAR_ZST" \
+  --logs "$LOCAL_ADVISORY_LOGS" --handoff-jar "$HANDOFF_JAR" \
+  --java "$JDK_BIN/java" --servlet)
+python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" --all --gate replay --summary
+python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" --changed --base HEAD --summary
+python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" --rule file_sensitive_read --gate detector
+python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" --case app/jetty --gate hook
+```
+
+Only use trusted local JARs. The default JAR is the existing universal build output in the checkout. The checker never builds an agent. The reported SHA identifies the code actually exercised. Use a full JDK capable of loading the primary agent. The backport classifiers run on that JDK using their packaged line descriptors. Native-JDK policy comparisons have [their own command](#check-the-packaged-policies-on-the-supported-jdks).
+
+Preparation keeps the original pack intact. It stores raw advisory streams under the reference candidate's private object directory. For repeat preparation use `--reuse "$layered"` in place of `--logs` to read the exact same objects. The detector inputs include local data such as application paths. Keep the packs, reports and objects off Git. A check reads only its pack, the supplied JAR, the repository harness and any pinned servlet API objects. Use `--jvm-store` when the JVM archive is outside the standard project layout.
+
+The JSON separates observations by the code they exercise.
+
+| Source | Evidence boundary |
+|---|---|
+| `finding` | Policy on a previously classified finding. |
+| `archived-event` | A [literal classifier](ArchivedClassifiers.java) receives the relevant preserved field. Type names, protected path locations, naming schemes and URI normalization each cover a predicate. The reader never deserializes recorded classes or opens the recorded files or destinations. |
+| `archive-read` | Negative path checks on archive files observed open in unprotected JVMs. |
+| `test-class` and `control` | Negative controls constructed from passing test class names and ordinary constants. A class name in a test report says nothing about whether the application deserialized that type. |
+| `smoke` | The Spring Boot classifier controls described above. |
+| `servlet` | Standalone [servlet controls](ServletControls.java) compare callbacks, getter counts, returned values and exception identity across uninstrumented and instrumented JVMs. An explicit test policy must deny its selected report and emit the expected event. A hand-dispatched health request checks the extra URI read. These fixtures do not run the original applications. |
+| `fixture-write` | Jetty lifecycle write decisions and the emitted event sequence. |
+
+A historical advisory stream must match the complete rule, basis, action and count inventory. Shared, missing, mismatched, incomplete and unsupported evidence stays visible in `gaps`. URI projections that the independently pinned handoff JAR cannot reproduce stay in the pack's `historical_paths.rejected` and supply no positive comparison. Candidate outputs never set the oracle. Each input is keyed by line, predicate and literal. The JVM evaluates each unique input once. Layer counts describe case bindings, while `archived_event_occurrences` preserves repeated observations.
+
+Every gate fails on an observed difference. The detector gate also requires substantive classifier inputs with no known event gaps for every selected case. The hook gate requires a measured hook control for each case. The replay gate retains its historical scope, so matching constructed controls alone cannot replace a missing finding. A replay match never grants a paired application result to a different JAR. With `--changed`, the `impact.priority` list highlights likely affected cases and the whole formal pack still runs to catch cross-rule effects. Use `--summary` for a short result, or omit it for the full comparison.
+
+To update the local **快速验收** tab add `--publish` to a full check on a content-addressed candidate. Publication writes a digest-named report and atomically replaces the local pointer even for a measured failure. Invalid input or a partial selection cannot publish. The dashboard validates the pointer, report bytes, candidate JAR, reference pack and roster, then exposes only coverage metadata. Existing formal verdicts remain separate.
+
 ### Compare archived Gradle test identities
 
 Use [the Gradle comparison](gradle_identities.py) when XML display names differ. It opens the sealed Gradle binary results and JUnit XML for both arms of the same run. Its reader runs inside the locally installed Gradle image pinned in the agent Dockerfile. Supply `--gradle-home` to use a trusted installation that matches the writer inside that image. The only workload inputs mounted in the reader are the result stores. No target application runs.

@@ -1,0 +1,151 @@
+"""Combine independent offline observations without inferring missing application behavior."""
+from collections import Counter
+from pathlib import Path
+import subprocess
+
+from cohort_audit import digest, encode
+import detector_replay
+import jetty_fixture
+import project_storage
+import servlet_controls
+
+HERE = Path(__file__).resolve().parent
+
+
+def layer(sources, changed, rules, unknown=False):
+    n = sum(sources.values())
+    if not 0 <= changed <= n:
+        raise ValueError("Invalid layer comparison count")
+    status = "changed" if changed else "unknown-rule" if unknown else "equal" if n else "no-input"
+    return dict(status=status, comparisons=n, differences=changed, rules=sorted(set(rules)), sources=dict(sources))
+
+
+def combine(results, changes, classifier, servlet):
+    for name, row in results.items():
+        count = row["comparisons"]
+        policy = layer({"finding": count} if count else {}, sum(len(changes[k]) for k in row["changed_pairs"]),
+                       row["rules"], bool(row.get("unknown_pairs")))
+        measured = classifier.get(name, {})
+        sources = Counter(measured.get("sources", {}))
+        labels = list(measured.get("rules", []))
+        changed = len(measured.get("changed", []))
+        row["gaps"] = measured.get("gaps", {})
+        if measured:
+            row["classifier_changed_inputs"] = measured["changed"]
+            row["archived_event_occurrences"] = measured["occurrences"]
+        smoke = row.get("credential_classifier", {})
+        if smoke.get("comparisons"):
+            sources["smoke"] = smoke["comparisons"]
+            changed += smoke["changed"]
+            labels.append("request_default_credential")
+        detector = layer(sources, changed, labels)
+        sources, labels, changed = {}, [], 0
+        writes = row.get("fixture_write_hook")
+        if writes:
+            sources["fixture-write"] = writes["comparisons"] + 1
+            labels.append(writes["rule"])
+            changed += len(writes["differences"]) + (writes["expected_events"] != writes["candidate_events"])
+        if name in servlet:
+            row["servlet_controls"] = servlet[name]
+            runs = list(servlet[name]["namespaces"].values())
+            sources["servlet"] = sum(v["comparisons"] for v in runs)
+            changed += sum(len(v["differences"]) for v in runs)
+            if name == servlet_controls.FORM:
+                labels.append(servlet_controls.RULE)
+        hook = layer(sources, changed, labels)
+        row["layers"] = dict(policy=policy, detector=detector, hook=hook)
+        # A derived negative control does not supply the missing historical finding.
+        if any(item["differences"] for item in row["layers"].values()):
+            row["replay_status"] = "changed"
+        elif row["replay_status"] == "no-input" and (hook["comparisons"] or detector["sources"].get("archived-event")):
+            row["replay_status"] = "equal"
+
+
+def gate(results, name):
+    """Strict, independent gates. A changed covered comparison always fails the batch."""
+    if any(v["replay_status"] == "changed" for v in results.values()):
+        return 1
+    if name in ("detector", "hook"):
+        for row in results.values():
+            summary = row["layers"][name]
+            if summary["status"] != "equal" or row.get("unknown_pairs"):
+                return 2
+            if name == "detector" and (row["gaps"] or not (summary["sources"].keys() - {"control", "test-class"})):
+                return 2
+        return 0
+    return None
+
+
+def for_rule(fixture, rule):
+    matches = detector_replay.select(fixture, rule)
+    selected = {name for name, item in fixture.get("detectors", {}).get("cases", {}).items()
+                if any(matches(check[1]) for check in item["checks"]) or any(matches(gap[0]) for gap in item["gaps"])}
+    if rule == servlet_controls.RULE and servlet_controls.FORM in fixture.get("servlet", {}).get("cases", {}):
+        selected.add(servlet_controls.FORM)
+    return selected
+
+
+def changed_files(base):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", HERE.parents[1], *args], text=True, timeout=5)
+    revision = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
+    paths = git("diff", "--no-renames", "-z", "--name-only", revision, "--")
+    paths += git("ls-files", "-z", "--others", "--exclude-standard")
+    return revision, sorted(set(paths.split("\0")) - {""})
+
+
+def impact(fixture, paths):
+    """Rank likely affected rows. These hints never exclude another case from the gate."""
+    names = set()
+    for path in paths:
+        filename = Path(path).name
+        if path.startswith("java-agent/rules/cases/") and filename.endswith(".toml"):
+            rule = Path(filename).stem
+            names.update(for_rule(fixture, rule))
+            matches = detector_replay.select(fixture, rule)
+            names.update(name for name, row in fixture["cases"].items()
+                         if any(matches(key.partition("|")[0]) for key in row["observations"]))
+        elif filename in ("StreamTypeNames.java", "BeanShellTypes.java"):
+            names.update(for_rule(fixture, "deserialization_gadget_class"))
+        elif filename in ("HostReadPath.java", "HostFileSystem.java"):
+            names.update(for_rule(fixture, "file_sensitive_read"))
+        elif filename in ("ScriptFileWrite.java", "ContainerDeployment.java"):
+            names.update(for_rule(fixture, "writeFile_script"))
+            names.add(jetty_fixture.CASE)
+        elif "Servlet" in filename or filename in ("RequestHooks.java", "BackportRequestHooks.java", "AccessorReceivers.java"):
+            names.update(fixture.get("servlet", {}).get("cases", {}))
+            names.add(jetty_fixture.CASE)
+    return sorted(names.intersection(fixture["cases"]))
+
+
+def publish(report, jar, data):
+    """Only a full check against a sealed candidate may update the dashboard pointer."""
+    from recover_advisory_inputs import save
+    if (report["selection"] != "all" or jar.name != "ohmyrasp-agent-all.jar"
+            or jar.parent.name != "sha256-" + report["candidate_sha256"]
+            or project_storage.file_digest(jar) != report["candidate_sha256"]):
+        raise ValueError("Publication requires a full check of a content-addressed candidate")
+    folder = jar.parent / "checks/offline-acceptance"
+    project_storage.guard_output(folder, "candidates")
+    reference = jar.parent.parent / ("sha256-" + report["reference_sha256"]) / "checks/offline-acceptance"
+    pack = reference / (report["pack_sha256"] + ".json")
+    if project_storage.file_digest(pack) != report["pack_sha256"]:
+        raise ValueError("Missing or corrupt dashboard evidence pack")
+    checksum = digest(data)
+    save(folder / ("layers-" + checksum + ".json"), data)
+    save(folder / "latest-layers.json", encode(dict(schema=1, report_sha256=checksum)))
+
+
+def summary(report):
+    """Display rule and case IDs only. The immutable report carries the evidence details."""
+    rows = report["cases"]
+    view = {key: report[key] for key in ("gate", "candidate_sha256", "pack_sha256", "seconds", "layer_counts",
+                                        "behavior_counts", "replay_counts", "timings")}
+    view["cases"] = len(rows)
+    view["classifier_inputs"] = report["classifiers"].get("distinct_inputs", 0)
+    view["differences"] = {k: {name: layer["differences"] for name, layer in row["layers"].items()
+                               if layer["differences"]} for k, row in rows.items() if row["replay_status"] == "changed"}
+    view["cases_with_classifier_gaps"] = sum(bool(row["gaps"]) for row in rows.values())
+    if "impact" in report:
+        view["impact"] = report["impact"]
+    return view

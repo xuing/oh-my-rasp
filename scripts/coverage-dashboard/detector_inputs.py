@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""Add source-bound classifier inputs to a frozen pack without invoking the candidate."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+
+from cohort_audit import encode
+from coverage_data import KEY, RUN, valid_sha
+from offline_acceptance import read_bound, sha
+import detector_replay
+import project_storage
+import servlet_controls
+from recover_advisory_inputs import save
+
+# Each adapter accepts one literal, never a program, object graph or request body.
+# The Java reader has no facility for executing the strings it receives.
+FIELDS = {
+    "file_script_write": ("write", "path"),
+    "file_sensitive_read": ("read", "path"),
+    "deserialization_gadget_class": ("type", "class"),
+    "request_path_confusion": ("path", "uri"),
+    "jndi_remote_lookup": ("naming", "lookup"),
+    "xxe_external_entity_protocol": ("entity", "entity"),
+    "fileUpload_multipart_script": ("upload", "filename"),
+    "fileUpload_multipart_html": ("upload", "filename"),
+    "fileUpload_path_traversal": ("upload", "filename"),
+}
+BINARY_NAME = re.compile(r"[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)+")
+PREFIX = re.compile(r"java(8|11|17)_")
+CONTROLS = {
+    "path": "/reports/monthly",
+    "write": "/reports/monthly.csv",
+    "upload": "monthly.csv",
+    "naming": "java:comp/env/reports",
+    "entity": "report relative-catalog.xml",
+    "type": "org.example.MonthlyReport",
+    "read": "/reports/monthly.csv",
+}
+
+
+def project(event):
+    """Project only the input of a particular predicate, with an independent expected result."""
+    rule = event["algorithm"]
+    family = PREFIX.sub("", rule, count=1) if PREFIX.match(rule) else rule
+    if family not in FIELDS:
+        return "unsupported"
+    kind, field = FIELDS[family]
+    details = event.get("details") or {}
+    # BodyEvidence.operand is only a field name and character count.
+    value = details.get(field)
+    if (not isinstance(value, str) or not 0 < len(value) < 1200
+            or any(s in value.lower() for s in ("...", "***", "[redacted]", "<redacted>", "\0", "\n", "\r"))):
+        return "incomplete"
+    expected = rule
+    if kind == "path":
+        # The log stores the request path and the normalized match. Never supply
+        # the expected match as part of the argument to the classifier.
+        if value.count(" -> ") != 1:
+            return "incomplete"
+        value, matched = value.split(" -> ")
+        if not value.startswith("/") or not matched:
+            return "incomplete"
+        expected = sha(matched.encode())
+    elif kind == "type":
+        if not BINARY_NAME.fullmatch(value):
+            return "incomplete"
+        expected = "listed"
+    elif kind == "read":
+        if not value.startswith("/") or details.get("decision_basis") not in (None, "normalized_read_location"):
+            return "incomplete"
+        expected = "protected"
+    elif kind == "entity":
+        if not re.fullmatch(r"\S+ \S.*", value):
+            return "incomplete"
+    elif kind == "naming" and "://" not in value:
+        return "incomplete"
+    return kind, value, expected
+
+
+class Corpus:
+    """Deduplicate JVM work while retaining every case, source digest and event multiplicity."""
+    def __init__(self, names):
+        self.inputs = {}
+        self.by_case = {key: Counter() for key in names}
+        self.gaps = {key: Counter() for key in names}
+
+    def add(self, name, rule, source, digest, kind, value, expected):
+        prefix = PREFIX.match(rule)
+        line = prefix[1] if prefix else "17"  # one shared implementation for unprefixed predicates
+        args = [line, kind, value]
+        key = sha(encode(args))
+        item = [*args, expected]
+        if self.inputs.setdefault(key, item) != item:
+            raise ValueError("Conflicting independent outcomes for a classifier input")
+        self.by_case[name][key, rule, source, digest] += 1
+
+    def events(self, name, rows, digest):
+        for event in rows:
+            rule = event["algorithm"]
+            sample = project(event)
+            if isinstance(sample, str):
+                self.gaps[name][rule, sample] += 1
+                continue
+            self.add(name, rule, "archived-event", digest, *sample)
+
+    def document(self):
+        cases = {}
+        for name, checks in sorted(self.by_case.items()):
+            controls = {(rule, self.inputs[key][1]) for key, rule, source, _ in checks if source == "archived-event"}
+            for rule, kind in sorted(controls):
+                value = CONTROLS[kind]
+                self.add(name, rule, "control", sha(encode([kind, value])), kind, value, "-")
+            cases[name] = dict(checks=[[*key, n] for key, n in sorted(checks.items())],
+                               gaps=[[*key, n] for key, n in sorted(self.gaps[name].items())])
+        return dict(schema=1, inputs=self.inputs, cases=cases)
+
+
+def detections(raw):
+    for line in raw.splitlines():
+        if line.strip():
+            event = json.loads(line)
+            if event.get("event") == "ohmyrasp-detection" or event.get("kind") == "detection":
+                yield event
+
+
+def test_classes(corpus, case, raw):
+    # Test class names are constructed negative controls. No claim that a test deserialized them.
+    names = {key.partition("#")[0] for key, result in json.loads(raw).items() if result == "passed" and "#" in key}
+    digest = sha(raw)
+    for name in sorted(names):
+        if BINARY_NAME.fullmatch(name):
+            corpus.add(case, "deserialization_gadget_class", "test-class", digest, "type", name, "-")
+
+
+def historical_apps(pack, archive, corpus):
+    """Use the same compressed bytes as the application history, with per-stream digest checks."""
+    apps = {k: v["historical_application"] for k, v in pack["cases"].items() if k.startswith("app/")}
+    wanted = {(name, "block/events.jsonl") for name in apps}
+    historical_controls = {name for name in apps if not pack["cases"][name].get("paired")}
+    wanted.update((name, path) for name in historical_controls for path in ("baseline/tests.json", "baseline/summary.json"))
+    with archive.open("rb") as source:
+        if project_storage.file_digest(archive) != pack["application_history_archive_sha256"]:
+            raise ValueError("Unexpected application archive")
+        with subprocess.Popen(["zstd", "-qdc"], stdin=source, stdout=subprocess.PIPE) as proc:
+            with proc.stdout, tarfile.open(fileobj=proc.stdout, mode="r|") as members:
+                for member in members:
+                    parts = member.name.split("/")
+                    if len(parts) != 5 or parts[:2] != ["logs", "corpus"]:
+                        continue
+                    case, field = "app/" + parts[2], "/".join(parts[3:])
+                    if case not in apps or field not in ("block/events.jsonl", "baseline/tests.json", "baseline/summary.json"):
+                        continue
+                    if field.startswith("baseline/") and case not in historical_controls:
+                        continue
+                    if not member.isfile() or (case, field) not in wanted:
+                        raise ValueError("Unexpected or duplicate application archive member")
+                    wanted.remove((case, field))
+                    raw = members.extractfile(member).read()
+                    if field == "block/events.jsonl":
+                        if sha(raw) != apps[case]["events_sha256"]:
+                            raise ValueError("Changed application events")
+                        corpus.events(case, detections(raw), sha(raw))
+                    elif field == "baseline/summary.json":
+                        info = json.loads(raw)
+                        if (info["ref"] != apps[case]["upstream_commit"] or info["app"] != parts[2]
+                                or info["arm"] != "baseline"):
+                            raise ValueError("Unrelated baseline application")
+                    else:
+                        test_classes(corpus, case, raw)
+            if proc.wait():
+                raise ValueError("Incomplete compressed application archive")
+        if wanted or project_storage.file_digest(archive) != pack["application_history_archive_sha256"]:
+            raise ValueError("Changed or incomplete application archive")
+
+
+def measured_apps(pack, store, corpus):
+    for case, row in {**pack["cases"], **pack.get("samples", {})}.items():
+        if not row.get("paired"):
+            continue
+        name = case.split("/")[1]
+        if not KEY.fullmatch(name) or not RUN.fullmatch(row["run"]):
+            raise ValueError("Invalid application path")
+        root = store / row["run"] / name
+        for arm, digest in row["phase_sha256"].items():
+            if arm not in ("baseline", "block"):
+                raise ValueError("Invalid arm")
+            phase = root / arm
+            files = json.loads(read_bound(phase / "files.json", digest))
+            if arm == "block":
+                if "events.jsonl" in files:
+                    raw = read_bound(phase / "events.jsonl", files["events.jsonl"])
+                    corpus.events(case, detections(raw), sha(raw))
+                continue
+            if "tests.json" in files:
+                test_classes(corpus, case, read_bound(phase / "tests.json", files["tests.json"]))
+            if "classpath.json" in files:
+                digest = files["classpath.json"]
+                paths = json.loads(read_bound(phase / "classpath.json", digest)).get("open_archives", {})
+                for path, item in paths.items():
+                    if (path.startswith("/") and item.get("processes") and item.get("status") == "jar"
+                            and valid_sha(item.get("sha256"))):
+                        corpus.add(case, "file_sensitive_read", "archive-read", digest, "read", path, "-")
+
+
+def grouped(events):
+    return Counter((e["algorithm"], (e.get("details") or {}).get("decision_basis"), e["action"]) for e in events)
+
+
+def advisory_stream(corpus, name, observations, raw):
+    """An old filename alone is not evidence. Require the entire retained multiset."""
+    expected = Counter()
+    for observation in observations:
+        expected[observation["rule"], observation["basis"], observation["archived_action"]] += observation["count"]
+    rows = list(detections(raw)) if raw is not None else []
+    gap = None
+    if any(row["shared"] for row in observations):
+        gap = "shared"
+    elif raw is None:
+        gap = "missing"
+    elif grouped(rows) != expected:
+        gap = "mismatch"
+    if gap:
+        for (rule, _, _), count in expected.items():
+            corpus.gaps[name][rule, gap] += count
+        return False
+    corpus.events(name, rows, sha(raw))
+    return True
+
+
+def qualify_paths(corpus, handoff, java):
+    """A path event records the URI, but not necessarily the query used to classify it.
+
+    Qualify historical projections on the separately pinned handoff build before
+    reading any candidate outputs. Preserve disagreements as explicit gaps.
+    """
+    inputs = {key: item for key, item in corpus.inputs.items() if item[1] == "path" and item[3] != "-"}
+    observed = detector_replay.run(java, handoff, inputs)
+    rejected = {key: value for key, value in observed.items() if value != inputs[key][3]}
+    for case, checks in corpus.by_case.items():
+        for binding in list(checks):
+            key, rule, source, _ = binding
+            if key in rejected and source == "archived-event":
+                corpus.gaps[case][rule, "incomplete"] += checks.pop(binding)
+    return dict(compared=len(inputs), rejected=rejected, reader_sha256=sha(detector_replay.DRIVER.read_bytes()))
+
+
+def advisories(pack, checks, logs, corpus, prior):
+    doc = json.loads(read_bound(checks / "retained-policy-comparison/comparison.json", pack["advisory_report_sha256"]))
+    if (doc["candidate_sha256"] != pack["reference_sha256"]
+            or {"advisory/" + k for k in doc["cohort"]} != {k for k in pack["cases"] if k.startswith("advisory/")}):
+        raise ValueError("Different advisory roster or reference")
+    store = checks / "advisory-observations"
+    sealed = {}
+    if "recovery_sha256" in doc:
+        key = doc["recovery_sha256"]
+        recovery = json.loads(read_bound(store / (key + ".json"), key))
+        sealed = {r["kind"] + "/" + r["path"]: r["sha256"] for r in recovery["streams"] if r["kind"] != "inventory"}
+    inputs = {}
+    for name, row in doc["cohort"].items():
+        sources = defaultdict(list)
+        for obs in row["observations"]:
+            sources[obs["source"]].append(obs)
+        for source, observations in sources.items():
+            raw = None
+            identifier = sha(source.encode())
+            if source in sealed or prior is not None:
+                digest = sealed.get(source) if source in sealed else prior[identifier]
+                if digest is not None and not valid_sha(digest):
+                    raise ValueError("Invalid event stream digest")
+                if digest is not None:
+                    raw = read_bound(store / "objects" / digest, digest)
+            elif logs:
+                relative = source.removeprefix("inventory/").removeprefix("logs/")
+                path = (logs / relative).resolve()
+                if not path.is_relative_to(logs.resolve()) or path.name != "events.jsonl":
+                    raise ValueError("Invalid advisory stream path")
+                if path.is_file():
+                    raw = path.read_bytes()
+            advisory_stream(corpus, "advisory/" + name, observations, raw)
+            inputs[identifier] = sha(raw) if raw is not None else None
+            if raw is not None:
+                # Preserve mismatches too, without promoting them to accepted inputs.
+                target = store / "objects" / sha(raw)
+                if target.exists():
+                    read_bound(target, target.name)
+                else:
+                    save(target, raw)
+    return inputs, doc["archived_jar_sha256"]
+
+
+def attach(args):
+    pack = json.loads(read_bound(args.pack, args.pack.stem))
+    if pack["schema"] != 1 or "detectors" in pack:
+        raise ValueError("Expected a policy pack without a detector extension")
+    checks = args.candidate.resolve() / "checks"
+    project_storage.guard_output(checks, "candidates")
+    if project_storage.file_digest(checks.parent / "ohmyrasp-agent-all.jar") != pack["reference_sha256"]:
+        raise ValueError("Wrong reference candidate")
+    corpus = Corpus([*pack["cases"], *pack.get("samples", {})])
+    if args.archive:
+        historical_apps(pack, args.archive, corpus)
+    prior = None
+    if args.reuse:
+        previous = json.loads(read_bound(args.reuse, args.reuse.stem))
+        if previous["advisory_report_sha256"] != pack["advisory_report_sha256"]:
+            raise ValueError("Cannot reuse streams from a different advisory report")
+        prior = previous["detectors"]["streams"]
+    streams, archived = advisories(pack, checks, args.logs, corpus, prior)
+    handoff = args.handoff_jar.resolve(strict=True)
+    if project_storage.file_digest(handoff) != archived or archived == pack["reference_sha256"]:
+        raise ValueError("Need the independently pinned historical JAR")
+    proof = qualify_paths(corpus, handoff, args.java)
+    if project_storage.file_digest(handoff) != archived:
+        raise ValueError("Historical JAR changed during calibration")
+    measured_apps(pack, checks.parents[2] / "jvm-evidence", corpus)
+    pack["detectors"] = dict(corpus.document(), streams=streams, parent_pack_sha256=args.pack.stem,
+                             historical_paths=dict(proof, handoff_sha256=archived),
+                             extractor_sha256=sha(Path(__file__).read_bytes()))
+    if args.servlet:
+        pack["servlet"] = servlet_controls.fixtures(pack, checks.parents[2] / "jvm-evidence")
+    data = encode(pack)
+    target = checks / "offline-acceptance" / (sha(data) + ".json")
+    save(target, data)
+    return target
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pack", type=Path)
+    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--archive", type=Path, help="The application history tar.zst bound by the pack")
+    parser.add_argument("--handoff-jar", type=Path, required=True, help="Pinned historical universal JAR for path checks")
+    parser.add_argument("--java", default="java")
+    parser.add_argument("--servlet", action="store_true", help="Include miniature servlet controls using pinned API objects")
+    sources = parser.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--logs", type=Path, help="Local directory of retained advisory logs")
+    sources.add_argument("--reuse", type=Path, help="Previous extended pack pinning private stream objects")
+    print(attach(parser.parse_args()))

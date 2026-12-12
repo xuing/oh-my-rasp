@@ -61,9 +61,15 @@ const vnames = {
   "parser-disagreement": "复核不一致",
   review: "待核对",
 };
-const tabNames = { apps: "正常应用", vulns: "漏洞目标", rules: "检测规则" },
+const tabNames = {
+    apps: "正常应用",
+    vulns: "漏洞目标",
+    rules: "检测规则",
+    layers: "快速验收",
+  },
   defaults = {
     apps: "搜索应用名或规则 ID",
+    layers: "搜索应用、组件、CVE、场景标识或规则",
     vulns: "搜索 CVE、组件、规则 ID",
     rules: "搜索规则、别名、钩子、CVE 或应用",
   };
@@ -351,10 +357,231 @@ function nameTarget(t) {
     ? (t.products[0] || "目标") + " · 台账 " + t.id.slice(7)
     : t.id;
 }
+const layerNames = {
+  policy: "策略",
+  detector: "检测器",
+  hook: "Hook 独立夹具",
+};
+const layerStates = {
+  equal: "一致",
+  changed: "有差异",
+  "unknown-rule": "规则未识别",
+  "no-input": "缺输入",
+};
+const layerSources = {
+  finding: "已分类发现",
+  "archived-event": "存档命中事件",
+  "archive-read": "JVM 归档读取",
+  "test-class": "测试类阴性对照",
+  smoke: "Spring 对照",
+  control: "固定对照",
+  "fixture-write": "独立 Jetty 写入夹具",
+  servlet: "独立 Servlet 兼容性夹具",
+};
+const layerGaps = {
+  unsupported: "未支持的分类输入",
+  incomplete: "字段不足",
+  mismatch: "来源漂移",
+  missing: "缺少来源",
+  shared: "共享来源",
+};
+function layerReport() {
+  return D.layerReports?.[sha];
+}
+function layerLabel(id, row) {
+  return row.kind === "app"
+    ? row.label
+    : row.label + " · " + id.slice("advisory-".length);
+}
+function layerStatus(code) {
+  return pill(
+    layerStates[code],
+    code === "equal" ? "info" : code === "no-input" ? "" : "caution",
+  );
+}
+function sourceCounts(sources, names) {
+  return Object.entries(sources)
+    .map(([k, n]) => names[k] + " " + fmt(n))
+    .join(" · ");
+}
+function layerSourceSummary(k, l) {
+  return sourceCounts(
+    l.sources,
+    k === "hook" && l.syntheticForm
+      ? { ...layerSources, servlet: "独立 Servlet 合成表单夹具" }
+      : layerSources,
+  );
+}
+function layerNote(report) {
+  const rows = Object.values(report.rows);
+  const withInput = (k) =>
+    fmt(rows.filter((r) => r.layers[k].comparisons > 0).length);
+  return (
+    "全量耗时 " +
+    fmt(report.seconds) +
+    " 秒。策略有输入 " +
+    withInput("policy") +
+    " 个场景，检测器 " +
+    withInput("detector") +
+    " 个（含对照），Hook 独立夹具 " +
+    withInput("hook") +
+    " 个。应用行为列只采用同一候选的成对实测。"
+  );
+}
+function fastBehavior(row) {
+  if (row.behavior === "unverified") return "缺成对证据";
+  return (
+    vnames[row.behavior] ||
+    (row.behavior === "worker-options-mismatch" ? "工作进程选项不同" : "待核对")
+  );
+}
+function layerRows(contains) {
+  return Object.entries(layerReport().rows)
+    .filter(([id, row]) => {
+      const layers = Object.values(row.layers),
+        sources = row.layers.detector.sources;
+      return (
+        contains([
+          id,
+          row.label,
+          ...row.targets,
+          ...layers.flatMap((l) => l.rules),
+          ...Object.keys(sources).map((k) => layerSources[k]),
+        ]) &&
+        (flt === "all" ||
+          flt === row.kind ||
+          (flt === "changed" && layers.some((l) => l.differences > 0)) ||
+          (flt === "unknown" &&
+            layers.some((l) => l.status === "unknown-rule")) ||
+          (flt === "event" && sources["archived-event"]) ||
+          (flt === "control" &&
+            ["test-class", "control", "smoke"].some((k) => sources[k])) ||
+          (flt === "negative" &&
+            sources["test-class"] === row.layers.detector.comparisons &&
+            sources["test-class"] > 0) ||
+          (flt === "paired" &&
+            row.kind === "app" &&
+            row.behavior !== "unverified") ||
+          (flt === "missing" && row.behavior === "unverified") ||
+          (flt === "gaps" && Object.keys(row.gaps).length))
+      );
+    })
+    .sort(
+      ([id, a], [other, b]) =>
+        Number(a.kind !== "app") - Number(b.kind !== "app") ||
+        a.label.localeCompare(b.label) ||
+        id.localeCompare(other),
+    )
+    .map(([id]) => id);
+}
+function layerRow(id) {
+  const row = layerReport().rows[id];
+  return (
+    "<tr><td>" +
+    item("layers", id, layerLabel(id, row)) +
+    '<small class="sub">' +
+    (row.kind === "app"
+      ? "正常应用"
+      : "公告场景" +
+        (row.targets.length
+          ? " · " + E(row.targets[0]) + (row.targets.length > 1 ? " 等" : "")
+          : "")) +
+    "</small></td>" +
+    Object.keys(layerNames)
+      .map((k) => {
+        const l = row.layers[k],
+          summary =
+            k === "detector" || k === "hook" ? layerSourceSummary(k, l) : "";
+        return (
+          "<td>" +
+          layerStatus(l.status) +
+          (summary ? '<small class="sub">' + E(summary) + "</small>" : "") +
+          (k === "hook" && l.differences
+            ? '<small class="sub">夹具差异 ' +
+              fmt(l.differences) +
+              " / " +
+              fmt(l.comparisons) +
+              " 次</small>"
+            : "") +
+          "</td>"
+        );
+      })
+      .join("") +
+    "<td>" +
+    E(fastBehavior(row)) +
+    "</td></tr>"
+  );
+}
+function layerDetail(row, report) {
+  const ref =
+    vnames[row.referenceStatus] || statusWord[row.referenceStatus] || "待核对";
+  let body = box(
+    "验收范围",
+    facts([
+      ["范围", row.kind === "app" ? "正常应用" : "公告场景"],
+      ["成对应用行为", fastBehavior(row)],
+      ["参考记录", ref],
+      ["离线重判汇总", layerStates[row.replayStatus]],
+      ["报告总耗时", fmt(report.seconds) + " 秒"],
+      ...Object.entries(report.timings || {}).map(([k, t]) => [
+        "整批 · " +
+          {
+            classifier: "分类器",
+            policy: "策略",
+            smoke: "Spring 对照",
+            servlet: "Servlet 夹具",
+            jetty: "Jetty 夹具",
+          }[k] +
+          "耗时",
+        fmt(t) + " 秒",
+      ]),
+      ["报告 SHA-256", report.reportSha],
+      ["参考 JAR SHA-256", report.referenceSha],
+      ["证据包 SHA-256", report.packSha],
+    ]),
+  );
+  if (row.targets.length)
+    body += box(
+      "台账关联目标",
+      chips(row.targets.map((id) => chip("vulns", id))),
+    );
+  for (const [k, name] of Object.entries(layerNames)) {
+    const l = row.layers[k];
+    body += box(
+      name,
+      layerStatus(l.status) +
+        facts([
+          ["比较次数", fmt(l.comparisons)],
+          ["差异次数", fmt(l.differences)],
+          ["来源及比较次数", layerSourceSummary(k, l) || "缺少输入"],
+          ...(l.syntheticForm ? [["夹具自定义规则", "report_label"]] : []),
+          ...(l.outsideCatalogue
+            ? [["目录外规则标识数量", fmt(l.outsideCatalogue)]]
+            : []),
+        ]) +
+        (l.rules.length ? chips(l.rules.map((id) => chip("rules", id))) : ""),
+    );
+  }
+  if (row.shared || Object.keys(row.gaps).length)
+    body += box(
+      "证据缺口",
+      (row.shared ? "<p>场景使用共享来源。</p>" : "") +
+        (Object.keys(row.gaps).length
+          ? facts(
+              Object.entries(row.gaps).map(([k, n]) => [
+                layerGaps[k],
+                fmt(n) + " 次存档检测",
+              ]),
+            )
+          : ""),
+    );
+  return body;
+}
 function allRows() {
   const q = term.trim().toLowerCase(),
     contains = (values) =>
       !q || values.some((x) => String(x).toLowerCase().includes(q));
+  if (tab === "layers") return layerRows(contains);
   if (tab === "apps")
     return cohortApps()
       .filter((a) => {
@@ -465,6 +692,19 @@ function allRows() {
     .map((r) => r.id);
 }
 const options = {
+  layers: {
+    all: "全部场景",
+    app: "正常应用",
+    advisory: "公告场景",
+    changed: "有比较差异",
+    unknown: "含未识别规则",
+    event: "检测器 · 有存档命中输入",
+    control: "检测器 · 有对照输入",
+    negative: "检测器 · 仅测试类阴性对照",
+    paired: "有成对行为证据的应用",
+    missing: "缺成对行为证据",
+    gaps: "有来源缺口",
+  },
   apps: {
     all: "全部状态",
     tested: "正式成对测量",
@@ -590,7 +830,7 @@ function ruleRow(id) {
     "</td></tr>"
   );
 }
-function stats() {
+function coverageStats() {
   const completed = cohortApps().filter((a) => measured(latest(a))).length,
     blocked = cohortApps().filter((a) => latest(a)?.blocks > 0).length;
   const number = Object.values(D.targets).filter(
@@ -606,7 +846,44 @@ function stats() {
     ["出现阻断的应用", fmt(blocked), "apps", "block"],
     ["有同包汇总的 CVE", fmt(number), "vulns", "current"],
     ["规则目录", fmt(Object.keys(D.rules).length), "rules", "all"],
-  ]
+  ];
+}
+function stats() {
+  const rows = tab === "layers" ? Object.values(layerReport().rows) : null;
+  const cards = rows
+    ? [
+        ["验收场景", fmt(rows.length), "layers", "all"],
+        [
+          "有分层差异的场景",
+          fmt(
+            rows.filter((r) =>
+              Object.values(r.layers).some((l) => l.differences > 0),
+            ).length,
+          ),
+          "layers",
+          "changed",
+        ],
+        [
+          "有存档命中输入的场景",
+          fmt(
+            rows.filter((r) => r.layers.detector.sources["archived-event"] > 0)
+              .length,
+          ),
+          "layers",
+          "event",
+        ],
+        [
+          "有成对行为证据的应用",
+          fmt(
+            rows.filter((r) => r.kind === "app" && r.behavior !== "unverified")
+              .length,
+          ),
+          "layers",
+          "paired",
+        ],
+      ]
+    : coverageStats();
+  return cards
     .map(
       ([k, v, t, f]) =>
         '<button class="stat" data-show="' +
@@ -622,6 +899,23 @@ function stats() {
     .join("");
 }
 function render() {
+  const report = layerReport();
+  if (tab === "layers" && !report) {
+    tab = "apps";
+    selected = "";
+    flt = "all";
+    term = "";
+    page = 1;
+    if ($("drawer").open) $("drawer").close();
+  }
+  const table = $("tbody").closest("table");
+  table.classList.toggle("layer-table", tab === "layers");
+  table.setAttribute(
+    "aria-label",
+    tab === "layers" ? "快速验收各层结果" : "覆盖记录",
+  );
+  if (tab === "layers") table.parentElement.tabIndex = 0;
+  else table.parentElement.removeAttribute("tabindex");
   $("mode").classList.toggle("stale", stale);
   $("mode").lastElementChild.textContent = live
     ? stale
@@ -653,6 +947,7 @@ function render() {
   $("build").title = sha || "";
   $("stats").innerHTML = stats();
   $("tabs").innerHTML = Object.entries(tabNames)
+    .filter(([t]) => t !== "layers" || report)
     .map(
       ([t, n]) =>
         '<button data-show="' +
@@ -663,11 +958,13 @@ function render() {
         n +
         ' <span class="count">' +
         fmt(
-          t === "apps"
-            ? cohortApps().length
-            : t === "vulns"
-              ? Object.keys(D.targets).length
-              : Object.keys(D.rules).length,
+          t === "layers"
+            ? Object.keys(report.rows).length
+            : t === "apps"
+              ? cohortApps().length
+              : t === "vulns"
+                ? Object.keys(D.targets).length
+                : Object.keys(D.rules).length,
         ) +
         "</span></button>",
     )
@@ -687,30 +984,34 @@ function render() {
     )
     .join("");
   $("note").textContent =
-    tab === "apps"
-      ? D.scope +
-        "。正式摘要优先采用台账选定运行，否则显示同配方的最新成对尝试。同源补充另列，正式计数保持独立。"
-      : tab === "vulns"
-        ? "目标包含 CVE、未编号环境与台账场景。共享脚本的结果归于场景；同包验证按完整 JAR SHA-256 核对。"
-        : "规则 ID 已按目录归并别名。漏洞关联来自台账，正常应用的触发关系来自归档事件。";
+    tab === "layers"
+      ? layerNote(report)
+      : tab === "apps"
+        ? D.scope +
+          "。正式摘要优先采用台账选定运行，否则显示同配方的最新成对尝试。同源补充另列，正式计数保持独立。"
+        : tab === "vulns"
+          ? "目标包含 CVE、未编号环境与台账场景。共享脚本的结果归于场景；同包验证按完整 JAR SHA-256 核对。"
+          : "规则 ID 已按目录归并别名。漏洞关联来自台账，正常应用的触发关系来自归档事件。";
   const policy = tab === "vulns" && D.policyComparisons?.[sha];
   $("policy-review").hidden = !policy;
   $("policy-review").innerHTML = policy ? policyOverview(policy) : "";
   const labels =
-    tab === "apps"
-      ? ["应用", "基线 / 防护测试项", "防护组事件", "对照判定"]
-      : tab === "vulns"
-        ? ["漏洞或环境", "关联场景", "台账规则", "验收证据"]
-        : ["规则 ID", "台账目标", "触发应用", "本包应用事件"];
+    tab === "layers"
+      ? ["场景", "策略", "检测器及输入来源", "Hook 独立夹具", "成对应用行为"]
+      : tab === "apps"
+        ? ["应用", "基线 / 防护测试项", "防护组事件", "对照判定"]
+        : tab === "vulns"
+          ? ["漏洞或环境", "关联场景", "台账规则", "验收证据"]
+          : ["规则 ID", "台账目标", "触发应用", "本包应用事件"];
   $("thead").innerHTML =
     "<tr>" +
     labels
       .map(
         (n, i) =>
           '<th class="' +
-          (i === 1 ? "optional" : "") +
+          (i === 1 && tab !== "layers" ? "optional" : "") +
           '" style="width:' +
-          [40, 20, 17, 23][i] +
+          (tab === "layers" ? [24, 13, 29, 13, 21] : [40, 20, 17, 23])[i] +
           '%">' +
           n +
           "</th>",
@@ -724,9 +1025,19 @@ function render() {
   $("tbody").innerHTML =
     ids
       .slice(start, start + perPage)
-      .map(tab === "apps" ? appRow : tab === "rules" ? ruleRow : vulnRow)
+      .map(
+        tab === "layers"
+          ? layerRow
+          : tab === "apps"
+            ? appRow
+            : tab === "rules"
+              ? ruleRow
+              : vulnRow,
+      )
       .join("") ||
-    '<tr><td class="empty" colspan="4">没有符合条件的记录</td></tr>';
+    '<tr><td class="empty" colspan="' +
+      labels.length +
+      '">没有符合条件的记录</td></tr>';
   $("range").textContent = ids.length
     ? fmt(start + 1) +
       " – " +
@@ -1394,6 +1705,11 @@ function renderDetail() {
   if (tab === "rules" && Object.hasOwn(D.rules, selected)) {
     title = selected;
     body = ruleDetail(selected);
+  }
+  if (tab === "layers" && Object.hasOwn(layerReport().rows, selected)) {
+    const row = layerReport().rows[selected];
+    title = layerLabel(selected, row);
+    body = layerDetail(row, layerReport());
   }
   if (!title) {
     selected = "";
