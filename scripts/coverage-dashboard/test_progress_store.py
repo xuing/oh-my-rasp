@@ -231,6 +231,17 @@ class ProgressTest(unittest.TestCase):
                 self.assertNotIn("verifiedAction",receipt)
                 self.assertTrue(errors)
 
+    def test_a_component_result_with_previous_application_measurements_is_historical(self):
+        binding = dict(reader="a"*64, inputs="b"*64, measurements="c"*64)
+        record = dict(candidate_sha256=BUILD, reader_sha256=binding["reader"], pack_sha256=binding["inputs"],
+                      measurements_sha256="d"*64, schema=1, question="component", rule=None, seconds=1.25,
+                      checked_utc="2026-12-12T11:20:00+00:00",
+                      cases={"app/"+APP: dict(status="passed", steps=[
+                          dict(stage=name, status="equal") for name in stages.STAGES[:3]])})
+        with closing(progress_store.build_database(view(), history=[("e"*64, record)], binding=binding)) as db:
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM latest_checks").fetchone()[0])
+            self.assertEqual(1, db.execute("SELECT COUNT(*) FROM verification_runs").fetchone()[0])
+
     def test_rebuild_and_resume_from_database_excludes_outdated_checks(self):
         data = view()
         binding = dict(reader="a"*64,inputs="b"*64,measurements="c"*64)

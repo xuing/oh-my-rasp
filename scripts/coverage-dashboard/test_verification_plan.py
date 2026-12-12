@@ -98,6 +98,61 @@ class PlanTest(TestCase):
                     dict(status="different-workload"), dict(phase_sha256={"baseline": "a" * 64})):
             self.assertEqual("missing", stages.capture("app/demo", prior | bad))
 
+    def test_behavior_checks_current_subsets_but_only_a_complete_pair_can_pass(self):
+        earlier, current = "a" * 64, "b" * 64
+        phases = dict(baseline="c" * 64, block="d" * 64)
+        run = "20261212T123456Z-123456789abc"
+        pair = dict(application="report", paired=True, run=run, status="clean", tests=8, blocked=0,
+                    receipt_sha256="1" * 64, workload_sha256="f" * 64, phase_sha256=phases,
+                    worker_options=dict(phase_sha256=phases, baseline={"mismatched_workers": 0},
+                                        block={"mismatched_workers": 0}))
+        name = "app/report"
+        snapshot = dict(schema=1, reference_sha256=current, samples={"sample/report/" + run: pair},
+                        cases={name: dict(paired=False, status="not-run")},
+                        basis_ledger_sha256=earlier, application_ledger_sha256="e" * 64)
+        fixture = dict(schema=1, application_ledger_sha256=earlier, reference_sha256=earlier,
+                       cases={name: dict(status="not-run", observations=[])}, expected={}, smoke={})
+        with tempfile.TemporaryDirectory() as tmp:
+            def save(blob):
+                path = Path(tmp) / (offline.sha(blob) + ".json")
+                path.write_bytes(blob)
+                return path
+
+            jar = save(b"measured jar")
+            args = SimpleNamespace(pack=save(json.dumps(fixture).encode()), jar=jar, java="java", rule=None,
+                                   case=None, group="applications", verify="behavior", compare_to=None, changed=False,
+                                   summary=False, record=False, publish=False, seal=False, gate="behavior")
+
+            def check(status, expected, exit_code, measured=True):
+                snapshot["reference_sha256"] = jar.stem if measured else earlier
+                pair["status"] = status
+                args.measurements = save(json.dumps(snapshot).encode())
+                with contextlib.redirect_stdout(io.StringIO()) as out, patch.object(offline, "policy_table", return_value={}):
+                    code = verification_plan.verify(args, offline.check, offline.read_bound)
+                self.assertEqual(exit_code, code)
+                item = json.loads(out.getvalue())["cases"][name]
+                self.assertEqual(expected, item["status"])
+                self.assertEqual(list(stages.STAGES[:3]) if measured else [], [s["stage"] for s in item["steps"]])
+
+            check("command-failed", "changed", 1)
+            check("clean", "needs_evidence", 2)
+            check("command-failed", "collect_first", 2, measured=False)
+
+    def test_a_matching_full_run_does_not_cancel_a_failed_subset_or_an_observed_block(self):
+        good = dict(behavior="clean", blocked=0, tests=5, workload_sha256="1" * 64)
+        bad = dict(good, behavior="command-failed")
+        for runs, status in [
+            ({"a": bad}, "changed"),
+            ({"a": dict(good, blocked=1)}, "changed"),
+            ({"a": bad, "b": good}, "passed"),
+            ({"a": bad, "b": dict(good, workload_sha256="2" * 64)}, "changed"),
+        ]:
+            def execute(stage, ids):
+                return {"demo": dict(example(stage), measured_samples=runs)}
+            outcome = verification_plan.exercise({"demo": "collected"}, "behavior", execute)["demo"]
+            self.assertEqual(status, outcome["status"])
+            self.assertEqual("components" if status == "changed" else "full", outcome["steps"][-1]["stage"])
+
     def test_a_basic_rule_control_stops_immediately_without_upgrading_other_cases(self):
         visited = []
         def execute(stage, selected):

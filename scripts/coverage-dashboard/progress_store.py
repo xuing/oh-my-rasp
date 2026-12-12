@@ -489,7 +489,7 @@ def add_verification(db, key, record, current, report, scenarios, catalogue=None
     if timestamp.utcoffset() != dt.timedelta():
         raise ValueError("Expected UTC verification time")
     same = record["pack_sha256"] == report.get("inputs") and record["reader_sha256"] == report.get("reader")
-    if question == "behavior":
+    if question == "behavior" or (question == "component" and not rule):
         same = same and record["measurements_sha256"] == report.get("measurements")
     if question in ("detection", "prevention"):
         observations = record.get("observations", {})

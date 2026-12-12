@@ -399,7 +399,8 @@ def check(args, *, return_report=False):
         if name in printed:
             found = printed[name]["decisions"]
             results[name]["runner_findings"] = {key: found[key] for key in pairs if key in found}
-        if name in supplemental:
+        # Application outcomes cannot answer a question about one particular rule.
+        if name in supplemental and not args.rule:
             results[name]["measured_samples"] = supplemental[name]
         if name in measured and observation["paired"]:
             results[name].update(measured_run=observation["run"], measured_tests=observation["tests"],
@@ -502,6 +503,8 @@ def check(args, *, return_report=False):
         return status
     if args.gate == "replay":
         return 2 if replay_counts["no-input"] or replay_counts["unknown-rule"] else 0
+    if any(stages.sample_status(v.get("measured_samples", {})) == "changed" for v in results.values()):
+        return 1
     if any(v["behavior"] not in MATCHED | {"unverified"} for v in results.values()):
         return 1
     return 2 if any(v["behavior"] == "unverified" for v in results.values()) else 0

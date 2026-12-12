@@ -28,7 +28,7 @@ def sufficient(question, stage, row):
     if question == "decision":
         return stage == "recordings" and row["layers"]["policy"]["status"] == "equal"
     if question == "component":
-        return stage == "components" and row["layers"]["hook"]["status"] == "equal"
+        return stage == "components" and stages.status(row, stage) == "equal"
     if question in PROTECTION:
         return stage == "full" and bool(row.get("measurement"))
     return question == "behavior" and stage == "full" and row["behavior"] in stages.MATCHED
@@ -40,6 +40,8 @@ def exercise(cases, question, execute):
     pending = set(cases)
     if question == "behavior" or question in PROTECTION:
         for key in cases:
+            if question == "behavior" and cases[key] == "partial":
+                continue
             if cases[key] != "collected":
                 results[key]["status"] = "collect_first"
                 pending.remove(key)
@@ -67,6 +69,9 @@ def exercise(cases, question, execute):
             if state == "changed" or row.get("replay_status") == "changed":
                 result["status"] = "changed"
                 pending.remove(key)
+            elif question == "behavior" and cases[key] == "partial" and stage == "components":
+                # A failing subset can disprove compatibility. Success still requires the original workload.
+                pending.remove(key)
             elif state == "equal" and sufficient(question, stage, row):
                 result["status"] = "passed"
                 pending.remove(key)
@@ -75,7 +80,7 @@ def exercise(cases, question, execute):
 
 def verify(args, run_check, read_bound):
     """Run selected checks in batches so each stage needs at most one JVM group."""
-    from application_measurements import validate
+    from application_measurements import supplemental_rows, validate
 
     start = time.monotonic()
     if args.compare_to or args.seal or args.publish or args.changed:
@@ -88,11 +93,12 @@ def verify(args, run_check, read_bound):
     jar = args.jar.resolve(strict=True)
     build = digest(jar.read_bytes())
     reader = acceptance_diff.environment(args.java)
-    measurements = {}
+    measurements, samples = {}, {}
     if args.measurements:
         current = json.loads(read_bound(args.measurements, args.measurements.stem))
         if current["reference_sha256"] == build:
             measurements = validate(current, pack, build)
+            samples = supplemental_rows(current, build)
     names = set(pack["cases"])
     if args.verify in PROTECTION:
         names = {name for name in names if name.startswith("advisory/")}
@@ -112,6 +118,9 @@ def verify(args, run_check, read_bound):
         raise ValueError("Nothing in this test plan covers the selection")
     initial = {k: "collected" if stages.capture(k, measurements.get(k, {})) == "collected"
                else stages.capture(k, pack["cases"][k]) for k in sorted(names)}
+    for name in names & samples.keys():
+        if initial[name] != "collected" and stages.sample_status(samples[name]) != "no-input":
+            initial[name] = "partial"
     actions = {}
     if args.verify in PROTECTION:
         actions = protection_result.current(args.pack, build, names)

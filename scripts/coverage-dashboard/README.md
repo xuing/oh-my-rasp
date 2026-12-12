@@ -27,7 +27,7 @@ For a vulnerability scenario, [the reader](protection_result.py) checks existing
 
 ## Fast offline regression checks
 
-Use a trusted local JAR and the matching saved input file. [Selective verification](verification_plan.py) stops at a difference or when a test answers the specific question. A new case with no usable original run needs a complete measurement. The quick checker never starts an application.
+Use a trusted local JAR and the matching saved input file. [Selective verification](verification_plan.py) stops at a difference or when a test answers the specific question. Collect a full measurement for a new case. If only a subset has been measured, a failure still stops the behavior check. A passing subset leaves the full result unverified. The quick checker never starts an application.
 
 ```sh
 tool=scripts/coverage-dashboard/offline_acceptance.py

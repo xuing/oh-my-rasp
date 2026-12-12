@@ -135,6 +135,17 @@ class AcceptanceTest(unittest.TestCase):
                 replay.application_measurements.validate(dict(receipt, samples={key: one | bad}),
                                                          self.pack, receipt["reference_sha256"])
 
+        # No full test has run. The same build's partial failure must still be visible.
+        one["status"] = "command-failed"
+        raw = json.dumps(receipt).encode()
+        path = self.root / (replay.sha(raw) + ".json")
+        path.write_bytes(raw)
+        self.assertEqual(1, self.run_cases(None, self.golden, group="applications", measurements=path)[0])
+        self.assertEqual(0, self.run_cases(["app/report"], self.golden, gate="replay", measurements=path)[0])
+        code, report = self.run_cases(None, self.golden, rule="rule", measurements=path)
+        self.assertEqual(2, code)
+        self.assertNotIn("measured_samples", report["cases"]["app/report"])
+
     def test_changed_policy_reports_scenario_even_on_new_jar(self):
         current = json.loads(json.dumps(self.golden))
         current["rule|"]["6"][-1] = "BLOCK"
