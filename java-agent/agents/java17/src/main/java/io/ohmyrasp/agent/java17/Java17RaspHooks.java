@@ -38,6 +38,10 @@ public final class Java17RaspHooks {
     BackportHooks.afterParameterAccess(token);
   }
 
+  public static void afterParameterAccess(Object token, Object result) {
+    BackportHooks.afterParameterAccess(token, result);
+  }
+
   public static void afterParameterAccessExceptionally(Object token) {
     BackportHooks.afterParameterAccessExceptionally(token);
   }

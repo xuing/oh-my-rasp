@@ -64,7 +64,8 @@ final class DeferredFormParametersTest {
     try {
       Map<String, String[]> returned = request.getParameterMap();
       assertEquals("report", returned.get("title")[0]);
-      assertEquals(2, request.parameterMapReads);
+      assertEquals(1, request.parameterMapReads);
+      returned.get("title")[0] = "changed";
       assertEquals(List.of("report"), OhMyRaspHooks.currentRequest().parameters().get("title"));
     } finally {
       OhMyRaspHooks.exitHttpRequest();
@@ -87,7 +88,7 @@ final class DeferredFormParametersTest {
       OhMyRaspBlockException blocked =
           assertThrows(OhMyRaspBlockException.class, request::getParameterMap);
       assertEquals("request_debug_process_launch", blocked.detection().algorithm());
-      assertEquals(2, request.parameterMapReads);
+      assertEquals(1, request.parameterMapReads);
       assertEquals(List.of("id"), OhMyRaspHooks.currentRequest().parameters().get("exePath"));
     } finally {
       OhMyRaspHooks.exitHttpRequest();
@@ -485,7 +486,7 @@ final class DeferredFormParametersTest {
 
     @Override
     public Map<String, String[]> getParameterMap() {
-      OhMyRaspHooks.beforeParameterAccess(this);
+      Object token = OhMyRaspHooks.beforeParameterAccess(this);
       try {
         if (filling) throw new AssertionError("getParameterMap re-entered while it was running");
         filling = true;
@@ -495,30 +496,32 @@ final class DeferredFormParametersTest {
             getParameterValues(names.nextElement());
           }
           parameterMapReads++;
-          return parameters;
         } finally {
           filling = false;
         }
-      } finally {
-        OhMyRaspHooks.afterParameterAccess(new Object());
+      } catch (RuntimeException | Error failure) {
+        OhMyRaspHooks.afterParameterAccessExceptionally(token);
+        throw failure;
       }
+      OhMyRaspHooks.afterParameterAccess(token, parameters);
+      return parameters;
     }
 
     public Enumeration<String> getParameterNames() {
-      OhMyRaspHooks.beforeParameterAccess(this);
+      Object token = OhMyRaspHooks.beforeParameterAccess(this);
       try {
         return Collections.enumeration(parameters.keySet());
       } finally {
-        OhMyRaspHooks.afterParameterAccess(new Object());
+        OhMyRaspHooks.afterParameterAccess(token);
       }
     }
 
     public String[] getParameterValues(String name) {
-      OhMyRaspHooks.beforeParameterAccess(this);
+      Object token = OhMyRaspHooks.beforeParameterAccess(this);
       try {
         return parameters.get(name);
       } finally {
-        OhMyRaspHooks.afterParameterAccess(new Object());
+        OhMyRaspHooks.afterParameterAccess(token);
       }
     }
   }

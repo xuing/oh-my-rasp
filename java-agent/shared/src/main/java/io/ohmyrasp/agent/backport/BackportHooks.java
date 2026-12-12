@@ -51,6 +51,7 @@ public final class BackportHooks {
   public static void beforeContainerRequest(Object r) { if (inactive()) return; BackportRequestHooks.beforeContainerRequest(r); }
   public static Object beforeParameterAccess(Object r) { if (inactive()) return null; return BackportRequestHooks.beforeParameterAccess(r); }
   public static void afterParameterAccess(Object t) { if (t == null) return; BackportRequestHooks.afterParameterAccess(t); }
+  public static void afterParameterAccess(Object t, Object result) { if (t == null) return; BackportRequestHooks.afterParameterAccess(t, result); }
   public static void afterParameterAccessExceptionally(Object t) { if (t == null) return; BackportRequestHooks.afterParameterAccessExceptionally(t); }
   public static Object enterBodyRead(Object s) { if (inactive()) return null; return BackportRequestHooks.enterBodyRead(s); }
   public static Object enterBodyRead(Object s, Buffer b) { if (inactive()) return null; return BackportRequestHooks.enterBodyRead(s, b); }

@@ -71,6 +71,7 @@ public final class OhMyRaspHooks {
   public static void beforeRemoteJobSubmission(String m, String d) { if (inactive()) return; RequestHooks.beforeRemoteJobSubmission(m, d); }
   public static Object beforeParameterAccess(Object r) { if (inactive()) return null; return RequestHooks.beforeParameterAccess(r); }
   public static void afterParameterAccess(Object t) { if (t == null) return; RequestHooks.afterParameterAccess(t); }
+  public static void afterParameterAccess(Object t, Object result) { if (t == null) return; RequestHooks.afterParameterAccess(t, result); }
   public static void afterParameterAccessExceptionally(Object t) { if (t == null) return; RequestHooks.afterParameterAccessExceptionally(t); }
   public static void exitHttpRequest() { if (inactive()) return; RequestHooks.exitHttpRequest(); }
   public static Object enterBodyRead(Object s) { if (inactive()) return null; return RequestHooks.enterBodyRead(s); }

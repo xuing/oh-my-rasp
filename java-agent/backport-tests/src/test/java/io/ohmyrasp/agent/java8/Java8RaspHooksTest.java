@@ -2310,7 +2310,8 @@ final class Java8RaspHooksTest {
     try {
       Map<String, String[]> returned = request.getParameterMap();
       assertEquals("report", returned.get("title")[0]);
-      assertEquals(2, request.parameterMapReads);
+      assertEquals(1, request.parameterMapReads);
+      returned.get("title")[0] = "changed";
       Object adopted = currentEntryParameters().get("title");
       assertTrue(adopted instanceof String[]);
       assertEquals("report", ((String[]) adopted)[0]);
@@ -2333,7 +2334,7 @@ final class Java8RaspHooksTest {
     Java8RaspHooks.beforeHttpRequest(request);
     try {
       assertThrows(Java8RaspBlockException.class, request::getParameterMap);
-      assertEquals(2, request.parameterMapReads);
+      assertEquals(1, request.parameterMapReads);
     } finally {
       Java8RaspHooks.afterHttpRequest();
     }
@@ -3773,7 +3774,7 @@ final class Java8RaspHooksTest {
 
     @Override
     public Map<String, String[]> getParameterMap() {
-      Java8RaspHooks.beforeParameterAccess(this);
+      Object token = Java8RaspHooks.beforeParameterAccess(this);
       try {
         if (filling) {
           throw new AssertionError("getParameterMap re-entered while it was running");
@@ -3785,30 +3786,32 @@ final class Java8RaspHooksTest {
             getParameterValues(names.nextElement());
           }
           parameterMapReads++;
-          return parameters;
         } finally {
           filling = false;
         }
-      } finally {
-        Java8RaspHooks.afterParameterAccess(new Object());
+      } catch (RuntimeException | Error failure) {
+        Java8RaspHooks.afterParameterAccessExceptionally(token);
+        throw failure;
       }
+      Java8RaspHooks.afterParameterAccess(token, parameters);
+      return parameters;
     }
 
     public Enumeration<String> getParameterNames() {
-      Java8RaspHooks.beforeParameterAccess(this);
+      Object token = Java8RaspHooks.beforeParameterAccess(this);
       try {
         return Collections.enumeration(parameters.keySet());
       } finally {
-        Java8RaspHooks.afterParameterAccess(new Object());
+        Java8RaspHooks.afterParameterAccess(token);
       }
     }
 
     public String[] getParameterValues(String name) {
-      Java8RaspHooks.beforeParameterAccess(this);
+      Object token = Java8RaspHooks.beforeParameterAccess(this);
       try {
         return parameters.get(name);
       } finally {
-        Java8RaspHooks.afterParameterAccess(new Object());
+        Java8RaspHooks.afterParameterAccess(token);
       }
     }
   }

@@ -26,7 +26,7 @@ def check_deferred(work, cp, namespace, agent, mode):
     events = [json.loads(line) for line in evidence.read_text().splitlines()]
     actions = [e["action"] for e in events if e.get("algorithm") == "report_label"]
     expected = "block" if mode == "block" else "log"
-    if actions != [expected] * 6:
+    if actions != [expected] * 11:
         raise SystemExit(f"unexpected {namespace} {mode} declarative actions: {actions}")
     if not any(e.get("algorithm", "").endswith("request_default_credential") and e.get("action") == "log" for e in events):
         raise SystemExit(f"missing {namespace} credential advisory")

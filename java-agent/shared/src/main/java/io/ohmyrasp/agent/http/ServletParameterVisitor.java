@@ -15,8 +15,9 @@ import org.objectweb.asm.commons.Method;
  * Instruments the parameter accessors of classes that directly implement the servlet HTTP request interface.
  * The agent does not ask a container for form or multipart parameters at request entry: that access makes the
  * container consume the body. When the application itself makes one of these calls, the normal return of the
- * implementation calls {@code afterParameterAccess(this)}, which adopts the parameters the container has just
- * parsed. Inherited implementations are not rewritten here; the call reaches the class that defines it.
+ * implementation supplies its entry token and, for getParameterMap, the map it is returning. This lets the
+ * hook observe the application's actual result without asking a stateful wrapper a second time. Inherited
+ * implementations are not rewritten here; the call reaches the class that defines it.
  *
  * <p>Entries count how many accessors are still running on the thread; only a normal return that closes the
  * outermost one adopts. A block the hook throws is the agent's decision and reaches the application's own
@@ -26,6 +27,7 @@ import org.objectweb.asm.commons.Method;
 public final class ServletParameterVisitor {
   private static final Method BEFORE = Method.getMethod("java.lang.Object beforeParameterAccess(Object)");
   private static final Method AFTER = Method.getMethod("void afterParameterAccess(Object)");
+  private static final Method AFTER_MAP = Method.getMethod("void afterParameterAccess(Object,Object)");
   private static final Method AFTER_EXCEPTIONALLY = Method.getMethod("void afterParameterAccessExceptionally(Object)");
 
   private ServletParameterVisitor() {}
@@ -116,12 +118,14 @@ public final class ServletParameterVisitor {
   private static final class Advice extends ScopedMethodAdvice {
     private final Type hooks;
     private final Type resultType;
+    private final boolean returnsMap;
     private int result = -1;
 
     Advice(MethodVisitor visitor, int access, String name, String descriptor, Type hooks) {
       super(Opcodes.ASM9, visitor, access, name, descriptor, true);
       this.hooks = hooks;
       this.resultType = Type.getReturnType(descriptor);
+      this.returnsMap = "getParameterMap".equals(name);
     }
 
     @Override protected void enterDispatch() {
@@ -137,7 +141,8 @@ public final class ServletParameterVisitor {
     @Override protected void exitDispatch() {
       storeLocal(result);
       loadToken();
-      invokeStatic(hooks, AFTER);
+      if (returnsMap) loadLocal(result);
+      invokeStatic(hooks, returnsMap ? AFTER_MAP : AFTER);
       loadLocal(result);
     }
 

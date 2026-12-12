@@ -48,29 +48,6 @@ final class BackportRequestHooks {
   static final ThreadLocal<RequestSnapshot> CURRENT_REQUEST =
       new ThreadLocal<RequestSnapshot>();
 
-  /** Set while the deferred parameter hook itself reads the parameter map: its return is not another access. */
-  static final ThreadLocal<Object> READING_DEFERRED_PARAMETERS = new ThreadLocal<Object>();
-  static final ThreadLocal<java.util.List<Object>> PARAMETER_RECEIVERS =
-      new ThreadLocal<java.util.List<Object>>() {
-        @Override
-        protected java.util.List<Object> initialValue() {
-          return io.ohmyrasp.agent.http.AccessorReceivers.newList();
-        }
-      };
-  /**
-   * The sticky denial of the servlet request being classified: set only by the request classification of
-   * form-body parameters (the accessor-adoption route and the form-body stream route), thrown into every later
-   * instrumented parameter accessor and body read of the dispatch, nested forwards and includes included, and
-   * dropped when the outermost dispatch exits.
-   */
-  static final ThreadLocal<int[]> PARAMETER_ACCESS_DEPTH =
-      new ThreadLocal<int[]>() {
-        @Override
-        protected int[] initialValue() {
-          return new int[1];
-        }
-      };
-
   static final ArchiveEntryContext ARCHIVE_ENTRY = new ArchiveEntryContext();
 
   static final ServletDispatchScope<RequestSnapshot, List<String>> DISPATCH =
@@ -90,8 +67,6 @@ final class BackportRequestHooks {
     long started = System.nanoTime();
     boolean outermost = !DISPATCH.inRequest();
     if (outermost) {
-      PARAMETER_ACCESS_DEPTH.get()[0] = 0;
-      PARAMETER_RECEIVERS.get().clear();
       RequestBodyCapture.clearParameterDenial();
       forgetLoggedValues();
     }
@@ -130,7 +105,7 @@ final class BackportRequestHooks {
   static Object enterBodyRead(Object source) {
     if (inactive()) return null;
     RuntimeException sticky = RequestBodyCapture.parameterDenial();
-    if (sticky != null && READING_DEFERRED_PARAMETERS.get() == null) throw sticky;
+    if (sticky != null && !DISPATCH.adoptingParameters()) throw sticky;
     try {
       return RequestBodyCapture.enter(source);
     } catch (RuntimeException denied) {
@@ -144,7 +119,7 @@ final class BackportRequestHooks {
   static Object enterBodyRead(Object source, java.nio.Buffer buffer) {
     if (inactive()) return null;
     RuntimeException sticky = RequestBodyCapture.parameterDenial();
-    if (sticky != null && READING_DEFERRED_PARAMETERS.get() == null) throw sticky;
+    if (sticky != null && !DISPATCH.adoptingParameters()) throw sticky;
     try {
       return RequestBodyCapture.enter(source, buffer);
     } catch (RuntimeException denied) {
@@ -407,6 +382,7 @@ final class BackportRequestHooks {
     snapshot.formBody = raw instanceof Map<?, ?> && formContent(method, contentType)
         && parsedFromBody(parameters, requestQuery(request));
     if (deferBodyParameters) {
+      snapshot.deferredForm = true;
       snapshot.bodyParametersPending = true;
       snapshot.parameterSource = request;
     }
@@ -481,73 +457,60 @@ final class BackportRequestHooks {
     }
   }
 
-  /** The token of one opened accessor scope; the exits pair with it, never with the current state. */
-  private static final Object PARAMETER_ACCESS_TOKEN = new Object();
-
-  /** One application parameter-accessor call is starting. Nested container calls count until their own return. */
+  /** The accessor receiver is also its scope token. Only the outermost return may supply a map. */
   static Object beforeParameterAccess(Object access) {
-    if (READING_DEFERRED_PARAMETERS.get() != null) return null;
+    if (access == null || DISPATCH.adoptingParameters()) return null;
     RuntimeException sticky = RequestBodyCapture.parameterDenial(access);
     if (sticky != null) throw sticky;
-    PARAMETER_ACCESS_DEPTH.get()[0]++;
-    io.ohmyrasp.agent.http.AccessorReceivers.record(PARAMETER_RECEIVERS.get(), access);
-    return PARAMETER_ACCESS_TOKEN;
+    return DISPATCH.beginParameterAccess(access);
   }
 
   /** The normal exit of one accessor scope: restores the depth and adopts when the outermost call closes. */
   static void afterParameterAccess(Object token) {
-    exitParameterAccess(token, true);
+    exitParameterAccess(token, true, null);
+  }
+
+  /** A null result supplies no parameters. Leave adoption pending without invoking the getter again. */
+  static void afterParameterAccess(Object token, Object result) {
+    if (result instanceof Map<?, ?>) exitParameterAccess(token, true, (Map<?, ?>) result);
+    else exitParameterAccess(token, false, null);
   }
 
   /** The exceptional exit of one accessor scope: restores the depth only; nothing was parsed to adopt. */
   static void afterParameterAccessExceptionally(Object token) {
-    exitParameterAccess(token, false);
+    exitParameterAccess(token, false, null);
   }
 
-  private static void exitParameterAccess(Object token, boolean normal) {
+  private static void exitParameterAccess(Object token, boolean normal, Map<?, ?> returned) {
     if (token == null) {
       return;
     }
-    int[] depth = PARAMETER_ACCESS_DEPTH.get();
-    if (depth[0] > 0) {
-      depth[0]--;
-    }
-    if (depth[0] == 0 && !normal) {
-      PARAMETER_RECEIVERS.get().clear();
-      return;
-    }
-    if (depth[0] != 0 || READING_DEFERRED_PARAMETERS.get() != null) {
-      return;
-    }
-    java.util.List<Object> receivers = new java.util.ArrayList<Object>(PARAMETER_RECEIVERS.get());
-    PARAMETER_RECEIVERS.get().clear();
-    // The application asked the container for this request's parameters. For a form or multipart request the entry
-    // hook did not ask, because that first access consumes the body; now that the application asked, adopt the map
-    // the container has just parsed and decide the request rules that read parameters.
+    List<Object> receivers = DISPATCH.endParameterAccess(normal);
+    if (receivers == null) return;
     RequestSnapshot snapshot = CURRENT_REQUEST.get();
-    if (snapshot == null || !snapshot.bodyParametersPending) {
-      return;
-    }
-    adoptParameters(snapshot, receivers);
+    if (snapshot == null || !snapshot.deferredForm) return;
+    if (!snapshot.bodyParametersPending && (returned == null || !DISPATCH.ownsParameters(token))) return;
+    Object source = snapshot.bodyParametersPending ? snapshot.parameterSource : token;
+    adoptParameters(snapshot, receivers, source, token == source ? returned : null);
   }
 
   /**
-   * Adopts the deferred body parameters of {@code snapshot}: the container has parsed them (a parameter accessor
-   * the application called, or the application's own {@code getParts()}/{@code getPart()}, whose return means every
-   * supported container has the form fields in its parameter map), so reading the map reads nothing new.
+   * Use the map returned by the entry request itself. A different wrapper can expose a different view,
+   * so connected accessors on other receivers and part lookups still consult the entry request.
    */
-  private static void adoptParameters(RequestSnapshot snapshot, List<Object> receivers) {
-    Object source = snapshot.parameterSource;
+  private static void adoptParameters(RequestSnapshot snapshot, List<Object> receivers, Object source, Map<?, ?> returned) {
     if (source == null) {
       return;
     }
-    READING_DEFERRED_PARAMETERS.set(source);
+    DISPATCH.adoptingParameters(true);
     try {
       if (!io.ohmyrasp.agent.http.AccessorReceivers.connected(receivers, source)) return;
+      Object raw = returned == null ? invokeServlet(source, "getParameterMap") : returned;
+      Map<?, ?> parameters = raw instanceof Map<?, ?> ? BackportRequestBody.copyForm((Map<?, ?>) raw)
+          : ServletQueryParameters.parse(requestQuery(source));
+      if (!snapshot.bodyParametersPending && BackportRequestBody.sameForm(snapshot.entryParameters, parameters)) return;
       snapshot.bodyParametersPending = false;
       snapshot.parameterSource = null;
-      Object raw = invokeServlet(source, "getParameterMap");
-      Map<?, ?> parameters = raw instanceof Map<?, ?> ? (Map<?, ?>) raw : ServletQueryParameters.parse(requestQuery(source));
       snapshot.replaceParameters(parameters);
       snapshot.formBody = formContent(stringValue(invokeServlet(source, "getMethod")), requestHeader(source, "Content-Type"))
           && parsedFromBody(parameters, requestQuery(source));
@@ -590,7 +553,7 @@ final class BackportRequestHooks {
     } catch (Throwable ignored) {
       // A container or reflection failure of the agent's own lookup must not fail the application's call.
     } finally {
-      READING_DEFERRED_PARAMETERS.remove();
+      DISPATCH.adoptingParameters(false);
     }
   }
 
@@ -601,7 +564,7 @@ final class BackportRequestHooks {
    */
   static void adoptAfterMultipartLookup(Object receiver) {
     if (inactive()) return;
-    if (READING_DEFERRED_PARAMETERS.get() != null) {
+    if (DISPATCH.adoptingParameters()) {
       return;
     }
     RequestSnapshot snapshot = CURRENT_REQUEST.get();
@@ -610,7 +573,7 @@ final class BackportRequestHooks {
     }
     java.util.List<Object> receivers = new java.util.ArrayList<Object>(1);
     receivers.add(receiver);
-    adoptParameters(snapshot, receivers);
+    adoptParameters(snapshot, receivers, snapshot.parameterSource, null);
   }
 
   /** Whether a container parses this request's body into parameters: a form or multipart body, not on GET or HEAD. */
@@ -906,6 +869,7 @@ final class BackportRequestHooks {
     List<String> parameterValues;
     // The entry hook did not read this form or multipart body into parameters yet; the request object to read when
     // the application itself first asks for them. Cleared before the agent reads the map.
+    boolean deferredForm;
     boolean bodyParametersPending;
     Object parameterSource;
     // The block one hook of this request decided; every later parameter accessor call and body read of the

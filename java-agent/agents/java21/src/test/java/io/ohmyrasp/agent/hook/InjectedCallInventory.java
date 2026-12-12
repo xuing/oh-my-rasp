@@ -44,8 +44,8 @@ final class InjectedCallInventory {
   /** Callee ({@code owner.name descriptor}) to one class that calls it, for the failure message. */
   final Map<String, String> callees = new TreeMap<>();
   /**
-   * Injected calls of an agent method that takes one Object and returns nothing (a token exit's shape) whose
-   * argument is not a local the same method stored straight from an agent call returning an Object (a token entry):
+   * Injected calls of an agent method that takes a token (optionally followed by the accessor result) whose
+   * first argument is not a local stored straight from an agent call returning an Object (a token entry):
    * callee to one class that calls it so.
    */
   final Map<String, String> untokenedExits = new TreeMap<>();
@@ -167,12 +167,16 @@ final class InjectedCallInventory {
           private final Set<Integer> tokens = new HashSet<>();
           private boolean afterTokenEntry;
           private int loaded = -1;
+          private int previousLoad = -1;
 
           @Override public void visitMethodInsn(int op, String owner, String called, String desc, boolean itf) {
             boolean agent = owner.startsWith(AGENT) && !owner.startsWith(SHADED);
             if (agent) {
               calls.add(owner + "." + called + " " + desc);
-              if (op == Opcodes.INVOKESTATIC && desc.equals("(Ljava/lang/Object;)V") && !tokens.contains(loaded)) {
+              boolean missingToken = desc.equals("(Ljava/lang/Object;)V") && !tokens.contains(loaded);
+              boolean missingMapToken = called.equals("afterParameterAccess")
+                  && desc.equals("(Ljava/lang/Object;Ljava/lang/Object;)V") && !tokens.contains(previousLoad);
+              if (op == Opcodes.INVOKESTATIC && (missingToken || missingMapToken)) {
                 untokened.add(owner + "." + called + " " + desc);
               }
             }
@@ -201,6 +205,7 @@ final class InjectedCallInventory {
             if (reflectiveOwner != null && ++reach > 24) reflectiveOwner = null;
             afterTokenEntry = false;
             loaded = -1;
+            previousLoad = -1;
           }
 
           @Override public void visitInsn(int opcode) {
@@ -209,9 +214,13 @@ final class InjectedCallInventory {
 
           @Override public void visitVarInsn(int opcode, int var) {
             boolean stored = opcode == Opcodes.ASTORE && afterTokenEntry;
+            int prior = loaded;
             step();
             if (stored) tokens.add(var);
-            if (opcode == Opcodes.ALOAD) loaded = var;
+            if (opcode == Opcodes.ALOAD) {
+              previousLoad = prior;
+              loaded = var;
+            }
           }
 
           @Override public void visitTypeInsn(int opcode, String type) {

@@ -26,6 +26,9 @@ public final class DeferredServletCheck {
     private final String label;
     int lookups, mapReads, partReads;
     boolean nestedLookup;
+    boolean emptyFirst, nestedMap;
+    RuntimeException firstFailure;
+    String[] changing;
 
     Reports(HttpServletRequest delegate) {
       this(delegate, "sample");
@@ -56,7 +59,11 @@ public final class DeferredServletCheck {
     }
     @Override public java.util.LinkedHashMap<String,String[]> getParameterMap() {
       mapReads++;
-      return new java.util.LinkedHashMap<String,String[]>(Collections.singletonMap("label", new String[]{label}));
+      if (mapReads == 1 && firstFailure != null) throw firstFailure;
+      if (mapReads == 1 && emptyFirst) return null;
+      if (nestedMap) delegate.getParameterMap();
+      String[] value = changing == null ? new String[]{label} : changing;
+      return new java.util.LinkedHashMap<String,String[]>(Collections.singletonMap("label", value));
     }
     @Override public FormNames getParameterNames() { return new FormNames(); }
     @Override public String getParameter(String name) { return "label".equals(name) ? label : null; }
@@ -80,15 +87,34 @@ public final class DeferredServletCheck {
     Class<?> hooks = Class.forName(primary ? "io.ohmyrasp.agent.hook.OhMyRaspHooks" :
         "io.ohmyrasp.agent." + line + ".Java" + line.substring(4) + "RaspHooks");
     boolean block = "block".equals(args[0]);
-    for (int route = 0; route < 6; route++) {
+    for (int route = 0; route < 11; route++) {
       boolean innerLookup = route == 1;
-      Reports inner = new Reports(emptyRequest());
+      Reports inner = new Reports(emptyRequest(), "ordinary");
       Reports request = new Reports(inner);
       if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request, null);
       else hooks.getMethod(route == 2 ? "beforeContainerRequest" : "beforeHttpRequest", Object.class).invoke(null, request);
       try {
         if (request.mapReads != 0) throw new AssertionError("read form on admission");
         request.nestedLookup = innerLookup;
+        if (route == 7) {
+          request.changing = new String[]{"ordinary"};
+          if (request.getParameterMap().get("label") != request.changing)
+            throw new AssertionError("replaced application array");
+          request.changing[0] = "sample";
+        } else if (route == 8) {
+          request.emptyFirst = true;
+          if (request.getParameterMap() != null) throw new AssertionError("replaced null");
+        } else if (route == 9) {
+          request.firstFailure = new IllegalArgumentException("form unavailable");
+          try {
+            request.getParameterMap();
+            throw new AssertionError("lost accessor failure");
+          } catch (IllegalArgumentException ex) {
+            if (ex != request.firstFailure) throw new AssertionError("accessor failure changed", ex);
+          }
+        } else if (route == 10) {
+          request.nestedMap = true;
+        }
         RuntimeException denial;
         try {
           switch (route) {
@@ -97,7 +123,9 @@ public final class DeferredServletCheck {
             case 2: request.getParameterMap(); break;
             case 3: ((HttpServletRequest) request).getParameterMap(); break;
             case 4: request.getParameterNames(); break;
-            default: ((HttpServletRequest) request).getParameterNames();
+            case 5: ((HttpServletRequest) request).getParameterNames(); break;
+            case 6: inner.getParameterMap(); break; // Entry wrapper still decides on its own map.
+            default: request.getParameterMap();
           }
           if (block) throw new AssertionError("missed the form rule");
           denial = null;
@@ -153,8 +181,9 @@ public final class DeferredServletCheck {
         }
         request.nestedLookup = false;
         if (innerLookup && request.lookups != 1) throw new AssertionError("wrapper lookups: " + request.lookups);
-        if (request.mapReads < 1 || request.mapReads > (route == 2 || route == 3 ? 2 : 1))
-          throw new AssertionError("form reads on route " + route + ": " + request.mapReads);
+        int expectedReads = route >= 7 && route <= 9 ? 2 : 1;
+        if (request.mapReads != expectedReads || inner.mapReads != (route == 6 || route == 10 ? 1 : 0))
+          throw new AssertionError("form reads on route " + route + ": " + request.mapReads + "/" + inner.mapReads);
         for (int i = 0; i < 3; i++) {
           try {
             if (i == 0) request.getParts();

@@ -27,6 +27,40 @@ public final class ServletDispatchScope<R, C> {
     return scope == null ? null : scope.servletRequest;
   }
 
+  /** Accessors can nest, including across dispatches on the same thread. Only a successful outer
+   * return in the current dispatch owns its receivers. The entry token is the accessor receiver. */
+  public Object beginParameterAccess(Object receiver) {
+    Saved<R, C> frame = active.get();
+    if (frame == null || receiver == null || frame.adopting) return null;
+    if (frame.receivers == null) frame.receivers = AccessorReceivers.newList();
+    AccessorReceivers.record(frame.receivers, receiver);
+    frame.accessors++;
+    return receiver;
+  }
+
+  public java.util.List<Object> endParameterAccess(boolean normal) {
+    Saved<R, C> frame = active.get();
+    if (frame == null || frame.accessors == 0 || --frame.accessors != 0) return null;
+    java.util.List<Object> receivers = frame.receivers;
+    frame.receivers = null;
+    return normal ? receivers : null;
+  }
+
+  public boolean adoptingParameters() {
+    Saved<R, C> frame = active.get();
+    return frame != null && frame.adopting;
+  }
+
+  public void adoptingParameters(boolean value) {
+    Saved<R, C> frame = active.get();
+    if (frame != null) frame.adopting = value;
+  }
+
+  public boolean ownsParameters(Object receiver) {
+    Saved<R, C> frame = active.get();
+    return receiver != null && frame != null && frame.requestOwner == receiver;
+  }
+
   /** The URI observed on this exact servlet request during this dispatch. Null means unread. */
   public String observedUri(Object receiver) {
     Saved<R, C> frame = active.get();
@@ -260,6 +294,9 @@ public final class ServletDispatchScope<R, C> {
       parts.put(value, flags(value) | bits);
     }
     Object requestOwner;
+    int accessors;
+    boolean adopting;
+    java.util.List<Object> receivers;
     java.util.IdentityHashMap<Object, RuntimeException> denials;
     java.util.List<Object> observations;
     Object semanticTrace;
