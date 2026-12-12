@@ -308,11 +308,24 @@ def class_headers(jar, qualified):
     return headers
 
 
+def read_jvm_metadata(snapshots, file):
+    """Read one completed metadata file. A shared filesystem may invalidate a newly opened handle."""
+    relative = file.relative_to(snapshots).as_posix()
+    try:
+        return safe_file(snapshots, relative).read_bytes()
+    except OSError as exc:
+        if exc.errno not in (errno.EBADF, errno.ESTALE):
+            raise
+    # Validate the path again before a single fresh open. Never skip a file, retry a
+    # failed checksum or restart the JVM just because the first handle went stale.
+    return safe_file(snapshots, relative).read_bytes()
+
+
 def observed_open_archives(snapshots):
     """Map sampled JAR/ZIP paths in the workload mounts to the JVMs that held them open."""
     opened = {}
     for file in sorted(snapshots.glob("*/open-archives.nul")):
-        raw_paths = safe_file(snapshots, file.relative_to(snapshots).as_posix()).read_bytes()
+        raw_paths = read_jvm_metadata(snapshots, file)
         for raw in dict.fromkeys(raw_paths.decode(errors="replace").split("\0")):
             path = PurePosixPath(raw)
             if (".." not in path.parts and path.suffix.lower() in (".jar", ".zip")
@@ -351,10 +364,11 @@ def capture_classpaths(reports, snapshots, src, home, store):
             classpath(props[key], origin + ":" + key, props.get("user.dir"))
 
     for f in sorted(snapshots.glob("*/classpath.nul")):
-        for value in f.read_bytes().decode(errors="replace").split("\0"):
+        for value in read_jvm_metadata(snapshots, f).decode(errors="replace").split("\0"):
             if value:
                 cwd = f.with_name("cwd")
-                classpath(value, "jvm/" + f.parent.name, cwd.read_text(errors="replace").strip() if cwd.exists() else None)
+                directory = read_jvm_metadata(snapshots, cwd).decode(errors="replace").strip() if cwd.exists() else None
+                classpath(value, "jvm/" + f.parent.name, directory)
     declared = dict.fromkeys(raw for obs in paths.values() for raw in obs["value"])
     mounts = {PurePosixPath("/work/src"): src, PurePosixPath("/work/home"): home}
     opened = observed_open_archives(snapshots)

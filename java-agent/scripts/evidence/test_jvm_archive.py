@@ -37,6 +37,44 @@ class JvmArchiveTest(unittest.TestCase):
         self.manifest.write_text('[[app]]\nname="sample"\nwhat="reports"\nrepo="local"\nref="' + '1'*40
                                  + '"\nimage="image"\njava=8\ntest="check"\nmin_tests=1\n')
 
+    def test_fresh_handle_after_snapshot_read_error_keeps_the_complete_metadata(self):
+        original = Path.read_bytes
+        retried = set()
+
+        def interrupted_once(path):
+            if path.name == "open-archives.nul" and not retried:
+                retried.add(path)
+                raise OSError(errno.EBADF, "invalidated file handle", path)
+            return original(path)
+
+        name = "/work/home/lib/normal.jar"
+        with patch.object(Path, "read_bytes", interrupted_once):
+            archive = self.capture(open_paths={"123-42": [name]})
+        self.assertEqual(1, len(retried))
+        for arm in ("baseline", "block"):
+            metadata = archive.path / "sample" / arm / "classpath.json"
+            item = json.loads(metadata.read_bytes())["open_archives"][name]
+            self.assertEqual(item["processes"], ["123-42"])
+
+    def test_persistent_io_errors_and_replaced_paths_are_not_accepted(self):
+        file = self.home / "classpath.nul"
+        file.write_bytes(b"first")
+        for error, attempts in ((errno.EBADF, 2), (errno.ESTALE, 2), (errno.EACCES, 1)):
+            with patch.object(Path, "read_bytes", side_effect=OSError(error, "failure")) as read:
+                with self.assertRaises(OSError):
+                    evidence.read_jvm_metadata(self.home, file)
+                self.assertEqual(attempts, read.call_count)
+
+        def replace_on_error():
+            file.unlink()
+            file.symlink_to(self.jar)
+            raise OSError(errno.ESTALE, "replaced file")
+
+        with patch.object(Path, "read_bytes", side_effect=replace_on_error) as read:
+            with self.assertRaisesRegex(ValueError, "invalid evidence file"):
+                evidence.read_jvm_metadata(self.home, file)
+            self.assertEqual(1, read.call_count)
+
     def capture(self, source_trees=None, fixture=None, open_paths=None, empty_baseline=False, extra_classpath=""):
         archive = evidence.Archive(self.root, self.manifest, self.jar, ["sample"], ["baseline", "block"])
         classdir = self.src / "target/classes/example"
