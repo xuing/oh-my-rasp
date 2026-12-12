@@ -35,7 +35,7 @@ const overview = (() => {
     failed: "测试失败", "no-input": "缺少数据", equal: "符合预期", unknown: "待核对",
   };
   const stageNames = { examples: "基础样例", recordings: "历史数据", components: "局部测试", full: "完整测试" };
-  const activity = { queued: "排队中", prepare: "准备环境", baseline: "关闭防护测试中",
+  const activity = { queued: "排队或准备环境", prepare: "准备环境", isolated: "在独立环境中测试", baseline: "关闭防护测试中",
     protected: "开启防护测试中", checking: "核对结果中", interrupted: "已中断" };
   const issues = new Set(["blocked_unexpected", "changed", "missed", "failed", "review", "baseline"]);
   const scope = { general: "通用规则", specific: "专用规则" };

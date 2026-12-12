@@ -78,7 +78,9 @@ class Snapshots:
         marks = [stamp(path) for path in files]
         if build:
             marks.append(stamp(self.data.archive / "candidates" / ("sha256-" + build) / "build.json"))
-        return files, marks
+        activity = progress_store.guest_activity(self.data.archive, build)
+        marks.append(("guest-activity", tuple(sorted((k, v["phase"]) for k,v in activity.items()))))
+        return files, marks, activity
 
     def refresh(self):
         if self.database and self.database.exists():
@@ -93,7 +95,7 @@ class Snapshots:
         styles, script = HERE / "dashboard.css", HERE / "dashboard.js"
         extra_js, extra_css = HERE / "progress.js", HERE / "progress.css"
         versions.extend(stamp(p) for p in (template, styles, script, extra_js, extra_css, progress_store.SCHEMA))
-        files, marks = self.check_inputs(self.current)
+        files, marks, activity = self.check_inputs(self.current)
         if versions + marks == self.fingerprint and self.destination.is_file() and (
             not self.database or self.database.is_file()
         ):
@@ -104,10 +106,10 @@ class Snapshots:
         phases = progress_store.phase_rows(self.data.archive, view)
         current = view.get("default")
         if current != self.current:
-            files, marks = self.check_inputs(current)
+            files, marks, activity = self.check_inputs(current)
         history = progress_store.read_verifications(files)
         locations = rule_sources.locations(self.data.repo, self.data.archive, view)
-        with closing(progress_store.build_database(view, phases=phases, history=history,
+        with closing(progress_store.build_database(view, activity=activity, phases=phases, history=history,
                                                    binding=self.data.publication, locations=locations)) as db:
             view["progress"] = progress_store.project(db, locations)
             database = db.serialize() if self.database else None

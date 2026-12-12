@@ -1,5 +1,6 @@
 """Build the current two-goal tree from checked results, with a repeatable SQLite query interface."""
 import datetime as dt
+import errno
 import hashlib
 import json
 import math
@@ -185,6 +186,51 @@ def _steps(db, key, layer):
         _rules(db, key, {"hook": "components", "policy": "recordings", "detector": "detector"}[name],
                details["rules"], name)
     return checks
+
+
+def guest_activity(archive, build):
+    """A running guest has no JVM reports until import. Report progress only while its owner holds the lock."""
+    try:
+        import fcntl
+    except ImportError:
+        return {}
+    if not build or not re.fullmatch("[0-9a-f]{64}", build):
+        return {}
+    checks = archive / "candidates" / ("sha256-" + build) / "checks"
+    if (checks.is_symlink() or checks.parent.is_symlink()
+            or not checks.resolve().is_relative_to(archive.resolve())):
+        return {}
+    batch = checks / "complete-applications/batch.json"
+    if batch.is_symlink() or batch.parent.is_symlink() or not batch.is_file():
+        return {}
+    plan = json.loads(batch.read_bytes())
+    if plan.get("candidate_sha256") != build:
+        return {}
+    active = {}
+    for app, filename in plan.get("private_guest_workloads", {}).items():
+        if (not re.fullmatch("[a-z0-9][a-z0-9._-]*", app)
+                or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*/coordinator\.json", filename)):
+            continue
+        state = checks / filename
+        config, lock = (state.with_name(name) for name in ("collector-plan.json", "coordinator.lock"))
+        if state.parent.is_symlink() or any(p.is_symlink() or not p.is_file() for p in (state, config, lock)):
+            continue
+        settings, status = (json.loads(p.read_bytes()) for p in (config, state))
+        if (settings.get("candidate_sha256") != build or status.get("candidate_sha256", build) != build
+                or status.get("collector_commit") != settings.get("collector_commit")
+                or not settings.get("collector_commit") or status.get("state") != "running"):
+            continue
+        # A stopped coordinator can leave its last JSON record behind. Never display
+        # stale progress based on that text alone. SMB can report EACCES on contention.
+        with lock.open("rb") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EACCES):
+                    active[app] = {"phase": "checking" if state.with_name("runs.json").is_file() else "isolated"}
+                else:
+                    raise
+    return active
 
 
 def _running(items, changes):

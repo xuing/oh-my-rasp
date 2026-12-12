@@ -44,6 +44,41 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_guest_is_visible_during_collection_and_cannot_grant_test_credit(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp)
+            folder = archive / "candidates" / ("sha256-"+BUILD) / "checks"
+            batch = folder / "complete-applications"
+            batch.mkdir(parents=True)
+            (batch/"batch.json").write_text(json.dumps(dict(
+                candidate_sha256=BUILD, private_guest_workloads={APP:"test-guest/coordinator.json"})))
+            guest = folder / "test-guest"
+            guest.mkdir()
+            marker = guest / "coordinator.json"
+            marker.write_text(json.dumps(dict(state="running", collector_commit="a"*40, workspace="PRIVATE")))
+            plan = guest / "collector-plan.json"
+            record = dict(candidate_sha256=BUILD, collector_commit="a"*40)
+            plan.write_text(json.dumps(record))
+            with (guest/"coordinator.lock").open("a") as owner:
+                self.assertFalse(progress_store.guest_activity(archive, BUILD))
+                fcntl.flock(owner, fcntl.LOCK_EX)
+                active = progress_store.guest_activity(archive, BUILD)
+                self.assertEqual({APP:{"phase":"isolated"}},active)
+                data = view()
+                data["builds"][BUILD] = {}
+                with closing(progress_store.build_database(data, activity=active)) as db:
+                    shown = progress_store.project(db)
+                    self.assertEqual("isolated",shown["scenarios"][SCENARIO]["running"])
+                    self.assertFalse(shown["totals"]["applications"]["complete"])
+                    self.assertNotIn("PRIVATE",json.dumps(shown))
+                (guest/"runs.json").touch()
+                self.assertEqual("checking",progress_store.guest_activity(archive, BUILD)[APP]["phase"])
+                plan.write_text(json.dumps(record | {"candidate_sha256": OLD}))
+                self.assertFalse(progress_store.guest_activity(archive, BUILD))
+                plan.write_text(json.dumps(record))
+            self.assertFalse(progress_store.guest_activity(archive, BUILD))
+
     def test_old_detection_cannot_confirm_prevention_or_replace_a_new_measurement(self):
         data = view()
         binding = dict(reader="a"*64, inputs="b"*64)
