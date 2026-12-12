@@ -13,12 +13,14 @@ import project_storage
 from recover_advisory_inputs import save
 
 SCHEMA = """
-PRAGMA user_version=2;
+PRAGMA user_version=3;
 CREATE TABLE reports(candidate TEXT PRIMARY KEY, reference TEXT, pack TEXT, report TEXT, previous TEXT, seconds REAL);
 CREATE TABLE cases(candidate TEXT, scenario TEXT, reference_run TEXT, reference_status TEXT,
                    behavior TEXT, replay TEXT, PRIMARY KEY(candidate, scenario)) WITHOUT ROWID;
 CREATE TABLE application_pairs(candidate TEXT, scenario TEXT, run TEXT, tests INT, blocked INT, snapshot TEXT,
                                PRIMARY KEY(candidate, scenario)) WITHOUT ROWID;
+CREATE TABLE application_samples(candidate TEXT, scenario TEXT, run TEXT, workload TEXT, tests INT, blocked INT,
+                                 behavior TEXT, snapshot TEXT, PRIMARY KEY(candidate, scenario, run)) WITHOUT ROWID;
 CREATE TABLE runner_findings(candidate TEXT, scenario TEXT, action TEXT, records INT,
                              PRIMARY KEY(candidate, scenario, action)) WITHOUT ROWID;
 CREATE TABLE rule_controls(candidate TEXT, scenario TEXT, positive INT, benign INT, failed INT,
@@ -78,6 +80,10 @@ def build(db, archive):
                 db.execute("INSERT INTO application_pairs VALUES(?,?,?,?,?,?)",
                            (candidate, case, view["measuredRuns"][case], row["measuredTests"], row["measuredBlocks"],
                             view["measurementsSha"]))
+            for run, sample in view["measuredSamples"].get(case, {}).items():
+                db.execute("INSERT INTO application_samples VALUES(?,?,?,?,?,?,?,?)",
+                           (candidate, case, run, sample["workload_sha256"], sample["tests"], sample["blocked"],
+                            sample["behavior"], view["measurementsSha"]))
             if "printed" in row:
                 db.executemany("INSERT INTO runner_findings VALUES(?,?,?,?)",
                                ((candidate, case, action, n) for action, n in row["printed"]["actions"].items() if n))

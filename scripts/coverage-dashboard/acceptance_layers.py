@@ -190,6 +190,12 @@ def summary(report):
                                         "behavior_counts", "replay_counts", "timings")}
     view["cases"] = len(rows)
     view["classifier_inputs"] = report["classifiers"].get("distinct_inputs", 0)
+    additional = [sample for row in rows.values() for sample in row.get("measured_samples", {}).values()]
+    if additional:
+        view["supplemental_behavior_counts"] = dict(Counter(sample["behavior"] for sample in additional))
+        view["supplemental_only_applications"] = sum(
+            row["behavior"] == "unverified" and any(s["behavior"] != "unverified" for s in row.get("measured_samples", {}).values())
+            for row in rows.values())
     prints = [row["runner_findings"] for row in rows.values() if row.get("runner_findings")]
     if prints:
         view["historical_runner_findings"] = dict(

@@ -26,12 +26,12 @@ class AcceptanceTest(unittest.TestCase):
             "expected": self.golden,
         }
 
-    def run_cases(self, cases, table, gate="behavior", rule=None, measurements=None):
+    def run_cases(self, cases, table, gate="behavior", rule=None, measurements=None, group=None):
         data = json.dumps(self.pack).encode()
         path = self.root / (replay.sha(data) + ".json")
         path.write_bytes(data)
         with patch.object(replay, "policy_table", return_value=table), contextlib.redirect_stdout(io.StringIO()) as out:
-            code = replay.check(SimpleNamespace(jar=self.jar, java="java", pack=path, case=cases, gate=gate, rule=rule, measurements=measurements))
+            code = replay.check(SimpleNamespace(jar=self.jar, java="java", pack=path, case=cases, gate=gate, rule=rule, measurements=measurements, group=group))
         return code, json.loads(out.getvalue())
 
     def test_changed_candidate_cannot_inherit_application_result(self):
@@ -75,6 +75,40 @@ class AcceptanceTest(unittest.TestCase):
         record["phase_sha256"] = dict(phases, baseline="1" * 64)
         with self.assertRaisesRegex(ValueError, "Unbound application"):
             measure()
+
+    def test_select_cohort_without_changing_individual_case_verdicts(self):
+        code, apps = self.run_cases(None, self.golden, group="applications")
+        self.assertEqual((0, "applications", {"app/report"}), (code, apps["selection"], set(apps["cases"])))
+        code, advisories = self.run_cases(None, {}, gate="replay", group="advisories")
+        self.assertEqual((2, "advisories", {"advisory/example"}),
+                         (code, advisories["selection"], set(advisories["cases"])))
+
+    def test_measured_subset_is_counted_separately_and_cannot_upgrade_the_original(self):
+        self.jar.write_bytes(b"another measured build")
+        self.pack["application_ledger_sha256"] = "a" * 64
+        run = "20261212T123456Z-123456789abc"
+        phases = dict(baseline="b" * 64, block="d" * 64)
+        one = dict(application="report", paired=True, run=run, status="clean", tests=8, blocked=0,
+                   receipt_sha256="1" * 64, workload_sha256="f" * 64, phase_sha256=phases,
+                   worker_options=dict(phase_sha256=phases, baseline={"mismatched_workers": 0},
+                                       block={"mismatched_workers": 0}))
+        key = "sample/report/" + run
+        receipt = dict(schema=1, reference_sha256=replay.sha(self.jar.read_bytes()), samples={key: one},
+                       cases={"app/report": dict(paired=False, status="not-run")},
+                       basis_ledger_sha256="a" * 64, application_ledger_sha256="e" * 64)
+        raw = json.dumps(receipt).encode()
+        path = self.root / (replay.sha(raw) + ".json")
+        path.write_bytes(raw)
+        code, report = self.run_cases(None, self.golden, group="applications", measurements=path)
+        self.assertEqual(2, code)
+        original = report["cases"]["app/report"]
+        self.assertEqual("unverified", original["behavior"])
+        self.assertEqual("clean", original["measured_samples"][run]["behavior"])
+        self.assertEqual({"clean": 1}, replay.acceptance_layers.summary(report)["supplemental_behavior_counts"])
+        for bad in (dict(application="other"), dict(run="20261201T123456Z-123456789abc"), dict(workload_sha256="")):
+            with self.assertRaisesRegex(ValueError, "supplemental"):
+                replay.application_measurements.validate(dict(receipt, samples={key: one | bad}),
+                                                         self.pack, receipt["reference_sha256"])
 
     def test_changed_policy_reports_scenario_even_on_new_jar(self):
         current = json.loads(json.dumps(self.golden))

@@ -276,16 +276,21 @@ def check(args):
     jar = args.jar.resolve(strict=True)
     digest = sha(jar.read_bytes())
     same = digest == fixture["reference_sha256"]
-    measured = {}
+    measured, supplemental = {}, {}
     snapshot = getattr(args, "measurements", None)
     if snapshot:
         # One alias can exercise multiple JARs. A receipt is useful only to its exact measured artifact.
         evidence = json.loads(read_bound(snapshot, snapshot.stem))
         if evidence["reference_sha256"] == digest:
             measured = application_measurements.validate(evidence, fixture, digest)
+            supplemental = application_measurements.supplemental_rows(evidence, digest)
     printed = runner_findings.validate(fixture)
     samples = fixture.get("samples", {})
     cases = dict(fixture["cases"])
+    group = getattr(args, "group", None)
+    if group:
+        prefix = "app/" if group == "applications" else "advisory/"
+        cases = {key: record for key, record in cases.items() if key.startswith(prefix)}
     revision, paths, priority = None, [], []
     if getattr(args, "changed", False):
         revision, paths = acceptance_layers.changed_files(args.base)
@@ -307,12 +312,12 @@ def check(args):
     if not cases:
         raise ValueError("No selected cases")
     compare = getattr(args, "compare_to", None)
-    if compare and (args.case or args.rule):
+    if compare and (args.case or args.rule or group):
         raise ValueError("Cross-build comparison requires the complete pack")
     previous = acceptance_diff.previous(compare) if compare else None
     publish = getattr(args, "publish", False)
     store_report = publish or getattr(args, "seal", False)
-    if store_report and (args.case or args.rule or "detectors" not in fixture):
+    if store_report and (args.case or args.rule or group or "detectors" not in fixture):
         raise ValueError("Only a full layered check can be published")
     timings = {}
     mark = time.monotonic()
@@ -329,7 +334,7 @@ def check(args):
     timings["archive_reads"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
     classifiers, details = detector_replay.replay(args.java, jar, fixture, cases, args.rule,
-                                                  include_unassigned=not args.case)
+                                                  include_unassigned=not args.case and not group)
     timings["classifier"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
     controls = request_rule_controls.replay(args.java, jar, store, fixture, cases, args.rule)
@@ -381,6 +386,8 @@ def check(args):
         if name in printed:
             found = printed[name]["decisions"]
             results[name]["runner_findings"] = {key: found[key] for key in pairs if key in found}
+        if name in supplemental:
+            results[name]["measured_samples"] = supplemental[name]
         if name in measured and observation["paired"]:
             results[name].update(measured_run=observation["run"], measured_tests=observation["tests"],
                                  measured_blocks=observation["blocked"], measured_status=observation["status"])
@@ -451,7 +458,7 @@ def check(args):
     if acceptance_diff.environment(args.java) != reader:
         raise ValueError("Offline readers changed during replay")
     report.update(layers_schema=1, reader_sha256=reader, timings=timings, classifiers=details,
-                  selection="rule" if args.rule else "case" if args.case else "all",
+                  selection="rule" if args.rule else "case" if args.case else group or "all",
                   layer_counts={name: dict(Counter(v["layers"][name]["status"] for v in results.values()))
                                 for name in ("policy", "detector", "hook")})
     if revision:
@@ -495,6 +502,7 @@ def main():
     measure = sub.add_parser("measure", help="Seal paired application results separately from fixed replay inputs")
     measure.add_argument("pack", type=Path, help="Immutable comparison pack in the reference archive")
     measure.add_argument("candidate", type=Path, help="Directory of a sealed JAR and its reviewed application ledger")
+    measure.add_argument("--cohort", type=Path, help="Verify and include same-revision supplemental pairs from this cohort")
     measure.add_argument("--reuse", type=Path, help="Reuse worker and Gradle evidence for unchanged verified phases")
     run = sub.add_parser("check", help="Check all rows or selected case IDs within one wall-clock deadline",
                          epilog=f"Wall-clock budget {DEADLINE}s per invocation. Exit 0 = selected gate passed, "
@@ -515,6 +523,7 @@ def main():
                      help="Require measured behavior (default), replayable inputs, complete detector inputs, hook evidence or independent request assertions")
     selection = run.add_mutually_exclusive_group()
     selection.add_argument("--all", action="store_true", help="Check every formal case (default)")
+    selection.add_argument("--group", choices=("applications", "advisories"), help="Check a single cohort")
     selection.add_argument("--changed", action="store_true", help="Identify likely affected cases and check the full set")
     selection.add_argument("--rule", help="Select comparisons for one observed rule or canonical ID")
     selection.add_argument("--case", action="append", help="app/NAME, advisory/NAME or sample/APP/RUN (repeatable)")
@@ -525,7 +534,7 @@ def main():
         freeze(args)
         return 0
     if args.command == "measure":
-        application_measurements.freeze(args, application, read_bound)
+        application_measurements.freeze(args, application, read_bound, sample_records)
         return 0
     return check(args)
 

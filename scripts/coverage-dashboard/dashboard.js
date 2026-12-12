@@ -416,7 +416,9 @@ function renderOverview(report) {
   const rows = Object.entries(report.rows);
   const apps = rows.filter(([, row]) => row.kind === "app").length;
   const paired = rows.filter(([, row]) => row.kind === "app" && row.behavior !== "unverified").length;
-  $("overview").textContent = fmt(apps) + " 个正常应用（" + fmt(paired) + " 个有完整对照） · " + fmt(rows.length - apps) +
+  const partial = rows.filter(([, row]) => onlySupplemental(row)).length;
+  $("overview").textContent = fmt(apps) + " 个正常应用（原配方对照 " + fmt(paired) +
+    "，仅局部对照 " + fmt(partial) + "） · " + fmt(rows.length - apps) +
     " 个漏洞场景 · 本次回放耗时 " + fmt(report.seconds) + " 秒";
   const failures = rows.filter(([, row]) => row.replayStatus === "changed");
   if (failures.length) {
@@ -434,9 +436,13 @@ function renderOverview(report) {
     issue.hidden = false;
   }
 }
+function onlySupplemental(row) {
+  return row.kind === "app" && row.behavior === "unverified" &&
+    row.supplemental?.some((sample) => sample.behavior !== "unverified");
+}
 function inputCheckOnly(row) {
   const { policy, hook } = row.layers;
-  return row.kind === "app" && row.behavior === "unverified" && row.replayStatus === "equal" && !policy.comparisons &&
+  return row.kind === "app" && row.behavior === "unverified" && !onlySupplemental(row) && row.replayStatus === "equal" && !policy.comparisons &&
     (hook.sources["archive-path"] || hook.sources["resource-path"] || hook.sources["form-encoding"]);
 }
 function layerNote(report) {
@@ -496,6 +502,7 @@ function layerRows(contains) {
           (flt === "paired" &&
             row.kind === "app" &&
             row.behavior !== "unverified") ||
+          (flt === "partial" && onlySupplemental(row)) ||
           (flt === "missing" && row.kind === "app" && row.behavior === "unverified") ||
           (flt === "gaps" && Object.keys(row.gaps).length))
       );
@@ -546,6 +553,7 @@ function layerRow(id) {
     (inputCheckOnly(row) ? '<small class="sub">仅输入对照</small>' : "") +
     (row.kind === "app" && row.behavior !== "unverified"
       ? '<small class="sub">应用对照 · ' + E(fastBehavior(row)) + "</small>" : "") +
+    (onlySupplemental(row) ? '<small class="sub">仅局部应用对照</small>' : "") +
     (row.setupOnly ? '<small class="sub">历史仅有环境准备记录</small>' : "") +
     "</td></tr>"
   );
@@ -586,6 +594,15 @@ function layerDetail(row, report) {
       ]),
     ]),
   );
+  if (row.supplemental?.length) {
+    body += box(
+      "同一源码版本的局部测试",
+      facts(row.supplemental.map((sample, i) => [
+        "对照 " + fmt(i + 1),
+        fmt(sample.tests) + " 条记录，阻断 " + fmt(sample.blocked) + " 次 · " + fastBehavior(sample),
+      ])) + '<p class="hint">这里只核对选定工作负载。原配方对照单独统计。</p>',
+    );
+  }
   if (row.printed) {
     const a = row.printed.actions;
     body += box(
@@ -764,8 +781,9 @@ const options = {
     control: "检测器 · 有对照输入",
     rules: "检测器 · 有独立规则测试",
     negative: "检测器 · 仅测试类阴性对照",
-    paired: "有成对行为证据的应用",
-    missing: "缺成对行为证据的应用",
+    paired: "有原配方对照的应用",
+    partial: "只有局部对照的应用",
+    missing: "缺原配方对照的应用",
     gaps: "有来源缺口",
   },
   apps: {

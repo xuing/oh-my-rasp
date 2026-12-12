@@ -62,6 +62,11 @@ class AcceptanceLayersTest(unittest.TestCase):
         self.assertEqual(2, self.check(gate="hook")[0])
         self.assertEqual(2, self.check(gate="behavior")[0])
 
+    def test_cohort_selection_cannot_be_passed_off_as_a_complete_publication(self):
+        for option in ("publish", "seal", "compare_to"):
+            with self.assertRaisesRegex(ValueError, "full layered|complete pack"):
+                self.check(group="advisories", **{option: True})
+
     def test_missing_positive_and_spurious_detection_fail_with_unchanged_policy(self):
         for expected, changed, case in [("protected", "-", self.advisory), ("-", "protected", self.app)]:
             def mutate(result):

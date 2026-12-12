@@ -40,10 +40,15 @@ class IndexTest(unittest.TestCase):
                               paired=True, phase_sha256=phases, tests=11, blocked=0,
                               worker_options=dict(phase_sha256=phases, baseline={"mismatched_workers": 0},
                                                   block={"mismatched_workers": 0}))
+                sample = dict(record, application="reports", workload_sha256="d" * 64, tests=3,
+                              run="20261212T030000Z-abcdef123456")
                 cross = encode(dict(schema=1, reference_sha256=identity, basis_ledger_sha256="a" * 64,
+                                    samples={"sample/reports/" + sample["run"]: sample},
                                     application_ledger_sha256="2" * 64, cases={app: record}))
                 (target / (digest(cross) + ".json")).write_bytes(cross)
                 report["measurements_sha256"] = digest(cross)
+                report["cases"][app]["measured_samples"] = {
+                    sample["run"]: dict(workload_sha256="d" * 64, tests=3, blocked=0, behavior="clean")}
                 report["cases"][app].update(behavior="clean", measured_status="clean", measured_tests=11,
                                             measured_blocks=0, measured_run=record["run"])
             raw = encode(report)
@@ -54,9 +59,12 @@ class IndexTest(unittest.TestCase):
     def test_preparation_deduplicates_pack_metadata_and_excludes_private_literals(self):
         with closing(sqlite3.connect(":memory:")) as db:
             indexer.build(db, self.root)
-            self.assertEqual(2, db.execute("pragma user_version").fetchone()[0])
+            self.assertEqual(3, db.execute("pragma user_version").fetchone()[0])
             self.assertEqual([("recorded", "20261212T013050Z-abcdef123456", 11, 0)], db.execute(
                 "SELECT reference_run,run,tests,blocked FROM application_pairs JOIN cases USING(candidate,scenario)"
+            ).fetchall())
+            self.assertEqual([("20261212T030000Z-abcdef123456", 3, "clean")], db.execute(
+                "SELECT run,tests,behavior FROM application_samples"
             ).fetchall())
             self.assertNotIn("private.Test", "\n".join(db.iterdump()))
             for table, expected in (("reports", 2), ("cases", 2), ("layers", 6), ("rules", 2), ("sources", 2),

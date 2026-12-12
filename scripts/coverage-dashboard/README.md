@@ -113,10 +113,16 @@ The default behavior gate requires a passing paired result for every selected ca
 Once [the application ledger](cohort_audit.py) has been refreshed for the build, seal its original pairs separately. Use a comparison pack at its original location alongside the pinned reference ledger.
 
 ```sh
-measurements=$(python3 "$tool" measure "$layered" "$CANDIDATE_DIR" --java "$JDK_BIN/java")
+measurements=$(python3 "$tool" measure "$layered" "$CANDIDATE_DIR" --java "$JDK_BIN/java" --cohort "$COHORT")
+python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_DIR/ohmyrasp-agent-all.jar" \
+  --measurements "$measurements" --group applications --gate behavior --summary
+python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_DIR/ohmyrasp-agent-all.jar" \
+  --group advisories --gate replay --summary
 python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_DIR/ohmyrasp-agent-all.jar" \
   --measurements "$measurements" --case app/mybatis-3 --gate behavior --summary
 ```
+
+The optional `--cohort` argument points to the historical roster used by the audit. It adds verified supplemental pairs from the same repository and revision, with each workload counted separately. The behavior gate requires the original workload even when a subset passes. The group filter restricts quick checks to one cohort. Only complete reports can be sealed, compared across builds or published.
 
 The preparation step verifies the roster, workload manifest, current verifier, raw review receipts, JVM options and phase hashes. Repeating it with `--reuse "$measurements"` reuses worker and Gradle records only for unchanged receipts. The [native Gradle comparison](gradle_identities.py) also accepts the resulting file as its `--attach-to-pack` target. Supply the enriched output to the next check.
 
@@ -209,6 +215,7 @@ python3 "$index" --query 'select scenario, layer, transition, prior_differences,
 python3 "$index" --query "select distinct scenario from rules where rule='file_sensitive_read' and layer='detector'"
 python3 "$index" --query 'select reason, sum(occurrences) from gaps group by reason'
 python3 "$index" --query 'select scenario, run, tests, blocked, behavior from application_pairs join cases using(candidate,scenario)'
+python3 "$index" --query 'select scenario, run, tests, blocked, behavior from application_samples'
 python3 "$index" --query 'select scenario, positive, benign, failed from rule_controls'
 python3 "$index" --query 'select scenario, action, records from runner_findings'
 ```

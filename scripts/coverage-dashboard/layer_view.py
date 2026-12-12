@@ -133,13 +133,15 @@ def read(pointer, archive, track, *, app_states, run_states):
     )
     rows = report["cases"]
     require(isinstance(rows, dict) and rows and set(rows) == set(reference["cases"]))
-    measured = {}
+    measured, samples = {}, {}
     if "measurements_sha256" in report:
         import application_measurements
 
         checksum = report["measurements_sha256"]
         require(DIGEST.fullmatch(checksum))
-        measured = application_measurements.validate(bound(folder / (checksum + ".json"), checksum), reference, current)
+        snapshot = bound(folder / (checksum + ".json"), checksum)
+        measured = application_measurements.validate(snapshot, reference, current)
+        samples = application_measurements.supplemental_rows(snapshot, current)
     import runner_findings
 
     printed = runner_findings.validate(reference)
@@ -195,6 +197,12 @@ def read(pointer, archive, track, *, app_states, run_states):
             gaps=counts(row["gaps"], GAPS),
             layers={k: layer(row["layers"][k], k) for k in SOURCES},
         )
+        require(row.get("measured_samples", {}) == samples.get(case, {}))
+        if case in samples:
+            checked[case]["supplemental"] = [
+                dict(behavior=v["behavior"], tests=v["tests"], blocked=v["blocked"])
+                for v in samples[case].values()
+            ]
         if case in measured and measured[case]["paired"]:
             tests, blocks = row["measured_tests"], row["measured_blocks"]
             require(all(type(n) is int and n >= 0 for n in (tests, blocks)))
@@ -306,6 +314,7 @@ def read(pointer, archive, track, *, app_states, run_states):
     return current, dict(
         reportSha=report_hash,
         measurementsSha=report.get("measurements_sha256"),
+        measuredSamples=samples,
         measuredRuns={k: v["run"] for k, v in measured.items() if v["paired"]},
         previousSha=previous_sha,
         standalone=standalone,
