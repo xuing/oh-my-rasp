@@ -702,6 +702,25 @@ class DashboardData:
             notices.append(f"有 {invalid} 份验收汇总无法读取。")
         if not summaries:
             notices.append("未找到漏洞验收运行汇总。")
+        # A full quick check is published by replacing its pointer atomically. Older
+        # application ledgers can be refreshed by timers and are not a release clock.
+        published, bad_layers = self.layers.collect(layer_pointers, self.archive, stamp)
+        current = None
+        published_at = None
+        if published:
+            newest = max(
+                (p for p in layer_pointers if p.parents[2].name.removeprefix("sha256-") in published),
+                key=lambda p: (p.stat().st_mtime_ns, p.parents[2].name),
+            )
+            current = newest.parents[2].name.removeprefix("sha256-")
+            published_at = dt.datetime.fromtimestamp(newest.stat().st_mtime, dt.timezone.utc).isoformat(timespec="seconds")
+            # Keep the reference roster for validating the report, never its measured outcomes.
+            checks = newest.parents[1]
+            comparisons, observations, handoff, retention, gradle = (
+                [p for p in paths if p.is_relative_to(checks)]
+                for paths in (comparisons, observations, handoff, retention, gradle)
+            )
+            reports = [p for p in reports if p.parent == checks]
         official, candidates, receipts, default = set(), {}, {}, None
         audit_candidates = {}
         formal_reports = {}
@@ -711,6 +730,8 @@ class DashboardData:
             doc = read_json(f)
             sha = doc.get("candidate_sha256")
             if valid_sha(sha):
+                if current and sha not in (current, published[current]["referenceSha"]):
+                    continue
                 candidates.setdefault(sha, {})
                 audit_candidates[f.parent] = sha
                 pinned, basis = repo_workloads, "repository"
@@ -719,9 +740,7 @@ class DashboardData:
                     basis = "candidate" if pinned else "unconfirmed"
                     if not pinned:
                         notices.append(
-                            "候选 "
-                            + sha[:12]
-                            + " 的配方文件缺失或指纹不符，无法确认正式工作负载。"
+                            "应用配方文件缺失或指纹不符，无法确认正式工作负载。"
                         )
                 official = {n for n in doc["applications"] if KEY.fullmatch(n)}
                 selected = {
@@ -781,14 +800,18 @@ class DashboardData:
         )
         verifier = fingerprint() if fingerprint else None
         if (
-            self.default_candidate is not None
+            not current and self.default_candidate is not None
             and self.default_candidate not in bindings
         ):
             raise ValueError(
                 "Configured default candidate has no formal coverage ledger"
             )
-        if bindings:
-            default = self.default_candidate or min(bindings)
+        if current:
+            default = current
+            roster = bindings.get(current) or bindings.get(published[current]["referenceSha"])
+            official = roster.names if roster else set()
+        elif bindings:
+            default = self.default_candidate or next(reversed(bindings))
             official = bindings[default].names
         if not official and others:
             newest = max(others, key=lambda p: p.stat().st_mtime_ns)
@@ -812,6 +835,7 @@ class DashboardData:
                     receipts,
                     manifests,
                     verifier,
+                    current,
                 )
         else:
             notices.append("SQLite 索引暂缺，当前读取已归档的阶段摘要。")
@@ -824,6 +848,7 @@ class DashboardData:
                 receipts,
                 manifests,
                 verifier,
+                current,
             )
         if self.observations.attach(
             observations, index.parent, (candidates, supplemental), aliases, stamp
@@ -856,22 +881,26 @@ class DashboardData:
             try:
                 sha, view = policy_comparison.read(path, script_id, cases, aliases)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                notices.append("一份离线策略对照的候选指纹或数据未通过核验。")
+                notices.append("一份离线策略对照的版本指纹或数据未通过核验。")
                 continue
             offline_policies[sha] = view
             candidates.setdefault(sha, {})
-        reports, bad_layers = self.layers.collect(layer_pointers, self.archive, stamp)
         layer_views = {}
-        for sha, report in reports.items():
+        if current:
+            candidates.setdefault(current, {})
             try:
+                report = published[current]
                 reference = bindings.get(report["referenceSha"])
                 names = reference.names if reference else official | set(repo_workloads)
-                layer_views[sha] = layer_view.project(report, names, cases, aliases, script_id)
-                candidates.setdefault(sha, {})
+                view = layer_view.project(report, names, cases, aliases, script_id)
+                view["publishedAt"] = published_at
+                layer_views[current] = view
+                if current not in bindings:
+                    official = {r["label"] for r in view["rows"].values() if r["kind"] == "app"}
             except ValueError:
                 bad_layers += 1
         if bad_layers:
-            notices.append("有快速验收报告与候选 JAR 或参考包不匹配，或报告数据无效。")
+            notices.append("部分快速验收报告未通过校验，页面仅显示已核实的结果。")
         if fingerprint and verifier != fingerprint():
             raise ValueError("raw verifier changed during refresh")
         if not default and candidates:
@@ -881,6 +910,16 @@ class DashboardData:
                     (r["run"] for v in candidates[h].values() for r in v), default=""
                 ),
             )
+
+        def only_current(records):
+            return {default: records[default]} if default in records else {}
+
+        # The same single-version projection feeds HTTP and the portable file.
+        # Unbound logs and other builds remain in the archive for offline analysis.
+        for case in cases.values():
+            case["receipts"] = only_current(case["receipts"])
+            case.pop("hosted", None)
+            case["observations"] = []
         return {
             "rules": rules,
             "targets": targets,
@@ -888,13 +927,13 @@ class DashboardData:
             "cases": cases,
             "apps": sorted(official),
             "cohorts": {
-                sha: sorted(binding.names) for sha, binding in bindings.items()
+                sha: sorted(binding.names) for sha, binding in only_current(bindings).items()
             },
-            "builds": candidates,
-            "supplemental": supplemental,
-            "policyComparisons": offline_policies,
-            "handoffCases": old_tests,
-            "retainedRuleCases": retained,
+            "builds": only_current(candidates),
+            "supplemental": only_current(supplemental),
+            "policyComparisons": only_current(offline_policies),
+            "handoffCases": only_current(old_tests),
+            "retainedRuleCases": only_current(retained),
             "layerReports": layer_views,
             "default": default,
             "scope": scope,
@@ -924,7 +963,7 @@ class DashboardData:
         return True
 
     def application_rows(
-        self, db, fallback, bindings, candidates, aliases, receipts, manifests, verifier
+        self, db, fallback, bindings, candidates, aliases, receipts, manifests, verifier, selected_sha=None
     ):
         def query(sql):
             return db.execute(sql) if db is not None else ()
@@ -959,7 +998,7 @@ class DashboardData:
             raw = file.read_bytes()
             manifest = json.loads(raw)
             sha = manifest.get("agent_sha256")
-            if not valid_sha(sha):
+            if not valid_sha(sha) or (selected_sha and sha != selected_sha):
                 continue
             build = candidates.setdefault(sha, {})
             indexed_now = indexed.get(run) == hashlib.sha256(raw).hexdigest()

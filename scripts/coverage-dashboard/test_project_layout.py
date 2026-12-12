@@ -103,7 +103,7 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("CVE-2099-99991", result["targets"])
         self.assertFalse((evidence / "coverage-dashboard/index.html").exists())
 
-    def test_configured_default_survives_alternating_ledgers_and_keeps_cohorts(self):
+    def test_legacy_default_survives_alternating_ledgers_and_exports_only_its_cohort(self):
         archive = self.home / "project/evidence"
         target = archive.parent / "dashboard/index.html"
         current, old = "b" * 64, "a" * 64
@@ -120,7 +120,9 @@ class LayoutTests(unittest.TestCase):
             write(*ledgers[changed])
             x = self.export(archive, target, "--default-candidate", current)
             self.assertEqual(x["default"], current)
-            self.assertEqual(x["cohorts"], {current: ["flink"], old: ["calcite"]})
+            self.assertEqual(x["cohorts"], {current: ["flink"]})
+            self.assertEqual(set(x["builds"]), {current})
+            self.assertTrue(ledgers[old][0].exists())
             self.assertEqual(x["apps"], ["flink"])
         with self.assertRaises(subprocess.CalledProcessError):
             self.export(archive, target, "--default-candidate", "f" * 64)

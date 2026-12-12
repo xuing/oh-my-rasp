@@ -16,7 +16,6 @@ const $ = (id) => document.getElementById(id),
     ),
   fmt = (n) => (n == null ? "—" : Number(n).toLocaleString("zh-CN")),
   uniq = (a) => [...new Set(a)],
-  short = (s) => (s ? s.slice(0, 12) : "无候选"),
   date = (s) =>
     s ? new Date(s).toLocaleString("zh-CN", { hour12: false }) : "—",
   runDate = (s) =>
@@ -57,15 +56,15 @@ const vnames = {
   "container-limits-changed": "容器启动与结束时的限额不同",
   "different-jvm-budget": "两组 JVM 资源设置不同",
   "different-workload": "负载不同",
-  "different-agent": "候选身份不同",
+  "different-agent": "版本不同",
   "parser-disagreement": "复核不一致",
   review: "待核对",
 };
 const tabNames = {
+    layers: "快速验收",
     apps: "正常应用",
     vulns: "漏洞目标",
     rules: "检测规则",
-    layers: "快速验收",
   },
   defaults = {
     apps: "搜索应用名或规则 ID",
@@ -74,11 +73,10 @@ const tabNames = {
     rules: "搜索规则、别名、钩子、CVE 或应用",
   };
 const query = new URLSearchParams(location.hash.slice(1));
-let tab = Object.hasOwn(tabNames, query.get("tab")) ? query.get("tab") : "apps",
-  sha = Object.hasOwn(D.builds, query.get("sha"))
-    ? query.get("sha")
-    : D.default,
-  trackDefault = !Object.hasOwn(D.builds, query.get("sha")),
+let sha = D.default,
+  tab = Object.hasOwn(tabNames, query.get("tab"))
+    ? query.get("tab")
+    : layerReport() ? "layers" : "apps",
   selected = query.get("id") || "",
   term = "",
   flt = "all",
@@ -251,20 +249,17 @@ function policyOverview(p) {
     " 组离线结果，其中 " +
     fmt(p.changed) +
     " 组发生变化。</p>" +
-    "<p><strong>同候选运行回执</strong>　" +
+    "<p><strong>当前运行回执</strong>　" +
     fmt(actual.length) +
     " / " +
     fmt(p.total) +
     " 个场景有回执，最近通过 " +
     fmt(passed) +
-    " 个。离线策略对照单独统计；实际保护需核对该候选的运行与阻断证据。</p>" +
+    " 个。离线策略对照单独统计，实际保护需核对运行与阻断证据。</p>" +
     "<details><summary>对照来源</summary>" +
     facts([
-      ["候选 JAR SHA-256", sha],
-      ["历史 JAR SHA-256", p.archivedSha],
-      ["对照报告 SHA-256", p.reportSha],
       ["已关联台账场景", fmt(linked.length)],
-      ["候选未识别的规则与依据组合", fmt(p.unknownPairs)],
+      ["未识别的规则与依据组合", fmt(p.unknownPairs)],
     ]) +
     "</details>"
   );
@@ -293,34 +288,22 @@ function vulnStatus(t) {
   const cs = histCases(t).map((c) => D.cases[c]),
     supported = cs.filter((c) => !c.boundary);
   if (cs.length && !supported.length) return ["边界验收", "", "boundary"];
-  for (const same of [true, false]) {
-    const states = supported.map((c) =>
-        latestStatus(
-          Object.entries(c.receipts)
-            .filter(([h]) => (same ? h === sha : h !== sha))
-            .map((x) => x[1]),
-        ),
-      ),
-      active = states.filter(Boolean);
-    if (!active.length) continue;
-    const prefix = same ? "同包" : "历史";
+  const states = supported.map((c) =>
+    c.receipts[sha] ? latestStatus([c.receipts[sha]]) : "",
+  );
+  const active = states.filter(Boolean);
+  if (active.length) {
     if (active.some((s) => !["skipped", "passed"].includes(s)))
-      return [
-        prefix + "脚本有失败或冲突",
-        "caution",
-        same ? "current" : "history",
-      ];
-    if (active.every((s) => s === "skipped"))
-      return [prefix + "脚本跳过", "", same ? "current" : "history"];
-    return [
-      prefix +
-        (states.every((s) => s === "passed") ? "脚本通过" : "部分脚本通过"),
-      same ? "good" : "info",
-      same ? "current" : "history",
-    ];
+      return ["脚本有失败或冲突", "caution", "current"];
+    if (active.every((s) => s === "skipped")) return ["脚本跳过", "", "current"];
+    return [states.every((s) => s === "passed") ? "脚本通过" : "部分脚本通过", "good", "current"];
   }
-  if (supported.some((c) => c.observations.length))
-    return ["有历史事件", "info", "history"];
+  const checks = supported.map((c) => layerReport()?.rows["advisory-" + c.id]).filter(Boolean);
+  if (checks.some((row) => row.replayStatus === "changed")) return ["回放有差异", "caution", "offline"];
+  if (checks.some((row) => row.replayStatus === "equal"))
+    return [checks.length === supported.length && checks.every((row) => row.replayStatus === "equal")
+      ? "离线回放一致" : "部分回放一致", "info", "offline"];
+  if (checks.length) return ["缺少回放输入", "", "offline"];
   return [t.groups.length ? "台账已关联" : "仅范围收录", "", "static"];
 }
 const statusWord = {
@@ -340,9 +323,9 @@ function ruleApps(id) {
 function ruleTargets(id) {
   return Object.values(D.targets).filter((t) => targetRules(t).includes(id));
 }
-function historyFor(id) {
-  return Object.values(D.cases).filter((c) =>
-    c.observations.some((e) => e.rule === id),
+function ruleReplays(id) {
+  return Object.entries(layerReport()?.rows || {}).filter(([, row]) =>
+    Object.values(row.layers).some((layer) => layer.rules.includes(id)),
   );
 }
 function ruleSignals(id) {
@@ -412,29 +395,44 @@ function layerSourceSummary(k, l) {
       : layerSources,
   );
 }
-const transitions = {
-  fixed: "差异已修复",
-  persistent: "原差异仍在",
-  different_failure: "差异内容改变",
-  new_failure: "新增差异",
-  inconclusive: "证据不足",
-  new_evidence: "新增证据",
-};
+function renderOverview(report) {
+  $("published").textContent = report?.publishedAt
+    ? "最近验收  " + date(report.publishedAt)
+    : "最近更新  " + date(D.updated);
+  const issue = $("issue");
+  issue.hidden = true;
+  issue.replaceChildren();
+  if (!report) {
+    $("overview").textContent = "查看当前应用测试、漏洞验收与规则覆盖。";
+    return;
+  }
+  const rows = Object.entries(report.rows);
+  const apps = rows.filter(([, row]) => row.kind === "app").length;
+  $("overview").textContent = fmt(apps) + " 个正常应用 · " + fmt(rows.length - apps) +
+    " 个漏洞场景 · 本次回放耗时 " + fmt(report.seconds) + " 秒";
+  const failures = rows.filter(([, row]) => row.replayStatus === "changed");
+  if (failures.length) {
+    const [id, row] = failures[0];
+    const label = layerLabel(id, row);
+    const action = document.createElement("button");
+    action.dataset.go = "layers";
+    action.dataset.id = id;
+    action.textContent = (row.kind === "app" ? label.toUpperCase() : label) + " · 查看详情";
+    const reads = row.uriReads;
+    const message = reads
+      ? "健康检查调用了 " + fmt(reads.actual) + " 次 getRequestURI()，预期 " + fmt(reads.expected) + " 次。"
+      : "回放结果与预期不同。";
+    issue.append("待处理　", action, "　" + message);
+    issue.hidden = false;
+  }
+}
 function layerNote(report) {
   const rows = Object.values(report.rows);
   const withInput = (k) =>
     fmt(rows.filter((r) => r.layers[k].comparisons > 0).length);
   return (
-    "全量耗时 " +
-    fmt(report.seconds) +
-    " 秒。策略有输入 " +
-    withInput("policy") +
-    " 个场景，检测器 " +
-    withInput("detector") +
-    " 个（含对照），Hook 独立夹具 " +
-    withInput("hook") +
-    " 个。应用行为列只采用同一候选的成对实测。" +
-    (report.previousSha ? " 与 " + report.previousSha.slice(0, 12) + " 比较。" : "") +
+    "策略检查 " + withInput("policy") + " 个场景，检测器检查 " + withInput("detector") +
+    " 个（含对照），Hook 检查 " + withInput("hook") + " 个。回放一致只表示已检查的部分符合预期。"+
     (report.standalone
       ? " 另有 " + fmt(report.standalone.comparisons) + " 次独立分类对照，差异 " +
         fmt(report.standalone.differences) + " 次，未计入场景覆盖。"
@@ -442,16 +440,14 @@ function layerNote(report) {
   );
 }
 function fastBehavior(row) {
-  if (row.behavior === "unverified") return "缺成对证据";
+  if (row.behavior === "unverified") return "尚无成对测试";
   return (
     vnames[row.behavior] ||
     (row.behavior === "worker-options-mismatch" ? "工作进程选项不同" : "待核对")
   );
 }
 function layerPriority(row) {
-  const values = Object.values(row.layers);
-  if (values.some((l) => l.differences)) return 0;
-  return values.some((l) => l.transition === "fixed") ? 1 : 2;
+  return row.replayStatus === "changed" ? 0 : row.replayStatus === "equal" ? 1 : 2;
 }
 function layerRows(contains) {
   return Object.entries(layerReport().rows)
@@ -469,8 +465,8 @@ function layerRows(contains) {
         (flt === "all" ||
           flt === row.kind ||
           (flt === "changed" && layers.some((l) => l.differences > 0)) ||
-          (flt === "fixed" && layers.some((l) => l.transition === "fixed")) ||
-          (flt === "new" && layers.some((l) => ["new_failure", "different_failure"].includes(l.transition))) ||
+          (flt === "equal" && row.replayStatus === "equal") ||
+          (flt === "insufficient" && ["no-input", "unknown-rule"].includes(row.replayStatus)) ||
           (flt === "unknown" &&
             layers.some((l) => l.status === "unknown-rule")) ||
           (flt === "event" && sources["archived-event"]) ||
@@ -516,8 +512,6 @@ function layerRow(id) {
         return (
           '<td data-label="' + layerNames[k] + '">' +
           layerStatus(l.status) +
-          (l.transition ? '<small class="sub">' + transitions[l.transition] + " · " +
-            fmt(l.priorDifferences) + " → " + fmt(l.differences) + "</small>" : "") +
           (summary ? '<small class="sub">' + E(summary) + "</small>" : "") +
           (k === "hook" && l.differences
             ? '<small class="sub">夹具差异 ' +
@@ -530,21 +524,20 @@ function layerRow(id) {
         );
       })
       .join("") +
-    '<td data-label="成对应用行为">' +
-    E(fastBehavior(row)) +
+    '<td data-label="回放结果">' +
+    layerStatus(row.replayStatus) +
     "</td></tr>"
   );
 }
 function layerDetail(row, report) {
-  const ref =
-    vnames[row.referenceStatus] || statusWord[row.referenceStatus] || "待核对";
   let body = box(
     "验收范围",
     facts([
       ["范围", row.kind === "app" ? "正常应用" : "公告场景"],
-      ["成对应用行为", fastBehavior(row)],
-      ["参考记录", ref],
-      ["离线重判汇总", layerStates[row.replayStatus]],
+      ["回放结果", layerStates[row.replayStatus]],
+      ...(row.kind === "app" ? [["完整应用测试", fastBehavior(row)]] : []),
+      ...(row.uriReads ? [["健康检查 · URI 读取", fmt(row.uriReads.actual) + " 次，预期 " +
+        fmt(row.uriReads.expected) + " 次"]] : []),
       ["报告总耗时", fmt(report.seconds) + " 秒"],
       ...Object.entries(report.timings || {}).map(([k, t]) => [
         "整批 · " +
@@ -558,10 +551,6 @@ function layerDetail(row, report) {
           "耗时",
         fmt(t) + " 秒",
       ]),
-      ...(report.previousSha ? [["对比 JAR SHA-256", report.previousSha]] : []),
-      ["报告 SHA-256", report.reportSha],
-      ["参考 JAR SHA-256", report.referenceSha],
-      ["证据包 SHA-256", report.packSha],
     ]),
   );
   if (row.targets.length)
@@ -577,8 +566,6 @@ function layerDetail(row, report) {
         facts([
           ["比较次数", fmt(l.comparisons)],
           ["差异次数", fmt(l.differences)],
-          ...(l.transition ? [["与对比版本相比", transitions[l.transition] + " · " +
-            fmt(l.priorDifferences) + " → " + fmt(l.differences)]] : []),
           ["来源及比较次数", layerSourceSummary(k, l) || "缺少输入"],
           ...(l.syntheticForm ? [["夹具自定义规则", "report_label"]] : []),
           ...(l.outsideCatalogue
@@ -671,10 +658,6 @@ function allRows() {
               histCases(t).some((k) => casePolicy(k)?.pairs)) ||
             (flt === "policy-empty" &&
               histCases(t).some((k) => casePolicy(k)?.pairs === 0)) ||
-            (["block", "log"].includes(flt) &&
-              histCases(t).some((k) =>
-                D.cases[k].observations.some((o) => o.action === flt),
-              )) ||
             (flt === "cve" && t.id.startsWith("CVE-"))),
       )
       .sort(
@@ -702,12 +685,12 @@ function allRows() {
           (flt === "supplement" && extras.length) ||
           (flt === "linked" && ts.length) ||
           (flt === "policy" && D.policyComparisons?.[sha]?.rules?.[r.id]) ||
-          (flt === "history" && historyFor(r.id).length) ||
+          (flt === "replay" && ruleReplays(r.id).length) ||
           (flt === "catalog" &&
             !ts.length &&
             !as.length &&
             !extras.length &&
-            !historyFor(r.id).length))
+            !ruleReplays(r.id).length))
       );
     })
     .sort(
@@ -723,8 +706,8 @@ const options = {
     app: "正常应用",
     advisory: "公告场景",
     changed: "有比较差异",
-    fixed: "差异已修复",
-    new: "新增或变化的差异",
+    equal: "回放一致",
+    insufficient: "回放输入不足",
     unknown: "含未识别规则",
     event: "检测器 · 有存档命中输入",
     control: "检测器 · 有对照输入",
@@ -748,14 +731,12 @@ const options = {
   },
   vulns: {
     all: "全部证据",
-    current: "同候选汇总",
+    current: "当前实测",
     policy: "有离线策略对照",
     "policy-empty": "离线名单中缺历史动作",
-    history: "历史汇总 / 事件",
+    offline: "仅有离线验收记录",
     static: "仅静态来源",
     boundary: "边界验收",
-    block: "有历史阻断事件",
-    log: "有历史记录事件",
     cve: "只看 CVE",
   },
   rules: {
@@ -764,7 +745,7 @@ const options = {
     supplement: "补充测量触发",
     linked: "漏洞台账关联",
     policy: "纳入离线策略对照",
-    history: "历史场景触发",
+    replay: "快速验收涉及",
     catalog: "仅目录声明",
   },
 };
@@ -791,6 +772,7 @@ function appRow(id) {
     pill(name, color) +
     '<small class="sub">' +
     E(reviewLabel(r)) +
+    (layerReport()?.rows["app-" + id] ? " 回放" + layerStates[layerReport().rows["app-" + id].replayStatus] : "") +
     "</small>" +
     "</td></tr>"
   );
@@ -843,6 +825,7 @@ function ruleRow(id) {
     fmt(ruleTargets(id).length) +
     '</td><td class="number">' +
     fmt(ruleApps(id).length) +
+    (ruleReplays(id).length ? '<small class="sub">回放涉及 ' + fmt(ruleReplays(id).length) + " 个场景</small>" : "") +
     (supplementalRuleHits(id).length
       ? '<small class="sub">另有补充记录</small>'
       : "") +
@@ -882,33 +865,14 @@ function stats() {
     ? [
         ["验收场景", fmt(rows.length), "layers", "all"],
         [
-          "有分层差异的场景",
-          fmt(
-            rows.filter((r) =>
-              Object.values(r.layers).some((l) => l.differences > 0),
-            ).length,
-          ),
+          "回放一致",
+          fmt(rows.filter((r) => r.replayStatus === "equal").length),
           "layers",
-          "changed",
+          "equal",
         ],
-        [
-          "有存档命中输入的场景",
-          fmt(
-            rows.filter((r) => r.layers.detector.sources["archived-event"] > 0)
-              .length,
-          ),
-          "layers",
-          "event",
-        ],
-        [
-          "有成对行为证据的应用",
-          fmt(
-            rows.filter((r) => r.kind === "app" && r.behavior !== "unverified")
-              .length,
-          ),
-          "layers",
-          "paired",
-        ],
+        ["有差异", fmt(rows.filter((r) => r.replayStatus === "changed").length), "layers", "changed"],
+        ["输入不足", fmt(rows.filter((r) => ["no-input", "unknown-rule"].includes(r.replayStatus)).length),
+          "layers", "insufficient"],
       ]
     : coverageStats();
   return cards
@@ -958,22 +922,7 @@ function render() {
   ]
     .map((v) => '<p class="warn">' + E(v) + "</p>")
     .join("");
-  $("build").innerHTML =
-    Object.keys(D.builds)
-      .sort()
-      .map(
-        (h) =>
-          '<option value="' +
-          h +
-          '" ' +
-          (h === sha ? "selected" : "") +
-          ">" +
-          short(h) +
-          (h === D.default ? " · 默认候选" : D.layerReports?.[h] ? " · 快速验收" : "") +
-          "</option>",
-      )
-      .join("") || "<option>无候选 JAR</option>";
-  $("build").title = sha || "";
+  renderOverview(report);
   $("stats").innerHTML = stats();
   $("tabs").innerHTML = Object.entries(tabNames)
     .filter(([t]) => t !== "layers" || report)
@@ -1019,14 +968,14 @@ function render() {
         ? D.scope +
           "。正式摘要优先采用台账选定运行，否则显示同配方的最新成对尝试。同源补充另列，正式计数保持独立。"
         : tab === "vulns"
-          ? "目标包含 CVE、未编号环境与台账场景。共享脚本的结果归于场景；同包验证按完整 JAR SHA-256 核对。"
+          ? "离线回放和完整漏洞验收分开统计。多个目标可能共用一个验收场景。"
           : "规则 ID 已按目录归并别名。漏洞关联来自台账，正常应用的触发关系来自归档事件。";
   const policy = tab === "vulns" && D.policyComparisons?.[sha];
   $("policy-review").hidden = !policy;
   $("policy-review").innerHTML = policy ? policyOverview(policy) : "";
   const labels =
     tab === "layers"
-      ? ["场景", "策略", "检测器及输入来源", "Hook 独立夹具", "成对应用行为"]
+      ? ["场景", "策略", "检测器及输入来源", "Hook 独立夹具", "回放结果"]
       : tab === "apps"
         ? ["应用", "基线 / 防护测试项", "防护组事件", "对照判定"]
         : tab === "vulns"
@@ -1098,14 +1047,14 @@ function handoffDetails(id) {
     row.total
       ? facts([
           ["历史基线通过、保护组失败的不同用例", fmt(row.total) + " 项"],
-          ["本候选完整配方 · 两组均通过", count("formalPass")],
+          ["完整测试 · 两组均通过", count("formalPass")],
           ...(row.formalOther
-            ? [["本候选完整配方 · 未确认两组均通过", count("formalOther")]]
+            ? [["完整测试 · 未确认两组均通过", count("formalOther")]]
             : []),
           ...(row.localClassCases ? [["上游测试类两组均执行的用例", fmt(row.localClassCases) + " 项"]] : []),
           ["上游测试类局部复测 · 两组均通过", count("localPass")],
           ["上游测试类局部复测 · 仍有差异", count("localDifferent")],
-          ["本对照缺本候选对应实测", count("unmeasured")],
+          ["当前缺少实测", count("unmeasured")],
         ]) +
           '<p class="hint">按历史用例名称去重。局部复测只将匹配的历史失败用例计入结果。</p>'
       : "历史基线通过、保护组失败的不同用例为 0 项。",
@@ -1116,7 +1065,7 @@ function attempts(id) {
   const extras = supplementalRuns(id);
   const formal = rows.length
     ? attemptCards(rows, false)
-    : box("正式工作负载", "该候选没有此应用正式配方的成对测量记录。");
+    : box("正式工作负载", "当前版本尚无此应用的完整成对测试。");
   return (
     formal +
     (extras.length
@@ -1328,7 +1277,7 @@ function attemptCards(rows, extra) {
                 : r.source === "conflict"
                   ? "回执计数或同时间回执有冲突"
                   : r.source === "audit"
-                    ? "候选应用验收汇总"
+                    ? "应用验收汇总"
                     : r.source === "comparison"
                       ? "归档报告对照"
                       : "阶段记录",
@@ -1368,7 +1317,7 @@ function attemptCards(rows, extra) {
           [
             "负载依据",
             r.workloadBasis === "candidate"
-              ? "候选台账固定清单"
+              ? "台账固定清单"
               : "仓库应用清单",
           ],
           ["测量名称", r.measurement],
@@ -1465,45 +1414,14 @@ function attemptCards(rows, extra) {
     )
     .join("");
 }
-function hostedCaseRuns(receipts) {
-  const rows = Object.values(receipts || {}).sort((a, b) => b.run - a.run);
-  if (!rows.length) return "";
-  return box("GitHub Actions 历史运行", rows.map((r) =>
-    '<div class="record"><a target="_blank" rel="noopener noreferrer" href="https://github.com/' +
-    E(r.repository) + '/actions/runs/' + E(r.run) + '">运行 #' + E(r.run) + '</a> ' +
-    '<span class="mono">' + E(short(r.commit)) + '</span> · 分片 ' + E(r.shard) + ' ' +
-    pill(statusWord[r.status] || r.status, r.status === "passed" ? "good" : "caution") + "</div>"
-  ).join(""));
-}
-function caseBlock(id, withTargets = false) {
-  const c = D.cases[id];
-  let table = "";
-  for (const [key, a] of Object.entries(c.receipts).sort(([a], [b]) =>
-    a === sha ? -1 : b === sha ? 1 : a.localeCompare(b),
-  )) {
-    const h = key === "historical" ? "未绑定候选" : short(key);
-    table +=
-      '<div class="box">' +
-      pill(
-        key === sha ? "同候选汇总" : "历史汇总",
-        key === sha ? "good" : "info",
-      ) +
-      " <small>" +
-      E(h) +
-      "</small>" +
-      facts([
-        ["最近汇总时间", runDate(a.latest)],
-        ["汇总文件指纹", (a.files || []).join(" · ") || "—"],
-        ["最近结果", a.last.map((x) => statusWord[x] || x).join(" / ")],
-        [
-          "该组全部记录",
-          Object.entries(a.counts)
-            .map(([x, n]) => (statusWord[x] || x) + " " + fmt(n))
-            .join(" · "),
-        ],
-      ]) +
-      "</div>";
-  }
+function caseBlock(id) {
+  const c = D.cases[id],
+    a = c.receipts[sha],
+    replay = layerReport()?.rows["advisory-" + id];
+  const table = a ? facts([
+    ["最近汇总时间", runDate(a.latest)],
+    ["最近结果", a.last.map((x) => statusWord[x] || x).join(" / ")],
+  ]) : "";
   return (
     "<details><summary>场景 " +
     E(id) +
@@ -1517,30 +1435,9 @@ function caseBlock(id, withTargets = false) {
         fmt(c.targets.length) +
         " 个目标，验收结果为整组证据。</p>"
       : "") +
-    (withTargets && c.targets.length
-      ? chips(
-          c.targets.map((id) => chip("vulns", id, nameTarget(D.targets[id]))),
-        )
-      : "") +
-    (table || '<p class="hint">缺少该场景的运行汇总。</p>') +
-    hostedCaseRuns(c.hosted) +
+    (table || '<p class="hint">暂无该场景的完整运行结果。</p>') +
+    (replay ? chip("layers", "advisory-" + id, "查看离线回放 · " + layerStates[replay.replayStatus]) : "") +
     casePolicyDetail(id) +
-    (c.observations.length
-      ? "<h3>历史事件（未绑定候选）</h3>" +
-        c.observations
-          .map(
-            (e) =>
-              '<div class="record">' +
-              (D.rules[e.rule] ? chip("rules", e.rule) : "目录外规则") +
-              pill(
-                (e.action === "block" ? "阻断 " : "记录 ") + fmt(e.count),
-                e.action === "block" ? "bad" : "caution",
-              ) +
-              "</div>" +
-              (e.shared ? "<small>多个场景引用同一日志。</small>" : ""),
-          )
-          .join("")
-      : "") +
     "</details>"
   );
 }
@@ -1612,7 +1509,7 @@ function ruleDetail(id) {
   const r = D.rules[id],
     as = ruleApps(id),
     ts = ruleTargets(id),
-    historical = historyFor(id),
+    replays = ruleReplays(id),
     extras = supplementalRuleHits(id);
   return (
     box(
@@ -1656,7 +1553,7 @@ function ruleDetail(id) {
         )
       : "") +
     box(
-      "本候选正式测量中的应用",
+      "当前实测应用",
       as.length
         ? as
             .map(
@@ -1712,11 +1609,8 @@ function ruleDetail(id) {
         ? chips(ts.map((t) => chip("vulns", t.id, nameTarget(t))))
         : "覆盖台账没有明确列出该规则的目标。",
     ) +
-    (historical.length
-      ? box(
-          "历史场景中观察到此规则",
-          historical.map((c) => caseBlock(c.id, true)).join(""),
-        )
+    (replays.length
+      ? box("本次快速验收", chips(replays.map(([key, row]) => chip("layers", key, layerLabel(key, row)))))
       : "")
   );
 }
@@ -1725,7 +1619,9 @@ function renderDetail() {
     body = "";
   if (tab === "apps" && cohortApps().includes(selected)) {
     title = selected;
-    body = handoffDetails(selected) + attempts(selected);
+    const key = "app-" + selected, replay = layerReport()?.rows[key];
+    body = (replay ? box("本次快速验收", chip("layers", key, "查看回放 · " + layerStates[replay.replayStatus])) : "") +
+      handoffDetails(selected) + attempts(selected);
   }
   if (tab === "vulns" && Object.hasOwn(D.targets, selected)) {
     title = nameTarget(D.targets[selected]);
@@ -1749,9 +1645,7 @@ function renderDetail() {
   $("detail").innerHTML =
     '<h2 id="detail-title" class="mono">' +
     E(title) +
-    '</h2><div class="lede">候选 SHA-256　<code>' +
-    E(sha || "无") +
-    "</code></div>" +
+    "</h2>" +
     body;
   if (!$("drawer").open) $("drawer").showModal();
 }
@@ -1762,7 +1656,6 @@ function writeHash() {
     "#" +
       new URLSearchParams({
         tab,
-        ...(sha && !trackDefault ? { sha } : {}),
         ...(selected ? { id: selected } : {}),
       }),
   );
@@ -1805,13 +1698,6 @@ $("drawer").onclick = (e) => {
   )
     $("drawer").close();
 };
-$("build").onchange = (e) => {
-  sha = e.target.value;
-  trackDefault = false;
-  page = 1;
-  render();
-  writeHash();
-};
 $("search").oninput = (e) => {
   term = e.target.value;
   page = 1;
@@ -1831,6 +1717,7 @@ $("next").onclick = () => {
   render();
 };
 render();
+if (query.has("sha")) writeHash();
 async function refresh() {
   try {
     const r = await fetch("/api/coverage.json", {
@@ -1846,8 +1733,10 @@ async function refresh() {
     if (!r.ok) throw Error();
     D = await r.json();
     etag = r.headers.get("ETag") || "";
-    if (trackDefault || !D.builds[sha]) sha = D.default;
-    render();
+    const switched = sha !== D.default;
+    sha = D.default;
+    if (switched) show(layerReport() ? "layers" : "apps");
+    else render();
   } catch {
     stale = true;
     render();

@@ -178,7 +178,7 @@ def parse_options(argv=None, description=__doc__):
     )
     parser.add_argument(
         "--default-candidate",
-        help="full SHA-256 of the formal candidate to open by default",
+        help="fallback formal ledger SHA-256 when no verified full quick check is available",
     )
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--interval", type=int, default=15)

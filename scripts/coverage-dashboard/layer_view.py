@@ -59,6 +59,26 @@ def layer(record, name):
     )
 
 
+def health_reads(row):
+    """Only expose call counts when every observed health check has the same discrepancy."""
+    runs = row.get("servlet_controls", {}).get("namespaces", {})
+    counts = set()
+    for run in runs.values():
+        changes = [v for v in run["differences"] if v.get("label") == "health"]
+        if len(changes) != 1:
+            return None
+        expected, actual = changes[0]["expected"], changes[0]["candidate"]
+        if (not isinstance(expected, list) or not isinstance(actual, list)
+                or len(expected) != 3 or len(actual) != 3
+                or any(type(n) is not int or n < 0 for n in (expected[1], actual[1]))
+                or expected[1] == actual[1]):
+            return None
+        counts.add((expected[1], actual[1]))
+    if len(counts) == 1:
+        expected, actual = counts.pop()
+        return dict(expected=expected, actual=actual)
+
+
 def read(pointer, archive, track, *, app_states, run_states):
     folder = pointer.parent
     candidate = folder.parents[1]
@@ -169,6 +189,8 @@ def read(pointer, archive, track, *, app_states, run_states):
             gaps=counts(row["gaps"], GAPS),
             layers={k: layer(row["layers"][k], k) for k in SOURCES},
         )
+        if case == "app/cxf" and checked[case]["layers"]["hook"]["differences"]:
+            checked[case]["uriReads"] = health_reads(row)
     previous_sha = None
     if "comparison" in report:
         from acceptance_diff import compare
@@ -264,4 +286,4 @@ def project(report, apps, cases, aliases, scenario_id):
             "targets": targets,
             "layers": layers,
         }
-    return {**report, "rows": public}
+    return {key: report[key] for key in ("reportSha", "seconds", "timings", "standalone")} | {"rows": public}

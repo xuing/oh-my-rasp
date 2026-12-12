@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -111,6 +112,49 @@ class LayerViewTest(unittest.TestCase):
     def snapshot(self):
         self.store.refresh()
         return json.loads(self.store.snapshot[1])
+
+    def test_latest_publication_replaces_the_screen_even_with_an_older_ledger_pin(self):
+        self.store.data.default_candidate = self.sha
+        self.publish(self.report)
+        self.assertEqual(self.snapshot()["default"], self.sha)
+        data = b"next release"
+        latest = hashlib.sha256(data).hexdigest()
+        folder = self.candidate.parent / ("sha256-" + latest)
+        save(folder / "ohmyrasp-agent-all.jar", data)
+        report = copy.deepcopy(self.report)
+        report["candidate_sha256"] = latest
+        report["cases"][self.app]["behavior"] = "unverified"
+        checks = folder / "checks/offline-acceptance"
+        pointer = checks / "latest-layers.json"
+        save(pointer, {"schema": 1, "report_sha256": hashed(checks, "layers-", report)})
+        os.utime(self.pointer, (1000, 1000))
+        os.utime(pointer, (2000, 2000))
+        view = self.snapshot()
+        self.assertEqual(view["default"], latest)
+        for name in ("layerReports", "builds"):
+            self.assertEqual(set(view[name]), {latest})
+        self.assertNotIn(self.sha, json.dumps(view))
+        self.assertEqual(view["layerReports"][latest]["publishedAt"], "1970-01-01T00:33:20+00:00")
+        self.assertNotIn("候选 JAR", self.store.snapshot[0].decode())
+        self.assertNotIn('id="build"', self.store.snapshot[0].decode())
+        os.utime(self.candidate / "checks/application-set.json", (3000, 3000))
+        self.assertEqual(self.snapshot()["default"], latest)
+        save(pointer, {"schema": 1, "report_sha256": "a"*64})
+        fallback = self.snapshot()
+        self.assertEqual(fallback["default"], self.sha)
+        self.assertTrue(any("快速验收" in s for s in fallback["warnings"]))
+
+    def test_only_consistent_health_read_counts_are_exposed(self):
+        from layer_view import health_reads
+
+        change = {"label": "health", "expected": [1, 1, "private"], "candidate": [1, 2, "other"]}
+        runs = {"javax": {"differences": [change]}, "jakarta": {"differences": [copy.deepcopy(change)]}}
+        row = {"servlet_controls": {"namespaces": runs}}
+        self.assertEqual(health_reads(row), {"expected": 1, "actual": 2})
+        change["candidate"][1] = 3
+        self.assertIsNone(health_reads(row))
+        change["candidate"][1] = "private"
+        self.assertIsNone(health_reads(row))
 
     def test_transitions_recompute_from_the_pinned_pair(self):
         from acceptance_diff import compare
