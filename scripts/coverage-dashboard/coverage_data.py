@@ -23,6 +23,7 @@ import application_observations
 import pair_receipts
 import policy_comparison
 import protection_result
+import analysis_catalogue
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
@@ -149,6 +150,7 @@ def scenario_catalogue(repo, aliases):
     """Discover current test scripts. A CVE or rule mentioned in source is a search label, never an outcome."""
     acceptance_scripts, _ = catalogue_modules()
     root = repo / "java-agent/acceptance/vulhub"
+    reviewed = json.loads(analysis_catalogue.ADVISORIES.read_bytes())
     names, targets, groups = {}, {}, {}
     for path in acceptance_scripts.vulhub_scripts(root.parent):
         name = path.relative_to(root).as_posix()
@@ -157,13 +159,17 @@ def scenario_catalogue(repo, aliases):
         tokens, identifiers, signature = script_labels(path, stamp(path))
         sid = script_id(name)
         titles = sorted(set(c.upper() for c in CVE.findall(name) + identifiers))
+        explanation = analysis_catalogue.cause(reviewed.get(name), titles)
+        if explanation and explanation.get("cve"):
+            titles.append(explanation["cve"])
         product = name.split("/")[0]
         keys = titles or [name.removesuffix(".sh")]
         named = sorted({aliases[k] for k in tokens if k in aliases})
-        groups[sid] = dict(heading=product, ids=titles, targets=keys, rules=named, cases=[sid])
+        groups[sid] = dict(heading=product, ids=titles, targets=keys, rules=named, cases=[sid],
+                           explanation=explanation)
         suffix, _ = acceptance_scripts.split_leaf(path.stem)
         label = suffix.replace("-", " ").strip() or "默认场景"
-        names[name] = dict(title=titles[0] if titles else label,
+        names[name] = dict(title=titles[0] if titles else (explanation or {}).get("title", label),
                            scriptSha=signature, rules=named)
         for key in keys:
             item = targets.setdefault(key, dict(id=key, products=[], groups=[], paths=[]))
@@ -585,6 +591,8 @@ class DashboardData:
         )
         proofs = pair_receipts.receipt_paths(manifests)
         tracked = [
+            analysis_catalogue.ADVISORIES,
+            analysis_catalogue.CHECKS,
             *test_files(self.repo),
             self.corpus.MANIFEST,
             self.repo / "java-agent/acceptance/corpus/evidence.py",
@@ -912,6 +920,7 @@ class DashboardData:
             case["observations"] = []
         return {
             "rules": rules,
+            "checkFacts": analysis_catalogue.checks(rules),
             "targets": targets,
             "groups": groups,
             "cases": cases,

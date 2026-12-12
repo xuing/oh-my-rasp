@@ -1507,7 +1507,7 @@ function caseBlock(id) {
     " · " +
     E(c.product) +
     (c.jdk ? " / Java " + E(c.jdk) : "") +
-    (c.boundary ? " · 边界" : "") +
+    (c.legacy ? " · 旧版 Java 不受保护" : c.boundary ? " · 只检查安装或授权" : "") +
     "</summary>" +
     (c.targets.length > 1
       ? '<p class="hint">该场景关联 ' +
@@ -1539,6 +1539,7 @@ function vulnDetail(id) {
       others = g.targets.filter((k) => k !== id);
     body += box(
       "当前测试 · " + g.heading,
+      overview.explanation(g.explanation, g.ids) +
       (others.length
         ? '<p class="hint">这条记录包含多个目标，所列规则适用于整条记录。</p>' +
           chips(others.map((k) => chip("vulns", k, nameTarget(D.targets[k]))))
@@ -1591,6 +1592,7 @@ function ruleDetail(id) {
     replays = ruleReplays(id),
     extras = supplementalRuleHits(id);
   return (
+    overview.ruleDescription(id) +
     box(
       "规则目录",
       facts([

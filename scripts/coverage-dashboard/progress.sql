@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -17,6 +17,37 @@ CREATE TABLE scenarios(
 ) WITHOUT ROWID;
 CREATE TABLE targets(
   scenario TEXT REFERENCES scenarios(id), target TEXT, PRIMARY KEY(scenario,target)
+) WITHOUT ROWID;
+CREATE TABLE advisory_roots(
+  scenario TEXT PRIMARY KEY REFERENCES scenarios(id), title TEXT NOT NULL,
+  cause TEXT NOT NULL, fix TEXT NOT NULL, bulletin TEXT
+) WITHOUT ROWID;
+CREATE TABLE issue_causes(
+  scenario TEXT, target TEXT, cause TEXT NOT NULL,
+  PRIMARY KEY(scenario,target), FOREIGN KEY(scenario,target) REFERENCES targets(scenario,target)
+) WITHOUT ROWID;
+CREATE TABLE rule_details(
+  rule TEXT PRIMARY KEY, scope TEXT CHECK(scope IN ('general','specific')),
+  method TEXT CHECK(method IN ('direct','heuristic')), operation TEXT, signal TEXT, normal TEXT
+) WITHOUT ROWID;
+-- A script can test several issues together. Only a result for a single CVE
+-- establishes an observation for that identifier. Count a CVE once across scripts.
+CREATE VIEW cve_coverage AS
+WITH links AS (
+  SELECT target, scenario, COUNT(*) OVER(PARTITION BY scenario) AS targets
+  FROM targets WHERE target GLOB 'CVE-[0-9][0-9][0-9][0-9]-[0-9]*'
+)
+SELECT target AS cve, COUNT(*) AS scenarios,
+       SUM(targets=1 AND has_full) AS measured,
+       SUM(targets=1 AND status IN ('blocked','detected')) AS detected,
+       SUM(targets=1 AND status='blocked') AS blocked,
+       SUM(targets=1 AND status='missed') AS missed
+FROM links JOIN scenarios s ON s.id=links.scenario
+WHERE s.goal='vulnerabilities' GROUP BY target;
+CREATE TABLE policy_actions(
+  scenario TEXT REFERENCES scenarios(id), rule TEXT, context TEXT CHECK(context IN ('request','background')),
+  action TEXT CHECK(action IN ('BLOCK','LOG','MONITOR','SUPPRESS')), comparisons INTEGER CHECK(comparisons>0),
+  PRIMARY KEY(scenario,rule,context,action)
 ) WITHOUT ROWID;
 CREATE TABLE stages(
   scenario TEXT REFERENCES scenarios(id), position INTEGER NOT NULL,

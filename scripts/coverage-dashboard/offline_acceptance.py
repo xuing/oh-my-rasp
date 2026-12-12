@@ -16,6 +16,7 @@ import time
 
 import acceptance_diff
 import acceptance_layers
+import analysis_catalogue
 import application_measurements
 import archive_reads
 import cohort_audit
@@ -550,7 +551,8 @@ def main():
     selection.add_argument("--group", choices=("applications", "advisories"), help="Check a single cohort")
     selection.add_argument("--changed", action="store_true", help="Identify likely affected cases and check the full set")
     selection.add_argument("--rule", help="Select comparisons for one observed rule or canonical ID")
-    selection.add_argument("--case", action="append", help="app/NAME, advisory/NAME or sample/APP/RUN (repeatable)")
+    selection.add_argument("--case", action="append",
+                           help="CVE, bulletin number, dashboard ID, app/NAME, advisory/NAME or sample/APP/RUN (repeatable)")
     for cmd in (make, measure, run):
         cmd.add_argument("--java", default="java", help="JDK java executable with source-file launch support")
     args = parser.parse_args()
@@ -560,6 +562,7 @@ def main():
     if args.command == "measure":
         application_measurements.freeze(args, application, read_bound, sample_records)
         return 0
+    args.case = analysis_catalogue.resolve_cases(args.case, HERE.parents[1])
     if args.verify:
         return verification_plan.verify(args, check, read_bound)
     if args.record:

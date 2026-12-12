@@ -15,6 +15,53 @@ const overview = (() => {
     failed: "测试失败", "no-input": "没有数据", equal: "符合预期", unknown: "待核对",
   };
   const labels = { examples: "基础样例", recordings: "历史数据", components: "局部测试", full: "完整测试" };
+  const evidenceNames = {
+    script: "测试代码中提到", policy: "用历史数据检查过策略", detector: "单独检查过规则",
+    hook: "检查过局部功能", log: "本版实际告警", block: "本版实际拦截",
+  };
+  function related(row) {
+    return [...new Set(row.rules.map((r) => r.rule))];
+  }
+  function actionText(result) {
+    const labels = { BLOCK: "拦截", LOG: "仅告警", MONITOR: "监控", SUPPRESS: "不记录" };
+    const actions = Object.keys(result || {}).map((k) => labels[k]);
+    return actions.length === 1 ? actions[0] : actions.join("或") + "，取决于配置和操作";
+  }
+  function ruleDescription(id, sources = [], actions) {
+    const rule = D.progress.ruleDetails?.[id];
+    if (!rule) return "";
+    const labels = [rule.scope === "general" ? "通用规则" : "专用规则",
+      rule.method === "direct" ? "明确条件" : "启发式判断"];
+    const facts = [...new Set(sources.map((r) => evidenceNames[r.source]).filter(Boolean))];
+    let outcome = "";
+    if (actions) {
+      const inside = actionText(actions.request), outside = actionText(actions.background);
+      outcome = inside === outside ? "有无关联请求都" + inside :
+        "关联到请求时" + inside + "。没有关联到请求时" + outside;
+    }
+    return '<div class="rule-explanation"><div class="check-line"><b>' + E(rule.operation) +
+      '</b>' + labels.map((s) => '<span>' + E(s) + '</span>').join("") + '</div>' +
+      '<p>' + E(rule.signal) + '</p>' +
+      (actions ? '<p><strong>离线策略检查</strong>　' + E(outcome) + '。</p>' : '') +
+      '<p><strong>应对照的正常操作</strong>　' + E(rule.normal) + '</p>' +
+      (sources.length ? '<div class="check-record">' + chip("rules", id) +
+        '<span>' + E(facts.join(" · ")) + '</span></div>' : '') + '</div>';
+  }
+  function explanation(info, ids) {
+    if (!info) return "";
+    const references = ids.filter((id) => /^CVE-\d{4}-\d{4,}$/.test(id)).map((id) =>
+      [id, "https://www.cve.org/CVERecord?id=" + id]);
+    if (/^S2-\d{3}$/.test(info.bulletin)) {
+      references.push([info.bulletin, "https://cwiki.apache.org/confluence/display/WW/" + info.bulletin]);
+    }
+    const links = references.map(([name, url]) =>
+      '<a target="_blank" rel="noreferrer noopener" href="' + E(url) + '">' + E(name) + ' ↗</a>').join("　");
+    const issues = Object.entries(info.issues || {}).map(([id, cause]) =>
+      '<p><strong>' + E(id) + '</strong>　' + E(cause) + '</p>').join("");
+    return '<div class="cause"><h3>' + (links ? "漏洞原因" : "场景风险") + " · " + E(info.title) +
+      '</h3><p>' + E(info.cause) + '</p>' + issues + '<p><strong>应用应如何修复</strong>　' + E(info.fix) +
+      '</p>' + (links ? '<div class="advisories">查阅公告　' + links + '</div>' : '') + '</div>';
+  }
   const activity = { queued: "排队中", prepare: "准备环境", baseline: "关闭防护测试中",
     protected: "开启防护测试中", checking: "核对结果中", interrupted: "已中断" };
   const issues = new Set(["blocked_unexpected", "changed", "missed", "failed", "review", "baseline"]);
@@ -77,13 +124,16 @@ const overview = (() => {
     return goal === "applications"
       ? { all: "全部应用", issues: "需要处理", alerts: "有告警", blocks: "有拦截", full: "完整测试",
           partial: "只测了部分", missing: "还没测完", active: "正在进行" }
-      : { all: "全部场景", blocked: "已拦截", detected: "已检出", missed: "未检出", missing: "缺完整结果",
+      : { all: "全部场景", multiple: "涉及多条规则", direct: "明确条件", heuristic: "启发式判断",
+          blocked: "已拦截", detected: "已检出", missed: "未检出", missing: "缺完整结果",
           setup: "只测到安装步骤", issues: "有差异或失败" };
   }
   function matches(r) {
     return (filter === "all" ||
       filter === "issues" && pick(r) ||
       filter === "alerts" && r.logged > 0 ||
+      filter === "multiple" && related(r).length > 1 ||
+      ["direct","heuristic"].includes(filter) && related(r).some((id) => D.progress.ruleDetails?.[id]?.method === filter) ||
       filter === "blocks" && r.blocked > 0 ||
       filter === "full" && r.has_full ||
       filter === "partial" && !r.has_full && r.has_partial ||
@@ -91,13 +141,17 @@ const overview = (() => {
       filter === "active" && r.running ||
       filter === "setup" && r.boundary ||
       filter === "detected" && ["detected","blocked"].includes(r.status) ||
-      filter === r.status) && [r.product, story(r), ...r.targets, ...r.rules.map((x) => x.rule)]
+      filter === r.status) && [r.product, story(r), r.explanation?.title, r.explanation?.cause,
+        r.explanation?.bulletin, ...r.targets, ...related(r),
+        ...related(r).map((id) => D.progress.ruleDetails?.[id]?.operation)]
       .join(" ").toLowerCase().includes(search.toLowerCase().trim());
   }
   function line(r) {
     const name = groupOf(r) + (r.targets.length > 1 ? " 等 " + r.targets.length + " 项" : "");
     let sub = r.running ? activity[r.running] : r.has_full ? "已完整测试" : r.has_partial ? "只测了部分功能" : "待完成完整测试";
     if (r.goal === "vulnerabilities") sub = r.boundary ? "只测到安装步骤" : r.runtime ? "Java " + r.runtime : "测试场景";
+    if (r.explanation && r.title !== r.explanation.title) sub = r.explanation.title + " · " + sub;
+    if (r.goal === "vulnerabilities" && related(r).length) sub += " · 关联 " + related(r).length + " 条规则";
     if (r.logged) sub += " · " + textNumber(r.logged) + " 次告警";
     return '<button type="button" class="tree-row" data-scenario="' + E(r.id) + '" aria-current="' +
       (r.id === selectedCase) + '"><span><b>' + E(name) + '</b><small>' + E(sub) +
@@ -169,7 +223,12 @@ const overview = (() => {
       ' 次告警，启动后有 ' + textNumber(time.later) + ' 次。' +
       (time.unknown ? '另有 ' + textNumber(time.unknown) + ' 次时间未知。' : '') +
       '仅凭时间还不能判断是否误报。</p>' : '';
-    const other = [...new Set(row.rules.filter((r) => !evidence.some((a) => a.rule === r.rule)).map((r) => r.rule))];
+    const other = [...new Set(row.rules.filter((r) => r.source !== "script" && !evidence.some((a) => a.rule === r.rule)).map((r) => r.rule))];
+    const described = related(row).filter((id) => !isApp || evidence.some((r) => r.rule === id))
+      .map((id) => ruleDescription(id, row.rules.filter((r) => r.rule === id), row.actions?.[id])).join("");
+    const methods = described ? '<h3>' + (isApp ? "为什么触发" : "检测和拦截依据") +
+      '</h3>' + described + (isApp ? "" :
+        '<p class="evidence-note">离线检查使用过去记录的触发条件，展示本版策略会如何处理。实际是否触发、是否拦截，要看完整测试。</p>') : "";
     const before = row.note ? '<p class="reason">' + E(row.note) + '</p>' : "";
     const action = row.running ? activity[row.running] : row.next_step;
     const references = row.targets.filter((t) => /^CVE-/.test(t));
@@ -183,10 +242,12 @@ const overview = (() => {
     return '<section class="goal-info"><div class="goal-info-title"><h2>' + E(story(row)) + '</h2>' +
       flag(row.status) + '</div>' + before + (action ? '<p class="todo">' + (row.running ? "当前进度　" : "下一步　") + E(action) + '</p>' : '') +
       (references.length > 1 ? '<p>测试涉及 ' + references.map((id) => chip("vulns", id)).join(" ") + '</p>' : "") +
+      explanation(row.explanation, references) + methods +
+      (!isApp && !described ? '<p class="evidence-note">尚无可确认的相关规则。</p>' : "") +
       '<h3>首次测试</h3><p>' + E(original) + '</p><h3>修改后的验证</h3>' +
       recentResult + '<ol class="goal-steps">' + plan + '</ol>' +
       (alerts ? '<h3>本次实际触发的规则</h3>' + alerts + timing : "") +
-      (other.length ? '<h3>离线检查涉及的规则</h3><div class="chips">' +
+      (isApp && other.length ? '<h3>离线检查涉及的规则</h3><div class="chips">' +
         other.map((name) => chip("rules", name)).join("") + '</div>' : "") +
       (history ? '<details class="goal-history"><summary>本版测试记录 · ' + row.attempts.length +
         '</summary><ul>' + history + '</ul></details>' : "") +
@@ -238,7 +299,8 @@ const overview = (() => {
       ? "完整测试中有 " + textNumber(counts.matched) + " 个应用结果一致。" +
         (counts.alerts ? "告警涉及 " + textNumber(counts.alerted_apps) + " 个应用。" +
           (counts.before_tests ? "其中 " + textNumber(counts.before_tests) + " 次早于首个有记录的测试进程。" : "") : "")
-      : "一个场景可能包含多个漏洞编号。完整测试需要确认目标操作确实发生，并核对防护记录。";
+      : "涉及 " + textNumber(counts.cves) + " 个不同的 CVE 编号，其中 " + textNumber(counts.detected_cves) +
+        " 个有本版检出记录。同一编号只计一次，多项合测不推断单项结果。";
     if (reset) {
       const current = list.querySelector('[aria-current="true"]');
       if (current) list.scrollTop += current.getBoundingClientRect().top - list.getBoundingClientRect().top;
@@ -269,5 +331,5 @@ const overview = (() => {
     $("goalFilter").onchange = (e) => { filter = e.target.value; paint(true); write(); };
     $("goalSearch").oninput = (e) => { search = e.target.value; paint(true); };
   }
-  return { init, paint, write };
+  return { init, paint, write, explanation, ruleDescription };
 })();

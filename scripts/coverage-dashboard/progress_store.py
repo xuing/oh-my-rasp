@@ -223,6 +223,9 @@ def build_database(view, activity=None, phases=(), history=(), binding=None):
             rows.setdefault(key, dict(kind="advisory", label=case["product"], targets=case.get("targets", [])))
         db.execute("INSERT INTO snapshot VALUES(1,?,?,?,?)",
                    (current, report.get("reportSha"), report.get("publishedAt"), view["updated"]))
+        db.executemany("INSERT INTO rule_details VALUES(?,?,?,?,?,?)", (
+            (name, r["scope"], r["method"], r["operation"], r["signal"], r["normal"])
+            for name, r in view.get("checkFacts", {}).items()))
         for key, layer in rows.items():
             app = layer["kind"] == "app"
             goal = APPLICATIONS if app else VULNERABILITIES
@@ -251,6 +254,15 @@ def build_database(view, activity=None, phases=(), history=(), binding=None):
                 int(outcome["full"]), int(outcome["partial"]), outcome["blocks"], outcome["logs"],
                 outcome["tests"], outcome["before"], outcome["after"], outcome["note"], "", collection))
             db.executemany("INSERT INTO targets VALUES(?,?)", ((key, label) for label in targets))
+            if not app:
+                group = view.get("groups", {}).get(key.removeprefix("advisory-"), {})
+                info = group.get("explanation")
+                if info:
+                    db.execute("INSERT INTO advisory_roots VALUES(?,?,?,?,?)",
+                               (key, info["title"], info["cause"], info["fix"], info.get("bulletin")))
+                    db.executemany("INSERT INTO issue_causes VALUES(?,?,?)",
+                                   ((key, code, explanation) for code, explanation in info.get("issues", {}).items()))
+                _rules(db, key, "source", group.get("rules", []), "script", count=0)
             timing = layer.get("alertTiming")
             if full and timing and timing["run"] == full["run"]:
                 amount = sum(hit["count"] for hit in full["rules"] if hit["action"] == "log")
@@ -259,6 +271,9 @@ def build_database(view, activity=None, phases=(), history=(), binding=None):
                                (key, full["run"], timing["first_worker_ms"], timing["before"],
                                 timing["later"], timing["unknown"]))
             checks = _steps(db, key, layer)
+            db.executemany("INSERT INTO policy_actions VALUES(?,?,?,?,?)", (
+                (key, rule, context, action, count) for rule, modes in layer.get("actions", {}).items()
+                for context, result in modes.items() for action, count in result.items()))
             for scope, items, selected in (("full", actual, full), ("components", samples, partial)):
                 for item in items:
                     _experiment(db, key, item, scope, item is selected)
@@ -316,6 +331,12 @@ def build_database(view, activity=None, phases=(), history=(), binding=None):
 def project(db):
     """Public output contains summaries and known rule labels only. Never include test names, code or private paths."""
     totals = {row["goal"]: dict(row) for row in db.execute("SELECT * FROM totals")}
+    if VULNERABILITIES in totals:
+        totals[VULNERABILITIES].update(db.execute(
+            """SELECT COUNT(*) AS cves, COUNT(*) FILTER(WHERE detected>0) AS detected_cves,
+                      COUNT(*) FILTER(WHERE blocked=scenarios) AS blocked_cves,
+                      COUNT(*) FILTER(WHERE missed>0) AS missed_cves
+                 FROM cve_coverage""").fetchone())
     groups = {}
     for row in db.execute("SELECT * FROM scenarios ORDER BY goal,product,title,id"):
         groups[row["id"]] = dict(row, stages=[], targets=[], rules=[], attempts=[])
@@ -323,8 +344,15 @@ def project(db):
         groups[row["scenario"]]["stages"].append(dict(row))
     for key, value in db.execute("SELECT scenario,target FROM targets ORDER BY target"):
         groups[key]["targets"].append(value)
+    for row in db.execute("SELECT * FROM advisory_roots"):
+        groups[row["scenario"]]["explanation"] = dict(row)
+    for key, code, issue in db.execute("SELECT * FROM issue_causes ORDER BY scenario,target"):
+        groups[key]["explanation"].setdefault("issues", {})[code] = issue
     for row in db.execute("SELECT * FROM rules ORDER BY scenario,rule"):
         groups[row["scenario"]]["rules"].append(dict(row))
+    for key, rule, context, action, n in db.execute("SELECT * FROM policy_actions ORDER BY scenario,rule,context,action"):
+        actions = groups[key].setdefault("actions", {}).setdefault(rule, {})
+        actions.setdefault(context, {})[action] = n
     for row in db.execute("SELECT scenario,before,later,unknown FROM alert_timing"):
         groups[row["scenario"]]["alertTiming"] = dict(row)
     for row in db.execute("SELECT scenario,started,scope,verdict,state,verified,selected,baseline_tests,"
@@ -334,7 +362,8 @@ def project(db):
     for item in db.execute("SELECT scenario,checked_utc,question,rule,seconds,stage,result FROM latest_checks"):
         groups[item["scenario"]]["latestCheck"] = dict(item)
     queue = [row[0] for row in db.execute("SELECT id FROM work_queue")]
-    return dict(totals=totals, scenarios=groups, queue=queue)
+    descriptions = {row["rule"]: dict(row) for row in db.execute("SELECT * FROM rule_details")}
+    return dict(totals=totals, scenarios=groups, queue=queue, ruleDetails=descriptions)
 
 
 def phase_rows(archive, view):

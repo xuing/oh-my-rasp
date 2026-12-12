@@ -1,10 +1,12 @@
 """Read an immutable layered acceptance report; publish only coverage metadata."""
 
 from hashlib import sha256
+from pathlib import Path
 import json
 import re
 
 import stages
+import policy_comparison
 
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
@@ -89,6 +91,29 @@ def health_reads(row):
         return dict(expected=expected, actual=actual)
 
 
+def policy_actions(seed, expected, row, changes):
+    """Show only the actions actually checked for an unchanged, complete set of inputs."""
+    observations = seed.get("observations", [])
+    policy = row["layers"]["policy"]
+    if not observations or policy["status"] != "equal":
+        return {}
+    require(not policy["differences"] and policy["comparisons"] == len(observations) * 8)
+    require(len(set(observations)) == len(observations))
+    require(set(policy["rules"]) == {s.partition("|")[0] for s in observations})
+    actions = {}
+    for key in observations:
+        require(key not in changes and key in expected and set(expected[key]) == set("01234567"))
+        rule = key.partition("|")[0]
+        grouped = actions.setdefault(rule, {"request": {}, "background": {}})
+        for index, value in expected[key].items():
+            known, _, action = policy_comparison.decision(value)
+            require(known)
+            # OfflinePolicy encodes request evidence in bit 1 on both engine families.
+            group = grouped["request" if int(index) & 2 else "background"]
+            group[action] = group.get(action, 0) + 1
+    return actions
+
+
 def read(pointer, archive, track, *, app_states, run_states):
     folder = pointer.parent
     candidate = folder.parents[1]
@@ -159,6 +184,9 @@ def read(pointer, archive, track, *, app_states, run_states):
 
         require(control_profile == request_rule_controls.profile(reference))
     checked = {}
+    driver = Path(__file__).with_name("OfflinePolicy.java")
+    track(driver)
+    same_policy_reader = report.get("harness_sha256") == sha256(driver.read_bytes()).hexdigest()
     for case, row in rows.items():
         kind, _, name = case.partition("/")
         require(
@@ -225,6 +253,8 @@ def read(pointer, archive, track, *, app_states, run_states):
                         and not workers["block"]["mismatched_workers"])
                 checked[case]["alertTiming"] = dict(run=measured[case]["run"], **timing)
         policy = checked[case]["layers"]["policy"]
+        if same_policy_reader:
+            checked[case]["actions"] = policy_actions(seed, reference["expected"], row, report["changes"])
         if case in printed or "runner-finding" in policy["sources"] or "runner_findings" in row:
             require(case in printed and row["runner_findings"] == printed[case]["decisions"])
             decisions = printed[case]["decisions"]
@@ -389,6 +419,16 @@ def project(report, apps, cases, aliases, scenario_id):
         if "printed" in record:
             found = record["printed"]
             record = dict(record, printed=dict(found, rules=sorted({aliases[k] for k in found["rules"] if k in aliases})))
+        if "actions" in record:
+            actions = {}
+            for rule, contexts in record["actions"].items():
+                if rule not in aliases:
+                    continue
+                merged = actions.setdefault(aliases[rule], {"request": {}, "background": {}})
+                for context, values in contexts.items():
+                    for action, n in values.items():
+                        merged[context][action] = merged[context].get(action, 0) + n
+            record = dict(record, actions=actions)
         require(ident not in public)
         public[ident] = {
             **record,

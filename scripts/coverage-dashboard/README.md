@@ -6,7 +6,10 @@ The two questions are whether the current build detects or prevents a known prob
 python3 scripts/coverage-dashboard/server.py
 python3 scripts/coverage-dashboard/progress.py --next
 python3 scripts/coverage-dashboard/progress.py --tree --case app-jetty
+python3 scripts/coverage-dashboard/progress.py --case CVE-2023-46604
 ```
+
+[Advisories](advisories.json) describe causes and fixes. [Rule checks](rule_checks.json) explain the operation, the distinguishing evidence and a normal comparison. Their associations never establish detection. The database counts each CVE once across scenarios and keeps combined results separate from outcomes for individual vulnerabilities.
 
 ## Collect a complete example first
 
@@ -26,6 +29,7 @@ Use a trusted local JAR and the matching saved input file. [Selective verificati
 ```sh
 tool=scripts/coverage-dashboard/offline_acceptance.py
 python3 "$tool" check "$PACK" --jar "$JAR" --verify rule --rule "$RULE" --record
+python3 "$tool" check "$PACK" --jar "$JAR" --verify decision --case CVE-2017-5638 --record
 python3 "$tool" check "$PACK" --jar "$JAR" --measurements "$PAIRS" --verify behavior --case "app/$APP" --record
 ```
 

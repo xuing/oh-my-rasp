@@ -20,13 +20,36 @@ RESULTS = {"matched": "结果一致", "blocked_unexpected": "有拦截，待核�
            "no-input": "缺数据", "unknown": "需核对"}
 
 
-def tree(rows):
+def tree(rows, descriptions=None):
     for row in rows:
         state = RESULTS.get(row["status"], "需核对")
         title = row["product"] if row["title"] == row["product"] else row["product"] + " · " + row["title"]
         yield "  " + title + "  " + state + ("  " + row["next_step"] if row["next_step"] else "")
         if row["note"]:
             yield "    " + row["note"]
+        if info := row.get("explanation"):
+            yield "    " + info["title"] + "　" + info["cause"]
+            for code, cause in info.get("issues", {}).items():
+                yield "      " + code + "　" + cause
+            yield "    建议修复　" + info["fix"]
+        if descriptions:
+            for name in sorted({item["rule"] for item in row["rules"]}):
+                method = descriptions.get(name)
+                if not method:
+                    continue
+                evidence = {r["source"] for r in row["rules"] if r["rule"] == name}
+                origin = ("本版实测" if evidence & {"block", "log"} else
+                          "离线检查" if evidence - {"script"} else "仅测试代码中提到")
+                yield f"    {method['operation']}　{name}（{origin}）"
+                yield "      " + method["signal"]
+                if actions := row.get("actions", {}).get(name):
+                    labels = {"BLOCK": "拦截", "LOG": "仅告警", "MONITOR": "监控", "SUPPRESS": "不记录"}
+                    decisions = {k: "或".join(labels[x] for x in items) for k, items in actions.items()}
+                    if decisions["request"] == decisions["background"]:
+                        yield f"      离线策略检查　有无关联请求都{decisions['request']}。"
+                    else:
+                        yield f"      离线策略检查　关联到请求时{decisions['request']}，没有关联到请求时{decisions['background']}。"
+                yield "      正常对照　" + method["normal"]
         if row.get("alertTiming"):
             timing = row["alertTiming"]
             yield f"    完整测试告警　测试进程启动前 {timing['before']} 次，启动后 {timing['later']} 次，时间未知 {timing['unknown']} 次"
@@ -48,7 +71,10 @@ def read(path, goal=None, next_only=False, case=None):
             (not case or k == case or case in entries[k]["targets"])]
     if case and not rows:
         raise ValueError("没有匹配的测试")
-    return dict(snapshot=metadata, totals=result["totals"], items=rows)
+    descriptions = result["ruleDetails"]
+    return dict(snapshot=metadata, totals=result["totals"], items=rows,
+                ruleDetails={r["rule"]: descriptions[r["rule"]] for row in rows
+                             for r in row["rules"] if r["rule"] in descriptions})
 
 
 def main():
@@ -82,9 +108,11 @@ def main():
             print("  还没有当前版本的完整检测记录，无法判断检出率。")
         if goal == "vulnerabilities" and counts.get("replayed"):
             print(f"  使用历史数据检查，{counts['replayed']} 个场景符合预期。完整测试单独统计。")
+        if goal == "vulnerabilities" and counts.get("cves"):
+            print(f"  涉及 {counts['cves']} 个不同的 CVE 编号，{counts['detected_cves']} 个有本版检出记录。")
         rows = [r for r in result["items"] if r["goal"] == goal]
         if args.tree or args.case:
-            for line in tree(rows):
+            for line in tree(rows, result["ruleDetails"] if args.case else None):
                 print(line)
         elif args.next:
             for r in rows:
