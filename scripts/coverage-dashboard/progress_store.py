@@ -43,6 +43,8 @@ def classify(row):
             return "changed"
         if before > after:
             return "baseline"
+        if before:
+            return "review"
     if row.get("verdict") in stages.MATCHED:
         return "matched"
     return "review"
@@ -85,8 +87,12 @@ def application(rows, samples, layer, history):
         label += f"，开启后有 {_number(row.get('failed'))} 项失败。"
     elif status == "baseline":
         label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败。需要先确认测试环境。"
-    elif status == "matched" and row.get("failed"):
-        label = f"两组都有 {row['failed']} 项失败，失败的测试相同。"
+    elif status == "review" and row.get("failed") and row.get("baseFailed") == row["failed"]:
+        label = f"两组各有 {row['failed']} 项失败。"
+        if row.get("verdict") == "different-failure-messages":
+            label += "失败的用例相同，但报错内容不同。"
+        else:
+            label += "无法据此判断防护是否影响了这些测试。"
     elif not row and any(r.get("state") in {"complete", "interrupted"} for r in rows + samples):
         status = "review"
         label = "有运行记录，但还不能核实两组结果。"

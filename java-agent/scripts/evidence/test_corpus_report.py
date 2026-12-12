@@ -99,6 +99,53 @@ class CandidateReportTest(unittest.TestCase):
         self.base["quiet_jfr_startup"] = True
         self.assertEqual(self.report("candidate"), (False, "different-jvm-capture"))
 
+    def test_argument_file_preserves_child_protection_and_recording(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flags = corpus.arm_environment("block")["JAVA_TOOL_OPTIONS"]
+            options = flags + " -XX:StartFlightRecording=name=corpus,settings=/collector.jfc"
+            path = corpus.java_arguments(root, options)
+            self.assertEqual(options.split() + ["-Xshare:off", "-Dohmyrasp.banner=false"],
+                             path.read_text().splitlines())
+            with self.assertRaises(ValueError):
+                corpus.java_arguments(root, flags + " @unexpected-file")
+            self.assertEqual(0, corpus.java_launches(root))
+            for lines, count in [("31\n32\n", 2), ("31\n31\n", 0), ("31\nprivate\n", 0), ("", 0)]:
+                (root / "java-launches.txt").write_text(lines)
+                self.assertEqual(count, corpus.java_launches(root))
+
+    def test_each_child_needs_a_startup_event_and_the_original_checks_still_apply(self):
+        self.arm["java_launches"] = 1
+        self.assertEqual(self.report("candidate"), (False, "unverified-java-launches"))
+        self.base["java_launches"] = 1
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+        self.arm["java_launches"] = 3
+        self.assertEqual(self.report("candidate"), (False, "unverified-java-launches"))
+        self.arm["agent"]["starts"] = {"java17": 3}
+        self.arm["agent"]["startup_modes"] = {"monitor": 3}
+        self.assertEqual(self.report("candidate"), (False, "wrong-mode"))
+
+    def test_same_failing_methods_cannot_mask_different_assertion_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "report.xml"
+            def digest(message):
+                path.write_text('<testsuite><testcase classname="Report" name="list">'
+                                '<failure type="AssertionError" message="' + message + '"/>'
+                                '</testcase></testsuite>')
+                messages = []
+                corpus.parse_reports([path], "block", root, failure_messages=messages)
+                self.assertEqual(1, len(messages))
+                return corpus.failure_digest(messages)
+            self.base["failure_messages_sha256"] = self.arm["failure_messages_sha256"] = digest("expected 50, got 51")
+            for cases in self.cases.values():
+                cases["Report#list"] = "failed"
+            self.assertEqual(self.report("candidate"), (False, "shared-failures"))
+            self.arm["failure_messages_sha256"] = digest("expected 50, got 53")
+            self.assertEqual(self.report("candidate"), (False, "different-failure-messages"))
+            self.assertEqual(corpus.failure_digest(["1"*64, "2"*64]), corpus.failure_digest(["2"*64, "1"*64]))
+            self.assertNotEqual(corpus.failure_digest(["1"*64]), corpus.failure_digest(["1"*64, "1"*64]))
+
     def test_multi_command_workloads_run_remaining_steps_and_keep_earlier_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

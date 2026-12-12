@@ -28,6 +28,38 @@ final class BootstrapAgentRealJvmTest {
 
   @TempDir Path work;
 
+  @Test
+  void bannerDefaultsToOnAndIgnoresMalformedOverrides() {
+    assertTrue(BootstrapAgent.bannerEnabled(null, null, null));
+    assertTrue(BootstrapAgent.bannerEnabled("banner=invalid", "bad", "unknown"));
+    assertTrue(BootstrapAgent.bannerEnabled("mode=block,banner=on", "false", "no"));
+    assertEquals(false, BootstrapAgent.bannerEnabled("banner=off", "true", "yes"));
+    assertEquals(false, BootstrapAgent.bannerEnabled("banner=bad", "false", "1"));
+    assertEquals(false, BootstrapAgent.bannerEnabled(null, "bad", "0"));
+  }
+
+  @Test
+  void suppressingTheBannerPreservesTheStartupRecordAndEnforcement() throws Exception {
+    Result result = run("quiet-start");
+    assertEquals("started", result.ended);
+    assertEquals("-", result.loadedBefore, "the application received an unexpected banner");
+    assertEquals("true", result.hooksOn);
+    assertEquals("blocked", result.lookup);
+    String events = Files.readString(work.resolve("quiet-start-events.jsonl"));
+    assertEquals(1, events.lines().filter(line -> line.contains("\"event\":\"ohmyrasp-java21-agent-start\"")).count());
+    assertTrue(events.contains("\"kind\":\"detection\""), "the detection must still reach the file");
+  }
+
+  @Test
+  void anUnavailableLogAfterCommitDoesNotUndoAQuietStart() throws Exception {
+    Result result = run("quiet-log-failure");
+    assertEquals("started", result.ended);
+    assertEquals("-", result.loadedBefore);
+    assertEquals("true", result.hooksOn);
+    assertEquals(1, result.transformers);
+    assertEquals("blocked", result.lookup);
+  }
+
   /** The control: the classes loaded during the start are rewritten, and once the start commits the hook blocks. */
   @Test
   void aJndiClassRewrittenDuringAStartThatCommitsBlocksTheRemoteLookup() throws Exception {

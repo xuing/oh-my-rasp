@@ -5,7 +5,8 @@ STAGES = ("examples", "recordings", "components", "full")
 EXAMPLES = frozenset({"control", "test-class", "rule-control"})
 RECORDINGS = frozenset({"archived-event", "archive-read", "test-resource", "compiler-source", "smoke"})
 MATCHED = frozenset({"clean", "recorded-only", "matched-tests-different-labels"})
-COMPARABLE = MATCHED | {"detections", "different-outcomes", "differs", "different-repetitions",
+SHARED_FAILURES = frozenset({"shared-failures", "different-failure-messages"})
+COMPARABLE = MATCHED | SHARED_FAILURES | {"detections", "different-outcomes", "differs", "different-repetitions",
                         "uncompared-tests", "command-failed"}
 
 
@@ -51,10 +52,10 @@ def split(row):
 def sample_status(samples):
     """Compare current partial runs separately. A retry replaces only the same test selection."""
     latest = {item["workload_sha256"]: item for _, item in sorted(samples.items())}
-    if any(item["behavior"] in COMPARABLE and (item["blocked"] or item["behavior"] not in MATCHED)
+    if any(item["behavior"] in COMPARABLE and (item["blocked"] or item["behavior"] not in MATCHED | SHARED_FAILURES)
            for item in latest.values()):
         return "changed"
-    if any(item["behavior"] not in COMPARABLE or not item["tests"] for item in latest.values()):
+    if any(item["behavior"] not in MATCHED or not item["tests"] for item in latest.values()):
         return "unknown"
     if latest:
         return "equal"
@@ -66,7 +67,7 @@ def status(row, stage):
         verdict = row["behavior"]
         if verdict == "unverified":
             return "no-input"
-        if verdict in ("baseline-too-small", "baseline-timed-out"):
+        if verdict in SHARED_FAILURES or verdict in ("baseline-too-small", "baseline-timed-out"):
             return "unknown"
         return "equal" if verdict in MATCHED else "changed"
     state = split(row)[stage]["status"]

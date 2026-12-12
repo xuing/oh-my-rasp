@@ -170,6 +170,14 @@ class PlanTest(TestCase):
         failed = dict(example("components", "changed"), measured_samples={"a": sample})
         self.assertEqual("changed", stages.status(failed, "components"))
 
+    def test_shared_failures_cannot_justify_a_passing_application_check(self):
+        for verdict in ("shared-failures", "different-failure-messages"):
+            def execute(stage, ids):
+                return {"demo": dict(example(stage), behavior=verdict)}
+            result = verification_plan.exercise({"demo": "collected"}, "behavior", execute)["demo"]
+            self.assertEqual("needs_evidence", result["status"])
+            self.assertEqual({"stage":"full", "status":"unknown"}, result["steps"][-1])
+
     def test_a_basic_rule_control_stops_immediately_without_upgrading_other_cases(self):
         visited = []
         def execute(stage, selected):

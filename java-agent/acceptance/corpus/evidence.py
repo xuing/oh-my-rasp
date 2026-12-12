@@ -21,7 +21,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 FILES = ("source-tree.json", "test-steps.tsv", "junit-platform.zip", "platform-listener.jar", "platform-init.gradle", "summary.json", "tests.json", "events.jsonl", "initial-fixture.json", "container.json",
-         "test.console.log", "prepare.console.log", "origin.json")
+         "test.console.log", "prepare.console.log", "origin.json", "java.args", "java-launches.txt")
 CLASSPATH_KEYS = {"java.class.path", "surefire.test.class.path", "jdk.module.path", "sun.boot.class.path"}
 RUNTIME_KEYS = {"java.home", "java.vendor", "java.version", "java.runtime.version", "java.vm.name",
                 "java.vm.vendor", "java.vm.version", "os.name", "os.arch", "os.version"}
@@ -661,6 +661,14 @@ def check_run(corpus, path, selected, as_json, class_name):
                 if expected and arm in corpus.AGENT_ARMS and (summary.get("identity") or {}).get("sha256") != expected:
                     raise ValueError(f"Agent receipt does not match archived JAR: {pair}")
                 checks = {}
+                if "java.args" in index or "java_launches" in summary:
+                    launches = corpus.java_launches(orig) if "java-launches.txt" in index else 0
+                    checks["java_launches_match"] = launches > 0 and launches == summary.get("java_launches")
+                    summary["java_launches"] = launches
+                    recorded = json.loads((orig / "container.json").read_bytes()) if "container.json" in index else {}
+                    checks["java_arguments_match"] = bool("java.args" in index and
+                        recorded.get("java_arguments") == index["java.args"] and
+                        recorded.get("jvm_options") == " ".join((orig / "java.args").read_text().splitlines()))
                 if "container.json" in index:
                     container = json.loads((orig / "container.json").read_bytes())
                     for field, key in (("container_limits", "limits"), ("container_end_limits", "end_limits"), ("jvm_budget", "jvm_budget")):
@@ -692,8 +700,14 @@ def check_run(corpus, path, selected, as_json, class_name):
                                 shutil.copyfileobj(source, dest)
                             files.append(result)
                         test_source = "JUnit XML" if files else "empty JUnit archive"
+                        failure_messages = []
                         totals, statuses, details = corpus.parse_reports(
-                            files, arm, root, platform_rows, apps[name].get("aggregate_report", ""))
+                            files, arm, root, platform_rows, apps[name].get("aggregate_report", ""), failure_messages)
+                        if failure_messages or "failure_messages_sha256" in summary:
+                            measured_digest = corpus.failure_digest(failure_messages)
+                            if "failure_messages_sha256" in summary:
+                                checks["failure_messages_match"] = summary["failure_messages_sha256"] == measured_digest
+                            summary["failure_messages_sha256"] = measured_digest
                         checks["test_statuses_match"] = statuses == json.loads((orig / "tests.json").read_bytes())
                         measured = {**totals, "report_files": len(files), **details}
                         checks["test_counts_match"] = summary["tests"] == measured

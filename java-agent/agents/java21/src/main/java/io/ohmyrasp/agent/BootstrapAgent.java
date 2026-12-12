@@ -3,6 +3,7 @@ package io.ohmyrasp.agent;
 import io.ohmyrasp.agent.sql.JdbcSqlMethod;
 import io.ohmyrasp.agent.asm.HookRegistry;
 import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
+import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.hook.Warmup;
@@ -239,15 +240,23 @@ public final class BootstrapAgent {
     started.transformer = transformer;
     instrumentation.addTransformer(transformer, true);
     retransformAlreadyLoadedTargets(instrumentation, hookRegistry, started.retransformed);
-    String startupMessage =
-        "[OHMYRASP] agent started with ASM transformer, standalone="
-            + runtime.isStandalone()
-            + ", mode="
-            + describeMode();
-    String logTarget = logger.logTarget();
-    if (!"none".equals(logTarget)) {
-      System.err.println(startupMessage);
+    if (!"none".equals(logger.logTarget())
+        && bannerEnabled(agentArgs, System.getProperty("ohmyrasp.banner"), System.getenv("OHMYRASP_BANNER"))) {
+      System.err.println("[OHMYRASP] agent started with ASM transformer, standalone="
+          + runtime.isStandalone() + ", mode=" + describeMode());
     }
+  }
+
+  /** Only the informational line on stderr. A committed start always records its file event. */
+  static boolean bannerEnabled(String agentArgs, String property, String environment) {
+    Boolean enabled = StartupSettings.parseBooleanObject(StartupSettings.argValue(agentArgs, "banner"));
+    if (enabled == null) {
+      enabled = StartupSettings.parseBooleanObject(property);
+    }
+    if (enabled == null) {
+      enabled = StartupSettings.parseBooleanObject(environment);
+    }
+    return !Boolean.FALSE.equals(enabled);
   }
 
   private static void initialize(Class<?> type) {

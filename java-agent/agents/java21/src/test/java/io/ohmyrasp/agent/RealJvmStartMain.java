@@ -54,6 +54,14 @@ public final class RealJvmStartMain {
     File jar = new File(args[1]);
     List<ClassFileTransformer> registered = new ArrayList<>();
     Instrumentation counted = counting(real, registered);
+    if (scenario.startsWith("quiet-")) {
+      System.setProperty("ohmyrasp.banner", "false");
+      System.setProperty("ohmyrasp.log.sync", "true");
+      if (scenario.equals("quiet-log-failure")) {
+        // A directory cannot receive a lifecycle record. This write runs after the start committed.
+        System.setProperty("ohmyrasp.log", jar.getAbsoluteFile().getParent());
+      }
+    }
     if (scenario.equals("during-shutdown")) {
       Thread hook = new Thread(() -> {
         String ended = start(counted, jar);

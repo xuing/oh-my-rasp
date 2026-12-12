@@ -146,6 +146,7 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 | 控制文件路径 | `control` | `ohmyrasp.control` | `OHMYRASP_CONTROL` | `/tmp/ohmyrasp-control.json`（`standalone=true` 时不轮询） |
 | 控制文件轮询间隔（ms） | `control_poll_ms` | `ohmyrasp.control.poll_ms` | `OHMYRASP_CONTROL_POLL_MS` | `2000`（下限 `200`） |
 | 事件日志目标 | `log` | `ohmyrasp.log` | `OHMYRASP_LOG` | `/tmp/ohmyrasp-events.jsonl`（`standalone=true` 时为 `stderr`） |
+| 向标准错误输出启动提示（仅主线 agent） | `banner` | `ohmyrasp.banner` | `OHMYRASP_BANNER` | `true`，禁用日志时不输出 |
 | 同步写文件日志 | - | `ohmyrasp.log.sync` | `OHMYRASP_LOG_SYNC` | `false` |
 | 异步日志队列容量 | - | `ohmyrasp.log.queue` | `OHMYRASP_LOG_QUEUE` | `8192`（下限 `256`） |
 | 延迟遥测采样率（每 N 次采 1 次） | `latency_sample` | `ohmyrasp.latency_sample` | `OHMYRASP_LATENCY_SAMPLE` | `10`（`standalone=true` 或 `log.sync=true` 时为 `0`） |
@@ -153,6 +154,8 @@ docker run --rm -v "$PWD/java-agent":/workspace -w /workspace "$GRADLE_IMAGE" \
 | 强制阻断开关 | - | `ohmyrasp.force_block` | `OHMYRASP_FORCE_BLOCK` | `false` |
 | 调试 stderr 日志 | - | `ohmyrasp.debug` | - | `false` |
 | 语义决策模型（可选） | `decision_model_enabled`、`decision_broker_endpoint`、`decision_broker_unix_socket`、`decision_broker_bootstrap`、`decision_broker_uid`、`decision_broker_token`、`decision_model_block_threshold`、`decision_model_log_threshold`、`decision_model_timeout_ms`、`decision_model_fail_mode`、`decision_model_trigger_mode`、`decision_model_require_suspicious`、`decision_model_hooks`、`decision_model_uri_allowlist`、`decision_model_uri_excludelist` | `ohmyrasp.decision_broker.*`（传输/引导）、`ohmyrasp.decision_model.*`（策略） | `OHMYRASP_DECISION_BROKER_*`（传输/引导）、`OHMYRASP_DECISION_MODEL_*`（策略；绝不直接读取守护进程上游地址） | 关闭（`false`）；强制本地回环/UDS + 令牌；存在可信守护进程 `control.json` / `decision-broker.json` 时自动接管；锁定 Shirudo JAR 忽略外部覆盖 |
+
+如果应用把子进程的标准错误输出当作业务数据，可以设置 `-Dohmyrasp.banner=false`，并把事件写入文件。这个选项只关闭主线 agent 的启动成功提示。文件中仍会记录结构化的启动事件和检测事件。JDK 也可能输出提示。通过命令行直接传入 JVM 参数可以避免 `JAVA_TOOL_OPTIONS` 提示。如果 JVM 提示引导类加载器的类共享受限，可以用 [`-Xshare:off`](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) 关闭类数据共享，代价是启动可能变慢。
 
 回溯模块（`agents/java8`、`agents/java11`、`agents/java17`）通过 `RaspRuntime` 读取系统属性、环境变量与 `META-INF/ohmyrasp-shirudo.properties`（不读取 `-javaagent` 参数），并额外支持线路专属覆盖项 `ohmyrasp.java{8,11,17}.log` 与 `ohmyrasp.java{8,11,17}.block` / `OHMYRASP_JAVA{8,11,17}_BLOCK`。在这些线路上：
 

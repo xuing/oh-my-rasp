@@ -51,7 +51,7 @@ class ProgressTest(unittest.TestCase):
         item.update(baseFailed=1, failed=1,
                     failureCounts={"block":{"name-resolution":1}, "baseline":{"name-resolution":1}})
         app = read(data)["scenarios"][SCENARIO]
-        self.assertEqual("matched", app["status"])
+        self.assertEqual("review", app["status"])
         self.assertEqual([dict(scope="full", label="域名解析失败", baseline=1, protected=1)], app["failures"])
         self.assertIn("域名解析失败", " ".join(progress.tree([app])))
         item.update(failed=2, verdict="command-failed")
@@ -170,8 +170,14 @@ class ProgressTest(unittest.TestCase):
         data = view()
         data["builds"][BUILD][APP] = [pair(baseFailed=1,failed=1)]
         row = read(data)["scenarios"][SCENARIO]
-        self.assertEqual("matched", row["status"])
+        self.assertEqual("review", row["status"])
         self.assertIn("两组", row["note"])
+        data["builds"][BUILD][APP][0]["verdict"] = "different-failure-messages"
+        result = read(data)
+        self.assertEqual("review", result["scenarios"][SCENARIO]["status"])
+        self.assertIn("报错内容不同", result["scenarios"][SCENARIO]["note"])
+        self.assertEqual(0, result["totals"]["applications"]["matched"])
+        self.assertEqual(0, result["totals"]["applications"]["unexpected"])
         data["builds"][BUILD] = {}
         data["supplemental"] = {BUILD:{APP:[pair(blocks=1,events=3, rules=[
             dict(id="test_rule",action="log",count=2),dict(id="other",action="block",count=1)])]}}

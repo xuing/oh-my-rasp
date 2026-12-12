@@ -6,8 +6,8 @@ its JDK, and the command that runs its tests. Apps with a prepared_fixture run e
 of the prepared checkout and record its initial data-file digest in initial-fixture.json. Other apps
 reuse their checkout across arms.
 
-  baseline  no agent. JAVA_TOOL_OPTIONS still carries one -D, so every JVM prints the same
-            "Picked up JAVA_TOOL_OPTIONS" line as in the other arms.
+  baseline  no agent. Both arms use the same JVM option transport. Output-sensitive workloads
+            use an argument file, so the JDK does not print an environment notice on stderr.
   block     the universal agent JAR on every JVM the command starts (the build tool, its test JVMs and
             the JVMs those start), standalone, mode=block, events appended to one file.
   monitor   the same with mode=monitor: nothing is blocked, so a test goes on past a finding.
@@ -201,11 +201,13 @@ def arm_environment(arm: str) -> dict[str, str]:
 # Build the passwd entry and JDK tool links into a small image layer. All application commands
 # (including build-tool child processes) then run as the caller from the start.
 @functools.lru_cache(maxsize=None)
-def user_image(base: str, chromium: bool = False, toolchain: str = "base") -> str:
+def user_image(base: str, chromium: bool = False, toolchain: str = "base", *, direct_java=False) -> str:
     with tempfile.TemporaryDirectory(prefix="corpus-image-") as work:
         iid = Path(work) / "image-id"
         stage = "chromium" if chromium else toolchain
         build_args = ["--build-arg", f"TOOLCHAIN={stage}"] if stage != "base" else []
+        if direct_java:
+            build_args += ["--target", "direct-java"]
         subprocess.run(["docker", "build", "--quiet", *build_args, "--build-arg", f"BASE={base}",
                         "--build-arg", f"UID_NUMBER={os.getuid()}", "--build-arg", f"GID_NUMBER={os.getgid()}",
                         "--iidfile", str(iid), "-f", str(HERE / "Dockerfile"), work], check=True)
@@ -325,6 +327,26 @@ def workload_entrypoint(timeout_s):
             f'exec timeout -k 10 {timeout_s + 30} bash -c "$CORPUS_COMMAND"; fi; exec bash -c "$CORPUS_COMMAND"')
 
 
+def java_arguments(out, options):
+    """Write only collector-generated options. The java launcher reads one option per line."""
+    args = options.split()
+    if not args or any(not arg.startswith("-") or any(c in arg for c in "'\"\\#") for arg in args):
+        raise ValueError("Invalid collector JVM options")
+    path = out / "java.args"
+    path.write_text("\n".join([*args, "-Xshare:off", "-Dohmyrasp.banner=false"]) + "\n", encoding="ascii")
+    return path
+
+
+def java_launches(out):
+    path = out / "java-launches.txt"
+    if not path.is_file() or path.is_symlink():
+        return 0
+    pids = path.read_text().splitlines()
+    if len(set(pids)) != len(pids) or not all(re.fullmatch(r"[1-9][0-9]*", pid) for pid in pids):
+        return 0
+    return len(pids)
+
+
 def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, str], src: Path, out: Path,
                agent: Path | None, timeout_s: int, archive=None) -> dict:
     check_socket_access(app, phase)
@@ -374,9 +396,16 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
             if app.get("quiet_jfr_startup"):
                 recording += " -Xlog:jfr+startup=off"
             env = {**env, "JAVA_TOOL_OPTIONS": env["JAVA_TOOL_OPTIONS"] + " " + recording}
+    direct = phase == "test" and app.get("quiet_jfr_startup", False)
+    options = env["JAVA_TOOL_OPTIONS"]
+    if direct:
+        env = dict(env)
+        arguments = java_arguments(out, env.pop("JAVA_TOOL_OPTIONS"))
+        options = " ".join(arguments.read_text().splitlines())
+        args += ["-v", f"{arguments}:/ohmyrasp/out/java.args:ro"]
     for key, value in env.items():
         args += ["-e", f"{key}={value}"]
-    image_id = user_image(app["image"], app.get("chromium", False), app.get("toolchain", "base"))
+    image_id = user_image(app["image"], app.get("chromium", False), app.get("toolchain", "base"), direct_java=direct)
     args += [*app["docker_args"], *budget_docker_args(budget), image_id, "-c", entrypoint]
     console = out / f"{phase}.console.log"
     started = time.monotonic()
@@ -393,7 +422,9 @@ def docker_run(app: dict, phase: str, marker: str, command: str, env: dict[str, 
             metadata = {"id": container, "image_id": image_id, "image_manifest": manifest,
                         "hostname": info["Config"]["Hostname"], "platform": info.get("Platform"),
                         "limits": limits, "jvm_budget": jvm_budget,
-                        "jvm_options": env["JAVA_TOOL_OPTIONS"], "phase": phase, "arm": marker}
+                        "jvm_options": options, "phase": phase, "arm": marker}
+            if direct:
+                metadata["java_arguments"] = hashlib.sha256(arguments.read_bytes()).hexdigest()
             (out / "container.json").write_text(json.dumps(metadata, indent=2) + "\n")
             started = time.monotonic()
         with console.open("wb") as log:
@@ -453,7 +484,13 @@ def suite_occurrences(root):
             yield origin, identity, outcomes
 
 
-def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None, aggregate_report="") -> tuple[dict, dict[str, str], dict]:
+def failure_digest(messages):
+    """Compare the multiset of failing tests and their messages without copying their text into summaries."""
+    return hashlib.sha256("".join(sorted(messages)).encode("ascii")).hexdigest()
+
+
+def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None, aggregate_report="",
+                  failure_messages=None) -> tuple[dict, dict[str, str], dict]:
     """Totals, testcase id -> worst status over its occurrences, and counts of the report files."""
     status: dict[str, str] = {}
     totals = Counter()
@@ -484,6 +521,10 @@ def parse_reports(files: list[Path], arm: str, src: Path, platform_rows=None, ag
             ident = f"{case.get('classname') or root.get('name') or path.stem}#{case.get('name') or ''}"
             if case.find("failure") is not None or case.find("error") is not None:
                 outcome = "failed"
+                if failure_messages is not None:
+                    errors = [(e.tag, e.get("type"), e.get("message") or e.text) for e in case
+                              if e.tag in ("failure", "error")]
+                    failure_messages.append(hashlib.sha256(json.dumps([ident, errors]).encode()).hexdigest())
             elif case.find("skipped") is not None:
                 outcome = "skipped"
             else:
@@ -720,7 +761,8 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
     import platform_ids
     files = report_files(src, app["reports"])
     platform_rows = Counter() if app.get("junit_platform_ids") else None
-    totals, status, file_counts = parse_reports(files, arm, src, platform_rows, app.get("aggregate_report", ""))
+    failures = []
+    totals, status, file_counts = parse_reports(files, arm, src, platform_rows, app.get("aggregate_report", ""), failures)
     events = parse_events(out / "events.jsonl")
     worker_exits = []
     launcher, crashed = scan_console(out / "test.console.log", worker_exits=worker_exits)
@@ -741,6 +783,10 @@ def summarize_arm(app, arm, src, out, agent, identity, run, archive, source_tree
     }
     if source_tree is not None:
         summary["source_tree"] = source_tree
+    if failures:
+        summary["failure_messages_sha256"] = failure_digest(failures)
+    if app.get("quiet_jfr_startup"):
+        summary["java_launches"] = java_launches(out)
     if isinstance(app["test"], list):
         summary["test_step_exits"] = step_exits(out / "test-steps.tsv", len(app["test"]))
     if app.get("junit_platform_ids"):
@@ -876,6 +922,10 @@ def compare(app: dict, arm: str) -> dict | None:
         verdict = "different-container-limits"
     elif base_summary.get("jvm_budget", []) != summary.get("jvm_budget", []):
         verdict = "different-jvm-budget"
+    elif (("java_launches" in base_summary or "java_launches" in summary)
+          and (not base_summary.get("java_launches") or not summary.get("java_launches")
+               or sum(agent["starts"].values()) != summary["java_launches"])):
+        verdict = "unverified-java-launches"
     elif summary.get("agent_changed"):
         verdict = "agent-changed"
     elif not base_image or not arm_image:
@@ -961,6 +1011,12 @@ def compare(app: dict, arm: str) -> dict | None:
             verdict = "detections" if blocked else "matched-tests-different-labels"
         elif native != "equal" and verdict in ("clean", "recorded-only"):
             verdict = "platform-identities-" + native
+    # Matching failed test IDs are inconclusive. Even the actual values of a failed assertion can differ.
+    if verdict in ("clean", "recorded-only", "matched-tests-different-labels") and (
+            "failed" in base_status.values() or "failed" in status.values()):
+        before = base_summary.get("failure_messages_sha256")
+        after = summary.get("failure_messages_sha256")
+        verdict = "different-failure-messages" if before and after and before != after else "shared-failures"
     row["verdict"] = verdict
     return row
 
