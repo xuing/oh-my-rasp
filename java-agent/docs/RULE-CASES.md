@@ -33,7 +33,7 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [directory_userinput](../rules/cases/directory_userinput.toml) | 5 | 1 | block 3, none 2 | `directory_userinput` | block 3, none 2 | `directory_userinput` |
 | [file_generated_plot_script_command](../rules/cases/file_generated_plot_script_command.toml) | 2 | 1 | block 2 | `writeFile_generated_script` | block 2 | `file_generated_plot_script_command` |
 | [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml) | 1 | 1 | block 1 | `fileUpload_webdav` | block 1 | `file_script_write` |
-| [java_compile_runtime](../rules/cases/java_compile_runtime.toml) | 7 | 1 | block 5, log 2 | `java_compile_runtime` | block 5, log 2 | `java_compile_runtime_execution` |
+| [java_compile_runtime](../rules/cases/java_compile_runtime.toml) | 8 | 1 | block 5, log 3 | `java_compile_runtime` | block 5, log 3 | `java_compile_runtime_execution` |
 | [jdbc_derby_code_loading](../rules/cases/jdbc_derby_code_loading.toml) | 2 | 1 | block 2 | `jdbc_derby_code_loading` | block 2 | `jdbc_derby_code_loading` |
 | [jdbc_h2_init](../rules/cases/jdbc_h2_init.toml) | 4 | 1 | block 3, log 1 | `jdbc_h2_init` | block 3, log 1 | `jdbc_h2_code_execution` |
 | [jdbc_mysql_deserialization](../rules/cases/jdbc_mysql_deserialization.toml) | 5 | 1 | block 4, log 1 | `jdbc_mysql_deserialization` | block 4, log 1 | `jdbc_mysql_deserialization` |
@@ -97,12 +97,12 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [webshell_ld_preload](../rules/cases/webshell_ld_preload.toml) | 1 | 1 | block 1 | `webshell_ld_preload` | block 1 | `command_execution_exploit_primitive` |
 | [writeFile_generated_script](../rules/cases/writeFile_generated_script.toml) | 3 | 1 | block 2, none 1 | `writeFile_generated_script` | block 2, none 1 | `writeFile_generated_script` |
 | [writeFile_reflect](../rules/cases/writeFile_reflect.toml) | 2 | 1 | block 2 | `writeFile_reflect` | block 2 | `file_script_write` |
-| [writeFile_script](../rules/cases/writeFile_script.toml) | 7 | 1 | block 4, log 3 | `writeFile_script` | block 4, log 3 | `file_script_write` |
+| [writeFile_script](../rules/cases/writeFile_script.toml) | 8 | 1 | block 5, log 3 | `writeFile_script` | block 5, log 3 | `file_script_write` |
 | [xml_decoder_runtime](../rules/cases/xml_decoder_runtime.toml) | 13 | 5 | block 9, log 4 | `xml_decoder_runtime` | block 9, log 4 | `xml_decoder_runtime_execution` |
 | [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) | 7 | 2 | block 5, log 2 | `xml_decoder_webshell`, `writeFile_script` | block 5, log 2 | `xml_decoder_script_file_write`, `file_script_write` |
 | [xpath_runtime](../rules/cases/xpath_runtime.toml) | 2 | 1 | block 2 | `xpath_runtime` | block 2 | `xpath_runtime` |
 | [xxe_file](../rules/cases/xxe_file.toml) | 4 | 1 | block 3, log 1 | `xxe_protocol`, `xxe_file` | block 3, log 1 | `xxe_external_entity_protocol`, `file_sensitive_read` |
-| [xxe_protocol](../rules/cases/xxe_protocol.toml) | 3 | 1 | block 1, log 2 | `xxe_protocol` | block 1, log 2 | `xxe_external_entity_protocol` |
+| [xxe_protocol](../rules/cases/xxe_protocol.toml) | 4 | 1 | block 1, log 3 | `xxe_protocol` | block 1, log 3 | `xxe_external_entity_protocol` |
 
 ## Primary rule ids
 
@@ -123,7 +123,7 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `deserialization_session_file` | 1 | 1 | block 1 | [request_session_file_deserialization](../rules/cases/request_session_file_deserialization.toml) |
 | `directory_userinput` | 3 | 1 | block 3 | [directory_userinput](../rules/cases/directory_userinput.toml) |
 | `fileUpload_webdav` | 1 | 1 | block 1 | [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml) |
-| `java_compile_runtime` | 7 | 1 | block 5, log 2 | [java_compile_runtime](../rules/cases/java_compile_runtime.toml) |
+| `java_compile_runtime` | 8 | 1 | block 5, log 3 | [java_compile_runtime](../rules/cases/java_compile_runtime.toml) |
 | `jdbc_derby_code_loading` | 2 | 1 | block 2 | [jdbc_derby_code_loading](../rules/cases/jdbc_derby_code_loading.toml) |
 | `jdbc_h2_init` | 4 | 1 | block 3, log 1 | [jdbc_h2_init](../rules/cases/jdbc_h2_init.toml) |
 | `jdbc_mysql_deserialization` | 5 | 1 | block 4, log 1 | [jdbc_mysql_deserialization](../rules/cases/jdbc_mysql_deserialization.toml) |
@@ -184,12 +184,12 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `webshell_ld_preload` | 1 | 1 | block 1 | [webshell_ld_preload](../rules/cases/webshell_ld_preload.toml) |
 | `writeFile_generated_script` | 4 | 2 | block 4 | [file_generated_plot_script_command](../rules/cases/file_generated_plot_script_command.toml), [writeFile_generated_script](../rules/cases/writeFile_generated_script.toml) |
 | `writeFile_reflect` | 2 | 1 | block 2 | [writeFile_reflect](../rules/cases/writeFile_reflect.toml) |
-| `writeFile_script` | 9 | 3 | block 4, log 3, log (also) 2 | [writeFile_script](../rules/cases/writeFile_script.toml), [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
+| `writeFile_script` | 10 | 3 | block 5, log 3, log (also) 2 | [writeFile_script](../rules/cases/writeFile_script.toml), [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
 | `xml_decoder_runtime` | 13 | 5 | block 9, log 4 | [xml_decoder_runtime](../rules/cases/xml_decoder_runtime.toml) |
 | `xml_decoder_webshell` | 7 | 2 | block 5, log 2 | [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
 | `xpath_runtime` | 2 | 1 | block 2 | [xpath_runtime](../rules/cases/xpath_runtime.toml) |
 | `xxe_file` | 1 | 1 | log (also) 1 | [xxe_file](../rules/cases/xxe_file.toml) |
-| `xxe_protocol` | 7 | 2 | block 4, log 3 | [xxe_file](../rules/cases/xxe_file.toml), [xxe_protocol](../rules/cases/xxe_protocol.toml) |
+| `xxe_protocol` | 8 | 2 | block 4, log 4 | [xxe_file](../rules/cases/xxe_file.toml), [xxe_protocol](../rules/cases/xxe_protocol.toml) |
 
 Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml) and, for the ids marked `not wired`, from the `not_wired` object of the [catalogue](../rules/general.json):
 
@@ -228,10 +228,10 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `deserialization_gadget_class` | 7 | 2 | block 7 | [deserialization_blacklist](../rules/cases/deserialization_blacklist.toml), [deserialization_gadget](../rules/cases/deserialization_gadget.toml) |
 | `directory_userinput` | 3 | 1 | block 3 | [directory_userinput](../rules/cases/directory_userinput.toml) |
 | `file_generated_plot_script_command` | 2 | 1 | block 2 | [file_generated_plot_script_command](../rules/cases/file_generated_plot_script_command.toml) |
-| `file_script_write` | 17 | 8 | block 12, log 3, log (also) 2 | [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml), [link_webshell](../rules/cases/link_webshell.toml), [rename_webshell](../rules/cases/rename_webshell.toml), [webshell_file_put_contents](../rules/cases/webshell_file_put_contents.toml), [writeFile_reflect](../rules/cases/writeFile_reflect.toml), [writeFile_script](../rules/cases/writeFile_script.toml), [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
+| `file_script_write` | 18 | 8 | block 13, log 3, log (also) 2 | [fileUpload_webdav](../rules/cases/fileUpload_webdav.toml), [link_webshell](../rules/cases/link_webshell.toml), [rename_webshell](../rules/cases/rename_webshell.toml), [webshell_file_put_contents](../rules/cases/webshell_file_put_contents.toml), [writeFile_reflect](../rules/cases/writeFile_reflect.toml), [writeFile_script](../rules/cases/writeFile_script.toml), [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
 | `file_sensitive_read` | 9 | 4 | block 7, log 1, log (also) 1 | [readFile_unwanted](../rules/cases/readFile_unwanted.toml), [readFile_userinput](../rules/cases/readFile_userinput.toml), [xxe_file](../rules/cases/xxe_file.toml) |
 | `jaas_jndi_remote_provider` | 1 | 2 | block 1 | [jndi_jaas_config](../rules/cases/jndi_jaas_config.toml) |
-| `java_compile_runtime_execution` | 7 | 1 | block 5, log 2 | [java_compile_runtime](../rules/cases/java_compile_runtime.toml) |
+| `java_compile_runtime_execution` | 8 | 1 | block 5, log 3 | [java_compile_runtime](../rules/cases/java_compile_runtime.toml) |
 | `jdbc_derby_code_loading` | 2 | 1 | block 2 | [jdbc_derby_code_loading](../rules/cases/jdbc_derby_code_loading.toml) |
 | `jdbc_h2_code_execution` | 4 | 1 | block 3, log 1 | [jdbc_h2_init](../rules/cases/jdbc_h2_init.toml) |
 | `jdbc_mysql_deserialization` | 5 | 1 | block 4, log 1 | [jdbc_mysql_deserialization](../rules/cases/jdbc_mysql_deserialization.toml) |
@@ -287,7 +287,7 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `xml_decoder_runtime_execution` | 13 | 5 | block 9, log 4 | [xml_decoder_runtime](../rules/cases/xml_decoder_runtime.toml) |
 | `xml_decoder_script_file_write` | 7 | 2 | block 5, log 2 | [xml_decoder_webshell](../rules/cases/xml_decoder_webshell.toml) |
 | `xpath_runtime` | 2 | 1 | block 2 | [xpath_runtime](../rules/cases/xpath_runtime.toml) |
-| `xxe_external_entity_protocol` | 7 | 2 | block 4, log 3 | [xxe_file](../rules/cases/xxe_file.toml), [xxe_protocol](../rules/cases/xxe_protocol.toml) |
+| `xxe_external_entity_protocol` | 8 | 2 | block 4, log 4 | [xxe_file](../rules/cases/xxe_file.toml), [xxe_protocol](../rules/cases/xxe_protocol.toml) |
 
 Not covered on this engine, from [uncovered.toml](../rules/cases/uncovered.toml) and, for the ids marked `not wired`, from the `not_wired` object of the [catalogue](../rules/general.json):
 
