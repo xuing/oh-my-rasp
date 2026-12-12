@@ -131,3 +131,49 @@ SELECT id,goal,product,title,running,status,next_step,
             WHEN logged>0 THEN 2 WHEN running IS NOT NULL THEN 3
             WHEN has_partial THEN 4 ELSE 5 END AS priority
 FROM scenarios WHERE next_step <> '' ORDER BY priority,product,id;
+
+-- Stable relationships. Layout, search text, expanded rows and sort order stay in the browser.
+CREATE TABLE tag_groups(
+  id TEXT PRIMARY KEY, label TEXT NOT NULL, parent TEXT REFERENCES tag_groups(id)
+) WITHOUT ROWID;
+CREATE TABLE tags(
+  id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES tag_groups(id), label TEXT NOT NULL,
+  UNIQUE(group_id,label)
+) WITHOUT ROWID;
+CREATE TABLE rule_tags(
+  rule TEXT REFERENCES rule_details(rule), tag TEXT REFERENCES tags(id), PRIMARY KEY(rule,tag)
+) WITHOUT ROWID;
+CREATE TABLE scenario_tags(
+  scenario TEXT REFERENCES scenarios(id), tag TEXT REFERENCES tags(id), source TEXT NOT NULL,
+  PRIMARY KEY(scenario,tag,source)
+) WITHOUT ROWID;
+CREATE TABLE risk_types(
+  tag TEXT PRIMARY KEY REFERENCES tags(id), impact TEXT NOT NULL, proposal TEXT NOT NULL,
+  check_text TEXT NOT NULL, normal TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE scenario_steps(
+  scenario TEXT REFERENCES scenarios(id), position INTEGER NOT NULL, label TEXT NOT NULL, explanation TEXT NOT NULL,
+  PRIMARY KEY(scenario,position)
+) WITHOUT ROWID;
+CREATE TABLE hook_points(
+  hook TEXT PRIMARY KEY, tag TEXT REFERENCES tags(id), timing TEXT NOT NULL, inputs TEXT NOT NULL, limitation TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE rule_hooks(
+  rule TEXT PRIMARY KEY REFERENCES rule_details(rule), hook TEXT NOT NULL REFERENCES hook_points(hook)
+) WITHOUT ROWID;
+CREATE TABLE hook_uses(
+  scenario TEXT, run TEXT, scope TEXT, hook TEXT REFERENCES hook_points(hook), operation TEXT,
+  origin TEXT CHECK(origin IN ('event','jfr')), observations INTEGER NOT NULL CHECK(observations>0),
+  PRIMARY KEY(scenario,run,scope,hook,operation,origin),
+  FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope)
+) WITHOUT ROWID;
+CREATE TABLE rule_sources(
+  rule TEXT REFERENCES rule_details(rule), revision TEXT, path TEXT, line INTEGER, end_line INTEGER,
+  content_sha256 TEXT NOT NULL, PRIMARY KEY(rule,revision,path,line)
+) WITHOUT ROWID;
+CREATE VIEW scenario_rule_links AS
+SELECT scenario, rule, source AS kind, SUM(occurrences) AS observations
+  FROM rules GROUP BY scenario,rule,source;
+CREATE INDEX uses_by_hook ON hook_uses(hook,scenario);
+CREATE INDEX scenarios_by_tag ON scenario_tags(tag,scenario);
+CREATE INDEX rules_by_tag ON rule_tags(tag,rule);

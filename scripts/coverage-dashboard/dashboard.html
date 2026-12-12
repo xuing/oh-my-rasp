@@ -1,40 +1,113 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>漏洞防护与误报 · OhMyRASP</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>防护与误报 · OhMyRASP</title>
 <style>__COVERAGE_STYLES__</style>
 </head>
 <body>
-<header><div><span class="brand"><b>盾</b>OhMyRASP</span>
-<nav class="topnav" aria-label="页面"><button data-show="overview">总览</button><button data-show="layers">测试明细</button><button data-show="rules">检测规则</button></nav>
-<span id="mode" class="mode"><span class="dot"></span><span>本地实验数据</span></span></div></header>
+<header>
+  <div class="masthead">
+    <span class="brand">
+      <svg width="32" height="36" viewBox="0 0 32 36" aria-hidden="true" fill="none">
+        <path d="M16 1.5 30 7v10c0 8.7-7.7 14.1-14 17.5C9.7 31.1 2 25.7 2 17V7Z" fill="currentColor"/>
+        <path d="M16 1.5 30 7v10c0 8.7-7.7 14.1-14 17.5Z" fill="#132b80" fill-opacity=".42"/>
+        <path d="m9 17 4.5 4.5L23 12" stroke="white" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      OhMyRASP
+    </span>
+    <nav class="topnav" aria-label="页面">
+      <button data-show="overview">防护与误报</button>
+      <button data-show="layers">测试明细</button>
+    </nav>
+    <div class="mast-meta">
+      <details id="activity" hidden>
+        <summary></summary>
+        <div class="floating" id="goalRunning"></div>
+      </details>
+      <span id="mode" class="mode"><span class="dot"></span><span>本地实验数据</span></span>
+      <time id="goalUpdated"></time>
+    </div>
+  </div>
+</header>
 <main id="goalBoard" hidden>
-  <div class="board-head"><h1>漏洞防护与误报</h1><span id="goalUpdated"></span></div>
+  <h1 class="sr">漏洞防护与正常应用误报</h1>
   <div id="goalNotice" role="status"></div>
-  <div id="goalCards" class="goal-cards" role="group" aria-label="选择要查看的目标"></div>
-  <div class="goal-running"><strong>测试进度</strong><div class="goal-running" id="goalRunning" style="margin:0"></div></div>
-  <p id="goalSummary"></p>
-  <section class="goal-browser">
-    <section class="goal-left" aria-label="按目标和项目查找">
-      <div class="tree-head"><h2 id="treeHeading"></h2>
-        <div class="tree-controls"><input id="goalSearch" type="search" aria-label="搜索应用、漏洞或规则"><select id="goalFilter" aria-label="筛选测试"></select></div>
+  <nav id="goalCards" aria-label="查看漏洞、正常应用或检测规则"></nav>
+  <div class="goal-browser">
+    <section class="goal-left" aria-labelledby="treeHeading">
+      <div class="tree-head">
+        <label class="goal-search">
+          <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"></circle><path d="m16 16 5 5"/></svg>
+          <input id="goalSearch" type="search" aria-label="搜索应用、漏洞或规则" autocomplete="off" spellcheck="false" aria-keyshortcuts="/">
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <div id="searchScopes" role="group" aria-label="按类型查看所有搜索结果"></div>
+        <div class="tree-controls">
+          <select id="goalFilter" aria-label="筛选验证结果"></select>
+          <select id="goalGroup" aria-label="筛选产品"></select>
+          <button id="tagToggle" aria-haspopup="dialog" aria-controls="tagPicker" aria-expanded="false"></button>
+        </div>
+        <div id="activeFilters"></div>
+        <div class="result-meta">
+          <h2 id="treeHeading" aria-live="polite" aria-atomic="true"></h2>
+          <button id="clearFilters">清空筛选</button>
+          <label class="sort-label"><span aria-hidden="true"></span><select id="goalSort" aria-label="结果排序"></select></label>
+        </div>
       </div>
-      <div id="goalTree" aria-label="测试项目"></div>
+      <div id="goalTree" role="listbox" aria-labelledby="treeHeading"></div>
     </section>
-    <section id="goalDetail" aria-label="所选项目的验证记录"></section>
-  </section>
+    <section id="goalDetail" aria-label="所选项目的详情" tabindex="-1"></section>
+  </div>
 </main>
-<main id="detailsBoard">
-<section class="hero"><div><h1>验收进展</h1><p id="overview"></p></div><span id="published"></span></section>
-<div id="issue" hidden></div>
-<div id="warn" aria-live="polite"></div><section class="stats" id="stats" aria-label="覆盖摘要"></section>
-<section class="panel"><nav class="tabs" id="tabs" aria-label="证据分类"></nav>
-<div class="filters"><label class="search"><span class="sr">搜索当前分类</span><i></i><input id="search" type="search" autocomplete="off" placeholder="搜索应用或触发规则"></label><select id="filter" aria-label="筛选状态"></select></div>
-<p class="note" id="note"></p><section class="policy-review" id="policy-review" hidden aria-label="策略检查"></section><div class="summary"><span id="summary"></span><span id="tablehint">选择名称查看证据</span></div>
-<div class="tablewrap"><table aria-label="覆盖记录"><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
-<div class="pagination"><span id="range" aria-live="polite"></span><div class="pages"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></div></section>
-<footer><span id="stamp"></span><span>数据来自当前测试代码、应用报告和防护日志</span></footer>
-</main><dialog id="drawer" aria-labelledby="detail-title"><div class="dialoghead"><span id="detail-kind">证据详情</span><button class="close" id="close">关闭 ×</button></div><div class="detail" id="detail"></div></dialog>
+<dialog id="tagPicker" aria-labelledby="tagTitle" aria-describedby="tagHint tagContext">
+  <div class="dialoghead">
+    <h2 id="tagTitle">按标签筛选</h2>
+    <button class="close" id="closeTags" aria-label="关闭标签筛选">关闭</button>
+  </div>
+  <p id="tagHint">同组标签命中一个即可，不同组需同时满足。</p>
+  <p id="tagContext"></p>
+  <div class="tag-tools">
+    <input type="search" id="tagSearch" placeholder="查找标签" aria-label="查找标签" autocomplete="off">
+    <select id="tagGroup" aria-label="选择标签分类"></select>
+  </div>
+  <div id="goalTags"></div>
+  <div class="tag-actions">
+    <button id="clearTags">清空标签</button>
+    <button id="applyTags"></button>
+  </div>
+</dialog>
+<main id="detailsBoard" hidden>
+  <section class="hero"><div><h1>测试明细</h1><p id="overview"></p></div><span id="published"></span></section>
+  <div id="issue" hidden></div>
+  <div id="warn" aria-live="polite"></div>
+  <section class="stats" id="stats" aria-label="覆盖摘要"></section>
+  <section class="panel" aria-label="测试记录">
+    <nav class="tabs" id="tabs" aria-label="记录分类"></nav>
+    <div class="filters">
+      <label class="search"><span class="sr">搜索当前分类</span><i></i><input id="search" type="search" autocomplete="off" placeholder="搜索应用或规则"></label>
+      <select id="filter" aria-label="筛选状态"></select>
+    </div>
+    <details class="record-guidance">
+      <summary>如何看这些测试记录</summary>
+      <p class="note" id="note"></p>
+      <section class="policy-review" id="policy-review" hidden aria-label="策略检查"></section>
+    </details>
+    <div class="summary"><span id="summary"></span><span id="tablehint">选择名称查看记录</span></div>
+    <div class="tablewrap"><table aria-label="覆盖记录"><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+    <div class="pagination">
+      <span id="range" aria-live="polite"></span>
+      <div class="pages"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div>
+    </div>
+  </section>
+  <footer><span id="stamp"></span><span>数据来自本版测试代码、应用报告和防护日志</span></footer>
+</main>
+<dialog id="drawer" aria-labelledby="detail-title">
+  <div class="dialoghead"><span id="detail-kind">测试详情</span><button class="close" id="close">关闭 ×</button></div>
+  <div class="detail" id="detail"></div>
+</dialog>
 <script type="application/json" id="seed">__COVERAGE_DATA__</script>
-<script>__COVERAGE_JS__</script></body></html>
+<script>__COVERAGE_JS__</script>
+</body>
+</html>

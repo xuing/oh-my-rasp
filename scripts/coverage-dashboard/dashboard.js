@@ -33,7 +33,7 @@ const $ = (id) => document.getElementById(id),
       : "—";
 const vnames = {
   clean: "开关防护，测试结果相同",
-  "recorded-only": "只记告警，未拦截",
+  "recorded-only": "有记录，未拦截",
   detections: "有拦截，或有告警且测试结果不同",
   "not-run": "暂无实测记录",
   incomplete: "测试记录不全",
@@ -72,12 +72,13 @@ const tabNames = {
     vulns: "搜索 CVE、组件、规则 ID",
     rules: "搜索规则、别名、检查位置、CVE 或应用",
   };
-const query = new URLSearchParams(location.hash.slice(1));
 let sha = D.default,
-  tab = Object.hasOwn(tabNames, query.get("tab"))
-    ? query.get("tab")
-    : D.progress ? "overview" : layerReport() ? "layers" : "apps",
-  selected = query.get("id") || "",
+  tab = "overview",
+  selected = "",
+  originLabel = "",
+  tables = {},
+  lastTable = "layers",
+  drawerMarkup = "",
   term = "",
   flt = "all",
   page = 1,
@@ -213,12 +214,22 @@ function materials(arm) {
     ? "原始 XML 与汇总一致"
     : "XML 与汇总还需核对";
 }
+function eventLabel(action) {
+  return { block: "拦截 ", log: "告警 ", monitor: "监控 " }[action] || "记录 ";
+}
+function eventSummary(counts) {
+  return ["block", "log", "monitor"].filter((k) => counts[k] > 0)
+    .map((key) => eventLabel(key) + fmt(counts[key])).join(" · ");
+}
 function signal(r) {
   if (!r || r.protected == null) return ["尚无开防护的测试结果", ""];
   if (!r.starts) return ["无防护程序启动记录", "caution"];
+  const counts = { block: 0, log: 0, monitor: 0 };
+  for (const event of r.rules) if (Object.hasOwn(counts, event.action)) counts[event.action] += event.count;
+  if (counts.block + counts.log + counts.monitor === r.events && r.events > 0)
+    return [eventSummary(counts), counts.block ? "bad" : counts.log ? "caution" : "info"];
   if (r.blocks > 0) return ["拦截 " + fmt(r.blocks), "bad"];
-  if (r.events > 0)
-    return [(r.raw ? "只记告警 " : "只记告警（汇总） ") + fmt(r.events), "caution"];
+  if (r.events > 0) return ["记录 " + fmt(r.events) + " 条，需核对类型", "caution"];
   return r.raw && r.events === 0 ? ["未触发", "good"] : ["没有原始事件日志", ""];
 }
 function latestStatus(receipts) {
@@ -329,7 +340,7 @@ function ruleReplays(id) {
   );
 }
 function ruleSignals(id) {
-  const counts = { log: 0, block: 0 };
+  const counts = { log: 0, block: 0, monitor: 0 };
   for (const app of ruleApps(id))
     for (const e of latest(app).rules)
       if (e.id === id) counts[e.action] += e.count;
@@ -358,6 +369,7 @@ const layerSources = {
   "rule-control": "独立规则测试",
   "archive-read": "旧 JVM 实际打开过的文件",
   "test-resource": "应用自带测试使用的资源路径",
+  "compiler-source": "触发编译告警的完整 Java 源文件",
   "test-class": "用正常测试类名检查误报",
   smoke: "Spring 单项测试",
   control: "固定样例测试",
@@ -379,9 +391,9 @@ function layerReport() {
   return D.layerReports?.[sha];
 }
 function layerLabel(id, row) {
-  return row.kind === "app"
-    ? row.label
-    : row.label + " · " + id.slice("advisory-".length);
+  const entry = D.progress?.scenarios[id];
+  const name = entry?.explanation?.title || entry?.title;
+  return row.kind === "app" || !name ? row.label : row.label + " · " + name;
 }
 function layerStatus(code) {
   return pill(
@@ -417,7 +429,7 @@ function renderOverview(report) {
   const apps = rows.filter(([, row]) => row.kind === "app").length;
   const paired = rows.filter(([, row]) => row.kind === "app" && row.behavior !== "unverified").length;
   const partial = rows.filter(([, row]) => onlySupplemental(row)).length;
-  $("overview").textContent = fmt(apps) + " 个正常应用（按原计划完成两组测试的有 " + fmt(paired) +
+  $("overview").textContent = "本次离线检查涉及 " + fmt(apps) + " 个正常应用（按原计划完成两组测试的有 " + fmt(paired) +
     " 个，只做了补充测试的有 " + fmt(partial) + " 个） · " + fmt(rows.length - apps) +
     " 个漏洞场景 · 本次离线检查用时 " + fmt(report.seconds) + " 秒";
   const failures = rows.filter(([, row]) => row.replayStatus === "changed");
@@ -479,6 +491,7 @@ function layerRows(contains) {
         contains([
           id,
           row.label,
+          layerLabel(id, row),
           ...row.targets,
           ...layers.flatMap((l) => l.rules),
           ...Object.keys(sources).map((k) => layerSources[k]),
@@ -568,7 +581,7 @@ function layerDetail(row, report) {
       ...(row.setupOnly ? [["范围说明", "旧记录只有安装或授权检查，缺少可用的检测事件。"]] : []),
       ...(row.ruleControls ? [
         ["独立规则测试", "应触发规则的样例 " + fmt(row.ruleControls.positive) + " 项，正常输入 " + fmt(row.ruleControls.benign) + " 项"],
-        ["执行范围", "这里只测试主版本 JAR 中的请求检测代码。应用实测和旧版 JDK 需要另查运行记录。"],
+        ["执行范围", "这里仅验证请求检测代码。应用实测和其他 Java 版本需另查运行记录。"],
       ] : []),
       ...(row.kind === "app" ? [["本版按原计划的实测结果", fastBehavior(row)]] : []),
       ...(row.measuredTests !== undefined ? [
@@ -632,6 +645,7 @@ function layerDetail(row, report) {
             (l.uriDifferences ? fmt(l.uriDifferences) + " 项差异" : "应拦截和应放行的样例均符合预期")]] : []),
           ...(l.syntheticEncoding ? [["表单编码", "用应用两组测试中相同的字段值，检查 Servlet 读取次数、编码和拦截规则。"]] : []),
           ...(l.sources["archived-event"] ? [["历史事件", "用旧事件中的字段测试本版规则。这里统计离线比较次数。"]] : []),
+          ...(l.sources["compiler-source"] ? [["编译告警", "直接检查当时编译的源文件内容，未编译或执行它们。"]] : []),
           ...(l.sources["resource-path"] ? [["测试资源", "用应用测试通过时保存的资源路径检查规则。这里只使用路径字符串。"]] : []),
           ...(l.sources["archive-path"] ? [["实测得到的文件路径", "用实测得到的路径单独检查文件读取规则。"]] : []),
           ...(l.outsideCatalogue
@@ -688,7 +702,7 @@ function allRows() {
             (flt === "awaiting" && measured(r) && !rawVerified(r)) ||
             (flt === "not-run" && !r) ||
             (flt === "block" && r?.blocks > 0) ||
-            (flt === "log" && r?.events > 0 && !r.blocks) ||
+            (flt === "log" && r?.rules.some((item) => item.action === "log") && !r.blocks) ||
             (flt === "quiet" && signal(r)[0] === "未触发") ||
             (flt === "diff" &&
               r?.baseline != null &&
@@ -739,8 +753,10 @@ function allRows() {
         ts = ruleTargets(r.id);
       return (
         contains([
-          r.id,
-          r.hook,
+        r.id,
+        r.hook,
+        D.progress?.ruleDetails?.[r.id]?.operation,
+        ...(D.progress?.ruleDetails?.[r.id]?.types || []),
           ...r.aliases,
           ...as,
           ...extras.flatMap((x) => [x.app, x.row.measurement]),
@@ -901,11 +917,7 @@ function ruleRow(id) {
       : "") +
     "</td><td>" +
     pill(
-      c.block
-        ? "拦截 " + fmt(c.block)
-        : c.log
-          ? "仅告警 " + fmt(c.log)
-          : "原计划测试无触发记录",
+      eventSummary(c) || "原计划测试无触发记录",
       c.block ? "bad" : c.log ? "caution" : "",
     ) +
     "</td></tr>"
@@ -965,16 +977,26 @@ function render() {
   const home = tab === "overview" && !!D.progress;
   $("goalBoard").hidden = !home;
   $("detailsBoard").hidden = home;
+  document.body.classList.toggle("explore", home);
+  $("activity").hidden = !home;
+  $("mode").classList.toggle("stale", stale);
+  $("mode").classList.toggle("offline", !live);
+  $("mode").lastElementChild.textContent = live ? stale ? "更新中断" : "自动更新" : "离线文件";
+  $("goalUpdated").textContent = date(D.updated);
+  $("goalUpdated").dateTime = D.updated;
+  $("goalUpdated").title = (stale ? "上次成功更新于 " : "更新于 ") + date(D.updated);
   document.querySelectorAll(".topnav button").forEach((btn) => {
-    btn.setAttribute("aria-current", String(btn.dataset.show === tab ||
-      (btn.dataset.show === "layers" && (tab === "apps" || tab === "vulns"))));
+    btn.hidden = btn.dataset.show === "overview" && !D.progress;
+    btn.setAttribute("aria-current", btn.dataset.show === (home ? "overview" : "layers") ? "page" : "false");
   });
+  if (home || !selected) {
+    if ($("drawer").open) $("drawer").close();
+  }
   if (home) {
-    $("mode").classList.toggle("stale", stale);
-    $("mode").lastElementChild.textContent = live ? stale ? "更新中断" : "自动更新" : "离线文件";
     overview.paint();
     return;
   }
+  document.title = "测试明细 · OhMyRASP";
   if (tab === "overview") tab = report ? "layers" : "apps";
   if (tab === "layers" && !report) {
     tab = "apps";
@@ -993,12 +1015,6 @@ function render() {
   );
   if (tab === "layers") table.parentElement.tabIndex = 0;
   else table.parentElement.removeAttribute("tabindex");
-  $("mode").classList.toggle("stale", stale);
-  $("mode").lastElementChild.textContent = live
-    ? stale
-      ? "显示上次成功更新的结果"
-      : "本机自动更新"
-    : "静态快照";
   $("stamp").textContent = "数据生成于 " + date(D.updated);
   $("warn").innerHTML = [
     ...D.warnings,
@@ -1014,7 +1030,7 @@ function render() {
       ([t, n]) =>
         '<button data-show="' +
         t +
-        '" aria-selected="' +
+        '" aria-current="' +
         (t === tab) +
         '">' +
         n +
@@ -1334,7 +1350,7 @@ function attemptCards(rows, extra) {
         pill(...verdict(r)) +
         "</div>" +
         facts([
-          ["运行 ID", r.run],
+          ["运行时间", runDate(r.run)],
           [
             "这个应用的测试进度",
             r.baseline != null && r.protected != null
@@ -1400,8 +1416,6 @@ function attemptCards(rows, extra) {
               : "项目中的应用清单",
           ],
           ["测试名称", r.measurement],
-          ["测试设置校验码", r.recipe],
-          ["源码提交", r.sourceRef || "未知"],
           ["防护运行模式", r.protectedArm || "block"],
           ["开关防护后的测试结果", vnames[r.verdict] || "待核对"],
           ...(r.ledgerVerdict && r.ledgerVerdict !== r.verdict
@@ -1439,7 +1453,7 @@ function attemptCards(rows, extra) {
           ["测试用例数（不开 / 开防护）", fmt(r.baseline) + " / " + fmt(r.protected)],
           ["失败用例数（不开 / 开防护）", fmt(r.baseFailed) + " / " + fmt(r.failed)],
           ["开防护时的 JVM 启动记录", fmt(r.starts)],
-          ["开防护时的告警数 / 拦截数", fmt(r.events) + " / " + fmt(r.blocks)],
+          ["开防护时的记录总数 / 其中拦截数", fmt(r.events) + " / " + fmt(r.blocks)],
           ["原始事件日志", r.raw ? "已列入文件清单" : "未列出"],
         ]) +
         (r.priorVerifications?.length
@@ -1449,7 +1463,6 @@ function attemptCards(rows, extra) {
             r.priorVerifications
               .map((p) =>
                 facts([
-                  ["核对工具", p.verifier],
                   ["旧报告（不开防护）", materials(p.arms?.baseline)],
                   ["旧报告（开防护）", materials(p.arms?.block)],
                   ["核对时间", date(p.checked)],
@@ -1478,7 +1491,7 @@ function attemptCards(rows, extra) {
                       "</span>"
                     : "目录外规则") +
                   pill(
-                    (e.action === "block" ? "拦截 " : "仅告警 ") + fmt(e.count),
+                    eventLabel(e.action) + fmt(e.count),
                     e.action === "block" ? "bad" : "caution",
                   ) +
                   "</div>",
@@ -1503,9 +1516,7 @@ function caseBlock(id) {
   ]) : "";
   return (
     "<details><summary>场景 " +
-    E(id) +
-    " · " +
-    E(c.product) +
+    E(D.progress?.scenarios["advisory-" + id]?.explanation?.title || c.product) +
     (c.jdk ? " / Java " + E(c.jdk) : "") +
     (c.legacy ? " · 旧版 Java 不受保护" : c.boundary ? " · 只检查安装或授权" : "") +
     "</summary>" +
@@ -1572,7 +1583,6 @@ function retainedCaseDetail(id) {
       ...(r.decisionOnly
         ? [["缺失用例中只测试了最终策略的数量", fmt(r.decisionOnly) + " 条"]]
         : []),
-      ["已核对的代码版本", catalogue.sourceRevision.slice(0, 12)],
     ]) +
       '<p class="hint">交接时共 ' +
       fmt(catalogue.total) +
@@ -1646,7 +1656,7 @@ function ruleDetail(id) {
                     .rules.filter((e) => e.id === id)
                     .map(
                       (e) =>
-                        (e.action === "block" ? "拦截 " : "仅告警 ") +
+                        eventLabel(e.action) +
                         fmt(e.count),
                     )
                     .join(" · "),
@@ -1672,10 +1682,10 @@ function ruleDetail(id) {
                 '<small class="sub mono">' +
                 E(app) +
                 " · " +
-                E(row.run) +
+                E(runDate(row.run)) +
                 "</small></span>" +
                 pill(
-                  (event.action === "block" ? "拦截 " : "仅告警 ") +
+                  eventLabel(event.action) +
                     fmt(event.count),
                   event.action === "block" ? "bad" : "caution",
                 ) +
@@ -1723,86 +1733,139 @@ function renderDetail() {
     return;
   }
   $("detail-kind").textContent = tabNames[tab] + " / 测试详情";
-  $("detail").innerHTML =
-    '<h2 id="detail-title" class="mono">' +
-    E(title) +
-    "</h2>" +
-    body;
+  if (D.progress) {
+    const related = tab === "vulns"
+      ? Object.values(D.progress.scenarios).filter((row) => row.targets.includes(selected))
+      : [D.progress.scenarios[tab === "apps" ? "app-" + selected : selected]].filter(Boolean);
+    const destinations = tab === "rules" ? [["rules", selected, "查看检测原理与关联记录"]]
+      : related.map((item) => [item.goal, item.id, item.explanation?.title || "查看应用和关联规则"]);
+    body = destinations.map(([goal, id, name]) =>
+      '<button class="jump-link" data-explore="' + goal + '" data-id="' + E(id) + '">' + E(name) + " →</button>").join("") + body;
+  }
+  const markup = '<h2 id="detail-title" class="mono">' + E(title) + "</h2>" + body;
+  if (drawerMarkup !== markup) {
+    drawerMarkup = markup;
+    const same = $("detail").dataset.id === selected;
+    const opened = [...$("detail").querySelectorAll("details")].map((d) => d.open);
+    $("detail").innerHTML = markup;
+    $("detail").dataset.id = selected;
+    if (same) $("detail").querySelectorAll("details").forEach((d, i) => { d.open = !!opened[i]; });
+  }
   if (!$("drawer").open) $("drawer").showModal();
 }
-function writeHash() {
-  if (tab === "overview") return overview.write();
-  history.replaceState(
-    null,
-    "",
-    "#" +
-      new URLSearchParams({
-        tab,
-        ...(selected ? { id: selected } : {}),
-      }),
-  );
+
+// One history entry for each explicit navigation. Typing and data refreshes
+// replace the current entry, without discarding other views' filters.
+function remember() {
+  overview.remember();
+  if (tab !== "overview") {
+    lastTable = tab;
+    tables[tab] = { term, flt, page, selected,
+      scroll: window.scrollY, drawerScroll: $("drawer").open ? $("drawer").scrollTop : 0 };
+  }
 }
-function show(t, f = "all", id = "") {
-  tab = t;
-  flt = f;
-  term = "";
-  page = 1;
-  selected = id;
-  if (!id && $("drawer").open) $("drawer").close();
+function writeHash(push = false) {
+  remember();
+  const params = tab === "overview" ? overview.params() : new URLSearchParams({
+    tab,
+    ...(selected ? { id: selected } : {}),
+    ...(term ? { q: term } : {}),
+    ...(flt !== "all" ? { filter: flt } : {}),
+    ...(page > 1 ? { page } : {}),
+  });
+  const path = "#" + params;
+  history[push && path !== location.hash ? "pushState" : "replaceState"](
+    { path, tables, lastTable, goals: overview.saved(), originLabel }, "", path);
+}
+function restore() {
+  if ($("tagPicker").open) $("tagPicker").close();
+  const params = new URLSearchParams(location.hash.slice(1));
+  const saved = history.state?.path === location.hash ? history.state : null;
+  if (saved) tables = saved.tables;
+  if (saved?.lastTable) lastTable = saved.lastTable;
+  originLabel = saved?.originLabel || "";
+  const name = params.get("tab");
+  tab = Object.hasOwn(tabNames, name) ? name : D.progress ? "overview" : layerReport() ? "layers" : "apps";
+  overview.readHash(tab === "overview" ? params : new URLSearchParams({ goal: saved?.goals?.goal || "vulnerabilities" }), saved?.goals);
+  selected = params.get("id") || "";
+  term = params.get("q") || "";
+  const filter = params.get("filter");
+  flt = Object.hasOwn(options[tab] || {}, filter) ? filter : "all";
+  page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
   render();
+  if (tab !== "overview") {
+    window.scrollTo(0, tables[tab]?.scroll || 0);
+    $("drawer").scrollTop = tables[tab]?.drawerScroll || 0;
+  }
   writeHash();
-  if (id) $("drawer").scrollTop = 0;
-  else window.scrollTo(0, 0);
+}
+function transition(change, push = true) {
+  if (push) writeHash();
+  else remember();
+  change();
+  render();
+  writeHash(push);
+}
+function show(name, filter, id, resume = false) {
+  let previous;
+  transition(() => {
+    previous = tables[name] || {};
+    tab = name;
+    if (name === "overview") {
+      originLabel = "";
+      return;
+    }
+    term = filter ? "" : previous.term || "";
+    flt = filter || previous.flt || "all";
+    page = filter ? 1 : previous.page || 1;
+    selected = id || (resume && previous.selected) || "";
+  });
+  if (resume) window.scrollTo(0, previous.scroll || 0);
+  if (selected) $("drawer").scrollTop = resume ? previous.drawerScroll || 0 : 0;
 }
 document.addEventListener("click", (e) => {
   const o = e.target.closest("button");
   if (!o) return;
-  if (o.dataset.go) {
-    show(o.dataset.go, "all", o.dataset.id);
-    if (o.dataset.record)
-      document
-        .getElementById(o.dataset.record)
-        ?.scrollIntoView({ block: "start" });
+  if (o.dataset.explore) {
+    transition(() => {
+      originLabel = $("detail-title").textContent;
+      tab = "overview";
+      overview.choose(o.dataset.explore, o.dataset.id);
+    });
+    $("goalDetail").focus({ preventScroll: true });
+  } else if (o.dataset.go) {
+    show(o.dataset.go, undefined, o.dataset.id);
+    if (o.dataset.record) $(o.dataset.record)?.scrollIntoView({ block: "start" });
   } else if (o.dataset.show) {
-    show(o.dataset.show, o.dataset.filter || "all");
+    const resume = !!o.closest(".topnav") && o.dataset.show === "layers";
+    show(resume ? lastTable : o.dataset.show, o.dataset.filter, undefined, resume);
   }
 });
 $("close").onclick = () => $("drawer").close();
 $("drawer").addEventListener("close", () => {
-  if (!$("drawer").open) {
+  if (!$("drawer").open && tab !== "overview" && selected) {
     selected = "";
     writeHash();
   }
 });
 $("drawer").onclick = (e) => {
-  if (
-    e.target === $("drawer") &&
-    e.clientX < $("drawer").getBoundingClientRect().left
-  )
-    $("drawer").close();
+  if (e.target === $("drawer") && e.clientX < $("drawer").getBoundingClientRect().left) $("drawer").close();
 };
-$("search").oninput = (e) => {
-  term = e.target.value;
-  page = 1;
-  render();
-};
-$("filter").onchange = (e) => {
-  flt = e.target.value;
-  page = 1;
-  render();
-};
-$("prev").onclick = () => {
-  page--;
-  render();
-};
-$("next").onclick = () => {
-  page++;
-  render();
-};
-if (typeof overview !== "undefined") overview.init();
-render();
-if (query.has("sha")) writeHash();
+$("search").oninput = (e) => transition(() => { term = e.target.value; page = 1; }, false);
+$("filter").onchange = (e) => transition(() => { flt = e.target.value; page = 1; });
+$("prev").onclick = () => transition(() => page--);
+$("next").onclick = () => transition(() => page++);
+history.scrollRestoration = "manual";
+window.addEventListener("popstate", restore);
+window.addEventListener("hashchange", () => {
+  if (history.state?.path !== location.hash) restore();
+});
+window.addEventListener("pagehide", () => writeHash());
+overview.init();
+restore();
+
 async function refresh() {
+  const previous = D;
   try {
     const r = await fetch("/api/coverage.json", {
       cache: "no-store",
@@ -1811,18 +1874,23 @@ async function refresh() {
     const prev = stale;
     stale = r.headers.get("X-Coverage-Stale") === "1";
     if (r.status === 304) {
-      if (prev !== stale) render();
+      if (prev !== stale) transition(() => {}, false);
       return;
     }
     if (!r.ok) throw Error();
-    D = await r.json();
-    etag = r.headers.get("ETag") || "";
-    const switched = sha !== D.default;
+    const next = await r.json();
+    if (!next.rules || !next.targets || !next.builds || (D.progress && !next.progress?.scenarios)) throw Error();
+    remember();
+    D = next;
     sha = D.default;
-    if (switched) show(D.progress ? "overview" : layerReport() ? "layers" : "apps");
-    else render();
+    render();
+    writeHash();
+    etag = r.headers.get("ETag") || "";
   } catch {
+    D = previous;
+    sha = D.default;
     stale = true;
+    remember();
     render();
   } finally {
     setTimeout(refresh, 15000);

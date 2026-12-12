@@ -29,6 +29,9 @@ def tree(rows, descriptions=None):
             yield "    " + row["note"]
         if info := row.get("explanation"):
             yield "    " + info["title"] + "　" + info["cause"]
+            if descriptions is not None:
+                for step in info.get("steps", []):
+                    yield "      " + step["label"] + "　" + step["text"]
             for code, cause in info.get("issues", {}).items():
                 yield "      " + code + "　" + cause
             yield "    建议修复　" + info["fix"]
@@ -57,7 +60,7 @@ def tree(rows, descriptions=None):
             yield "    " + STAGES[step["stage"]] + "  " + RESULTS.get(step["status"], "需核对")
 
 
-def read(path, goal=None, next_only=False, case=None):
+def read(path, goal=None, next_only=False, case=None, rule=None, tag=None):
     with closing(sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA trusted_schema=OFF")
@@ -67,14 +70,44 @@ def read(path, goal=None, next_only=False, case=None):
         metadata = dict(db.execute("SELECT * FROM snapshot").fetchone())
     entries = result["scenarios"]
     keys = result["queue"] if next_only else entries.keys()
-    rows = [entries[k] for k in keys if (not goal or entries[k]["goal"] == goal) and
-            (not case or k == case or case in entries[k]["targets"])]
+    descriptions = result["ruleDetails"]
+    if rule and rule not in descriptions:
+        raise ValueError("没有找到这条检测规则")
+    tags = result["tags"]
+    match_tags = {k for k, info in tags.items() if tag in (k, info["label"])}
+    if tag and not match_tags:
+        raise ValueError("没有找到这个标签")
+    rows = [entries[k] for k in keys if (not goal or entries[k]["goal"] == goal)
+            and (not case or k == case or case in entries[k]["targets"] or case.upper() in entries[k]["targets"]
+                 or case == (entries[k].get("explanation") or {}).get("bulletin"))
+            and (not tag or match_tags.intersection(entries[k]["tags"]))
+            and (not rule or any(item["rule"] == rule for item in entries[k]["rules"]))]
     if case and not rows:
         raise ValueError("没有匹配的测试")
-    descriptions = result["ruleDetails"]
-    return dict(snapshot=metadata, totals=result["totals"], items=rows,
-                ruleDetails={r["rule"]: descriptions[r["rule"]] for row in rows
-                             for r in row["rules"] if r["rule"] in descriptions})
+    names = {r["rule"] for row in rows for r in row["rules"]} if not rule else {rule}
+    uses = [item for item in result["hookUses"] if not rule or item["hook"] == descriptions[rule]["hook"]]
+    return dict(snapshot=metadata, totals=result["totals"], items=rows, tags=tags,
+                ruleDetails={k: descriptions[k] for k in sorted(names) if k in descriptions},
+                hookUses=uses)
+
+
+def rule_summary(result, rule):
+    detail = result["ruleDetails"][rule]
+    yield detail["title"] + "　" + rule
+    yield "  " + "、".join(detail["types"])
+    yield "  " + detail["signal"]
+    yield "  正常对照　" + detail["normal"]
+    for point in detail["code"]:
+        yield f"  源码　{point['path']} 第 {point['line']} 至 {point['endLine']} 行"
+    for row in result["items"]:
+        kinds = {item["source"] for item in row["rules"] if item["rule"] == rule}
+        state = ("本版拦截" if "block" in kinds else "本版告警" if "log" in kinds else
+                 "本版监控" if "monitor" in kinds else "离线检查" if kinds - {"script"} else "仅测试代码中提到")
+        yield f"  {state}　{row['product']}　{row['title'] if row['title'] != row['product'] else ''}".rstrip()
+    if result["hookUses"]:
+        yield "正常应用经过同类检查位置的记录。这里不推断规则是否命中。"
+        for item in result["hookUses"]:
+            yield f"  {item['scenario']}　{item['operation']}　{item['source']} {item['count']} 条"
 
 
 def main():
@@ -82,15 +115,21 @@ def main():
     parser.add_argument("--database", type=Path, default=project_storage.project_path("dashboard") / "progress.sqlite3")
     parser.add_argument("--goal", choices=TITLES)
     parser.add_argument("--case", help="Scenario ID or CVE")
+    parser.add_argument("--rule", help="Show linked cases and observed calls at the same kind of hook")
+    parser.add_argument("--tag", help="Filter by tag ID or label")
     parser.add_argument("--next", action="store_true", help="List unfinished work first")
     parser.add_argument("--tree", action="store_true", help="Show each test stage")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    result = read(args.database, args.goal, args.next, args.case)
+    result = read(args.database, args.goal, args.next, args.case, args.rule, args.tag)
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
         return
     print("更新时间", result["snapshot"]["updated"])
+    if args.rule:
+        for line in rule_summary(result, args.rule):
+            print(line)
+        return
     for goal, title in TITLES.items():
         counts = result["totals"].get(goal)
         if args.case and not any(it["goal"] == goal for it in result["items"]):
@@ -114,7 +153,7 @@ def main():
         if args.tree or args.case:
             for line in tree(rows, result["ruleDetails"] if args.case else None):
                 print(line)
-        elif args.next:
+        elif args.next or args.tag:
             for r in rows:
                 print(" ", r["id"], r["title"], r["next_step"])
 

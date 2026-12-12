@@ -22,6 +22,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 import project_storage
 import progress_store
+import rule_sources
 
 DEFAULT_ARCHIVE = project_storage.project_path("evidence")
 
@@ -72,6 +73,13 @@ class Snapshots:
         self.snapshot = None
         self.stale = False
 
+    def check_inputs(self, build):
+        files = progress_store.verification_files(self.data.archive, build)
+        marks = [stamp(path) for path in files]
+        if build:
+            marks.append(stamp(self.data.archive / "candidates" / ("sha256-" + build) / "build.json"))
+        return files, marks
+
     def refresh(self):
         if self.database and self.database.exists():
             if self.database.is_symlink() or self.database.resolve() == self.destination.resolve():
@@ -85,8 +93,8 @@ class Snapshots:
         styles, script = HERE / "dashboard.css", HERE / "dashboard.js"
         extra_js, extra_css = HERE / "progress.js", HERE / "progress.css"
         versions.extend(stamp(p) for p in (template, styles, script, extra_js, extra_css, progress_store.SCHEMA))
-        versions.extend(stamp(path) for path in progress_store.verification_files(self.data.archive, self.current))
-        if versions == self.fingerprint and self.destination.is_file() and (
+        files, marks = self.check_inputs(self.current)
+        if versions + marks == self.fingerprint and self.destination.is_file() and (
             not self.database or self.database.is_file()
         ):
             self.stale = False
@@ -94,13 +102,16 @@ class Snapshots:
         view = self.data.build(sources)
         view["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         phases = progress_store.phase_rows(self.data.archive, view)
-        self.current = view.get("default")
-        files = progress_store.verification_files(self.data.archive, self.current)
+        current = view.get("default")
+        if current != self.current:
+            files, marks = self.check_inputs(current)
         history = progress_store.read_verifications(files)
+        locations = rule_sources.locations(self.data.repo, self.data.archive, view)
         with closing(progress_store.build_database(view, phases=phases, history=history,
-                                                   binding=self.data.publication)) as db:
-            view["progress"] = progress_store.project(db)
+                                                   binding=self.data.publication, locations=locations)) as db:
+            view["progress"] = progress_store.project(db, locations)
             database = db.serialize() if self.database else None
+        view.pop("checkFacts", None)
         payload = json.dumps(
             view, separators=(",", ":"), ensure_ascii=False, allow_nan=False
         ).encode()
@@ -117,7 +128,8 @@ class Snapshots:
             payload,
             '"' + hashlib.sha256(payload).hexdigest() + '"',
         )
-        self.fingerprint = versions
+        self.current = current
+        self.fingerprint = versions + marks
         self.stale = False
 
     def watch(self, interval, stop):

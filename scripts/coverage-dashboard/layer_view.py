@@ -12,7 +12,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
 SOURCES = {
     "policy": {"finding", "runner-finding"},
-    "detector": {"archived-event", "archive-read", "test-class", "test-resource", "smoke", "control", "rule-control"},
+    "detector": {"archived-event", "archive-read", "test-class", "test-resource", "compiler-source", "smoke", "control", "rule-control"},
     "hook": {"fixture-write", "servlet", "uri-policy", "archive-path", "resource-path", "form-encoding"},
 }
 GAPS = {"unsupported", "incomplete", "mismatch", "missing", "shared"}
@@ -167,6 +167,7 @@ def read(pointer, archive, track, *, app_states, run_states):
     rows = report["cases"]
     require(isinstance(rows, dict) and rows and set(rows) == set(reference["cases"]))
     measured, samples = {}, {}
+    sampled = {}
     if "measurements_sha256" in report:
         import application_measurements
 
@@ -175,6 +176,14 @@ def read(pointer, archive, track, *, app_states, run_states):
         snapshot = bound(folder / (checksum + ".json"), checksum)
         measured = application_measurements.validate(snapshot, reference, current)
         samples = application_measurements.supplemental_rows(snapshot, current)
+        for key, item in (measured | snapshot.get("samples", {})).items():
+            if not item["paired"]:
+                continue
+            worker = item["worker_options"]["block"]
+            if worker.get("hook_samples") and not worker["mismatched_workers"]:
+                counts_by_hook = worker["hook_samples"]
+                require(all(TOKEN.fullmatch(k) and type(n) is int and n > 0 for k, n in counts_by_hook.items()))
+                sampled.setdefault("app/" + key.split("/")[1], {})[item["run"]] = counts_by_hook
     import runner_findings
 
     printed = runner_findings.validate(reference)
@@ -235,6 +244,8 @@ def read(pointer, archive, track, *, app_states, run_states):
             layers={k: layer(row["layers"][k], k) for k in SOURCES},
         )
         require(row.get("measured_samples", {}) == samples.get(case, {}))
+        if case in sampled:
+            checked[case]["samplesByRun"] = sampled[case]
         if case in samples:
             checked[case]["supplemental"] = [
                 dict(behavior=v["behavior"], tests=v["tests"], blocked=v["blocked"])

@@ -3,7 +3,7 @@ from collections import Counter
 
 STAGES = ("examples", "recordings", "components", "full")
 EXAMPLES = frozenset({"control", "test-class", "rule-control"})
-RECORDINGS = frozenset({"archived-event", "archive-read", "test-resource", "smoke"})
+RECORDINGS = frozenset({"archived-event", "archive-read", "test-resource", "compiler-source", "smoke"})
 MATCHED = frozenset({"clean", "recorded-only", "matched-tests-different-labels"})
 COMPARABLE = MATCHED | {"detections", "different-outcomes", "differs", "different-repetitions",
                         "uncompared-tests", "command-failed"}

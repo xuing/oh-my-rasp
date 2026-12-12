@@ -21,7 +21,7 @@ def read(directory, checksum, *, run, build, script, source, aliases):
             or doc["protected_step_completed"] is not True or doc["events_complete"] is not True
             or type(doc["prevented"]) is not bool or not isinstance(doc["events"], list)):
         raise ValueError("Unverified test scope")
-    matched = set()
+    matched = {}
     denied = False
     for event in doc["events"]:
         if (not isinstance(event, dict) or event["phase"] != "test" or event["action"] not in ("block", "log", "monitor")
@@ -30,8 +30,9 @@ def read(directory, checksum, *, run, build, script, source, aliases):
         name = aliases[event["algorithm"]]
         if name not in source["rules"]:
             raise ValueError("Unexpected rule in the measured step")
-        matched.add(name)
+        matched.setdefault(name, set()).add(event["action"])
         denied |= event["action"] == "block"
     if not source["rules"] or doc["prevented"] != denied:
         raise ValueError("Inconsistent protection outcome")
-    return dict(verifiedAction="block" if denied else "log" if matched else "miss", verifiedRules=sorted(matched))
+    return dict(verifiedAction="block" if denied else "log" if matched else "miss", verifiedRules=sorted(matched),
+                verifiedRuleActions={name: sorted(actions) for name, actions in matched.items()})

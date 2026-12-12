@@ -17,6 +17,8 @@ def sufficient(question, stage, row):
     """A negative example alone cannot establish that a detector still catches positive inputs."""
     if question == "rule":
         if stage == "examples":
+            if row.get("compiler_controls"):
+                return True
             rules = row.get("request_rule_controls", {}).get("rules", {})
             return bool(rules) and all(r.get("positive") and r.get("benign") for r in rules.values())
         if stage == "recordings":

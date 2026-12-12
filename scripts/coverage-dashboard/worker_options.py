@@ -20,11 +20,12 @@ def reader_digest():
 def summarize(arm, rows):
     identities = {}
     unavailable = Counter()
+    samples = Counter()
     for row in rows:
         if row in ("unknown", "unreadable", "conflicting"):
             unavailable[row] += 1
             continue
-        pid, boot, role, agent, baseline, block = row.split("\t")
+        pid, boot, role, agent, baseline, block, *hooks = row.split("\t")
         if role not in ROLES | {"unknown", "other"} or not {agent, baseline, block} <= {"true", "false"}:
             raise ValueError("Invalid worker launch metadata")
         identity = int(pid), int(boot)
@@ -32,9 +33,16 @@ def summarize(arm, rows):
         if identity in identities and identities[identity] != value:
             raise ValueError("Disagreeing launch metadata for the same recorded JVM")
         identities[identity] = value
+        if arm == "block" and value[1:] == (True, False, True):
+            for hook in hooks:
+                method, _, n = hook.partition("=")
+                if not method.isascii() or not method.isidentifier() or not n.isdecimal() or int(n) < 1:
+                    raise ValueError("Invalid hook sample")
+                samples[method] += int(n)
     workers = [v for v in identities.values() if v[0] in ROLES]
     protected = arm == "block"
     return dict(recordings=len(rows), unavailable=dict(unavailable),
+                hook_samples=dict(samples),
                 first_worker_ms=min((boot for (_, boot), v in identities.items() if v[0] in ROLES), default=None),
                 unknown_entrypoint_jvms=sum(v[0] == "unknown" for v in identities.values()),
                 other_entrypoint_jvms=sum(v[0] == "other" for v in identities.values()), worker_jvms=len(workers),

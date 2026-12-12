@@ -13,8 +13,8 @@ from coverage_data import valid_sha
 
 DRIVER = Path(__file__).with_name("ArchivedClassifiers.java")
 MAIN = "io.ohmyrasp.agent.backport.ArchivedClassifiers"
-KINDS = {"upload", "entity", "path", "read", "write", "naming", "type", "process-stack"}
-SOURCES = {"control", "test-class", "archive-read", "test-resource", "archived-event"}
+KINDS = {"upload", "entity", "path", "read", "write", "naming", "type", "process-stack", "java-source"}
+SOURCES = {"control", "test-class", "archive-read", "test-resource", "archived-event", "compiler-source"}
 GAPS = {"unsupported", "incomplete", "missing", "shared", "mismatch"}
 RESULT = re.compile(r"-|[a-zA-Z0-9_]{1,160}")
 
@@ -40,8 +40,9 @@ def run(java, jar, inputs):
     javac = Path(executable).resolve().with_name("javac")
     groups = defaultdict(dict)
     for key, (line, op, value, expected) in inputs.items():
+        limit = 1024 * 1024 if op == "java-source" else 8192
         if (line not in ("8", "11", "17") or op not in KINDS or not RESULT.fullmatch(expected)
-                or not 0 < len(value) <= 8192 or digest(encode([line, op, value])) != key):
+                or not 0 < len(value) <= limit or digest(encode([line, op, value])) != key):
             raise ValueError("Invalid classifier input")
         groups[line][key] = op + "\t" + base64.b64encode(value.encode()).decode()
     observed = {}
@@ -98,6 +99,14 @@ def replay(java, jar, fixture, cases, rule, *, include_unassigned=False, sources
             if sources is not None and source not in sources:
                 continue
             inputs[key] = extension["inputs"][key]
+            if ((source == "compiler-source" and inputs[key][1] != "java-source")
+                    or (inputs[key][1] == "java-source" and source not in ("compiler-source", "control"))):
+                raise ValueError("Compiler input has the wrong origin")
+            if inputs[key][1] == "java-source":
+                line, _, text, expected = inputs[key]
+                if (label != f"java{line}_java_compile_runtime_execution" or expected not in ("-", label)
+                        or digest(text.encode()) != raw):
+                    raise ValueError("Compiler input is not bound to the reviewed text and rule")
             selected.append((key, label, source, count))
         rows[name] = (selected, gaps)
     observed = run(java, jar, inputs)
@@ -116,7 +125,10 @@ def compare(inputs, rows, observed):
                for key, (_, op, _, expected) in inputs.items() if observed[key] != expected}
     results = {}
     for case, (checks, gaps) in rows.items():
+        controls = {inputs[key][3] != "-" for key, _, source, _ in checks
+                    if source == "control" and inputs[key][1] == "java-source"}
         results[case] = dict(
+            compiler_controls=controls == {True, False},
             gaps=dict(gaps), rules=sorted({row[1] for row in checks}),
             sources=dict(Counter(row[2] for row in checks)),
             failed_sources=dict(Counter(row[2] for row in checks if row[0] in changes)),

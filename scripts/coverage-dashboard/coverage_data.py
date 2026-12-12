@@ -24,6 +24,7 @@ import pair_receipts
 import policy_comparison
 import protection_result
 import analysis_catalogue
+import explorer
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
@@ -593,6 +594,8 @@ class DashboardData:
         tracked = [
             analysis_catalogue.ADVISORIES,
             analysis_catalogue.CHECKS,
+            explorer.TYPES,
+            explorer.HOOKS,
             *test_files(self.repo),
             self.corpus.MANIFEST,
             self.repo / "java-agent/acceptance/corpus/evidence.py",
@@ -869,7 +872,10 @@ class DashboardData:
             notices.append("有历史应用用例对照未通过来源核验。")
         retained, invalid = self.retention.collect(retention, self.archive, stamp)
         if invalid:
-            notices.append("有一份规则测试清单与当前代码或测试结果不符。")
+            if any(p.is_dir() and not any(p.glob("hosted-rule-cases-*.json")) for p in retention):
+                notices.append("规则测试清单尚未核实，缺少相应的 CI 结果。")
+            else:
+                notices.append("有一份规则测试清单与当前代码或测试结果不符。")
         offline_policies = {}
         for path in comparisons:
             try:

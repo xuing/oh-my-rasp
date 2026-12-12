@@ -7,9 +7,12 @@ python3 scripts/coverage-dashboard/server.py
 python3 scripts/coverage-dashboard/progress.py --next
 python3 scripts/coverage-dashboard/progress.py --tree --case app-jetty
 python3 scripts/coverage-dashboard/progress.py --case CVE-2023-46604
+python3 scripts/coverage-dashboard/progress.py --rule java_compile_runtime
 ```
 
 [Advisories](advisories.json) describe causes and fixes. [Rule checks](rule_checks.json) explain the operation, the distinguishing evidence and a normal comparison. Their associations never establish detection. The database counts each CVE once across scenarios and keeps combined results separate from outcomes for individual vulnerabilities.
+
+[Relationships](explorer.py) connect cases to rules and [hook locations](hook_points.json). JVM stack samples show observed calls only. Use [risk types](risk_types.json) to explore further checks and normal examples. The SQL index keeps source locations and digests. The [source reader](rule_sources.py) gets excerpts from the measured Git revision for display. Search, filters and navigation stay in the browser.
 
 ## Collect a complete example first
 
@@ -34,6 +37,8 @@ python3 "$tool" check "$PACK" --jar "$JAR" --measurements "$PAIRS" --verify beha
 ```
 
 Use `--stage` to inspect one [stage](stages.py) and `--group` to select applications or advisories. A complete run with `--publish` updates the dashboard. A selective check with `--record` saves its steps separately. [The command](offline_acceptance.py) documents time limits, options and exit codes in `check --help`.
+
+[Compiler checks](compiler_inputs.py) bind previously reviewed alerts to complete source files from the recorded application revision. The reader treats these files as text. Keep the resulting inputs in the local evidence archive.
 
 ## Stored evidence
 

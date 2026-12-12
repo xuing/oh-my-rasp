@@ -42,6 +42,8 @@ def combine(results, changes, classifier, servlet):
         if measured:
             row["classifier_changed_inputs"] = measured["changed"]
             row["archived_event_occurrences"] = measured["occurrences"]
+            if measured.get("compiler_controls"):
+                row["compiler_controls"] = True
         smoke = row.get("credential_classifier", {})
         if smoke.get("comparisons"):
             sources["smoke"] = smoke["comparisons"]

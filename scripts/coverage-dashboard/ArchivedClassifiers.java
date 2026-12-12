@@ -24,6 +24,9 @@ public final class ArchivedClassifiers {
 
     private static String evaluate(String kind, String text) throws Exception {
         switch (kind) {
+            case "java-source":
+                // Feed text directly to the detector. Never compile, load or evaluate a recorded source.
+                return finding(BackportDeserExpressionHooks.classifyJavaCompilation("javac", text));
             case "process-stack":
                 // ProcessStart in JFR has class/method metadata, not live Java frames.
                 // Only class names are consumed by this predicate. No command is passed in.

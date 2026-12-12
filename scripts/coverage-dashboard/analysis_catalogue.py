@@ -19,6 +19,8 @@ def cause(record, identifiers):
     if not record or record.get("references", sorted(record.get("issues", {}))) != identifiers:
         return None
     info = _strings(record, ("title", "cause", "fix"))
+    info["risks"] = record.get("risks", [])
+    info["steps"] = [_strings(step, ("label", "text")) for step in record.get("steps", [])]
     if "issues" in record:
         if set(identifiers) != record["issues"].keys():
             raise ValueError("Incomplete individual issue descriptions")
@@ -42,6 +44,7 @@ def checks(registry):
         if record["scope"] not in {"general", "specific"} or record["method"] not in {"direct", "heuristic"}:
             raise ValueError("Unknown rule classification")
         result[rule] = _strings(record, ("scope", "method", "operation", "signal", "normal"))
+        result[rule]["risks"] = record["risks"]
     return result
 
 

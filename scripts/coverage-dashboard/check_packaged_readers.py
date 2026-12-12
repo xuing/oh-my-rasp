@@ -12,6 +12,7 @@ import archive_reads
 import junit_inputs
 from cohort_audit import encode, evidence
 from detector_inputs import Corpus
+from compiler_inputs import CONTROLS as COMPILER_CONTROLS
 from offline_acceptance import DEADLINE, read_bound, sha
 import servlet_controls
 
@@ -42,6 +43,9 @@ def controls(jar, store, apis):
         ("java17_command_execution_exploit_primitive", "process-stack", "example.MonthlyReport", "-"),
     ]:
         corpus.add(form, rule, "control", sha(text.encode()), kind, text, expected)
+    rule = "java17_java_compile_runtime_execution"
+    for text, positive in COMPILER_CONTROLS:
+        corpus.add(form, rule, "control", sha(text.encode()), "java-source", text, rule if positive else "-")
     uri = base64.b64encode(b"/reports").decode()
     return dict(schema=1, reference_sha256=sha(jar.read_bytes()), cases=cases, detectors=corpus.document(),
                 expected={key: {str(i): [True, "request_default_credential", "LOG"] for i in range(8)}},
@@ -96,7 +100,9 @@ def main():
             raise SystemExit("Packaged reader controls failed")
         report = json.loads(result.stdout)
         if (report["replay_counts"] != {"equal": 2} or report["behavior_counts"] != {"unverified": 2}
-                or report["classifiers"]["distinct_inputs"] != 8 or report["distinct_comparisons"] != 8
+                or report["classifiers"]["distinct_inputs"] != 8 + len(COMPILER_CONTROLS)
+                or not report["cases"][servlet_controls.FORM].get("compiler_controls")
+                or report["distinct_comparisons"] != 8
                 or report["layer_counts"]["hook"] != {"equal": 2}):
             raise SystemExit("Incomplete packaged reader coverage")
         print(f"Public policy, classifier and hook reader controls passed in {time.monotonic() - started:.3f}s")

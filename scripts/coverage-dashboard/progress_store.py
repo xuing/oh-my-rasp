@@ -8,6 +8,8 @@ from pathlib import Path
 import sqlite3
 
 import stages
+import explorer
+import rule_sources
 
 SCHEMA = Path(__file__).with_name("progress.sql")
 DATABASE_ID = int.from_bytes(b"OMRP", "big")
@@ -201,7 +203,7 @@ def _running(items, changes):
     return "protected" if item.get("baseline") is not None else "queued"
 
 
-def build_database(view, activity=None, phases=(), history=(), binding=None):
+def build_database(view, activity=None, phases=(), history=(), binding=None, locations=None):
     """The database is a rebuildable index. Original files remain the source of each measurement."""
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
@@ -303,7 +305,12 @@ def build_database(view, activity=None, phases=(), history=(), binding=None):
                                "VALUES (?,?,?,1,?,?,?,?)", (key, run, "full", int(outcome["full"]), "complete",
                                                           status, _started(run)))
                     if outcome["full"]:
-                        _rules(db, key, "full", proof.get("verifiedRules", []), proof["verifiedAction"])
+                        if "verifiedRuleActions" in proof:
+                            for rule, actions in proof["verifiedRuleActions"].items():
+                                for action in set(actions):
+                                    _rules(db, key, "full", [rule], action)
+                        elif len(proof.get("verifiedRules", [])) == 1:
+                            _rules(db, key, "full", proof["verifiedRules"], proof["verifiedAction"])
             final = classify(full) if full else status if not app else "pending"
             if not full and last_finished(actual):
                 final = "review"
@@ -321,6 +328,10 @@ def build_database(view, activity=None, phases=(), history=(), binding=None):
         db.executemany("INSERT INTO phases VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", phases)
         for key, document in history:
             add_verification(db, key, document, current, binding or {}, rows)
+        explorer.populate(db, view, rows)
+        db.executemany("INSERT INTO rule_sources VALUES(?,?,?,?,?,?)", (
+            (name, s["revision"], s["path"], s["line"], s["end_line"], s["content_sha256"])
+            for name, sources in (locations or {}).items() for s in sources))
         db.commit()
         return db
     except BaseException:
@@ -328,7 +339,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None):
         raise
 
 
-def project(db):
+def project(db, locations=None):
     """Public output contains summaries and known rule labels only. Never include test names, code or private paths."""
     totals = {row["goal"]: dict(row) for row in db.execute("SELECT * FROM totals")}
     if VULNERABILITIES in totals:
@@ -363,7 +374,13 @@ def project(db):
         groups[item["scenario"]]["latestCheck"] = dict(item)
     queue = [row[0] for row in db.execute("SELECT id FROM work_queue")]
     descriptions = {row["rule"]: dict(row) for row in db.execute("SELECT * FROM rule_details")}
-    return dict(totals=totals, scenarios=groups, queue=queue, ruleDetails=descriptions)
+    details = explorer.project(db, groups, descriptions)
+    fragments = {(rule, s["revision"], s["path"], s["line"], s["content_sha256"]): s["snippet"]
+                 for rule, sources in (locations or {}).items() for s in sources}
+    for row in db.execute("SELECT * FROM rule_sources ORDER BY rule,path,line"):
+        key = tuple(row[k] for k in ("rule", "revision", "path", "line", "content_sha256"))
+        descriptions[row["rule"]]["code"].append(rule_sources.public(row, fragments.get(key)))
+    return dict(totals=totals, scenarios=groups, queue=queue, ruleDetails=descriptions, **details)
 
 
 def phase_rows(archive, view):
