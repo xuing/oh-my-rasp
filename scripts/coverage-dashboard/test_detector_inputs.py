@@ -61,6 +61,33 @@ class ProjectionTest(unittest.TestCase):
         self.corpus.events(self.app, [self.event], "2" * 64)
         self.assertTrue(self.corpus.by_case[self.app])
 
+    def test_process_stack_projection_never_transfers_arguments_or_ambiguous_matches(self):
+        rule = "java17_command_execution_exploit_primitive"
+        event = dict(algorithm=rule, action="log", details=dict(command="private-report", decision_basis="script_evaluation"))
+        raw = encode(event)
+        checksum = digest(b"private-report")
+        files = {"events.jsonl": digest(raw), "jvm/jfr/a.jfr": "b"*64}
+        start = dict(source="jvm/jfr/a.jfr", command_sha256=checksum, stack=["report.Example.open"])
+        row = dict(line=1, algorithm=rule, command_sha256=checksum, action="log", start=start, status="ambiguous")
+        observation = dict(phase_manifest_sha256="a"*64, events_sha256=digest(raw),
+                           arm="block", measured_agent_verified=True, rows=[row])
+
+        def project():
+            return inputs.stack_samples(self.corpus, self.app, raw, observation, files, "a"*64)
+
+        self.assertFalse(project())
+        self.assertFalse(self.corpus.inputs)
+        row["status"] = "unique-temporal-match"
+        self.assertEqual({1}, project())
+        self.assertEqual([["17", "process-stack", "report.Example", "script_evaluation"]], list(self.corpus.inputs.values()))
+        self.assertNotIn(b"private-report", encode(self.corpus.document()))
+        start["command_sha256"] = "c"*64
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            project()
+        observation["phase_manifest_sha256"] = "d"*64
+        with self.assertRaisesRegex(ValueError, "phase"):
+            project()
+
     def test_conflicting_expectations_are_not_overwritten(self):
         self.corpus.events(self.app, [self.event], digest(self.raw))
         with self.assertRaisesRegex(ValueError, "Conflicting"):

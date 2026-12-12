@@ -112,6 +112,35 @@ class LayerViewTest(unittest.TestCase):
         self.store.refresh()
         return json.loads(self.store.snapshot[1])
 
+    def test_transitions_recompute_from_the_pinned_pair(self):
+        from acceptance_diff import compare
+
+        self.report["reader_sha256"] = "a" * 64
+        prior = copy.deepcopy(self.report)
+        prior["cases"][self.app]["layers"]["hook"].update(status="changed", differences=1)
+        prior["cases"][self.app]["replay_status"] = "changed"
+        prior_hash = self.publish(prior)
+        self.report["comparison"] = dict(compare(prior, self.report), previous_report_sha256=prior_hash)
+        self.publish(self.report)
+        view = self.snapshot()["layerReports"][self.sha]
+        hook = view["rows"]["app-mybatis-3"]["layers"]["hook"]
+        self.assertEqual(("fixed", 1), (hook["transition"], hook["priorDifferences"]))
+        self.report["comparison"]["transitions"]["fixed"][0]["before"] = 999
+        self.publish(self.report)
+        self.assertNotIn(self.sha, self.snapshot()["layerReports"])
+
+    def test_detached_controls_only_expose_counts(self):
+        self.seed["detectors"] = {"unassigned": {"checks": [["PRIVATE-INPUT", "id", "control"]]}}
+        self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
+        self.report["classifiers"] = {"changes": {}, "unassigned": {"comparisons": 1, "differences": 0}}
+        self.publish(self.report)
+        view = self.snapshot()["layerReports"][self.sha]
+        self.assertEqual({"comparisons": 1, "differences": 0}, view["standalone"])
+        self.assertNotIn("PRIVATE", json.dumps(view))
+        self.report["classifiers"]["unassigned"]["differences"] = 1
+        self.publish(self.report)
+        self.assertNotIn(self.sha, self.snapshot()["layerReports"])
+
     def test_refresh_preserves_formal_scope_and_does_not_expose_input_names(self):
         initial = self.snapshot()
         self.assertEqual(initial["layerReports"], {})

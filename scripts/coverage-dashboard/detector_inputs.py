@@ -14,6 +14,7 @@ from offline_acceptance import read_bound, sha
 import detector_replay
 import project_storage
 import servlet_controls
+import process_events
 from recover_advisory_inputs import save
 
 # Each adapter accepts one literal, never a program, object graph or request body.
@@ -38,6 +39,7 @@ CONTROLS = {
     "naming": "java:comp/env/reports",
     "entity": "report relative-catalog.xml",
     "type": "org.example.MonthlyReport",
+    "process-stack": "java.lang.ProcessBuilder\norg.example.MonthlyReport",
     "read": "/reports/monthly.csv",
 }
 
@@ -87,6 +89,7 @@ class Corpus:
         self.inputs = {}
         self.by_case = {key: Counter() for key in names}
         self.gaps = {key: Counter() for key in names}
+        self.unassigned = set()
 
     def add(self, name, rule, source, digest, kind, value, expected):
         prefix = PREFIX.match(rule)
@@ -116,12 +119,13 @@ class Corpus:
                 self.add(name, rule, "control", sha(encode([kind, value])), kind, value, "-")
             cases[name] = dict(checks=[[*key, n] for key, n in sorted(checks.items())],
                                gaps=[[*key, n] for key, n in sorted(self.gaps[name].items())])
-        return dict(schema=1, inputs=self.inputs, cases=cases)
+        detached = cases.pop("unassigned", None)
+        return dict(schema=1, inputs=self.inputs, cases=cases, unassigned=detached)
 
 
-def detections(raw):
-    for line in raw.splitlines():
-        if line.strip():
+def detections(raw, skip=()):
+    for number, line in enumerate(raw.splitlines(), 1):
+        if number not in skip and line.strip():
             event = json.loads(line)
             if event.get("event") == "ohmyrasp-detection" or event.get("kind") == "detection":
                 yield event
@@ -177,7 +181,43 @@ def historical_apps(pack, archive, corpus):
             raise ValueError("Changed or incomplete application archive")
 
 
-def measured_apps(pack, store, corpus):
+def stack_samples(corpus, case, events, observation, files, expected):
+    """Match only unique temporal links. Do not replay arguments or infer the actual caller JVM."""
+    if (observation["phase_manifest_sha256"] != expected or observation["events_sha256"] != files["events.jsonl"]
+            or not observation["measured_agent_verified"] or observation["arm"] != "block"):
+        raise ValueError("Process evidence does not match the measured phase")
+    lines = events.splitlines()
+    used = set()
+    for row in observation["rows"]:
+        if row["status"] != "unique-temporal-match" or row["action"] != "log":
+            continue
+        number = row["line"]
+        if number in used or not 1 <= number <= len(lines):
+            raise ValueError("Invalid or duplicate process event")
+        event = json.loads(lines[number - 1])
+        rule = row["algorithm"]
+        if (event["algorithm"] != rule or event["action"] != row["action"]
+                or row["command_sha256"] != row["start"]["command_sha256"]
+                or row["command_sha256"] != process_events.command_digest(event["details"]["command"])):
+            raise ValueError("Process event and recording disagree")
+        if (not rule.endswith("_command_execution_exploit_primitive")
+                or event["details"].get("decision_basis") != "script_evaluation"):
+            continue
+        frames = row["start"]["stack"]
+        if not frames or not all("." in frame and "\n" not in frame for frame in frames):
+            continue
+        names = "\n".join(frame.rpartition(".")[0] for frame in frames)
+        if len(names) > 8192:
+            continue
+        recording = row["start"]["source"]
+        source = files[recording]
+        corpus.add(case, rule, "archived-event", source, "process-stack", names, "script_evaluation")
+        used.add(number)
+    return used
+
+
+def measured_apps(pack, store, corpus, jfr=None):
+    process_links = {}
     for case, row in {**pack["cases"], **pack.get("samples", {})}.items():
         if not row.get("paired"):
             continue
@@ -193,7 +233,16 @@ def measured_apps(pack, store, corpus):
             if arm == "block":
                 if "events.jsonl" in files:
                     raw = read_bound(phase / "events.jsonl", files["events.jsonl"])
-                    corpus.events(case, detections(raw), sha(raw))
+                    selected = set()
+                    if jfr and any(k.endswith("|script_evaluation") for k in row["observations"]):
+                        proof = process_events.inspect(root.parent, name, arm, jfr, 100)
+                        if proof["candidate_sha256"] != pack["reference_sha256"]:
+                            raise ValueError("Process recording belongs to a different build")
+                        selected = stack_samples(corpus, case, raw, proof, files, digest)
+                        process_links[case] = dict(phase_sha256=digest, event_lines=sorted(selected),
+                            statuses=dict(Counter(o["status"] for o in proof["rows"])), window_ms=proof["window_ms"],
+                            reader_sha256=sha(Path(process_events.__file__).read_bytes()))
+                    corpus.events(case, detections(raw, selected), sha(raw))
                 continue
             if "tests.json" in files:
                 test_classes(corpus, case, read_bound(phase / "tests.json", files["tests.json"]))
@@ -204,6 +253,8 @@ def measured_apps(pack, store, corpus):
                     if (path.startswith("/") and item.get("processes") and item.get("status") == "jar"
                             and valid_sha(item.get("sha256"))):
                         corpus.add(case, "file_sensitive_read", "archive-read", digest, "read", path, "-")
+
+    return process_links
 
 
 def grouped(events):
@@ -226,6 +277,13 @@ def advisory_stream(corpus, name, observations, raw):
     if gap:
         for (rule, _, _), count in expected.items():
             corpus.gaps[name][rule, gap] += count
+        # The event can still check its own literal classification. Keep it out
+        # of all application and advisory rows, even where some fields match.
+        if rows and sha(raw) not in corpus.unassigned:
+            corpus.unassigned.add(sha(raw))
+            corpus.by_case.setdefault("unassigned", Counter())
+            corpus.gaps.setdefault("unassigned", Counter())
+            corpus.events("unassigned", rows, sha(raw))
         return False
     corpus.events(name, rows, sha(raw))
     return True
@@ -316,8 +374,9 @@ def attach(args):
     proof = qualify_paths(corpus, handoff, args.java)
     if project_storage.file_digest(handoff) != archived:
         raise ValueError("Historical JAR changed during calibration")
-    measured_apps(pack, checks.parents[2] / "jvm-evidence", corpus)
+    process_links = measured_apps(pack, checks.parents[2] / "jvm-evidence", corpus, args.jfr)
     pack["detectors"] = dict(corpus.document(), streams=streams, parent_pack_sha256=args.pack.stem,
+                             process_links=process_links,
                              historical_paths=dict(proof, handoff_sha256=archived),
                              extractor_sha256=sha(Path(__file__).read_bytes()))
     if args.servlet:
@@ -335,6 +394,7 @@ if __name__ == "__main__":
     parser.add_argument("--archive", type=Path, help="The application history tar.zst bound by the pack")
     parser.add_argument("--handoff-jar", type=Path, required=True, help="Pinned historical universal JAR for path checks")
     parser.add_argument("--java", default="java")
+    parser.add_argument("--jfr", help="JDK jfr executable to verify recorded ProcessStart stack observations")
     parser.add_argument("--servlet", action="store_true", help="Include miniature servlet controls using pinned API objects")
     sources = parser.add_mutually_exclusive_group(required=True)
     sources.add_argument("--logs", type=Path, help="Local directory of retained advisory logs")

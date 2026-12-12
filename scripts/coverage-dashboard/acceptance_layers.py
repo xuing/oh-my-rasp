@@ -146,6 +146,9 @@ def summary(report):
     view["differences"] = {k: {name: layer["differences"] for name, layer in row["layers"].items()
                                if layer["differences"]} for k, row in rows.items() if row["replay_status"] == "changed"}
     view["cases_with_classifier_gaps"] = sum(bool(row["gaps"]) for row in rows.values())
+    if "unassigned" in report["classifiers"]:
+        item = report["classifiers"]["unassigned"]
+        view["unassigned"] = {key: item[key] for key in ("comparisons", "differences", "sources")}
     if "comparison" in report:
         view["comparison"] = report["comparison"]
     if "impact" in report:

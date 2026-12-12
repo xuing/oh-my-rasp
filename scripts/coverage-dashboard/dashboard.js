@@ -412,6 +412,14 @@ function layerSourceSummary(k, l) {
       : layerSources,
   );
 }
+const transitions = {
+  fixed: "差异已修复",
+  persistent: "原差异仍在",
+  different_failure: "差异内容改变",
+  new_failure: "新增差异",
+  inconclusive: "证据不足",
+  new_evidence: "新增证据",
+};
 function layerNote(report) {
   const rows = Object.values(report.rows);
   const withInput = (k) =>
@@ -425,7 +433,12 @@ function layerNote(report) {
     withInput("detector") +
     " 个（含对照），Hook 独立夹具 " +
     withInput("hook") +
-    " 个。应用行为列只采用同一候选的成对实测。"
+    " 个。应用行为列只采用同一候选的成对实测。" +
+    (report.previousSha ? " 与 " + report.previousSha.slice(0, 12) + " 比较。" : "") +
+    (report.standalone
+      ? " 另有 " + fmt(report.standalone.comparisons) + " 次独立分类对照，差异 " +
+        fmt(report.standalone.differences) + " 次，未计入场景覆盖。"
+      : "")
   );
 }
 function fastBehavior(row) {
@@ -434,6 +447,11 @@ function fastBehavior(row) {
     vnames[row.behavior] ||
     (row.behavior === "worker-options-mismatch" ? "工作进程选项不同" : "待核对")
   );
+}
+function layerPriority(row) {
+  const values = Object.values(row.layers);
+  if (values.some((l) => l.differences)) return 0;
+  return values.some((l) => l.transition === "fixed") ? 1 : 2;
 }
 function layerRows(contains) {
   return Object.entries(layerReport().rows)
@@ -451,6 +469,8 @@ function layerRows(contains) {
         (flt === "all" ||
           flt === row.kind ||
           (flt === "changed" && layers.some((l) => l.differences > 0)) ||
+          (flt === "fixed" && layers.some((l) => l.transition === "fixed")) ||
+          (flt === "new" && layers.some((l) => ["new_failure", "different_failure"].includes(l.transition))) ||
           (flt === "unknown" &&
             layers.some((l) => l.status === "unknown-rule")) ||
           (flt === "event" && sources["archived-event"]) ||
@@ -468,6 +488,7 @@ function layerRows(contains) {
     })
     .sort(
       ([id, a], [other, b]) =>
+        layerPriority(a) - layerPriority(b) ||
         Number(a.kind !== "app") - Number(b.kind !== "app") ||
         a.label.localeCompare(b.label) ||
         id.localeCompare(other),
@@ -493,8 +514,10 @@ function layerRow(id) {
           summary =
             k === "detector" || k === "hook" ? layerSourceSummary(k, l) : "";
         return (
-          "<td>" +
+          '<td data-label="' + layerNames[k] + '">' +
           layerStatus(l.status) +
+          (l.transition ? '<small class="sub">' + transitions[l.transition] + " · " +
+            fmt(l.priorDifferences) + " → " + fmt(l.differences) + "</small>" : "") +
           (summary ? '<small class="sub">' + E(summary) + "</small>" : "") +
           (k === "hook" && l.differences
             ? '<small class="sub">夹具差异 ' +
@@ -507,7 +530,7 @@ function layerRow(id) {
         );
       })
       .join("") +
-    "<td>" +
+    '<td data-label="成对应用行为">' +
     E(fastBehavior(row)) +
     "</td></tr>"
   );
@@ -535,6 +558,7 @@ function layerDetail(row, report) {
           "耗时",
         fmt(t) + " 秒",
       ]),
+      ...(report.previousSha ? [["对比 JAR SHA-256", report.previousSha]] : []),
       ["报告 SHA-256", report.reportSha],
       ["参考 JAR SHA-256", report.referenceSha],
       ["证据包 SHA-256", report.packSha],
@@ -553,6 +577,8 @@ function layerDetail(row, report) {
         facts([
           ["比较次数", fmt(l.comparisons)],
           ["差异次数", fmt(l.differences)],
+          ...(l.transition ? [["与对比版本相比", transitions[l.transition] + " · " +
+            fmt(l.priorDifferences) + " → " + fmt(l.differences)]] : []),
           ["来源及比较次数", layerSourceSummary(k, l) || "缺少输入"],
           ...(l.syntheticForm ? [["夹具自定义规则", "report_label"]] : []),
           ...(l.outsideCatalogue
@@ -697,6 +723,8 @@ const options = {
     app: "正常应用",
     advisory: "公告场景",
     changed: "有比较差异",
+    fixed: "差异已修复",
+    new: "新增或变化的差异",
     unknown: "含未识别规则",
     event: "检测器 · 有存档命中输入",
     control: "检测器 · 有对照输入",
@@ -910,6 +938,7 @@ function render() {
   }
   const table = $("tbody").closest("table");
   table.classList.toggle("layer-table", tab === "layers");
+  $("filter").parentElement.classList.toggle("layer-filter", tab === "layers");
   table.setAttribute(
     "aria-label",
     tab === "layers" ? "快速验收各层结果" : "覆盖记录",
@@ -940,7 +969,7 @@ function render() {
           (h === sha ? "selected" : "") +
           ">" +
           short(h) +
-          (h === D.default ? " · 当前候选" : "") +
+          (h === D.default ? " · 默认候选" : D.layerReports?.[h] ? " · 快速验收" : "") +
           "</option>",
       )
       .join("") || "<option>无候选 JAR</option>";

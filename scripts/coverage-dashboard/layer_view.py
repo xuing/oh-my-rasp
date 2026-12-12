@@ -169,6 +169,37 @@ def read(pointer, archive, track, *, app_states, run_states):
             gaps=counts(row["gaps"], GAPS),
             layers={k: layer(row["layers"][k], k) for k in SOURCES},
         )
+    previous_sha = None
+    if "comparison" in report:
+        from acceptance_diff import compare
+
+        comparison = report["comparison"]
+        previous_sha = comparison["previous_candidate_sha256"]
+        prior_hash = comparison["previous_report_sha256"]
+        require(DIGEST.fullmatch(previous_sha) and DIGEST.fullmatch(prior_hash))
+        parent = candidate.parent / ("sha256-" + previous_sha)
+        prior = bound(parent / "checks/offline-acceptance" / ("layers-" + prior_hash + ".json"), prior_hash)
+        require(prior["candidate_sha256"] == previous_sha)
+        require(sha256(raw(parent / "ohmyrasp-agent-all.jar")).hexdigest() == previous_sha)
+        transitions = compare(prior, report)["transitions"]
+        require(transitions == comparison["transitions"])
+        for state, entries in transitions.items():
+            for item in entries:
+                before = item["before"]
+                require(type(before) is int and before >= 0)
+                checked[item["case"]]["layers"][item["layer"]].update(transition=state, priorDifferences=before)
+
+    extra = reference.get("detectors", {}).get("unassigned")
+    standalone = None
+    isolated = report.get("classifiers", {}).get("unassigned")
+    if extra or isolated:
+        require(extra and isolated)
+        size = len(extra["checks"])
+        changed = isolated["differences"]
+        require(isolated["comparisons"] == size and type(changed) is int and 0 <= changed <= size)
+        require(changed == sum(binding[0] in report["classifiers"]["changes"] for binding in extra["checks"]))
+        standalone = dict(comparisons=size, differences=changed)
+
     # These are timings for the complete publication, not a case's runtime.
     timings = {
         k: n
@@ -178,6 +209,8 @@ def read(pointer, archive, track, *, app_states, run_states):
     require(all(type(n) in (int, float) and 0 <= n <= 50 for n in timings.values()))
     return current, dict(
         reportSha=report_hash,
+        previousSha=previous_sha,
+        standalone=standalone,
         referenceSha=ref,
         packSha=pack,
         seconds=seconds,

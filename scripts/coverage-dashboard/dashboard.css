@@ -669,3 +669,68 @@ dialog::backdrop {
     font-size: 16px;
   }
 }
+
+@media (max-width: 610px) {
+  .tabs {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    padding: 0 6px;
+    gap: 0;
+  }
+  .tabs button {
+    font-size: 12px;
+  }
+  .tabs .count {
+    display: block;
+    width: fit-content;
+    margin: 4px auto 0;
+  }
+  .layer-filter {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .layer-filter select {
+    width: 100%;
+    max-width: none;
+  }
+  .layer-table,
+  .layer-table tbody,
+  .layer-table tr {
+    display: block;
+    min-width: 0;
+  }
+  .layer-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .layer-table tr {
+    padding: 9px 12px 12px;
+    border-top: 1px solid var(--line);
+  }
+  .tablewrap .layer-table td {
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr);
+    justify-items: start;
+    align-items: center;
+    padding: 5px 0;
+    border: 0;
+  }
+  .layer-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .layer-table td:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 5px;
+  }
+  .layer-table td .sub {
+    grid-column: 2;
+  }
+}

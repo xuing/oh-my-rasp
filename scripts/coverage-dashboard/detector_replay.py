@@ -13,7 +13,7 @@ from coverage_data import valid_sha
 
 DRIVER = Path(__file__).with_name("ArchivedClassifiers.java")
 MAIN = "io.ohmyrasp.agent.backport.ArchivedClassifiers"
-KINDS = {"upload", "entity", "path", "read", "write", "naming", "type"}
+KINDS = {"upload", "entity", "path", "read", "write", "naming", "type", "process-stack"}
 SOURCES = {"control", "test-class", "archive-read", "archived-event"}
 GAPS = {"unsupported", "incomplete", "missing", "shared", "mismatch"}
 RESULT = re.compile(r"-|[a-zA-Z0-9_]{1,160}")
@@ -71,7 +71,7 @@ def select(fixture, rule):
     return lambda name: not rule or name == rule or aliases.get(name) == rule
 
 
-def replay(java, jar, fixture, cases, rule):
+def replay(java, jar, fixture, cases, rule, *, include_unassigned=False):
     extension = fixture.get("detectors")
     if extension is None:
         return {}, {}
@@ -79,8 +79,10 @@ def replay(java, jar, fixture, cases, rule):
         raise ValueError("Different classifier and policy rosters")
     matches = select(fixture, rule)
     inputs, rows = {}, {}
-    for name in cases:
-        record = extension["cases"][name]
+    records = {name: extension["cases"][name] for name in cases}
+    if include_unassigned and extension.get("unassigned"):
+        records["unassigned"] = extension["unassigned"]
+    for name, record in records.items():
         selected = []
         gaps = Counter()
         for label, reason, count in record["gaps"]:
@@ -97,7 +99,12 @@ def replay(java, jar, fixture, cases, rule):
             selected.append((key, label, source, count))
         rows[name] = (selected, gaps)
     observed = run(java, jar, inputs)
-    return compare(inputs, rows, observed)
+    results, details = compare(inputs, rows, observed)
+    if "unassigned" in results:
+        standalone = results.pop("unassigned")
+        details["unassigned"] = dict(standalone, comparisons=sum(standalone["sources"].values()),
+                                       differences=len(standalone["changed"]))
+    return results, details
 
 
 def compare(inputs, rows, observed):

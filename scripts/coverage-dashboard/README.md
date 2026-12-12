@@ -114,7 +114,7 @@ The default behavior gate requires a passing paired result for every selected ca
 layered=$(python3 scripts/coverage-dashboard/detector_inputs.py "$pack" \
   --candidate "$REFERENCE_CANDIDATE_DIR" --archive "$CORPUS_TAR_ZST" \
   --logs "$LOCAL_ADVISORY_LOGS" --handoff-jar "$HANDOFF_JAR" \
-  --java "$JDK_BIN/java" --servlet)
+  --java "$JDK_BIN/java" --jfr "$JDK_BIN/jfr" --servlet)
 python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" --all --gate replay --summary
 python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" --changed --base HEAD --summary
 python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" --rule file_sensitive_read --gate detector
@@ -124,6 +124,8 @@ python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" -
 Only use trusted local JARs. The default JAR is the existing universal build output in the checkout. The checker never builds an agent. The reported SHA identifies the code actually exercised. Use a full JDK capable of loading the primary agent. The backport classifiers run on that JDK using their packaged line descriptors. Native-JDK policy comparisons have [their own command](#check-the-packaged-policies-on-the-supported-jdks).
 
 Preparation keeps the original pack intact. It stores raw advisory streams under the reference candidate's private object directory. For repeat preparation use `--reuse "$layered"` in place of `--logs` to read the exact same objects. The detector inputs include local data such as application paths. Keep the packs, reports and objects off Git. A check reads only its pack, the supplied JAR, the repository harness and any pinned servlet API objects. Use `--jvm-store` when the JVM archive is outside the standard project layout.
+
+During preparation, optional `--jfr` reads the [verified ProcessStart observations](../../java-agent/acceptance/corpus/process_events.py). A logged script-evaluation finding must have one unique temporal match in both directions. Only frame owners are supplied to the packaged stack predicate. Ambiguous links, missing recordings and unconfirmed starts have no such input. The time match cannot identify a JVM with certainty. Quick checks need no JFR reader.
 
 The JSON separates observations by the code they exercise.
 
@@ -137,7 +139,7 @@ The JSON separates observations by the code they exercise.
 | `servlet` | Standalone [servlet controls](ServletControls.java) compare callbacks, getter counts, returned values and exception identity across uninstrumented and instrumented JVMs. An explicit test policy must deny its selected report and emit the expected event. A hand-dispatched health request checks the extra URI read. These fixtures do not run the original applications. |
 | `fixture-write` | Jetty lifecycle write decisions and the emitted event sequence. |
 
-A historical advisory stream must match the complete rule, basis, action and count inventory. Shared, missing, mismatched, incomplete and unsupported evidence stays visible in `gaps`. URI projections that the independently pinned handoff JAR cannot reproduce stay in the pack's `historical_paths.rejected` and supply no positive comparison. Candidate outputs never set the oracle. Each input is keyed by line, predicate and literal. The JVM evaluates each unique input once. Layer counts describe case bindings, while `archived_event_occurrences` preserves repeated observations.
+A historical advisory stream must match the complete rule, basis, action and count inventory to be associated with its scenario. Independent literal comparisons from unassigned streams are reported under `classifiers.unassigned` on full and rule checks. A difference in these controls fails the check without giving an advisory any credit. Individual scenario selections omit these controls. Shared, missing, mismatched, incomplete and unsupported evidence stays visible in `gaps`. URI projections that the independently pinned handoff JAR cannot reproduce stay in the pack's `historical_paths.rejected` and supply no positive comparison. Candidate outputs never set the oracle. Each input is keyed by line, predicate and literal. The JVM evaluates each unique input once. Layer counts describe case bindings, while `archived_event_occurrences` preserves repeated observations.
 
 Every gate fails on an observed difference. The detector gate also requires substantive classifier inputs with no known event gaps for every selected case. The hook gate requires a measured hook control for each case. The replay gate retains its historical scope, so matching constructed controls alone cannot replace a missing finding. A replay match never grants a paired application result to a different JAR. With `--changed`, the `impact.priority` list highlights likely affected cases and the whole formal pack still runs to catch cross-rule effects. Use `--summary` for a short result, or omit it for the full comparison.
 
@@ -153,6 +155,19 @@ python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_JAR" \
 ```
 
 The checker requires the same pack, test readers, JDK release metadata and per-layer scope. It reports fixed, persistent, different and new failures separately. Changes in the evidence available for a layer remain separate from a fix. A known discrepancy still fails the gate. The comparison covers the quick checks. Application measurements continue to require the measured JAR.
+
+#### Query the local evidence
+
+[The SQLite reader](acceptance_index.py) rebuilds its tables in memory from the latest full reports. It checks report and pack digests and the corresponding JARs before indexing. Use `--output` for a disposable SQLite copy in the operations directory. The existing JVM archive index remains the home for raw measurements. Join its run identifier to `cases.reference_run` when tracing a measured app.
+
+```sh
+index=scripts/coverage-dashboard/acceptance_index.py
+python3 "$index" --query 'select scenario, layer, transition, prior_differences, differences from layers where transition is not null'
+python3 "$index" --query "select distinct scenario from rules where rule='file_sensitive_read' and layer='detector'"
+python3 "$index" --query 'select reason, sum(occurrences) from gaps group by reason'
+```
+
+Use `reports` to map a candidate to its source pack and receipt, `sources` for per-layer counts and `classifier_inputs` for input digests and their original evidence digests. Input rows are shared across candidates using a common pack. An unassigned input has a null scenario. The index excludes literal classifier inputs. Queries on the command line are read-only.
 
 ### Compare archived Gradle test identities
 

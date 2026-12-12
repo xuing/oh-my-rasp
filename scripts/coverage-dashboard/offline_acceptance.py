@@ -311,7 +311,8 @@ def check(args):
         servlet = servlet_controls.replay(args.java, jar, fixture["servlet"], store, cases, args.rule)
     timings["servlet"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
-    classifiers, details = detector_replay.replay(args.java, jar, fixture, cases, args.rule)
+    classifiers, details = detector_replay.replay(args.java, jar, fixture, cases, args.rule,
+                                                  include_unassigned=not args.case)
     timings["classifier"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
     keys = {key for case in cases.values() for key in case["observations"]}
@@ -443,6 +444,8 @@ def check(args):
         print(json.dumps(acceptance_layers.summary(report), indent=2, sort_keys=True))
     else:
         print(data.decode(), end="")
+    if details.get("changes"):
+        return 1
     status = acceptance_layers.gate(results, args.gate)
     if status is not None:
         return status

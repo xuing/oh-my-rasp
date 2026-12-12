@@ -24,6 +24,15 @@ public final class ArchivedClassifiers {
 
     private static String evaluate(String kind, String text) throws Exception {
         switch (kind) {
+            case "process-stack":
+                // ProcessStart in JFR has class/method metadata, not live Java frames.
+                // Only class names are consumed by this predicate. No command is passed in.
+                String[] owners = text.split("\\n");
+                StackTraceElement[] frames = new StackTraceElement[owners.length];
+                for (int i = 0; i < owners.length; i++) {
+                    frames[i] = new StackTraceElement(owners[i], "", null, -1);
+                }
+                return BackportProcessNetworkHooks.isGroovyScriptStack(frames) ? "script_evaluation" : "-";
             case "type":
                 return StreamTypeNames.listed(text) ? "listed" : "-";
             case "read":

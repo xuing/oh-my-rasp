@@ -74,6 +74,26 @@ class AcceptanceLayersTest(unittest.TestCase):
             self.assertEqual(1, doc["cases"][case]["layers"]["detector"]["differences"])
             self.assertEqual(1, len(doc["classifiers"]["changes"]))
 
+    def test_detached_input_is_checked_but_never_claims_a_scenario(self):
+        corpus = detector_inputs.Corpus(["unassigned"])
+        corpus.add("unassigned", self.rule, "archived-event", "f"*64, "read", "/separate", "protected")
+        extra = corpus.document()
+        self.pack["detectors"]["unassigned"] = extra["unassigned"]
+        self.pack["detectors"]["inputs"].update(extra["inputs"])
+        key = next(iter(extra["inputs"]))
+
+        def mutate(result):
+            result[key] = "-"
+
+        code, doc = self.check(mutate, gate="detector")
+        self.assertEqual(1, code)
+        self.assertEqual(1, doc["classifiers"]["unassigned"]["differences"])
+        self.assertNotIn("unassigned", doc["cases"])
+        self.assertEqual({"equal": 2}, doc["layer_counts"]["detector"])
+        code, scoped = self.check(case=[self.advisory])
+        self.assertEqual(0, code)
+        self.assertNotIn("unassigned", scoped["classifiers"])
+
     def test_partial_output_is_not_a_clean_run(self):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             self.check(lambda outputs: outputs.clear())
