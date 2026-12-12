@@ -2296,6 +2296,23 @@ final class Java8RaspHooksTest {
   }
 
   @Test
+  void aWrapperReturningNullDoesNotLoseTheObservedEntryMap() throws Exception {
+    RequestStub request = new RequestStub("POST", "/reports", "")
+        .withHeader("Content-Type", "application/x-www-form-urlencoded").withParameter("title", "weekly");
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      Object wrapper = Java8RaspHooks.beforeParameterAccess(new javax.servlet.ServletRequestWrapper(request));
+      Java8RaspHooks.afterParameterAccess(Java8RaspHooks.beforeParameterAccess(request), request.getParameterMap());
+      assertTrue(currentEntryParameters().isEmpty());
+      Java8RaspHooks.afterParameterAccess(wrapper, null);
+      assertEquals("weekly", ((String[]) currentEntryParameters().get("title"))[0]);
+      assertEquals(1, request.parameterMapReads);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+  }
+
+  @Test
   void nestedContainerParameterAccessAdoptsOnlyAfterTheOutermostReturn() throws Exception {
     Path log = Files.createTempFile("ohmyrasp-form-nested", ".jsonl");
     Files.delete(log);

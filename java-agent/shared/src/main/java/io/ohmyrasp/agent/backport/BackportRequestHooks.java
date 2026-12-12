@@ -457,7 +457,7 @@ final class BackportRequestHooks {
     }
   }
 
-  /** The accessor receiver is also its scope token. Only the outermost return may supply a map. */
+  /** The accessor receiver is also its scope token. Only the outermost return decides. */
   static Object beforeParameterAccess(Object access) {
     if (access == null || DISPATCH.adoptingParameters()) return null;
     RuntimeException sticky = RequestBodyCapture.parameterDenial(access);
@@ -465,33 +465,27 @@ final class BackportRequestHooks {
     return DISPATCH.beginParameterAccess(access);
   }
 
-  /** The normal exit of one accessor scope: restores the depth and adopts when the outermost call closes. */
   static void afterParameterAccess(Object token) {
-    exitParameterAccess(token, true, null);
+    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, null, null));
   }
 
-  /** A null result supplies no parameters. Leave adoption pending without invoking the getter again. */
   static void afterParameterAccess(Object token, Object result) {
-    if (result instanceof Map<?, ?>) exitParameterAccess(token, true, (Map<?, ?>) result);
-    else exitParameterAccess(token, false, null);
+    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, token, result));
   }
 
-  /** The exceptional exit of one accessor scope: restores the depth only; nothing was parsed to adopt. */
+  /** Discard partial observations on an exceptional outer return. */
   static void afterParameterAccessExceptionally(Object token) {
-    exitParameterAccess(token, false, null);
+    if (token != null) DISPATCH.endParameterAccess(false, null, null);
   }
 
-  private static void exitParameterAccess(Object token, boolean normal, Map<?, ?> returned) {
-    if (token == null) {
-      return;
-    }
-    List<Object> receivers = DISPATCH.endParameterAccess(normal);
-    if (receivers == null) return;
+  private static void finishParameterAccess(ServletDispatchScope.ParameterAccess access) {
+    if (access == null) return;
     RequestSnapshot snapshot = CURRENT_REQUEST.get();
     if (snapshot == null || !snapshot.deferredForm) return;
-    if (!snapshot.bodyParametersPending && (returned == null || !DISPATCH.ownsParameters(token))) return;
-    Object source = snapshot.bodyParametersPending ? snapshot.parameterSource : token;
-    adoptParameters(snapshot, receivers, source, token == source ? returned : null);
+    Object source = snapshot.bodyParametersPending ? snapshot.parameterSource : access.owner;
+    Map<?, ?> returned = access.returnedFor(source);
+    if (!snapshot.bodyParametersPending && returned == null) return;
+    adoptParameters(snapshot, access.receivers, source, returned);
   }
 
   /**

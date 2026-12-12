@@ -17,6 +17,7 @@ DRIVER = HERE / "ServletControls.java"
 FORM = "app/spring-boot"
 HEALTH = "app/cxf"
 RULE = "report_label"
+DENIED = {"requires-review", "changing", "wrapped-null"}
 CONTROL = {"mode": "block", "custom_rules": [
     {"id": RULE, "hook": "request", "action": "block",
      "when": [{"field": "request.param.label", "op": "equals", "value": "requires-review"}]}]}
@@ -68,7 +69,7 @@ def rows(samples):
                 raise ValueError("Invalid servlet fixture URI")
             yield case, uri, "health" if case == HEALTH else "plain"
         if case == FORM:
-            for label in ("single", "error", "retry", "null-first", "requires-review", "plain", "changing", "plain"):
+            for label in ("single", "error", "retry", "null-first", "requires-review", "plain", "changing", "wrapped-null", "plain"):
                 yield case, uris[0], label
 
 
@@ -116,14 +117,14 @@ def compare(entries, baseline, candidate, actions):
         expected = [1, reads, returned.get(label, label)]
         if baseline[i] != expected:
             raise ValueError("Servlet baseline contract failed")
-        if label in {"requires-review", "changing"}:
+        if label in DENIED:
             expected = [1, reads, "blocked"]
         result = results[case]
         result["comparisons"] += 1
         if candidate[i] != expected:
             result["differences"].append(dict(index=i, label=label, baseline=baseline[i],
                                                expected=expected, candidate=candidate[i]))
-    expected_actions = [[RULE, "block"] for _, _, label in entries if label in {"requires-review", "changing"}]
+    expected_actions = [[RULE, "block"] for _, _, label in entries if label in DENIED]
     # Each case runs in its own JVM. Never assign a different case's event to this one.
     owner, = results
     results[owner]["comparisons"] += 1

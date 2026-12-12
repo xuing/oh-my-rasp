@@ -27,23 +27,48 @@ public final class ServletDispatchScope<R, C> {
     return scope == null ? null : scope.servletRequest;
   }
 
-  /** Accessors can nest, including across dispatches on the same thread. Only a successful outer
-   * return in the current dispatch owns its receivers. The entry token is the accessor receiver. */
+  /** A single outer accessor call and the container or wrapper calls it made. No map is inspected
+   * until the outer call finishes. Only the exact entry request can supply the parameter view. */
+  public static final class ParameterAccess {
+    public final java.util.List<Object> receivers = AccessorReceivers.newList();
+    public final Object owner;
+    private int depth;
+    private boolean observedMap;
+    private java.util.Map<?, ?> result;
+
+    private ParameterAccess(Object owner) {
+      this.owner = owner;
+    }
+
+    public java.util.Map<?, ?> returnedFor(Object source) {
+      return source == owner ? result : null;
+    }
+  }
+
+  /** A nested dispatch gets its own frame even when the parent's getter is still active. */
   public Object beginParameterAccess(Object receiver) {
     Saved<R, C> frame = active.get();
     if (frame == null || receiver == null || frame.adopting) return null;
-    if (frame.receivers == null) frame.receivers = AccessorReceivers.newList();
-    AccessorReceivers.record(frame.receivers, receiver);
-    frame.accessors++;
+    if (frame.access == null) frame.access = new ParameterAccess(frame.requestOwner);
+    AccessorReceivers.record(frame.access.receivers, receiver);
+    frame.access.depth++;
     return receiver;
   }
 
-  public java.util.List<Object> endParameterAccess(boolean normal) {
+  /** mapReceiver is null for other accessors. A wrapper may return null after the entry request
+   * supplied a valid map. Keep that observation, but never use a wrapper's own map in its place. */
+  public ParameterAccess endParameterAccess(boolean normal, Object mapReceiver, Object result) {
     Saved<R, C> frame = active.get();
-    if (frame == null || frame.accessors == 0 || --frame.accessors != 0) return null;
-    java.util.List<Object> receivers = frame.receivers;
-    frame.receivers = null;
-    return normal ? receivers : null;
+    if (frame == null || frame.access == null) return null;
+    ParameterAccess access = frame.access;
+    if (normal && mapReceiver != null && mapReceiver == access.owner) {
+      access.observedMap = true;
+      if (result instanceof java.util.Map<?, ?>) access.result = (java.util.Map<?, ?>) result;
+    }
+    if (--access.depth != 0) return null;
+    frame.access = null;
+    if (!normal || (access.observedMap && access.result == null)) return null;
+    return access;
   }
 
   public boolean adoptingParameters() {
@@ -54,11 +79,6 @@ public final class ServletDispatchScope<R, C> {
   public void adoptingParameters(boolean value) {
     Saved<R, C> frame = active.get();
     if (frame != null) frame.adopting = value;
-  }
-
-  public boolean ownsParameters(Object receiver) {
-    Saved<R, C> frame = active.get();
-    return receiver != null && frame != null && frame.requestOwner == receiver;
   }
 
   /** The URI observed on this exact servlet request during this dispatch. Null means unread. */
@@ -294,9 +314,8 @@ public final class ServletDispatchScope<R, C> {
       parts.put(value, flags(value) | bits);
     }
     Object requestOwner;
-    int accessors;
+    ParameterAccess access;
     boolean adopting;
-    java.util.List<Object> receivers;
     java.util.IdentityHashMap<Object, RuntimeException> denials;
     java.util.List<Object> observations;
     Object semanticTrace;

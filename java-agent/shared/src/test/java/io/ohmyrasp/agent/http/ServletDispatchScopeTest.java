@@ -26,16 +26,40 @@ final class ServletDispatchScopeTest {
       assertSame(delegate, scope.beginParameterAccess(delegate));
       scope.enterContainer(inner);
       try {
-        assertTrue(scope.ownsParameters(inner));
-        assertFalse(scope.ownsParameters(outer));
         assertSame(inner, scope.beginParameterAccess(inner));
-        assertEquals(Collections.singletonList(inner), scope.endParameterAccess(true));
+        assertEquals(Collections.singletonList(inner), scope.endParameterAccess(true, null, null).receivers);
       } finally {
         scope.exit();
       }
-      assertNull(scope.endParameterAccess(true));
-      assertEquals(Arrays.asList(outer, delegate), scope.endParameterAccess(true));
-      assertNull(scope.endParameterAccess(false));
+      assertNull(scope.endParameterAccess(true, null, null));
+      assertEquals(Arrays.asList(outer, delegate), scope.endParameterAccess(true, null, null).receivers);
+      assertNull(scope.endParameterAccess(false, null, null));
+    } finally {
+      scope.exit();
+    }
+  }
+
+  @Test
+  void onlyAnObservedEntryResultCanSupplyAnotherWrappersReturn() {
+    Object entry = new Object();
+    Object wrapper = new Object();
+    java.util.Map<?, ?> fields = Collections.singletonMap("title", "weekly");
+    scope.enterContainer(entry);
+    try {
+      scope.beginParameterAccess(wrapper);
+      scope.beginParameterAccess(entry);
+      assertNull(scope.endParameterAccess(true, entry, fields));
+      ServletDispatchScope.ParameterAccess access = scope.endParameterAccess(true, wrapper, Collections.emptyMap());
+      assertSame(fields, access.returnedFor(entry));
+      assertNull(access.returnedFor(wrapper));
+      scope.beginParameterAccess(entry);
+      assertNull(scope.endParameterAccess(true, entry, null));
+      scope.beginParameterAccess(wrapper);
+      scope.beginParameterAccess(entry);
+      assertNull(scope.endParameterAccess(true, entry, fields));
+      assertNull(scope.endParameterAccess(false, null, null));
+      scope.beginParameterAccess(wrapper);
+      assertNull(scope.endParameterAccess(true, wrapper, fields).returnedFor(entry));
     } finally {
       scope.exit();
     }
@@ -48,16 +72,16 @@ final class ServletDispatchScopeTest {
     scope.enter(request);
     try {
       scope.beginParameterAccess(request);
-      assertNull(scope.endParameterAccess(false));
+      assertNull(scope.endParameterAccess(false, null, null));
       assertSame(other, scope.beginParameterAccess(other));
-      assertEquals(Collections.singletonList(other), scope.endParameterAccess(true));
+      assertEquals(Collections.singletonList(other), scope.endParameterAccess(true, null, null).receivers);
       scope.adoptingParameters(true);
       assertNull(scope.beginParameterAccess(request));
       scope.enter(other);
       try {
         assertFalse(scope.adoptingParameters());
         assertSame(other, scope.beginParameterAccess(other));
-        assertEquals(Collections.singletonList(other), scope.endParameterAccess(true));
+        assertEquals(Collections.singletonList(other), scope.endParameterAccess(true, null, null).receivers);
       } finally {
         scope.exit();
       }
@@ -66,6 +90,6 @@ final class ServletDispatchScopeTest {
       scope.exit();
     }
     assertFalse(scope.adoptingParameters());
-    assertNull(scope.endParameterAccess(true));
+    assertNull(scope.endParameterAccess(true, null, null));
   }
 }

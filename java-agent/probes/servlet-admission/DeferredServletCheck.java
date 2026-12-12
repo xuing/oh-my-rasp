@@ -60,8 +60,8 @@ public final class DeferredServletCheck {
     @Override public java.util.LinkedHashMap<String,String[]> getParameterMap() {
       mapReads++;
       if (mapReads == 1 && firstFailure != null) throw firstFailure;
-      if (mapReads == 1 && emptyFirst) return null;
       if (nestedMap) delegate.getParameterMap();
+      if (mapReads == 1 && emptyFirst) return null;
       String[] value = changing == null ? new String[]{label} : changing;
       return new java.util.LinkedHashMap<String,String[]>(Collections.singletonMap("label", value));
     }
@@ -87,7 +87,7 @@ public final class DeferredServletCheck {
     Class<?> hooks = Class.forName(primary ? "io.ohmyrasp.agent.hook.OhMyRaspHooks" :
         "io.ohmyrasp.agent." + line + ".Java" + line.substring(4) + "RaspHooks");
     boolean block = "block".equals(args[0]);
-    for (int route = 0; route < 11; route++) {
+    for (int route = 0; route < 12; route++) {
       boolean innerLookup = route == 1;
       Reports inner = new Reports(emptyRequest(), "ordinary");
       Reports request = new Reports(inner);
@@ -125,6 +125,13 @@ public final class DeferredServletCheck {
             case 4: request.getParameterNames(); break;
             case 5: ((HttpServletRequest) request).getParameterNames(); break;
             case 6: inner.getParameterMap(); break; // Entry wrapper still decides on its own map.
+            case 11:
+              // A later wrapper delegates to the entry request but returns no map itself.
+              Reports wrapper = new Reports(request, "ordinary");
+              wrapper.nestedMap = true;
+              wrapper.emptyFirst = true;
+              if (wrapper.getParameterMap() != null) throw new AssertionError("wrapper null changed");
+              break;
             default: request.getParameterMap();
           }
           if (block) throw new AssertionError("missed the form rule");

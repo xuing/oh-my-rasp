@@ -50,6 +50,38 @@ final class DeferredFormParametersTest {
 
 
   @Test
+  void anUnreadableMapDoesNotEraseThePreviousFormOrPreventRetry() {
+    CountingRequest request = new CountingRequest("POST", "/reports", "",
+        Map.of("title", new String[]{"first"}), Map.of("Content-Type", "application/x-www-form-urlencoded"));
+    assertTrue(OhMyRaspHooks.admitServletRequest(request, null));
+    Map<String, String[]> unavailable = new java.util.AbstractMap<>() {
+      @Override public java.util.Set<Map.Entry<String, String[]>> entrySet() {
+        throw new IllegalStateException("form view unavailable");
+      }
+    };
+    OhMyRaspHooks.afterParameterAccess(OhMyRaspHooks.beforeParameterAccess(request), request.getParameterMap());
+    OhMyRaspHooks.afterParameterAccess(OhMyRaspHooks.beforeParameterAccess(request), unavailable);
+    assertEquals(List.of("first"), OhMyRaspHooks.currentRequest().parameters().get("title"));
+    request.parameters.get("title")[0] = "second";
+    OhMyRaspHooks.afterParameterAccess(OhMyRaspHooks.beforeParameterAccess(request), request.getParameterMap());
+    assertEquals(List.of("second"), OhMyRaspHooks.currentRequest().parameters().get("title"));
+    assertEquals(2, request.parameterMapReads);
+  }
+
+  @Test
+  void aWrapperReturningNullDoesNotLoseTheObservedEntryMap() {
+    CountingRequest request = new CountingRequest("POST", "/reports", "",
+        Map.of("title", new String[]{"weekly"}), Map.of("Content-Type", "application/x-www-form-urlencoded"));
+    assertTrue(OhMyRaspHooks.admitServletRequest(request, null));
+    Object wrapper = OhMyRaspHooks.beforeParameterAccess(new Object());
+    OhMyRaspHooks.afterParameterAccess(OhMyRaspHooks.beforeParameterAccess(request), request.getParameterMap());
+    assertTrue(OhMyRaspHooks.currentRequest().bodyParametersPending());
+    OhMyRaspHooks.afterParameterAccess(wrapper, null);
+    assertEquals(List.of("weekly"), OhMyRaspHooks.currentRequest().parameters().get("title"));
+    assertEquals(1, request.parameterMapReads);
+  }
+
+  @Test
   void nestedContainerParameterAccessAdoptsOnlyAfterTheOutermostReturn() {
     System.setProperty("ohmyrasp.block", "true");
     ReentrantRequest request =

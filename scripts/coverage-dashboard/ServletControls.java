@@ -42,7 +42,7 @@ public final class ServletControls extends HttpServlet {
             this.method = method;
             this.uri = uri;
             this.label = label;
-            this.values = new String[]{label};
+            this.values = new String[]{"wrapped-null".equals(label) ? "requires-review" : label};
         }
 
         @Override public String getMethod() { return method; }
@@ -73,6 +73,16 @@ public final class ServletControls extends HttpServlet {
     @Override protected void doPost(HttpServletRequest request, HttpServletResponse response) {
         calls++;
         Request form = (Request) request;
+        if ("wrapped-null".equals(form.label)) {
+            HttpServletRequestWrapper wrapper = new HttpServletRequestWrapper(request) {
+                @Override public Map<String, String[]> getParameterMap() {
+                    super.getParameterMap();
+                    return null;
+                }
+            };
+            result = wrapper.getParameterMap() == null ? "wrapped-null" : "lost-null";
+            return;
+        }
         if ("null-first".equals(form.label) && request.getParameterMap() != null) {
             result = "lost-null";
             return;

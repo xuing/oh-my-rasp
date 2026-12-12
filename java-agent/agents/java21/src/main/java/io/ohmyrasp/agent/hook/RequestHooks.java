@@ -788,7 +788,7 @@ final class RequestHooks {
     }
   }
 
-  /** The accessor receiver is also its scope token. Only the outermost return may supply a map. */
+  /** The accessor receiver is also its scope token. Only the outermost return decides. */
   static Object beforeParameterAccess(Object access) {
     if (access == null || DISPATCH.adoptingParameters()) return null;
     RuntimeException sticky = RequestBodyCapture.parameterDenial(access);
@@ -796,31 +796,27 @@ final class RequestHooks {
     return DISPATCH.beginParameterAccess(access);
   }
 
-  /** The normal exit of one accessor scope: restores the depth and adopts when the outermost call closes. */
   static void afterParameterAccess(Object token) {
-    exitParameterAccess(token, true, null);
+    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, null, null));
   }
 
-  /** A null result supplies no parameters. Leave adoption pending without invoking the getter again. */
   static void afterParameterAccess(Object token, Object result) {
-    if (result instanceof Map<?, ?>) exitParameterAccess(token, true, (Map<?, ?>) result);
-    else exitParameterAccess(token, false, null);
+    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, token, result));
   }
 
-  /** The exceptional exit of one accessor scope: restores the depth only; nothing was parsed to adopt. */
+  /** Discard partial observations on an exceptional outer return. */
   static void afterParameterAccessExceptionally(Object token) {
-    exitParameterAccess(token, false, null);
+    if (token != null) DISPATCH.endParameterAccess(false, null, null);
   }
 
-  private static void exitParameterAccess(Object token, boolean normal, Map<?, ?> returned) {
-    if (token == null) return;
-    List<Object> receivers = DISPATCH.endParameterAccess(normal);
-    if (receivers == null) return;
+  private static void finishParameterAccess(ServletDispatchScope.ParameterAccess access) {
+    if (access == null) return;
     RequestContext before = REQUEST.get();
-    if (!before.bodyParametersPending() && (returned == null || !DISPATCH.ownsParameters(token)
+    Object source = before.bodyParametersPending() ? before.parameterSource() : access.owner;
+    Map<?, ?> returned = access.returnedFor(source);
+    if (!before.bodyParametersPending() && (returned == null
         || !formContent(before.method(), before.headers().get("content-type")))) return;
-    Object source = before.bodyParametersPending() ? before.parameterSource() : token;
-    adoptParameters(before, receivers, source, token == source ? returned : null);
+    adoptParameters(before, access.receivers, source, returned);
   }
 
   /**
@@ -852,6 +848,9 @@ final class RequestHooks {
       } catch (OhMyRaspBlockException blocked) {
         throw blocked;
       } catch (Throwable failure) {
+        // An unreadable returned view cannot supersede a previously observed form. A later
+        // successful accessor can still supply the missing or changed values.
+        if (returned != null) return;
         parameters = ServletQueryParameters.parse(before.query());
       }
       if (!before.bodyParametersPending() && before.parameters().equals(parameters)) return;
