@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 
 import alert_context
+import junit_failures
 import stages
 import explorer
 import rule_sources
@@ -79,7 +80,9 @@ def application(rows, samples, layer, history):
         status = "changed"
         label = f"健康检查读取请求路径的次数从 {reads['expected']} 次增加到 {reads['actual']} 次。"
     elif status == "changed":
-        label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败，开启后有 {_number(row.get('failed'))} 项失败。"
+        before = _number(row.get("baseFailed"))
+        label = f"关闭防护时有 {before} 项失败" if before else "关闭防护时没有失败记录"
+        label += f"，开启后有 {_number(row.get('failed'))} 项失败。"
     elif status == "baseline":
         label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败。需要先确认测试环境。"
     elif status == "matched" and row.get("failed"):
@@ -89,7 +92,7 @@ def application(rows, samples, layer, history):
         label = "有运行记录，但还不能核实两组结果。"
     if status == "changed" and _number(row.get("baseline")) > _number(row.get("protected")):
         difference = row["baseline"] - row["protected"]
-        label += f" 开启防护后少了 {difference} 条测试记录，原因有待核实。"
+        label += f"开启防护后少了 {difference} 条测试记录，原因有待核实。"
     if full and layer.get("behavior") == "worker-options-mismatch":
         status, label = "review", "有测试进程未按计划加载防护。"
     blocked = sum(_number(r.get("blocks")) for r in selected)
@@ -330,6 +333,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                     for hit in selected["rules"]:
                         _rules(db, key, scope, [hit["id"]], hit["action"], hit["count"])
                     alert_context.store(db, key, scope, selected)
+                    junit_failures.store(db, key, scope, selected)
             if partial:
                 part = checks["components"]
                 part["comparisons"] += _number(partial["protected"])
@@ -415,6 +419,7 @@ def project(db, locations=None):
     for row in db.execute("SELECT scenario,before,later,unknown FROM alert_timing"):
         groups[row["scenario"]]["alertTiming"] = dict(row)
     alert_context.project(db, groups)
+    junit_failures.project(db, groups)
     for row in db.execute("SELECT scenario,started,scope,verdict,state,verified,selected,baseline_tests,"
                           "protected_tests,baseline_failed,protected_failed,blocks,events FROM experiments "
                           "ORDER BY started DESC,run DESC"):

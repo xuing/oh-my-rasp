@@ -1,0 +1,88 @@
+"""Count error categories without publishing test names, messages, host names or stack traces."""
+from collections import Counter
+from xml.etree import ElementTree
+import zipfile
+
+import pair_receipts
+
+
+# Report what the test observed. The same symptom can have different causes.
+LABELS = {
+    "sql-server-startup": "SQL Server 容器启动失败",
+    "port-before-start": "获取端口时容器尚未启动",
+    "name-resolution": "域名解析失败",
+    "no-merge-tool": "未找到可用的合并工具",
+    "storage-busy": "写入时存储组件报告繁忙",
+    "storage-full": "存储写入繁忙，测试报告同时记录了磁盘空间不足",
+    "extra-call": "方法调用次数超过预期",
+    "timeout": "测试超时",
+    "assertion": "其他断言失败",
+    "other": "其他错误",
+}
+
+
+def category(error, disk_full):
+    kind = error.get("type", "")
+    message = (error.get("message") or "") + "\n" + (error.text or "")
+    if "Container startup failed for image mcr.microsoft.com/mssql/server" in message:
+        return "sql-server-startup"
+    if "Mapped port can only be obtained after the container is started" in message:
+        return "port-before-start"
+    if kind.endswith("UnknownHostException") or "Caused by: java.net.UnknownHostException:" in message:
+        return "name-resolution"
+    if kind.endswith(".ToolException") and "No diff tool provided and no defaults configured" in message:
+        return "no-merge-tool"
+    if "expected:<PUT_OK> but was:<OS_PAGE_CACHE_BUSY>" in message:
+        return "storage-full" if disk_full else "storage-busy"
+    if kind.endswith(".TooManyActualInvocations"):
+        return "extra-call"
+    if kind.endswith((".TestTimedOutException", ".TimeoutException")):
+        return "timeout"
+    return "assertion" if kind.endswith("AssertionError") else "other"
+
+
+def inspect(folder, phase, arm, expected, report_arm):
+    """A partial or foreign archive cannot explain the measured failure count."""
+    if not pair_receipts.sealed_junit_archive(folder, phase):
+        return {}
+    counts = Counter()
+    try:
+        with zipfile.ZipFile(folder / "junit.zip") as reports:
+            for entry in reports.infolist():
+                with reports.open(entry) as stream:
+                    root = ElementTree.parse(stream).getroot()
+                if report_arm(root) not in (None, arm):
+                    return {}
+                disk_full = any("DLedgerException: [code=415,name=DISK_FULL," in (node.text or "")
+                                for tag in ("system-out", "system-err") for node in root.iter(tag))
+                for case in root.iter("testcase"):
+                    error = next((e for e in case if e.tag in ("error", "failure")), None)
+                    if error is not None:
+                        counts[category(error, disk_full)] += 1
+    except (ElementTree.ParseError, OSError, ValueError, zipfile.BadZipFile, RuntimeError):
+        return {}
+    return dict(counts) if sum(counts.values()) == expected else {}
+
+
+def store(db, scenario, scope, selected):
+    counts = selected.get("failureCounts") or {}
+    if not counts:
+        return
+    for arm, field in (("baseline", "baseFailed"), ("block", "failed")):
+        rows = counts.get(arm, {})
+        if sum(rows.values()) != selected.get(field) or not rows.keys() <= LABELS.keys():
+            return
+    for arm in ("baseline", "block"):
+        rows = counts.get(arm, {})
+        db.executemany("INSERT INTO test_failures VALUES (?,?,?,?,?,?)", (
+            (scenario, selected["run"], scope, arm, kind, count) for kind, count in rows.items()))
+
+
+def project(db, scenarios):
+    for key, scope, kind, before, after in db.execute("""
+        SELECT scenario,scope,category,
+          SUM(CASE WHEN arm='baseline' THEN occurrences END),
+          SUM(CASE WHEN arm='block' THEN occurrences END)
+        FROM test_failures GROUP BY scenario,scope,category ORDER BY scenario,scope,category"""):
+        scenarios[key].setdefault("failures", []).append(
+            dict(scope=scope, label=LABELS[kind], baseline=before or 0, protected=after or 0))

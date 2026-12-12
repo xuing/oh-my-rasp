@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -95,6 +96,39 @@ class ObservationTest(unittest.TestCase):
         self.assertNotIn("PRIVATE", json.dumps(self.row))
         self.assertNotIn("junitOutput", self.wrong)
         return invalid
+
+    def test_error_categories_are_bound_to_the_exact_junit_arm_and_failure_count(self):
+        suite = ET.Element("testsuite", name="PRIVATE-SUITE", hostname="corpus-block")
+        for message in ("Container startup failed for image mcr.microsoft.com/mssql/server",
+                        "Mapped port can only be obtained after the container is started",
+                        "Mapped port can only be obtained after the container is started"):
+            case = ET.SubElement(suite, "testcase", name="PRIVATE-CASE")
+            ET.SubElement(case, "failure", type="test.PRIVATE", message="PRIVATE-HOST").text = message
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("PRIVATE-report.xml", ET.tostring(suite))
+        self.files["junit.zip"] = hashlib.sha256(self.zip.read_bytes()).hexdigest()
+        self.manifest["phases"]["demo/block"]["files_sha256"] = write(self.root / "files.json", self.files)
+        watch = set()
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+
+        def explain(n):
+            result = db.execute("SELECT ? AS failed", (n,)).fetchone()
+            return self.data.failure_summary(self.root.parents[1], "demo", self.manifest,
+                                             {"baseline": {"failed": 0}, "block": result}, watch)
+
+        self.assertEqual({"block": {"sql-server-startup": 1, "port-before-start": 2}}, explain(3))
+        self.assertEqual({self.zip, self.root / "files.json"}, watch)
+        self.assertEqual({}, explain(4))
+        self.assertNotIn("PRIVATE", json.dumps(explain(3)))
+        suite.set("hostname", "corpus-baseline")
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("PRIVATE-report.xml", ET.tostring(suite))
+        self.assertEqual({}, explain(3))
+        self.files["junit.zip"] = hashlib.sha256(self.zip.read_bytes()).hexdigest()
+        self.manifest["phases"]["demo/block"]["files_sha256"] = write(self.root / "files.json", self.files)
+        self.assertEqual({}, explain(3))
 
     def test_log_examples_are_derived_from_the_original_event_and_not_editable_report_fields(self):
         import report_events

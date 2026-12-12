@@ -44,6 +44,25 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_failure_breakdown_explains_both_arms_without_reclassifying_their_verdict(self):
+        data = view()
+        rows = data["builds"][BUILD][APP]
+        item = rows[0]
+        item.update(baseFailed=1, failed=1,
+                    failureCounts={"block":{"name-resolution":1}, "baseline":{"name-resolution":1}})
+        app = read(data)["scenarios"][SCENARIO]
+        self.assertEqual("matched", app["status"])
+        self.assertEqual([dict(scope="full", label="域名解析失败", baseline=1, protected=1)], app["failures"])
+        self.assertIn("域名解析失败", " ".join(progress.tree([app])))
+        item.update(failed=2, verdict="command-failed")
+        app = read(data)["scenarios"][SCENARIO]
+        self.assertEqual("changed", app["status"])
+        self.assertNotIn("failures", app)
+        item["failureCounts"]["block"]["timeout"] = 1
+        self.assertEqual(2, len(read(data)["scenarios"][SCENARIO]["failures"]))
+        rows.append(pair("20261211T130000Z-000000000002"))
+        self.assertNotIn("failures", read(data)["scenarios"][SCENARIO])
+
     def test_only_current_verified_alerts_have_operation_examples(self):
         data = view()
         rule = "command_execution_exploit_primitive"

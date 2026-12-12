@@ -20,6 +20,7 @@ import layer_view
 import rule_retention
 import handoff_outcomes
 import application_observations
+import junit_failures
 import pair_receipts
 import policy_comparison
 import protection_result
@@ -531,6 +532,7 @@ class DashboardData:
         self.comparisons = {}
         self.junit_inputs = set()
         self.junit_seals = {}
+        self.failure_counts = {}
         self.observations = application_observations.Observations()
         self.handoff = handoff_outcomes.Handoff()
         self.layers = handoff_outcomes.Handoff(
@@ -967,6 +969,27 @@ class DashboardData:
                 return False
         return True
 
+    def failure_summary(self, directory, app, manifest, sides, watch):
+        result = {}
+        for arm, info in sides.items():
+            expected = info["failed"] if info else 0
+            if not expected:
+                continue
+            folder = directory / app / arm
+            files = (folder / "files.json", folder / "junit.zip")
+            watch.update(files)
+            phase = manifest["phases"].get(app + "/" + arm, {})
+            if any(path.is_symlink() for path in (directory, folder.parent, folder, *files)):
+                return {}
+            key = (phase.get("files_sha256"), phase.get("junit_xml"), expected, *(stamp(path) for path in files))
+            if folder not in self.failure_counts or self.failure_counts[folder][0] != key:
+                counts = junit_failures.inspect(folder, phase, arm, expected, self.corpus.report_arm)
+                if not counts or key[-2:] != tuple(stamp(path) for path in files):
+                    return {}
+                self.failure_counts[folder] = key, counts
+            result[arm] = self.failure_counts[folder][1]
+        return result
+
     def application_rows(
         self, db, fallback, bindings, candidates, aliases, receipts, manifests, verifier, selected_sha=None
     ):
@@ -1330,6 +1353,9 @@ class DashboardData:
                         "invalidVerifications": rejected,
                         "offline": review,
                         "candidateMatched": candidate_matched,
+                        "failureCounts": self.failure_summary(
+                            directory, app, manifest, {"baseline": base, "block": block}, junit_inputs
+                        ) if sha == selected_sha and state == "complete" and paired and candidate_matched else {},
                         "sameWorkload": kind == "formal",
                         "java": definitions[app]["java"]
                         if type(definitions[app].get("java")) is int

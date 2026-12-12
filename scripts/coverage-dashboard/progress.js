@@ -136,7 +136,8 @@ const overview = (() => {
       const info = row.explanation;
       row.ownText = words(row.id, title(row), row.product, appName(row.product), row.title, row.targets, row.aliases,
         row.tags.map(tagName), row.types, info?.cause, info?.fix, info?.bulletin, Object.values(info?.issues || {}),
-        row.hook, row.operation, row.signal, row.normal, row.note, row.code?.map((c) => c.path),
+        row.hook, row.operation, row.signal, row.normal, row.note, row.failures?.map((f) => f.label),
+        row.code?.map((c) => c.path),
         (row.steps || info?.steps || []).map((part) => part.text));
     }
     for (const row of rows.values()) {
@@ -566,8 +567,11 @@ const overview = (() => {
     const measured = row.attempts.filter((item) => item.selected);
     const counts = measured.map((item) => {
       const scope = item.scope === "full" ? "完整对比" : "局部测试";
+      const failures = (row.failures || []).filter((f) => item.scope === f.scope).map((f) =>
+        `<tr class="failure-category"><th scope="row" colspan="3">${E(f.label)}</th>
+          <td>${fmt(f.baseline)} / ${fmt(f.protected)}</td></tr>`).join("");
       return `<tr><th scope="row">${scope}</th><td>${fmt(item.baseline_tests)} 项</td><td>${fmt(item.protected_tests)} 项</td>
-        <td>${fmt(item.baseline_failed)} / ${fmt(item.protected_failed)}</td></tr>`;
+        <td>${fmt(item.baseline_failed)} / ${fmt(item.protected_failed)}</td></tr>${failures}`;
     }).join("");
     const timing = time ? note(`完整测试中，首个有记录的测试进程启动前有 ${fmt(time.before)} 次告警，启动后有 ${fmt(time.later)} 次。`
       + (time.unknown ? `另有 ${fmt(time.unknown)} 次时间未知。` : "") + "仅凭时间无法判断是否误报。") : "";

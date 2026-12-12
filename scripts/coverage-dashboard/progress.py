@@ -27,6 +27,10 @@ def tree(rows, descriptions=None):
         yield "  " + title + "  " + state + ("  " + row["next_step"] if row["next_step"] else "")
         if row["note"]:
             yield "    " + row["note"]
+        for failure in row.get("failures", []):
+            scope = STAGES[failure["scope"]]
+            yield (f"    {scope}　{failure['label']}　"
+                   f"关闭防护 {failure['baseline']} 项，开启防护 {failure['protected']} 项")
         if info := row.get("explanation"):
             yield "    " + info["title"] + "　" + info["cause"]
             if descriptions is not None:

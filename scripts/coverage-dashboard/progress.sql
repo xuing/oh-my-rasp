@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -85,6 +85,12 @@ CREATE TABLE alert_contexts(
   FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope)
 ) WITHOUT ROWID;
 CREATE INDEX alert_contexts_by_rule ON alert_contexts(rule,operation);
+CREATE TABLE test_failures(
+  scenario TEXT, run TEXT, scope TEXT, arm TEXT CHECK(arm IN ('baseline','block')), category TEXT,
+  occurrences INTEGER NOT NULL CHECK(occurrences>0),
+  PRIMARY KEY(scenario,run,scope,arm,category),
+  FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope)
+) WITHOUT ROWID;
 CREATE TABLE test_sources(
   scenario TEXT REFERENCES scenarios(id), stage TEXT, source TEXT, checks INTEGER,
   PRIMARY KEY(scenario,stage,source)
