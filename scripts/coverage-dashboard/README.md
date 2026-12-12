@@ -33,10 +33,13 @@ Use a trusted local JAR and the matching saved input file. [Selective verificati
 tool=scripts/coverage-dashboard/offline_acceptance.py
 python3 "$tool" check "$PACK" --jar "$JAR" --verify rule --rule "$RULE" --record
 python3 "$tool" check "$PACK" --jar "$JAR" --verify decision --case CVE-2017-5638 --record
+python3 "$tool" check "$PACK" --jar "$JAR" --verify prevention --case CVE-2017-5638 --record
 python3 "$tool" check "$PACK" --jar "$JAR" --measurements "$PAIRS" --verify behavior --case "app/$APP" --record
 ```
 
 Use `--stage` to inspect one [stage](stages.py) and `--group` to select applications or advisories. A complete run with `--publish` updates the dashboard. A selective check with `--record` saves its steps separately. [The command](offline_acceptance.py) documents time limits, options and exit codes in `check --help`.
+
+`--verify decision` checks a policy with saved inputs. `--verify detection` needs a verified observation of an alert or block from the current build. `--verify prevention` requires a block in that observation. Neither accepts a past build, an installation check or a combined result for several CVEs.
 
 [Compiler checks](compiler_inputs.py) bind previously reviewed alerts to complete source files from the recorded application revision. The reader treats these files as text. Keep the resulting inputs in the local evidence archive.
 

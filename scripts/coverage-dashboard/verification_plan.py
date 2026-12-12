@@ -8,9 +8,11 @@ import time
 import acceptance_diff
 import acceptance_layers
 from cohort_audit import digest, encode, publish
+import protection_result
 import stages
 
-QUESTIONS = ("rule", "decision", "component", "behavior")
+PROTECTION = ("detection", "prevention")
+QUESTIONS = ("rule", "decision", "component", "behavior", *PROTECTION)
 
 
 def sufficient(question, stage, row):
@@ -27,6 +29,8 @@ def sufficient(question, stage, row):
         return stage == "recordings" and row["layers"]["policy"]["status"] == "equal"
     if question == "component":
         return stage == "components" and row["layers"]["hook"]["status"] == "equal"
+    if question in PROTECTION:
+        return stage == "full" and bool(row.get("measurement"))
     return question == "behavior" and stage == "full" and row["behavior"] in stages.MATCHED
 
 
@@ -34,7 +38,7 @@ def exercise(cases, question, execute):
     """Stop a case on any difference or once its specific question has been answered."""
     results = {k: dict(steps=[], status="needs_evidence") for k in cases}
     pending = set(cases)
-    if question == "behavior":
+    if question == "behavior" or question in PROTECTION:
         for key in cases:
             if cases[key] != "collected":
                 results[key]["status"] = "collect_first"
@@ -42,7 +46,7 @@ def exercise(cases, question, execute):
     for stage in stages.STAGES:
         if not pending:
             break
-        if stage == "full" and question != "behavior":
+        if stage == "full" and question not in ("behavior", *PROTECTION):
             break
         if stage == "components" and question in {"rule", "decision"}:
             break
@@ -50,8 +54,15 @@ def exercise(cases, question, execute):
         if set(report) != pending:
             raise ValueError("A test stage changed the requested scope")
         for key, row in report.items():
-            state = stages.status(row, stage)
             result = results[key]
+            state = stages.status(row, stage)
+            if stage == "full" and question in PROTECTION:
+                actual = row.get("measurement", {}).get("action")
+                state = "no-input"
+                if actual in ("block", "log", "miss"):
+                    passed = actual == "block" or (question == "detection" and actual == "log")
+                    state = "equal" if passed else "changed"
+                    result["measurement"] = row["measurement"]
             result["steps"].append(dict(stage=stage, status=state))
             if state == "changed" or row.get("replay_status") == "changed":
                 result["status"] = "changed"
@@ -71,7 +82,7 @@ def verify(args, run_check, read_bound):
         raise ValueError("Selective verification cannot publish, compare builds or act as a complete check")
     if args.verify == "rule" and not args.rule:
         raise ValueError("Select the rule whose classifier is under test with --rule")
-    if args.verify == "behavior" and args.rule:
+    if args.verify in ("behavior", *PROTECTION) and args.rule:
         raise ValueError("Select a complete scenario for a behavior check")
     pack = json.loads(read_bound(args.pack, args.pack.stem))
     jar = args.jar.resolve(strict=True)
@@ -83,6 +94,8 @@ def verify(args, run_check, read_bound):
         if current["reference_sha256"] == build:
             measurements = validate(current, pack, build)
     names = set(pack["cases"])
+    if args.verify in PROTECTION:
+        names = {name for name in names if name.startswith("advisory/")}
     if args.group:
         prefix = "app/" if args.group == "applications" else "advisory/"
         names = {n for n in names if n.startswith(prefix)}
@@ -99,6 +112,10 @@ def verify(args, run_check, read_bound):
         raise ValueError("Nothing in this test plan covers the selection")
     initial = {k: "collected" if stages.capture(k, measurements.get(k, {})) == "collected"
                else stages.capture(k, pack["cases"][k]) for k in sorted(names)}
+    actions = {}
+    if args.verify in PROTECTION:
+        actions = protection_result.current(args.pack, build, names)
+        initial.update({name: "collected" for name in actions})
     timings = {}
 
     def execute(stage, selected):
@@ -109,9 +126,14 @@ def verify(args, run_check, read_bound):
                 or report["pack_sha256"] != args.pack.stem):
             raise ValueError("Inputs changed between stages")
         timings[stage] = report["seconds"]
+        if stage == "full":
+            for name in set(selected) & actions.keys():
+                report["cases"][name]["measurement"] = actions[name]
         return report["cases"]
 
     results = exercise(initial, args.verify, execute)
+    if args.verify in PROTECTION and protection_result.current(args.pack, build, names) != actions:
+        raise ValueError("Scenario observations changed during verification")
     if digest(jar.read_bytes()) != build or acceptance_diff.environment(args.java) != reader:
         raise ValueError("The implementation changed during verification")
     counts = Counter(v["status"] for v in results.values())
@@ -120,6 +142,8 @@ def verify(args, run_check, read_bound):
                   measurements_sha256=args.measurements.stem if measurements else None,
                   question=args.verify, rule=args.rule, cases=results, counts=dict(counts),
                   seconds=round(time.monotonic() - start, 3), timings=timings)
+    if args.verify in PROTECTION:
+        report["observations"] = {k: v["digest"] for k, v in actions.items()}
     if args.record:
         # A partial run is kept separately and can never replace the full publication.
         folder = args.pack.resolve().parents[3] / ("sha256-" + build)

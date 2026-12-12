@@ -685,7 +685,8 @@ const overview = (() => {
       missing: "缺少完整记录。首次测试需要走完整流程并保存数据。",
     }[row.collection];
     const recent = row.latestCheck;
-    const questions = { rule: "判断规则", decision: "检查告警或拦截决定", component: "检查局部功能", behavior: "检查整体行为" };
+    const questions = { rule: "判断规则", decision: "检查告警或拦截决定", component: "检查局部功能",
+      behavior: "检查整体行为", detection: "核对实际检出", prevention: "核对实际拦截" };
     const outcomes = { passed: "符合预期", changed: "发现差异", needs_evidence: "还缺数据", collect_first: "先完整采集" };
     const last = recent ? note(["最近检查", questions[recent.question], stageNames[recent.stage], outcomes[recent.result],
       fmt(recent.seconds) + " 秒"].filter(Boolean).join(" · ")) : "";

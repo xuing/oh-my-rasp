@@ -9,11 +9,13 @@ import tempfile
 from pathlib import Path
 
 import acceptance_layers
+import coverage_data
 import detector_inputs
 import detector_replay
 import offline_acceptance as offline
 import stages
 import verification_plan
+import protection_result
 
 
 def example(stage, status="equal", positive=False):
@@ -33,6 +35,53 @@ def example(stage, status="equal", positive=False):
 
 
 class PlanTest(TestCase):
+    def test_observed_detection_and_prevention_answer_different_questions(self):
+        for question, action, expected in (
+                ("detection", "log", "passed"), ("prevention", "log", "changed"),
+                ("detection", "block", "passed"), ("prevention", "block", "passed"),
+                ("detection", "miss", "changed"), ("prevention", "miss", "changed"),
+                ("prevention", None, "needs_evidence")):
+            with self.subTest(question=question, outcome=action):
+                def run(stage, names):
+                    row = example(stage)
+                    if stage == "full" and action:
+                        row["measurement"] = {"action": action, "digest": "1" * 64}
+                    return {"advisory/demo": row}
+
+                result = verification_plan.exercise({"advisory/demo": "collected"}, question, run)
+                item = result["advisory/demo"]
+                self.assertEqual(expected, item["status"])
+                self.assertEqual("full", item["steps"][-1]["stage"])
+                self.assertEqual(action, item.get("measurement", {}).get("action"))
+
+    def test_lookup_requires_current_measurement_and_unambiguous_issue(self):
+        script = "report/java11.sh"
+        key, build = "advisory/" + script, "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp)
+            pack = archive / "candidates" / ("sha256-" + "b"*64) / "checks/offline-acceptance/pack.json"
+            doc = dict(schema=1, run_id="20261212T110000Z", script=script, script_sha256="e"*64, agent_sha256=build,
+                       baseline_confirmed=True, protected_step_completed=True, events_complete=True, prevented=True,
+                       events=[dict(phase="test", algorithm="example_check", action="block")])
+            raw = json.dumps(doc).encode()
+            digest = offline.sha(raw)
+            (archive / "observations").mkdir()
+            (archive / "observations" / (digest+".json")).write_bytes(raw)
+            summary = archive / "summary.json"
+            summary.write_text(json.dumps(dict(meta=dict(run_id=doc["run_id"]), results=[
+                dict(script=script, agent_sha256=build, status="passed", protection_sha256=digest)])))
+            identifiers = ["CVE-2000-1000"]
+            catalogue = ({}, {coverage_data.script_id(script):dict(ids=identifiers)},
+                         {script:dict(scriptSha=doc["script_sha256"],rules=["example_check"])})
+            with patch.object(coverage_data, "registry", return_value=({}, {"example_check":"example_check"})), \
+                 patch.object(coverage_data, "scenario_catalogue", return_value=catalogue), \
+                 patch.object(coverage_data, "runner_summaries", return_value=[summary]):
+                self.assertEqual({key:dict(action="block", digest=digest)},
+                                 protection_result.current(pack, build, [key]))
+                self.assertEqual({}, protection_result.current(pack, "c"*64, [key]))
+                identifiers.append("CVE-2000-1001")
+                self.assertEqual({}, protection_result.current(pack, build, [key]))
+
     def test_onboarding_precedes_verification(self):
         def unexpected(*_):
             self.fail("Do not try inferred checks on an application with no previous input")

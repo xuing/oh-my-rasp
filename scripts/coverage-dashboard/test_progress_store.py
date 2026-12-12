@@ -44,6 +44,34 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_old_detection_cannot_confirm_prevention_or_replace_a_new_measurement(self):
+        data = view()
+        binding = dict(reader="a"*64, inputs="b"*64)
+        observation = "d"*64
+        data["cases"][SID]["receipts"][BUILD] = dict(last=["passed"], latest="20261212T120000Z",
+            verifiedAction="log", verifiedObservation=observation, verifiedRules=["example"])
+        name = "advisory/" + SCRIPT
+        steps = [dict(stage=step, status="equal") for step in stages.STAGES]
+        result = dict(status="passed", steps=steps, measurement=dict(digest=observation, action="log"))
+        record = dict(candidate_sha256=BUILD, schema=1, checked_utc="2026-12-12T12:01:00+00:00", rule=None,
+                      pack_sha256=binding["inputs"], reader_sha256=binding["reader"], measurements_sha256=None,
+                      seconds=1, question="detection", observations={name:observation}, cases={name:result})
+        def load():
+            return progress_store.build_database(data, history=[("f"*64,record)], binding=binding)
+
+        with closing(load()) as db:
+            self.assertEqual(1, db.execute("SELECT count(*) FROM latest_checks").fetchone()[0])
+            self.assertEqual(("log", observation), tuple(db.execute(
+                "SELECT action,observation_sha256 FROM verification_observations").fetchone()))
+        record["question"] = "prevention"
+        with self.assertRaisesRegex(ValueError, "No matching full test"):
+            load()
+        record["question"] = "detection"
+        data["cases"][SID]["receipts"][BUILD]["verifiedObservation"] = "9"*64
+        with closing(load()) as db:
+            self.assertEqual(0, db.execute("SELECT count(*) FROM latest_checks").fetchone()[0])
+            self.assertEqual(1, db.execute("SELECT count(*) FROM verification_runs").fetchone()[0])
+
     def test_newer_completed_failure_replaces_previous_pass_without_hiding_attempts(self):
         data = view()
         newer = pair("20261211T160000Z-000000000002", failed=1, verdict="command-failed")

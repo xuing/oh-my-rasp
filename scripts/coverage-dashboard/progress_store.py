@@ -327,7 +327,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
             db.execute("UPDATE scenarios SET next_step=? WHERE id=?", (task, key))
         db.executemany("INSERT INTO phases VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", phases)
         for key, document in history:
-            add_verification(db, key, document, current, binding or {}, rows)
+            add_verification(db, key, document, current, binding or {}, rows, catalogue)
         explorer.populate(db, view, rows)
         db.executemany("INSERT INTO rule_sources VALUES(?,?,?,?,?,?)", (
             (name, s["revision"], s["path"], s["line"], s["end_line"], s["content_sha256"])
@@ -423,7 +423,7 @@ def read_verifications(files):
         yield path.stem, json.loads(data)
 
 
-def add_verification(db, key, record, current, report, scenarios):
+def add_verification(db, key, record, current, report, scenarios, catalogue=None):
     """Record partial attempts without using them to advance a full application or advisory verdict."""
     from coverage_data import script_id, valid_sha
 
@@ -431,7 +431,7 @@ def add_verification(db, key, record, current, report, scenarios):
     rule = record["rule"]
     seconds = record["seconds"]
     if (record["candidate_sha256"] != current or record["schema"] != 1
-            or question not in {"rule", "decision", "component", "behavior"}
+            or question not in {"rule", "decision", "component", "behavior", "detection", "prevention"}
             or (rule is not None and not re.fullmatch(r"[a-zA-Z0-9_.+-]{1,128}", rule))
             or not valid_sha(record["pack_sha256"]) or not valid_sha(record["reader_sha256"])
             or type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds <= 50):
@@ -442,6 +442,28 @@ def add_verification(db, key, record, current, report, scenarios):
     same = record["pack_sha256"] == report.get("inputs") and record["reader_sha256"] == report.get("reader")
     if question == "behavior":
         same = same and record["measurements_sha256"] == report.get("measurements")
+    if question in ("detection", "prevention"):
+        observations = record.get("observations", {})
+        if (not observations.keys() <= record["cases"].keys()
+                or not all(valid_sha(h) for h in observations.values())):
+            raise ValueError("Invalid protection record")
+        for name, outcome in record["cases"].items():
+            if not name.startswith("advisory/"):
+                raise ValueError("Not an advisory test")
+            source = (catalogue or {}).get(script_id(name[9:]), {})
+            receipt = source.get("receipts", {}).get(current, {})
+            same = same and receipt.get("verifiedObservation") == observations.get(name)
+            measured = outcome.get("measurement")
+            if measured:
+                action = measured.get("action")
+                if (action not in {"block", "log", "miss"} or not observations.get(name)
+                        or measured.get("digest") != observations[name]):
+                    raise ValueError("Unbound protection record")
+                same = same and action == receipt.get("verifiedAction")
+            if outcome["status"] == "passed":
+                if (not measured or len(outcome["steps"]) != len(stages.STAGES)
+                        or measured["action"] not in (("block", "log") if question == "detection" else ("block",))):
+                    raise ValueError("No matching full test for the recorded outcome")
     db.execute("INSERT INTO verification_runs VALUES(?,?,?,?,?,?,?,?,?,?)", (
         key, timestamp.isoformat(), question, rule, current, record["pack_sha256"], record["reader_sha256"],
         record["measurements_sha256"], seconds, int(same)))
@@ -461,6 +483,10 @@ def add_verification(db, key, record, current, report, scenarios):
                 or (conclusion == "collect_first") != (not states)):
             raise ValueError("Invalid verification steps")
         db.execute("INSERT INTO verification_results VALUES(?,?,?)", (key, case, conclusion))
+        if question in ("detection", "prevention") and result.get("measurement"):
+            action = result["measurement"]
+            db.execute("INSERT INTO verification_observations VALUES(?,?,?,?)",
+                       (key, case, action["digest"], action["action"]))
         for position, step in enumerate(states, 1):
             db.execute("INSERT INTO verification_steps VALUES(?,?,?,?,?)",
                        (key, case, position, step["stage"], step["status"]))

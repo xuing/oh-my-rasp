@@ -95,6 +95,12 @@ CREATE TABLE verification_steps(
   FOREIGN KEY(verification,scenario) REFERENCES verification_results(verification,scenario),
   PRIMARY KEY(verification, scenario, position)
 ) WITHOUT ROWID;
+CREATE TABLE verification_observations(
+  verification TEXT, scenario TEXT, observation_sha256 TEXT NOT NULL,
+  action TEXT NOT NULL CHECK(action IN ('block','log','miss')),
+  FOREIGN KEY(verification,scenario) REFERENCES verification_results(verification,scenario),
+  PRIMARY KEY(verification,scenario)
+) WITHOUT ROWID;
 CREATE VIEW latest_checks AS
 SELECT * FROM (SELECT v.id AS verification,v.checked_utc,v.question,v.rule,v.seconds,r.scenario,s.stage,r.result,
   ROW_NUMBER() OVER(PARTITION BY r.scenario ORDER BY v.checked_utc DESC,v.id DESC,s.position DESC) AS seq
