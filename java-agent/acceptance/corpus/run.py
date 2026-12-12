@@ -229,12 +229,23 @@ def docker_api_for_tests(default: str, socket: Path) -> str:
 def host_budget():
     """Read this checkout's optional measurement budget once, so both arms use the same settings."""
     values = {}
-    for key in ("corpusMemoryMiB", "corpusCpus", "corpusMaxApps"):
+    for key in ("corpusMemoryMiB", "corpusCpus", "corpusMaxApps", "corpusCpuSet"):
         setting = subprocess.run(["git", "config", "--get", "ohmyrasp." + key], cwd=HERE, capture_output=True, text=True)
         if setting.returncode == 1:
             continue
         setting.check_returncode()
         raw = setting.stdout.strip()
+        if key == "corpusCpuSet":
+            # A quota can be exhausted by a short burst on many CPUs. Allow
+            # pinning the same logical CPUs for both arms of a timing check.
+            if not re.fullmatch(r"[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*", raw):
+                fail(f"ohmyrasp.{key} must be a comma-separated list of CPU IDs or ranges")
+            for part in raw.split(","):
+                first, _, last = part.partition("-")
+                if last and int(last) < int(first):
+                    fail(f"ohmyrasp.{key} contains a descending CPU range")
+            values[key] = raw
+            continue
         if not re.fullmatch(r"[1-9][0-9]*", raw):
             fail(f"ohmyrasp.{key} must be a positive integer")
         values[key] = int(raw)
@@ -269,6 +280,8 @@ def budget_docker_args(budget):
         args += ["--memory", memory, "--memory-swap", memory]
     if "corpusCpus" in budget:
         args += ["--cpus", str(budget["corpusCpus"])]
+    if "corpusCpuSet" in budget:
+        args += ["--cpuset-cpus", budget["corpusCpuSet"]]
     return args
 
 

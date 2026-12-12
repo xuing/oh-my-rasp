@@ -233,6 +233,31 @@ class CandidateReportTest(unittest.TestCase):
         self.assertEqual(corpus.budget_jvm_options({"corpusMemoryMiB": 1024, "corpusCpus": 2}),
                          ["-XX:MaxRAM=1024m", "-XX:ActiveProcessorCount=2"])
 
+    def test_cpu_affinity_preserves_the_quota_and_pairs_the_same_cpus(self):
+        def config(cmd, **_kwargs):
+            settings = {"ohmyrasp.corpusCpus": "4", "ohmyrasp.corpusCpuSet": "1-2,6,8"}
+            return subprocess.CompletedProcess(cmd, int(cmd[-1] not in settings), settings.get(cmd[-1], ""))
+
+        with patch.object(corpus.subprocess, "run", side_effect=config):
+            budget = corpus.host_budget.__wrapped__()
+        self.assertEqual(corpus.budget_docker_args(budget), ["--cpus", "4", "--cpuset-cpus", "1-2,6,8"])
+        self.assertEqual(corpus.budget_jvm_options(budget), ["-XX:ActiveProcessorCount=4"])
+        limits = dict(CpusetCpus="1-2,6,8", NanoCpus=4000000000)
+        self.base["container_limits"] = corpus.container_limits({"HostConfig": limits})
+        self.arm["container_limits"] = corpus.container_limits({"HostConfig": dict(limits, CpusetCpus="0-3")})
+        self.assertEqual(self.report("candidate"), (False, "different-container-limits"))
+        self.arm["container_limits"] = self.base["container_limits"]
+        self.assertEqual(self.report("candidate"), (True, "clean"))
+
+    def test_invalid_cpu_affinity_fails_before_container_creation(self):
+        for value in ("", "3-0", "1,", "-1", "0,1 --other", "1-2-3"):
+            def config(cmd, **_kwargs):
+                return subprocess.CompletedProcess(cmd, int(cmd[-1] != "ohmyrasp.corpusCpuSet"), value)
+
+            with self.subTest(value=value), patch.object(corpus.subprocess, "run", side_effect=config), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                corpus.host_budget.__wrapped__()
+
     def test_agent_replaced_during_a_run_is_not_clean(self):
         self.arm["agent_changed"] = True
         self.assertEqual(self.report("candidate"), (False, "agent-changed"))
