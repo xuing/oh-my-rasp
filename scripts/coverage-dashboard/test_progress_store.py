@@ -1,0 +1,231 @@
+"""Current coverage is tied to original observations. Fast tests have separate evidence and scope."""
+from contextlib import closing
+from hashlib import sha256
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import coverage_data
+import progress
+import progress_store
+import stages
+from application_measurements import worker_options
+
+BUILD = "1" * 64
+OLD = "2" * 64
+APP = "reporting"
+SCENARIO = "app-" + APP
+SCRIPT = "sample/java11.sh"
+SID = coverage_data.script_id(SCRIPT)
+ADVISORY = "advisory-" + SID
+RUN = "20261211T120000Z-000000000001"
+
+
+def pair(run=RUN, **fields):
+    ok = dict(xml=True, xmlMatched=True, mismatch=False)
+    return dict(dict(state="complete", run=run, verdict="clean", pairedRequested=True, candidateMatched=True,
+                     raw=True, baseline=5, protected=5, baseFailed=0, failed=0, blocks=0, events=0, starts=1,
+                     rules=[], offline=dict(baseline=ok, block=dict(ok, events=True, eventsMatched=True))), **fields)
+
+
+def view():
+    return dict(updated="2026-12-12T00:00:00+00:00", default=BUILD, apps=[APP], cohorts={BUILD:[APP]},
+                builds={BUILD:{APP:[pair()]}, OLD:{APP:[pair(blocks=17)]}}, supplemental={},
+                cases={SID:dict(title="Example", product="sample", receipts={OLD:dict(last=["passed"])})},
+                layerReports={BUILD:dict(reportSha="a"*64,rows={
+                    SCENARIO:dict(kind="app", label=APP),
+                    ADVISORY:dict(kind="advisory", label="sample", targets=["CVE-2000-1234"])})})
+
+
+def read(data):
+    with closing(progress_store.build_database(data)) as db:
+        return progress_store.project(db)
+
+
+class ProgressTest(unittest.TestCase):
+    def test_newer_completed_failure_replaces_previous_pass_without_hiding_attempts(self):
+        data = view()
+        newer = pair("20261211T160000Z-000000000002", failed=1, verdict="command-failed")
+        data["builds"][BUILD][APP].append(newer)
+        item = read(data)
+        row = item["scenarios"][SCENARIO]
+        self.assertEqual("changed", row["status"])
+        self.assertEqual(2, len(row["attempts"]))
+        self.assertEqual(SCENARIO, item["queue"][0])
+        self.assertEqual(0, item["totals"]["applications"]["blocks"])
+        self.assertEqual(0, item["totals"]["vulnerabilities"]["complete"])
+        self.assertEqual(list(stages.STAGES), [s["stage"] for s in row["stages"]])
+        self.assertNotIn(OLD, json.dumps(item))
+
+    def test_shared_failure_and_partial_results_do_not_become_false_positive_counts(self):
+        data = view()
+        data["builds"][BUILD][APP] = [pair(baseFailed=1,failed=1)]
+        row = read(data)["scenarios"][SCENARIO]
+        self.assertEqual("matched", row["status"])
+        self.assertIn("两组", row["note"])
+        data["builds"][BUILD] = {}
+        data["supplemental"] = {BUILD:{APP:[pair(blocks=1,events=3, rules=[
+            dict(id="test_rule",action="log",count=2),dict(id="other",action="block",count=1)])]}}
+        result = read(data)
+        self.assertEqual("blocked_unexpected", result["scenarios"][SCENARIO]["status"])
+        apps = result["totals"]["applications"]
+        self.assertEqual((0,1,1,2),tuple(apps[k] for k in ["complete","partial","blocks","alerts"]))
+        self.assertEqual("pending",result["scenarios"][SCENARIO]["stages"][-1]["status"])
+
+    def test_current_missing_or_damaged_inputs_never_acquire_credit(self):
+        for update in (dict(candidateMatched=False),dict(starts=0),dict(offline=None),dict(raw=False),
+                       dict(verdict="different-agent"), dict(state="interrupted"), dict(verdict="different-image"),
+                       dict(verdict="not-run"), dict(verdict=None), dict(verdict="baseline-too-small"),
+                       dict(verdict="incomplete-test-steps"), dict(protected=-1), dict(starts=True)):
+            data = view()
+            data["builds"][BUILD][APP] = [pair(**update)]
+            self.assertEqual(0, read(data)["totals"]["applications"]["complete"])
+        data = view()
+        data["builds"][BUILD][APP].append(pair("20261212T201100Z-000000000003",state="collecting",
+                                              liveStage="protected", protected=None))
+        row = read(data)["scenarios"][SCENARIO]
+        self.assertEqual(("protected",1), (row["running"],row["has_full"]))
+        data["builds"][BUILD][APP][-1].update(state="complete", raw=False)
+        row = read(data)["scenarios"][SCENARIO]
+        self.assertEqual(("review", 0, 2), (row["status"], row["has_full"], len(row["attempts"])))
+
+    def test_a_summary_status_cannot_establish_detection_or_prevention(self):
+        data = view()
+        case = data["cases"][SID]
+        receipt = dict(last=["passed"],latest="20261212T080000Z")
+        case["receipts"][BUILD] = receipt
+        self.assertEqual("review", read(data)["scenarios"][ADVISORY]["status"])
+        for action,status in [("block","blocked"),("log","detected"),("miss","missed")]:
+            receipt.update(verifiedAction=action, verifiedRules=["test_rule"])
+            self.assertEqual(status,read(data)["scenarios"][ADVISORY]["status"])
+            self.assertEqual(1,read(data)["totals"]["vulnerabilities"]["complete"])
+        case["boundary"]=True
+        self.assertEqual(0,read(data)["totals"]["vulnerabilities"]["complete"])
+
+    def test_unsuccessful_subset_cannot_inherit_a_passing_hook_check(self):
+        data = view()
+        data["supplemental"] = {BUILD: {APP: [pair("20261212T160000Z-000000000002",
+                                                    verdict="baseline-too-small")]}}
+        data["layerReports"][BUILD]["rows"][SCENARIO]["layers"] = {
+            name: dict(status="equal", comparisons=1, differences=0, sources={source: 1}, rules=[])
+            for name, source in [("detector", "control"), ("policy", "finding"), ("hook", "servlet")]}
+        row = read(data)["scenarios"][SCENARIO]
+        self.assertEqual("unknown", row["stages"][2]["status"])
+        self.assertEqual(("matched", 1, 0), (row["status"], row["has_full"], row["has_partial"]))
+
+    def test_observation_binds_current_source_run_rules_and_explicit_result(self):
+        metadata = {SCRIPT:dict(scriptSha="c"*64,rules=["test_rule"])}
+        doc = dict(schema=1,run_id="20261212T080000Z",agent_sha256=BUILD,script=SCRIPT,script_sha256="c"*64,
+                   baseline_confirmed=True,protected_step_completed=True,events_complete=True,prevented=True,
+                   events=[dict(phase="test",algorithm="alias",action="block",secret="PRIVATE")])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = root / "observations"
+            directory.mkdir()
+            def load(**updates):
+                raw = json.dumps(doc | updates).encode()
+                digest = sha256(raw).hexdigest()
+                (directory / (digest + ".json")).write_bytes(raw)
+                summary = root / "summary.json"
+                summary.write_text(json.dumps(dict(meta=dict(run_id=doc["run_id"]),results=[
+                    dict(script=SCRIPT,status="passed",agent_sha256=BUILD,protection_sha256=digest)])))
+                result, errors = coverage_data.case_evidence(metadata,[summary],{},{"alias":"test_rule"})
+                self.assertNotIn("PRIVATE",json.dumps(result))
+                return result[SID]["receipts"][BUILD],errors
+            receipt, errors = load()
+            self.assertEqual((0,"block"),(errors,receipt["verifiedAction"]))
+            for bad in (dict(agent_sha256=OLD), dict(script_sha256="d"*64),dict(baseline_confirmed=False),
+                        dict(events_complete=False),dict(prevented=False),dict(run_id="another"),
+                        dict(events=[dict(action="block",phase="setup",algorithm="alias")])):
+                receipt, errors = load(**bad)
+                self.assertNotIn("verifiedAction",receipt)
+                self.assertTrue(errors)
+
+    def test_rebuild_and_resume_from_database_excludes_outdated_checks(self):
+        data = view()
+        binding = dict(reader="a"*64,inputs="b"*64,measurements="c"*64)
+        run = dict(candidate_sha256=BUILD,reader_sha256=binding["reader"],pack_sha256=binding["inputs"],
+                   measurements_sha256=binding["measurements"],schema=1,question="rule",rule="test_rule",
+                   seconds=1.25,checked_utc="2026-12-12T11:20:00+00:00",
+                   cases={"advisory/"+SCRIPT:dict(status="passed",steps=[dict(stage="examples",status="equal")])})
+        old = dict(run,reader_sha256="9"*64,checked_utc="2026-12-12T15:00:00+00:00")
+        with tempfile.TemporaryDirectory() as tmp, closing(progress_store.build_database(
+                data,history=[("f"*64,run),("e"*64,old)],binding=binding)) as db:
+            path=Path(tmp)/"progress.sqlite3"
+            path.write_bytes(db.serialize())
+            self.assertEqual(2,db.execute("SELECT COUNT(*) FROM verification_runs").fetchone()[0])
+            result=progress.read(path,case="CVE-2000-1234")
+            self.assertEqual(run["checked_utc"], result["items"][0]["latestCheck"]["checked_utc"])
+            self.assertEqual(0,result["totals"]["vulnerabilities"]["complete"])
+            self.assertEqual("ok", db.execute("PRAGMA integrity_check").fetchone()[0])
+
+    def test_old_markdown_cannot_turn_a_case_into_a_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            (repo/"docs").mkdir()
+            (repo/"docs/stale.md").write_text("CVE-2020-1234 passed")
+            path = repo/"java-agent/acceptance/vulhub"/SCRIPT
+            path.parent.mkdir(parents=True)
+            path.write_text("# CVE-2021-2345")
+            targets, _, cases = coverage_data.scenario_catalogue(repo,{})
+            self.assertIn(SCRIPT,cases)
+            self.assertEqual({"CVE-2021-2345"},set(targets))
+
+    def test_active_scripts_determine_coverage_even_before_the_report_is_updated(self):
+        data = view()
+        data["cases"] = {
+            "added": dict(product="new", targets=["CVE-2000-1234"]),
+            "old": dict(product="old", legacy=True, boundary=True),
+            "setup": dict(product="waiting", boundary=True)}
+        report = read(data)
+        self.assertEqual({SCENARIO, "advisory-added", "advisory-setup"}, set(report["scenarios"]))
+        self.assertEqual(2, report["totals"]["vulnerabilities"]["total"])
+        self.assertEqual(0, report["totals"]["vulnerabilities"]["replayed"])
+        self.assertIn("保存数据", report["scenarios"]["advisory-added"]["next_step"])
+        data["layerReports"] = {}
+        self.assertEqual(2, read(data)["totals"]["vulnerabilities"]["total"])
+
+    def test_no_input_records_a_decision_without_inventing_a_test(self):
+        binding = dict(reader="a"*64, inputs="b"*64, measurements="c"*64)
+        entry = dict(candidate_sha256=BUILD, reader_sha256=binding["reader"], pack_sha256=binding["inputs"],
+                     measurements_sha256=binding["measurements"], schema=1, question="behavior", rule=None,
+                     seconds=0.12, checked_utc="2026-12-12T12:01:00+00:00",
+                     cases={"advisory/"+SCRIPT: dict(status="collect_first", steps=[])})
+        with closing(progress_store.build_database(view(), history=[("f"*64,entry)], binding=binding)) as db:
+            self.assertEqual(0, db.execute("SELECT count(*) FROM verification_steps").fetchone()[0])
+            row = progress_store.project(db)["scenarios"][ADVISORY]
+            self.assertEqual("collect_first", row["latestCheck"]["result"])
+            self.assertIsNone(row["latestCheck"]["stage"])
+            self.assertFalse(row["has_full"])
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_alert_times_are_bound_to_a_run_without_discounting_alerts(self):
+        data = view()
+        data["builds"][BUILD][APP] = [pair(events=3, verdict="recorded-only",
+                                         rules=[dict(id="r", action="log", count=3)])]
+        layer = data["layerReports"][BUILD]["rows"][SCENARIO]
+        start = 1797000000000
+        roles = worker_options.summarize("block", [
+            f"5\t{start-100}\tother\ttrue\tfalse\ttrue",
+            f"42\t{start+20}\tgradle-test\ttrue\tfalse\ttrue",
+            f"43\t{start}\tofbiz-test\ttrue\tfalse\ttrue"])
+        events = [json.dumps(dict(action="log", timestamp=t, secret="PRIVATE")) for t in (start-1, start, None)]
+        events.append(json.dumps(dict(action="block", timestamp=start)))
+        timing = worker_options.alert_timing(events, roles)
+        self.assertEqual(dict(before=1, later=1, unknown=1, first_worker_ms=start), timing)
+        self.assertIsNone(worker_options.alert_timing(events, {}))
+        self.assertIsNone(worker_options.alert_timing(events, dict(roles, mismatched_workers=1)))
+        self.assertIsNone(worker_options.alert_timing(events + ["{"], roles))
+        for run, count in [(RUN, 1), (RUN+"x", 0)]:
+            layer["alertTiming"] = dict(timing, run=run)
+            report = read(data)
+            totals = report["totals"]["applications"]
+            self.assertEqual(3, totals["alerts"])
+            self.assertEqual(count, totals["before_tests"])
+            self.assertEqual(count, totals["after_start"])
+            self.assertEqual(3-count*2, totals["unknown_time"])
+            self.assertNotIn("PRIVATE", json.dumps(report))
+            self.assertIn("告警", report["scenarios"][SCENARIO]["next_step"])
+        layer["alertTiming"] = dict(timing, run=RUN, before=4)
+        self.assertNotIn("alertTiming", read(data)["scenarios"][SCENARIO])

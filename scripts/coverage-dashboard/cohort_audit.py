@@ -245,6 +245,13 @@ class CohortAudit:
                     )
                 )
                 if not reason:
+                    # A retry is visible in attempts immediately. Keep the last completed
+                    # comparison (including failures) until the new attempt finishes.
+                    prior = meta_by_run.get(selected.get(n), {})
+                    if (meta["state"] == "collecting" and prior.get("state") == "complete"
+                            and all(prior["phases"].get(n + "/" + arm, {}).get("summary_present")
+                                    for arm in SIDES)):
+                        continue
                     selected[n] = run
                     meta_by_run[run] = meta
         verifier = evidence.verifier_sha256()

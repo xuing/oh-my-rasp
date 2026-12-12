@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Read the current dashboard's SQL results in the terminal. The database is opened read-only."""
+import argparse
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+import sys
+
+import progress_store
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import project_storage
+
+TITLES = {"vulnerabilities": "漏洞防护", "applications": "正常应用"}
+STAGES = {"examples": "基础样例", "recordings": "历史数据", "components": "局部测试", "full": "完整测试"}
+RESULTS = {"matched": "结果一致", "blocked_unexpected": "有拦截，待核实", "changed": "有差异",
+           "pending": "未验证", "failed": "测试失败", "review": "需核对", "baseline": "无防护时失败",
+           "blocked": "已拦截", "detected": "已检出", "missed": "未检出", "equal": "符合预期",
+           "no-input": "缺数据", "unknown": "需核对"}
+
+
+def tree(rows):
+    for row in rows:
+        state = RESULTS.get(row["status"], "需核对")
+        title = row["product"] if row["title"] == row["product"] else row["product"] + " · " + row["title"]
+        yield "  " + title + "  " + state + ("  " + row["next_step"] if row["next_step"] else "")
+        if row["note"]:
+            yield "    " + row["note"]
+        if row.get("alertTiming"):
+            timing = row["alertTiming"]
+            yield f"    完整测试告警　测试进程启动前 {timing['before']} 次，启动后 {timing['later']} 次，时间未知 {timing['unknown']} 次"
+        for step in row["stages"]:
+            yield "    " + STAGES[step["stage"]] + "  " + RESULTS.get(step["status"], "需核对")
+
+
+def read(path, goal=None, next_only=False, case=None):
+    with closing(sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA trusted_schema=OFF")
+        if db.execute("PRAGMA application_id").fetchone()[0] != progress_store.DATABASE_ID:
+            raise ValueError("不是本项目的测试数据库")
+        result = progress_store.project(db)
+        metadata = dict(db.execute("SELECT * FROM snapshot").fetchone())
+    entries = result["scenarios"]
+    keys = result["queue"] if next_only else entries.keys()
+    rows = [entries[k] for k in keys if (not goal or entries[k]["goal"] == goal) and
+            (not case or k == case or case in entries[k]["targets"])]
+    if case and not rows:
+        raise ValueError("没有匹配的测试")
+    return dict(snapshot=metadata, totals=result["totals"], items=rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database", type=Path, default=project_storage.project_path("dashboard") / "progress.sqlite3")
+    parser.add_argument("--goal", choices=TITLES)
+    parser.add_argument("--case", help="Scenario ID or CVE")
+    parser.add_argument("--next", action="store_true", help="List unfinished work first")
+    parser.add_argument("--tree", action="store_true", help="Show each test stage")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    result = read(args.database, args.goal, args.next, args.case)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+        return
+    print("更新时间", result["snapshot"]["updated"])
+    for goal, title in TITLES.items():
+        counts = result["totals"].get(goal)
+        if args.case and not any(it["goal"] == goal for it in result["items"]):
+            continue
+        if not counts or args.goal and args.goal != goal:
+            continue
+        print(f"{title}　完整测试 {counts['complete']} / {counts['total']}")
+        if goal == "applications":
+            print(f"  仅局部测试 {counts['partial']}　拦截 {counts['blocks']} 次　告警 {counts['alerts']} 次　结果有差异 {counts['changed']} 个")
+            if counts.get("before_tests") or counts.get("after_start"):
+                print(f"  告警时间　首个已记录的测试进程启动前 {counts['before_tests']} 次，启动后 {counts['after_start']} 次，时间未知 {counts['unknown_time']} 次")
+        elif counts["complete"]:
+            print(f"  已检测 {counts['detected']}　已拦截 {counts['prevented']}　未检测 {counts['missed']}")
+        else:
+            print("  还没有当前版本的完整检测记录，无法判断检出率。")
+        if goal == "vulnerabilities" and counts.get("replayed"):
+            print(f"  使用历史数据检查，{counts['replayed']} 个场景符合预期。完整测试单独统计。")
+        rows = [r for r in result["items"] if r["goal"] == goal]
+        if args.tree or args.case:
+            for line in tree(rows):
+                print(line)
+        elif args.next:
+            for r in rows:
+                print(" ", r["id"], r["title"], r["next_step"])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        sys.exit(str(exc))

@@ -37,6 +37,7 @@ def combine(results, changes, classifier, servlet):
         sources = Counter(measured.get("sources", {}))
         labels = list(measured.get("rules", []))
         changed = len(measured.get("changed", []))
+        failures = Counter(measured.get("failed_sources", {}))
         row["gaps"] = measured.get("gaps", {})
         if measured:
             row["classifier_changed_inputs"] = measured["changed"]
@@ -45,13 +46,17 @@ def combine(results, changes, classifier, servlet):
         if smoke.get("comparisons"):
             sources["smoke"] = smoke["comparisons"]
             changed += smoke["changed"]
+            failures["smoke"] += smoke["changed"]
             labels.append("request_default_credential")
         controls = row.get("request_rule_controls")
         if controls:
             sources["rule-control"] = sum(sum(counts.values()) for counts in controls["rules"].values())
             labels.extend(controls["rules"])
             changed += len(controls["failed"])
+            failures["rule-control"] += len(controls["failed"])
         detector = layer(sources, changed, labels)
+        if changed and sum(failures.values()) == changed:
+            detector["failedSources"] = {k: n for k, n in failures.items() if n}
         sources, labels, changed = {}, [], 0
         reads = row.get("archive_read_hook")
         if reads:
@@ -189,6 +194,8 @@ def summary(report):
     view = {key: report[key] for key in ("gate", "candidate_sha256", "pack_sha256", "seconds", "layer_counts",
                                         "behavior_counts", "replay_counts", "timings")}
     view["cases"] = len(rows)
+    if "stage" in report:
+        view.update(stage=report["stage"], stage_counts=report["stage_counts"])
     view["classifier_inputs"] = report["classifiers"].get("distinct_inputs", 0)
     additional = [sample for row in rows.values() for sample in row.get("measured_samples", {}).values()]
     if additional:

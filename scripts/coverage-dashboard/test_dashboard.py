@@ -9,7 +9,7 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from coverage_data import DashboardData, case_evidence, ledger, script_id
+from coverage_data import DashboardData, case_evidence, scenario_catalogue, script_id
 from server import ROOT, Snapshots, ThreadingHTTPServer, handler
 
 CANDIDATE = "1" * 64
@@ -29,18 +29,11 @@ class DashboardTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def test_shared_rows_and_unbound_history(self):
-        page = self.root / "docs/development/vulhub-coverage.md"
-        page.parent.mkdir(parents=True)
-        page.write_text("""## Source Path Coverage Matrix
-- [x] `sample/CVE-2020-1000/README.md`
-## Covered Targets
-### Sample
-- [x] CVE-2020-1000 / CVE-2020-2000 (`alias_a`, `rule_b`, `acceptance/vulhub/sample/java11.sh`)
-- [x] CVE-2020-1000 (`acceptance/vulhub/sample/java7-legacy.sh`)
-""")
-        targets, groups, scripts = ledger(
-            self.root, {"alias_a": "rule_a", "rule_b": "rule_b"}, {}
-        )
+        directory = self.root / "java-agent/acceptance/vulhub/sample"
+        directory.mkdir(parents=True)
+        (directory / "java11.sh").write_text("# CVE-2020-1000 CVE-2020-2000\n# alias_a rule_b\n")
+        (directory / "java7-legacy.sh").write_text("# CVE-2020-1000\n")
+        targets, groups, scripts = scenario_catalogue(self.root, {"alias_a": "rule_a", "rule_b": "rule_b"})
         group = targets["CVE-2020-2000"]["groups"][0]
         self.assertEqual(groups[group]["ids"], ["CVE-2020-1000", "CVE-2020-2000"])
         self.assertEqual(groups[group]["rules"], ["rule_a", "rule_b"])

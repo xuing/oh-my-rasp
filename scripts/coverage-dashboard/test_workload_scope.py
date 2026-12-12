@@ -37,13 +37,13 @@ class WorkloadTests(unittest.TestCase):
             write(folder / "tika-local-dtd/comparison.json", {})
             data = DashboardData(ROOT, root, [])
             ordinary = data.build(data.inputs()[1])
-            self.assertFalse(any("交接规则用例清单" in w for w in ordinary["warnings"]))
+            self.assertFalse(any("规则测试清单" in w for w in ordinary["warnings"]))
             # A partial catalogue or CI claim must still reach the verifier.
             for name in ("catalogue-incomplete.json", "hosted-rule-cases-1.json"):
                 claim = folder / name
                 write(claim, {})
                 partial = data.build(data.inputs()[1])
-                self.assertTrue(any("交接规则用例清单" in w for w in partial["warnings"]))
+                self.assertTrue(any("规则测试清单" in w for w in partial["warnings"]))
                 claim.unlink()
 
     def test_candidate_pin_and_supplemental_rule_evidence_are_separate(self):
@@ -193,7 +193,7 @@ class WorkloadTests(unittest.TestCase):
             broken = data.build(sources)
             self.assertFalse(broken["builds"][SHA])
             self.assertFalse(broken["supplemental"].get(SHA))
-            self.assertTrue(any("指纹" in w for w in broken["warnings"]))
+            self.assertTrue(any("测试配置缺失或内容已变化" in w for w in broken["warnings"]))
 
             archived = root / "jvm-evidence" / selected
             run_meta = json.loads((archived / "run.json").read_bytes())

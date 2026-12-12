@@ -129,22 +129,26 @@ def freeze(args, application, read_bound, sample_records):
     if args.cohort:
         read_bound(args.cohort, ledger["cohort_source_sha256"])
         samples = sample_records(target, args.cohort, recipe, ledger, digest, None)
-    reader = cohort_audit.digest(worker_options.DRIVER.read_bytes())
+    reader = worker_options.reader_digest()
     for key, record in (cases | samples).items():
         if not record["paired"]:
             continue
         old = prior.get(key, {})
-        if (old.get("receipt_sha256") == record["receipt_sha256"] and old.get("run") == record["run"]
-                and old["phase_sha256"] == record["phase_sha256"] and old["worker_options"]["reader_sha256"] == reader):
-            record["worker_options"] = old["worker_options"]
+        previous_pair = (old.get("receipt_sha256") == record["receipt_sha256"] and old.get("run") == record["run"]
+                         and old["phase_sha256"] == record["phase_sha256"])
+        if previous_pair:
             if "gradle_identities" in old:
                 record["gradle_identities"] = old["gradle_identities"]
+        if previous_pair and old["worker_options"]["reader_sha256"] == reader:
+            record["worker_options"] = old["worker_options"]
         else:
             name = key.split("/")[1]
             run = target.parents[1] / "jvm-evidence" / record["run"]
             meta = json.loads((run / "run.json").read_bytes())
             phases = {name + "/" + arm: value for arm, value in record["phase_sha256"].items()}
             record["worker_options"] = worker_options.inspect(args.java, run, name, meta, phases)
+    if worker_options.reader_digest() != reader:
+        raise ValueError("Worker analysis changed during collection")
     snapshot = dict(schema=1, reference_sha256=digest, basis_ledger_sha256=basis,
                     application_ledger_sha256=cohort_audit.digest(ledger_bytes), cases=cases, samples=samples)
     validate(snapshot, fixture, digest)

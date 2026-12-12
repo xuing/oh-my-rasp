@@ -1,0 +1,102 @@
+-- The current test plan, with one row for every available attempt on this build.
+PRAGMA user_version = 3;
+PRAGMA foreign_keys = ON;
+CREATE TABLE snapshot(
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  build TEXT, report TEXT, measured_at TEXT, updated TEXT NOT NULL
+);
+CREATE TABLE scenarios(
+  id TEXT PRIMARY KEY,
+  goal TEXT NOT NULL CHECK(goal IN ('vulnerabilities','applications')),
+  product TEXT NOT NULL, runtime TEXT NOT NULL, title TEXT NOT NULL,
+  boundary INTEGER NOT NULL, running TEXT, status TEXT NOT NULL,
+  has_full INTEGER NOT NULL, has_partial INTEGER NOT NULL,
+  blocked INTEGER NOT NULL, logged INTEGER NOT NULL,
+  tests INTEGER NOT NULL, baseline_failed INTEGER NOT NULL, protected_failed INTEGER NOT NULL,
+  note TEXT, next_step TEXT NOT NULL, collection TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE targets(
+  scenario TEXT REFERENCES scenarios(id), target TEXT, PRIMARY KEY(scenario,target)
+) WITHOUT ROWID;
+CREATE TABLE stages(
+  scenario TEXT REFERENCES scenarios(id), position INTEGER NOT NULL,
+  stage TEXT NOT NULL CHECK(stage IN ('examples','recordings','components','full')),
+  status TEXT NOT NULL, checks INTEGER NOT NULL, differences INTEGER NOT NULL,
+  PRIMARY KEY(scenario,stage)
+) WITHOUT ROWID;
+CREATE TABLE rules(
+  scenario TEXT REFERENCES scenarios(id), stage TEXT, rule TEXT, source TEXT,
+  occurrences INTEGER NOT NULL, PRIMARY KEY(scenario,stage,rule,source)
+) WITHOUT ROWID;
+CREATE TABLE experiments(
+  scenario TEXT REFERENCES scenarios(id), run TEXT, scope TEXT, selected INTEGER, verified INTEGER,
+  state TEXT, verdict TEXT, runtime TEXT, started TEXT, test_definition TEXT,
+  baseline_tests INTEGER, protected_tests INTEGER, baseline_failed INTEGER, protected_failed INTEGER,
+  blocks INTEGER, events INTEGER, starts INTEGER,
+  PRIMARY KEY(scenario,run,scope)
+) WITHOUT ROWID;
+CREATE TABLE phases(
+  run TEXT, app TEXT, arm TEXT, duration REAL, tests INTEGER, passed INTEGER, failed INTEGER,
+  skipped INTEGER, jvm_starts INTEGER, event_count INTEGER, blocks INTEGER,
+  recording_count INTEGER, jvms INTEGER, image TEXT, manifest TEXT,
+  PRIMARY KEY(run,app,arm)
+) WITHOUT ROWID;
+CREATE TABLE alert_timing(
+  scenario TEXT PRIMARY KEY REFERENCES scenarios(id), run TEXT NOT NULL, first_worker_ms INTEGER NOT NULL,
+  before INTEGER NOT NULL, later INTEGER NOT NULL, unknown INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE test_sources(
+  scenario TEXT REFERENCES scenarios(id), stage TEXT, source TEXT, checks INTEGER,
+  PRIMARY KEY(scenario,stage,source)
+) WITHOUT ROWID;
+CREATE TABLE verification_runs(
+  id TEXT PRIMARY KEY, checked_utc TEXT NOT NULL, question TEXT NOT NULL, rule TEXT,
+  build TEXT NOT NULL, inputs TEXT NOT NULL, reader TEXT NOT NULL, measurements TEXT,
+  seconds REAL NOT NULL, current_inputs INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE verification_results(
+  verification TEXT REFERENCES verification_runs(id), scenario TEXT REFERENCES scenarios(id),
+  result TEXT NOT NULL,
+  PRIMARY KEY(verification,scenario)
+) WITHOUT ROWID;
+CREATE TABLE verification_steps(
+  verification TEXT, scenario TEXT, position INTEGER NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL,
+  FOREIGN KEY(verification,scenario) REFERENCES verification_results(verification,scenario),
+  PRIMARY KEY(verification, scenario, position)
+) WITHOUT ROWID;
+CREATE VIEW latest_checks AS
+SELECT * FROM (SELECT v.id AS verification,v.checked_utc,v.question,v.rule,v.seconds,r.scenario,s.stage,r.result,
+  ROW_NUMBER() OVER(PARTITION BY r.scenario ORDER BY v.checked_utc DESC,v.id DESC,s.position DESC) AS seq
+  FROM verification_runs v JOIN verification_results r ON v.id=r.verification
+  LEFT JOIN verification_steps s ON r.verification=s.verification AND r.scenario=s.scenario
+  WHERE v.current_inputs=1) WHERE seq=1;
+CREATE INDEX rules_by_rule ON rules(rule,stage);
+CREATE INDEX by_goal ON scenarios(goal,status);
+CREATE VIEW stage_totals AS
+SELECT goal, stage, COUNT(*) AS total, SUM(checks>0) AS checked,
+       SUM(t.status IN ('equal','matched','blocked','detected')) AS matched,
+       SUM(t.status IN ('changed','blocked_unexpected','missed')) AS changed
+FROM stages t JOIN scenarios s ON s.id=t.scenario GROUP BY goal,stage;
+CREATE VIEW totals AS
+SELECT goal, COUNT(*) AS total, SUM(has_full) AS complete,
+       (SELECT matched FROM stage_totals WHERE stage='recordings' AND goal=scenarios.goal) AS replayed,
+       SUM(has_partial AND NOT has_full) AS partial,
+       SUM(NOT has_full AND NOT has_partial) AS unmeasured,
+       SUM(status='blocked') AS prevented,
+       SUM(status IN ('blocked','detected')) AS detected,
+       SUM(status='missed') AS missed, SUM(status='changed') AS changed,
+       SUM(status='matched' AND has_full) AS matched, SUM(collection='collected') AS captured, SUM(status='baseline') AS baseline,
+       SUM(status='review') AS review, SUM(status='blocked_unexpected') AS unexpected, SUM(blocked) AS blocks,
+       SUM(logged) AS alerts, SUM(logged>0) AS alerted_apps, SUM(tests) AS tests,
+       SUM(COALESCE(before,0)) AS before_tests,
+       SUM(COALESCE(later,0)) AS after_start,
+       SUM(logged-COALESCE(before,0)-COALESCE(later,0)) AS unknown_time,
+       SUM(running IS NOT NULL AND running<>'queued') AS active, SUM(running IS 'queued') AS queued
+FROM scenarios LEFT JOIN alert_timing ON id=scenario GROUP BY goal;
+CREATE VIEW work_queue AS
+SELECT id,goal,product,title,running,status,next_step,
+       CASE WHEN status IN ('changed','missed','blocked_unexpected') THEN 0
+            WHEN status IN ('baseline','review','failed') THEN 1
+            WHEN logged>0 THEN 2 WHEN running IS NOT NULL THEN 3
+            WHEN has_partial THEN 4 ELSE 5 END AS priority
+FROM scenarios WHERE next_step <> '' ORDER BY priority,product,id;

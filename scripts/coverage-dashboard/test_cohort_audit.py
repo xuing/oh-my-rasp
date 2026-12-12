@@ -169,6 +169,20 @@ class CohortTest(unittest.TestCase):
             list((worker.checks / "cohort-history").glob("application-set-*.json"))
         )
 
+    def test_retry_keeps_last_completed_pair_visible_until_it_finishes(self):
+        old = self.archive(0)
+        info = json.loads((old / "run.json").read_bytes())
+        info["phases"] = {"demo/" + arm: {"summary_present": True} for arm in ("baseline", "block")}
+        (old / "run.json").write_bytes(encode(info))
+        new = self.archive(1, state="collecting")
+        _, _, selected, attempts, _ = self.worker.plan(self.initial)
+        self.assertEqual(selected["demo"], old.name)
+        self.assertEqual([entry["run"] for entry in attempts["demo"]], [old.name, new.name])
+        info = json.loads((new / "run.json").read_bytes())
+        info["state"] = "complete"
+        (new / "run.json").write_bytes(encode(info))
+        self.assertEqual(self.worker.plan(self.initial)[2]["demo"], new.name)
+
     def test_real_offline_replay_trigger_scope_and_lock(self):
         a = self.archive(0)
         with patch.object(evidence, "offline", wraps=evidence.offline) as verify:

@@ -113,6 +113,22 @@ class LayerViewTest(unittest.TestCase):
         self.store.refresh()
         return json.loads(self.store.snapshot[1])
 
+    def test_database_rebuild_agrees_with_page_and_protects_unrelated_files(self):
+        import progress
+        path = self.project / "progress.sqlite3"
+        self.store.database = path
+        expected = self.snapshot()["progress"]
+        result = progress.read(path)
+        self.assertEqual(expected["totals"], result["totals"])
+        self.assertEqual(list(expected["scenarios"].values()), result["items"])
+        path.unlink()
+        self.assertEqual(self.snapshot()["progress"], expected)
+        self.assertTrue(path.is_file())
+        path.write_bytes(b"unrelated")
+        with self.assertRaisesRegex(ValueError, "unrelated database"):
+            self.store.refresh()
+        self.assertEqual(path.read_bytes(), b"unrelated")
+
     def test_only_setup_receipts_with_no_inputs_are_labeled(self):
         self.seed["cases"][self.case]["historical_runner"] = {"setup_output_verified": True}
         self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
@@ -175,7 +191,9 @@ class LayerViewTest(unittest.TestCase):
         self.assertEqual(self.snapshot()["default"], latest)
         save(pointer, {"schema": 1, "report_sha256": "a"*64})
         fallback = self.snapshot()
-        self.assertEqual(fallback["default"], self.sha)
+        self.assertEqual(fallback["default"], latest)
+        self.assertFalse(fallback["layerReports"])
+        self.assertNotIn(self.sha, json.dumps(fallback))
         self.assertTrue(any("快速验收" in s for s in fallback["warnings"]))
 
     def test_only_consistent_health_read_counts_are_exposed(self):

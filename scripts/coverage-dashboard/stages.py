@@ -1,0 +1,86 @@
+"""Ordered test stages. A successful check never establishes a result for a later stage."""
+from collections import Counter
+
+STAGES = ("examples", "recordings", "components", "full")
+EXAMPLES = frozenset({"control", "test-class", "rule-control"})
+RECORDINGS = frozenset({"archived-event", "archive-read", "test-resource", "smoke"})
+MATCHED = frozenset({"clean", "recorded-only", "matched-tests-different-labels"})
+COMPARABLE = MATCHED | {"detections", "different-outcomes", "differs", "different-repetitions",
+                        "uncompared-tests", "command-failed"}
+
+
+def classifier_sources(stage):
+    if stage is None:
+        return EXAMPLES | RECORDINGS
+    if stage == "examples":
+        return EXAMPLES
+    if stage == "recordings":
+        return RECORDINGS
+    return frozenset()
+
+
+def split(row):
+    """Count actual comparisons once. Legacy mixed failures cannot be assigned to a passing stage."""
+    layers = row["layers"]
+    detector, policy, hooks = (layers[k] for k in ("detector", "policy", "hook"))
+    sources = detector["sources"]
+    if set(sources) - EXAMPLES - RECORDINGS:
+        raise ValueError("Unknown input source in the test plan")
+    results = {}
+    for name, allowed in (("examples", EXAMPLES), ("recordings", RECORDINGS)):
+        inputs = sum(n for k, n in sources.items() if k in allowed)
+        n, failed, unknown = inputs, 0, False
+        if inputs and detector["differences"]:
+            by_source = detector.get("failedSources")
+            if by_source is not None:
+                failed = sum(n for k, n in by_source.items() if k in allowed)
+            elif inputs == detector["comparisons"]:
+                failed = detector["differences"]
+            else:
+                unknown = True
+        if name == "recordings":
+            n += policy["comparisons"]
+            failed += policy["differences"]
+            unknown |= policy["status"] == "unknown-rule"
+        status = "changed" if failed else "unknown" if unknown else "equal" if n else "no-input"
+        results[name] = dict(status=status, comparisons=n, differences=failed)
+    results["components"] = {key: hooks[key] for key in ("status", "comparisons", "differences")}
+    return results
+
+
+def status(row, stage):
+    if stage == "full":
+        verdict = row["behavior"]
+        if verdict == "unverified":
+            return "no-input"
+        return "equal" if verdict in MATCHED else "changed"
+    return split(row)[stage]["status"]
+
+
+def counts(rows, stage):
+    return dict(Counter(status(row, stage) for row in rows.values()))
+
+
+def exit_code(result):
+    if result.get("changed"):
+        return 1
+    return 0 if result.get("equal") and set(result) == {"equal"} else 2
+
+
+def capture(case, row):
+    """Tell a prior complete collection apart from a narrower test or a setup-only run."""
+    if case.startswith("app/"):
+        if (row.get("paired") and row.get("receipt_sha256")
+                and set(row.get("phase_sha256") or {}) == {"baseline", "block"}
+                and row.get("status") in COMPARABLE):
+            return "collected"
+        old = row.get("historical_application") or {}
+        if old.get("same_test_command") and old.get("summary_sha256") and old.get("events_sha256"):
+            return "collected"
+        return "different" if old else "missing"
+    old = row.get("historical_runner") or {}
+    if old.get("setup_output_verified"):
+        return "setup"
+    if old.get("fingerprint") and old.get("jar_sha256") and row.get("status") in ("passed", "failed"):
+        return "collected" if row["status"] == "passed" else "incomplete"
+    return "missing"

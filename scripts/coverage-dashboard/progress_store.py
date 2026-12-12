@@ -1,0 +1,420 @@
+"""Build the current two-goal tree from checked results, with a repeatable SQLite query interface."""
+import datetime as dt
+import hashlib
+import json
+import math
+import re
+from pathlib import Path
+import sqlite3
+
+import stages
+
+SCHEMA = Path(__file__).with_name("progress.sql")
+DATABASE_ID = int.from_bytes(b"OMRP", "big")
+APPLICATIONS = "applications"
+VULNERABILITIES = "vulnerabilities"
+
+
+def verified(row):
+    """Require the tested build, both sets of original test results and matching protection logs."""
+    if not (row.get("state") == "complete" and row.get("pairedRequested") and row.get("candidateMatched")
+            and row.get("raw") and all(_number(row.get(k)) for k in ("starts", "baseline", "protected"))):
+        return False
+    checks = row.get("offline") or {}
+    for arm in ("baseline", "block"):
+        proof = checks.get(arm) or {}
+        if not (proof.get("xml") and proof.get("xmlMatched")) or proof.get("mismatch"):
+            return False
+    protected = checks["block"]
+    return bool(protected.get("events") and protected.get("eventsMatched") and row.get("verdict") in stages.COMPARABLE)
+
+
+def classify(row):
+    if row.get("blocks"):
+        return "blocked_unexpected"
+    before, after = row.get("baseFailed"), row.get("failed")
+    if before is not None and after is not None:
+        if after > before:
+            return "changed"
+        if before > after:
+            return "baseline"
+    if row.get("verdict") in stages.MATCHED:
+        return "matched"
+    return "review"
+
+
+def _number(value):
+    return value if type(value) is int and value >= 0 else 0
+
+
+def last_finished(rows):
+    return max((r for r in rows if r["state"] != "collecting"), key=lambda r: r["run"], default=None)
+
+
+def latest(rows):
+    # Finishing a run with unusable results must never resurrect an older pass.
+    row = last_finished(rows)
+    return row if row and verified(row) else None
+
+
+def application(rows, samples, layer, history):
+    # Select by time, never by the outcome. A retry cannot hide a previous problem while it is running.
+    full, partial = latest(rows), latest(samples)
+    selected = [row for row in (full, partial) if row]
+    row = full or partial or {}
+    status = classify(row) if row else "pending"
+    if partial and classify(partial) in ("blocked_unexpected", "changed"):
+        status = classify(partial)
+        row = partial
+    if full and full.get("verdict") == "matched-tests-different-labels":
+        label = "两组显示名不同，测试框架记录的用例和结果相同。"
+    else:
+        label = ""
+    reads = layer.get("uriReads")
+    if reads and history.get("localDifferent"):
+        status = "changed"
+        label = f"健康检查读取请求路径的次数从 {reads['expected']} 次增加到 {reads['actual']} 次。"
+    elif status == "changed":
+        label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败，开启后有 {_number(row.get('failed'))} 项失败。"
+    elif status == "baseline":
+        label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败。需要先确认测试环境。"
+    elif status == "matched" and row.get("failed"):
+        label = f"两组都有 {row['failed']} 项失败，失败的测试相同。"
+    elif not row and any(r.get("state") in {"complete", "interrupted"} for r in rows + samples):
+        status = "review"
+        label = "有运行记录，但还不能核实两组结果。"
+    if status == "changed" and _number(row.get("baseline")) > _number(row.get("protected")):
+        difference = row["baseline"] - row["protected"]
+        label += f" 开启防护后少了 {difference} 条测试记录，原因有待核实。"
+    if full and layer.get("behavior") == "worker-options-mismatch":
+        status, label = "review", "有测试进程未按计划加载防护。"
+    blocked = sum(_number(r.get("blocks")) for r in selected)
+    logs = sum(_number(rule.get("count")) for r in selected for rule in r.get("rules", []) if rule["action"] == "log")
+    if blocked:
+        status = "blocked_unexpected"
+    return dict(status=status, full=bool(full), partial=bool(partial), note=label, blocks=blocked,
+                logs=logs, tests=_number(full and full.get("protected")), before=_number(row.get("baseFailed")),
+                after=_number(row.get("failed"))), full, partial
+
+
+def vulnerability(row, case, build):
+    """A script's exit status or a historical policy replay alone does not establish a detection."""
+    receipt = case.get("receipts", {}).get(build)
+    boundary = row.get("setupOnly") or case.get("boundary")
+    status, note, action = "pending", "", None
+    if boundary:
+        note = "只验证了安装或授权步骤，还没有验证漏洞能否被检测。"
+    elif receipt:
+        last = receipt["last"]
+        if len(last) != 1:
+            status, note = "review", "同一次运行有不同结果，需要核对。"
+        elif last[0] == "passed" or (last[0] == "failed" and receipt.get("verifiedAction") == "miss"):
+            action = receipt.get("verifiedAction")
+            if action in ("block", "log", "miss"):
+                status = {"block": "blocked", "log": "detected", "miss": "missed"}[action]
+            else:
+                status, note = "review", "测试已结束，记录没有确认本次是否检测到漏洞。"
+        elif last[0] != "skipped":
+            status, note = "failed", "完整测试没有成功结束，不能据此判断是否漏报。"
+    return dict(status=status, full=bool(action), partial=False, note=note, blocks=int(action == "block"),
+                logs=0, tests=0, before=0, after=0)
+
+
+def next_step(goal, outcome, running, checks, boundary):
+    state = outcome["status"]
+    instructions = {
+        "blocked_unexpected": "查明正常操作被拦截的原因",
+        "changed": "比较开关防护时的应用行为",
+        "baseline": "先排查未开防护时的失败",
+        "failed": "检查未完成的测试",
+        "review": "核对测试与原始记录",
+        "missed": "查明漏报原因并增加回归测试",
+    }
+    if state in instructions:
+        return instructions[state]
+    if running:
+        return "等待测试结束"
+    if any(r["status"] == "changed" for r in checks.values()):
+        return "检查与预期不符的测试"
+    if outcome["logs"]:
+        return "确认告警是否为误报"
+    if state == "detected":
+        return "核对是否应当拦截"
+    if outcome["full"]:
+        return ""
+    if goal == APPLICATIONS:
+        return "完成应用的全部测试"
+    if boundary:
+        return "补齐测试环境和完整测试记录"
+    if checks["recordings"]["status"] == "no-input":
+        return "补充本场景的检测记录"
+    return "补充当前版本的完整测试记录"
+
+
+def _started(run):
+    try:
+        return dt.datetime.strptime(run[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
+def _experiment(db, key, item, scope, selected):
+    db.execute("INSERT INTO experiments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        key, item["run"], scope, int(selected), int(verified(item)), item["state"], item.get("verdict"),
+        item.get("java"), _started(item["run"]), item.get("recipe"), item.get("baseline"), item.get("protected"),
+        item.get("baseFailed"), item.get("failed"), item.get("blocks"), item.get("events"), item.get("starts")))
+
+
+def _rules(db, key, stage, values, source, count=1):
+    for rule in set(values):
+        db.execute("INSERT INTO rules VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET occurrences=occurrences+excluded.occurrences",
+                   (key, stage, rule, source, count))
+
+
+def _steps(db, key, layer):
+    if not layer.get("layers"):
+        return {stage: dict(status="no-input", comparisons=0, differences=0) for stage in stages.STAGES[:-1]}
+    checks = stages.split(layer)
+    for name, details in layer["layers"].items():
+        for source, n in details["sources"].items():
+            stage = ("components" if name == "hook" else "examples" if source in stages.EXAMPLES else "recordings")
+            db.execute("INSERT INTO test_sources VALUES (?,?,?,?)", (key, stage, source, n))
+        # Never assign a rule to a narrower source than the recorded association.
+        _rules(db, key, {"hook": "components", "policy": "recordings", "detector": "detector"}[name],
+               details["rules"], name)
+    return checks
+
+
+def _running(items, changes):
+    pending = [row for row in items if row.get("state") == "collecting"]
+    if changes:
+        return changes["phase"]
+    if not pending:
+        return None
+    item = max(pending, key=lambda r: r["run"])
+    if any(item["run"] < row["run"] for row in items if row.get("state") == "complete"):
+        return None
+    if item.get("liveStage") in ("baseline", "protected", "checking"):
+        return item["liveStage"]
+    if item.get("protected") is not None:
+        return "checking"
+    return "protected" if item.get("baseline") is not None else "queued"
+
+
+def build_database(view, activity=None, phases=(), history=(), binding=None):
+    """The database is a rebuildable index. Original files remain the source of each measurement."""
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute(f"PRAGMA application_id={DATABASE_ID}")
+        db.executescript(SCHEMA.read_text())
+        current = view.get("default")
+        report = (view.get("layerReports") or {}).get(current, {})
+        apps = view.get("cohorts", {}).get(current) or view.get("apps", [])
+        catalogue = view.get("cases", {})
+        active = {"advisory-" + sid: case for sid, case in catalogue.items() if not case.get("legacy")}
+        rows = {key: item for key, item in report.get("rows", {}).items()
+                if item["kind"] == "app" or key in active}
+        for app in apps:
+            rows.setdefault("app-" + app, dict(kind="app", label=app))
+        # The current scripts determine the plan. A previous report can neither hide new work
+        # nor keep retired scenarios in the current denominator.
+        for key, case in active.items():
+            rows.setdefault(key, dict(kind="advisory", label=case["product"], targets=case.get("targets", [])))
+        db.execute("INSERT INTO snapshot VALUES(1,?,?,?,?)",
+                   (current, report.get("reportSha"), report.get("publishedAt"), view["updated"]))
+        for key, layer in rows.items():
+            app = layer["kind"] == "app"
+            goal = APPLICATIONS if app else VULNERABILITIES
+            role = layer["label"]
+            case = {} if app else view["cases"].get(key.removeprefix("advisory-"), {})
+            targets = list(dict.fromkeys(layer.get("targets") or case.get("targets", [])))
+            title = role if app else case.get("title") or (targets[0] if targets else role)
+            runtime = case.get("jdk", "")
+            boundary = bool(not app and (case.get("boundary") or layer.get("setupOnly")))
+            actual, samples = [], []
+            full, partial, running = None, None, None
+            if app:
+                actual = [r for r in view.get("builds", {}).get(current, {}).get(role, [])
+                          if r.get("sameWorkload", True)]
+                samples = view.get("supplemental", {}).get(current, {}).get(role, [])
+                outcome, full, partial = application(actual, samples, layer, view.get("handoffCases", {}).get(current, {}).get(role, {}))
+                running = _running(actual + samples, (activity or {}).get(role))
+                runtime = (full or partial or {}).get("java")
+            else:
+                outcome = vulnerability(layer, case, current)
+            status = outcome["status"]
+            collection = ("collected" if outcome["full"] and status not in ("baseline", "review")
+                          else layer.get("priorCollection", "missing"))
+            db.execute("INSERT INTO scenarios VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                key, goal, role, str(runtime or ""), title, int(boundary), running, status,
+                int(outcome["full"]), int(outcome["partial"]), outcome["blocks"], outcome["logs"],
+                outcome["tests"], outcome["before"], outcome["after"], outcome["note"], "", collection))
+            db.executemany("INSERT INTO targets VALUES(?,?)", ((key, label) for label in targets))
+            timing = layer.get("alertTiming")
+            if full and timing and timing["run"] == full["run"]:
+                amount = sum(hit["count"] for hit in full["rules"] if hit["action"] == "log")
+                if amount and amount == timing["before"] + timing["later"] + timing["unknown"]:
+                    db.execute("INSERT INTO alert_timing VALUES(?,?,?,?,?,?)",
+                               (key, full["run"], timing["first_worker_ms"], timing["before"],
+                                timing["later"], timing["unknown"]))
+            checks = _steps(db, key, layer)
+            for scope, items, selected in (("full", actual, full), ("components", samples, partial)):
+                for item in items:
+                    _experiment(db, key, item, scope, item is selected)
+                if selected:
+                    for hit in selected["rules"]:
+                        _rules(db, key, scope, [hit["id"]], hit["action"], hit["count"])
+            if partial:
+                part = checks["components"]
+                part["comparisons"] += _number(partial["protected"])
+                if classify(partial) == "matched":
+                    if part["status"] == "no-input":
+                        part["status"] = "equal"
+                else:
+                    difference = classify(partial) in ("changed", "blocked_unexpected")
+                    if difference:
+                        part["differences"] += max(1, _number(partial.get("failed")) - _number(partial.get("baseFailed")))
+                    if part["status"] != "changed":
+                        part["status"] = "changed" if difference else "unknown"
+            elif last_finished(samples) and checks["components"]["status"] != "changed":
+                # A successful isolated hook check cannot clear an incomplete application test.
+                checks["components"]["status"] = "unknown"
+            if not app:
+                proof = case.get("receipts", {}).get(current)
+                if proof:
+                    run = proof["latest"]
+                    db.execute("INSERT INTO experiments(scenario,run,scope,selected,verified,state,verdict,started) "
+                               "VALUES (?,?,?,1,?,?,?,?)", (key, run, "full", int(outcome["full"]), "complete",
+                                                          status, _started(run)))
+                    if outcome["full"]:
+                        _rules(db, key, "full", proof.get("verifiedRules", []), proof["verifiedAction"])
+            final = classify(full) if full else status if not app else "pending"
+            if not full and last_finished(actual):
+                final = "review"
+            if full and layer.get("behavior") == "worker-options-mismatch":
+                final = "review"
+            checks["full"] = dict(status=final, comparisons=outcome["tests"] if app else int(outcome["full"]),
+                                  differences=0)
+            db.executemany("INSERT INTO stages VALUES(?,?,?,?,?,?)", (
+                (key, position, stage, checks[stage]["status"], checks[stage]["comparisons"],
+                 checks[stage]["differences"]) for position, stage in enumerate(stages.STAGES, 1)))
+            task = next_step(goal, outcome, running, checks, boundary)
+            if collection != "collected" and not running and status in {"matched", "pending"} and not outcome["full"]:
+                task = "补齐测试环境" if boundary else "先完成一次全流程测试并保存数据"
+            db.execute("UPDATE scenarios SET next_step=? WHERE id=?", (task, key))
+        db.executemany("INSERT INTO phases VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", phases)
+        for key, document in history:
+            add_verification(db, key, document, current, binding or {}, rows)
+        db.commit()
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
+def project(db):
+    """Public output contains summaries and known rule labels only. Never include test names, code or private paths."""
+    totals = {row["goal"]: dict(row) for row in db.execute("SELECT * FROM totals")}
+    groups = {}
+    for row in db.execute("SELECT * FROM scenarios ORDER BY goal,product,title,id"):
+        groups[row["id"]] = dict(row, stages=[], targets=[], rules=[], attempts=[])
+    for row in db.execute("SELECT * FROM stages ORDER BY scenario,position"):
+        groups[row["scenario"]]["stages"].append(dict(row))
+    for key, value in db.execute("SELECT scenario,target FROM targets ORDER BY target"):
+        groups[key]["targets"].append(value)
+    for row in db.execute("SELECT * FROM rules ORDER BY scenario,rule"):
+        groups[row["scenario"]]["rules"].append(dict(row))
+    for row in db.execute("SELECT scenario,before,later,unknown FROM alert_timing"):
+        groups[row["scenario"]]["alertTiming"] = dict(row)
+    for row in db.execute("SELECT scenario,started,scope,verdict,state,verified,selected,baseline_tests,"
+                          "protected_tests,baseline_failed,protected_failed,blocks,events FROM experiments "
+                          "ORDER BY started DESC,run DESC"):
+        groups[row["scenario"]]["attempts"].append(dict(row))
+    for item in db.execute("SELECT scenario,checked_utc,question,rule,seconds,stage,result FROM latest_checks"):
+        groups[item["scenario"]]["latestCheck"] = dict(item)
+    queue = [row[0] for row in db.execute("SELECT id FROM work_queue")]
+    return dict(totals=totals, scenarios=groups, queue=queue)
+
+
+def phase_rows(archive, view):
+    """Import performance metadata only. A database row alone cannot count a passing test."""
+    path = archive / "jvm-evidence/index.sqlite3"
+    build = view.get("default")
+    if not path.is_file() or not build or path.is_symlink():
+        return []
+    from contextlib import closing
+
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as source:
+        required = {"runs": {"run", "agent_sha256", "manifest_sha256"}, "phases": {
+            "run", "app", "arm", "seconds", "tests", "passed", "failed", "skipped", "jvm_starts", "events",
+            "blocks", "jfr_files", "sampled_jvms", "image_manifest"}}
+        for table, keys in required.items():
+            if not keys <= {field[1] for field in source.execute("PRAGMA table_info(" + table + ")")}:
+                return []
+        return source.execute(
+            """SELECT run,app,arm,seconds,tests,passed,failed,skipped,jvm_starts,events,blocks,jfr_files,
+                      sampled_jvms,image_manifest,manifest_sha256
+                 FROM phases JOIN runs USING(run) WHERE agent_sha256=?""", (build,)).fetchall()
+
+
+def verification_files(archive, build):
+    if not isinstance(build, str) or not re.fullmatch("[a-f0-9]{64}", build):
+        return []
+    path = archive / "candidates" / ("sha256-" + build) / "checks/verification-history"
+    if not path.resolve().is_relative_to(archive.resolve()) or path.is_symlink():
+        raise ValueError("Invalid verification archive")
+    return sorted(path.glob("*.json"))
+
+
+def read_verifications(files):
+    for path in files:
+        if path.is_symlink():
+            raise ValueError("Unexpected link in the verification history")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != path.stem:
+            raise ValueError("Verification content changed")
+        yield path.stem, json.loads(data)
+
+
+def add_verification(db, key, record, current, report, scenarios):
+    """Record partial attempts without using them to advance a full application or advisory verdict."""
+    from coverage_data import script_id, valid_sha
+
+    question = record["question"]
+    rule = record["rule"]
+    seconds = record["seconds"]
+    if (record["candidate_sha256"] != current or record["schema"] != 1
+            or question not in {"rule", "decision", "component", "behavior"}
+            or (rule is not None and not re.fullmatch(r"[a-zA-Z0-9_.+-]{1,128}", rule))
+            or not valid_sha(record["pack_sha256"]) or not valid_sha(record["reader_sha256"])
+            or type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds <= 50):
+        raise ValueError("Invalid verification identity")
+    timestamp = dt.datetime.fromisoformat(record["checked_utc"])
+    if timestamp.utcoffset() != dt.timedelta():
+        raise ValueError("Expected UTC verification time")
+    same = record["pack_sha256"] == report.get("inputs") and record["reader_sha256"] == report.get("reader")
+    if question == "behavior":
+        same = same and record["measurements_sha256"] == report.get("measurements")
+    db.execute("INSERT INTO verification_runs VALUES(?,?,?,?,?,?,?,?,?,?)", (
+        key, timestamp.isoformat(), question, rule, current, record["pack_sha256"], record["reader_sha256"],
+        record["measurements_sha256"], seconds, int(same)))
+    for name, result in record["cases"].items():
+        kind, _, value = name.partition("/")
+        if kind not in {"app", "advisory"}:
+            raise ValueError("Unexpected verification subject")
+        case = "app-" + value if kind == "app" else "advisory-" + script_id(value)
+        if case not in scenarios:
+            continue
+        states = result["steps"]
+        conclusion = result["status"]
+        if (conclusion not in {"passed", "changed", "needs_evidence", "collect_first"}
+                or [s["stage"] for s in states] != list(stages.STAGES[:len(states)])
+                or any(s["status"] not in {"equal", "no-input", "changed", "unknown"} for s in states)
+                or (conclusion == "passed" and (not states or states[-1]["status"] != "equal"))
+                or (conclusion == "collect_first") != (not states)):
+            raise ValueError("Invalid verification steps")
+        db.execute("INSERT INTO verification_results VALUES(?,?,?)", (key, case, conclusion))
+        for position, step in enumerate(states, 1):
+            db.execute("INSERT INTO verification_steps VALUES(?,?,?,?,?)",
+                       (key, case, position, step["stage"], step["status"]))

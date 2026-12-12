@@ -4,6 +4,8 @@ from hashlib import sha256
 import json
 import re
 
+import stages
+
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
 SOURCES = {
@@ -45,6 +47,11 @@ def layer(record, name):
         and (status != "equal" or (n > 0 and not differences))
         and (status != "changed" or differences > 0)
     )
+    extra = {}
+    if name == "detector" and "failedSources" in record:
+        by_source = counts(record["failedSources"], source.keys())
+        require(sum(by_source.values()) == differences and all(n <= source[k] for k, n in by_source.items()))
+        extra["failedSources"] = by_source
     rules = record["rules"]
     require(
         isinstance(rules, list)
@@ -56,6 +63,7 @@ def layer(record, name):
         differences=differences,
         sources=source,
         rules=sorted(set(rules)),
+        **extra,
     )
 
 
@@ -190,6 +198,7 @@ def read(pointer, archive, track, *, app_states, run_states):
         checked[case] = dict(
             behavior=behavior,
             referenceStatus=status,
+            priorCollection=stages.capture(case, seed),
             replayStatus=replay,
             setupOnly=(kind == "advisory" and not seed.get("observations")
                        and seed.get("historical_runner", {}).get("setup_output_verified") is True),
@@ -207,6 +216,14 @@ def read(pointer, archive, track, *, app_states, run_states):
             tests, blocks = row["measured_tests"], row["measured_blocks"]
             require(all(type(n) is int and n >= 0 for n in (tests, blocks)))
             checked[case].update(measuredTests=tests, measuredBlocks=blocks)
+            workers = measured[case]["worker_options"]
+            timing = workers.get("alert_timing")
+            if timing:
+                require(set(timing) == {"before", "later", "unknown", "first_worker_ms"}
+                        and all(type(n) is int and 0 <= n <= 2**53 - 1 for n in timing.values())
+                        and timing["first_worker_ms"] == workers["block"]["first_worker_ms"] > 0
+                        and not workers["block"]["mismatched_workers"])
+                checked[case]["alertTiming"] = dict(run=measured[case]["run"], **timing)
         policy = checked[case]["layers"]["policy"]
         if case in printed or "runner-finding" in policy["sources"] or "runner_findings" in row:
             require(case in printed and row["runner_findings"] == printed[case]["decisions"])
@@ -313,6 +330,7 @@ def read(pointer, archive, track, *, app_states, run_states):
     require(all(type(n) in (int, float) and 0 <= n <= 50 for n in timings.values()))
     return current, dict(
         reportSha=report_hash,
+        readerSha=report.get("reader_sha256"),
         measurementsSha=report.get("measurements_sha256"),
         measuredSamples=samples,
         measuredRuns={k: v["run"] for k, v in measured.items() if v["paired"]},
@@ -379,4 +397,4 @@ def project(report, apps, cases, aliases, scenario_id):
             "targets": targets,
             "layers": layers,
         }
-    return {key: report[key] for key in ("reportSha", "seconds", "timings", "standalone")} | {"rows": public}
+    return {key: report.get(key) for key in ("reportSha", "seconds", "timings", "standalone")} | {"rows": public}

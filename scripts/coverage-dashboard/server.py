@@ -2,6 +2,7 @@
 """Serve the local evidence dashboard and atomically update its portable HTML snapshot."""
 
 import argparse
+from contextlib import closing
 import datetime as dt
 import hashlib
 from http import HTTPStatus
@@ -20,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 import project_storage
+import progress_store
 
 DEFAULT_ARCHIVE = project_storage.project_path("evidence")
 
@@ -61,7 +63,9 @@ def publish(path, contents):
 
 
 class Snapshots:
-    def __init__(self, data, destination):
+    def __init__(self, data, destination, database=None):
+        self.database = database
+        self.current = None
         self.data = data
         self.destination = destination
         self.fingerprint = None
@@ -69,23 +73,44 @@ class Snapshots:
         self.stale = False
 
     def refresh(self):
+        if self.database and self.database.exists():
+            if self.database.is_symlink() or self.database.resolve() == self.destination.resolve():
+                raise ValueError("Invalid destination for test progress")
+            with self.database.open("rb") as existing:
+                header = existing.read(72)
+            if (not header.startswith(b"SQLite format 3\0") or int.from_bytes(header[68:72], "big") != progress_store.DATABASE_ID):
+                raise ValueError("Refusing to replace an unrelated database")
         versions, sources = self.data.inputs()
         template = HERE / "dashboard.html"
         styles, script = HERE / "dashboard.css", HERE / "dashboard.js"
-        versions.extend((stamp(template), stamp(styles), stamp(script)))
-        if versions == self.fingerprint and self.destination.is_file():
+        extra_js, extra_css = HERE / "progress.js", HERE / "progress.css"
+        versions.extend(stamp(p) for p in (template, styles, script, extra_js, extra_css, progress_store.SCHEMA))
+        versions.extend(stamp(path) for path in progress_store.verification_files(self.data.archive, self.current))
+        if versions == self.fingerprint and self.destination.is_file() and (
+            not self.database or self.database.is_file()
+        ):
             self.stale = False
             return
         view = self.data.build(sources)
         view["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        phases = progress_store.phase_rows(self.data.archive, view)
+        self.current = view.get("default")
+        files = progress_store.verification_files(self.data.archive, self.current)
+        history = progress_store.read_verifications(files)
+        with closing(progress_store.build_database(view, phases=phases, history=history,
+                                                   binding=self.data.publication)) as db:
+            view["progress"] = progress_store.project(db)
+            database = db.serialize() if self.database else None
         payload = json.dumps(
             view, separators=(",", ":"), ensure_ascii=False, allow_nan=False
         ).encode()
         template_text = (
             template.read_text()
-            .replace("__COVERAGE_STYLES__", styles.read_text())
-            .replace("__COVERAGE_JS__", script.read_text())
+            .replace("__COVERAGE_STYLES__", styles.read_text() + "\n" + extra_css.read_text())
+            .replace("__COVERAGE_JS__", extra_js.read_text() + "\n" + script.read_text())
         )
+        if self.database:
+            publish(self.database, database)
         publish(self.destination, html(template_text, payload, False))
         self.snapshot = (
             html(template_text, payload, True),
@@ -180,6 +205,7 @@ def parse_options(argv=None, description=__doc__):
         "--default-candidate",
         help="fallback formal ledger SHA-256 when no verified full quick check is available",
     )
+    parser.add_argument("--database", type=Path, help="Progress SQLite file for this dashboard")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--interval", type=int, default=15)
     parser.add_argument(
@@ -214,11 +240,17 @@ def main():
         )
     snapshot = args.snapshot or dashboard / "index.html"
     inventory = args.historical_inventory or default_inventory
+    database = args.database or (dashboard / "progress.sqlite3" if snapshot == dashboard / "index.html" else None)
+    if database:
+        if database.suffix != ".sqlite3" or database.is_symlink() or database.resolve() == snapshot.resolve():
+            raise ValueError("Choose a separate regular .sqlite3 file")
+        project_storage.guard_output(database, "dashboard")
     store = Snapshots(
         DashboardData(
             ROOT, archive, args.vulhub_reports, inventory, args.default_candidate
         ),
         snapshot,
+        database,
     )
     store.refresh()
     if args.once:

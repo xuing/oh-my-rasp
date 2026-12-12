@@ -144,7 +144,7 @@ class PolicyComparisonTest(unittest.TestCase):
         wrong = source.build(inputs)
         self.assertFalse(wrong["policyComparisons"])
         self.assertEqual(wrong["cases"][case]["receipts"][self.sha]["last"], ["failed"])
-        self.assertTrue(any("策略对照" in n for n in wrong["warnings"]))
+        self.assertTrue(any("策略检查结果" in n for n in wrong["warnings"]))
 
     def test_recovery_is_bound_to_original_report_and_exact_added_observations(self):
         self.data["shard_sha256"] = ["7" * 64]

@@ -32,32 +32,32 @@ const $ = (id) => document.getElementById(id),
         " UTC"
       : "—";
 const vnames = {
-  clean: "对照一致",
-  "recorded-only": "仅记录",
-  detections: "有检测与差异",
-  "not-run": "未测",
-  incomplete: "待完整证据",
-  "different-outcomes": "用例结果不同",
-  differs: "新增失败或缺失",
-  "different-repetitions": "重复用例不同",
-  "matched-tests-different-labels": "原生 ID 一致 · 标签不同",
-  "uncompared-tests": "用例未完全配对",
+  clean: "开关防护，测试结果相同",
+  "recorded-only": "只记告警，未拦截",
+  detections: "有拦截，或有告警且测试结果不同",
+  "not-run": "暂无实测记录",
+  incomplete: "测试记录不全",
+  "different-outcomes": "开关防护后用例结果不同",
+  differs: "开防护后有新增失败或少测的用例",
+  "different-repetitions": "重复执行的次数或结果不同",
+  "matched-tests-different-labels": "用例 ID 和结果一致，显示名称不同",
+  "uncompared-tests": "两组有用例无法一一对应",
   "command-failed": "命令失败",
-  "timed-out": "防护组超时",
-  "baseline-timed-out": "基线超时",
-  "incomplete-test-steps": "测试步骤缺少成功退出回执",
-  "test-fork-crashed": "测试 JVM 中断",
-  "baseline-too-small": "基线不足",
-  "agent-not-started": "缺启动证据",
-  "agent-start-failed": "agent 启动失败",
+  "timed-out": "开防护的测试超时",
+  "baseline-timed-out": "不开防护的测试超时",
+  "incomplete-test-steps": "部分步骤没有正常结束的记录",
+  "test-fork-crashed": "运行测试的 JVM 异常退出",
+  "baseline-too-small": "不开防护时测到的用例太少",
+  "agent-not-started": "没有防护程序的启动记录",
+  "agent-start-failed": "防护程序启动失败",
   "different-image": "镜像不同",
-  "different-fixture": "负载不同",
+  "different-fixture": "两组使用的测试数据不同",
   "different-container-limits": "两组容器资源限额不同",
   "container-limits-changed": "容器启动与结束时的限额不同",
   "different-jvm-budget": "两组 JVM 资源设置不同",
-  "different-workload": "负载不同",
-  "different-agent": "版本不同",
-  "parser-disagreement": "复核不一致",
+  "different-workload": "测试内容不同",
+  "different-agent": "防护程序版本不同",
+  "parser-disagreement": "不同记录的结果不一致",
   review: "待核对",
 };
 const tabNames = {
@@ -70,13 +70,13 @@ const tabNames = {
     apps: "搜索应用名或规则 ID",
     layers: "搜索应用、组件、CVE、场景标识或规则",
     vulns: "搜索 CVE、组件、规则 ID",
-    rules: "搜索规则、别名、钩子、CVE 或应用",
+    rules: "搜索规则、别名、检查位置、CVE 或应用",
   };
 const query = new URLSearchParams(location.hash.slice(1));
 let sha = D.default,
   tab = Object.hasOwn(tabNames, query.get("tab"))
     ? query.get("tab")
-    : layerReport() ? "layers" : "apps",
+    : D.progress ? "overview" : layerReport() ? "layers" : "apps",
   selected = query.get("id") || "",
   term = "",
   flt = "all",
@@ -146,16 +146,16 @@ function supplementalRuleHits(id) {
   return hits;
 }
 function verdict(r) {
-  if (!r) return ["未测", ""];
+  if (!r) return ["暂无实测记录", ""];
   if (r.state === "collecting" && (r.baseline == null || r.protected == null))
-    return ["采集未结束", "info"];
+    return ["测试记录仍在收集", "info"];
   if (r.state === "interrupted" && (r.baseline == null || r.protected == null))
-    return ["采集中断", "caution"];
+    return ["记录收集中断", "caution"];
   if (
     r.pairedRequested === false &&
     (r.baseline == null || r.protected == null)
   )
-    return ["单侧记录", "info"];
+    return ["只测了一组", "info"];
   if (r.verdict === "matched-tests-different-labels")
     return [vnames[r.verdict], "info"];
   return [
@@ -193,33 +193,33 @@ function rawVerified(r) {
   );
 }
 function reviewLabel(r) {
-  if (r?.cohortReviewPending) return "正式台账待核当前运行";
+  if (r?.cohortReviewPending) return "本次测试结果待核对";
   if (!r || r.baseline == null || r.protected == null) return "";
-  if (r.verdict === "parser-disagreement") return "复核记录有差异";
+  if (r.verdict === "parser-disagreement") return "原始记录与汇总不符";
   if (r.offline?.baseline?.emptyXmlArchive && r.offline?.block?.emptyXmlArchive)
-    return "两组 JUnit 归档均无 XML";
-  if (r.offline?.baseline?.emptyXmlArchive) return "基线 JUnit 归档无 XML";
-  if (r.offline?.block?.emptyXmlArchive) return "防护组 JUnit 归档无 XML";
-  if (rawVerified(r)) return "原始文件已复核";
-  if (!r.offline && r.priorVerifications?.length) return "只有旧版逐应用复核";
-  if (!r.offline && r.invalidVerifications) return "逐应用回执未通过绑定检查";
-  return r.offline ? "部分材料已复核" : "缺逐项离线复核记录";
+    return "两组都没有 JUnit XML 报告";
+  if (r.offline?.baseline?.emptyXmlArchive) return "不开防护的一组没有 JUnit XML 报告";
+  if (r.offline?.block?.emptyXmlArchive) return "开防护的一组没有 JUnit XML 报告";
+  if (rawVerified(r)) return "已核对原始报告和日志";
+  if (!r.offline && r.priorVerifications?.length) return "只有旧版核对工具的记录";
+  if (!r.offline && r.invalidVerifications) return "核对记录与本次测试不符";
+  return r.offline ? "已核对部分原始文件" : "暂无该应用的核对记录";
 }
 function materials(arm) {
-  if (!arm) return "当前判定缺少逐项核验明细";
-  if (arm.emptyXmlArchive) return "已核对空 JUnit 归档（0 个 XML 报告）";
-  if (!arm.xml) return "仅使用已保存的测试状态";
+  if (!arm) return "没有这组测试的核对记录";
+  if (arm.emptyXmlArchive) return "已确认 JUnit 压缩包为空";
+  if (!arm.xml) return "取自已保存的测试结果";
   return arm.xmlMatched && !arm.mismatch
-    ? "从原始 XML 重算且一致"
-    : "XML 核验待确认";
+    ? "原始 XML 与汇总一致"
+    : "XML 与汇总还需核对";
 }
 function signal(r) {
-  if (!r || r.protected == null) return ["缺防护组", ""];
-  if (!r.starts) return ["缺启动记录", "caution"];
-  if (r.blocks > 0) return ["阻断 " + fmt(r.blocks), "bad"];
+  if (!r || r.protected == null) return ["尚无开防护的测试结果", ""];
+  if (!r.starts) return ["无防护程序启动记录", "caution"];
+  if (r.blocks > 0) return ["拦截 " + fmt(r.blocks), "bad"];
   if (r.events > 0)
-    return [(r.raw ? "记录 " : "汇总记录 ") + fmt(r.events), "caution"];
-  return r.raw && r.events === 0 ? ["未触发", "good"] : ["缺原始事件", ""];
+    return [(r.raw ? "只记告警 " : "只记告警（汇总） ") + fmt(r.events), "caution"];
+  return r.raw && r.events === 0 ? ["未触发", "good"] : ["没有原始事件日志", ""];
 }
 function latestStatus(receipts) {
   if (!receipts.length) return "";
@@ -238,28 +238,28 @@ function policyOverview(p) {
   const actual = linked.map((id) => D.cases[id]?.receipts[sha]).filter(Boolean);
   const passed = actual.filter((r) => latestStatus([r]) === "passed").length;
   return (
-    "<h3>离线策略对照</h3><p>历史场景 " +
+    "<h3>用旧记录测试本版策略</h3><p>历史场景 " +
     fmt(p.total) +
     " 个，其中 " +
     fmt(p.observed) +
-    " 个留有规则动作。" +
+    " 个保留了规则触发记录。" +
     fmt(p.pairs) +
-    " 种规则与判定依据组合产生 " +
+    " 种规则和触发原因的组合，共做了 " +
     fmt(p.comparisons) +
-    " 组离线结果，其中 " +
+    " 次策略比较，其中 " +
     fmt(p.changed) +
-    " 组发生变化。</p>" +
-    "<p><strong>当前运行回执</strong>　" +
+    " 次结果不同。</p>" +
+    "<p><strong>本版实际运行结果</strong>　" +
     fmt(actual.length) +
     " / " +
     fmt(p.total) +
-    " 个场景有回执，最近通过 " +
+    " 个场景有运行记录，其中最近一次通过的有 " +
     fmt(passed) +
-    " 个。离线策略对照单独统计，实际保护需核对运行与阻断证据。</p>" +
-    "<details><summary>对照来源</summary>" +
+    " 个。要确认本版实际拦截了什么，还要看运行日志。</p>" +
+    "<details><summary>数据来源</summary>" +
     facts([
-      ["已关联台账场景", fmt(linked.length)],
-      ["未识别的规则与依据组合", fmt(p.unknownPairs)],
+      ["能在测试清单中找到的场景", fmt(linked.length)],
+      ["本版无法识别的规则和触发原因组合", fmt(p.unknownPairs)],
     ]) +
     "</details>"
   );
@@ -269,16 +269,16 @@ function casePolicyDetail(id) {
   if (!p) return "";
   const body = p.pairs
     ? fmt(p.pairs) +
-      " 种历史规则与依据组合，" +
+      " 种历史规则和触发原因组合，共比较 " +
       fmt(p.comparisons) +
-      " 组离线结果，" +
+      " 次，其中 " +
       fmt(p.changed) +
-      " 组发生变化。"
-    : "该场景已纳入历史名单，缺少可供对照的已存规则动作。";
+      " 次结果不同。"
+    : "旧清单包含这个场景，未保存规则触发记录。";
   return (
-    '<div class="box"><strong>离线策略对照</strong><p class="hint">' +
+    '<div class="box"><strong>用旧记录测试本版策略</strong><p class="hint">' +
     body +
-    (p.shared ? " 已存动作包含多个场景共享的记录。" : "") +
+    (p.shared ? " 多个场景共用部分记录。" : "") +
     "</p>" +
     (p.rules?.length ? chips(p.rules.map((id) => chip("rules", id))) : "") +
     "</div>"
@@ -287,32 +287,32 @@ function casePolicyDetail(id) {
 function vulnStatus(t) {
   const cs = histCases(t).map((c) => D.cases[c]),
     supported = cs.filter((c) => !c.boundary);
-  if (cs.length && !supported.length) return ["边界验收", "", "boundary"];
+  if (cs.length && !supported.length) return ["边界条件测试", "", "boundary"];
   const states = supported.map((c) =>
     c.receipts[sha] ? latestStatus([c.receipts[sha]]) : "",
   );
   const active = states.filter(Boolean);
   if (active.length) {
     if (active.some((s) => !["skipped", "passed"].includes(s)))
-      return ["脚本有失败或冲突", "caution", "current"];
-    if (active.every((s) => s === "skipped")) return ["脚本跳过", "", "current"];
-    return [states.every((s) => s === "passed") ? "脚本通过" : "部分脚本通过", "good", "current"];
+      return ["本版脚本有失败或结果不一致", "caution", "current"];
+    if (active.every((s) => s === "skipped")) return ["本版跳过了脚本", "", "current"];
+    return [states.every((s) => s === "passed") ? "本版脚本通过" : "本版部分脚本通过", "good", "current"];
   }
   const checks = supported.map((c) => layerReport()?.rows["advisory-" + c.id]).filter(Boolean);
-  if (checks.some((row) => row.replayStatus === "changed")) return ["回放有差异", "caution", "offline"];
+  if (checks.some((row) => row.replayStatus === "changed")) return ["离线检查与预期不同", "caution", "offline"];
   if (checks.some((row) => row.replayStatus === "equal"))
     return [checks.length === supported.length && checks.every((row) => row.replayStatus === "equal")
-      ? "离线回放一致" : "部分回放一致", "info", "offline"];
-  if (checks.length) return ["缺少回放输入", "", "offline"];
-  return [t.groups.length ? "台账已关联" : "仅范围收录", "", "static"];
+      ? "离线检查符合预期" : "部分离线检查符合预期", "info", "offline"];
+  if (checks.length) return ["缺少离线检查需要的数据", "", "offline"];
+  return [t.groups.length ? "已列入测试清单" : "已列入清单，暂无本版测试记录", "", "static"];
 }
 const statusWord = {
   passed: "通过",
   failed: "失败",
   timeout: "超时",
   skipped: "跳过",
-  disk_abort: "存储中断",
-  mixed: "同时间有冲突",
+  disk_abort: "因存储问题中断",
+  mixed: "同一时间的结果不一致",
 };
 function ruleApps(id) {
   return cohortApps().filter((a) => {
@@ -337,43 +337,43 @@ function ruleSignals(id) {
 }
 function nameTarget(t) {
   return t.id.startsWith("ledger-")
-    ? (t.products[0] || "目标") + " · 台账 " + t.id.slice(7)
+    ? (t.products[0] || "目标") + " · 清单条目 " + t.id.slice(7)
     : t.id;
 }
 const layerNames = {
   policy: "策略",
   detector: "检测器",
-  hook: "Hook 独立夹具",
+  hook: "防护代码单项测试",
 };
 const layerStates = {
-  equal: "一致",
-  changed: "有差异",
-  "unknown-rule": "规则未识别",
-  "no-input": "缺输入",
+  equal: "符合预期",
+  changed: "与预期不同",
+  "unknown-rule": "本版无法识别规则",
+  "no-input": "缺少测试数据",
 };
 const layerSources = {
-  finding: "存档规则记录",
-  "runner-finding": "交接运行日志",
-  "archived-event": "历史事件输入",
+  finding: "已保存的规则触发记录",
+  "runner-finding": "交接时的运行日志",
+  "archived-event": "旧日志中的检测事件",
   "rule-control": "独立规则测试",
-  "archive-read": "JVM 归档读取",
-  "test-resource": "上游测试资源路径",
-  "test-class": "测试类阴性对照",
-  smoke: "Spring 对照",
-  control: "固定对照",
-  "fixture-write": "独立 Jetty 写入夹具",
-  "archive-path": "归档路径读取检查",
+  "archive-read": "旧 JVM 实际打开过的文件",
+  "test-resource": "应用自带测试使用的资源路径",
+  "test-class": "用正常测试类名检查误报",
+  smoke: "Spring 单项测试",
+  control: "固定样例测试",
+  "fixture-write": "单独测试 Jetty 写入操作",
+  "archive-path": "使用已记录的路径测试文件读取规则",
   "resource-path": "测试资源路径读取检查",
-  "form-encoding": "表单编码对照",
-  "uri-policy": "URI 变更策略检查",
-  servlet: "独立 Servlet 兼容性夹具",
+  "form-encoding": "表单编码测试",
+  "uri-policy": "改写 URI 后的拦截规则",
+  servlet: "单独测试 Servlet 兼容性",
 };
 const layerGaps = {
-  unsupported: "未支持的分类输入",
-  incomplete: "字段不足",
-  mismatch: "来源漂移",
+  unsupported: "暂不支持这类输入",
+  incomplete: "旧记录缺少所需字段",
+  mismatch: "来源与已保存版本不同",
   missing: "缺少来源",
-  shared: "共享来源",
+  shared: "多个场景共用记录",
 };
 function layerReport() {
   return D.layerReports?.[sha];
@@ -398,7 +398,7 @@ function layerSourceSummary(k, l) {
   return sourceCounts(
     l.sources,
     k === "hook" && l.syntheticForm
-      ? { ...layerSources, servlet: "独立 Servlet 合成表单夹具" }
+      ? { ...layerSources, servlet: "单独测试 Servlet 模拟表单" }
       : layerSources,
   );
 }
@@ -417,9 +417,9 @@ function renderOverview(report) {
   const apps = rows.filter(([, row]) => row.kind === "app").length;
   const paired = rows.filter(([, row]) => row.kind === "app" && row.behavior !== "unverified").length;
   const partial = rows.filter(([, row]) => onlySupplemental(row)).length;
-  $("overview").textContent = fmt(apps) + " 个正常应用（原配方对照 " + fmt(paired) +
-    "，仅局部对照 " + fmt(partial) + "） · " + fmt(rows.length - apps) +
-    " 个漏洞场景 · 本次回放耗时 " + fmt(report.seconds) + " 秒";
+  $("overview").textContent = fmt(apps) + " 个正常应用（按原计划完成两组测试的有 " + fmt(paired) +
+    " 个，只做了补充测试的有 " + fmt(partial) + " 个） · " + fmt(rows.length - apps) +
+    " 个漏洞场景 · 本次离线检查用时 " + fmt(report.seconds) + " 秒";
   const failures = rows.filter(([, row]) => row.replayStatus === "changed");
   if (failures.length) {
     const [id, row] = failures[0];
@@ -430,8 +430,8 @@ function renderOverview(report) {
     action.textContent = (row.kind === "app" ? label.toUpperCase() : label) + " · 查看详情";
     const reads = row.uriReads;
     const message = reads
-      ? "关联的 Servlet 夹具在健康检查中调用了 " + fmt(reads.actual) + " 次 getRequestURI()，预期 " + fmt(reads.expected) + " 次。"
-      : "回放结果与预期不同。";
+      ? "单独测试 Servlet 健康检查时调用了 " + fmt(reads.actual) + " 次 getRequestURI()，预期 " + fmt(reads.expected) + " 次。"
+      : "离线检查结果与预期不同。";
     issue.append("待处理　", action, "　" + message);
     issue.hidden = false;
   }
@@ -452,16 +452,16 @@ function layerNote(report) {
     fmt(rows.filter((r) => r.layers[k].comparisons > 0).length);
   return (
     "策略检查 " + withInput("policy") + " 个场景，检测器检查 " + withInput("detector") +
-    " 个（含对照），Hook 检查 " + withInput("hook") + " 个。回放一致只表示已检查的部分符合预期。" +
-    (limited ? " 其中 " + fmt(limited) + " 个正常应用仅验证了输入对照。" : "") +
+    " 个（含单项样例），防护代码单项测试覆盖 " + withInput("hook") + " 个。这里统计单项测试，应用实际运行结果单列。" +
+    (limited ? " 其中 " + fmt(limited) + " 个应用只检查了正常输入。" : "") +
     (report.standalone
-      ? " 另有 " + fmt(report.standalone.comparisons) + " 次独立分类对照，差异 " +
-        fmt(report.standalone.differences) + " 次，未计入场景覆盖。"
+      ? " 另有 " + fmt(report.standalone.comparisons) + " 次单独的输入分类测试，其中 " +
+        fmt(report.standalone.differences) + " 次与预期不同，另行统计。"
       : "")
   );
 }
 function fastBehavior(row) {
-  if (row.behavior === "unverified") return "尚无成对测试";
+  if (row.behavior === "unverified") return "暂无开关防护两组测试结果";
   return (
     vnames[row.behavior] ||
     (row.behavior === "worker-options-mismatch" ? "工作进程选项不同" : "待核对")
@@ -538,7 +538,7 @@ function layerRow(id) {
           layerStatus(l.status) +
           (summary ? '<small class="sub">' + E(summary) + "</small>" : "") +
           (k === "hook" && l.differences
-            ? '<small class="sub">夹具差异 ' +
+            ? '<small class="sub">单项测试与预期不同 ' +
               fmt(l.differences) +
               " / " +
               fmt(l.comparisons) +
@@ -548,46 +548,46 @@ function layerRow(id) {
         );
       })
       .join("") +
-    '<td data-label="回放结果">' +
+    '<td data-label="离线检查结果">' +
     layerStatus(row.replayStatus) +
-    (inputCheckOnly(row) ? '<small class="sub">仅输入对照</small>' : "") +
+    (inputCheckOnly(row) ? '<small class="sub">仅检查正常输入</small>' : "") +
     (row.kind === "app" && row.behavior !== "unverified"
-      ? '<small class="sub">应用对照 · ' + E(fastBehavior(row)) + "</small>" : "") +
-    (onlySupplemental(row) ? '<small class="sub">仅局部应用对照</small>' : "") +
-    (row.setupOnly ? '<small class="sub">历史仅有环境准备记录</small>' : "") +
+      ? '<small class="sub">本版应用实测 · ' + E(fastBehavior(row)) + "</small>" : "") +
+    (onlySupplemental(row) ? '<small class="sub">只测过部分应用用例</small>' : "") +
+    (row.setupOnly ? '<small class="sub">旧记录只有环境准备步骤</small>' : "") +
     "</td></tr>"
   );
 }
 function layerDetail(row, report) {
   let body = box(
-    "验收范围",
+    "本次检查",
     facts([
       ["范围", row.kind === "app" ? "正常应用" : "公告场景"],
-      ["回放结果", layerStates[row.replayStatus]],
-      ...(inputCheckOnly(row) ? [["范围说明", "仅检查正常输入，未取得该场景的策略命中记录。"]] : []),
-      ...(row.setupOnly ? [["范围说明", "历史环境只完成了安装或授权检查，没有可回放的真实检测输入。"]] : []),
+      ["离线检查结果", layerStates[row.replayStatus]],
+      ...(inputCheckOnly(row) ? [["范围说明", "这里检查了正常输入，旧日志中没有该场景触发策略的记录。"]] : []),
+      ...(row.setupOnly ? [["范围说明", "旧记录只有安装或授权检查，缺少可用的检测事件。"]] : []),
       ...(row.ruleControls ? [
-        ["独立规则测试", "正例 " + fmt(row.ruleControls.positive) + " 项，正常对照 " + fmt(row.ruleControls.benign) + " 项"],
-        ["执行范围", "仅调用主线 JAR 内的请求检测器。未运行关联应用，也未验证历史 JDK 上的整条请求链。"],
+        ["独立规则测试", "应触发规则的样例 " + fmt(row.ruleControls.positive) + " 项，正常输入 " + fmt(row.ruleControls.benign) + " 项"],
+        ["执行范围", "这里只测试主版本 JAR 中的请求检测代码。应用实测和旧版 JDK 需要另查运行记录。"],
       ] : []),
-      ...(row.kind === "app" ? [["完整应用测试", fastBehavior(row)]] : []),
+      ...(row.kind === "app" ? [["本版按原计划的实测结果", fastBehavior(row)]] : []),
       ...(row.measuredTests !== undefined ? [
-        ["应用测试记录", fmt(row.measuredTests)],
-        ["应用阻断", fmt(row.measuredBlocks) + " 次"],
+        ["本版用例执行次数", fmt(row.measuredTests)],
+        ["实测拦截", fmt(row.measuredBlocks) + " 次"],
       ] : []),
-      ...(row.uriReads ? [["健康检查 · URI 读取", fmt(row.uriReads.actual) + " 次，预期 " +
+      ...(row.uriReads ? [["单项健康检查中读取 URI", fmt(row.uriReads.actual) + " 次，预期 " +
         fmt(row.uriReads.expected) + " 次"]] : []),
       ["报告总耗时", fmt(report.seconds) + " 秒"],
       ...Object.entries(report.timings || {}).map(([k, t]) => [
-        "整批 · " +
+        "全部场景 · " +
           {
             classifier: "分类器",
             request_controls: "独立规则测试",
             policy: "策略",
-            smoke: "Spring 对照",
-            servlet: "Servlet 夹具",
-            jetty: "Jetty 夹具",
-            archive_reads: "归档路径读取检查",
+            smoke: "Spring 单项测试",
+            servlet: "Servlet 单项测试",
+            jetty: "Jetty 单项测试",
+            archive_reads: "文件读取规则",
           }[k] +
           "耗时",
         fmt(t) + " 秒",
@@ -596,26 +596,26 @@ function layerDetail(row, report) {
   );
   if (row.supplemental?.length) {
     body += box(
-      "同一源码版本的局部测试",
+      "本版应用的补充测试",
       facts(row.supplemental.map((sample, i) => [
-        "对照 " + fmt(i + 1),
-        fmt(sample.tests) + " 条记录，阻断 " + fmt(sample.blocked) + " 次 · " + fastBehavior(sample),
-      ])) + '<p class="hint">这里只核对选定工作负载。原配方对照单独统计。</p>',
+        "补充测试 " + fmt(i + 1),
+        fmt(sample.tests) + " 次用例执行，拦截 " + fmt(sample.blocked) + " 次 · " + fastBehavior(sample),
+      ])) + '<p class="hint">这里列出选定用例的结果。原计划的测试单独统计。</p>',
     );
   }
   if (row.printed) {
     const a = row.printed.actions;
     body += box(
-      "交接版本的原始日志",
+      "交接时保存的原始日志",
       facts([
-        ["去重后的记录", "阻断 " + fmt(a.block) + " · 记录 " + fmt(a.log) + " · 监控 " + fmt(a.monitor)],
-        ["当前检查", "对日志中的规则和决策依据重新计算策略。日志无法证明触发阶段或当前应用的最终结果。"],
+        ["去掉重复项后的事件", "拦截 " + fmt(a.block) + " · 仅告警 " + fmt(a.log) + " · 监控 " + fmt(a.monitor)],
+        ["本次检查", "用旧日志里的规则和触发原因测试本版策略。实际触发位置和应用结果要看本版运行记录。"],
       ]) + chips(row.printed.rules.map((id) => chip("rules", id))),
     );
   }
   if (row.targets.length)
     body += box(
-      "台账关联目标",
+      "测试清单中的相关漏洞",
       chips(row.targets.map((id) => chip("vulns", id))),
     );
   for (const [k, name] of Object.entries(layerNames)) {
@@ -625,17 +625,17 @@ function layerDetail(row, report) {
       layerStatus(l.status) +
         facts([
           ["比较次数", fmt(l.comparisons)],
-          ["差异次数", fmt(l.differences)],
-          ["来源及比较次数", layerSourceSummary(k, l) || "缺少输入"],
-          ...(l.syntheticForm ? [["夹具自定义规则", "report_label"]] : []),
-          ...(l.syntheticRoute ? [["路径变更对照", "report_route · " +
-            (l.uriDifferences ? fmt(l.uriDifferences) + " 项差异" : "拒绝与放行均符合预期")]] : []),
-          ...(l.syntheticEncoding ? [["表单编码", "用上游两组测试中匹配的字段值检查 Servlet 读次数、编码和拒绝规则。"]] : []),
-          ...(l.sources["archived-event"] ? [["历史事件", "只将存档中的相关字段交给当前版本，比较次数不代表本次实测命中次数。"]] : []),
-          ...(l.sources["resource-path"] ? [["测试资源", "只回放上游通过的测试中记录的资源路径，未读取文件或反序列化对象。"]] : []),
-          ...(l.sources["archive-path"] ? [["归档路径", "仅把实测路径交给文件读取 Hook，未打开文件或启动应用。"]] : []),
+          ["与预期不同的次数", fmt(l.differences)],
+          ["测试数据来源和比较次数", layerSourceSummary(k, l) || "缺少输入"],
+          ...(l.syntheticForm ? [["单项测试专用规则", "report_label"]] : []),
+          ...(l.syntheticRoute ? [["路径改写测试", "report_route · " +
+            (l.uriDifferences ? fmt(l.uriDifferences) + " 项差异" : "应拦截和应放行的样例均符合预期")]] : []),
+          ...(l.syntheticEncoding ? [["表单编码", "用应用两组测试中相同的字段值，检查 Servlet 读取次数、编码和拦截规则。"]] : []),
+          ...(l.sources["archived-event"] ? [["历史事件", "用旧事件中的字段测试本版规则。这里统计离线比较次数。"]] : []),
+          ...(l.sources["resource-path"] ? [["测试资源", "用应用测试通过时保存的资源路径检查规则。这里只使用路径字符串。"]] : []),
+          ...(l.sources["archive-path"] ? [["实测得到的文件路径", "用实测得到的路径单独检查文件读取规则。"]] : []),
           ...(l.outsideCatalogue
-            ? [["目录外规则标识数量", fmt(l.outsideCatalogue)]]
+            ? [["未收录的规则数", fmt(l.outsideCatalogue)]]
             : []),
         ]) +
         (l.rules.length ? chips(l.rules.map((id) => chip("rules", id))) : ""),
@@ -643,13 +643,13 @@ function layerDetail(row, report) {
   }
   if (row.shared || Object.keys(row.gaps).length)
     body += box(
-      "证据缺口",
-      (row.shared ? "<p>场景使用共享来源。</p>" : "") +
+      "还缺哪些记录",
+      (row.shared ? "<p>多个场景共用同一份记录。</p>" : "") +
         (Object.keys(row.gaps).length
           ? facts(
               Object.entries(row.gaps).map(([k, n]) => [
                 layerGaps[k],
-                fmt(n) + " 次存档检测",
+                fmt(n) + " 次历史检测",
               ]),
             )
           : ""),
@@ -771,52 +771,52 @@ const options = {
     all: "全部场景",
     app: "正常应用",
     advisory: "公告场景",
-    changed: "有比较差异",
-    equal: "回放一致",
-    inputs: "仅正常输入对照",
-    insufficient: "回放输入不足",
-    unknown: "含未识别规则",
-    printed: "策略 · 有原始运行日志记录",
-    event: "检测器 · 有存档命中输入",
-    control: "检测器 · 有对照输入",
-    rules: "检测器 · 有独立规则测试",
-    negative: "检测器 · 仅测试类阴性对照",
-    paired: "有原配方对照的应用",
-    partial: "只有局部对照的应用",
-    missing: "缺原配方对照的应用",
-    gaps: "有来源缺口",
+    changed: "离线检查与预期不同",
+    equal: "离线检查符合预期",
+    inputs: "仅检查了正常输入",
+    insufficient: "离线检查数据不足",
+    unknown: "有本版无法识别的规则",
+    printed: "策略 · 使用原始运行日志",
+    event: "检测器 · 使用旧告警记录",
+    control: "检测器 · 使用测试样例",
+    rules: "检测器 · 单独测试了规则",
+    negative: "检测器 · 仅用正常测试类名检查误报",
+    paired: "开关防护都按原计划测过",
+    partial: "只做过补充测试的应用",
+    missing: "尚无原计划的两组结果",
+    gaps: "缺少部分测试数据",
   },
   apps: {
     all: "全部状态",
-    tested: "正式成对测量",
-    supplement: "有同源补充测量",
-    reviewed: "已复核原始文件",
-    awaiting: "成对待充分复核",
-    quiet: "已测未触发",
-    log: "仅日志事件",
-    block: "出现阻断",
-    diff: "有差异 / 待核对",
-    pending: "采集未完成",
-    "not-run": "未测",
+    tested: "开关防护都按原计划测过",
+    supplement: "有同一版应用的补充测试",
+    reviewed: "已核对原始报告和日志",
+    awaiting: "已有两组结果，原始文件待核对",
+    quiet: "实测无告警",
+    log: "有告警，未拦截",
+    block: "发生过拦截",
+    diff: "测试结果需排查",
+    pending: "测试记录未收齐",
+    "not-run": "暂无实测记录",
   },
   vulns: {
-    all: "全部证据",
-    current: "当前实测",
-    policy: "有离线策略对照",
-    "policy-empty": "离线名单中缺历史动作",
-    offline: "仅有离线验收记录",
-    static: "仅静态来源",
-    boundary: "边界验收",
+    all: "全部测试记录",
+    current: "有本版脚本记录",
+    policy: "已用旧记录测试本版策略",
+    "policy-empty": "已列入离线检查，缺少旧告警记录",
+    offline: "有离线检查结果",
+    static: "仅在清单中列出",
+    boundary: "边界条件测试",
     cve: "只看 CVE",
   },
   rules: {
     all: "全部关联",
-    observed: "正式测量触发",
-    supplement: "补充测量触发",
-    linked: "漏洞台账关联",
-    policy: "纳入离线策略对照",
-    replay: "快速验收涉及",
-    catalog: "仅目录声明",
+    observed: "按原计划测试时触发",
+    supplement: "补充测试时触发",
+    linked: "漏洞清单列出了此规则",
+    policy: "已用旧记录测试本版策略",
+    replay: "离线检查用过此规则",
+    catalog: "仅在规则目录中列出",
   },
 };
 function appRow(id) {
@@ -828,7 +828,7 @@ function appRow(id) {
     item(tab, id) +
     (r ? '<small class="sub">JDK ' + E(r.java) + "</small>" : "") +
     (supplementalRuns(id).length
-      ? '<small class="sub">同源补充 ' +
+      ? '<small class="sub">同一版应用另测 ' +
         fmt(supplementalRuns(id).length) +
         " 次</small>"
       : "") +
@@ -842,7 +842,7 @@ function appRow(id) {
     pill(name, color) +
     '<small class="sub">' +
     E(reviewLabel(r)) +
-    (layerReport()?.rows["app-" + id] ? " 局部离线回放" + layerStates[layerReport().rows["app-" + id].replayStatus] : "") +
+    (layerReport()?.rows["app-" + id] ? " 离线检查 · " + layerStates[layerReport().rows["app-" + id].replayStatus] : "") +
     "</small>" +
     "</td></tr>"
   );
@@ -859,10 +859,10 @@ function vulnRow(id) {
       (t.id.startsWith("CVE-")
         ? "CVE"
         : t.id.startsWith("ledger-")
-          ? "台账场景"
+          ? "清单中的场景"
           : "未编号环境") +
         " · " +
-        (t.products.join(" · ") || "台账引用"),
+        (t.products.join(" · ") || "见测试清单"),
     ) +
     '</small></td><td class="optional number">' +
     fmt(histCases(t).length) +
@@ -878,7 +878,7 @@ function vulnRow(id) {
     "</td><td>" +
     pill(...ss.slice(0, 2)) +
     (histCases(t).some((k) => casePolicy(k)?.pairs)
-      ? '<small class="sub">另有离线策略对照</small>'
+      ? '<small class="sub">另已用旧记录测试本版策略</small>'
       : "") +
     "</td></tr>"
   );
@@ -890,22 +890,22 @@ function ruleRow(id) {
     "<tr><td>" +
     item(tab, id) +
     '<small class="sub">' +
-    E(r.hook || "未登记钩子") +
+    E(r.hook || "未登记检查位置") +
     '</small></td><td class="optional number">' +
     fmt(ruleTargets(id).length) +
     '</td><td class="number">' +
     fmt(ruleApps(id).length) +
-    (ruleReplays(id).length ? '<small class="sub">回放涉及 ' + fmt(ruleReplays(id).length) + " 个场景</small>" : "") +
+    (ruleReplays(id).length ? '<small class="sub">离线检查涉及 ' + fmt(ruleReplays(id).length) + " 个场景</small>" : "") +
     (supplementalRuleHits(id).length
       ? '<small class="sub">另有补充记录</small>'
       : "") +
     "</td><td>" +
     pill(
       c.block
-        ? "阻断 " + fmt(c.block)
+        ? "拦截 " + fmt(c.block)
         : c.log
-          ? "记录 " + fmt(c.log)
-          : "正式测量无事件",
+          ? "仅告警 " + fmt(c.log)
+          : "原计划测试无触发记录",
       c.block ? "bad" : c.log ? "caution" : "",
     ) +
     "</td></tr>"
@@ -919,13 +919,13 @@ function coverageStats() {
   ).length;
   return [
     [
-      "成对测量的应用",
+      "开关防护都测过的应用",
       fmt(completed) + " <small>/ " + fmt(cohortApps().length) + "</small>",
       "apps",
       "tested",
     ],
-    ["出现阻断的应用", fmt(blocked), "apps", "block"],
-    ["有同包汇总的 CVE", fmt(number), "vulns", "current"],
+    ["实测中发生过拦截的应用", fmt(blocked), "apps", "block"],
+    ["有本版实测记录的 CVE", fmt(number), "vulns", "current"],
     ["规则目录", fmt(Object.keys(D.rules).length), "rules", "all"],
   ];
 }
@@ -935,12 +935,12 @@ function stats() {
     ? [
         ["验收场景", fmt(rows.length), "layers", "all"],
         [
-          "回放一致",
+          "离线检查符合预期",
           fmt(rows.filter((r) => r.replayStatus === "equal").length),
           "layers",
           "equal",
         ],
-        ["有差异", fmt(rows.filter((r) => r.replayStatus === "changed").length), "layers", "changed"],
+        ["与预期不同", fmt(rows.filter((r) => r.replayStatus === "changed").length), "layers", "changed"],
         ["输入不足", fmt(rows.filter((r) => ["no-input", "unknown-rule"].includes(r.replayStatus)).length),
           "layers", "insufficient"],
       ]
@@ -962,6 +962,20 @@ function stats() {
 }
 function render() {
   const report = layerReport();
+  const home = tab === "overview" && !!D.progress;
+  $("goalBoard").hidden = !home;
+  $("detailsBoard").hidden = home;
+  document.querySelectorAll(".topnav button").forEach((btn) => {
+    btn.setAttribute("aria-current", String(btn.dataset.show === tab ||
+      (btn.dataset.show === "layers" && (tab === "apps" || tab === "vulns"))));
+  });
+  if (home) {
+    $("mode").classList.toggle("stale", stale);
+    $("mode").lastElementChild.textContent = live ? stale ? "更新中断" : "自动更新" : "离线文件";
+    overview.paint();
+    return;
+  }
+  if (tab === "overview") tab = report ? "layers" : "apps";
   if (tab === "layers" && !report) {
     tab = "apps";
     selected = "";
@@ -982,13 +996,13 @@ function render() {
   $("mode").classList.toggle("stale", stale);
   $("mode").lastElementChild.textContent = live
     ? stale
-      ? "保留上次更新"
+      ? "显示上次成功更新的结果"
       : "本机自动更新"
     : "静态快照";
   $("stamp").textContent = "数据生成于 " + date(D.updated);
   $("warn").innerHTML = [
     ...D.warnings,
-    ...(stale ? ["数据源暂时不可用，当前显示最近一次成功快照。"] : []),
+    ...(stale ? ["暂时无法读取数据，显示上次更新的结果。"] : []),
   ]
     .map((v) => '<p class="warn">' + E(v) + "</p>")
     .join("");
@@ -1036,21 +1050,21 @@ function render() {
       ? layerNote(report)
       : tab === "apps"
         ? D.scope +
-          "。正式摘要优先采用台账选定运行，否则显示同配方的最新成对尝试。同源补充另列，正式计数保持独立。"
+          "。主表显示按原计划做的两组测试，一组不开防护，一组开防护。补充测试见详情。正常操作被拦截才算误拦。"
         : tab === "vulns"
-          ? "离线回放和完整漏洞验收分开统计。多个目标可能共用一个验收场景。"
-          : "规则 ID 已按目录归并别名。漏洞关联来自台账，正常应用的触发关系来自归档事件。";
+          ? "本版实际运行的脚本和用旧数据做的规则检查分开显示。多个漏洞可能共用一个测试场景。"
+          : "同一规则的名称归在一起。漏洞关联取自测试清单，应用触发记录取自运行日志。";
   const policy = tab === "vulns" && D.policyComparisons?.[sha];
   $("policy-review").hidden = !policy;
   $("policy-review").innerHTML = policy ? policyOverview(policy) : "";
   const labels =
     tab === "layers"
-      ? ["场景", "策略", "检测器及输入来源", "Hook 独立夹具", "回放结果"]
+      ? ["场景", "策略", "检测器及输入来源", "防护代码单项测试", "离线检查结果"]
       : tab === "apps"
-        ? ["应用", "基线 / 防护测试项", "防护组事件", "对照判定"]
+        ? ["应用", "用例数（不开 / 开防护）", "开防护后的告警或拦截", "应用实测结果"]
         : tab === "vulns"
-          ? ["漏洞或环境", "关联场景", "台账规则", "验收证据"]
-          : ["规则 ID", "台账目标", "触发应用", "本包应用事件"];
+          ? ["漏洞或环境", "关联场景", "清单列出的规则", "测试记录"]
+          : ["规则 ID", "清单中的漏洞", "触发应用", "本版应用实测日志"];
   $("thead").innerHTML =
     "<tr>" +
     labels
@@ -1113,21 +1127,21 @@ function handoffDetails(id) {
   if (!row) return "";
   const count = (key) => fmt(row[key] || 0) + " / " + fmt(row.total);
   return box(
-    "Devin 交接时的正常应用回归",
+    "Devin 交接时失败的应用用例",
     row.total
       ? facts([
-          ["历史基线通过、保护组失败的不同用例", fmt(row.total) + " 项"],
-          ["完整测试 · 两组均通过", count("formalPass")],
+          ["旧版不开防护通过、开防护失败的用例", fmt(row.total) + " 项"],
+          ["本版按原计划测试，两组都通过", count("formalPass")],
           ...(row.formalOther
-            ? [["完整测试 · 未确认两组均通过", count("formalOther")]]
+            ? [["本版按原计划测试，未确认两组都通过", count("formalOther")]]
             : []),
-          ...(row.localClassCases ? [["上游测试类两组均执行的用例", fmt(row.localClassCases) + " 项"]] : []),
-          ["上游测试类局部复测 · 两组均通过", count("localPass")],
-          ["上游测试类局部复测 · 仍有差异", count("localDifferent")],
-          ["当前缺少实测", count("unmeasured")],
+          ...(row.localClassCases ? [["本版补测的原项目用例（两组都运行）", fmt(row.localClassCases) + " 项"]] : []),
+          ["本版补测旧失败用例，两组都通过", count("localPass")],
+          ["本版补测旧失败用例，两组结果仍不同", count("localDifferent")],
+          ["本版还没测到的旧失败用例", count("unmeasured")],
         ]) +
-          '<p class="hint">按历史用例名称去重。局部复测只将匹配的历史失败用例计入结果。</p>'
-      : "历史基线通过、保护组失败的不同用例为 0 项。",
+          '<p class="hint">同名的旧失败用例只算一次。补测只统计能找到的原用例。</p>'
+      : "旧版不开防护通过、开防护失败的用例为 0 项。",
   );
 }
 function attempts(id) {
@@ -1135,13 +1149,13 @@ function attempts(id) {
   const extras = supplementalRuns(id);
   const formal = rows.length
     ? attemptCards(rows, false)
-    : box("正式工作负载", "当前版本尚无此应用的完整成对测试。");
+    : box("按原计划测试", "本版还没有按原计划完成开关防护两组测试。");
   return (
     formal +
     (extras.length
-      ? "<section><h3>同源补充测量 · " +
+      ? "<section><h3>同一版应用的补充测试 · " +
         fmt(extras.length) +
-        ' 次</h3><p class="hint">以下记录来自同一仓库和源码提交，仅用于核对局部用例或其他配方。</p>' +
+        ' 次</h3><p class="hint">这些测试使用同一版本的应用源码，但用例、步骤或防护设置与原计划不同。</p>' +
         attemptCards(extras, true) +
         "</section>"
       : "")
@@ -1152,17 +1166,17 @@ function observationDetails(r) {
   if (r.xmlOccurrences) {
     const x = r.xmlOccurrences;
     body += box(
-      "原始 JUnit XML 执行次数对照",
+      "原始 JUnit 报告中的用例执行次数",
       facts([
-        ["两组匹配", fmt(x.matching) + " 次"],
+        ["两组都出现且结果相同", fmt(x.matching) + " 次"],
         [
-          "匹配结果（通过 / 失败 / 跳过）",
+          "相同结果中通过 / 失败 / 跳过",
           [x.passed, x.failed, x.skipped].map(fmt).join(" / "),
         ],
-        ["仅基线出现", fmt(x.baselineOnly) + " 次"],
-        ["仅防护组出现", fmt(x.protectedOnly) + " 次"],
+        ["仅在不开防护时出现", fmt(x.baselineOnly) + " 次"],
+        ["仅在开防护时出现", fmt(x.protectedOnly) + " 次"],
       ]) +
-        '<p class="hint">按报告、套件、类、用例名称和结果逐次匹配，重复执行分别计数。</p>',
+        '<p class="hint">报告、测试组、类、用例名和结果都相同时算一次匹配。重复运行分别计数。</p>',
     );
   }
   if (r.gradleIdentity) {
@@ -1171,41 +1185,41 @@ function observationDetails(r) {
       b = g.arms.block;
     const executed = (arm) => fmt(arm.executed) + " / " + fmt(arm.tasks);
     const result = {
-      equal: "原生身份、结果及显示名一致",
-      "different-display-labels": "原生身份与结果一致，显示名变化",
-      "different-native-outcomes": "两组原生身份或结果不同",
-      "failed-native-container": "原生父级存在失败",
-      "nonpassing-native-container": "原生父级存在非通过结果",
-      "ambiguous-or-nonpassing-display": "显示名变化缺少唯一通过记录",
-      "unconfirmed-writer-or-task": "写入器或任务执行证据未确认",
-      "unlinked-xml": "原生记录与 XML 未完整关联",
-      "missing-native-name": "原生身份缺失",
+      equal: "用例 ID、结果和显示名称都相同",
+      "different-display-labels": "用例 ID 和结果相同，显示名称不同",
+      "different-native-outcomes": "两组的用例 ID 或结果不同",
+      "failed-native-container": "用例所在的测试组有失败记录",
+      "nonpassing-native-container": "用例所在的测试组有未通过记录",
+      "ambiguous-or-nonpassing-display": "显示名称不同，无法确认对应同一个通过用例",
+      "unconfirmed-writer-or-task": "生成报告的 Gradle 版本或任务执行情况待确认",
+      "unlinked-xml": "部分 Gradle 记录无法对应到 XML",
+      "missing-native-name": "缺少 Gradle 用例 ID",
     };
     body += box(
-      "Gradle 原生用例对照",
+      "按 Gradle 用例 ID 比较",
       facts([
-        ["原生对照结果", result[g.status]],
-        ["测试执行次数（基线 / 防护）", fmt(a.tests) + " / " + fmt(b.tests)],
+        ["按用例 ID 比较的结果", result[g.status]],
+        ["用例执行次数（不开 / 开防护）", fmt(a.tests) + " / " + fmt(b.tests)],
         [
-          "原生身份与结果匹配的执行次数",
+          "两组用例 ID 和结果相同的执行次数",
           g.matched == null ? "待确认" : fmt(g.matched),
         ],
         [
-          "显示名发生变化的原生身份",
+          "显示名称发生变化的用例 ID 数",
           g.changed == null ? "待确认" : fmt(g.changed),
         ],
-        ["读取器 Gradle 版本", g.reader],
+        ["读取报告的 Gradle 版本", g.reader],
         [
-          "写入器版本（基线 / 防护）",
+          "生成报告的 Gradle 版本（不开 / 开防护）",
           (a.writers.join("、") || "未知") +
             " / " +
             (b.writers.join("、") || "未知"),
         ],
-        ["读写版本及读取器证据", g.writerMatches ? "一致" : "未确认一致"],
-        ["确认实际执行的测试任务（基线）", executed(a)],
-        ["确认实际执行的测试任务（防护）", executed(b)],
+        ["生成与读取报告的 Gradle 是否匹配", g.writerMatches ? "一致" : "未确认一致"],
+        ["实际运行的任务（不开防护）", executed(a)],
+        ["实际运行的任务（开防护）", executed(b)],
         [
-          "两组命令及测试进程",
+          "两组测试的退出情况",
           g.commandsPassed
             ? "退出成功，未见失败信号"
             : "存在失败或结束状态异常",
@@ -1213,17 +1227,17 @@ function observationDetails(r) {
       ]) +
         '<p class="hint">' +
         (g.explains
-          ? "本次 XML 对照中的差异可由显示名变化解释。"
+          ? "本次 XML 报告的差别来自用例显示名称变化。"
           : g.status === "equal"
-            ? "两组原生记录未发现显示名变化。"
-            : "这份原生对照尚不足以将本次差异归因于显示名。") +
+            ? "两组 Gradle 记录中的显示名称相同。"
+            : "目前的 Gradle 记录还不能说明差别是否来自显示名称。") +
         "</p>",
     );
   }
   if (r.junitOutput) {
     const j = r.junitOutput;
     body += box(
-      "JUnit 输出中的事件",
+      "测试输出中的防护日志",
       j.rules
         .map((group) => {
           const caseEvents = group.locations
@@ -1235,15 +1249,15 @@ function observationDetails(r) {
               ? chip("rules", group.rule)
               : "目录外规则") +
             " · " +
-            { log: "记录", monitor: "监控", block: "阻断" }[group.action] +
+            { log: "仅告警", monitor: "监控", block: "拦截" }[group.action] +
             "</p>" +
             facts([
               [
-                "完整事件记录匹配至唯一输出位置",
+                "能在一处测试输出中找到的完整事件",
                 fmt(group.unique) + " / " + fmt(group.events) + " 条",
               ],
               ...group.locations.map((l) => [
-                (l.scope === "testsuite" ? "测试套件" : "测试用例") +
+                (l.scope === "testsuite" ? "测试组" : "测试用例") +
                   " · " +
                   (l.stream === "system-err"
                     ? "标准错误（stderr）"
@@ -1251,11 +1265,11 @@ function observationDetails(r) {
                 fmt(l.events) +
                   " 条，分布于 " +
                   fmt(l.owners) +
-                  (l.scope === "testsuite" ? " 个测试套件" : " 个测试用例"),
+                  (l.scope === "testsuite" ? " 个测试组" : " 个测试用例"),
               ]),
-              ["用例级唯一匹配", fmt(caseEvents) + " 条"],
+              ["能唯一对应到具体用例的事件", fmt(caseEvents) + " 条"],
               ...(group.ambiguous
-                ? [["归属有歧义", fmt(group.ambiguous) + " 条"]]
+                ? [["无法唯一确定输出位置", fmt(group.ambiguous) + " 条"]]
                 : []),
               ...(group.unmatched
                 ? [["未找到相同记录", fmt(group.unmatched) + " 条"]]
@@ -1267,25 +1281,25 @@ function observationDetails(r) {
         (j.unreadable || j.foreign
           ? facts([
               ["无法解析的报告", fmt(j.unreadable)],
-              ["来自其他分组的报告", fmt(j.foreign)],
+              ["来自另一组测试的报告", fmt(j.foreign)],
             ])
           : "") +
-        '<p class="hint">匹配位置表示完整事件出现在何处。套件级输出只归属测试套件。</p>',
+        '<p class="hint">若日志只出现在测试组的输出里，无法确定是哪个用例触发的。</p>',
     );
   }
   if (r.processRecordings) {
     const p = r.processRecordings;
     body += box(
-      "JFR 进程启动事件类型",
+      "JFR 是否记录进程启动",
       facts([
-        ["待核对的进程告警", fmt(p.events) + " 条"],
-        ["已读取录制", fmt(p.recordings) + " 份"],
-        ["已声明 jdk.ProcessStart", fmt(p.declared) + " 份"],
+        ["需要核对的进程告警", fmt(p.events) + " 条"],
+        ["核对的录制文件", fmt(p.recordings) + " 份"],
+        ["包含 jdk.ProcessStart 事件类型", fmt(p.declared) + " 份"],
         ...(p.declared
           ? [["录制中观察到的启动事件", fmt(p.starts) + " 条"]]
           : []),
-        ["未声明 jdk.ProcessStart", fmt(p.absent) + " 份"],
-        ...(p.unknown ? [["类型信息未知", fmt(p.unknown) + " 份"]] : []),
+        ["未包含 jdk.ProcessStart 事件类型", fmt(p.absent) + " 份"],
+        ...(p.unknown ? [["无法确定是否包含该事件类型", fmt(p.unknown) + " 份"]] : []),
       ]) +
         (p.recordings > 0 && p.absent === p.recordings
           ? '<p class="hint">这些录制无法确认进程是否启动。</p>'
@@ -1307,67 +1321,62 @@ function attemptCards(rows, extra) {
           ? E(r.measurement) +
             " · " +
             {
-              variant: "同名不同配方",
-              supplement: "同源专项",
-              "single-arm": "单侧测量",
+              variant: "同一应用的另一种测试方式",
+              supplement: "同一版应用的专项测试",
+              "single-arm": "只测一组",
             }[r.kind]
           : r.selectedByLedger
-            ? "台账选定的正式测量"
+            ? "本次汇总选用的测试"
             : i === 0
-              ? "同配方最新尝试"
-              : "同配方其他尝试") +
+              ? "按原计划最近一次测试"
+              : "按原计划的其他测试") +
         "</strong>" +
         pill(...verdict(r)) +
         "</div>" +
         facts([
           ["运行 ID", r.run],
           [
-            "本应用阶段",
+            "这个应用的测试进度",
             r.baseline != null && r.protected != null
-              ? "基线和防护组均已落盘"
+              ? "开关防护两组都有结果"
               : r.baseline != null
-                ? "仅基线已落盘"
+                ? "只有不开防护的一组有结果"
                 : r.protected != null
-                  ? "仅防护组已落盘"
-                  : "尚无测试阶段落盘",
+                  ? "只有开防护的一组有结果"
+                  : "还没有测试结果",
           ],
           [
-            "整轮采集",
+            "整批测试进度",
             { complete: "结束", collecting: "未结束", interrupted: "中断" }[
               r.state
             ] || "未知",
           ],
           ["Java", "JDK " + r.java],
           [
-            "证据",
+            "结果来源",
             r.source === "application"
-              ? "逐应用回执（当前验证器）"
+              ? "用当前工具核对过的应用报告"
               : r.source === "offline"
-                ? "该应用的逐运行离线报告"
+                ? "本次运行的离线核对报告"
                 : r.source === "conflict"
-                  ? "回执计数或同时间回执有冲突"
+                  ? "记录的数量或同一时间的报告结果不一致"
                   : r.source === "audit"
-                    ? "应用验收汇总"
+                    ? "应用测试汇总"
                     : r.source === "comparison"
-                      ? "归档报告对照"
-                      : "阶段记录",
+                      ? "已保存的两组测试报告"
+                      : "已完成部分的记录",
           ],
           ...(r.cohortReviewPending
-            ? [["正式台账", "此运行的当前原件待逐项复核"]]
+            ? [["测试汇总", "本次运行的原始文件还需核对"]]
             : []),
-          ...(r.verification
-            ? [
-                ["逐应用回执核验时间", date(r.verification.checked)],
-                ["验证器 SHA-256", r.verification.verifier],
-              ]
-            : []),
+          ...(r.verification ? [["应用报告核对时间", date(r.verification.checked)]] : []),
           ...(r.invalidVerifications
-            ? [["未通过绑定检查的逐应用文件", fmt(r.invalidVerifications)]]
+            ? [["与本次运行不符的应用报告数", fmt(r.invalidVerifications)]]
             : []),
           ...(r.legacyOfflineVerdict && r.legacyOfflineVerdict !== r.verdict
             ? [
                 [
-                  "原逐运行离线报告判定",
+                  "本次运行原先的离线报告结果",
                   vnames[r.legacyOfflineVerdict] || "待核对",
                 ],
               ]
@@ -1375,40 +1384,40 @@ function attemptCards(rows, extra) {
           ...(r.legacyOfflineArms
             ? [
                 [
-                  "此前逐运行报告 · 基线",
+                  "先前的报告（不开防护）",
                   materials(r.legacyOfflineArms.baseline),
                 ],
                 [
-                  "此前逐运行报告 · 防护组",
+                  "先前的报告（开防护）",
                   materials(r.legacyOfflineArms.block),
                 ],
               ]
             : []),
           [
-            "负载依据",
+            "测试计划来源",
             r.workloadBasis === "candidate"
-              ? "台账固定清单"
-              : "仓库应用清单",
+              ? "本版报告指定的清单"
+              : "项目中的应用清单",
           ],
-          ["测量名称", r.measurement],
-          ["配方指纹", r.recipe],
+          ["测试名称", r.measurement],
+          ["测试设置校验码", r.recipe],
           ["源码提交", r.sourceRef || "未知"],
-          ["防护组模式", r.protectedArm || "block"],
-          ["本应用对照判定", vnames[r.verdict] || "待核对"],
+          ["防护运行模式", r.protectedArm || "block"],
+          ["开关防护后的测试结果", vnames[r.verdict] || "待核对"],
           ...(r.ledgerVerdict && r.ledgerVerdict !== r.verdict
-            ? [["整轮汇总台账中的判定", vnames[r.ledgerVerdict] || "待核对"]]
+            ? [["整批测试汇总中的结果", vnames[r.ledgerVerdict] || "待核对"]]
             : []),
-          ["基线测试文件复核", materials(r.offline?.baseline)],
-          ["防护测试文件复核", materials(r.offline?.block)],
+          ["不开防护的测试文件", materials(r.offline?.baseline)],
+          ["开防护的测试文件", materials(r.offline?.block)],
           [
-            "防护事件离线复核",
+            "防护日志核对结果",
             !r.offline
-              ? "缺该应用的核验明细"
+              ? "暂无该应用的核对记录"
               : !r.offline.block.events
-                ? "仅使用归档摘要"
+                ? "仅使用已保存的汇总数"
                 : r.offline.block.eventsMatched && !r.offline.block.mismatch
-                  ? "从原始事件流重算且一致"
-                  : "事件核验待确认",
+                  ? "原始事件日志与汇总一致"
+                  : "事件日志还需核对",
           ],
           ...(r.platformIds
             ? [
@@ -1416,37 +1425,37 @@ function attemptCards(rows, extra) {
                   "JUnit 平台 ID 与结果",
                   {
                     equal: "一致",
-                    different: "有差异",
-                    incomplete: "证据不全",
+                    different: "两组不同",
+                    incomplete: "记录不全",
                     "different-listener": "监听器不同",
                   }[r.platformIds],
                 ],
               ]
             : []),
           ...(r.xmlVerdict
-            ? [["XML 显示名称对照", vnames[r.xmlVerdict] || "待核对"]]
+            ? [["按 XML 中的显示名称比较", vnames[r.xmlVerdict] || "待核对"]]
             : []),
-          ["导入方式", r.imported ? "历史记录回填" : "本机测量"],
-          ["测试项（基线 / 防护）", fmt(r.baseline) + " / " + fmt(r.protected)],
-          ["失败项（基线 / 防护）", fmt(r.baseFailed) + " / " + fmt(r.failed)],
-          ["防护组 JVM 启动记录", fmt(r.starts)],
-          ["防护组检测 / 阻断", fmt(r.events) + " / " + fmt(r.blocks)],
-          ["原始事件文件登记", r.raw ? "归档清单已列出" : "未列出"],
+          ["导入方式", r.imported ? "导入的旧运行记录" : "本机实际运行"],
+          ["测试用例数（不开 / 开防护）", fmt(r.baseline) + " / " + fmt(r.protected)],
+          ["失败用例数（不开 / 开防护）", fmt(r.baseFailed) + " / " + fmt(r.failed)],
+          ["开防护时的 JVM 启动记录", fmt(r.starts)],
+          ["开防护时的告警数 / 拦截数", fmt(r.events) + " / " + fmt(r.blocks)],
+          ["原始事件日志", r.raw ? "已列入文件清单" : "未列出"],
         ]) +
         (r.priorVerifications?.length
-          ? "<details><summary>其他验证器的历史回执 " +
+          ? "<details><summary>其他版本核对工具的旧报告 " +
             fmt(r.priorVerifications.length) +
             "</summary>" +
             r.priorVerifications
               .map((p) =>
                 facts([
-                  ["验证器", p.verifier],
-                  ["旧基线材料", materials(p.arms?.baseline)],
-                  ["旧防护材料", materials(p.arms?.block)],
-                  ["核验时间", date(p.checked)],
+                  ["核对工具", p.verifier],
+                  ["旧报告（不开防护）", materials(p.arms?.baseline)],
+                  ["旧报告（开防护）", materials(p.arms?.block)],
+                  ["核对时间", date(p.checked)],
                   [
-                    "记录判定",
-                    p.conflict ? "回执有冲突" : vnames[p.verdict] || "待核对",
+                    "报告结果",
+                    p.conflict ? "同一时间的报告结果不一致" : vnames[p.verdict] || "待核对",
                   ],
                 ]),
               )
@@ -1455,7 +1464,7 @@ function attemptCards(rows, extra) {
           : "") +
         observationDetails(r) +
         (r.rules.length
-          ? "<h3>防护组触发规则</h3>" +
+          ? "<h3>开防护后触发的规则</h3>" +
             r.rules
               .map(
                 (e) =>
@@ -1469,7 +1478,7 @@ function attemptCards(rows, extra) {
                       "</span>"
                     : "目录外规则") +
                   pill(
-                    (e.action === "block" ? "阻断 " : "记录 ") + fmt(e.count),
+                    (e.action === "block" ? "拦截 " : "仅告警 ") + fmt(e.count),
                     e.action === "block" ? "bad" : "caution",
                   ) +
                   "</div>",
@@ -1477,8 +1486,8 @@ function attemptCards(rows, extra) {
               .join("")
           : '<p class="hint">' +
             (r.raw
-              ? "原始流中没有记录或阻断事件。"
-              : "没有可归因的原始事件。") +
+              ? "原始日志里没有告警或拦截。"
+              : "缺少能确认触发规则的原始日志。") +
             "</p>") +
         "</section>",
     )
@@ -1503,10 +1512,10 @@ function caseBlock(id) {
     (c.targets.length > 1
       ? '<p class="hint">该场景关联 ' +
         fmt(c.targets.length) +
-        " 个目标，验收结果为整组证据。</p>"
+        " 个漏洞或环境，结果按整个场景记录。</p>"
       : "") +
-    (table || '<p class="hint">暂无该场景的完整运行结果。</p>') +
-    (replay ? chip("layers", "advisory-" + id, "查看离线回放 · " + layerStates[replay.replayStatus]) : "") +
+    (table || '<p class="hint">本版还没有这个场景的完整实测结果。</p>') +
+    (replay ? chip("layers", "advisory-" + id, "查看用旧数据做的检查 · " + layerStates[replay.replayStatus]) : "") +
     casePolicyDetail(id) +
     "</details>"
   );
@@ -1518,26 +1527,26 @@ function vulnDetail(id) {
     "目标范围",
     pill(...ss.slice(0, 2)) +
       facts([
-        ["组件", t.products.join(" · ") || "台账引用"],
-        ["来源", "Vulhub Java 覆盖台账"],
-        ["上游环境", t.paths.join("、") || "未绑定具体环境"],
+        ["组件", t.products.join(" · ") || "见测试清单"],
+        ["来源", "Vulhub Java 测试清单"],
+        ["测试环境", t.paths.join("、") || "未指定"],
       ]),
   );
   if (!t.groups.length)
-    return body + box("验收映射", "当前台账没有该目标的覆盖行。");
+    return body + box("关联的测试", "目前的测试清单没有列出该目标的测试。");
   for (const gid of t.groups) {
     const g = D.groups[gid],
       others = g.targets.filter((k) => k !== id);
     body += box(
-      "台账第 " + g.line + " 行 · " + g.heading,
+      "当前测试 · " + g.heading,
       (others.length
-        ? '<p class="hint">这一行共同列出多个目标，规则仅归属该行。</p>' +
+        ? '<p class="hint">这条记录包含多个目标，所列规则适用于整条记录。</p>' +
           chips(others.map((k) => chip("vulns", k, nameTarget(D.targets[k]))))
         : "") +
-        '<p class="hint">台账列出的规则</p>' +
+        '<p class="hint">测试代码中提到的规则</p>' +
         (g.rules.length
           ? chips(g.rules.map((k) => chip("rules", k)))
-          : '<span class="muted">未列出目录内规则</span>') +
+          : '<span class="muted">清单没有列出具体规则</span>') +
         (g.cases.length
           ? g.cases.map((id) => caseBlock(id)).join("")
           : '<p class="hint">未列出对应验收场景。</p>'),
@@ -1550,29 +1559,29 @@ function retainedCaseDetail(id) {
     r = catalogue?.rules[id];
   if (!r) return "";
   return box(
-    "Devin 交接规则用例",
+    "Devin 交接时的规则测试",
     facts([
       ["交接时的用例", fmt(r.total) + " 条"],
-      ["当前源码逐条一致", fmt(r.identical || 0) + " 条"],
-      ["当前套件缺少原用例", fmt(r.missing || 0) + " 条"],
-      ...(r.changed ? [["同名但定义已变", fmt(r.changed) + " 条"]] : []),
+      ["本版保留的相同用例", fmt(r.identical || 0) + " 条"],
+      ["本版缺少的原用例", fmt(r.missing || 0) + " 条"],
+      ...(r.changed ? [["名称相同但测试内容已改", fmt(r.changed) + " 条"]] : []),
       ...(r.restored
-        ? [["核验提交较父提交补回的原定义", fmt(r.restored) + " 条"]]
+        ? [["这次代码修改补回的原用例", fmt(r.restored) + " 条"]]
         : []),
       ...(r.decisionOnly
-        ? [["缺失用例中另有末端策略对照", fmt(r.decisionOnly) + " 条"]]
+        ? [["缺失用例中只测试了最终策略的数量", fmt(r.decisionOnly) + " 条"]]
         : []),
-      ["已核对的源码提交", catalogue.sourceRevision.slice(0, 12)],
+      ["已核对的代码版本", catalogue.sourceRevision.slice(0, 12)],
     ]) +
-      '<p class="hint">整组交接 ' +
+      '<p class="hint">交接时共 ' +
       fmt(catalogue.total) +
-      " 条，当前逐条一致 " +
+      " 条，本版保留相同内容的有 " +
       fmt(catalogue.identical) +
-      " 条，原用例缺失 " +
+      " 条，缺少 " +
       fmt(catalogue.missing) +
       ' 条。<a target="_blank" rel="noopener noreferrer" href="https://github.com/xuing/oh-my-rasp/actions/runs/' +
       encodeURIComponent(catalogue.hostedRun) +
-      '">该提交的规则用例套件在 CI 通过</a>。</p>',
+      '">这版代码中的规则测试已通过 CI</a>。</p>',
   );
 }
 function ruleDetail(id) {
@@ -1585,12 +1594,12 @@ function ruleDetail(id) {
     box(
       "规则目录",
       facts([
-        ["规范 ID", id],
+        ["规则 ID", id],
         [
-          "生成的检测覆盖表",
-          r.asserted ? "验收脚本文本含此规则的断言" : "未标记验收断言",
+          "规则测试清单",
+          r.asserted ? "测试代码中包含这条规则" : "测试代码中未找到这条规则的名称",
         ],
-        ["钩子", r.hook || "未登记"],
+        ["检查位置", r.hook || "未登记"],
         [
           "来源",
           r.category === "general"
@@ -1611,19 +1620,19 @@ function ruleDetail(id) {
     retainedCaseDetail(id) +
     (D.policyComparisons?.[sha]?.rules?.[id]
       ? box(
-          "离线策略对照",
+          "用旧记录测试本版策略",
           facts([
             [
-              "历史规则与依据组合",
+              "历史规则和触发原因的组合数",
               fmt(D.policyComparisons[sha].rules[id].pairs),
             ],
-            ["离线结果", fmt(D.policyComparisons[sha].rules[id].comparisons)],
-            ["发生变化", fmt(D.policyComparisons[sha].rules[id].changed)],
+            ["离线比较次数", fmt(D.policyComparisons[sha].rules[id].comparisons)],
+            ["结果不同的次数", fmt(D.policyComparisons[sha].rules[id].changed)],
           ]),
         )
       : "") +
     box(
-      "当前实测应用",
+      "本版实际触发此规则的应用",
       as.length
         ? as
             .map(
@@ -1635,7 +1644,7 @@ function ruleDetail(id) {
                     .rules.filter((e) => e.id === id)
                     .map(
                       (e) =>
-                        (e.action === "block" ? "阻断 " : "记录 ") +
+                        (e.action === "block" ? "拦截 " : "仅告警 ") +
                         fmt(e.count),
                     )
                     .join(" · "),
@@ -1643,11 +1652,11 @@ function ruleDetail(id) {
                 "</div>",
             )
             .join("")
-        : "目前没有来自正式应用对照的该规则事件。",
+        : "本版按原计划测试时，暂无应用触发这条规则的记录。",
     ) +
     (extras.length
       ? box(
-          "同源补充测量中的规则事件",
+          "同一版应用在补充测试中触发的规则",
           extras
             .map(
               ({ app, row, event }) =>
@@ -1664,7 +1673,7 @@ function ruleDetail(id) {
                 E(row.run) +
                 "</small></span>" +
                 pill(
-                  (event.action === "block" ? "阻断 " : "记录 ") +
+                  (event.action === "block" ? "拦截 " : "仅告警 ") +
                     fmt(event.count),
                   event.action === "block" ? "bad" : "caution",
                 ) +
@@ -1674,10 +1683,10 @@ function ruleDetail(id) {
         )
       : "") +
     box(
-      "台账关联目标",
+      "测试清单中的相关漏洞",
       ts.length
         ? chips(ts.map((t) => chip("vulns", t.id, nameTarget(t))))
-        : "覆盖台账没有明确列出该规则的目标。",
+        : "测试清单没有列出这条规则对应的漏洞。",
     ) +
     (replays.length
       ? box("本次快速验收", chips(replays.map(([key, row]) => chip("layers", key, layerLabel(key, row)))))
@@ -1690,7 +1699,7 @@ function renderDetail() {
   if (tab === "apps" && cohortApps().includes(selected)) {
     title = selected;
     const key = "app-" + selected, replay = layerReport()?.rows[key];
-    body = (replay ? box("本次快速验收", chip("layers", key, "查看回放 · " + layerStates[replay.replayStatus])) : "") +
+    body = (replay ? box("本次快速验收", chip("layers", key, "查看离线检查 · " + layerStates[replay.replayStatus])) : "") +
       handoffDetails(selected) + attempts(selected);
   }
   if (tab === "vulns" && Object.hasOwn(D.targets, selected)) {
@@ -1711,7 +1720,7 @@ function renderDetail() {
     if ($("drawer").open) $("drawer").close();
     return;
   }
-  $("detail-kind").textContent = tabNames[tab] + " / 证据详情";
+  $("detail-kind").textContent = tabNames[tab] + " / 测试详情";
   $("detail").innerHTML =
     '<h2 id="detail-title" class="mono">' +
     E(title) +
@@ -1720,6 +1729,7 @@ function renderDetail() {
   if (!$("drawer").open) $("drawer").showModal();
 }
 function writeHash() {
+  if (tab === "overview") return overview.write();
   history.replaceState(
     null,
     "",
@@ -1740,6 +1750,7 @@ function show(t, f = "all", id = "") {
   render();
   writeHash();
   if (id) $("drawer").scrollTop = 0;
+  else window.scrollTo(0, 0);
 }
 document.addEventListener("click", (e) => {
   const o = e.target.closest("button");
@@ -1786,6 +1797,7 @@ $("next").onclick = () => {
   page++;
   render();
 };
+if (typeof overview !== "undefined") overview.init();
 render();
 if (query.has("sha")) writeHash();
 async function refresh() {
@@ -1805,7 +1817,7 @@ async function refresh() {
     etag = r.headers.get("ETag") || "";
     const switched = sha !== D.default;
     sha = D.default;
-    if (switched) show(layerReport() ? "layers" : "apps");
+    if (switched) show(D.progress ? "overview" : layerReport() ? "layers" : "apps");
     else render();
   } catch {
     stale = true;

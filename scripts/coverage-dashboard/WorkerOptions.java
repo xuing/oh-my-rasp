@@ -14,6 +14,7 @@ public class WorkerOptions {
     private static String role(String command) {
         if (command == null) return "unknown";
         if (GRADLE.matcher(command.trim()).matches()) return "gradle-test";
+        if (command.trim().equals("org.apache.ofbiz.base.start.Start --test")) return "ofbiz-test";
         String entry = command.trim().split(" ", 2)[0];
         if (SUREFIRE.matcher(entry).matches() || entry.equals("org.apache.maven.surefire.booter.ForkedBooter")) {
             return "surefire-test";

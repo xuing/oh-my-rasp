@@ -27,12 +27,14 @@ import policy_comparison
 import project_storage
 import request_rule_controls
 import runner_findings
+import stages
+import verification_plan
 import worker_options
 
 HERE = Path(__file__).resolve().parent
 DEADLINE = 50
 GRADLE_IDENTITY_SCHEMA = application_measurements.GRADLE_IDENTITY_SCHEMA
-MATCHED = {"clean", "recorded-only", "matched-tests-different-labels"}
+MATCHED = stages.MATCHED
 
 
 def sha(data):
@@ -267,7 +269,7 @@ def freeze(args):
     print(target)
 
 
-def check(args):
+def check(args, *, return_report=False):
     start = time.monotonic()
     reader = acceptance_diff.environment(args.java)
     fixture = json.loads(read_bound(args.pack, args.pack.stem))
@@ -287,6 +289,10 @@ def check(args):
     printed = runner_findings.validate(fixture)
     samples = fixture.get("samples", {})
     cases = dict(fixture["cases"])
+    stage = getattr(args, "stage", None)
+    examples = stage in (None, "examples")
+    recordings = stage in (None, "recordings")
+    components = stage in (None, "components")
     group = getattr(args, "group", None)
     if group:
         prefix = "app/" if group == "applications" else "advisory/"
@@ -312,13 +318,15 @@ def check(args):
     if not cases:
         raise ValueError("No selected cases")
     compare = getattr(args, "compare_to", None)
-    if compare and (args.case or args.rule or group):
+    if compare and (args.case or args.rule or group or stage):
         raise ValueError("Cross-build comparison requires the complete pack")
     previous = acceptance_diff.previous(compare) if compare else None
     publish = getattr(args, "publish", False)
     store_report = publish or getattr(args, "seal", False)
-    if store_report and (args.case or args.rule or group or "detectors" not in fixture):
+    if store_report and (args.case or args.rule or group or stage or "detectors" not in fixture):
         raise ValueError("Only a full layered check can be published")
+    if not recordings:
+        cases = {name: dict(row, observations=[]) for name, row in cases.items()}
     timings = {}
     mark = time.monotonic()
     servlet = {}
@@ -326,26 +334,29 @@ def check(args):
     if store is None:
         pack_folder = args.pack.resolve().parent
         store = pack_folder.parent.parent.parent.parent / "jvm-evidence"
-    if fixture.get("servlet") and cases.keys() & fixture["servlet"]["cases"].keys():
+    if components and fixture.get("servlet") and cases.keys() & fixture["servlet"]["cases"].keys():
         servlet = servlet_controls.replay(args.java, jar, fixture["servlet"], store, cases, args.rule)
     timings["servlet"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
-    archive_hooks = archive_reads.replay(args.java, jar, fixture, cases, args.rule)
+    archive_hooks = archive_reads.replay(args.java, jar, fixture, cases, args.rule) if components else {}
     timings["archive_reads"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
-    classifiers, details = detector_replay.replay(args.java, jar, fixture, cases, args.rule,
-                                                  include_unassigned=not args.case and not group)
+    classifiers, details = {}, {}
+    if examples or recordings:
+        classifiers, details = detector_replay.replay(
+            args.java, jar, fixture, cases, args.rule, include_unassigned=not args.case and not group,
+            sources=stages.classifier_sources(stage))
     timings["classifier"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
-    controls = request_rule_controls.replay(args.java, jar, store, fixture, cases, args.rule)
+    controls = request_rule_controls.replay(args.java, jar, store, fixture, cases, args.rule) if examples else {}
     if controls:
         timings["request_controls"] = round(time.monotonic() - mark, 3)
         mark = time.monotonic()
     keys = {key for case in cases.values() for key in case["observations"]}
-    current = policy_table(args.java, jar, keys)
+    current = policy_table(args.java, jar, keys) if recordings else {}
     timings["policy"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
-    smoke = fixture["smoke"] if "app/spring-boot" in cases else {}
+    smoke = fixture["smoke"] if recordings and "app/spring-boot" in cases else {}
     if args.rule and args.rule != "request_default_credential":
         smoke = {}
     observed = classify_smoke(args.java, jar, smoke)
@@ -355,6 +366,7 @@ def check(args):
     mark = time.monotonic()
     hook_differences = []
     hook_events_changed = False
+    check_jetty = components and check_jetty
     if check_jetty:
         outcomes, emitted = jetty_fixture.replay(args.java, jar, jetty)
         hook_events_changed = emitted != jetty["expected_events"]
@@ -461,11 +473,15 @@ def check(args):
                   selection="rule" if args.rule else "case" if args.case else group or "all",
                   layer_counts={name: dict(Counter(v["layers"][name]["status"] for v in results.values()))
                                 for name in ("policy", "detector", "hook")})
+    if stage:
+        report.update(stage=stage, selection="stage", stage_counts=stages.counts(results, stage))
     if revision:
         report["impact"] = dict(base=revision, changed_files=len(paths), priority=priority, checked=len(results))
     if previous:
         checksum, before = previous
         report["comparison"] = dict(acceptance_diff.compare(before, report), previous_report_sha256=checksum)
+    if return_report:
+        return report
     data = cohort_audit.encode(report)
     if store_report:
         acceptance_layers.publish(report, jar, data, current=publish)
@@ -478,6 +494,8 @@ def check(args):
         print(data.decode(), end="")
     if details.get("changes"):
         return 1
+    if stage:
+        return stages.exit_code(report["stage_counts"])
     status = acceptance_layers.gate(results, args.gate)
     if status is not None:
         return status
@@ -519,7 +537,13 @@ def main():
     output.add_argument("--seal", action="store_true", help="Save an immutable comparison reference without changing the dashboard")
     run.add_argument("--jvm-store", type=Path, help="Retained JVM object store for servlet API dependencies")
     run.add_argument("--base", default="HEAD", help="Compare the worktree to this revision for --changed")
-    run.add_argument("--gate", choices=("behavior", "replay", "detector", "hook", "rule-controls"), default="behavior",
+    focus = run.add_mutually_exclusive_group()
+    focus.add_argument("--verify", choices=verification_plan.QUESTIONS,
+                       help="Start with small checks and stop when the selected question is answered")
+    run.add_argument("--record", action="store_true", help="Save this selective verification in the local history")
+    focus.add_argument("--stage", choices=stages.STAGES,
+                       help="Check one stage. Full reads existing measured results without launching applications")
+    focus.add_argument("--gate", choices=("behavior", "replay", "detector", "hook", "rule-controls"), default="behavior",
                      help="Require measured behavior (default), replayable inputs, complete detector inputs, hook evidence or independent request assertions")
     selection = run.add_mutually_exclusive_group()
     selection.add_argument("--all", action="store_true", help="Check every formal case (default)")
@@ -536,6 +560,10 @@ def main():
     if args.command == "measure":
         application_measurements.freeze(args, application, read_bound, sample_records)
         return 0
+    if args.verify:
+        return verification_plan.verify(args, check, read_bound)
+    if args.record:
+        parser.error("--record requires --verify")
     return check(args)
 
 

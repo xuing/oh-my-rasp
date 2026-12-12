@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import contextlib
 import datetime as dt
+import functools
 import hashlib
 import importlib.util
 import json
@@ -21,12 +22,12 @@ import handoff_outcomes
 import application_observations
 import pair_receipts
 import policy_comparison
+import protection_result
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
 RUN = re.compile(r"\d{8}T\d{6}Z-[a-f0-9]{12}\Z")
 CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I)
-SCRIPT = re.compile(r"(?:acceptance/)?vulhub/([\w.-]+/[\w./-]+\.sh)\b")
 STATUS = {"passed", "failed", "timeout", "skipped", "disk_abort"}
 VERDICTS = {
     "clean",
@@ -111,108 +112,77 @@ def registry(repo):
         if key not in alias:
             rules[key] = {"id": key, "category": category, "hook": "", "aliases": []}
             alias[key] = key
-    generated = (repo / "java-agent/docs/DETECTION-COVERAGE.md").read_text()
-    section = generated.partition(
-        "## Algorithm signatures asserted in acceptance scripts"
-    )[2].split("\n## ", 1)[0]
-    asserted = {
-        alias[token]
-        for token in re.findall(r"`([A-Za-z0-9_.+-]+)`", section)
-        if token in alias
-    }
+    mentioned = set()
+    for script in test_files(repo):
+        mentioned.update(script_labels(script, stamp(script))[0])
+    asserted = {alias[k] for k in mentioned if k in alias}
     for rule in rules.values():
         rule["asserted"] = rule["id"] in asserted
     return rules, alias
 
 
-def ledger(repo, alias, inventory):
-    lines = (repo / "docs/development/vulhub-coverage.md").read_text().splitlines()
-    targets, groups = {}, {}
-    paths, section, heading = {}, "", ""
+@functools.cache
+def catalogue_modules():
+    # Standalone checks that read sealed records do not need the source checkout.
+    scripts = Path(__file__).resolve().parents[2] / "java-agent/scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    import acceptance_scripts
+    import rule_catalogue
+    return acceptance_scripts, rule_catalogue
 
-    def target(key):
-        return targets.setdefault(
-            key, {"id": key, "products": set(), "groups": set(), "paths": set()}
-        )
 
-    def linked_path(path, cves):
-        if not safe_path(path):
-            return
-        ids = set(cves) or {path}
-        paths.setdefault(path, set()).update(ids)
-        for v in ids:
-            t = target(v)
-            t["products"].add(path.split("/")[0])
-            t["paths"].add(path)
+def test_files(repo):
+    scripts, _ = catalogue_modules()
+    return scripts.runtime_and_vulhub_scripts(repo / "java-agent/acceptance")
 
-    # The upstream inventory also carries CVEs for aliases whose paths have no CVE token.
-    for e in inventory.get("environments", []):
-        if e.get("java_scope"):
-            linked_path(
-                e["path"],
-                {v.upper() for v in e.get("identifiers", []) if CVE.fullmatch(v)},
-            )
 
-    current = None
-    for lineno, line in enumerate(lines, 1):
-        if line.startswith("## "):
-            section, current = line[3:].strip(), None
-        elif line.startswith("### "):
-            heading, current = line[4:].strip(), None
-        elif section == "Source Path Coverage Matrix" and line.startswith("- ["):
-            for path in re.findall(r"`([^`]+)/README(?:\.[a-z-]+)?\.md`", line, re.I):
-                linked_path(
-                    path,
-                    paths.get(path, set()) or {v.upper() for v in CVE.findall(path)},
-                )
-        elif section == "Covered Targets":
-            if line.startswith("- ["):
-                current = str(lineno)
-                groups[current] = {"line": lineno, "heading": heading, "parts": []}
-            if current and (line.startswith("- [") or line.startswith(" ")):
-                groups[current]["parts"].append(line)
-        elif section == "Source Audit" and line.startswith("- ["):
-            for v in CVE.findall(line):
-                target(v.upper())
+@functools.lru_cache(maxsize=512)
+def script_labels(path, version):
+    _, rule_catalogue = catalogue_modules()
+    body = path.read_bytes()
+    text = body.decode(encoding="utf-8", errors="replace")
+    return rule_catalogue.tokens(text), CVE.findall(text), hashlib.sha256(body).hexdigest()
 
-    path_scripts = collections.defaultdict(set)
-    for e in inventory.get("environments", []):
-        if e.get("java_scope") and safe_path(e.get("path")):
-            for s in e.get("exact_path_script_references", []):
-                path_scripts[s.removeprefix("vulhub/")].add(e["path"])
-    cases = set()
-    for group_id, g in groups.items():
-        row = " ".join(g.pop("parts"))
-        scripts = sorted({s for s in SCRIPT.findall(row) if safe_path(s)})
-        cases.update(scripts)
-        # The explicit row and the exact upstream path are separate evidence. Shared scripts never
-        # create a Cartesian product between their CVEs and their rule IDs.
-        explicit = sorted({v.upper() for v in CVE.findall(row)})
-        linked = set(explicit)
-        if not linked:
-            for s in scripts:
-                for path in path_scripts[s]:
-                    linked.update(paths.get(path, ()))
-        if not linked:
-            linked.add("ledger-" + group_id)
-        tokens = re.findall(r"`([a-zA-Z0-9_.+-]+)`", row)
-        g.update(
-            ids=explicit,
-            targets=sorted(linked),
-            rules=sorted({alias[t] for t in tokens if t in alias}),
-            cases=[script_id(s) for s in scripts],
-            checked=row.startswith("- [x]"),
-        )
-        for key in linked:
-            t = target(key)
-            t["groups"].add(group_id)
-            t["products"].update(s.split("/")[0] for s in scripts)
-            if not t["products"]:
-                t["products"].add(g["heading"])
-    for t in targets.values():
-        for field in ("products", "groups", "paths"):
-            t[field] = sorted(t[field])
-    return targets, groups, cases
+
+def scenario_catalogue(repo, aliases):
+    """Discover current test scripts. A CVE or rule mentioned in source is a search label, never an outcome."""
+    acceptance_scripts, _ = catalogue_modules()
+    root = repo / "java-agent/acceptance/vulhub"
+    names, targets, groups = {}, {}, {}
+    for path in acceptance_scripts.vulhub_scripts(root.parent):
+        name = path.relative_to(root).as_posix()
+        if not safe_path(name) or path.is_symlink() or path.parent.is_symlink():
+            continue
+        tokens, identifiers, signature = script_labels(path, stamp(path))
+        sid = script_id(name)
+        titles = sorted(set(c.upper() for c in CVE.findall(name) + identifiers))
+        product = name.split("/")[0]
+        keys = titles or [name.removesuffix(".sh")]
+        named = sorted({aliases[k] for k in tokens if k in aliases})
+        groups[sid] = dict(heading=product, ids=titles, targets=keys, rules=named, cases=[sid])
+        suffix, _ = acceptance_scripts.split_leaf(path.stem)
+        label = suffix.replace("-", " ").strip() or "默认场景"
+        names[name] = dict(title=titles[0] if titles else label,
+                           scriptSha=signature, rules=named)
+        for key in keys:
+            item = targets.setdefault(key, dict(id=key, products=[], groups=[], paths=[]))
+            if product not in item["products"]:
+                item["products"].append(product)
+            item["groups"].append(sid)
+    return targets, groups, names
+
+
+def legacy_targets(targets, inventory):
+    """Old exports may have an inventory without a current test plan. Use its identifiers as labels only."""
+    for entry in inventory.get("environments", []):
+        path = entry.get("path")
+        if not entry.get("java_scope") or not safe_path(path):
+            continue
+        for identifier in entry.get("identifiers", []):
+            if isinstance(identifier, str) and CVE.fullmatch(identifier):
+                key = identifier.upper()
+                targets.setdefault(key, dict(id=key, products=[path.split("/")[0]], groups=[], paths=[path]))
 
 
 def runner_summaries(archive, report_dirs):
@@ -233,6 +203,7 @@ def runner_summaries(archive, report_dirs):
 
 def case_evidence(names, summaries, inventory, alias):
     from archive_ci_summaries import verified_provenance
+    acceptance_scripts, _ = catalogue_modules()
 
     cases = {
         s: {
@@ -273,6 +244,7 @@ def case_evidence(names, summaries, inventory, alias):
             )
     seen_contents = set()
     invalid = 0
+    observations = collections.defaultdict(list)
     for f in summaries:
         try:
             raw = f.read_bytes()
@@ -321,13 +293,31 @@ def case_evidence(names, summaries, inventory, alias):
                         a["last"].append(state)
                     if digest[:12] not in a["files"]:
                         a["files"].append(digest[:12])
+                if valid_sha(h) and isinstance(names, dict) and state in {"passed", "failed"}:
+                    observations[s, h, run_id].append((f.parent, row.get("protection_sha256")))
+
         except (OSError, ValueError, KeyError, TypeError):
             invalid += 1
     for s, row in cases.items():
-        row["boundary"] = bool(re.search(r"legacy|boundar", s, re.I))
+        row["boundary"] = bool(acceptance_scripts.BOUNDARY.search(s))
+        _, token = acceptance_scripts.split_leaf(Path(s).stem)
+        row["legacy"] = bool(token and token.endswith("-legacy"))
         jdk = re.search(r"(?:java|jdk)([0-9]+)", s, re.I)
         row["jdk"] = jdk[1] if jdk else ""
         row["targets"] = []
+        if not row["boundary"]:
+            for build, result in row["receipts"].items():
+                sources = observations[s, build, result["latest"]]
+                if len(result["last"]) != 1 or len(sources) != 1 or not sources[0][1]:
+                    continue
+                directory, checksum = sources[0]
+                try:
+                    observed = protection_result.read(
+                        directory, checksum, run=result["latest"], build=build, script=s, source=names[s], aliases=alias)
+                    if result["last"] == ["passed"] or observed["verifiedAction"] == "miss":
+                        result.update(observed)
+                except (KeyError, TypeError, OSError, ValueError):
+                    invalid += 1
     return {v["id"]: v for v in cases.values()}, invalid
 
 
@@ -595,8 +585,7 @@ class DashboardData:
         )
         proofs = pair_receipts.receipt_paths(manifests)
         tracked = [
-            self.repo / "docs/development/vulhub-coverage.md",
-            self.repo / "java-agent/docs/DETECTION-COVERAGE.md",
+            *test_files(self.repo),
             self.corpus.MANIFEST,
             self.repo / "java-agent/acceptance/corpus/evidence.py",
             self.repo / "java-agent/acceptance/corpus/run.py",
@@ -616,6 +605,7 @@ class DashboardData:
             *reports,
             *others,
             *summaries,
+            *(p for f in summaries for p in sorted((f.parent / "observations").glob("*.json"))),
             *manifests,
             *(f.with_name("apps.toml") for f in manifests),
             *proofs,
@@ -686,13 +676,12 @@ class DashboardData:
             self.parser_stamp = parser_stamp
         notices = []
         rules, aliases = registry(self.repo)
-        inv = {}
-        if self.inventory_path and self.inventory_path.is_file():
-            inv = read_json(self.inventory_path)
-        else:
-            notices.append("保留事件索引不可用，历史事件关联暂缺。")
-        targets, groups, scripts = ledger(self.repo, aliases, inv)
-        cases, invalid = case_evidence(scripts, summaries, inv, aliases)
+        targets, groups, scripts = scenario_catalogue(self.repo, aliases)
+        if not layer_pointers and self.inventory_path and self.inventory_path.is_file():
+            legacy_targets(targets, read_json(self.inventory_path))
+        cases, invalid = case_evidence(scripts, summaries, {}, aliases)
+        for name, info in scripts.items():
+            cases[script_id(name)]["title"] = info["title"]
         for group in groups.values():
             for case in group["cases"]:
                 cases[case]["targets"].extend(group["targets"])
@@ -704,14 +693,11 @@ class DashboardData:
             notices.append("未找到漏洞验收运行汇总。")
         # A full quick check is published by replacing its pointer atomically. Older
         # application ledgers can be refreshed by timers and are not a release clock.
-        published, bad_layers = self.layers.collect(layer_pointers, self.archive, stamp)
+        newest = max(layer_pointers, key=lambda p: (p.stat().st_mtime_ns, p.parents[2].name), default=None)
+        published, bad_layers = self.layers.collect([newest] if newest else [], self.archive, stamp)
         current = None
         published_at = None
-        if published:
-            newest = max(
-                (p for p in layer_pointers if p.parents[2].name.removeprefix("sha256-") in published),
-                key=lambda p: (p.stat().st_mtime_ns, p.parents[2].name),
-            )
+        if newest and valid_sha(newest.parents[2].name.removeprefix("sha256-")):
             current = newest.parents[2].name.removeprefix("sha256-")
             published_at = dt.datetime.fromtimestamp(newest.stat().st_mtime, dt.timezone.utc).isoformat(timespec="seconds")
             # Keep the reference roster for validating the report, never its measured outcomes.
@@ -730,7 +716,7 @@ class DashboardData:
             doc = read_json(f)
             sha = doc.get("candidate_sha256")
             if valid_sha(sha):
-                if current and sha not in (current, published[current]["referenceSha"]):
+                if current and sha not in (current, published.get(current, {}).get("referenceSha")):
                     continue
                 candidates.setdefault(sha, {})
                 audit_candidates[f.parent] = sha
@@ -740,7 +726,7 @@ class DashboardData:
                     basis = "candidate" if pinned else "unconfirmed"
                     if not pinned:
                         notices.append(
-                            "应用配方文件缺失或指纹不符，无法确认正式工作负载。"
+                            "应用测试配置缺失或内容已变化，无法确认是否跑完了原定测试。"
                         )
                 official = {n for n in doc["applications"] if KEY.fullmatch(n)}
                 selected = {
@@ -808,7 +794,7 @@ class DashboardData:
             )
         if current:
             default = current
-            roster = bindings.get(current) or bindings.get(published[current]["referenceSha"])
+            roster = bindings.get(current) or bindings.get(published.get(current, {}).get("referenceSha"))
             official = roster.names if roster else set()
         elif bindings:
             default = self.default_candidate or next(reversed(bindings))
@@ -853,14 +839,14 @@ class DashboardData:
         if self.observations.attach(
             observations, index.parent, (candidates, supplemental), aliases, stamp
         ):
-            notices.append("有应用补充观察未通过原件绑定检查。")
+            notices.append("有应用测试记录与原始报告不符。")
         for case in cases.values():
             for sha in case["receipts"]:
                 if valid_sha(sha):
                     candidates.setdefault(sha, {})
         native, invalid = self.gradle.collect(gradle, self.archive, stamp)
         if invalid:
-            notices.append("一份 Gradle 原生用例对照未通过归档绑定检查。")
+            notices.append("一份 Gradle 测试结果与原始文件不符。")
         for collection in (candidates, supplemental):
             for sha, apps in collection.items():
                 for rows in apps.values():
@@ -875,19 +861,21 @@ class DashboardData:
             notices.append("有历史应用用例对照未通过来源核验。")
         retained, invalid = self.retention.collect(retention, self.archive, stamp)
         if invalid:
-            notices.append("一份交接规则用例清单与当前源码或候选回执未能匹配。")
+            notices.append("有一份规则测试清单与当前代码或测试结果不符。")
         offline_policies = {}
         for path in comparisons:
             try:
                 sha, view = policy_comparison.read(path, script_id, cases, aliases)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                notices.append("一份离线策略对照的版本指纹或数据未通过核验。")
+                notices.append("有一份策略检查结果与当前版本不符。")
                 continue
             offline_policies[sha] = view
             candidates.setdefault(sha, {})
         layer_views = {}
+        self.publication = {}
         if current:
             candidates.setdefault(current, {})
+        if current in published:
             try:
                 report = published[current]
                 reference = bindings.get(report["referenceSha"])
@@ -895,12 +883,14 @@ class DashboardData:
                 view = layer_view.project(report, names, cases, aliases, script_id)
                 view["publishedAt"] = published_at
                 layer_views[current] = view
+                self.publication = dict(inputs=report["packSha"], reader=report.get("readerSha"),
+                                        measurements=report.get("measurementsSha"))
                 if current not in bindings:
                     official = {r["label"] for r in view["rows"].values() if r["kind"] == "app"}
             except ValueError:
                 bad_layers += 1
         if bad_layers:
-            notices.append("部分快速验收报告未通过校验，页面仅显示已核实的结果。")
+            notices.append("最新的快速验收报告无法核实，已停止展示这部分结果。")
         if fingerprint and verifier != fingerprint():
             raise ValueError("raw verifier changed during refresh")
         if not default and candidates:
@@ -1295,6 +1285,11 @@ class DashboardData:
                         and scope.selected.get(app) == run,
                         "imported": bool(manifest.get("historical")),
                         "state": state,
+                        "liveStage": (
+                            "checking" if app + "/" + protected in manifest.get("phases", {}) else
+                            "protected" if app + "/baseline" in manifest.get("phases", {}) else
+                            "baseline" if app + "/prepare" in manifest.get("phases", {}) else "queued"
+                        ) if state == "collecting" else None,
                         "verdict": verdict,
                         "platformIds": native,
                         "xmlVerdict": xml,

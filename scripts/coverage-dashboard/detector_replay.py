@@ -71,7 +71,7 @@ def select(fixture, rule):
     return lambda name: not rule or name == rule or aliases.get(name) == rule
 
 
-def replay(java, jar, fixture, cases, rule, *, include_unassigned=False):
+def replay(java, jar, fixture, cases, rule, *, include_unassigned=False, sources=None):
     extension = fixture.get("detectors")
     if extension is None:
         return {}, {}
@@ -95,6 +95,8 @@ def replay(java, jar, fixture, cases, rule, *, include_unassigned=False):
                 continue
             if source not in SOURCES or not valid_sha(raw) or type(count) is not int or count <= 0:
                 raise ValueError("Invalid classifier binding")
+            if sources is not None and source not in sources:
+                continue
             inputs[key] = extension["inputs"][key]
             selected.append((key, label, source, count))
         rows[name] = (selected, gaps)
@@ -117,6 +119,7 @@ def compare(inputs, rows, observed):
         results[case] = dict(
             gaps=dict(gaps), rules=sorted({row[1] for row in checks}),
             sources=dict(Counter(row[2] for row in checks)),
+            failed_sources=dict(Counter(row[2] for row in checks if row[0] in changes)),
             changed=[row[0] for row in checks if row[0] in changes],
             occurrences=sum(row[3] for row in checks if row[2] == "archived-event"))
     return results, dict(driver_sha256=digest(DRIVER.read_bytes()), distinct_inputs=len(inputs),
