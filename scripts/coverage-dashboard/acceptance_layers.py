@@ -26,7 +26,12 @@ def layer(sources, changed, rules, unknown=False):
 def combine(results, changes, classifier, servlet):
     for name, row in results.items():
         count = row["comparisons"]
-        policy = layer({"finding": count} if count else {}, sum(len(changes[k]) for k in row["changed_pairs"]),
+        # A finding present in both sources exercises only one set of policy conditions.
+        direct = 8 * len(row.get("runner_findings", {}))
+        if direct > count:
+            raise ValueError("More runner observations than selected policy inputs")
+        policy_sources = {k: n for k, n in (("runner-finding", direct), ("finding", count - direct)) if n}
+        policy = layer(policy_sources, sum(len(changes[k]) for k in row["changed_pairs"]),
                        row["rules"], bool(row.get("unknown_pairs")))
         measured = classifier.get(name, {})
         sources = Counter(measured.get("sources", {}))
@@ -185,6 +190,10 @@ def summary(report):
                                         "behavior_counts", "replay_counts", "timings")}
     view["cases"] = len(rows)
     view["classifier_inputs"] = report["classifiers"].get("distinct_inputs", 0)
+    prints = [row["runner_findings"] for row in rows.values() if row.get("runner_findings")]
+    if prints:
+        view["historical_runner_findings"] = dict(
+            cases=len(prints), records=sum(sum(v.values()) for item in prints for v in item.values()))
     controls = [row["request_rule_controls"] for row in rows.values() if "request_rule_controls" in row]
     if controls:
         view["independent_rule_tests"] = {

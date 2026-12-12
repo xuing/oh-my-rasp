@@ -352,7 +352,8 @@ const layerStates = {
   "no-input": "缺输入",
 };
 const layerSources = {
-  finding: "已分类发现",
+  finding: "存档规则记录",
+  "runner-finding": "交接运行日志",
   "archived-event": "历史事件输入",
   "rule-control": "独立规则测试",
   "archive-read": "JVM 归档读取",
@@ -484,6 +485,7 @@ function layerRows(contains) {
           (flt === "insufficient" && ["no-input", "unknown-rule"].includes(row.replayStatus)) ||
           (flt === "unknown" &&
             layers.some((l) => l.status === "unknown-rule")) ||
+          (flt === "printed" && row.printed) ||
           (flt === "event" && sources["archived-event"]) ||
           (flt === "rules" && row.ruleControls) ||
           (flt === "control" &&
@@ -523,8 +525,7 @@ function layerRow(id) {
     Object.keys(layerNames)
       .map((k) => {
         const l = row.layers[k],
-          summary =
-            k === "detector" || k === "hook" ? layerSourceSummary(k, l) : "";
+          summary = k === "policy" && !row.printed ? "" : layerSourceSummary(k, l);
         return (
           '<td data-label="' + layerNames[k] + '">' +
           layerStatus(l.status) +
@@ -585,6 +586,16 @@ function layerDetail(row, report) {
       ]),
     ]),
   );
+  if (row.printed) {
+    const a = row.printed.actions;
+    body += box(
+      "交接版本的原始日志",
+      facts([
+        ["去重后的记录", "阻断 " + fmt(a.block) + " · 记录 " + fmt(a.log) + " · 监控 " + fmt(a.monitor)],
+        ["当前检查", "对日志中的规则和决策依据重新计算策略。日志无法证明触发阶段或当前应用的最终结果。"],
+      ]) + chips(row.printed.rules.map((id) => chip("rules", id))),
+    );
+  }
   if (row.targets.length)
     body += box(
       "台账关联目标",
@@ -748,6 +759,7 @@ const options = {
     inputs: "仅正常输入对照",
     insufficient: "回放输入不足",
     unknown: "含未识别规则",
+    printed: "策略 · 有原始运行日志记录",
     event: "检测器 · 有存档命中输入",
     control: "检测器 · 有对照输入",
     rules: "检测器 · 有独立规则测试",

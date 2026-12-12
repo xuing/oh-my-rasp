@@ -19,6 +19,8 @@ CREATE TABLE cases(candidate TEXT, scenario TEXT, reference_run TEXT, reference_
                    behavior TEXT, replay TEXT, PRIMARY KEY(candidate, scenario)) WITHOUT ROWID;
 CREATE TABLE application_pairs(candidate TEXT, scenario TEXT, run TEXT, tests INT, blocked INT, snapshot TEXT,
                                PRIMARY KEY(candidate, scenario)) WITHOUT ROWID;
+CREATE TABLE runner_findings(candidate TEXT, scenario TEXT, action TEXT, records INT,
+                             PRIMARY KEY(candidate, scenario, action)) WITHOUT ROWID;
 CREATE TABLE rule_controls(candidate TEXT, scenario TEXT, positive INT, benign INT, failed INT,
                            PRIMARY KEY(candidate, scenario)) WITHOUT ROWID;
 CREATE TABLE layers(candidate TEXT, scenario TEXT, layer TEXT, status TEXT, comparisons INT, differences INT,
@@ -76,6 +78,9 @@ def build(db, archive):
                 db.execute("INSERT INTO application_pairs VALUES(?,?,?,?,?,?)",
                            (candidate, case, view["measuredRuns"][case], row["measuredTests"], row["measuredBlocks"],
                             view["measurementsSha"]))
+            if "printed" in row:
+                db.executemany("INSERT INTO runner_findings VALUES(?,?,?,?)",
+                               ((candidate, case, action, n) for action, n in row["printed"]["actions"].items() if n))
             if "ruleControls" in row:
                 controls = row["ruleControls"]
                 db.execute("INSERT INTO rule_controls VALUES(?,?,?,?,?)",

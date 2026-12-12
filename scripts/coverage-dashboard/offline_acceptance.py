@@ -26,6 +26,7 @@ from coverage_data import KEY, RUN, workloads
 import policy_comparison
 import project_storage
 import request_rule_controls
+import runner_findings
 import worker_options
 
 HERE = Path(__file__).resolve().parent
@@ -282,6 +283,7 @@ def check(args):
         evidence = json.loads(read_bound(snapshot, snapshot.stem))
         if evidence["reference_sha256"] == digest:
             measured = application_measurements.validate(evidence, fixture, digest)
+    printed = runner_findings.validate(fixture)
     samples = fixture.get("samples", {})
     cases = dict(fixture["cases"])
     revision, paths, priority = None, [], []
@@ -376,6 +378,9 @@ def check(args):
                              reference_run=record.get("run"), rules=sorted({k.partition("|")[0] for k in pairs}),
                              comparisons=8 * len(pairs), changed_pairs=changed,
                              shared_sources=record.get("shared_sources", False))
+        if name in printed:
+            found = printed[name]["decisions"]
+            results[name]["runner_findings"] = {key: found[key] for key in pairs if key in found}
         if name in measured and observation["paired"]:
             results[name].update(measured_run=observation["run"], measured_tests=observation["tests"],
                                  measured_blocks=observation["blocked"], measured_status=observation["status"])

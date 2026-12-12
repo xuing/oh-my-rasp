@@ -149,6 +149,7 @@ The JSON separates observations by the code they exercise.
 | Source | Evidence boundary |
 |---|---|
 | `finding` | Policy on a previously classified finding. |
+| `runner-finding` | Policy on a detection printed by the original runner. The original script status stays separate. |
 | `rule-control` | Selected primary-engine JUnit assertions on in-memory request data. These exercise both matching and ordinary examples of related rule families. They do not supply historical inputs, an application run or a backport result. |
 | `archived-event` | A [literal classifier](ArchivedClassifiers.java) receives the relevant preserved field. Type names, protected path locations, naming schemes and URI normalization each cover a predicate. The reader never deserializes recorded classes or opens the recorded files or destinations. |
 | `archive-read` | Negative path predicates on archive files observed open in unprotected JVMs. |
@@ -160,6 +161,12 @@ The JSON separates observations by the code they exercise.
 | `smoke` | The Spring Boot classifier controls described above. |
 | `servlet` | Standalone [servlet controls](ServletControls.java) compare callbacks, getter counts, returned values and exception identity across uninstrumented and instrumented JVMs. An explicit test policy must deny its selected report and emit the expected event. A hand-dispatched health request checks the extra URI read. These fixtures do not run the original applications. |
 | `fixture-write` | Jetty lifecycle write decisions and the emitted event sequence. |
+
+### Include the original runner output
+
+With a retained handoff archive, pass `--runner-archive "$OUTPUT_TAR_ZST" "$OUTPUT_SHA256"` to [detector pack preparation](detector_inputs.py). The [runner reader](runner_findings.py) checks every shard digest, script and package fingerprint, case status and corresponding log path. It reads regular files in memory. It keeps the rule, decision basis, action and counts from complete structured detection lines. It discards repeated copies of the same record and never exports event messages or operands.
+
+Some logs contain earlier decisions absent from a separate event inventory. The policy input set is the union of the two sources. A repeated rule and basis exercise each policy condition once. The original handoff JAR and reference JAR must agree on these projections before the pack is extended. A printed event cannot establish the execution phase, supply a missing classifier operand or certify application behavior.
 
 ### Verify rules related to setup-only records
 
@@ -203,6 +210,7 @@ python3 "$index" --query "select distinct scenario from rules where rule='file_s
 python3 "$index" --query 'select reason, sum(occurrences) from gaps group by reason'
 python3 "$index" --query 'select scenario, run, tests, blocked, behavior from application_pairs join cases using(candidate,scenario)'
 python3 "$index" --query 'select scenario, positive, benign, failed from rule_controls'
+python3 "$index" --query 'select scenario, action, records from runner_findings'
 ```
 
 The `application_pairs` table links separately measured pairs to their current run. The `cases.reference_run` field always refers to the frozen replay input.

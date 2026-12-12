@@ -400,6 +400,10 @@ def attach(args):
                              historical_paths=dict(proof, handoff_sha256=archived),
                              junit_reader_sha256=sha(Path(junit_inputs.__file__).read_bytes()),
                              extractor_sha256=sha(Path(__file__).read_bytes()))
+    if getattr(args, "runner_archive", None):
+        import runner_findings
+
+        runner_findings.attach(pack, checks, *args.runner_archive, args.java, handoff)
     if getattr(args, "request_controls", False):
         import request_rule_controls
 
@@ -420,6 +424,8 @@ if __name__ == "__main__":
     parser.add_argument("--handoff-jar", type=Path, required=True, help="Pinned historical universal JAR for path checks")
     parser.add_argument("--java", default="java")
     parser.add_argument("--jfr", help="JDK jfr executable to verify recorded ProcessStart stack observations")
+    parser.add_argument("--runner-archive", nargs=2, metavar=("OUTPUT_TAR_ZST", "SHA256"),
+                        help="Bind structured findings to the original handoff summaries and their sibling logs")
     parser.add_argument("--request-controls", action="store_true",
                         help="Include independent classifier assertions for the verified setup boundaries")
     parser.add_argument("--servlet", action="store_true", help="Include miniature servlet controls using pinned API objects")

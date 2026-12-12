@@ -441,3 +441,30 @@ class LayerViewTest(unittest.TestCase):
             self.publish(self.report)
             self.assertFalse(self.snapshot()["layerReports"])
             row[field] = original
+
+    def test_runner_findings_are_bound_to_a_single_archived_case_and_policy_layer(self):
+        fingerprint = "a" * 24
+        self.seed["cases"][self.case].update(historical_runner=dict(fingerprint=fingerprint, jar_sha256="1" * 64),
+                                             observations=["archive_traversal|"])
+        self.seed["expected"] = {"archive_traversal|": {}}
+        findings = {"archive_traversal|": {"block": 2}}
+        receipt = dict(summary_sha256="2" * 64, log_sha256="3" * 64, fingerprint=fingerprint,
+                       status="failed", decisions=findings)
+        self.seed["runner_findings"] = dict(schema=1, archive_sha256="4" * 64, jar_sha256="1" * 64,
+                                            shards=["2" * 64], cases={self.case: receipt})
+        self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
+        row = self.report["cases"][self.case]
+        row["runner_findings"] = findings
+        policy = row["layers"]["policy"]
+        policy.update(sources={"runner-finding": 8}, rules=["archive_traversal"], comparisons=8)
+        self.publish(self.report)
+        view = self.snapshot()["layerReports"][self.sha]
+        key = "advisory-" + script_id("activemq/java11.sh")
+        actual = view["rows"][key]
+        self.assertEqual(2, actual["printed"]["actions"]["block"])
+        self.assertEqual("failed", actual["referenceStatus"])
+        self.assertEqual("unverified", actual["behavior"])
+        self.assertNotIn(fingerprint, json.dumps(view))
+        policy.update(sources={"runner-finding": 16}, comparisons=16)
+        self.publish(self.report)
+        self.assertFalse(self.snapshot()["layerReports"])

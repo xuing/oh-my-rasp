@@ -7,7 +7,7 @@ import re
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
 SOURCES = {
-    "policy": {"finding"},
+    "policy": {"finding", "runner-finding"},
     "detector": {"archived-event", "archive-read", "test-class", "test-resource", "smoke", "control", "rule-control"},
     "hook": {"fixture-write", "servlet", "uri-policy", "archive-path", "resource-path", "form-encoding"},
 }
@@ -140,6 +140,9 @@ def read(pointer, archive, track, *, app_states, run_states):
         checksum = report["measurements_sha256"]
         require(DIGEST.fullmatch(checksum))
         measured = application_measurements.validate(bound(folder / (checksum + ".json"), checksum), reference, current)
+    import runner_findings
+
+    printed = runner_findings.validate(reference)
     control_profile = reference.get("request_controls")
     if control_profile is not None:
         import request_rule_controls
@@ -196,6 +199,19 @@ def read(pointer, archive, track, *, app_states, run_states):
             tests, blocks = row["measured_tests"], row["measured_blocks"]
             require(all(type(n) is int and n >= 0 for n in (tests, blocks)))
             checked[case].update(measuredTests=tests, measuredBlocks=blocks)
+        policy = checked[case]["layers"]["policy"]
+        if case in printed or "runner-finding" in policy["sources"] or "runner_findings" in row:
+            require(case in printed and row["runner_findings"] == printed[case]["decisions"])
+            decisions = printed[case]["decisions"]
+            require(policy["sources"].get("runner-finding", 0) == 8 * len(decisions)
+                    and policy["comparisons"] == 8 * len(seed["observations"])
+                    and policy["rules"] == sorted({k.partition("|")[0] for k in seed["observations"]}))
+            if decisions:
+                checked[case]["printed"] = {
+                    "rules": sorted({k.partition("|")[0] for k in decisions}),
+                    "actions": {action: sum(v.get(action, 0) for v in decisions.values())
+                                for action in sorted(runner_findings.ACTIONS)},
+                }
         detector = checked[case]["layers"]["detector"]
         if "rule-control" in detector["sources"] or "request_rule_controls" in row or (
                 control_profile and case in control_profile["setup"]):
@@ -343,6 +359,9 @@ def project(report, apps, cases, aliases, scenario_id):
                 **({"syntheticRoute": True} if route else {}),
                 **({"syntheticEncoding": True} if encoding else {}),
             }
+        if "printed" in record:
+            found = record["printed"]
+            record = dict(record, printed=dict(found, rules=sorted({aliases[k] for k in found["rules"] if k in aliases})))
         require(ident not in public)
         public[ident] = {
             **record,
