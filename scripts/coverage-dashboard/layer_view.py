@@ -8,7 +8,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
 SOURCES = {
     "policy": {"finding"},
-    "detector": {"archived-event", "archive-read", "test-class", "test-resource", "smoke", "control"},
+    "detector": {"archived-event", "archive-read", "test-class", "test-resource", "smoke", "control", "rule-control"},
     "hook": {"fixture-write", "servlet", "uri-policy", "archive-path", "resource-path", "form-encoding"},
 }
 GAPS = {"unsupported", "incomplete", "mismatch", "missing", "shared"}
@@ -140,6 +140,11 @@ def read(pointer, archive, track, *, app_states, run_states):
         checksum = report["measurements_sha256"]
         require(DIGEST.fullmatch(checksum))
         measured = application_measurements.validate(bound(folder / (checksum + ".json"), checksum), reference, current)
+    control_profile = reference.get("request_controls")
+    if control_profile is not None:
+        import request_rule_controls
+
+        require(control_profile == request_rule_controls.profile(reference))
     checked = {}
     for case, row in rows.items():
         kind, _, name = case.partition("/")
@@ -181,7 +186,7 @@ def read(pointer, archive, track, *, app_states, run_states):
             behavior=behavior,
             referenceStatus=status,
             replayStatus=replay,
-            setupOnly=(kind == "advisory" and replay == "no-input" and not seed.get("observations")
+            setupOnly=(kind == "advisory" and not seed.get("observations")
                        and seed.get("historical_runner", {}).get("setup_output_verified") is True),
             shared=row["shared_sources"],
             gaps=counts(row["gaps"], GAPS),
@@ -191,6 +196,22 @@ def read(pointer, archive, track, *, app_states, run_states):
             tests, blocks = row["measured_tests"], row["measured_blocks"]
             require(all(type(n) is int and n >= 0 for n in (tests, blocks)))
             checked[case].update(measuredTests=tests, measuredBlocks=blocks)
+        detector = checked[case]["layers"]["detector"]
+        if "rule-control" in detector["sources"] or "request_rule_controls" in row or (
+                control_profile and case in control_profile["setup"]):
+            require(control_profile and case in control_profile["setup"] and checked[case]["setupOnly"])
+            tests = request_rule_controls.selection([case])
+            proof = row["request_rule_controls"]
+            failures = proof["failed"]
+            require(isinstance(failures, list) and len(set(failures)) == len(failures) and set(failures) <= tests.keys())
+            lines = (key + ("\tFAILED" if key in failures else "\tSUCCESSFUL") for key in tests)
+            expected = request_rule_controls.summarize(tests, lines)[case]
+            require(proof == expected and detector["sources"] == {"rule-control": len(tests)}
+                    and detector["differences"] == len(failures) and detector["rules"] == sorted(proof["rules"])
+                    and replay == ("changed" if failures else "no-input"))
+            checked[case]["ruleControls"] = {
+                key: sum(v[key] for v in proof["rules"].values()) for key in ("positive", "benign")
+            }
         hook = checked[case]["layers"]["hook"]
         profile = reference.get("archive_reads", {}).get(case)
         if profile or {"archive-path", "resource-path"}.intersection(hook["sources"]):
@@ -263,11 +284,13 @@ def read(pointer, archive, track, *, app_states, run_states):
     timings = {
         k: n
         for k, n in report.get("timings", {}).items()
-        if k in {"classifier", "policy", "smoke", "servlet", "jetty", "archive_reads"}
+        if k in {"classifier", "policy", "smoke", "servlet", "jetty", "archive_reads", "request_controls"}
     }
     require(all(type(n) in (int, float) and 0 <= n <= 50 for n in timings.values()))
     return current, dict(
         reportSha=report_hash,
+        measurementsSha=report.get("measurements_sha256"),
+        measuredRuns={k: v["run"] for k, v in measured.items() if v["paired"]},
         previousSha=previous_sha,
         standalone=standalone,
         referenceSha=ref,

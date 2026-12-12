@@ -13,10 +13,14 @@ import project_storage
 from recover_advisory_inputs import save
 
 SCHEMA = """
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 CREATE TABLE reports(candidate TEXT PRIMARY KEY, reference TEXT, pack TEXT, report TEXT, previous TEXT, seconds REAL);
 CREATE TABLE cases(candidate TEXT, scenario TEXT, reference_run TEXT, reference_status TEXT,
                    behavior TEXT, replay TEXT, PRIMARY KEY(candidate, scenario)) WITHOUT ROWID;
+CREATE TABLE application_pairs(candidate TEXT, scenario TEXT, run TEXT, tests INT, blocked INT, snapshot TEXT,
+                               PRIMARY KEY(candidate, scenario)) WITHOUT ROWID;
+CREATE TABLE rule_controls(candidate TEXT, scenario TEXT, positive INT, benign INT, failed INT,
+                           PRIMARY KEY(candidate, scenario)) WITHOUT ROWID;
 CREATE TABLE layers(candidate TEXT, scenario TEXT, layer TEXT, status TEXT, comparisons INT, differences INT,
                     transition TEXT, prior_differences INT, PRIMARY KEY(candidate, scenario, layer)) WITHOUT ROWID;
 CREATE TABLE rules(candidate TEXT, scenario TEXT, layer TEXT, rule TEXT);
@@ -68,6 +72,14 @@ def build(db, archive):
         for case, row in view["rows"].items():
             db.execute("INSERT INTO cases VALUES(?,?,?,?,?,?)", (candidate, case, packs[key][case],
                        row["referenceStatus"], row["behavior"], row["replayStatus"]))
+            if case in view["measuredRuns"]:
+                db.execute("INSERT INTO application_pairs VALUES(?,?,?,?,?,?)",
+                           (candidate, case, view["measuredRuns"][case], row["measuredTests"], row["measuredBlocks"],
+                            view["measurementsSha"]))
+            if "ruleControls" in row:
+                controls = row["ruleControls"]
+                db.execute("INSERT INTO rule_controls VALUES(?,?,?,?,?)",
+                           (candidate, case, controls["positive"], controls["benign"], row["layers"]["detector"]["differences"]))
             db.executemany("INSERT INTO gaps VALUES(?,?,?,?)",
                            ((candidate, case, k, n) for k, n in row["gaps"].items()))
             for name, layer in row["layers"].items():

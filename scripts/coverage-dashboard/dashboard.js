@@ -353,7 +353,8 @@ const layerStates = {
 };
 const layerSources = {
   finding: "已分类发现",
-  "archived-event": "存档命中事件",
+  "archived-event": "历史事件输入",
+  "rule-control": "独立规则测试",
   "archive-read": "JVM 归档读取",
   "test-resource": "上游测试资源路径",
   "test-class": "测试类阴性对照",
@@ -389,7 +390,7 @@ function layerStatus(code) {
 }
 function sourceCounts(sources, names) {
   return Object.entries(sources)
-    .map(([k, n]) => names[k] + " " + fmt(n))
+    .map(([k, n]) => names[k] + " · " + fmt(n) + " 次比较")
     .join(" · ");
 }
 function layerSourceSummary(k, l) {
@@ -426,7 +427,7 @@ function renderOverview(report) {
     action.textContent = (row.kind === "app" ? label.toUpperCase() : label) + " · 查看详情";
     const reads = row.uriReads;
     const message = reads
-      ? "健康检查调用了 " + fmt(reads.actual) + " 次 getRequestURI()，预期 " + fmt(reads.expected) + " 次。"
+      ? "关联的 Servlet 夹具在健康检查中调用了 " + fmt(reads.actual) + " 次 getRequestURI()，预期 " + fmt(reads.expected) + " 次。"
       : "回放结果与预期不同。";
     issue.append("待处理　", action, "　" + message);
     issue.hidden = false;
@@ -434,7 +435,7 @@ function renderOverview(report) {
 }
 function inputCheckOnly(row) {
   const { policy, hook } = row.layers;
-  return row.kind === "app" && row.replayStatus === "equal" && !policy.comparisons &&
+  return row.kind === "app" && row.behavior === "unverified" && row.replayStatus === "equal" && !policy.comparisons &&
     (hook.sources["archive-path"] || hook.sources["resource-path"] || hook.sources["form-encoding"]);
 }
 function layerNote(report) {
@@ -484,15 +485,16 @@ function layerRows(contains) {
           (flt === "unknown" &&
             layers.some((l) => l.status === "unknown-rule")) ||
           (flt === "event" && sources["archived-event"]) ||
+          (flt === "rules" && row.ruleControls) ||
           (flt === "control" &&
-            ["test-class", "control", "smoke"].some((k) => sources[k])) ||
+            ["test-class", "control", "smoke", "rule-control"].some((k) => sources[k])) ||
           (flt === "negative" &&
             sources["test-class"] === row.layers.detector.comparisons &&
             sources["test-class"] > 0) ||
           (flt === "paired" &&
             row.kind === "app" &&
             row.behavior !== "unverified") ||
-          (flt === "missing" && row.behavior === "unverified") ||
+          (flt === "missing" && row.kind === "app" && row.behavior === "unverified") ||
           (flt === "gaps" && Object.keys(row.gaps).length))
       );
     })
@@ -543,7 +545,7 @@ function layerRow(id) {
     (inputCheckOnly(row) ? '<small class="sub">仅输入对照</small>' : "") +
     (row.kind === "app" && row.behavior !== "unverified"
       ? '<small class="sub">应用对照 · ' + E(fastBehavior(row)) + "</small>" : "") +
-    (row.setupOnly ? '<small class="sub">仅环境准备记录</small>' : "") +
+    (row.setupOnly ? '<small class="sub">历史仅有环境准备记录</small>' : "") +
     "</td></tr>"
   );
 }
@@ -554,7 +556,11 @@ function layerDetail(row, report) {
       ["范围", row.kind === "app" ? "正常应用" : "公告场景"],
       ["回放结果", layerStates[row.replayStatus]],
       ...(inputCheckOnly(row) ? [["范围说明", "仅检查正常输入，未取得该场景的策略命中记录。"]] : []),
-      ...(row.setupOnly ? [["范围说明", "仅有环境准备记录，没有可用于检测回放的输入。"]] : []),
+      ...(row.setupOnly ? [["范围说明", "历史环境只完成了安装或授权检查，没有可回放的真实检测输入。"]] : []),
+      ...(row.ruleControls ? [
+        ["独立规则测试", "正例 " + fmt(row.ruleControls.positive) + " 项，正常对照 " + fmt(row.ruleControls.benign) + " 项"],
+        ["执行范围", "仅调用主线 JAR 内的请求检测器。未运行关联应用，也未验证历史 JDK 上的整条请求链。"],
+      ] : []),
       ...(row.kind === "app" ? [["完整应用测试", fastBehavior(row)]] : []),
       ...(row.measuredTests !== undefined ? [
         ["应用测试记录", fmt(row.measuredTests)],
@@ -567,6 +573,7 @@ function layerDetail(row, report) {
         "整批 · " +
           {
             classifier: "分类器",
+            request_controls: "独立规则测试",
             policy: "策略",
             smoke: "Spring 对照",
             servlet: "Servlet 夹具",
@@ -596,6 +603,7 @@ function layerDetail(row, report) {
           ...(l.syntheticRoute ? [["路径变更对照", "report_route · " +
             (l.uriDifferences ? fmt(l.uriDifferences) + " 项差异" : "拒绝与放行均符合预期")]] : []),
           ...(l.syntheticEncoding ? [["表单编码", "用上游两组测试中匹配的字段值检查 Servlet 读次数、编码和拒绝规则。"]] : []),
+          ...(l.sources["archived-event"] ? [["历史事件", "只将存档中的相关字段交给当前版本，比较次数不代表本次实测命中次数。"]] : []),
           ...(l.sources["resource-path"] ? [["测试资源", "只回放上游通过的测试中记录的资源路径，未读取文件或反序列化对象。"]] : []),
           ...(l.sources["archive-path"] ? [["归档路径", "仅把实测路径交给文件读取 Hook，未打开文件或启动应用。"]] : []),
           ...(l.outsideCatalogue
@@ -742,9 +750,10 @@ const options = {
     unknown: "含未识别规则",
     event: "检测器 · 有存档命中输入",
     control: "检测器 · 有对照输入",
+    rules: "检测器 · 有独立规则测试",
     negative: "检测器 · 仅测试类阴性对照",
     paired: "有成对行为证据的应用",
-    missing: "缺成对行为证据",
+    missing: "缺成对行为证据的应用",
     gaps: "有来源缺口",
   },
   apps: {
@@ -803,7 +812,7 @@ function appRow(id) {
     pill(name, color) +
     '<small class="sub">' +
     E(reviewLabel(r)) +
-    (layerReport()?.rows["app-" + id] ? " 回放" + layerStates[layerReport().rows["app-" + id].replayStatus] : "") +
+    (layerReport()?.rows["app-" + id] ? " 局部离线回放" + layerStates[layerReport().rows["app-" + id].replayStatus] : "") +
     "</small>" +
     "</td></tr>"
   );

@@ -25,6 +25,7 @@ import jetty_fixture
 from coverage_data import KEY, RUN, workloads
 import policy_comparison
 import project_storage
+import request_rule_controls
 import worker_options
 
 HERE = Path(__file__).resolve().parent
@@ -314,11 +315,11 @@ def check(args):
     timings = {}
     mark = time.monotonic()
     servlet = {}
+    store = getattr(args, "jvm_store", None)
+    if store is None:
+        pack_folder = args.pack.resolve().parent
+        store = pack_folder.parent.parent.parent.parent / "jvm-evidence"
     if fixture.get("servlet") and cases.keys() & fixture["servlet"]["cases"].keys():
-        store = getattr(args, "jvm_store", None)
-        if store is None:
-            pack_folder = args.pack.resolve().parent
-            store = pack_folder.parent.parent.parent.parent / "jvm-evidence"
         servlet = servlet_controls.replay(args.java, jar, fixture["servlet"], store, cases, args.rule)
     timings["servlet"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
@@ -329,6 +330,10 @@ def check(args):
                                                   include_unassigned=not args.case)
     timings["classifier"] = round(time.monotonic() - mark, 3)
     mark = time.monotonic()
+    controls = request_rule_controls.replay(args.java, jar, store, fixture, cases, args.rule)
+    if controls:
+        timings["request_controls"] = round(time.monotonic() - mark, 3)
+        mark = time.monotonic()
     keys = {key for case in cases.values() for key in case["observations"]}
     current = policy_table(args.java, jar, keys)
     timings["policy"] = round(time.monotonic() - mark, 3)
@@ -424,6 +429,8 @@ def check(args):
             driver_sha256=sha(jetty_fixture.DRIVER.read_bytes()))
     for name, receipt in archive_hooks.items():
         results[name]["archive_read_hook"] = receipt
+    for name, receipt in controls.items():
+        results[name]["request_rule_controls"] = receipt
     acceptance_layers.combine(results, changes, classifiers, servlet)
     replay_counts = Counter(row["replay_status"] for row in results.values())
     report = dict(replay_counts=dict(replay_counts), gate=args.gate, candidate_sha256=digest, reference_sha256=fixture["reference_sha256"],
@@ -499,8 +506,8 @@ def main():
     output.add_argument("--seal", action="store_true", help="Save an immutable comparison reference without changing the dashboard")
     run.add_argument("--jvm-store", type=Path, help="Retained JVM object store for servlet API dependencies")
     run.add_argument("--base", default="HEAD", help="Compare the worktree to this revision for --changed")
-    run.add_argument("--gate", choices=("behavior", "replay", "detector", "hook"), default="behavior",
-                     help="Require measured behavior (default), replayable inputs, complete detector inputs or hook evidence")
+    run.add_argument("--gate", choices=("behavior", "replay", "detector", "hook", "rule-controls"), default="behavior",
+                     help="Require measured behavior (default), replayable inputs, complete detector inputs, hook evidence or independent request assertions")
     selection = run.add_mutually_exclusive_group()
     selection.add_argument("--all", action="store_true", help="Check every formal case (default)")
     selection.add_argument("--changed", action="store_true", help="Identify likely affected cases and check the full set")

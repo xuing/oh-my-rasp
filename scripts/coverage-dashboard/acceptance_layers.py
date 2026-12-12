@@ -9,6 +9,7 @@ import detector_replay
 import jetty_fixture
 import junit_inputs
 import project_storage
+import request_rule_controls
 import servlet_controls
 
 HERE = Path(__file__).resolve().parent
@@ -40,6 +41,11 @@ def combine(results, changes, classifier, servlet):
             sources["smoke"] = smoke["comparisons"]
             changed += smoke["changed"]
             labels.append("request_default_credential")
+        controls = row.get("request_rule_controls")
+        if controls:
+            sources["rule-control"] = sum(sum(counts.values()) for counts in controls["rules"].values())
+            labels.extend(controls["rules"])
+            changed += len(controls["failed"])
         detector = layer(sources, changed, labels)
         sources, labels, changed = {}, [], 0
         reads = row.get("archive_read_hook")
@@ -79,12 +85,14 @@ def gate(results, name):
     """Strict, independent gates. A changed covered comparison always fails the batch."""
     if any(v["replay_status"] == "changed" for v in results.values()):
         return 1
+    if name == "rule-controls":
+        return 0 if all(row.get("request_rule_controls") for row in results.values()) else 2
     if name in ("detector", "hook"):
         for row in results.values():
             summary = row["layers"][name]
             if summary["status"] != "equal" or row.get("unknown_pairs"):
                 return 2
-            if name == "detector" and (row["gaps"] or not (summary["sources"].keys() - {"control", "test-class"})):
+            if name == "detector" and (row["gaps"] or not (summary["sources"].keys() - {"control", "test-class", "rule-control"})):
                 return 2
         return 0
     return None
@@ -100,6 +108,8 @@ def for_rule(fixture, rule):
                          (junit_inputs.FORM, servlet_controls.ENCODING_RULE)):
         if rule == label and scope in fixture.get("servlet", {}).get("cases", {}):
             selected.add(scope)
+    if fixture.get("request_controls"):
+        selected.update(v[0] for v in request_rule_controls.selection(fixture["cases"], rule).values())
     return selected
 
 
@@ -175,6 +185,15 @@ def summary(report):
                                         "behavior_counts", "replay_counts", "timings")}
     view["cases"] = len(rows)
     view["classifier_inputs"] = report["classifiers"].get("distinct_inputs", 0)
+    controls = [row["request_rule_controls"] for row in rows.values() if "request_rule_controls" in row]
+    if controls:
+        view["independent_rule_tests"] = {
+            "positive": sum(rule["positive"] for c in controls for rule in c["rules"].values()),
+            "benign": sum(rule["benign"] for c in controls for rule in c["rules"].values()),
+            "failed": sum(len(c["failed"]) for c in controls),
+        }
+    if "measurements_sha256" in report:
+        view["measurements_sha256"] = report["measurements_sha256"]
     view["differences"] = {k: {name: layer["differences"] for name, layer in row["layers"].items()
                                if layer["differences"]} for k, row in rows.items() if row["replay_status"] == "changed"}
     view["cases_with_classifier_gaps"] = sum(bool(row["gaps"]) for row in rows.values())

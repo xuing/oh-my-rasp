@@ -149,6 +149,7 @@ The JSON separates observations by the code they exercise.
 | Source | Evidence boundary |
 |---|---|
 | `finding` | Policy on a previously classified finding. |
+| `rule-control` | Selected primary-engine JUnit assertions on in-memory request data. These exercise both matching and ordinary examples of related rule families. They do not supply historical inputs, an application run or a backport result. |
 | `archived-event` | A [literal classifier](ArchivedClassifiers.java) receives the relevant preserved field. Type names, protected path locations, naming schemes and URI normalization each cover a predicate. The reader never deserializes recorded classes or opens the recorded files or destinations. |
 | `archive-read` | Negative path predicates on archive files observed open in unprotected JVMs. |
 | `archive-path` | The [packaged read hook](ArchiveReadHooks.java) receives those path strings on the engine line associated with the baseline. Every read must be allowed with no events. Fixed marker strings before and after the batch must each produce a denial and the correct event. |
@@ -159,6 +160,18 @@ The JSON separates observations by the code they exercise.
 | `smoke` | The Spring Boot classifier controls described above. |
 | `servlet` | Standalone [servlet controls](ServletControls.java) compare callbacks, getter counts, returned values and exception identity across uninstrumented and instrumented JVMs. An explicit test policy must deny its selected report and emit the expected event. A hand-dispatched health request checks the extra URI read. These fixtures do not run the original applications. |
 | `fixture-write` | Jetty lifecycle write decisions and the emitted event sequence. |
+
+### Verify rules related to setup-only records
+
+Add `--request-controls` to the [detector pack preparation](detector_inputs.py) when the archive includes the verified Confluence and Jira setup markers. The [control selection](request_rule_controls.py) pins the trusted JUnit libraries in the JVM object store and the repository test sources. Rebuild the pack if these tests change. Each check compiles only the test classes and launcher. The launcher checks that the request engine comes from the supplied JAR.
+
+```sh
+python3 "$tool" check "$layered" --jar "$CANDIDATE_JAR" --java "$JDK_BIN/java" \
+  --case advisory/confluence/setup-boundaries.sh --case advisory/jira/11581-setup-boundary-java8.sh \
+  --gate rule-controls --summary
+```
+
+The rule control gate requires these independent assertions for every selected record. A changed assertion fails all gates. Even when both the positive and benign assertions match, the original setup-only records still lack a detector observation. The replay and detector gates preserve this gap.
 
 [JUnit argument extraction](junit_inputs.py) uses the intersection of passing literal arguments from matching test identities, with separate hashes for both reports. It excludes unmatched random values and the longer values for which the original test changes encoding modes. An application with only input controls can show replay agreement while still lacking a policy finding and a complete paired run.
 
@@ -188,7 +201,11 @@ index=scripts/coverage-dashboard/acceptance_index.py
 python3 "$index" --query 'select scenario, layer, transition, prior_differences, differences from layers where transition is not null'
 python3 "$index" --query "select distinct scenario from rules where rule='file_sensitive_read' and layer='detector'"
 python3 "$index" --query 'select reason, sum(occurrences) from gaps group by reason'
+python3 "$index" --query 'select scenario, run, tests, blocked, behavior from application_pairs join cases using(candidate,scenario)'
+python3 "$index" --query 'select scenario, positive, benign, failed from rule_controls'
 ```
+
+The `application_pairs` table links separately measured pairs to their current run. The `cases.reference_run` field always refers to the frozen replay input.
 
 Use `reports` to map a candidate to its source pack and receipt, `sources` for per-layer counts and `classifier_inputs` for input digests and their original evidence digests. Input rows are shared across candidates using a common pack. An unassigned input has a null scenario. The index excludes literal classifier inputs. Queries on the command line are read-only.
 

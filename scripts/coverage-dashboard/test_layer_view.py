@@ -409,3 +409,35 @@ class LayerViewTest(unittest.TestCase):
             self.report["measurements_sha256"] = hashed(self.checks, "", receipt | replacement)
             self.publish(self.report)
             self.assertFalse(self.snapshot()["layerReports"])
+
+    def test_request_family_controls_do_not_replace_historical_inputs(self):
+        import request_rule_controls as controls
+
+        del self.seed["cases"][self.case]
+        template = self.report["cases"].pop(self.case)
+        for case in controls.CONTROLS:
+            self.seed["cases"][case] = dict(status="passed", observations=[], historical_runner=dict(
+                jar_sha256="2" * 64, fingerprint="3" * 24, setup_output_verified=True))
+            tests = controls.selection([case])
+            proof = controls.summarize(tests, [method + "\tSUCCESSFUL" for method in tests])[case]
+            row = copy.deepcopy(template)
+            row.update(shared_sources=False, reference_status="passed", replay_status="no-input",
+                       request_rule_controls=proof)
+            row["layers"]["detector"].update(sources={"rule-control": len(tests)}, rules=list(proof["rules"]),
+                                            comparisons=len(tests))
+            row["layers"]["policy"].update(status="no-input", sources={}, rules=[], comparisons=0)
+            self.report["cases"][case] = row
+        self.seed["request_controls"] = controls.profile(self.seed)
+        self.report["pack_sha256"] = hashed(self.checks, "", self.seed)
+        self.publish(self.report)
+        view = self.snapshot()["layerReports"][self.sha]
+        key = "advisory-" + script_id(controls.JIRA.removeprefix("advisory/"))
+        self.assertEqual({"positive": 1, "benign": 2}, view["rows"][key]["ruleControls"])
+        self.assertTrue(view["rows"][key]["setupOnly"])
+        self.assertNotIn("detectsJira", json.dumps(view))
+        row = self.report["cases"][controls.JIRA]
+        for field, bad in (("replay_status", "equal"), ("request_rule_controls", {"rules": {}, "failed": []})):
+            original, row[field] = row[field], bad
+            self.publish(self.report)
+            self.assertFalse(self.snapshot()["layerReports"])
+            row[field] = original

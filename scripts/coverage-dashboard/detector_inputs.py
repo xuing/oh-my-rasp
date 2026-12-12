@@ -400,6 +400,10 @@ def attach(args):
                              historical_paths=dict(proof, handoff_sha256=archived),
                              junit_reader_sha256=sha(Path(junit_inputs.__file__).read_bytes()),
                              extractor_sha256=sha(Path(__file__).read_bytes()))
+    if getattr(args, "request_controls", False):
+        import request_rule_controls
+
+        pack["request_controls"] = request_rule_controls.profile(pack)
     if args.servlet:
         pack["servlet"] = servlet_controls.fixtures(pack, checks.parents[2] / "jvm-evidence")
     data = encode(pack)
@@ -416,6 +420,8 @@ if __name__ == "__main__":
     parser.add_argument("--handoff-jar", type=Path, required=True, help="Pinned historical universal JAR for path checks")
     parser.add_argument("--java", default="java")
     parser.add_argument("--jfr", help="JDK jfr executable to verify recorded ProcessStart stack observations")
+    parser.add_argument("--request-controls", action="store_true",
+                        help="Include independent classifier assertions for the verified setup boundaries")
     parser.add_argument("--servlet", action="store_true", help="Include miniature servlet controls using pinned API objects")
     sources = parser.add_mutually_exclusive_group(required=True)
     sources.add_argument("--logs", type=Path, help="Local directory of retained advisory logs")
