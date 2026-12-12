@@ -10,6 +10,7 @@ import io.ohmyrasp.agent.loading.ClassDefinitionOrigin;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.ExpressionSyntax;
+import io.ohmyrasp.agent.rules.general.JavaCompilation;
 import io.ohmyrasp.agent.rules.product.beanshell.BeanShellTypes;
 import io.ohmyrasp.agent.jmx.JmxWriteScope;
 import io.ohmyrasp.agent.xml.XmlCatalogResolution;
@@ -739,26 +740,14 @@ final class BackportDeserExpressionHooks {
     if (normalized.length() == 0) {
       return null;
     }
-    String compact = normalized.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
-    boolean runtimeExec =
-        compact.indexOf("runtime.getruntime().exec") >= 0
-            || (compact.indexOf("java.lang.runtime") >= 0
-                && compact.indexOf("getruntime") >= 0
-                && compact.indexOf(".exec") >= 0);
-    boolean processBuilder =
-        compact.indexOf("processbuilder") >= 0
-            && (compact.indexOf(".start(") >= 0
-                || compact.indexOf("getmethod(\"start\"") >= 0
-                || compact.indexOf("getmethod('start'") >= 0);
-    boolean scriptEngineEval =
-        compact.indexOf("scriptenginemanager") >= 0 && compact.indexOf(".eval(") >= 0;
-    if (!runtimeExec && !processBuilder && !scriptEngineEval) {
+    JavaCompilation kind = JavaCompilation.classify(normalized);
+    if (kind == JavaCompilation.NONE) {
       return null;
     }
     String normalizedCompiler = compiler == null || compiler.trim().length() == 0 ? "java" : compiler.trim();
     return new Finding(
         rule("java_compile_runtime_execution"),
-        runtimeExec || processBuilder ? 94 : 88,
+        kind == JavaCompilation.PROCESS ? 94 : 88,
         "Java source compilation reached a " + line().displayName + " runtime execution primitive",
         "source",
         normalizedCompiler + " " + abbreviate(normalized, 1200));

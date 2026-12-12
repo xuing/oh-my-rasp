@@ -3140,6 +3140,10 @@ final class Java8RaspHooksTest {
     Java8RaspHooks.beforeJavaCompilationSource(
         "javac", "public class SafeCompile { int value() { return 1 + 1; } }");
 
+    Java8RaspHooks.beforeJavaCompilationSource(
+        "javac", "class Demo { void run(Thread t) { t.start(); /* ProcessBuilder */ } }");
+    Java8RaspHooks.beforeJavaCompilationSource(
+        "javac", "class Demo { String note = \"ProcessBuilder.start()\"; }");
     assertFalse(Files.exists(log));
   }
 

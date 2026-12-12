@@ -236,6 +236,10 @@ final class CodeExecutionDetectorTest {
             "javac", "public class Demo { int add(int a, int b) { return a + b; } }", request());
 
     assertTrue(result.isEmpty());
+    assertTrue(CodeExecutionDetector.detectJavaCompilation(
+        "javac", "class Demo { void run(Thread t) { t.start(); /* ProcessBuilder */ } }", request()).isEmpty());
+    assertTrue(CodeExecutionDetector.detectJavaCompilation(
+        "javac", "class Demo { String note = \"ProcessBuilder.start()\"; }", request()).isEmpty());
   }
 
   /** Outside a request the rule decides as the backport lines do. */
