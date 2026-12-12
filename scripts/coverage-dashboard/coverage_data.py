@@ -575,7 +575,10 @@ class DashboardData:
         handoff = self.candidate_files(
             "*/checks/historical-application-outcomes/handoff-failed-tests.json"
         )
-        retention = self.candidate_files("*/checks/handoff-rule-cases")
+        retention = [
+            folder for folder in self.candidate_files("*/checks/handoff-rule-cases")
+            if not folder.is_dir() or any(folder.glob("catalogue-*.json")) or any(folder.glob("hosted-rule-cases-*.json"))
+        ]
         gradle = self.candidate_files("*/checks/gradle-native-identities/*/*.json")
         others = self.candidate_files("fix*/corpus-progress.json")
         summaries = runner_summaries(self.archive, self.report_dirs)

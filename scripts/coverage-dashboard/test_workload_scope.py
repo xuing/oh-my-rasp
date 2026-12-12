@@ -30,6 +30,22 @@ def write(path, data):
 
 
 class WorkloadTests(unittest.TestCase):
+    def test_standalone_probe_control_does_not_claim_a_rule_catalogue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "candidates" / ("sha256-" + SHA) / "checks/handoff-rule-cases"
+            write(folder / "tika-local-dtd/comparison.json", {})
+            data = DashboardData(ROOT, root, [])
+            ordinary = data.build(data.inputs()[1])
+            self.assertFalse(any("交接规则用例清单" in w for w in ordinary["warnings"]))
+            # A partial catalogue or CI claim must still reach the verifier.
+            for name in ("catalogue-incomplete.json", "hosted-rule-cases-1.json"):
+                claim = folder / name
+                write(claim, {})
+                partial = data.build(data.inputs()[1])
+                self.assertTrue(any("交接规则用例清单" in w for w in partial["warnings"]))
+                claim.unlink()
+
     def test_candidate_pin_and_supplemental_rule_evidence_are_separate(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
