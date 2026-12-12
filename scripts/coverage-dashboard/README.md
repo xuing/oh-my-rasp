@@ -102,11 +102,25 @@ Use a full JDK capable of loading the agent classes and running Java source file
 | `policy` | The supplied JAR's rule lookup, canonical ID and block-mode decision for retained findings, across primary/backport, request presence and the outside-request switch. Shared advisory streams are marked. |
 | `credential_classifier` | Where matching Spring Boot source-fixture evidence exists, the packaged classifier is called on recorded paths with a representative public smoke-test credential and an empty-header control. Differences include the input key and both outputs. |
 | `fixture_write_hook` | With the optional Jetty fixture, the packaged Java 17 servlet and write hooks see the archived JSP path before and after a simulated dispatch. The report identifies each write whose action or decision basis changed. |
-| `behavior` | A complete paired application verdict applies to the byte-identical measured JAR. Changed JARs and advisory cases have `unverified` behavior. |
+| `behavior` | An original application pair applies only to its byte-identical JAR. Advisory cases and unmeasured builds have `unverified` behavior. |
 | `no-input` | On the policy layer this means there is no retained finding. On the aggregate replay it means there is no qualifying replay input. Paired behavior is judged separately. |
 
 The default behavior gate requires a passing paired result for every selected case. The [command](offline_acceptance.py) lists its time limit and exit codes in `check --help`. The JSON distinguishes changed results, missing evidence and agreement. Freshly observed findings, hooks and application side effects require additional evidence when the candidate changes.
 
+
+### Check new application pairs against fixed replay inputs
+
+Once [the application ledger](cohort_audit.py) has been refreshed for the build, seal its original pairs separately. Use a comparison pack at its original location alongside the pinned reference ledger.
+
+```sh
+measurements=$(python3 "$tool" measure "$layered" "$CANDIDATE_DIR" --java "$JDK_BIN/java")
+python3 "$tool" check "$layered" --java "$JDK_BIN/java" --jar "$CANDIDATE_DIR/ohmyrasp-agent-all.jar" \
+  --measurements "$measurements" --case app/mybatis-3 --gate behavior --summary
+```
+
+The preparation step verifies the roster, workload manifest, current verifier, raw review receipts, JVM options and phase hashes. Repeating it with `--reuse "$measurements"` reuses worker and Gradle records only for unchanged receipts. The [native Gradle comparison](gradle_identities.py) also accepts the resulting file as its `--attach-to-pack` target. Supply the enriched output to the next check.
+
+The optional `--measurements` file contributes behavior for the exact JAR it measures. Other JARs ignore it. An application subset cannot replace its original workload. The policy, detector and hook comparison inputs remain fixed, so a full check can still use `--compare-to` with a different build. Published checks bind the separate measurements by SHA-256. Keep that file in the measured build's `checks/offline-acceptance/` directory.
 
 ### Exercise the packaged classifiers and servlet hooks
 

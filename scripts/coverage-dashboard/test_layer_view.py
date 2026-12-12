@@ -379,3 +379,33 @@ class LayerViewTest(unittest.TestCase):
         self.report["cases"][self.app]["behavior"] = "unverified"
         self.publish(self.report)
         self.assertTrue(self.snapshot()["layerReports"][self.sha])
+
+    def test_independent_application_receipt_must_match_the_jar_and_the_reference_cohort(self):
+        reference, basis = "b" * 64, "c" * 64
+        folder = self.candidate.parent / ("sha256-" + reference) / "checks/offline-acceptance"
+        seed = dict(self.seed, reference_sha256=reference, application_ledger_sha256=basis)
+        self.report.update(reference_sha256=reference, pack_sha256=hashed(folder, "", seed))
+        phases = {"baseline": "a" * 64, "block": "b" * 64}
+        record = dict(status="recorded-only", paired=True, run="20261212T083520Z-348e1ca042a9",
+                      tests=4, blocked=0, receipt_sha256="d" * 64, phase_sha256=phases,
+                      worker_options=dict(phase_sha256=phases, baseline={"mismatched_workers": 0},
+                                          block={"mismatched_workers": 0}))
+        receipt = dict(schema=1, reference_sha256=self.sha, basis_ledger_sha256=basis,
+                       application_ledger_sha256="e" * 64, cases={self.app: record})
+        row = self.report["cases"][self.app]
+        row.update(behavior="recorded-only", measured_status=record["status"], measured_run=record["run"],
+                   measured_tests=record["tests"], measured_blocks=0)
+        self.report["measurements_sha256"] = hashed(self.checks, "", receipt)
+        self.publish(self.report)
+        view = self.snapshot()["layerReports"][self.sha]["rows"]["app-mybatis-3"]
+        self.assertEqual(("recorded-only", 4, 0), (view["behavior"], view["measuredTests"], view["measuredBlocks"]))
+        self.assertNotIn(record["run"], json.dumps(view))
+        for key, value in (("behavior", "clean"), ("measured_tests", 3), ("measured_run", "older")):
+            saved, row[key] = row[key], value
+            self.publish(self.report)
+            self.assertFalse(self.snapshot()["layerReports"])
+            row[key] = saved
+        for replacement in (dict(reference_sha256=reference), dict(basis_ledger_sha256="a" * 64), dict(cases={})):
+            self.report["measurements_sha256"] = hashed(self.checks, "", receipt | replacement)
+            self.publish(self.report)
+            self.assertFalse(self.snapshot()["layerReports"])

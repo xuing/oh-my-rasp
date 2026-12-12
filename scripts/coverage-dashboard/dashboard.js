@@ -413,7 +413,8 @@ function renderOverview(report) {
   }
   const rows = Object.entries(report.rows);
   const apps = rows.filter(([, row]) => row.kind === "app").length;
-  $("overview").textContent = fmt(apps) + " 个正常应用 · " + fmt(rows.length - apps) +
+  const paired = rows.filter(([, row]) => row.kind === "app" && row.behavior !== "unverified").length;
+  $("overview").textContent = fmt(apps) + " 个正常应用（" + fmt(paired) + " 个有完整对照） · " + fmt(rows.length - apps) +
     " 个漏洞场景 · 本次回放耗时 " + fmt(report.seconds) + " 秒";
   const failures = rows.filter(([, row]) => row.replayStatus === "changed");
   if (failures.length) {
@@ -540,6 +541,8 @@ function layerRow(id) {
     '<td data-label="回放结果">' +
     layerStatus(row.replayStatus) +
     (inputCheckOnly(row) ? '<small class="sub">仅输入对照</small>' : "") +
+    (row.kind === "app" && row.behavior !== "unverified"
+      ? '<small class="sub">应用对照 · ' + E(fastBehavior(row)) + "</small>" : "") +
     (row.setupOnly ? '<small class="sub">仅环境准备记录</small>' : "") +
     "</td></tr>"
   );
@@ -553,6 +556,10 @@ function layerDetail(row, report) {
       ...(inputCheckOnly(row) ? [["范围说明", "仅检查正常输入，未取得该场景的策略命中记录。"]] : []),
       ...(row.setupOnly ? [["范围说明", "仅有环境准备记录，没有可用于检测回放的输入。"]] : []),
       ...(row.kind === "app" ? [["完整应用测试", fastBehavior(row)]] : []),
+      ...(row.measuredTests !== undefined ? [
+        ["应用测试记录", fmt(row.measuredTests)],
+        ["应用阻断", fmt(row.measuredBlocks) + " 次"],
+      ] : []),
       ...(row.uriReads ? [["健康检查 · URI 读取", fmt(row.uriReads.actual) + " 次，预期 " +
         fmt(row.uriReads.expected) + " 次"]] : []),
       ["报告总耗时", fmt(report.seconds) + " 秒"],

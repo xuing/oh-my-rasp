@@ -151,6 +151,10 @@ def publish(report, jar, data, *, current=True):
     pack = reference / (report["pack_sha256"] + ".json")
     if project_storage.file_digest(pack) != report["pack_sha256"]:
         raise ValueError("Missing or corrupt dashboard evidence pack")
+    if "measurements_sha256" in report:
+        measured = report["measurements_sha256"]
+        if project_storage.file_digest(folder / (measured + ".json")) != measured:
+            raise ValueError("Missing or corrupt application measurements")
     if "comparison" in report:
         previous = report["comparison"]
         folder_name = "sha256-" + previous["previous_candidate_sha256"]

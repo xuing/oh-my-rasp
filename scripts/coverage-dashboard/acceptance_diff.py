@@ -8,7 +8,7 @@ from cohort_audit import digest, encode
 from coverage_data import valid_sha
 
 HERE = Path(__file__).resolve().parent
-READERS = ("junit_inputs.py", "archive_reads.py", "ArchiveReadHooks.java", "offline_acceptance.py", "acceptance_layers.py", "acceptance_diff.py", "detector_replay.py",
+READERS = ("application_measurements.py", "junit_inputs.py", "archive_reads.py", "ArchiveReadHooks.java", "offline_acceptance.py", "acceptance_layers.py", "acceptance_diff.py", "detector_replay.py",
            "jetty_fixture.py", "servlet_controls.py", "OfflinePolicy.java", "ArchivedClassifiers.java",
            "JettyFixtureWrites.java", "ServletControls.java")
 

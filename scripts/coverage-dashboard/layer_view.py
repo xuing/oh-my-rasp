@@ -133,6 +133,13 @@ def read(pointer, archive, track, *, app_states, run_states):
     )
     rows = report["cases"]
     require(isinstance(rows, dict) and rows and set(rows) == set(reference["cases"]))
+    measured = {}
+    if "measurements_sha256" in report:
+        import application_measurements
+
+        checksum = report["measurements_sha256"]
+        require(DIGEST.fullmatch(checksum))
+        measured = application_measurements.validate(bound(folder / (checksum + ".json"), checksum), reference, current)
     checked = {}
     for case, row in rows.items():
         kind, _, name = case.partition("/")
@@ -153,30 +160,17 @@ def read(pointer, archive, track, *, app_states, run_states):
             status == seed["status"]
             and status in (app_states if kind == "app" else run_states)
         )
-        require(
-            behavior == "unverified"
-            or kind == "app"
-            and current == ref
-            and seed.get("paired") is True
-            and behavior in app_states | {"worker-options-mismatch"}
-        )
-        if behavior != "unverified" and behavior != status:
-            require(
-                (
-                    behavior == "matched-tests-different-labels"
-                    and status
-                    in {
-                        "uncompared-tests",
-                        "different-outcomes",
-                        "differs",
-                        "detections",
-                    }
-                    and seed.get("gradle_identities")
-                )
-                or (
-                    behavior == "worker-options-mismatch" and seed.get("worker_options")
-                )
-            )
+        if case in measured:
+            observation = measured[case]
+            require(behavior == application_measurements.behavior(observation, current))
+            require(observation["status"] in app_states)
+            if observation["paired"]:
+                require(all(row["measured_" + key] == observation[field] for key, field in
+                            (("run", "run"), ("tests", "tests"), ("blocks", "blocked"), ("status", "status"))))
+        elif behavior != "unverified":
+            from application_measurements import behavior as paired_behavior
+
+            require(kind == "app" and current == ref and behavior == paired_behavior(seed, current))
         require(
             replay in STATES
             and type(row["shared_sources"]) is bool
@@ -193,6 +187,10 @@ def read(pointer, archive, track, *, app_states, run_states):
             gaps=counts(row["gaps"], GAPS),
             layers={k: layer(row["layers"][k], k) for k in SOURCES},
         )
+        if case in measured and measured[case]["paired"]:
+            tests, blocks = row["measured_tests"], row["measured_blocks"]
+            require(all(type(n) is int and n >= 0 for n in (tests, blocks)))
+            checked[case].update(measuredTests=tests, measuredBlocks=blocks)
         hook = checked[case]["layers"]["hook"]
         profile = reference.get("archive_reads", {}).get(case)
         if profile or {"archive-path", "resource-path"}.intersection(hook["sources"]):

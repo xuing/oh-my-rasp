@@ -16,6 +16,7 @@ import time
 
 import acceptance_diff
 import acceptance_layers
+import application_measurements
 import archive_reads
 import cohort_audit
 import detector_replay
@@ -28,7 +29,7 @@ import worker_options
 
 HERE = Path(__file__).resolve().parent
 DEADLINE = 50
-GRADLE_IDENTITY_SCHEMA = 1
+GRADLE_IDENTITY_SCHEMA = application_measurements.GRADLE_IDENTITY_SCHEMA
 MATCHED = {"clean", "recorded-only", "matched-tests-different-labels"}
 
 
@@ -273,6 +274,13 @@ def check(args):
     jar = args.jar.resolve(strict=True)
     digest = sha(jar.read_bytes())
     same = digest == fixture["reference_sha256"]
+    measured = {}
+    snapshot = getattr(args, "measurements", None)
+    if snapshot:
+        # One alias can exercise multiple JARs. A receipt is useful only to its exact measured artifact.
+        evidence = json.loads(read_bound(snapshot, snapshot.stem))
+        if evidence["reference_sha256"] == digest:
+            measured = application_measurements.validate(evidence, fixture, digest)
     samples = fixture.get("samples", {})
     cases = dict(fixture["cases"])
     revision, paths, priority = None, [], []
@@ -351,29 +359,21 @@ def check(args):
     results = {}
     for name, record in cases.items():
         pairs = record["observations"]
-        if name.startswith(("app/", "sample/")) and same and record.get("paired") and record["status"] != "incomplete":
-            behavior = record["status"]
-        else:
-            behavior = "unverified"
+        observation = measured.get(name)
+        if observation is None and same and name.startswith(("app/", "sample/")):
+            observation = record
+        behavior = application_measurements.behavior(observation, digest)
         gradle = record.get("gradle_identities")
-        if (gradle and same and record.get("paired") and record.get("blocked") == 0
-                and behavior in {"uncompared-tests", "different-outcomes", "differs", "detections"}
-                and gradle.get("schema") == GRADLE_IDENTITY_SCHEMA and gradle["status"] == "different-display-labels"
-                and gradle.get("matching_gradle_version") and gradle.get("executed_tasks_confirmed")
-                and record.get("outcome_changes")
-                and gradle.get("xml_outcome_changes_sha256") == sha(cohort_audit.encode(record["outcome_changes"]))
-                and gradle["candidate_sha256"] == fixture["reference_sha256"] and gradle["run"] == record["run"]
-                and gradle["outcome_counts"] == {arm: {"SUCCESS": record["tests"]} for arm in ("baseline", "block")}):
-            behavior = "matched-tests-different-labels"
         workers = record.get("worker_options")
-        if workers and same and any(workers[arm]["mismatched_workers"] for arm in worker_options.ARMS):
-            behavior = "worker-options-mismatch"
         changed = [key for key in pairs if changes[key]]
         policy = "changed" if changed else ("equal" if pairs else "no-input")
         results[name] = dict(policy=policy, behavior=behavior, reference_status=record["status"],
                              reference_run=record.get("run"), rules=sorted({k.partition("|")[0] for k in pairs}),
                              comparisons=8 * len(pairs), changed_pairs=changed,
                              shared_sources=record.get("shared_sources", False))
+        if name in measured and observation["paired"]:
+            results[name].update(measured_run=observation["run"], measured_tests=observation["tests"],
+                                 measured_blocks=observation["blocked"], measured_status=observation["status"])
         unknown_pairs = sorted(unknown.intersection(pairs))
         if unknown_pairs:
             results[name]["unknown_pairs"] = unknown_pairs
@@ -432,6 +432,8 @@ def check(args):
                   distinct_comparisons=len(current) * 8, policy_counts=dict(Counter(v["policy"] for v in results.values())),
                   behavior_counts=dict(Counter(v["behavior"] for v in results.values())),
                   changes={k: v for k, v in changes.items() if v}, cases=results)
+    if measured:
+        report["measurements_sha256"] = snapshot.stem
     if "application_history_archive_sha256" in fixture:
         report["application_history_archive_sha256"] = fixture["application_history_archive_sha256"]
     if acceptance_diff.environment(args.java) != reader:
@@ -478,6 +480,10 @@ def main():
     make.add_argument("--output-dir", type=Path)
     make.add_argument("--include-samples", action="store_true", help="Include separately selectable, verified supplemental application runs")
     make.add_argument("--inspect-workers", action="store_true", help="Verify recorded Surefire and Gradle test-worker launch options")
+    measure = sub.add_parser("measure", help="Seal paired application results separately from fixed replay inputs")
+    measure.add_argument("pack", type=Path, help="Immutable comparison pack in the reference archive")
+    measure.add_argument("candidate", type=Path, help="Directory of a sealed JAR and its reviewed application ledger")
+    measure.add_argument("--reuse", type=Path, help="Reuse worker and Gradle evidence for unchanged verified phases")
     run = sub.add_parser("check", help="Check all rows or selected case IDs within one wall-clock deadline",
                          epilog=f"Wall-clock budget {DEADLINE}s per invocation. Exit 0 = selected gate passed, "
                                 "1 = changed projection or failing measured behavior, 2 = insufficient evidence "
@@ -486,6 +492,7 @@ def main():
     run.add_argument("--jar", type=Path, default=HERE.parents[1] / "java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar",
                      help="Universal JAR to test (default: local universal build output, no rebuild)")
     run.add_argument("--summary", action="store_true", help="Print a compact summary without raw case data")
+    run.add_argument("--measurements", type=Path, help="Use this sealed behavior snapshot only for its measured JAR")
     run.add_argument("--compare-to", type=Path, help="Highlight differences from a sealed full report or latest-layers.json")
     output = run.add_mutually_exclusive_group()
     output.add_argument("--publish", action="store_true", help="Save the full report and update the local dashboard")
@@ -499,11 +506,14 @@ def main():
     selection.add_argument("--changed", action="store_true", help="Identify likely affected cases and check the full set")
     selection.add_argument("--rule", help="Select comparisons for one observed rule or canonical ID")
     selection.add_argument("--case", action="append", help="app/NAME, advisory/NAME or sample/APP/RUN (repeatable)")
-    for cmd in (make, run):
+    for cmd in (make, measure, run):
         cmd.add_argument("--java", default="java", help="JDK java executable with source-file launch support")
     args = parser.parse_args()
     if args.command == "freeze":
         freeze(args)
+        return 0
+    if args.command == "measure":
+        application_measurements.freeze(args, application, read_bound)
         return 0
     return check(args)
 
