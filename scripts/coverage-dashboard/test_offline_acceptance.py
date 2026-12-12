@@ -76,6 +76,31 @@ class AcceptanceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unbound application"):
             measure()
 
+    def test_advanced_reference_ledger_reuses_only_the_exact_frozen_bytes(self):
+        old = b'{"original":true}'
+        checksum = replay.sha(old)
+        current = self.root / "application-set.json"
+        current.write_bytes(old)
+        read = replay.application_measurements.reference_ledger
+        self.assertEqual({"original": True}, read(self.root, checksum))
+        current.write_bytes(b'{"new":true}')
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            read(self.root, checksum)
+        archived = self.root / "cohort-history" / ("application-set-" + checksum + ".json")
+        archived.parent.mkdir()
+        archived.write_bytes(old)
+        self.assertEqual({"original": True}, read(self.root, checksum))
+        archived.write_bytes(current.read_bytes())
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            read(self.root, checksum)
+        archived.unlink()
+        current.write_bytes(old + b" ")
+        archived.symlink_to(current)
+        with self.assertRaisesRegex(ValueError, "Redirected"):
+            read(self.root, checksum)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            read(self.root, "../invalid")
+
     def test_select_cohort_without_changing_individual_case_verdicts(self):
         code, apps = self.run_cases(None, self.golden, group="applications")
         self.assertEqual((0, "applications", {"app/report"}), (code, apps["selection"], set(apps["cases"])))

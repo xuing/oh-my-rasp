@@ -79,12 +79,28 @@ def supplemental_rows(snapshot, digest):
     return results
 
 
+def reference_ledger(checks, checksum):
+    """An audit can advance the live ledger after its original bytes have been sealed."""
+    if not valid_sha(checksum):
+        raise ValueError("Invalid frozen application ledger digest")
+    for file in (checks / "application-set.json", checks / "cohort-history" / ("application-set-" + checksum + ".json")):
+        if file.is_symlink() or not file.resolve().is_relative_to(checks.resolve()):
+            raise ValueError("Redirected application ledger")
+        try:
+            raw = file.read_bytes()
+        except FileNotFoundError:
+            continue
+        if cohort_audit.digest(raw) == checksum:
+            return json.loads(raw)
+    raise ValueError("Missing or changed frozen application ledger")
+
+
 def freeze(args, application, read_bound, sample_records):
     """Read the two ledgers once, then verify candidate receipts against the original recipe."""
     pack = args.pack.resolve(strict=True)
     fixture = json.loads(read_bound(pack, pack.stem))
     basis = fixture["application_ledger_sha256"]
-    original = json.loads(read_bound(pack.parents[1] / "application-set.json", basis))
+    original = reference_ledger(pack.parents[1], basis)
     target = args.candidate.resolve(strict=True)
     checks = target / "checks"
     jar = target / "ohmyrasp-agent-all.jar"

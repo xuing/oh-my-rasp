@@ -112,7 +112,7 @@ The default behavior gate requires a passing paired result for every selected ca
 
 ### Check new application pairs against fixed replay inputs
 
-Once [the application ledger](cohort_audit.py) has been refreshed for the build, seal its original pairs separately. Use a comparison pack at its original location alongside the pinned reference ledger.
+Once [the application ledger](cohort_audit.py) has been refreshed for the build, seal its original pairs separately. Keep the comparison pack in its original location. If an audit has advanced the reference ledger, the reader checks the original bytes saved in `checks/cohort-history/` against the digest in the pack.
 
 ```sh
 measurements=$(python3 "$tool" measure "$layered" "$CANDIDATE_DIR" --java "$JDK_BIN/java" --cohort "$COHORT")
