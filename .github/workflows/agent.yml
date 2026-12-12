@@ -17,15 +17,6 @@ permissions:
   contents: read
 
 jobs:
-  spring-replay:
-    if: github.event_name != 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: java-agent/acceptance/benign/replay.sh --spring-only
-
   build-agents:
     runs-on: ubuntu-latest
     steps:
@@ -51,6 +42,11 @@ jobs:
           set -euo pipefail
           gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' java-agent/Dockerfile)"
           test -n "$gradle_image"
+          # Resolve the replay application once, together with the JAR it will exercise.
+          replay_tasks=()
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            replay_tasks+=(:acceptance:benign:installDist)
+          fi
           docker run --pull always --rm \
             -u "$(id -u):$(id -g)" \
             -e GRADLE_USER_HOME=/tmp/gradle-home \
@@ -66,7 +62,12 @@ jobs:
             :agents:java17:shirudoUpatchJar \
             :agents:java21:shirudoUpatchJar \
             :playgrounds:jakarta:war \
-            :playgrounds:javax:war
+            :playgrounds:javax:war "${replay_tasks[@]}"
+      - name: Replay the Spring application against the packaged agent
+        if: github.event_name != 'push'
+        env:
+          OHMYRASP_SKIP_AGENT_BUILD: "1"
+        run: java-agent/acceptance/benign/replay.sh --spring-only
       - name: Verify the offline readers against the packaged agent without private recordings
         env:
           OHMYRASP_SKIP_AGENT_BUILD: "1"
