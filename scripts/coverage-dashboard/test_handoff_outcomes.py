@@ -142,3 +142,57 @@ class HandoffTest(unittest.TestCase):
         self.record["candidate_sha256"] = "f" * 64
         put(self.path, self.record)
         self.assertEqual(self.collect(), ({}, 1))
+
+    def test_shared_jetty_inputs_cannot_substitute_another_builds_result(self):
+        original = "a" * 64
+        owner = hashlib.sha256(b"fixture owner").hexdigest()
+        base = self.archive / "candidates" / ("sha256-" + owner)
+        put(base / "ohmyrasp-agent-all.jar", b"fixture owner")
+        folder = base / "checks/jetty-fixture-writes/forced-servlet"
+        pack = hashlib.sha256(b"inputs").hexdigest()
+        put(folder / (pack + ".json"), b"inputs")
+        case = "org.eclipse.jetty.ee10.webapp.ForcedServletTest#privateFixture"
+        previous = {}
+        history = self.path.with_name("handoff-applications.json")
+        doc = json.loads(history.read_bytes())
+        tarpath = self.root / "history/2026-12-07_08-devin-handoff/corpus-logs-1208-0046.tar.zst"
+        with tarfile.open(tarpath, "w") as archive:
+            for arm, outcome in (("baseline", "passed"), ("block", "failed")):
+                body = json.dumps({case: outcome}).encode()
+                item = tarfile.TarInfo(f"logs/corpus/jetty/{arm}/tests.json")
+                item.size = len(body)
+                archive.addfile(item, io.BytesIO(body))
+                previous[arm] = {"statuses_sha256": hashlib.sha256(body).hexdigest()}
+        previous["block"]["agent_sha256"] = original
+        doc.update(applications={"jetty": {"handoff": previous, "handoff_passed_to_failed": {case: {}}}},
+                   handoff_archive_sha256=hashlib.sha256(tarpath.read_bytes()).hexdigest())
+        ledger = json.loads(self.ledger.read_bytes())
+        ledger["applications"] = {"jetty": {"verdict": "not-run"}}
+        doc["ledger_sha256"] = put(self.ledger, ledger)
+        source = put(history, doc)
+        records = {}
+        for agent in (original, self.sha, owner):
+            path = folder / "runs" / agent / "trial" / "report.json"
+            arms = {}
+            for arm in ("baseline", "block"):
+                success = agent != original or arm == "baseline"
+                arms[arm] = dict(starts=int(arm == "block"), outcomes={
+                    "privateFixture": "SUCCESSFUL" if success else "FAILED"},
+                    sha256={arm + ".log": put(path.with_name(arm + ".log"), b"measure")})
+            receipt = dict(candidate_sha256=agent, arms=arms, pack_sha256=pack, image="same")
+            records[agent] = dict(report=str(path.relative_to(self.root)), sha256=put(path, receipt))
+        trial = dict(app="jetty", case=case, current="both-pass", scope="upstream-test-class",
+                     candidate_outcomes=["SUCCESSFUL", "SUCCESSFUL"], evidence=records[self.sha]["sha256"])
+        claim = dict(handoff_comparison_sha256=source, candidate_sha256=self.sha, jetty_input_pack_sha256=pack,
+                     jetty_fixture_owner_sha256=owner, jetty_controls=records, cases=[trial],
+                     counts=[dict(scope="upstream-test-class", status="both-pass", cases=1)])
+        put(self.path, claim)
+        self.assertEqual(self.collect(), ({self.sha: {
+            "jetty": {"total": 1, "localPass": 1, "localClassCases": 1}}}, 0))
+        put(self.path, dict(claim, jetty_fixture_owner_sha256="../../invalid"))
+        self.assertEqual(self.collect(), ({}, 1))
+        put(self.path, dict(claim, jetty_controls=records | {self.sha: records[owner]}))
+        self.assertEqual(self.collect(), ({}, 1))
+        put(self.path, claim)
+        put(base / "ohmyrasp-agent-all.jar", b"wrong")
+        self.assertEqual(self.collect(), ({}, 1))

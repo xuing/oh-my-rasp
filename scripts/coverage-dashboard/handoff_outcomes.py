@@ -239,7 +239,14 @@ def project(path, archive, track):
             if a == "jetty":
                 ref = cases["jetty_controls"][sha]
                 if a not in controls:
-                    folder = checks / "jetty-fixture-writes/forced-servlet"
+                    # Keep one copy of a sealed fixture. Its storage owner never supplies
+                    # the identity of either the historical or currently tested agent.
+                    owner = cases.get("jetty_fixture_owner_sha256", sha)
+                    require(isinstance(owner, str) and SHA.fullmatch(owner))
+                    base = candidate.parent / ("sha256-" + owner)
+                    if owner != sha:
+                        read(base / "ohmyrasp-agent-all.jar", owner)
+                    folder = base / "checks/jetty-fixture-writes/forced-servlet"
                     original = apps[a]["handoff"]["block"]["agent_sha256"]
                     controls["oldJetty"] = fixture(
                         cases["jetty_controls"][original], folder / "runs", original

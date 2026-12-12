@@ -73,6 +73,8 @@ Only the HTML and the normalized JSON snapshot have HTTP routes. The portable fi
 python3 -m unittest discover -s scripts/coverage-dashboard
 ```
 
+[Handoff regressions](handoff_outcomes.py) compare original failed test identities with formal pairs and selected upstream test classes. A shared Jetty fixture can be retained once under its original build using `jetty_fixture_owner_sha256`. The reader checks the owner's artifact, the common input pack, both execution environments and the logs from the historical and current JARs. A passing class-level comparison stays separate from the full application verdict.
+
 ## Fast offline regression checks
 
 Without a private archive, run `python3 scripts/gates.py run packaged-readers`. The [public controls](check_packaged_readers.py) exercise the policy, classifier and hook readers on temporary synthetic inputs, including mutable request routes, Unicode forms and file-read decisions. The [wrapper](check-packaged-readers.sh) reuses the build helper and runs the checks in a networkless container. Agent CI supplies the JAR it has just packaged. These controls never publish corpus results.
