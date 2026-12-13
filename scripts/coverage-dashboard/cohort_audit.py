@@ -139,6 +139,23 @@ def group_key(meta, sha, verifier, directory, apps):
     return digest(encode([1, sha, verifier, directory.name, apps, shared]))
 
 
+def cached_result(path, key):
+    if path.is_symlink():
+        raise ValueError("Redirected verification cache")
+    if path.is_file():
+        try:
+            saved = read_json(path)
+            if saved["key"] == key and digest(encode(saved["result"])) == saved["result_sha256"]:
+                return saved["result"]
+        except (KeyError, TypeError, ValueError):
+            pass
+    return None
+
+
+def cache_result(path, key, result):
+    publish(path, encode(dict(key=key, result_sha256=digest(encode(result)), result=result)), "operations")
+
+
 def compact_report(result):
     keys = (
         "app",
@@ -276,16 +293,9 @@ class CohortAudit:
         # Reuse only a complete replay made by this worker and exact verifier on
         # these sealed inputs. Partial work survives crashes and concurrent new runs.
         cache = self.operations / "groups" / (key + ".json")
-        if cache.is_file():
-            try:
-                saved = read_json(cache)
-                if (
-                    saved["key"] == key
-                    and digest(encode(saved["result"])) == saved["result_sha256"]
-                ):
-                    return saved["result"], False
-            except (KeyError, TypeError, ValueError):
-                pass
+        saved = cached_result(cache, key)
+        if saved is not None:
+            return saved, False
         manifest = self.runs / run / "run.json"
 
         def current_key():
@@ -310,11 +320,7 @@ class CohortAudit:
             raise
         if result["agent_sha256"] != inputs["candidate"] or current_key() != key:
             raise InputsChanged("Candidate or verifier changed during replay")
-        publish(
-            cache,
-            encode(dict(key=key, result_sha256=digest(encode(result)), result=result)),
-            "operations",
-        )
+        cache_result(cache, key, result)
         return result, True
 
     def refresh(self):

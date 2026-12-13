@@ -45,6 +45,14 @@ Use `--stage` to inspect one [stage](stages.py) and `--group` to select applicat
 
 ## Stored evidence
 
+For a large archive, [verify application pairs](verify_pairs.py) before refreshing the cohort. Workers use separate processes. A new verification supplies both the per-application receipt and the result used by the cohort report. A saved result is reusable only when it agrees with the matching receipt, verifier, build and sealed inputs. Use `--force` to re-read the original files. The command checks recorded results without running an application.
+
+```sh
+python3 scripts/coverage-dashboard/verify_pairs.py --project "$PROJECT" --build "$BUILD_SHA256" --jobs 4
+```
+
+`PROJECT` contains the shared `evidence/` and `operations/` directories. Run this command on a compute node when using a cluster. Use the local path to the same project directory on that node.
+
 [Application review](cohort_audit.py) checks original results. [Measurements](application_measurements.py) bind them to the exact build. [Input preparation](detector_inputs.py) and [the history reader](runner_findings.py) retain the source of each comparison. [The package check](package_policy.py) compares decisions across supported runtimes. [The analysis index](acceptance_index.py) supports read-only queries over archived checks.
 
 The server rebuilds `dashboard/progress.sqlite3` and `dashboard/index.html` from the local evidence. The portable HTML opens offline. The current view uses the latest published build. A missing or damaged report does not switch the page to a previous release.

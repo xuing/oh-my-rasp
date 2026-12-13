@@ -8,6 +8,7 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
+import verify_pairs
 from cohort_audit import CohortAudit, digest, encode, evidence, exclusive, summarize
 from coverage_data import pinned_workloads
 
@@ -69,36 +70,8 @@ class CohortTest(unittest.TestCase):
         )
         return d
 
-    def test_first_ledger_requires_selected_hashes_and_verified_candidate_originals(
-        self,
-    ):
+    def complete_pair(self, selected):
         import run as corpus
-
-        worker = self.worker
-        worker.ledger.unlink()
-        candidate = worker.checks.parent
-        source = worker.checks / "complete-applications/workloads.toml"
-        source.parent.mkdir()
-        worker.manifest.rename(source)
-        opts = {
-            "candidate_sha": self.sha,
-            "cohort_sha": digest(worker.cohort.read_bytes()),
-            "workload_file": "complete-applications/workloads.toml",
-        }
-        args = (candidate, worker.cohort, worker.runs, worker.operations)
-        with self.assertRaisesRegex(ValueError, "requires explicit"):
-            worker.refresh()
-        for wrong in ("candidate_sha", "cohort_sha"):
-            with self.assertRaisesRegex(ValueError, "explicitly selected"):
-                CohortAudit(*args, **{**opts, wrong: "f" * 64}).refresh()
-        worker = CohortAudit(*args, **opts)
-        old, selected = self.archive(0), self.archive(1)
-        m = json.loads((old / "run.json").read_bytes())
-        m["agent_sha256"] = "f" * 64
-        (old / "run.json").write_bytes(encode(m))
-        with self.assertRaisesRegex(ValueError, "first independently verified"):
-            worker.refresh()
-        self.assertFalse(worker.ledger.exists())
 
         meta = json.loads((selected / "run.json").read_bytes())
         for side in ("baseline", "block"):
@@ -153,6 +126,37 @@ class CohortTest(unittest.TestCase):
                 "sampled_processes": 0,
             }
         (selected / "run.json").write_bytes(encode(meta))
+
+    def test_first_ledger_requires_selected_hashes_and_verified_candidate_originals(
+        self,
+    ):
+        worker = self.worker
+        worker.ledger.unlink()
+        candidate = worker.checks.parent
+        source = worker.checks / "complete-applications/workloads.toml"
+        source.parent.mkdir()
+        worker.manifest.rename(source)
+        opts = {
+            "candidate_sha": self.sha,
+            "cohort_sha": digest(worker.cohort.read_bytes()),
+            "workload_file": "complete-applications/workloads.toml",
+        }
+        args = (candidate, worker.cohort, worker.runs, worker.operations)
+        with self.assertRaisesRegex(ValueError, "requires explicit"):
+            worker.refresh()
+        for wrong in ("candidate_sha", "cohort_sha"):
+            with self.assertRaisesRegex(ValueError, "explicitly selected"):
+                CohortAudit(*args, **{**opts, wrong: "f" * 64}).refresh()
+        worker = CohortAudit(*args, **opts)
+        old, selected = self.archive(0), self.archive(1)
+        m = json.loads((old / "run.json").read_bytes())
+        m["agent_sha256"] = "f" * 64
+        (old / "run.json").write_bytes(encode(m))
+        with self.assertRaisesRegex(ValueError, "first independently verified"):
+            worker.refresh()
+        self.assertFalse(worker.ledger.exists())
+
+        self.complete_pair(selected)
         with patch.object(evidence, "offline", wraps=evidence.offline) as verify:
             self.assertEqual(worker.refresh(), "published")
             verify.assert_called_once_with(selected, ["demo"], None)
@@ -168,6 +172,73 @@ class CohortTest(unittest.TestCase):
         self.assertFalse(
             list((worker.checks / "cohort-history").glob("application-set-*.json"))
         )
+
+    def test_paired_verification_and_cohort_share_one_raw_read(self):
+        folder = self.archive(0)
+        self.complete_pair(folder)
+        pair, = verify_pairs.pairs(self.worker.runs, self.sha)
+        with patch.object(evidence, "offline", wraps=evidence.offline) as verify:
+            cold = verify_pairs.verify(pair, self.worker.operations, False)
+            self.assertEqual("published", cold["status"])
+            self.assertEqual("published", self.worker.refresh())
+            warm = verify_pairs.verify(pair, self.worker.operations, False)
+            self.assertEqual("reused", warm["status"])
+            self.assertEqual(cold["result_sha256"], warm["result_sha256"])
+            verify.assert_called_once_with(folder, ["demo"], None)
+            self.assertEqual("verified", verify_pairs.verify(pair, self.worker.operations, True)["status"])
+            self.assertEqual(2, verify.call_count)
+
+    def test_sealed_run_may_have_a_receipt_from_before_the_batch_closed(self):
+        folder = self.archive(0, state="collecting")
+        self.complete_pair(folder)
+        evidence.publish_pair(folder, "demo")
+        self.assertEqual([], list(verify_pairs.pairs(self.worker.runs, self.sha)))
+        info = json.loads((folder / "run.json").read_bytes())
+        (folder / "run.json").write_bytes(encode(dict(info, state="complete")))
+        pair, = verify_pairs.pairs(self.worker.runs, self.sha)
+        self.assertEqual("verified", verify_pairs.verify(pair, self.worker.operations, False)["status"])
+        path = folder / "demo" / ("verification." + pair.verifier + ".json")
+        recorded = json.loads(path.read_bytes())
+        recorded["result"]["comparisons"][0]["verdict"] = "other"
+        path.write_bytes(encode(recorded))
+        with self.assertRaisesRegex(ValueError, "differs"):
+            verify_pairs.verify(pair, self.worker.operations, False)
+
+    def test_preverification_rejects_moved_inputs_and_tampered_files(self):
+        folder = self.archive(0)
+        self.complete_pair(folder)
+        pair, = verify_pairs.pairs(self.worker.runs, self.sha)
+        self.assertEqual([], list(verify_pairs.pairs(self.worker.runs, "0"*64)))
+        verify_pairs.verify(pair, self.worker.operations, False)
+        groups, = (self.worker.operations / "groups").glob("*.json")
+        groups.write_text("{}")
+        self.assertEqual("verified", verify_pairs.verify(pair, self.worker.operations, False)["status"])
+        (folder / "demo" / "block" / "events.jsonl").write_text("")
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            verify_pairs.verify(pair, self.worker.operations, True)
+        (folder / "run.json").write_text("{}")
+        with self.assertRaises(verify_pairs.InputsChanged):
+            verify_pairs.verify(pair, self.worker.operations, False)
+
+    def test_parallel_verification_keeps_supplementary_work_separate(self):
+        self.complete_pair(self.archive(0))
+        self.complete_pair(self.archive(1, raw=self.definition.replace(b"unused", b"subset")))
+        self.archive(2, sides=("baseline",))
+        project = self.worker.runs.parent
+        (project / "evidence").mkdir()
+        self.worker.runs = self.worker.runs.rename(project / "evidence/jvm-evidence")
+        self.worker.operations = project / "operations/cohort-audits" / ("sha256-" + self.sha)
+        first = verify_pairs.refresh(project, self.sha, 2)
+        self.assertEqual(2, first["pairs"])
+        self.assertEqual({"published"}, {r["status"] for r in first["results"]})
+        warm = verify_pairs.refresh(project, self.sha, 2)
+        self.assertEqual({"reused"}, {r["status"] for r in warm["results"]})
+        with patch.object(evidence, "offline", side_effect=AssertionError("duplicate read")):
+            self.assertEqual("published", self.worker.refresh())
+        ledger = json.loads(self.worker.ledger.read_bytes())
+        self.assertEqual(first["results"][0]["run"], ledger["applications"]["demo"]["run"])
+        with exclusive(self.worker.operations / "worker.lock"), self.assertRaisesRegex(ValueError, "Another audit"):
+            verify_pairs.refresh(project, self.sha, 2)
 
     def test_retry_keeps_last_completed_pair_visible_until_it_finishes(self):
         old = self.archive(0)
