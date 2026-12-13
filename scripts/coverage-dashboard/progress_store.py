@@ -322,7 +322,8 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                 actual = [r for r in view.get("builds", {}).get(current, {}).get(role, [])
                           if r.get("sameWorkload", True)]
                 samples = view.get("supplemental", {}).get(current, {}).get(role, [])
-                outcome, full, partial = application(actual, samples, layer, view.get("handoffCases", {}).get(current, {}).get(role, {}))
+                rechecks = view.get("handoffCases", {}).get(current, {}).get(role, {})
+                outcome, full, partial = application(actual, samples, layer, rechecks)
                 running = _running(actual + samples, (activity or {}).get(role))
                 runtime = (full or partial or {}).get("java")
             else:
@@ -334,6 +335,12 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                 key, goal, role, str(runtime or ""), title, int(boundary), running, status,
                 int(outcome["full"]), int(outcome["partial"]), outcome["blocks"], outcome["logs"],
                 outcome["tests"], outcome["before"], outcome["after"], outcome["note"], "", collection))
+            if app and rechecks.get("total"):
+                counts = tuple(rechecks.get(field, 0) for field in
+                               ("formalPass", "formalOther", "localPass", "localDifferent", "unmeasured"))
+                if any(type(n) is not int or n < 0 for n in counts) or sum(counts) != rechecks["total"]:
+                    raise ValueError("Inconsistent application recheck counts")
+                db.execute("INSERT INTO application_rechecks VALUES(?,?,?,?,?,?)", (key, *counts))
             db.executemany("INSERT INTO targets VALUES(?,?)", ((key, label) for label in targets))
             if not app:
                 group = view.get("groups", {}).get(key.removeprefix("advisory-"), {})
@@ -459,6 +466,15 @@ def project(db, locations=None):
     for item in groups.values():
         if item["goal"] == APPLICATIONS:
             item["limitations"] = list(_incomplete_tests(item))
+    for row in db.execute("SELECT * FROM application_rechecks"):
+        item = groups[row["scenario"]]
+        counts = {k: row[k] for k in row.keys() if k != "scenario"}
+        item["rechecks"] = counts
+        labels = {"full_passed": "在完整对比中两边都通过", "full_other": "在完整对比中缺少结果或未在两边都通过",
+                  "partial_passed": "在局部复测中两边都通过", "partial_changed": "在局部复测中仍有差异",
+                  "missing": "尚未复测"}
+        detail = "，".join(f"{n} 项{labels[k]}" for k, n in counts.items() if n)
+        item["limitations"].append(f"此前有 {sum(counts.values())} 项测试只在开启防护时失败。本版有 {detail}。")
     for key, scope, methods, before, after in db.execute(
             "SELECT scenario,scope,methods,baseline,protected FROM test_retries ORDER BY scenario,scope"):
         item = groups[key]

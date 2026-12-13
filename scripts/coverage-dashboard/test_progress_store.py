@@ -44,6 +44,28 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_current_rechecks_are_not_new_tests_or_a_complete_application_comparison(self):
+        data = view()
+        data["builds"][BUILD][APP] = []
+        data["supplemental"] = {BUILD: {APP: [pair()]}}
+        checks = dict(total=7, localPass=3, localDifferent=1, unmeasured=3, localClassCases=5)
+        data["handoffCases"] = {BUILD: {APP: checks}, OLD: {APP: dict(total=7, formalPass=7)}}
+        report = read(data)
+        app = report["scenarios"][SCENARIO]
+        self.assertEqual(3, app["rechecks"]["missing"])
+        self.assertIn("局部结果一致", next(progress.tree([app])))
+        self.assertEqual(0, app["rechecks"]["full_passed"])
+        self.assertIn("3 项在局部复测中两边都通过", app["limitations"][0])
+        self.assertIn("1 项在局部复测中仍有差异", app["limitations"][0])
+        self.assertIn("3 项尚未复测", app["limitations"][0])
+        self.assertEqual(0, report["totals"]["applications"]["complete"])
+        self.assertEqual(0, report["totals"]["applications"]["tests"])
+        checks["total"] += 1
+        with self.assertRaisesRegex(ValueError, "recheck counts"):
+            read(data)
+        del data["handoffCases"][BUILD]
+        self.assertNotIn("rechecks", read(data)["scenarios"][SCENARIO])
+
     def test_retries_explain_the_count_difference_without_granting_a_pass(self):
         data = view()
         data["builds"][BUILD][APP] = [pair(verdict="uncompared-tests", baseline=6, protected=5,

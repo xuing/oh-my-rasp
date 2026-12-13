@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 10;
+PRAGMA user_version = 11;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -103,6 +103,14 @@ CREATE TABLE test_retries(
   PRIMARY KEY(scenario,run,scope),
   FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope),
   CHECK(baseline+protected>=methods AND baseline<>protected)
+) WITHOUT ROWID;
+-- Rechecks of individual cases are a subset of the existing application runs.
+-- Never add their counts to the application totals or upgrade the full verdict.
+CREATE TABLE application_rechecks(
+  scenario TEXT PRIMARY KEY REFERENCES scenarios(id),
+  full_passed INTEGER NOT NULL CHECK(full_passed>=0), full_other INTEGER NOT NULL CHECK(full_other>=0),
+  partial_passed INTEGER NOT NULL CHECK(partial_passed>=0), partial_changed INTEGER NOT NULL CHECK(partial_changed>=0),
+  missing INTEGER NOT NULL CHECK(missing>=0)
 ) WITHOUT ROWID;
 CREATE TABLE test_sources(
   scenario TEXT REFERENCES scenarios(id), stage TEXT, source TEXT, checks INTEGER,

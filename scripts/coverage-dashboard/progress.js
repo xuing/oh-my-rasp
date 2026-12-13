@@ -217,8 +217,9 @@ const overview = (() => {
   }
   function filters() {
     if (goal === "applications") return {
-      all: "全部结果", issues: "有差异或待核对", alerts: "有告警", blocks: "有拦截", matched: "结果一致",
+      all: "全部结果", issues: "有差异或待核对", alerts: "有告警", blocks: "有拦截", matched: "完整对比一致",
       full: "完整对比", partial: "仅局部测试", missing: "缺完整对比", active: "进行中或排队", hooks: "有检查位置记录",
+      rechecks: "有历史失败用例", untested: "历史失败用例未测完",
     };
     if (goal === "vulnerabilities") return {
       all: "全部结果", blocked: "已拦截", detected: "已检出（含拦截）", missed: "未检出", full: "有完整结果",
@@ -259,6 +260,9 @@ const overview = (() => {
       case "alerts": return row.logged > 0;
       case "blocks": return row.blocked > 0;
       case "full": return !!row.has_full;
+      case "matched": return row.has_full && row.status === "matched";
+      case "rechecks": return !!row.rechecks;
+      case "untested": return row.rechecks?.missing > 0;
       case "partial": return !row.has_full && row.has_partial;
       case "missing": return !row.has_full;
       case "active": return row.running && row.running !== "interrupted";
@@ -359,12 +363,16 @@ const overview = (() => {
       row.logged ? fmt(row.logged) + " 次告警" : row.blocked ? fmt(row.blocked) + " 次拦截" : total && fmt(total) + " 条关联规则"]
       .filter(Boolean).join(" · ");
   }
+  function resultFlag(row) {
+    const partial = row.has_partial && !row.has_full && row.status === "matched";
+    return flag(row.status, row.status === "pending" ? "待完整测试" : partial ? "局部结果一致" : undefined);
+  }
   function result(row, i) {
     const chosen = row.id === current().id;
     const kind = row.goal === "rules" ? "rule" : "scenario";
     let badge = "";
     if (row.goal === "rules" && accepts(row, "applications")) badge = flag("changed", "应用触发");
-    else if (row.goal !== "rules" && row.status !== "pending") badge = flag(row.status);
+    else if (row.goal !== "rules" && row.status !== "pending") badge = resultFlag(row);
     else if (row.boundary) badge = flag("pending", "只测安装");
     const indirect = terms().filter((term) => !row.ownText.includes(term));
     const matches = indirect.length ? row.related.filter((entry) => indirect.every((t) => entry.text.includes(t))) : [];
@@ -752,8 +760,7 @@ const overview = (() => {
     } else {
       caption = [goal === "vulnerabilities" && appName(row.product), goal === "vulnerabilities" && cves(row)[0],
         row.runtime && "Java " + row.runtime].filter(Boolean).join(" · ");
-      const partial = row.has_partial && !row.has_full && row.status === "matched";
-      status = flag(row.status, row.status === "pending" ? "待完整测试" : partial ? "局部结果一致" : undefined);
+      status = resultFlag(row);
     }
     return `<div class="entity-head">
       ${caption ? `<div class="entity-meta">${E(caption)}</div>` : ""}

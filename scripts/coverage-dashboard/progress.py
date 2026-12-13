@@ -33,6 +33,8 @@ def alert_details(row, rule):
 def tree(rows, descriptions=None):
     for row in rows:
         state = RESULTS.get(row["status"], "待核对")
+        if row["status"] == "matched" and row.get("has_partial") and not row.get("has_full"):
+            state = "局部结果一致"
         title = row["product"] if row["title"] == row["product"] else row["product"] + " · " + row["title"]
         yield "  " + title + "  " + state + ("  " + row["next_step"] if row["next_step"] else "")
         if row["note"]:
