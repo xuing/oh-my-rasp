@@ -21,6 +21,7 @@ import rule_retention
 import handoff_outcomes
 import application_observations
 import junit_failures
+import junit_retries
 import pair_receipts
 import policy_comparison
 import protection_result
@@ -536,6 +537,7 @@ class DashboardData:
         self.junit_inputs = set()
         self.junit_seals = {}
         self.failure_counts = {}
+        self.retries = junit_retries.RetryReports()
         self.observations = application_observations.Observations()
         self.handoff = handoff_outcomes.Handoff()
         self.layers = handoff_outcomes.Handoff(
@@ -1303,6 +1305,13 @@ class DashboardData:
                             "sha256"
                         ) == sha and not sample.get("agent_changed")
                 obs = observations[run, app, protected]
+                retries = None
+                if (sha == selected_sha and state == "complete" and paired and candidate_matched
+                        and base and block and verdict in ("uncompared-tests", "different-repetitions", "different-outcomes", "differs")
+                        and not base["failed"] and not block["failed"] and base["tests"] != block["tests"]):
+                    retries = self.retries.read(
+                        directory, app, manifest, {"baseline": base["tests"], "block": block["tests"]},
+                        junit_inputs, stamp, self.corpus.report_arm)
                 destination = (
                     build if kind == "formal" else supplemental.setdefault(sha, {})
                 )
@@ -1357,6 +1366,7 @@ class DashboardData:
                         "invalidVerifications": rejected,
                         "offline": review,
                         "candidateMatched": candidate_matched,
+                        "retryCounts": retries,
                         "failureCounts": self.failure_summary(
                             directory, app, manifest, {"baseline": base, "block": block}, junit_inputs
                         ) if sha == selected_sha and state == "complete" and paired and candidate_matched else {},

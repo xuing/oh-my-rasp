@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 7;
+PRAGMA user_version = 8;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -90,6 +90,13 @@ CREATE TABLE test_failures(
   occurrences INTEGER NOT NULL CHECK(occurrences>0),
   PRIMARY KEY(scenario,run,scope,arm,category),
   FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope)
+) WITHOUT ROWID;
+CREATE TABLE test_retries(
+  scenario TEXT, run TEXT, scope TEXT, methods INTEGER NOT NULL CHECK(methods>0),
+  baseline INTEGER NOT NULL CHECK(baseline>=0), protected INTEGER NOT NULL CHECK(protected>=0),
+  PRIMARY KEY(scenario,run,scope),
+  FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope),
+  CHECK(baseline+protected>=methods AND baseline<>protected)
 ) WITHOUT ROWID;
 CREATE TABLE test_sources(
   scenario TEXT REFERENCES scenarios(id), stage TEXT, source TEXT, checks INTEGER,

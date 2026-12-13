@@ -177,6 +177,11 @@ def _experiment(db, key, item, scope, selected):
         item.get("java"), _started(item["run"]), item.get("recipe"), item.get("baseline"), item.get("protected"),
         item.get("baseFailed"), item.get("failed"), item.get("blocks"), item.get("events"), item.get("starts"),
         item.get("minimumPassed")))
+    retries = item.get("retryCounts")
+    if (selected and retries and not item.get("failed") and not item.get("baseFailed")
+            and item["baseline"] - retries["baseline"] == item["protected"] - retries["block"]):
+        db.execute("INSERT INTO test_retries VALUES(?,?,?,?,?,?)",
+                   (key, item["run"], scope, retries["methods"], retries["baseline"], retries["block"]))
 
 
 def _incomplete_tests(item):
@@ -456,6 +461,13 @@ def project(db, locations=None):
     for item in groups.values():
         if item["goal"] == APPLICATIONS:
             item["limitations"] = list(_incomplete_tests(item))
+    for key, scope, methods, before, after in db.execute(
+            "SELECT scenario,scope,methods,baseline,protected FROM test_retries ORDER BY scenario,scope"):
+        item = groups[key]
+        item.setdefault("retries", []).append(dict(scope=scope, methods=methods, baseline=before, protected=after))
+        title = "完整对比" if scope == "full" else "局部测试"
+        item["limitations"].append(f"{title}中有 {methods} 项测试重试后通过。"
+                                   f"关闭防护时重试 {before} 次，开启后重试 {after} 次。原始记录包含每次尝试。")
     for item in db.execute("SELECT scenario,checked_utc,question,rule,seconds,stage,result FROM latest_checks"):
         groups[item["scenario"]]["latestCheck"] = dict(item)
     queue = [row[0] for row in db.execute("SELECT id FROM work_queue")]

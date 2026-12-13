@@ -44,6 +44,21 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_retries_explain_the_count_difference_without_granting_a_pass(self):
+        data = view()
+        data["builds"][BUILD][APP] = [pair(verdict="uncompared-tests", baseline=6, protected=5,
+            retryCounts={"methods": 1, "baseline": 1, "block": 0})]
+        with closing(progress_store.build_database(data)) as db:
+            row = progress_store.project(db)["scenarios"][SCENARIO]
+            self.assertEqual("review", row["status"])
+            self.assertEqual((6, 5), tuple(db.execute(
+                "SELECT baseline_tests,protected_tests FROM experiments WHERE selected").fetchone()))
+            self.assertEqual(1, row["retries"][0]["baseline"])
+            self.assertIn("重试后通过", " ".join(progress.tree([row])))
+            self.assertEqual(0, db.execute("SELECT matched FROM totals WHERE goal='applications'").fetchone()[0])
+        data["builds"][BUILD][APP].append(pair("20261211T130000Z-000000000002"))
+        self.assertNotIn("retries", read(data)["scenarios"][SCENARIO])
+
     def test_failure_breakdown_explains_both_arms_without_reclassifying_their_verdict(self):
         data = view()
         rows = data["builds"][BUILD][APP]

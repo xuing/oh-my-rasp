@@ -136,7 +136,7 @@ const overview = (() => {
       const info = row.explanation;
       row.ownText = words(row.id, title(row), row.product, appName(row.product), row.title, row.targets, row.aliases,
         row.tags.map(tagName), row.types, info?.cause, info?.fix, info?.bulletin, Object.values(info?.issues || {}),
-        row.hook, row.operation, row.signal, row.normal, row.note, row.failures?.map((f) => f.label),
+        row.hook, row.operation, row.signal, row.normal, row.note, row.failures?.map((f) => f.label), row.limitations,
         row.code?.map((c) => c.path),
         (row.steps || info?.steps || []).map((part) => part.text));
     }

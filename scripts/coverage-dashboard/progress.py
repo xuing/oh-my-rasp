@@ -15,14 +15,14 @@ import project_storage
 TITLES = {"vulnerabilities": "漏洞防护", "applications": "正常应用"}
 STAGES = {"examples": "基础样例", "recordings": "历史数据", "components": "局部测试", "full": "完整测试"}
 RESULTS = {"matched": "结果一致", "blocked_unexpected": "有拦截，待核实", "changed": "有差异",
-           "pending": "未验证", "failed": "测试失败", "review": "需核对", "baseline": "无防护时失败",
+           "pending": "待验证", "failed": "测试失败", "review": "待核对", "baseline": "关闭防护时失败",
            "blocked": "已拦截", "detected": "已检出", "missed": "未检出", "equal": "符合预期",
-           "no-input": "缺数据", "unknown": "需核对"}
+           "no-input": "缺少数据", "unknown": "待核对"}
 
 
 def tree(rows, descriptions=None):
     for row in rows:
-        state = RESULTS.get(row["status"], "需核对")
+        state = RESULTS.get(row["status"], "待核对")
         title = row["product"] if row["title"] == row["product"] else row["product"] + " · " + row["title"]
         yield "  " + title + "  " + state + ("  " + row["next_step"] if row["next_step"] else "")
         if row["note"]:
@@ -66,7 +66,7 @@ def tree(rows, descriptions=None):
             timing = row["alertTiming"]
             yield f"    完整测试告警　测试进程启动前 {timing['before']} 次，启动后 {timing['later']} 次，时间未知 {timing['unknown']} 次"
         for step in row["stages"]:
-            yield "    " + STAGES[step["stage"]] + "  " + RESULTS.get(step["status"], "需核对")
+            yield "    " + STAGES[step["stage"]] + "  " + RESULTS.get(step["status"], "待核对")
 
 
 def read(path, goal=None, next_only=False, case=None, rule=None, tag=None):
