@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 8;
+PRAGMA user_version = 9;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -105,7 +105,7 @@ CREATE TABLE test_sources(
 CREATE TABLE verification_runs(
   id TEXT PRIMARY KEY, checked_utc TEXT NOT NULL, question TEXT NOT NULL, rule TEXT,
   build TEXT NOT NULL, inputs TEXT NOT NULL, reader TEXT NOT NULL, measurements TEXT,
-  seconds REAL NOT NULL, current_inputs INTEGER NOT NULL
+  seconds REAL NOT NULL, current_inputs INTEGER NOT NULL, case_count INTEGER NOT NULL CHECK(case_count>0)
 ) WITHOUT ROWID;
 CREATE TABLE verification_results(
   verification TEXT REFERENCES verification_runs(id), scenario TEXT REFERENCES scenarios(id),
@@ -123,12 +123,17 @@ CREATE TABLE verification_observations(
   FOREIGN KEY(verification,scenario) REFERENCES verification_results(verification,scenario),
   PRIMARY KEY(verification,scenario)
 ) WITHOUT ROWID;
-CREATE VIEW latest_checks AS
-SELECT * FROM (SELECT v.id AS verification,v.checked_utc,v.question,v.rule,v.seconds,r.scenario,s.stage,r.result,
-  ROW_NUMBER() OVER(PARTITION BY r.scenario ORDER BY v.checked_utc DESC,v.id DESC,s.position DESC) AS seq
+-- Looking up a block should not replace the last policy check or a test of one rule.
+CREATE VIEW latest_checks_by_question AS
+SELECT * FROM (SELECT v.id AS verification,v.checked_utc,v.question,v.rule,v.seconds,v.case_count,
+  r.scenario,s.stage,s.status AS stage_status,r.result,
+  ROW_NUMBER() OVER(PARTITION BY r.scenario ORDER BY v.checked_utc DESC,v.id DESC,s.position DESC) AS seq,
+  ROW_NUMBER() OVER(PARTITION BY r.scenario,v.question,v.rule
+                    ORDER BY v.checked_utc DESC,v.id DESC,s.position DESC) AS question_seq
   FROM verification_runs v JOIN verification_results r ON v.id=r.verification
   LEFT JOIN verification_steps s ON r.verification=s.verification AND r.scenario=s.scenario
-  WHERE v.current_inputs=1) WHERE seq=1;
+  WHERE v.current_inputs=1) WHERE question_seq=1;
+CREATE VIEW latest_checks AS SELECT * FROM latest_checks_by_question WHERE seq=1;
 CREATE INDEX rules_by_rule ON rules(rule,stage);
 CREATE INDEX by_goal ON scenarios(goal,status);
 CREATE VIEW stage_totals AS

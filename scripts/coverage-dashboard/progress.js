@@ -687,18 +687,36 @@ const overview = (() => {
       default: return "";
     }
   }
+  function recentChecks(row) {
+    const checks = row.checksByQuestion || (row.latestCheck ? [row.latestCheck] : []);
+    if (!checks.length) return "";
+    const questions = { rule: "规则判断", decision: "按历史数据核对策略", component: "局部功能",
+      behavior: "应用行为", detection: "实际检出", prevention: "实际拦截" };
+    const outcomes = { passed: "符合预期", changed: "有差异", needs_evidence: "待核实", collect_first: "待采集" };
+    const items = checks.map((check) => {
+      const { question, result, stage, stage_status: state, case_count: count } = check;
+      const title = [questions[question], check.rule].filter(Boolean).join(" · ");
+      let evidence = stageNames[stage];
+      if (!stage) evidence = "需要先完成一次完整测试";
+      else if (state === "no-input") evidence = "缺少" + evidence + "记录";
+      else if (state === "unknown") evidence += "结果待核对";
+      else if (question === "behavior" && stage === "components" && result === "needs_evidence")
+        evidence = "局部结果一致，还缺完整对比";
+      else if (stage === "full") evidence = "核对本版完整测试记录";
+      const time = !stage ? "" : count > 1 ? "本批 " + fmt(count) + " 个场景共用 " + fmt(check.seconds) + " 秒"
+        : count === 1 ? "本次检查用时 " + fmt(check.seconds) + " 秒" : "";
+      const detail = [evidence, time, date(check.checked_utc)].filter(Boolean).join(" · ");
+      const tone = result === "passed" ? "equal" : result === "changed" ? "changed" : "pending";
+      return `<li><div><b>${E(title)}</b><p>${E(detail)}</p></div>${flag(tone, outcomes[result])}</li>`;
+    }).join("");
+    return fold("recent", "最近的离线检查 · " + fmt(checks.length) + " 项", `<ul class="checks">${items}</ul>`);
+  }
   function verification(row) {
     const original = {
       collected: row.has_full ? "本版已有完整测试记录。" : "可复用过去保存的数据，仍需本版完整测试。", different: "已有旧记录，但测试内容发生过变化。",
       setup: "安装或授权步骤没有完成，仍缺少测试数据。", incomplete: "以前的完整测试未通过，记录可用于排查。",
       missing: "缺少完整记录。首次测试需要走完整流程并保存数据。",
     }[row.collection];
-    const recent = row.latestCheck;
-    const questions = { rule: "判断规则", decision: "检查告警或拦截决定", component: "检查局部功能",
-      behavior: "检查整体行为", detection: "核对实际检出", prevention: "核对实际拦截" };
-    const outcomes = { passed: "符合预期", changed: "发现差异", needs_evidence: "还缺数据", collect_first: "先完整采集" };
-    const last = recent ? note(["最近检查", questions[recent.question], stageNames[recent.stage], outcomes[recent.result],
-      fmt(recent.seconds) + " 秒"].filter(Boolean).join(" · ")) : "";
     const plan = row.stages.map((s) =>
       `<li><div><b>${E(stageNames[s.stage])}</b><p>${E(stageText(row, s))}</p></div>${flag(s.status)}</li>`).join("");
     const attempts = row.attempts.map((a) => {
@@ -714,8 +732,9 @@ const overview = (() => {
     ].join("");
     return `<section class="reading-section">
       ${subheading("test", "测试记录")}
-      ${last}${note(original)}
+      ${note(original)}
       ${fold("checks", "各项检查结果", `<ol class="checks">${plan}</ol>`)}
+      ${recentChecks(row)}
       ${fold("attempts", "本版测试记录 · " + fmt(row.attempts.length) + " 次", attempts ? `<ul class="attempts">${attempts}</ul>` : "")}
       ${actions ? `<div class="goal-actions">${actions}</div>` : ""}
     </section>`;

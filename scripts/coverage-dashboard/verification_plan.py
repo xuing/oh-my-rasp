@@ -80,7 +80,7 @@ def exercise(cases, question, execute):
 
 def verify(args, run_check, read_bound):
     """Run selected checks in batches so each stage needs at most one JVM group."""
-    from application_measurements import supplemental_rows, validate
+    from application_measurements import behavior, supplemental_rows, validate
 
     start = time.monotonic()
     if args.compare_to or args.seal or args.publish or args.changed:
@@ -118,8 +118,9 @@ def verify(args, run_check, read_bound):
         raise ValueError("Nothing in this test plan covers the selection")
     initial = {k: "collected" if stages.capture(k, measurements.get(k, {})) == "collected"
                else stages.capture(k, pack["cases"][k]) for k in sorted(names)}
+    # A historical pair permits replay. Only a pair for this build can take a subset past the component step.
     for name in names & samples.keys():
-        if initial[name] != "collected" and stages.sample_status(samples[name]) in ("equal", "changed"):
+        if behavior(measurements[name], build) == "unverified":
             initial[name] = "partial"
     actions = {}
     if args.verify in PROTECTION:

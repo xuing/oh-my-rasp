@@ -138,6 +138,24 @@ class PlanTest(TestCase):
             check("clean", "needs_evidence", 2)
             check("command-failed", "collect_first", 2, measured=False)
 
+            # An earlier full run can support a replay, not a full measurement of the build under test.
+            fixture["cases"][name].update(status="clean", paired=True, tests=8, blocked=0, receipt_sha256="1"*64,
+                                           phase_sha256=phases)
+            args.pack = save(json.dumps(fixture).encode())
+            check("clean", "needs_evidence", 2)
+            check("command-failed", "changed", 1)
+            check("shared-failures", "needs_evidence", 2)
+
+            # The same subset must not hide a current full pair when one exists.
+            snapshot["cases"][name] = dict(pair, status="clean", run="20261212T123500Z-123456789abc")
+            pair["status"] = "clean"
+            args.measurements = save(json.dumps(snapshot).encode())
+            with contextlib.redirect_stdout(io.StringIO()) as out, patch.object(offline, "policy_table", return_value={}):
+                self.assertEqual(0, verification_plan.verify(args, offline.check, offline.read_bound))
+            case = json.loads(out.getvalue())["cases"][name]
+            self.assertEqual("passed", case["status"])
+            self.assertEqual("full", case["steps"][-1]["stage"])
+
     def test_a_matching_full_run_does_not_cancel_a_failed_subset_or_an_observed_block(self):
         good = dict(behavior="clean", blocked=0, tests=5, workload_sha256="1" * 64)
         bad = dict(good, behavior="command-failed")

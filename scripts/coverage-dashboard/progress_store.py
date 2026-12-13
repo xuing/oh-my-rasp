@@ -468,8 +468,12 @@ def project(db, locations=None):
         title = "完整对比" if scope == "full" else "局部测试"
         item["limitations"].append(f"{title}中有 {methods} 项测试重试后通过。"
                                    f"关闭防护时重试 {before} 次，开启后重试 {after} 次。原始记录包含每次尝试。")
-    for item in db.execute("SELECT scenario,checked_utc,question,rule,seconds,stage,result FROM latest_checks"):
-        groups[item["scenario"]]["latestCheck"] = dict(item)
+    for item in db.execute("""SELECT scenario,checked_utc,question,rule,seconds,case_count,stage,stage_status,result
+                              FROM latest_checks_by_question ORDER BY scenario,seq"""):
+        row = groups[item["scenario"]]
+        latest = dict(item)
+        row.setdefault("latestCheck", latest)
+        row.setdefault("checksByQuestion", []).append(latest)
     queue = [row[0] for row in db.execute("SELECT id FROM work_queue")]
     descriptions = {row["rule"]: dict(row) for row in db.execute("SELECT * FROM rule_details")}
     details = explorer.project(db, groups, descriptions)
@@ -528,7 +532,7 @@ def add_verification(db, key, record, current, report, scenarios, catalogue=None
     question = record["question"]
     rule = record["rule"]
     seconds = record["seconds"]
-    if (record["candidate_sha256"] != current or record["schema"] != 1
+    if (record["candidate_sha256"] != current or record["schema"] != 1 or not record["cases"]
             or question not in {"rule", "decision", "component", "behavior", "detection", "prevention"}
             or (rule is not None and not re.fullmatch(r"[a-zA-Z0-9_.+-]{1,128}", rule))
             or not valid_sha(record["pack_sha256"]) or not valid_sha(record["reader_sha256"])
@@ -562,9 +566,9 @@ def add_verification(db, key, record, current, report, scenarios, catalogue=None
                 if (not measured or len(outcome["steps"]) != len(stages.STAGES)
                         or measured["action"] not in (("block", "log") if question == "detection" else ("block",))):
                     raise ValueError("No matching full test for the recorded outcome")
-    db.execute("INSERT INTO verification_runs VALUES(?,?,?,?,?,?,?,?,?,?)", (
+    db.execute("INSERT INTO verification_runs VALUES(?,?,?,?,?,?,?,?,?,?,?)", (
         key, timestamp.isoformat(), question, rule, current, record["pack_sha256"], record["reader_sha256"],
-        record["measurements_sha256"], seconds, int(same)))
+        record["measurements_sha256"], seconds, int(same), len(record["cases"])))
     for name, result in record["cases"].items():
         kind, _, value = name.partition("/")
         if kind not in {"app", "advisory"}:
@@ -578,6 +582,7 @@ def add_verification(db, key, record, current, report, scenarios, catalogue=None
                 or [s["stage"] for s in states] != list(stages.STAGES[:len(states)])
                 or any(s["status"] not in {"equal", "no-input", "changed", "unknown"} for s in states)
                 or (conclusion == "passed" and (not states or states[-1]["status"] != "equal"))
+                or (conclusion == "passed" and question == "behavior" and len(states) != len(stages.STAGES))
                 or (conclusion == "collect_first") != (not states)):
             raise ValueError("Invalid verification steps")
         db.execute("INSERT INTO verification_results VALUES(?,?,?)", (key, case, conclusion))

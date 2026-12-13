@@ -320,6 +320,42 @@ class ProgressTest(unittest.TestCase):
             self.assertEqual(0,result["totals"]["vulnerabilities"]["complete"])
             self.assertEqual("ok", db.execute("PRAGMA integrity_check").fetchone()[0])
 
+    def test_separate_questions_retain_their_own_current_check_and_batch_size(self):
+        binding = dict(reader="a"*64, inputs="b"*64, measurements="c"*64)
+        name = "advisory/" + SCRIPT
+        success = dict(status="passed", steps=[dict(stage=k, status="equal") for k in stages.STAGES[:2]])
+        policy = dict(candidate_sha256=BUILD, reader_sha256=binding["reader"], pack_sha256=binding["inputs"],
+                      measurements_sha256=binding["measurements"], schema=1, question="decision", rule=None,
+                      seconds=3.45, checked_utc="2026-12-12T11:20:00+00:00",
+                      cases={name: success, "app/" + APP: success})
+        missing = dict(status="needs_evidence", steps=[dict(stage=k, status="no-input") for k in stages.STAGES])
+        prevention = dict(policy, question="prevention", cases={name: missing}, checked_utc="2026-12-12T11:30:00+00:00")
+        previous = dict(policy, seconds=9, checked_utc="2026-12-12T11:19:00+00:00")
+        limited = dict(policy, rule="one_rule", cases={name: success}, checked_utc="2026-12-12T11:21:00+00:00")
+        old = dict(policy, reader_sha256="f"*64, checked_utc="2026-12-12T12:00:00+00:00")
+        history = [(n*64, entry) for n, entry in zip("12345", (prevention, previous, policy, old, limited))]
+        with closing(progress_store.build_database(view(), history=history, binding=binding)) as db:
+            row = progress_store.project(db)["scenarios"][ADVISORY]
+            self.assertEqual(2, db.execute("SELECT COUNT(*) FROM latest_checks").fetchone()[0])
+            self.assertEqual("prevention", row["latestCheck"]["question"])
+            self.assertEqual("no-input", row["latestCheck"]["stage_status"])
+            self.assertEqual([
+                ("prevention", None, 1, "needs_evidence", 3.45),
+                ("decision", "one_rule", 1, "passed", 3.45),
+                ("decision", None, 2, "passed", 3.45),
+            ], [(r["question"], r["rule"], r["case_count"], r["result"], r["seconds"]) for r in row["checksByQuestion"]])
+            self.assertFalse(row["has_full"])
+
+    def test_partial_check_cannot_claim_overall_application_success(self):
+        binding = dict(reader="a"*64, inputs="b"*64, measurements="c"*64)
+        record = dict(candidate_sha256=BUILD, reader_sha256=binding["reader"], pack_sha256=binding["inputs"],
+                      measurements_sha256=binding["measurements"], schema=1, question="behavior", rule=None,
+                      seconds=1.25, checked_utc="2026-12-12T11:20:00+00:00",
+                      cases={"app/" + APP: dict(status="passed", steps=[
+                          dict(stage=k, status="equal") for k in stages.STAGES[:3]])})
+        with self.assertRaisesRegex(ValueError, "verification steps"):
+            progress_store.build_database(view(), history=[("f"*64, record)], binding=binding)
+
     def test_old_markdown_cannot_turn_a_case_into_a_pass(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)

@@ -633,6 +633,7 @@
   border-bottom: 1px solid var(--line);
 }
 .checks p, .attempts time { color: var(--muted); }
+.checks li > div { min-width: 0; overflow-wrap: anywhere; }
 .goal-actions { margin-top: 15px; }
 .goal-actions button { padding: 6px 11px; font-size: 13px; border-radius: 7px; }
 .goal-summary { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 13px; font-size: 13px; color: var(--muted); }
