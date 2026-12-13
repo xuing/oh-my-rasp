@@ -14,7 +14,7 @@ services:
       retries: 20
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.11.13.2
+    image: clickhouse/clickhouse-server:26.11.16.15
     environment:
       CLICKHOUSE_DB: default
       CLICKHOUSE_USER: ohmyrasp
@@ -28,7 +28,7 @@ services:
       retries: 30
 
   valkey:
-    image: valkey/valkey:9.2.1
+    image: valkey/valkey:9.2.2
     ports:
       - "56379:6379"
     healthcheck:
