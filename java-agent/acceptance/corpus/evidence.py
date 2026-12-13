@@ -9,6 +9,7 @@ import fcntl
 import datetime
 import errno
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -161,15 +162,58 @@ def tracked_source(src, store):
     return {"state": "observed", "commit": head, "patch_sha256": digest}
 
 
-def class_directory(store, root):
+def check_class_member(name, seen):
+    member = PurePosixPath(name)
+    if (not name.endswith(".class") or member.is_absolute() or ".." in member.parts
+            or member.as_posix() != name or "\\" in name or "\0" in name or name in seen):
+        raise ValueError("Invalid or repeated class file name")
+
+
+def archive_classes(store, members):
+    """Preserve the supplied member order and hash the same bytes that enter the ZIP."""
+    hashes = {}
     with tempfile.TemporaryDirectory(dir=store, prefix=".classes-") as tmp:
         archive = Path(tmp) / "classes.jar"
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as target:
-            for p in sorted(root.rglob("*.class")):
-                safe_file(root, p.relative_to(root).as_posix())
-                entry = zipfile.ZipInfo(p.relative_to(root).as_posix())
-                target.writestr(entry, p.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
-        return publish_staged_archive(store, archive)
+        # Avoid one remote seek and header rewrite per class on a mounted archive.
+        with tempfile.SpooledTemporaryFile(max_size=32 << 20, dir=tmp) as staged:
+            with zipfile.ZipFile(staged, "w") as target:
+                for name, data in members:
+                    check_class_member(name, hashes)
+                    hashes[name] = hashlib.sha256(data).hexdigest()
+                    target.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+            staged.seek(0)
+            with archive.open("wb") as output:
+                shutil.copyfileobj(staged, output, length=1 << 20)
+        return publish_staged_archive(store, archive), hashes
+
+
+def class_files(root, *, tests=False):
+    for path in sorted(root.rglob("*.class")):
+        if tests and (path.is_symlink() or not path.is_file()):
+            continue
+        name = path.relative_to(root).as_posix()
+        yield name, safe_file(root, name).read_bytes()
+
+
+def class_directory(store, root):
+    return archive_classes(store, class_files(root))[0]
+
+
+def class_fingerprints(path):
+    """Inspect only the archived class bytes, without extracting or loading them."""
+    source = io.BytesIO(path.read_bytes()) if path.stat().st_size <= 32 << 20 else path
+    hashes = {}
+    with zipfile.ZipFile(source) as archive:
+        for item in archive.infolist():
+            check_class_member(item.filename, hashes)
+            with archive.open(item) as stream:
+                hashes[item.filename] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
+
+
+def verify_test_classes(path, expected):
+    if class_fingerprints(path) != expected:
+        raise ValueError("Archived test class files differ from the recorded fingerprints")
 
 
 def runtime_image_receipt(store, key, receipt_sha):
@@ -395,10 +439,8 @@ def capture_classpaths(reports, snapshots, src, home, store):
                 test_output = path.match("target/test-classes") or (
                     path.match("build/classes/*/*") and "test" in path.name.lower())
                 if local.is_dir() and test_output:
-                    entry["test_class_sha256"] = {
-                        f.relative_to(local).as_posix(): sha256(f)
-                        for f in sorted(local.rglob("*.class")) if f.is_file() and not f.is_symlink()
-                    }
+                    digest, hashes = archive_classes(store, class_files(local, tests=True))
+                    entry.update(status="test-class-directory", sha256=digest, test_class_sha256=hashes)
             break
     return {"reported_runtimes": list(runtimes.values()), "classpaths": list(paths.values()),
             "entries": {raw: entries[raw] for raw in declared},
@@ -590,6 +632,7 @@ def check_run(corpus, path, selected, as_json, class_name):
     if not set(names) <= (set(apps) & set(manifest["selected_apps"])):
         raise ValueError("App is absent from the archived selection")
     checked_objects = set()
+    checked_tests = {}
     classpath_objects = set()
     open_archive_objects = set()
     provenance = {}
@@ -639,6 +682,13 @@ def check_run(corpus, path, selected, as_json, class_name):
                             obj = object_path(path.parent, digest)
                             verified(path.parent, obj.relative_to(path.parent).as_posix(), digest)
                             checked_objects.add(digest)
+                        if entry.get("status") == "test-class-directory":
+                            hashes = entry.get("test_class_sha256")
+                            if digest not in checked_tests:
+                                verify_test_classes(object_path(path.parent, digest), hashes)
+                                checked_tests[digest] = hashes
+                            elif checked_tests[digest] != hashes:
+                                raise ValueError("Conflicting test class fingerprints for the same archive")
                         if class_name and "test_class_sha256" in entry:
                             member = class_name.replace(".", "/") + ".class"
                             if member in entry["test_class_sha256"]:

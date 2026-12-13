@@ -208,26 +208,102 @@ class JvmArchiveTest(unittest.TestCase):
             build.assert_called_once()
         self.assertEqual(saved, evidence.sha256(self.root / "index.sqlite3"))
 
-    def test_class_lookup_preserves_test_output_digests_after_checkout_changes(self):
+    def test_saved_test_bytecode_and_its_fingerprint_survive_checkout_removal(self):
         locations = ("target/test-classes", "build/classes/kotlin/integrationTest")
         expected = {}
+        member = "example/ReportTest$Inner.class"
         for location in locations:
             directory = self.src / location / "example"
             directory.mkdir(parents=True)
             target = directory / "ReportTest$Inner.class"
-            target.write_bytes(location.encode())
+            target.write_bytes(bytes.fromhex("cafebabe00000034") + location.encode())
             expected["/work/src/" + location] = evidence.sha256(target)
+            (directory / "private.properties").write_text("exclude")
             (directory / "Link.class").symlink_to(self.jar)
         archive = self.capture(extra_classpath="".join(":" + path for path in locations))
         for location in locations:
-            (self.src / location / "example/ReportTest$Inner.class").unlink()
+            (self.src / location / member).unlink()
         lookup = evidence.offline(archive.path, ["sample"], None, "example.ReportTest$Inner")["class_lookup"]
-        self.assertEqual({}, lookup["providers_in_saved_artifacts"])
         self.assertEqual({"sample/" + arm: expected for arm in ("baseline", "block")},
                          lookup["fingerprints_in_test_outputs"])
-        inventory = json.loads((archive.path / "sample/block/classpath.json").read_bytes())
-        for location in expected:
-            self.assertNotIn("example/Link.class", inventory["entries"][location]["test_class_sha256"])
+        objects = {}
+        for arm in ("baseline", "block"):
+            providers = lookup["providers_in_saved_artifacts"]["sample/" + arm]
+            self.assertEqual(set(expected), {row["location"] for row in providers})
+            inventory = json.loads((archive.path / "sample" / arm / "classpath.json").read_bytes())
+            for row in providers:
+                location = row["location"]
+                entry = inventory["entries"][location]
+                self.assertEqual("test-class-directory", entry["status"])
+                self.assertEqual({member: expected[location]}, entry["test_class_sha256"])
+                self.assertEqual(entry["sha256"], row["sha256"])
+                self.assertEqual(objects.setdefault(location, row["sha256"]), row["sha256"])
+                with zipfile.ZipFile(evidence.object_path(self.root, entry["sha256"])) as saved:
+                    self.assertEqual([member], saved.namelist())
+                    self.assertEqual(bytes.fromhex("cafebabe00000034") + location.removeprefix("/work/src/").encode(),
+                                     saved.read(member))
+        self.assertEqual(2, len(set(objects.values())))
+        evidence.object_path(self.root, next(iter(objects.values()))).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            evidence.offline(archive.path, ["sample"], None)
+
+    def test_earlier_fingerprints_do_not_turn_into_available_class_files(self):
+        directory = self.src / "target/test-classes"
+        directory.mkdir(parents=True)
+        target = directory / "ReportTest.class"
+        target.write_bytes(bytes.fromhex("cafebabe00000034"))
+        expected = evidence.sha256(target)
+        capture = evidence.capture_classpaths
+
+        def earlier(*args):
+            data = capture(*args)
+            for entry in data["entries"].values():
+                if entry["status"] == "test-class-directory":
+                    entry.pop("sha256")
+                    entry["status"] = "metadata-only"
+            return data
+
+        with patch.object(evidence, "capture_classpaths", earlier):
+            archive = self.capture(extra_classpath=":target/test-classes")
+        target.unlink()
+        lookup = evidence.offline(archive.path, ["sample"], None, "ReportTest")["class_lookup"]
+        self.assertEqual({}, lookup["providers_in_saved_artifacts"])
+        self.assertEqual({"sample/" + arm: {"/work/src/target/test-classes": expected} for arm in ("baseline", "block")},
+                         lookup["fingerprints_in_test_outputs"])
+
+    def test_changed_test_fingerprint_cannot_reuse_a_verified_archive(self):
+        target = self.src / "target/test-classes/ReportTest.class"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(bytes.fromhex("cafebabe00000034"))
+        capture = evidence.capture_classpaths
+        arms = iter(("baseline", "block"))
+
+        def mismatched(*args):
+            data = capture(*args)
+            if next(arms) == "block":
+                data["entries"]["/work/src/target/test-classes"]["test_class_sha256"]["ReportTest.class"] = "0" * 64
+            return data
+
+        with patch.object(evidence, "capture_classpaths", mismatched):
+            archive = self.capture(extra_classpath=":target/test-classes")
+        with self.assertRaisesRegex(ValueError, "Conflicting test class fingerprints"):
+            evidence.offline(archive.path, ["sample"], None)
+
+    def test_class_archive_rejects_unsafe_or_repeated_members_and_mismatched_bytes(self):
+        member = "safe/Report.class"
+        for invalid in ("../Report.class", "/Report.class", "x\\Report.class", "private.key", "./Report.class"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                evidence.archive_classes(self.root, [(invalid, b"data")])
+        with self.assertRaises(ValueError):
+            evidence.archive_classes(self.root, [(member, b"old"), (member, b"new")])
+        digest, hashes = evidence.archive_classes(self.root, [(member, b"one")])
+        saved = evidence.object_path(self.root, digest)
+        self.assertEqual(hashes, evidence.class_fingerprints(saved))
+        with self.assertRaisesRegex(ValueError, "test class"):
+            evidence.verify_test_classes(saved, {member: "0"*64})
+        with self.assertRaisesRegex(ValueError, "test class"):
+            evidence.verify_test_classes(saved, {})
+        self.assertEqual([], list(self.root.glob(".classes-*")))
 
     def test_occurrence_counts_preserve_repetitions_report_location_and_outcome(self):
         old = ("module/TEST.xml", "suite", "Report", "read", "passed")
