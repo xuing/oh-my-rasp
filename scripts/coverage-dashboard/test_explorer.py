@@ -36,6 +36,24 @@ def demo():
 
 
 class NavigationTest(unittest.TestCase):
+    def test_archived_input_check_does_not_fill_a_gap_in_the_test_suite(self):
+        data = demo()
+        data["retainedRuleCases"] = {BUILD: dict(hostedRun=123, rules={
+            FIRST: dict(total=4, identical=3, missing=1, classified=1)})}
+        with closing(progress_store.build_database(data)) as db:
+            graph = progress_store.project(db)
+            self.assertEqual(dict(total=4, identical=3, missing=1, changed=0, policy_only=0, classified=1, ci_run=123),
+                             graph["ruleDetails"][FIRST]["tests"])
+            self.assertNotIn("tests", graph["ruleDetails"][SECOND])
+            self.assertEqual(0,graph["totals"]["vulnerabilities"]["complete"])
+            self.assertEqual(2,graph["totals"]["applications"]["alerts"])
+            text = "\n".join(progress.rule_summary(dict(ruleDetails=graph["ruleDetails"], items=[], hookUses=[]), FIRST))
+            self.assertIn("缺少 1 项", text)
+            self.assertIn("未运行应用", text)
+        data["retainedRuleCases"] = {"0"*64: data["retainedRuleCases"][BUILD]}
+        with closing(progress_store.build_database(data)) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM rule_tests").fetchone())
+
     def test_bidirectional_lookups_never_promote_a_sample_to_a_hit(self):
         with closing(progress_store.build_database(demo())) as db:
             graph = progress_store.project(db)

@@ -1586,6 +1586,9 @@ function retainedCaseDetail(id) {
       ...(r.decisionOnly
         ? [["缺失用例中只测试了最终策略的数量", fmt(r.decisionOnly) + " 条"]]
         : []),
+      ...(r.classified
+        ? [["缺失用例中单独核对了原始输入、判断顺序和策略", fmt(r.classified) + " 条（未运行应用）"]]
+        : []),
     ]) +
       '<p class="hint">交接时共 ' +
       fmt(catalogue.total) +

@@ -89,6 +89,59 @@ def summary(original, base, current, aliases):
     return by_rule
 
 
+def verified_classifications(folder, history, supported, originals, policy, policy_hash, catalogue, doc, checked, track):
+    """An offline test can establish classification separately from a retained CI case or an application run."""
+    pointer = folder / "static-classification/latest.json"
+    track(pointer)
+    if not supported or not pointer.is_file():
+        return set()
+    index = doc(pointer)
+    require(index["schema"] == 1 and index["policy_sha256"] == policy_hash)
+    expected = {(r["line"], r["package"]): r for r in policy["results"]}
+    old = policy["reference_sha256"]
+    require(HEX.fullmatch(old) and re.fullmatch("sha256:[0-9a-f]{64}", policy["probe_image_sha256"]))
+    prior = history / "agent-jars" / ("lines-" + old[:12])
+    verified = set()
+    for case in supported:
+        definition = originals[case]
+        key = index["records"].get(definition)
+        if key is None:
+            continue
+        require(HEX.fullmatch(key))
+        report = doc(pointer.parent / (key + ".json"), key)
+        require(
+            report["build"] == policy["candidate_sha256"]
+            and report["image"] == policy["probe_image_sha256"]
+            and report["archive_patch_sha256"] == catalogue["patch_sha256"]
+            and report["source"] == catalogue["reference_revision"]
+            and report["original_definition_sha256"] == definition
+            and report["policy_receipt_sha256"] == index["policy_sha256"]
+            and report["negative_rejected"] is True
+            and all(HEX.fullmatch(report[field]) for field in
+                    ("input_sha256", "fields_sha256", "driver_sha256", "reader_sha256"))
+        )
+        for field in ("checks", "reference_checks"):
+            records = report[field]
+            require(len(records) == len(expected) and {(v["line"], v["package"]) for v in records} == expected.keys())
+            for item in records:
+                name = item["package"]
+                source = expected[item["line"], name]
+                require(
+                    item["ordered"] is True and item["decision_is_second"] is True
+                    and type(item["empty_controls"]) is int and item["empty_controls"] >= 2
+                    and item["engine"] == source["family"]
+                    and item["jdk"] == source["jdk"].removeprefix("1.").split(".")[0]
+                )
+                if field == "checks":
+                    require(item["jar_sha256"] == source["sha256"])
+                else:
+                    if name == "ohmyrasp-agent-all.jar":
+                        require(item["jar_sha256"] == old)
+                    checked(prior / name, item["jar_sha256"])
+        verified.add(case)
+    return verified
+
+
 def load(folder, archive, track, repo, aliases):
     candidate = folder.parents[1]
 
@@ -281,7 +334,8 @@ def load(folder, archive, track, repo, aliases):
     track(dp)
 
     def decision_cases():
-        d = doc(dp)
+        payload = raw(dp)
+        d = json.loads(payload)
         if d["source_catalogue_sha256"] == catalogue_hash:
             n = d["native"]
             pack = d["reference_pack_sha256"]
@@ -319,16 +373,24 @@ def load(folder, archive, track, repo, aliases):
                     for x in n["results"]
                 )
             )
-            return ids
-        return ()
+            return ids, n, sha(payload)
+        return (), {}, None
 
     if dp.is_file():
         try:
-            supported = decision_cases()
+            supported, policy, policy_hash = decision_cases()
         except (OSError, KeyError, ValueError, AttributeError, TypeError):
-            supported = ()
+            supported, policy, policy_hash = (), {}, None
+        try:
+            classified = verified_classifications(
+                folder, history, supported, original, policy, policy_hash, c, doc, checked, track
+            )
+        except (OSError, KeyError, ValueError, AttributeError, TypeError):
+            # A separate check may be out of date even when the policy comparison is still current.
+            classified = set()
         for case in supported:
-            rules[aliases[case.split("/", 1)[0]]]["decisionOnly"] += 1
+            kind = "classified" if case in classified else "decisionOnly"
+            rules[aliases[case.split("/", 1)[0]]][kind] += 1
     return agent, dict(
         rules=dict(rules),
         sourceRevision=rev,

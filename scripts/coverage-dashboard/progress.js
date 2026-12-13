@@ -228,6 +228,7 @@ const overview = (() => {
     };
     return {
       all: "全部关联", vulnerabilities: "有关联漏洞", applications: "有应用实际触发", hooks: "有同类检查记录",
+      original: "有原始测试", absent: "原始测试有缺失",
       actual: "有实际触发记录", policy: "用历史数据检查过策略", detector: "单独测过规则", hook: "测过局部功能",
       script: "测试代码提及", general: scope.general, specific: scope.specific,
     };
@@ -250,6 +251,8 @@ const overview = (() => {
     if (key === "all") return true;
     if (key === "hooks") return !!row.uses.length;
     if (row.goal === "rules") {
+      if (key === "original") return !!row.tests;
+      if (key === "absent") return row.tests?.missing > 0;
       if (key === "applications") return row.related.some((e) => e.actual && e.item.goal === key);
       if (key === "vulnerabilities") return row.related.some((e) => e.item.goal === key);
       if (key === "actual") return row.related.some((e) => e.actual);
@@ -650,6 +653,18 @@ const overview = (() => {
     const entry = D.progress?.ruleDetails?.[id];
     return entry ? `<div class="box">${principle({ ...entry, tags: [], title: "" })}</div>` : "";
   }
+  function originalTests(tests) {
+    if (!tests) return "";
+    const status = `交接时有 ${fmt(tests.total)} 项测试。本版保留了 ${fmt(tests.identical)} 项相同的测试。`
+      + (tests.changed ? `另有 ${fmt(tests.changed)} 项修改过。` : "")
+      + (tests.missing ? `有 ${fmt(tests.missing)} 项没有收录在本版测试中。` : "");
+    const separate = tests.classified ? note(`对其中 ${fmt(tests.classified)} 项，已用保存的原始输入单独核对两版的规则判断、先后顺序和策略。这项检查没有启动应用。`) : "";
+    const policy = tests.policy_only ? note(`其中 ${fmt(tests.policy_only)} 项只核对了策略。`) : "";
+    const url = "https://github.com/xuing/oh-my-rasp/actions/runs/" + encodeURIComponent(tests.ci_run);
+    const proof = `<a class="jump-link" href="${url}" target="_blank" rel="noopener noreferrer">查看本版自动测试记录 ${icon("external")}</a>`;
+    return fold("original-tests", "规则回归测试" + (tests.missing ? " · 缺少 " + fmt(tests.missing) + " 项" : ""),
+      note(status) + separate + policy + proof);
+  }
   function ruleView(row) {
     const { vulns, apps, triggered } = row;
     const checked = apps.filter((e) => !e.actual);
@@ -673,6 +688,7 @@ const overview = (() => {
         ${row.code?.length ? `<button data-jump="source">${icon("code")} 源代码 ${icon("down")}</button>` : ""}
       </div>
       ${principle(row)}
+      ${originalTests(row.tests)}
       ${triggered.length || row.uses.length ? normal + problems : problems + normal}
       ${D.rules[row.id] ? `<div class="goal-actions">${chip("rules", row.id, "查看规则目录和测试记录")}</div>` : ""}`;
   }

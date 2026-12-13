@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 11;
+PRAGMA user_version = 12;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -29,6 +29,13 @@ CREATE TABLE issue_causes(
 CREATE TABLE rule_details(
   rule TEXT PRIMARY KEY, scope TEXT CHECK(scope IN ('general','specific')),
   method TEXT CHECK(method IN ('direct','heuristic')), operation TEXT, signal TEXT, normal TEXT
+) WITHOUT ROWID;
+CREATE TABLE rule_tests(
+  rule TEXT PRIMARY KEY REFERENCES rule_details(rule), ci_run INTEGER NOT NULL CHECK(ci_run>0),
+  total INTEGER NOT NULL CHECK(total>0), identical INTEGER NOT NULL CHECK(identical>=0),
+  changed INTEGER NOT NULL CHECK(changed>=0), missing INTEGER NOT NULL CHECK(missing>=0),
+  policy_only INTEGER NOT NULL CHECK(policy_only>=0), classified INTEGER NOT NULL CHECK(classified>=0),
+  CHECK(identical+changed+missing=total AND policy_only+classified<=missing)
 ) WITHOUT ROWID;
 -- A script can test several issues together. Only a result for a single CVE
 -- establishes an observation for that identifier. Count a CVE once across scripts.

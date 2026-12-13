@@ -307,6 +307,11 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
         db.executemany("INSERT INTO rule_details VALUES(?,?,?,?,?,?)", (
             (name, r["scope"], r["method"], r["operation"], r["signal"], r["normal"])
             for name, r in view.get("checkFacts", {}).items()))
+        retained = view.get("retainedRuleCases", {}).get(current, {})
+        db.executemany("INSERT INTO rule_tests VALUES(?,?,?,?,?,?,?,?)", (
+            (name, retained["hostedRun"], r["total"], r.get("identical", 0), r.get("changed", 0),
+             r.get("missing", 0), r.get("decisionOnly", 0), r.get("classified", 0))
+            for name, r in retained.get("rules", {}).items()))
         for key, layer in rows.items():
             app = layer["kind"] == "app"
             goal = APPLICATIONS if app else VULNERABILITIES
@@ -490,6 +495,8 @@ def project(db, locations=None):
         row.setdefault("checksByQuestion", []).append(latest)
     queue = [row[0] for row in db.execute("SELECT id FROM work_queue")]
     descriptions = {row["rule"]: dict(row) for row in db.execute("SELECT * FROM rule_details")}
+    for row in db.execute("SELECT * FROM rule_tests"):
+        descriptions[row["rule"]]["tests"] = {k: row[k] for k in row.keys() if k != "rule"}
     details = explorer.project(db, groups, descriptions)
     fragments = {(rule, s["revision"], s["path"], s["line"], s["end_line"], s["content_sha256"]): s["snippet"]
                  for rule, sources in (locations or {}).items() for s in sources}

@@ -105,6 +105,8 @@ class RetentionTest(unittest.TestCase):
             ),
         )
         catsha = put(self.dir / ("catalogue-" + head[:12] + ".json"), cat)
+        self.catalogue = cat
+        self.definition = orig[missing[0]]
         proof = {
             "run": 122,
             "ci_commit": head,
@@ -131,9 +133,11 @@ class RetentionTest(unittest.TestCase):
             },
         )
         put(self.dir / "hosted-rule-cases-122.json", ci)
+        self.reference = sha(b"old package")
+        self.old_jar = history / "agent-jars" / ("lines-" + self.reference[:12]) / jar
         pack = {
             "cases": {missing[0]: {"observations": ["opaque"]}},
-            "reference_sha256": "e" * 64,
+            "reference_sha256": self.reference,
         }
         raw = json.dumps(pack).encode()
         digest = put(self.dir / "decision-only" / (sha(raw) + ".json"), raw)
@@ -145,7 +149,8 @@ class RetentionTest(unittest.TestCase):
             native=dict(
                 pack_sha256=digest,
                 candidate_sha256=self.agent,
-                reference_sha256="e" * 64,
+                reference_sha256=self.reference,
+                probe_image_sha256="sha256:" + "b"*64,
                 cases=1,
                 affected_cases=[],
                 cases_with_unknown_rules=[],
@@ -154,6 +159,8 @@ class RetentionTest(unittest.TestCase):
                     {
                         "package": jar,
                         "line": "sample",
+                        "family": "primary",
+                        "jdk": "21.0.1",
                         "sha256": self.agent,
                         "changes": {},
                         "comparisons": 1,
@@ -192,3 +199,39 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual(self.view()[1], 0)
         put(self.proof_path, {"packages": {}})
         self.assertEqual(self.view(), ({}, 1))
+
+    def test_optional_classifier_check_is_separate_from_the_retained_source_count(self):
+        put(self.old_jar, b"old package")
+        key = sha(self.policy.read_bytes())
+        sample = dict(line="sample", package=self.old_jar.name, jar_sha256=self.agent, jdk="21",
+                      engine="primary", empty_controls=2, ordered=True, decision_is_second=True)
+        evidence = dict(build=self.agent, image="sha256:" + "b"*64, archive_patch_sha256=self.catalogue["patch_sha256"],
+                        source=self.catalogue["reference_revision"], original_definition_sha256=self.definition,
+                        policy_receipt_sha256=key, negative_rejected=True, input_sha256="c"*64,
+                        fields_sha256="d"*64, driver_sha256="a"*64, reader_sha256="f"*64,
+                        checks=[sample], reference_checks=[dict(sample, jar_sha256=self.reference)])
+
+        def visible(data, pointer=key):
+            directory = self.dir / "static-classification"
+            blob = json.dumps(data).encode()
+            token = put(directory / (sha(blob)+".json"), blob)
+            put(directory / "latest.json", dict(schema=1, policy_sha256=pointer, records={self.definition:token}))
+            views, bad = self.view()
+            self.assertEqual(0, bad)
+            self.assertNotIn(self.definition, json.dumps(views))
+            result = views[self.agent]["rules"]["safe"]
+            self.assertEqual((1, 1), (result["identical"], result["missing"]))
+            return "classified" in result
+
+        self.assertTrue(visible(evidence))
+        for field in ("source", "build", "original_definition_sha256", "policy_receipt_sha256", "image"):
+            self.assertFalse(visible(dict(evidence, **{field:"7"*64})))
+        for change in (dict(jdk="17"), dict(ordered=False), dict(empty_controls=0),
+                       dict(decision_is_second=False), dict(jar_sha256="6"*64)):
+            self.assertFalse(visible(dict(evidence, checks=[sample | change])))
+        self.assertFalse(visible(dict(evidence, reference_checks=[])))
+        self.assertFalse(visible(dict(evidence, negative_rejected=False)))
+        self.assertFalse(visible(evidence, pointer="8"*64))
+        self.assertTrue(visible(evidence))
+        put(self.old_jar, b"different package")
+        self.assertFalse(visible(evidence))

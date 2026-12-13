@@ -116,6 +116,12 @@ def rule_summary(result, rule):
     yield "  " + "、".join(detail["types"])
     yield "  " + detail["signal"]
     yield "  正常对照　" + detail["normal"]
+    if tests := detail.get("tests"):
+        yield f"  原有测试 {tests['total']} 项，内容相同 {tests['identical']} 项，已修改 {tests['changed']} 项，缺少 {tests['missing']} 项。"
+        if tests["classified"]:
+            yield f"  缺少的用例中，有 {tests['classified']} 项单独核对了原始输入、判断顺序和策略，未运行应用。"
+        if tests["policy_only"]:
+            yield f"  缺少的用例中，有 {tests['policy_only']} 项仅核对了策略。"
     for point in detail["code"]:
         condition = f"（{point['condition']}）" if point.get("condition") else ""
         yield f"  源码{condition}　{point['path']} 第 {point['line']} 至 {point['endLine']} 行"
