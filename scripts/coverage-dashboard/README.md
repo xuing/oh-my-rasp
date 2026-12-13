@@ -5,6 +5,7 @@ The two questions are whether the current build detects or prevents a known prob
 ```sh
 python3 scripts/coverage-dashboard/server.py
 python3 scripts/coverage-dashboard/progress.py --next
+python3 scripts/coverage-dashboard/progress.py --slowest
 python3 scripts/coverage-dashboard/progress.py --tree --case app-jetty
 python3 scripts/coverage-dashboard/progress.py --case CVE-2023-46604
 python3 scripts/coverage-dashboard/progress.py --rule java_compile_runtime

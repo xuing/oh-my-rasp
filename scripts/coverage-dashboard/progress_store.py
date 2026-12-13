@@ -461,13 +461,28 @@ def project(db, locations=None):
     junit_failures.project(db, groups)
     for row in db.execute("""SELECT e.scenario,e.started,e.scope,e.verdict,e.state,e.verified,e.selected,
                             e.baseline_tests,e.protected_tests,e.baseline_failed,e.protected_failed,e.blocks,e.events,
-                            e.minimum_passed,p.passed AS baseline_passed
+                            e.minimum_passed,p.passed AS baseline_passed,p.duration AS baseline_seconds,
+                            b.duration AS protected_seconds
                            FROM experiments e JOIN scenarios s ON e.scenario=s.id
                            LEFT JOIN phases p ON p.run=e.run AND p.app=s.product AND p.arm='baseline'
                                 AND p.tests=e.baseline_tests AND p.failed=e.baseline_failed
                                 AND p.tests=p.passed+p.failed+p.skipped
+                           LEFT JOIN phases b ON b.run=e.run AND b.app=s.product AND b.arm='block'
+                                AND b.tests=e.protected_tests AND b.failed=e.protected_failed
+                                AND b.tests=b.passed+b.failed+b.skipped AND b.manifest=p.manifest
+                                AND length(b.manifest)=64 AND b.manifest NOT GLOB '*[^0-9a-f]*'
+                                AND b.jvm_starts=e.starts AND b.blocks=e.blocks AND b.event_count=e.events
                            ORDER BY e.started DESC,e.run DESC"""):
-        groups[row["scenario"]]["attempts"].append(dict(row))
+        app = groups[row["scenario"]]
+        attempt = dict(row)
+        before, after = attempt.pop("baseline_seconds"), attempt.pop("protected_seconds")
+        if (app["goal"] == APPLICATIONS and attempt["selected"] and attempt["verified"]
+                and all(type(t) in (int, float) and math.isfinite(t) and t > 0 for t in (before, after))):
+            attempt["seconds"] = dict(baseline=before, protected=after)
+            # A subset cannot stand in for a full run whose timing data is missing.
+            if attempt["scope"] == ("full" if app["has_full"] else "components") and math.isfinite(before + after):
+                app["testSeconds"] = round(before + after, 3)
+        app["attempts"].append(attempt)
     for item in groups.values():
         if item["goal"] == APPLICATIONS:
             item["limitations"] = list(_incomplete_tests(item))

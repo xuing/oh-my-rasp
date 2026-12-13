@@ -634,6 +634,7 @@
 .comparison { margin-block: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 .comparison th, .comparison td { font-size: 14px; padding: 10px 6px; text-align: center; }
 .comparison tbody th { background: white; border-bottom: 1px solid #e9eff6; }
+.comparison .test-duration { display: block; margin-top: 3px; color: var(--muted); font-size: .92em; white-space: normal; }
 .comparison .failure-category > * { background: #f8fafc; color: var(--muted); font-weight: 400; padding-block: 7px; }
 .comparison .failure-category th { text-align: left; padding-inline: 12px; white-space: normal; line-height: 1.55; }
 .checks li, .attempts li {

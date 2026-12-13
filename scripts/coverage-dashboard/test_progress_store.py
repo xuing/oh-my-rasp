@@ -276,6 +276,50 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual("unknown", row["stages"][2]["status"])
         self.assertEqual(("matched", 1, 0), (row["status"], row["has_full"], row["has_partial"]))
 
+    def test_show_durations_only_for_verified_pairs_with_matching_phase_metadata(self):
+        source = view()
+        baseline = (RUN, APP, "baseline", 61.1, 5, 5, 0, 0, 0, 0, 0, 0, 1, None, "c"*64)
+        protected = (RUN, APP, "block", 124.2, 5, 5, 0, 0, 1, 0, 0, 0, 1, None, "c"*64)
+
+        def row(*phases):
+            with closing(progress_store.build_database(source, phases=phases)) as db:
+                return progress_store.project(db)["scenarios"][SCENARIO]
+
+        good = row(baseline, protected)
+        self.assertEqual(185.3, good["testSeconds"])
+        self.assertEqual({"baseline": 61.1, "protected": 124.2}, good["attempts"][0]["seconds"])
+        self.assertIn("关闭防护 1 分 1 秒，开启防护 2 分 4 秒", "\n".join(progress.tree([good])))
+        self.assertEqual("2 分", progress.elapsed(119.9))
+        self.assertEqual("6.5 秒", progress.elapsed(6.5))
+        self.assertNotIn("testSeconds", row(baseline))
+        for i, value in ((0,"other"), (1,"other"), (3,0), (3,float("inf")), (3,-1), (4,4), (5,4), (6,1),
+                         (8,2), (9,1), (10,1), (14,"a"*64), (14,None)):
+            with self.subTest(position=i, value=value):
+                altered = list(protected)
+                altered[i] = value
+                item = row(baseline, altered)
+                self.assertNotIn("testSeconds", item)
+                self.assertNotIn("seconds", item["attempts"][0])
+                self.assertEqual("matched", item["status"])
+        source["builds"][BUILD][APP][0]["candidateMatched"] = False
+        self.assertNotIn("testSeconds", row(baseline, protected))
+
+    def test_partial_timings_never_replace_or_inflate_the_full_duration(self):
+        source = view()
+        subset = "20261211T150000Z-000000000004"
+        source["supplemental"] = {BUILD: {APP: [pair(subset)]}}
+        phases = [(rid, APP, arm, t, 5, 5, 0, 0, int(arm == "block"), 0, 0, 0, 1, None, "d"*64)
+                  for rid,t in ((subset, 2), (RUN, 150)) for arm in ("baseline", "block")]
+
+        def item(records):
+            with closing(progress_store.build_database(source, phases=records)) as db:
+                return progress_store.project(db)["scenarios"][SCENARIO]
+
+        self.assertEqual(300, item(phases)["testSeconds"])
+        self.assertNotIn("testSeconds", item(phases[:2]))
+        source["builds"][BUILD][APP] = []
+        self.assertEqual(4, item(phases)["testSeconds"])
+
     def test_too_few_passing_tests_do_not_mean_too_few_executed_tests(self):
         data = view()
         trial = "20261211T140000Z-000000000004"

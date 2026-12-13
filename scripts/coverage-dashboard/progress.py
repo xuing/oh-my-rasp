@@ -30,6 +30,13 @@ def alert_details(row, rule):
             yield f"      {item['title']} · {item['count']} 次{scope}　{item['reason']}"
 
 
+def elapsed(seconds):
+    if seconds < 60:
+        return f"{seconds:g} 秒"
+    minutes, remainder = divmod(int(seconds + 0.5), 60)
+    return f"{minutes} 分 {remainder} 秒" if remainder else f"{minutes} 分"
+
+
 def tree(rows, descriptions=None):
     for row in rows:
         state = RESULTS.get(row["status"], "待核对")
@@ -39,6 +46,10 @@ def tree(rows, descriptions=None):
         yield "  " + title + "  " + state + ("  " + row["next_step"] if row["next_step"] else "")
         if row["note"]:
             yield "    " + row["note"]
+        for attempt in row.get("attempts", []):
+            if timing := attempt.get("seconds"):
+                yield (f"    {STAGES[attempt['scope']]}用时　关闭防护 {elapsed(timing['baseline'])}，"
+                       f"开启防护 {elapsed(timing['protected'])}（含测试容器启动）")
         for failure in row.get("failures", []):
             scope = STAGES[failure["scope"]]
             yield (f"    {scope}　{failure['label']}　"
@@ -145,10 +156,17 @@ def main():
     parser.add_argument("--rule", help="Show linked cases and observed calls at the same kind of hook")
     parser.add_argument("--tag", help="Filter by tag ID or label")
     parser.add_argument("--next", action="store_true", help="List unfinished work first")
+    parser.add_argument("--slowest", action="store_true", help="Order applications by total time for both test runs")
     parser.add_argument("--tree", action="store_true", help="Show each test stage")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.slowest:
+        if args.goal == "vulnerabilities" or args.rule or args.next:
+            parser.error("--slowest sorts application comparisons only")
+        args.goal = "applications"
     result = read(args.database, args.goal, args.next, args.case, args.rule, args.tag)
+    if args.slowest:
+        result["items"].sort(key=lambda row: -row.get("testSeconds", 0))
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
         return
@@ -180,6 +198,12 @@ def main():
         if args.tree or args.case:
             for line in tree(rows, result["ruleDetails"] if args.case else None):
                 print(line)
+        elif args.slowest:
+            print("  两组测试用时合计，包含测试容器启动")
+            for row in rows:
+                duration = elapsed(row["testSeconds"]) if "testSeconds" in row else "缺少成对记录"
+                scope = "完整对比" if row["has_full"] else "局部测试" if row["has_partial"] else "待测"
+                print(f"  {row['product']}　{scope}　{duration}")
         elif args.next or args.tag:
             for r in rows:
                 print(" ", r["id"], r["title"], r["next_step"])

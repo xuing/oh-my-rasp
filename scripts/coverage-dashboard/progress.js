@@ -243,7 +243,7 @@ const overview = (() => {
     return { "": "全部产品", ...Object.fromEntries(values.map((name) => [name, appName(name)])) };
   }
   function sorting() {
-    if (goal === "applications") return { "": "待处理优先", name: "按名称", log: "告警最多" };
+    if (goal === "applications") return { "": "待处理优先", time: "测试耗时最长", name: "按名称", log: "告警最多" };
     if (goal === "rules") return { "": "触发优先", name: "按名称", id: "按规则 ID", links: "关联最多" };
     return { "": "按产品", latest: "CVE 年份降序", links: "关联最多", issues: "待核对优先" };
   }
@@ -308,6 +308,7 @@ const overview = (() => {
     const order = (a, b) => {
       if (v.sort === "links") return b.links.size - a.links.size;
       if (v.sort === "log") return b.logged - a.logged;
+      if (v.sort === "time") return (b.testSeconds ?? -1) - (a.testSeconds ?? -1);
       if (v.sort === "name") return compare(title(a), title(b));
       if (v.sort === "id") return compare(a.id, b.id);
       if (v.sort === "latest") return compare(cves(b)[0] || "", cves(a)[0] || "");
@@ -354,6 +355,11 @@ const overview = (() => {
       (n.alerted_apps ? `告警涉及 ${fmt(n.alerted_apps)} 个应用。` : "");
     return "关联可能来自测试代码、历史数据或局部测试。只有本版日志中的告警、拦截和监控记录计入实际触发。经过同类检查位置不代表触发了规则。";
   }
+  function elapsed(seconds) {
+    if (seconds < 60) return fmt(seconds) + " 秒";
+    const t = Math.round(seconds);
+    return fmt(Math.floor(t / 60)) + " 分" + (t % 60 ? " " + fmt(t % 60) + " 秒" : "");
+  }
   function subtitle(row) {
     const total = row.links.size;
     if (row.goal === "rules") return row.id !== title(row) ? row.id : row.hook || "暂无说明";
@@ -362,6 +368,8 @@ const overview = (() => {
       return [appName(row.product), ids[0] && (ids[0] + (ids.length > 1 ? ` 等 ${ids.length} 项` : "")),
         !ids.length && row.runtime && "Java " + row.runtime].filter(Boolean).join(" · ");
     }
+    if (current().sort === "time" && row.testSeconds != null)
+      return (row.has_full ? "完整对比" : "局部测试") + " · 两组合计 " + elapsed(row.testSeconds);
     return [row.running ? activity[row.running] : row.has_full ? "完整对比" : row.has_partial ? "局部测试" : "缺完整对比",
       row.logged ? fmt(row.logged) + " 次告警" : row.blocked ? fmt(row.blocked) + " 次拦截" : total && fmt(total) + " 条关联规则"]
       .filter(Boolean).join(" · ");
@@ -584,7 +592,9 @@ const overview = (() => {
       const failures = (row.failures || []).filter((f) => item.scope === f.scope).map((f) =>
         `<tr class="failure-category"><th scope="row" colspan="3">${E(f.label)}</th>
           <td>${fmt(f.baseline)} / ${fmt(f.protected)}</td></tr>`).join("");
-      return `<tr><th scope="row">${scope}</th><td>${fmt(item.baseline_tests)} 项</td><td>${fmt(item.protected_tests)} 项</td>
+      const duration = (arm) => item.seconds ? `<small class="test-duration">${elapsed(item.seconds[arm])}</small>` : "";
+      return `<tr><th scope="row">${scope}</th><td>${fmt(item.baseline_tests)} 项${duration("baseline")}</td>
+        <td>${fmt(item.protected_tests)} 项${duration("protected")}</td>
         <td>${fmt(item.baseline_failed)} / ${fmt(item.protected_failed)}</td></tr>${failures}`;
     }).join("");
     const timing = time ? note(`完整测试中，首个有记录的测试进程启动前有 ${fmt(time.before)} 次告警，启动后有 ${fmt(time.later)} 次。`
@@ -595,7 +605,8 @@ const overview = (() => {
       : (row.has_full && row.has_partial ? "完整和局部测试" : row.has_full ? "完整测试" : "局部测试") + "中有 "
         + fmt(row.logged) + " 次告警、" + fmt(row.blocked) + " 次拦截。");
     return `<div class="finding ${isIssue(row) ? "issue" : ""}">${icon("test")}<div><p>${E(summary)}</p>${nextStep(row)}</div></div>
-      ${compare}${(row.limitations || []).map((message) => note(message)).join("")}${timing}
+      ${compare}${measured.some((a) => a.seconds) ? note("用时包括测试容器启动。两组各测一次，机器负载也会影响结果。") : ""}
+      ${(row.limitations || []).map((message) => note(message)).join("")}${timing}
       <section class="reading-section" id="relatedRules">${subheading("rules", "实际触发的规则", triggered.length)}
         ${relatedList("triggered", triggered) || note("暂无本版实际触发规则的记录。")}
         ${hookExamples(row)}
