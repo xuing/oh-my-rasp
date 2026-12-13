@@ -129,8 +129,10 @@ const overview = (() => {
         const kinds = Object.keys(sources).filter((key) => Object.hasOwn(facts, key));
         const item = rows.get(id);
         const app = row.goal === "applications" ? row : item;
-        const contexts = (app.alertContexts || []).filter((c) => c.rule === (app === row ? id : row.id));
-        return { item, facts, kinds, contexts, actual: kinds.some(runtimeEvent) };
+        const belongs = (c) => c.rule === (app === row ? id : row.id);
+        const contexts = (app.alertContexts || []).filter(belongs);
+        const reasons = (app.alertReasons || []).filter(belongs);
+        return { item, facts, kinds, contexts, reasons, actual: kinds.some(runtimeEvent) };
       }).sort((a, b) => Object.keys(sources).indexOf(a.kinds[0]) - Object.keys(sources).indexOf(b.kinds[0])
         || compare(shortTitle(a.item), shortTitle(b.item)));
       const info = row.explanation;
@@ -146,7 +148,7 @@ const overview = (() => {
       for (const entry of row.related) {
         const item = entry.item;
         entry.text = words(item.id, title(item), item.product, appName(item.product), item.operation, item.targets,
-          item.aliases, item.types, entry.contexts.map((c) => c.label));
+          item.aliases, item.types, entry.contexts.map((c) => c.label), entry.reasons.map((r) => r.title + " " + r.reason));
       }
       row.linkText = words(row.related.map((entry) => entry.text));
       const sameHook = row.goal === "applications" ? uniq(row.uses.map((u) => u.hook))
@@ -437,6 +439,7 @@ const overview = (() => {
     }
     return link(item, `<span class="related-title"><b>${E(title(item))}</b>${sub ? `<small>${E(sub)}</small>` : ""}
       ${entry.contexts.map((c) => `<small class="alert-operation">${E(c.label)}</small>`).join("")}
+      ${entry.reasons.map((r) => `<small class="alert-reason"><strong>${E(r.title)} · ${fmt(r.count)} 次${r.scope === "components" ? "（局部测试）" : ""}</strong>　${E(r.reason)}</small>`).join("")}
       ${next ? `<small class="connection">${icon("link")} ${E(next)}</small>` : ""}</span>
       <span class="basis-list">${evidence(entry)}</span>`);
   }
@@ -593,12 +596,13 @@ const overview = (() => {
 
   // Preserve the exact excerpt for selection and copying. Line numbers are
   // CSS decorations, and every source character is escaped before rendering.
-  function excerpt(text, line) {
+  function excerpt(text, line, conditionKey) {
     const tokens = /\/\/.*|"(?:\\.|[^"\\])*"|\b(?:if|else|return|new|class|static|final|void|private|protected|public|boolean|long|int|true|false|null|throw|try|catch|switch|case|continue|break)\b/g;
     return text.split("\n").map((part, offset) => {
       let from = 0, markup = "";
       for (const token of part.matchAll(tokens)) {
-        const kind = token[0][0] === '"' ? "literal" : token[0][0] === "/" ? "comment" : "keyword";
+        const kind = conditionKey && token[0] === JSON.stringify(conditionKey) ? "recorded-literal"
+          : token[0][0] === '"' ? "literal" : token[0][0] === "/" ? "comment" : "keyword";
         markup += E(part.slice(from, token.index)) + `<span class="${kind}">${E(token[0])}</span>`;
         from = token.index + token[0].length;
       }
@@ -608,17 +612,18 @@ const overview = (() => {
   }
   function sourceCode(files) {
     if (!files?.length) return "";
-    const blocks = files.map(({ path, line, endLine, snippet, url }) => {
+    const blocks = files.map(({ path, line, endLine, snippet, url, condition, conditionKey }) => {
       const name = path.split("/").pop();
       const location = line ? "第 " + fmt(line) + (endLine > line ? "–" + fmt(endLine) : "") + " 行" : "";
       const external = /^https:\/\/github\.com\/xuing\/oh-my-rasp\/blob\//.test(url || "")
         ? `<a target="_blank" rel="noreferrer noopener" href="${E(url)}">GitHub ${icon("external")}</a>` : "";
       const copy = snippet ? '<button data-copy-code>复制片段</button>' : "";
       return `<div class="source"><div class="file-name">
+          ${condition ? `<strong class="source-condition">本版告警的触发条件　${E(condition)}</strong>` : ""}
           <b>${E(name)}　${location}</b>${copy}${external}
           <span class="file-path">${E(path)}</span>
         </div>
-        ${snippet ? `<pre tabindex="0" aria-label="${E(name)} 源码片段"><code>${excerpt(snippet, line)}</code></pre>` : ""}</div>`;
+        ${snippet ? `<pre tabindex="0" aria-label="${E(name)} 源码片段"><code>${excerpt(snippet, line, conditionKey)}</code></pre>` : ""}</div>`;
     }).join("");
     return fold("source", "查看源代码 · " + fmt(files.length) + " 处", blocks, "source-fold");
   }

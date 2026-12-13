@@ -8,12 +8,46 @@ from pathlib import Path
 import re
 import subprocess
 
+import alert_context
+
 PATH = re.compile(r"java-agent/(?:shared|agents/java21)/src/main/java/io/ohmyrasp/agent/[A-Za-z0-9_/]+\.java")
 SKIP = {"RuleIds", "OutsideRequest", "DecisionCore", "HookRegistry", "RaspRuntime", "BackportHooks",
         "OhMyRaspHooks", "BackportLine"}
 LITERAL = re.compile(r'"([0-9a-zA-Z_]+)"')
 DECLARATION = re.compile(r"^  (?!\s|return |throw |new )(?:(?:public|private|protected|final|static|synchronized) )*[\w.<>?, \[\]]+ \w+\(")
 REVISION = re.compile(r"[0-9a-f]{40}")
+
+# Match the assigning code in the measured revision. A rule name alone may refer
+# to many independent branches, so it cannot locate the reason for an event.
+BRANCHES = {
+    "script_evaluation": ("backport/BackportProcessNetworkHooks.java", "classifyCommand", "isGroovyScriptStack(stack)"),
+    "jmx_connector_lookup": ("backport/BackportProcessNetworkHooks.java", "classifyJndiLookup", "JmxConnectorLookup.onStack()"),
+    "local_entity": ("backport/BackportDeserExpressionHooks.java", "classifyXxeEntity", "boolean localUrl ="),
+    "deployment_artifact": ("file/ScriptFileWrite.java", "protectedWriteBasis", "isDeploymentArtifactExtension(normalized)"),
+}
+
+
+def _branches(path, lines):
+    for basis, (suffix, method, condition) in BRANCHES.items():
+        if not path.endswith("/agent/" + suffix):
+            continue
+        declarations = [i for i, line in enumerate(lines) if DECLARATION.match(line) and " " + method + "(" in line]
+        if len(declarations) != 1:
+            continue
+        start, = declarations
+        guards, assignments = [], []
+        for i in range(start + 1, len(lines)):
+            line = lines[i]
+            if line == "  }" or DECLARATION.match(line):
+                break
+            if line.lstrip().startswith(("//", "*", "/*")):
+                continue
+            if condition in line:
+                guards.append(i)
+            if basis in LITERAL.findall(line):
+                assignments.append(i)
+        if len(guards) == len(assignments) == 1 and 0 < assignments[0] - guards[0] <= 16:
+            yield basis, guards[0] + 1, assignments[0] + 1
 
 
 def _git(repo, *args, input_data=None):
@@ -84,6 +118,7 @@ def _lookup(repo, revision, aliases):
         raise ValueError("Invalid source revision")
     names = dict(aliases)
     best = {}
+    branches = []
     for path, body in _bodies(repo, revision):
         lines = body.decode().splitlines()
         for rule, score, start, end in _locations(path, lines, names):
@@ -93,11 +128,45 @@ def _lookup(repo, revision, aliases):
                 continue
             best[rule, family] = (score, path, start, end, hashlib.sha256(body).hexdigest(),
                                   "\n".join(lines[start-1:end]))
+        for basis, start, end in _branches(path, lines):
+            rule = alert_context.BASES[basis].rule
+            if rule in names:
+                branches.append((rule, dict(revision=revision, path=path, line=start, end_line=end, basis=basis,
+                                            content_sha256=hashlib.sha256(body).hexdigest(),
+                                            snippet="\n".join(lines[start-1:end]))))
     result = defaultdict(list)
     for (rule, family), (_, path, start, end, checksum, text) in sorted(best.items()):
         result[rule].append(dict(revision=revision, path=path, line=start, end_line=end,
                                  content_sha256=checksum, snippet=text))
+    for rule, branch in branches:
+        result[rule].append(branch)
     return dict(result)
+
+
+def selected(db, locations):
+    """Additional excerpts require an observed condition. Reuse a general excerpt if it already includes the branch."""
+    observed = set(tuple(row) for row in db.execute("SELECT DISTINCT rule,basis FROM alert_bases"))
+    for rule, sources in (locations or {}).items():
+        general = [s.copy() for s in sources if not s.get("basis")]
+        for branch in sources:
+            basis = branch.get("basis")
+            if (rule, basis) not in observed:
+                continue
+            for item in general:
+                if (item["path"] != branch["path"] or item["revision"] != branch["revision"]
+                        or item["content_sha256"] != branch["content_sha256"]):
+                    continue
+                if item["line"] <= branch["line"] and item["end_line"] >= branch["end_line"]:
+                    item["basis"] = basis
+                    break
+                if item["line"] == branch["line"]:
+                    item.update(branch)
+                    break
+            else:
+                general.append(branch.copy())
+        for item in general:
+            yield (rule, item["revision"], item["path"], item["line"], item["end_line"],
+                   item["content_sha256"], item.get("basis"))
 
 
 def locations(repo, archive, view):

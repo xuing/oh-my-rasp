@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 import re
+from typing import NamedTuple
 
 
 LABELS = {
@@ -20,6 +21,31 @@ GIT = {
     "--version": "git-version",
     "config --system --show-origin --list -z": "git-config",
     "branch --show-current": "git-branch",
+}
+
+
+class Basis(NamedTuple):
+    rule: str
+    operations: tuple
+    title: str
+    reason: str
+
+
+# Only these recorded conditions have a reviewed explanation. Never infer one
+# from an application name, a process argument, or the absence of a request.
+BASES = {
+    "script_evaluation": Basis(
+        "command_execution_exploit_primitive", (*GIT.values(), "git-directory"), "进程调用经过 Groovy",
+        "请求启动 Git 时，规则在调用栈中发现了 Groovy 类。仅凭这条记录无法判断脚本来源。"),
+    "jmx_connector_lookup": Basis(
+        "jndi_disable_all", ("local-jmx",), "JMX 连接器查询服务",
+        "规则在 RMI 查询时识别到了 JMX 连接器。这里查询的是本机管理服务。"),
+    "local_entity": Basis(
+        "xxe_protocol", ("local-entity",), "XML 引用本地文件",
+        "解析器收到指向本地文件的实体引用。此时还不能确定文件是否存在或读取成功。"),
+    "deployment_artifact": Basis(
+        "writeFile_script", ("class-file",), "准备写入部署文件",
+        "文件位置和扩展名符合部署文件的条件。这条记录不能证明类已被加载。"),
 }
 
 
@@ -66,6 +92,7 @@ def summarize(path, digest, rows, aliases):
     if not wanted:
         return []
     counts, located = Counter(), Counter()
+    bases = defaultdict(Counter)
     owners = defaultdict(set)
     checksum = hashlib.sha256()
     with path.open("rb") as stream:
@@ -82,6 +109,11 @@ def summarize(path, digest, rows, aliases):
                 continue
             key = aliases[row["rule"]], kind
             counts[key] += 1
+            basis = event["details"].get("decision_basis")
+            spec = BASES.get(basis) if isinstance(basis, str) else None
+            if (spec and key[0] == spec.rule and kind in spec.operations
+                    and re.match(r"^java(?:8|11|17)_", row["rule"])):
+                bases[key][basis] += 1
             if row["status"] == "one-output-location":
                 location, = row["locations"]
                 owners[key, location["scope"]].add((location["report_path_sha256"], location["ordinal"]))
@@ -89,7 +121,8 @@ def summarize(path, digest, rows, aliases):
     if wanted or checksum.hexdigest() != digest:
         raise ValueError("Different event stream from the archived test")
     return [dict(rule=key[0], operation=key[1], count=n, located=located[key],
-                 suites=len(owners[key, "testsuite"]), tests=len(owners[key, "testcase"]))
+                 suites=len(owners[key, "testsuite"]), tests=len(owners[key, "testcase"]),
+                 **({"bases": dict(bases[key])} if bases[key] else {}))
             for key, n in sorted(counts.items())]
 
 
@@ -112,6 +145,15 @@ def store(db, scenario, scope, selected):
         db.execute("INSERT INTO alert_contexts VALUES(?,?,?,?,?,?,?,?,?)",
                    (scenario, selected["run"], scope, row["rule"], row["operation"], row["count"],
                     row["located"], row["suites"], row["tests"]))
+        bases = row.get("bases", {})
+        if sum(bases.values()) > row["count"]:
+            raise ValueError("More conditions than recorded alerts")
+        for basis, count in bases.items():
+            spec = BASES.get(basis)
+            if not spec or spec.rule != row["rule"] or row["operation"] not in spec.operations:
+                raise ValueError("Condition does not match the recorded operation")
+            db.execute("INSERT INTO alert_bases VALUES(?,?,?,?,?,?,?)",
+                       (scenario, selected["run"], scope, row["rule"], row["operation"], basis, count))
 
 
 def describe(row):
@@ -135,3 +177,8 @@ def project(db, groups):
         groups[row["scenario"]].setdefault("alertContexts", []).append(
             dict(rule=row["rule"], scope=row["scope"], label=describe(row), count=row["occurrences"],
                  located=row["located"], suites=row["suites"], tests=row["tests"]))
+    for row in db.execute("""SELECT scenario,scope,rule,basis,SUM(occurrences) AS total FROM alert_bases
+                             GROUP BY scenario,scope,rule,basis ORDER BY scenario,rule,scope,basis"""):
+        spec = BASES[row["basis"]]
+        groups[row["scenario"]].setdefault("alertReasons", []).append(
+            dict(rule=row["rule"], scope=row["scope"], count=row["total"], title=spec.title, reason=spec.reason))

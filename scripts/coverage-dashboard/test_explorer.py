@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 import analysis_catalogue
+import alert_context
 import coverage_data
 import explorer
 import progress
@@ -133,3 +134,52 @@ class NavigationTest(unittest.TestCase):
             self.assertEqual("",progress_store.project(db)["ruleDetails"][FIRST]["code"][0]["snippet"])
             wrong = {FIRST:[source|dict(revision="9"*40)]}
             self.assertEqual("",progress_store.project(db,wrong)["ruleDetails"][FIRST]["code"][0]["snippet"])
+
+    def test_named_branches_require_a_unique_assignment_and_guard_in_the_same_method(self):
+        self.assertEqual(set(alert_context.BASES), set(rule_sources.BRANCHES))
+        for basis, (suffix, method, guard) in rule_sources.BRANCHES.items():
+            with self.subTest(basis=basis):
+                path = "java-agent/shared/src/main/java/io/ohmyrasp/agent/" + suffix
+                lines = (ROOT / path).read_text().splitlines()
+                found, = [v for v in rule_sources._branches(path, lines) if v[0] == basis]
+                _, start, end = found
+                self.assertIn(guard, lines[start-1])
+                self.assertIn('"' + basis + '"', lines[end-1])
+                for altered in (lines[:end] + [lines[end-1]] + lines[end:],
+                                lines[:end-1] + [" // " + lines[end-1]] + lines[end:],
+                                lines[:start] + ["  }"] + lines[start:]):
+                    self.assertNotIn(basis, [v[0] for v in rule_sources._branches(path, altered)])
+
+    def test_show_only_current_conditions_and_reuse_overlapping_code_without_mutating_the_cache(self):
+        data = demo()
+        rule = "command_execution_exploit_primitive"
+        data["rules"][rule] = dict(hook="command")
+        data["checkFacts"] = analysis_catalogue.checks(data["rules"])
+        path = "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportProcessNetworkHooks.java"
+        general = dict(revision="4"*40, path=path, line=10, end_line=20, content_sha256="c"*64, snippet="GENERAL")
+        condition = dict(general, line=40, end_line=46, basis="script_evaluation", snippet="CONDITION")
+        locations = {rule: [general, condition]}
+
+        def sources():
+            with closing(progress_store.build_database(data, locations=locations)) as db:
+                self.assertNotIn(b"CONDITION", db.serialize())
+                return progress_store.project(db, locations)["ruleDetails"][rule]["code"]
+
+        self.assertEqual(["GENERAL"], [s["snippet"] for s in sources()])
+        context = dict(rule=rule, operation="git-version", count=1, located=0, suites=0, tests=0,
+                       bases={"script_evaluation": 1})
+        data["builds"][BUILD][APP] = [pair(verdict="recorded-only", events=1,
+            rules=[dict(id=rule, action="log", count=1)], junitOutput=dict(contexts=[context]))]
+        self.assertEqual(["CONDITION", "GENERAL"], [s["snippet"] for s in sources()])
+        condition.update(line=11, end_line=15)
+        combined, = sources()
+        self.assertEqual("GENERAL", combined["snippet"])
+        self.assertIn("Groovy", combined["condition"])
+        self.assertEqual("script_evaluation", combined["conditionKey"])
+        condition.update(line=10, end_line=21)
+        larger, = sources()
+        self.assertEqual("CONDITION", larger["snippet"])
+        self.assertEqual(21, larger["endLine"])
+        self.assertNotIn("basis", general)
+        context.pop("bases")
+        self.assertNotIn("condition", sources()[0])

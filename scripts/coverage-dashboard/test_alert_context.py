@@ -68,3 +68,19 @@ class ContextTest(unittest.TestCase):
             row["event_line"] = 3
             with self.assertRaises(ValueError):
                 result()
+
+    def test_a_recorded_condition_is_not_inferred_from_repeated_git_calls(self):
+        records = [git("git --version", decision_basis=value) for value in
+                   ("script_evaluation", "jmx_connector_lookup", "PRIVATE", None, ["script_evaluation"])]
+        records.append(dict(records[0], algorithm="command_execution_exploit_primitive"))
+        raw = b"".join(json.dumps(record).encode() + b"\n" for record in records)
+        rows = [dict(event_line=i, rule=rec["algorithm"], action="log", status="ambiguous")
+                for i, rec in enumerate(records, 1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "events.jsonl"
+            path.write_bytes(raw)
+            aliases = {rec["algorithm"]: "command_execution_exploit_primitive" for rec in records}
+            group, = alert_context.summarize(path, hashlib.sha256(raw).hexdigest(), rows, aliases)
+        self.assertEqual(len(records), group["count"])
+        self.assertEqual({"script_evaluation": 1}, group["bases"])
+        self.assertNotIn("PRIVATE", json.dumps(group))

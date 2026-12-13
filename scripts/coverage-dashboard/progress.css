@@ -511,6 +511,8 @@
 .related-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.6; gap: 2px; }
 .related-title b { font-size: 15px; font-weight: 600; }
 .related-title small { color: var(--muted); font-size: 13px; }
+.related-title .alert-reason { margin-top: 4px; color: var(--ink); }
+.alert-reason strong { color: var(--accent-ink); }
 .related-title .connection { color: var(--accent-ink); }
 .connection .icon { width: 15px; height: 15px; vertical-align: -.18em; }
 .basis-list { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; max-width: 52%; }
@@ -587,21 +589,32 @@
 }
 .file-name a { color: #c7deff; flex: none; }
 .file-name b { color: white; margin-right: auto; }
+.source-condition { flex-basis: 100%; color: #9eead1; }
 .file-name button { min-height: 30px; color: #d4e6ff; }
 .file-name button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .file-path { flex-basis: 100%; color: #c8d6eb; font: 12px/1.5 var(--mono); word-break: break-all; }
-.source pre { padding: 13px 15px 13px 0; max-height: 32em; overflow: auto; font: 13px/1.75 var(--mono); tab-size: 4; }
+.source pre {
+  padding: 13px 15px 13px 6em;
+  max-height: 32em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.75 var(--mono);
+  tab-size: 4;
+}
 .source [data-line]::before {
   display: inline-block;
   content: attr(data-line);
   user-select: none;
   min-width: 4.5em;
+  margin-left: -5.9em;
   text-align: right;
   padding-right: 1.4em;
   color: #99adc9;
 }
 .source .keyword { color: #bcb9ff; }
 .source .literal { color: #87ead3; }
+.source .recorded-literal { background: #9eead1; color: #14243e; border-radius: 3px; font-weight: 700; }
 .source .comment { color: #b6c6df; }
 .use { display: block; }
 .use small { margin-left: 8px; color: var(--muted); font-size: 13px; }
@@ -765,7 +778,7 @@
   .jump-links button { min-height: 38px; gap: 3px; font-size: 13px; }
   .extra-tags > summary { min-height: 32px; }
   .file-name { flex-wrap: wrap; gap: 6px; }
-  .source pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 4em; }
+  .source pre { font-size: 12px; padding-left: 4em; }
   .source [data-line]::before { padding-right: .8em; min-width: 3em; margin-left: -3.8em; }
   .source-fold, .source { min-width: 0; }
   .steps li { padding-left: 31px; }

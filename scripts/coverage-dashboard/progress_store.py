@@ -410,9 +410,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
         for key, document in history:
             add_verification(db, key, document, current, binding or {}, rows, catalogue)
         explorer.populate(db, view, rows)
-        db.executemany("INSERT INTO rule_sources VALUES(?,?,?,?,?,?)", (
-            (name, s["revision"], s["path"], s["line"], s["end_line"], s["content_sha256"])
-            for name, sources in (locations or {}).items() for s in sources))
+        db.executemany("INSERT INTO rule_sources VALUES(?,?,?,?,?,?,?)", rule_sources.selected(db, locations))
         db.commit()
         return db
     except BaseException:
@@ -477,11 +475,15 @@ def project(db, locations=None):
     queue = [row[0] for row in db.execute("SELECT id FROM work_queue")]
     descriptions = {row["rule"]: dict(row) for row in db.execute("SELECT * FROM rule_details")}
     details = explorer.project(db, groups, descriptions)
-    fragments = {(rule, s["revision"], s["path"], s["line"], s["content_sha256"]): s["snippet"]
+    fragments = {(rule, s["revision"], s["path"], s["line"], s["end_line"], s["content_sha256"]): s["snippet"]
                  for rule, sources in (locations or {}).items() for s in sources}
-    for row in db.execute("SELECT * FROM rule_sources ORDER BY rule,path,line"):
-        key = tuple(row[k] for k in ("rule", "revision", "path", "line", "content_sha256"))
-        descriptions[row["rule"]]["code"].append(rule_sources.public(row, fragments.get(key)))
+    for row in db.execute("SELECT * FROM rule_sources ORDER BY rule,basis IS NULL,path,line"):
+        key = tuple(row[k] for k in ("rule", "revision", "path", "line", "end_line", "content_sha256"))
+        source = rule_sources.public(row, fragments.get(key))
+        if row["basis"]:
+            source["condition"] = alert_context.BASES[row["basis"]].title
+            source["conditionKey"] = row["basis"]
+        descriptions[row["rule"]]["code"].append(source)
     return dict(totals=totals, scenarios=groups, queue=queue, ruleDetails=descriptions, **details)
 
 

@@ -20,6 +20,16 @@ RESULTS = {"matched": "结果一致", "blocked_unexpected": "有拦截，待核�
            "no-input": "缺少数据", "unknown": "待核对"}
 
 
+def alert_details(row, rule):
+    for context in row.get("alertContexts", []):
+        if context["rule"] == rule:
+            yield "      " + context["label"]
+    for item in row.get("alertReasons", []):
+        if item["rule"] == rule:
+            scope = "（局部测试）" if item["scope"] == "components" else ""
+            yield f"      {item['title']} · {item['count']} 次{scope}　{item['reason']}"
+
+
 def tree(rows, descriptions=None):
     for row in rows:
         state = RESULTS.get(row["status"], "待核对")
@@ -51,9 +61,7 @@ def tree(rows, descriptions=None):
                           "离线检查" if evidence - {"script"} else "仅测试代码中提到")
                 yield f"    {method['operation']}　{name}（{origin}）"
                 yield "      " + method["signal"]
-                for context in row.get("alertContexts", []):
-                    if context["rule"] == name:
-                        yield "      " + context["label"]
+                yield from alert_details(row, name)
                 if actions := row.get("actions", {}).get(name):
                     labels = {"BLOCK": "拦截", "LOG": "仅告警", "MONITOR": "监控", "SUPPRESS": "不记录"}
                     decisions = {k: "或".join(labels[x] for x in items) for k, items in actions.items()}
@@ -107,15 +115,14 @@ def rule_summary(result, rule):
     yield "  " + detail["signal"]
     yield "  正常对照　" + detail["normal"]
     for point in detail["code"]:
-        yield f"  源码　{point['path']} 第 {point['line']} 至 {point['endLine']} 行"
+        condition = f"（{point['condition']}）" if point.get("condition") else ""
+        yield f"  源码{condition}　{point['path']} 第 {point['line']} 至 {point['endLine']} 行"
     for row in result["items"]:
         kinds = {item["source"] for item in row["rules"] if item["rule"] == rule}
         state = ("本版拦截" if "block" in kinds else "本版告警" if "log" in kinds else
                  "本版监控" if "monitor" in kinds else "离线检查" if kinds - {"script"} else "仅测试代码中提到")
         yield f"  {state}　{row['product']}　{row['title'] if row['title'] != row['product'] else ''}".rstrip()
-        for context in row.get("alertContexts", []):
-            if context["rule"] == rule:
-                yield "    " + context["label"]
+        yield from alert_details(row, rule)
     if result["hookUses"]:
         yield "正常应用经过同类检查位置的记录。这里不推断规则是否命中。"
         for item in result["hookUses"]:

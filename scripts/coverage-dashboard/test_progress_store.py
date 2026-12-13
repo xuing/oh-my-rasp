@@ -81,7 +81,8 @@ class ProgressTest(unittest.TestCase):
     def test_only_current_verified_alerts_have_operation_examples(self):
         data = view()
         rule = "command_execution_exploit_primitive"
-        context = dict(rule=rule, operation="git-version", count=1, located=1, suites=1, tests=0)
+        context = dict(rule=rule, operation="git-version", count=1, located=1, suites=1, tests=0,
+                       bases={"script_evaluation": 1})
         sample = pair(verdict="recorded-only", events=1, rules=[dict(id=rule, action="log", count=1)],
                       junitOutput=dict(contexts=[context]))
         runs = data["builds"][BUILD][APP] = [sample]
@@ -92,14 +93,24 @@ class ProgressTest(unittest.TestCase):
             app = result["scenarios"][SCENARIO]
             self.assertIn("查询 Git 版本", app["alertContexts"][0]["label"])
             self.assertIn("1 组测试", app["alertContexts"][0]["label"])
+            self.assertIn("Groovy", app["alertReasons"][0]["reason"])
+            self.assertEqual("script_evaluation", db.execute("SELECT basis FROM alert_bases").fetchone()[0])
             self.assertEqual(1, result["totals"]["applications"]["alerts"])
             self.assertIn("误报", app["next_step"])
+        context["bases"] = {"local_entity": 1}
+        with self.assertRaisesRegex(ValueError, "Condition does not match"):
+            read(data)
+        context["bases"] = {"script_evaluation": 2}
+        with self.assertRaisesRegex(ValueError, "More conditions"):
+            read(data)
+        context["bases"] = {"script_evaluation": 1}
         context["count"] = 2
         with self.assertRaisesRegex(ValueError, "More described"):
             read(data)
         context["count"] = 1
         runs.append(pair("20261211T130000Z-000000000002"))
         self.assertNotIn("alertContexts", read(data)["scenarios"][SCENARIO])
+        self.assertNotIn("alertReasons", read(data)["scenarios"][SCENARIO])
         runs.pop()
         sample["candidateMatched"] = False
         self.assertNotIn("alertContexts", read(data)["scenarios"][SCENARIO])
