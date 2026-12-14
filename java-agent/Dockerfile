@@ -1,6 +1,6 @@
 ARG TOMCAT_IMAGE=tomcat:11.0-jdk25
 
-FROM gradle:9.9.3-jdk25 AS build
+FROM gradle:9.9.4-jdk25 AS build
 ARG PLAYGROUND_WAR=playgrounds/jakarta/build/libs/playground-jakarta.war
 WORKDIR /workspace
 COPY --chown=gradle:gradle . .
