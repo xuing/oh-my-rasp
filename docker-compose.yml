@@ -87,7 +87,7 @@ services:
 
   clickhouse:
     logging: *default-logging
-    image: clickhouse/clickhouse-server:26.11.16.15
+    image: clickhouse/clickhouse-server:26.11.17.11
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER}
@@ -119,7 +119,7 @@ services:
 
   prometheus:
     logging: *default-logging
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
     ports:
