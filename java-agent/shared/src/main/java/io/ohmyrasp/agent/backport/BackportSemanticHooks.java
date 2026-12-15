@@ -11,7 +11,6 @@ import static io.ohmyrasp.agent.backport.BackportRequestHooks.requestUri;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.invokeServlet;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.stringValue;
 
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
 import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;

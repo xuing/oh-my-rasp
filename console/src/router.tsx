@@ -20,10 +20,11 @@ const lazy = (importer: () => Promise<Record<string, unknown>>, name: string) =>
   lazyRouteComponent(importer as never, name);
 
 function RoutePending() {
+  const t = useT();
   return (
     <div className="flex items-center gap-3 px-1 py-16 text-faint">
       <Radar className="h-5 w-5 animate-spin text-signal" />
-      <span className="eyebrow">Loading module…</span>
+      <span className="eyebrow">{t("Loading module…")}</span>
     </div>
   );
 }

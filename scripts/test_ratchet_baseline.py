@@ -185,6 +185,27 @@ class RatchetBaselineTest(unittest.TestCase):
             self.assertEqual(bool(rb.check_monotonic_against(base, {"floors": {key: actual}})), actual < 12)
         self.assertTrue(rb.check_monotonic_against(base, {}))
 
+    def test_check_monotonic_allows_superseded_facade_only_with_zero_invariant(self):
+        bp = "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java"
+        base = {"code_bytes": {bp: 19621, "other.java": 500}, "invariants": {}}
+        ok = {
+            "code_bytes": {"other.java": 500},
+            "invariants": {"backport_hooks_facade_violations": 0},
+        }
+        self.assertEqual(rb.check_monotonic_against(base, ok), [])
+        missing_inv = {"code_bytes": {"other.java": 500}, "invariants": {}}
+        self.assertEqual(len(rb.check_monotonic_against(base, missing_inv)), 1)
+        relaxed_inv = {
+            "code_bytes": {"other.java": 500},
+            "invariants": {"backport_hooks_facade_violations": 1},
+        }
+        self.assertEqual(len(rb.check_monotonic_against(base, relaxed_inv)), 1)
+        dropped_other = {
+            "code_bytes": {},
+            "invariants": {"backport_hooks_facade_violations": 0},
+        }
+        self.assertEqual(len(rb.check_monotonic_against(base, dropped_other)), 1)
+
     def test_live_repo_ratchets_are_green(self):
         import json
         baseline = json.loads(rb.RATCHETS_FILE.read_text(encoding="utf-8"))

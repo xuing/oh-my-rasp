@@ -158,7 +158,7 @@ final class Java8RaspHooksTest {
     System.setProperty("ohmyrasp.java8.log", log.toString());
     final ProcessBuilder command = new ProcessBuilder("sh", "-c", "cat /etc/shadow");
     final java.lang.reflect.Field loggedAt =
-        io.ohmyrasp.agent.backport.BackportHooks.class.getDeclaredField("LAST_LOGGED_AT");
+        Class.forName("io.ohmyrasp.agent.backport.BackportEventWriter").getDeclaredField("LAST_LOGGED_AT");
     loggedAt.setAccessible(true);
     // A background worker of its own: it never enters a servlet request.
     final Throwable[] failure = new Throwable[1];

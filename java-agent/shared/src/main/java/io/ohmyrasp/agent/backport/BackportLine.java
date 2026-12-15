@@ -94,7 +94,7 @@ public abstract class BackportLine {
     initialise(
         RuleIds.class,
         RuleTimer.class,
-        BackportHooks.Finding.class,
+        Finding.class,
         JavacInputs.class,
         JavacInputs.RequestRead.class,
         BackportEventWriter.class,

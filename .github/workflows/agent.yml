@@ -23,6 +23,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test offline coverage evidence handling
         run: python3 -m unittest discover -s java-agent/scripts/evidence -p 'test_*.py'
+      - name: Check acceptance scripts build through the shared helper
+        run: python3 java-agent/scripts/check-acceptance-build.py
+      - name: Check Java agent layout rules
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s java-agent/scripts -p 'test_check_agent_rules.py'
+          python3 java-agent/scripts/check-agent-rules.py
       - name: Test the probe registry
         run: python3 -m unittest discover -s java-agent/probes -p 'test_*.py'
       - name: Check the rule-case files against the catalogue and the uncovered list

@@ -23,9 +23,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.*;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
@@ -36,6 +33,11 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Process launch, JNDI, HTTP/SSRF transport, and Base64 hooks for the backport lines. */
 final class BackportProcessNetworkHooks {
+  static final Pattern REMOTE_JNDI_LOOKUP =
+      Pattern.compile(
+          "(?is)^(?:(ldap|ldaps|rmi|iiop|iiopname|corbaname|corbaloc|dns|nis)://[^\\s\\u0000]{1,2048}"
+              + "|(dns|iiopname):[^/\\s\\u0000][^\\s\\u0000]{0,2047})");
+
   private static final int ORD_COMMAND_EXPLOIT =
       RuleIds.ordinalOf("command_execution_exploit_primitive");
   private static final int ORD_JNDI_DISABLE_ALL = RuleIds.ordinalOf("jndi_disable_all");

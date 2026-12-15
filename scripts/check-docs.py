@@ -664,7 +664,7 @@ def check_doc_word_budgets(problems: list[str]) -> None:
         words = len(read(rel).split())
         if words > budget:
             problems.append(
-                f"budget: {rel} has {words} words (budget {budget}); move subsystem detail into docs/subsystems/ and link")
+                f"budget: {rel} has {words} words (budget {budget}); trim redundant prose and link to sources of truth")
 
 
 def main() -> int:

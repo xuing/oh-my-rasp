@@ -56,26 +56,26 @@ public final class OhMyRaspHooks {
 
   // ---- HTTP request lifecycle, admission, body capture, and response inspection ----
 
-  public static void enterHttpRequest(Object r, Object s) { if (inactive()) return; RequestHooks.enterHttpRequest(r, s, false); }
-  public static boolean admitServletRequest(Object r, Object s) { if (inactive()) return true; return RequestHooks.admitServletRequest(r, s, false); }
-  public static boolean admitServletRequest(Object r, Object s, boolean g) { if (inactive()) return true; return RequestHooks.admitServletRequest(r, s, g); }
+  public static void enterHttpRequest(Object request, Object response) { if (inactive()) return; RequestHooks.enterHttpRequest(request, response, false); }
+  public static boolean admitServletRequest(Object request, Object response) { if (inactive()) return true; return RequestHooks.admitServletRequest(request, response, false); }
+  public static boolean admitServletRequest(Object request, Object response, boolean genericService) { if (inactive()) return true; return RequestHooks.admitServletRequest(request, response, genericService); }
 
-  public static void beforeSyntheticHttpRequest(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h) { if (inactive()) return; RequestHooks.beforeSyntheticHttpRequest(m, u, q, p, h); }
-  public static void beforeSyntheticHttpRequestWithBody(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, String b) { if (inactive()) return; RequestHooks.beforeSyntheticHttpRequestWithBody(m, u, q, p, h, b); }
-  public static void beforeSyntheticJaasConfig(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, String b, Object c, String mech) { if (inactive()) return; }
-  public static void beforeSyntheticJwtVerificationFailure(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, String mech, String ex, String msg) { if (inactive()) return; RequestHooks.beforeSyntheticJwtVerificationFailure(m, u, q, p, h, mech, ex, msg); }
-  public static void beforeServletIncludeAttributes(Map<String, String> a, List<String> s) { if (inactive()) return; RequestHooks.beforeServletIncludeAttributes(a, s); }
-  public static void beforeSyntheticServletIncludeAttributes(String m, String u, String q, Map<String, List<String>> p, Map<String, String> h, Map<String, String> a, List<String> s) { if (inactive()) return; RequestHooks.beforeSyntheticServletIncludeAttributes(m, u, q, p, h, a, s); }
-  public static void beforeSparkSubmitDispatch(boolean c, Object r, Class<?> a) { if (inactive()) return; RequestHooks.beforeSparkSubmitDispatch(c, r, a); }
-  public static void afterYarnSubmitPrepared(Object p, Object r, Class<?> a) { if (inactive()) return; RequestHooks.afterYarnSubmitPrepared(p, r, a); }
-  public static void beforeRemoteJobSubmission(String m, String d) { if (inactive()) return; RequestHooks.beforeRemoteJobSubmission(m, d); }
-  public static Object beforeParameterAccess(Object r) { if (inactive()) return null; return RequestHooks.beforeParameterAccess(r); }
-  public static void afterParameterAccess(Object t) { if (t == null) return; RequestHooks.afterParameterAccess(t); }
-  public static void afterParameterAccess(Object t, Object result) { if (t == null) return; RequestHooks.afterParameterAccess(t, result); }
-  public static void afterParameterAccessExceptionally(Object t) { if (t == null) return; RequestHooks.afterParameterAccessExceptionally(t); }
+  public static void beforeSyntheticHttpRequest(String method, String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers) { if (inactive()) return; RequestHooks.beforeSyntheticHttpRequest(method, uri, query, parameters, headers); }
+  public static void beforeSyntheticHttpRequestWithBody(String method, String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers, String body) { if (inactive()) return; RequestHooks.beforeSyntheticHttpRequestWithBody(method, uri, query, parameters, headers, body); }
+  public static void beforeSyntheticJaasConfig(String method, String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers, String body, Object config, String mechanism) { if (inactive()) return; }
+  public static void beforeSyntheticJwtVerificationFailure(String method, String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers, String mechanism, String exceptionClass, String message) { if (inactive()) return; RequestHooks.beforeSyntheticJwtVerificationFailure(method, uri, query, parameters, headers, mechanism, exceptionClass, message); }
+  public static void beforeServletIncludeAttributes(Map<String, String> attributes, List<String> stackClassNames) { if (inactive()) return; RequestHooks.beforeServletIncludeAttributes(attributes, stackClassNames); }
+  public static void beforeSyntheticServletIncludeAttributes(String method, String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers, Map<String, String> attributes, List<String> stackClassNames) { if (inactive()) return; RequestHooks.beforeSyntheticServletIncludeAttributes(method, uri, query, parameters, headers, attributes, stackClassNames); }
+  public static void beforeSparkSubmitDispatch(boolean creation, Object request, Class<?> requestApi) { if (inactive()) return; RequestHooks.beforeSparkSubmitDispatch(creation, request, requestApi); }
+  public static void afterYarnSubmitPrepared(Object prepared, Object request, Class<?> requestApi) { if (inactive()) return; RequestHooks.afterYarnSubmitPrepared(prepared, request, requestApi); }
+  public static void beforeRemoteJobSubmission(String mechanism, String descriptor) { if (inactive()) return; RequestHooks.beforeRemoteJobSubmission(mechanism, descriptor); }
+  public static Object beforeParameterAccess(Object request) { if (inactive()) return null; return RequestHooks.beforeParameterAccess(request); }
+  public static void afterParameterAccess(Object token) { if (token == null) return; RequestHooks.afterParameterAccess(token); }
+  public static void afterParameterAccess(Object token, Object result) { if (token == null) return; RequestHooks.afterParameterAccess(token, result); }
+  public static void afterParameterAccessExceptionally(Object token) { if (token == null) return; RequestHooks.afterParameterAccessExceptionally(token); }
   public static void exitHttpRequest() { if (inactive()) return; RequestHooks.exitHttpRequest(); }
-  public static Object enterBodyRead(Object s) { if (inactive()) return null; return RequestHooks.enterBodyRead(s); }
-  public static Object enterBodyRead(Object s, Buffer b) { if (inactive()) return null; return RequestHooks.enterBodyRead(s, b); }
+  public static Object enterBodyRead(Object source) { if (inactive()) return null; return RequestHooks.enterBodyRead(source); }
+  public static Object enterBodyRead(Object source, Buffer buffer) { if (inactive()) return null; return RequestHooks.enterBodyRead(source, buffer); }
 
   public static void abortBodyRead() { if (inactive()) return; RequestHooks.abortBodyRead(); }
   public static void exitBodyRead(int result, Object token) { if (inactive()) return; RequestHooks.exitBodyRead(result, token); }
@@ -145,20 +145,19 @@ public final class OhMyRaspHooks {
 
   public static void beforeSpringProcessStart(ProcessBuilder builder) { if (inactive()) return; ProcessHooks.beforeSpringProcessStart(builder); }
   public static void beforeProcessLaunch(String[] argv) { if (inactive()) return; ProcessHooks.beforeProcessLaunch(argv); }
-  public static void beforeProcessEnv(Map<?, ?> e) { if (inactive()) return; ProcessHooks.beforeProcessEnv(e); }
+  public static void beforeProcessEnv(Map<?, ?> environment) { if (inactive()) return; ProcessHooks.beforeProcessEnv(environment); }
 
-  public static void beforeProcessBuilderStart(ProcessBuilder b) {
+  public static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
     if (inactive()) return;
-    if (HookEmission.detectionDisabled()) return;
-    beforeProcessBuilderStart(b, HookSupport.stackTraceClassNames());
+    ProcessHooks.beforeProcessBuilderStart(processBuilder);
   }
 
-  public static void beforeProcessBuilderStart(ProcessBuilder b, List<String> s) {
+  public static void beforeProcessBuilderStart(ProcessBuilder processBuilder, List<String> stackClassNames) {
     if (inactive()) return;
-    ProcessHooks.beforeProcessBuilderStart(b, s);
+    ProcessHooks.beforeProcessBuilderStart(processBuilder, stackClassNames);
   }
 
-  public static void beforeRuntimeExecString(String c) { if (inactive()) return; ProcessHooks.beforeRuntimeExecString(c); }
+  public static void beforeRuntimeExecString(String command) { if (inactive()) return; ProcessHooks.beforeRuntimeExecString(command); }
   public static void beforeRuntimeExecArray(String[] c) { if (inactive()) return; ProcessHooks.beforeRuntimeExecArray(c); }
   public static void beforeWebshellCommand(String command) { if (inactive()) return; ProcessHooks.beforeWebshellCommand(command); }
   public static void beforeWebshellLdPreload(String name, String value) { if (inactive()) return; ProcessHooks.beforeWebshellLdPreload(name, value); }
@@ -171,7 +170,7 @@ public final class OhMyRaspHooks {
   }
 
   public static void beforeSql(String query) { if (inactive()) return; SqlHooks.beforeSql(null, query); }
-  public static void beforeSql(Object jdbcReceiver, String query) { if (inactive()) return; if (jdbcReceiver != null) SqlHooks.beforeSql(jdbcReceiver, query); }
+  public static void beforeSql(Object jdbcReceiver, String query) { if (inactive()) return; SqlHooks.beforeSqlWithReceiver(jdbcReceiver, query); }
 
   public static void beforeBase64Decode(byte[] src, int sp, int sl, boolean isURL, boolean isMIME) {
     if (inactive()) return;

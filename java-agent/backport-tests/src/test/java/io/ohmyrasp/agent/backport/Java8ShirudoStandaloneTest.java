@@ -921,7 +921,8 @@ final class Java8ShirudoStandaloneTest {
         jar.close();
       }
     }
-    assertTrue(expected.contains(BackportHooks.class.getName() + "$Finding"), expected.toString());
+    assertTrue(expected.contains(Finding.class.getName()), expected.toString());
+    assertTrue(expected.contains(BackportRequestHooks.class.getName() + "$RequestSnapshot"), expected.toString());
     expected.add(Java8RaspHooks.class.getName());
     expected.add(Java8RaspBlockException.class.getName());
     expected.add(Java8RaspLine.class.getName());

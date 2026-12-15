@@ -183,6 +183,21 @@ class RegistryTest(unittest.TestCase):
             named = re.findall(r"probes/([a-z0-9-]+)/check\.py", workflow.read_text())
             self.assertEqual(named, [], f"{workflow.name} calls probes directly; use probes/run.py")
 
+    def test_scripts_run_probes_through_the_registry(self):
+        # A script that names a probe's check.py has a second registry to forget, just like a workflow.
+        # scripts/coverage-dashboard/rule_retention.py hashes probe files for provenance and never runs them.
+        provenance_only = {Path("scripts/coverage-dashboard/rule_retention.py")}
+        for base in (JAVA_AGENT.parent / "scripts", JAVA_AGENT / "scripts"):
+            for script in sorted(p for p in base.rglob("*") if p.is_file()):
+                if "__pycache__" in script.parts or script.suffix == ".pyc" or script.name.startswith("test_"):
+                    continue
+                rel = script.relative_to(JAVA_AGENT.parent)
+                if rel in provenance_only:
+                    continue
+                text = script.read_text(errors="ignore")
+                named = re.findall(r"probes/([a-z0-9-]+)/check\.py", text)
+                self.assertEqual(named, [], f"{rel} calls probes directly; use probes/run.py")
+
 
 if __name__ == "__main__":
     unittest.main()

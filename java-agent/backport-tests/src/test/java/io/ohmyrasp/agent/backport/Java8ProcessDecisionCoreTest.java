@@ -82,8 +82,8 @@ final class Java8ProcessDecisionCoreTest {
     assertDoesNotThrow(() -> Java8RaspHooks.beforeRuntimeExecArray(new String[] {"cat", "/etc/passwd"}));
     assertFalse(Files.exists(events), "disabled command_common must not emit command_arguments events");
 
-    BackportHooks.Finding springRemoteInit =
-        new BackportHooks.Finding(
+    Finding springRemoteInit =
+        new Finding(
             "java8_command_execution_exploit_primitive",
             95,
             "Spring remote bean init process launch",

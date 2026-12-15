@@ -26,7 +26,7 @@ Versions are pinned in `console/package.json` and `console/Dockerfile`:
 - **Application-centric scope**: `src/lib/app-context.ts` stores the active `applicationId` and optional `environmentId` across reloads so views stay scoped to one application.
 - **Lazy-loaded routes and error boundary**: `src/router.tsx` splits each route into its own chunk and wraps the root route in `RootErrorBoundary` so a malformed API record or render error does not blank the entire application.
 - **Role guard**: routes under `appLayout` require a session token (`authToken()`); `/access` additionally requires `isPrivileged()` (`admin` or `security_engineer` in `src/lib/session.ts`).
-- **i18n & themes**: English-as-key translations live in `src/i18n/messages.ts` (`zh` and `ja`), and dark/light CSS variables live in `src/styles.css` (`@theme` dark default, `:root.light` overrides). All contributor rules live in [`../console/CONVENTIONS.md`](../console/CONVENTIONS.md).
+- **i18n & themes**: English-as-key translations live in `src/i18n/messages.ts` (`zh` and `ja`), and dark/light CSS variables live in `src/styles.css` (`@theme` dark default, `:root.light` overrides). Enforced by [`../console/eslint-rules/conventions.js`](../console/eslint-rules/conventions.js) and `npm run i18n:check`.
 
 ## Screens
 
@@ -125,7 +125,7 @@ console/
 
 ## Related Documentation
 
-- [Console Conventions](../console/CONVENTIONS.md): mandatory i18n and semantic theming rules
+- [Console convention lint rules](../console/eslint-rules/conventions.js): enforced i18n and semantic theming checks
 - [Architecture](architecture.md): how the console connects to the Go API and storage layer
 - [API Reference](api-reference.md): REST endpoints consumed by the console
 - [Getting Started](getting-started.md): starting the full stack locally

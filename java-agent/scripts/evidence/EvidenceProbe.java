@@ -135,11 +135,20 @@ public final class EvidenceProbe {
 
   /** A pattern of the line's hooks class, or of the shared backport decisions once they moved there. */
   private static java.util.regex.Pattern pattern(Class<?> hooks, String name) throws Exception {
-    java.lang.reflect.Field field;
+    java.lang.reflect.Field field = null;
     try {
       field = hooks.getDeclaredField(name);
     } catch (NoSuchFieldException moved) {
-      field = Class.forName("io.ohmyrasp.agent.backport.BackportHooks").getDeclaredField(name);
+      for (String owner : new String[] {
+          "io.ohmyrasp.agent.backport.BackportProcessNetworkHooks",
+          "io.ohmyrasp.agent.backport.BackportHooks"}) {
+        try {
+          field = Class.forName(owner).getDeclaredField(name);
+          break;
+        } catch (ClassNotFoundException | NoSuchFieldException ignored) {
+        }
+      }
+      if (field == null) throw moved;
     }
     field.setAccessible(true);
     return (java.util.regex.Pattern) field.get(null);
