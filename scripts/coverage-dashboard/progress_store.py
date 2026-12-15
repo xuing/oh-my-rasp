@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 
 import alert_context
+import application_diagnostics
 import junit_failures
 import stages
 import explorer
@@ -121,7 +122,10 @@ def application(rows, samples, layer, history):
     previous = (row.get("failureCounts") or {}).get("previous", {})
     if reads and history.get("localDifferent"):
         status = "changed"
-        label = f"健康检查读取请求路径的次数从 {reads['expected']} 次增加到 {reads['actual']} 次。"
+        change = "增加" if reads["actual"] > reads["expected"] else "减少"
+        label = f"健康检查读取请求路径的次数从 {reads['expected']} 次{change}到 {reads['actual']} 次。"
+        if reads["actual"] == reads["expected"] + 1:
+            label += "应用选好路由后仍能改写路径，防护会在进入业务前再读一次。"
     elif previous.get("skipped") and not previous.get("passed"):
         label = f"开启防护后失败的测试里，有 {previous['skipped']} 项在关闭防护时被跳过。"
     elif status == "changed":
@@ -134,7 +138,7 @@ def application(rows, samples, layer, history):
             label = f"关闭防护时有 {before} 项失败" if before else "关闭防护时没有失败记录"
             label += f"，开启后有 {after} 项失败。"
     elif status == "baseline":
-        label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败。需要先确认测试环境。"
+        label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败。"
     elif status == "review" and row.get("failed") and row.get("baseFailed") == row["failed"]:
         label = f"两组各有 {row['failed']} 项失败。"
         if row.get("verdict") == "different-failure-messages":
@@ -352,7 +356,7 @@ def _running(items, changes):
     return "protected" if item.get("baseline") is not None else "queued"
 
 
-def build_database(view, activity=None, phases=(), history=(), binding=None, locations=None):
+def build_database(view, activity=None, phases=(), history=(), binding=None, locations=None, diagnostics=()):
     """The database is a rebuildable index. Original files remain the source of each measurement."""
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
@@ -493,6 +497,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                 task = "补齐测试环境" if boundary else "先完成一次全流程测试并保存数据"
             db.execute("UPDATE scenarios SET next_step=? WHERE id=?", (task, key))
         db.executemany("INSERT INTO phases VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", phases)
+        application_diagnostics.store(db, diagnostics)
         for key, document in history:
             add_verification(db, key, document, current, binding or {}, rows, catalogue)
         explorer.populate(db, view, rows)
@@ -602,6 +607,8 @@ def project(db, locations=None):
         title = "完整对比" if scope == "full" else "局部测试"
         item["limitations"].append(f"{title}中有 {methods} 项测试重试后通过。"
                                    f"关闭防护时重试 {before} 次，开启后重试 {after} 次。原始记录包含每次尝试。")
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 14:
+        application_diagnostics.project(db, groups)
     for item in db.execute("""SELECT scenario,checked_utc,question,rule,seconds,case_count,stage,stage_status,result
                               FROM latest_checks_by_question ORDER BY scenario,seq"""):
         row = groups[item["scenario"]]

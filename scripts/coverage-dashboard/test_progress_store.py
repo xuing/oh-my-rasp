@@ -98,7 +98,12 @@ class ProgressTest(unittest.TestCase):
         data["handoffCases"] = {BUILD: {APP: dict(localDifferent=1)}}
         row = read(data)["scenarios"][SCENARIO]
         self.assertIn("1 次增加到 2 次", row["note"])
+        self.assertIn("再读一次", row["note"])
         self.assertIn("未按计划加载", row["note"])
+        data["layerReports"][BUILD]["rows"][SCENARIO]["uriReads"] = dict(expected=2, actual=1)
+        other = read(data)["scenarios"][SCENARIO]["note"]
+        self.assertIn("2 次减少到 1 次", other)
+        self.assertNotIn("再读一次", other)
 
     def test_failed_subset_command_is_not_cleared_by_an_unrelated_clean_test_run(self):
         data = view()

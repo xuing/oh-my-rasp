@@ -21,6 +21,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 import project_storage
+import application_diagnostics
+import handoff_outcomes
 import progress_store
 import rule_sources
 
@@ -78,12 +80,15 @@ class Snapshots:
         self.fingerprint = None
         self.snapshot = None
         self.stale = False
+        self.diagnostics = handoff_outcomes.Handoff(application_diagnostics.read)
 
     def check_inputs(self, build):
         files = progress_store.verification_files(self.data.archive, build)
         marks = [stamp(path) for path in files]
         if build:
             marks.append(stamp(self.data.archive / "candidates" / ("sha256-" + build) / "build.json"))
+            marks.extend(stamp(p) for p in application_diagnostics.pointers(self.data.archive, build))
+            marks.extend(stamp(p) for p in sorted(self.diagnostics.watched))
         activity = progress_store.guest_activity(self.data.archive, build)
         marks.append(("guest-activity", tuple(sorted((k, v["phase"]) for k,v in activity.items()))))
         return files, marks, activity
@@ -115,12 +120,17 @@ class Snapshots:
         if current != self.current:
             files, marks, activity = self.check_inputs(current)
         history = progress_store.read_verifications(files)
+        pointers = application_diagnostics.pointers(self.data.archive, current)
+        controls, invalid = self.diagnostics.collect([p for p in pointers if p.is_file()], self.data.archive, stamp)
+        if invalid:
+            view["warnings"].append("有补充实验与原始记录不符，已保留应用测试结果。")
         locations = rule_sources.locations(self.data.repo, self.data.archive, view)
         revisions = {row["revision"] for fragments in locations.values() for row in fragments}
         if len(revisions) == 1:
             view["measuredRevision"] = revisions.pop()
         with closing(progress_store.build_database(view, activity=activity, phases=phases, history=history,
-                                                   binding=self.data.publication, locations=locations)) as db:
+                                                   binding=self.data.publication, locations=locations,
+                                                   diagnostics=controls.values())) as db:
             view["progress"] = progress_store.project(db, locations)
             database = db.serialize() if self.database else None
         view.pop("checkFacts", None)

@@ -1,0 +1,187 @@
+"""Link independently checked controls to the selected full application run, without changing its verdict."""
+import hashlib
+import json
+import math
+import re
+from typing import NamedTuple
+
+from handoff_outcomes import RUN, SHA
+
+ARMS = ("baseline", "block")
+REPORTS = ("application-diagnostics", "git-process-observations")
+
+# All text is owned by the view. Only measured numbers, never test parameters,
+# host names, commands or raw exception messages, are eligible for substitution.
+MESSAGES = {
+    "local-resolution": "隔离复测时，两组都无法解析域名。将域名指向本机测试服务后，两组都通过。",
+    "merge-tool": "单独复测时，两组都找不到合并工具。配置工具后，两组都在启动工具前按预期取消。",
+    "concurrent-read": "并发读取测试各复测 {trials} 次，关闭防护时失败 {baseline} 次，开启后失败 {protected} 次。",
+    "database-start": "关闭防护时，测试日志记录了 SQL Server 启动失败。另有 {ports} 项在容器启动前读取端口。",
+    "query-timing": "两次查询相隔 {baseline} 毫秒，期间垃圾回收暂停了约 {pause} 毫秒。"
+                    "开启防护后相隔 {protected} 毫秒。默认缓存时间为 {delay} 毫秒，尚不能确认缓存是否因此过期。",
+    "class-cache": "单独复测时，首次写入 {modules} 个模块的缓存触发了告警，重复读取没有新增告警。两组文件内容一致。",
+    "entity-reference": "用相同的本地文件引用单独检查，{environments} 种 Java 组合都只告警。检查没有打开文件。",
+    "git-gradle": "两组都记录到 {queries} 次 Gradle 查询 Git。每条告警在对应时间内都只有一条匹配记录。",
+    "git-ambiguous": "两组各有 {queries} 次 Git 查询经过 Groovy。时间相近的记录有多条，无法逐条对应告警。",
+    "git-unrecorded": "两组的 JVM 记录都没有采集进程启动事件，无法用它们定位这些 Git 查询的调用来源。",
+}
+
+
+def require(ok):
+    if not ok:
+        raise ValueError("Unbound application diagnostic")
+
+
+class Diagnostic(NamedTuple):
+    app: str
+    run: str
+    manifest: str
+    report: str
+    kind: str
+    metrics: dict
+    failures: dict
+    alerts: dict
+
+
+def pointers(archive, build):
+    if not build or not SHA.fullmatch(build):
+        return []
+    checks = archive / "candidates" / ("sha256-" + build) / "checks"
+    return [checks / name / "current" for name in REPORTS]
+
+
+def count(n):
+    require(type(n) is int and 0 <= n < 2**31)
+    return n
+
+
+def controls(name, row):
+    """Accept only complete comparisons with their negative controls."""
+    if name == "vertx":
+        require(row["conditions"] == {mode + "-" + arm: outcome
+                for mode, outcome in (("loopback", "passed"), ("unmapped", "no-resolution")) for arm in ARMS})
+        yield "local-resolution", {}, {(a, "name-resolution"): 1 for a in ARMS}, {}
+    elif name == "jgit":
+        require(row["prompt"]["outcomes"] == {mode + "-" + arm: outcome
+                for mode, outcome in (("available", "CANCELLED_BEFORE_EXECUTION"),
+                                      ("absent", "NO_CONFIGURED_TOOL")) for arm in ARMS})
+        trials = row["repeats"]
+        before, after = [count(trials[a].get("assertion", 0)) for a in ARMS]
+        totals = [sum(count(n) for n in trials[a].values()) for a in ARMS]
+        require(0 < totals[0] == totals[1] and all(set(trials[a]) <= {"passed", "assertion"} for a in ARMS))
+        yield "merge-tool", {}, {(a, "no-merge-tool"): 1 for a in ARMS}, {}
+        yield "concurrent-read", dict(trials=totals[0], baseline=before, protected=after), {
+            (a, "assertion"): 1 for a in ARMS}, {}
+    elif name == "quartz":
+        before, after = (row["observations"][a] for a in ARMS)
+        ports = count(before["causes"]["mapped-port-before-start"])
+        require(ports and count(before["confirmed_startup_traces"]) == 1
+                and before["causes"] == {"mapped-port-before-start": ports, "sql-server-startup-exit-1": 1}
+                and count(before["failed"]) == ports + 1 and count(after["failed"]) == 0)
+        yield "database-start", dict(ports=ports), {
+            ("baseline", "sql-server-startup"): 1, ("baseline", "port-before-start"): ports}, {}
+    elif name == "solr":
+        before, after = (row["arms"][a] for a in ARMS)
+        pause = before["gc_overlap_ms"]
+        require(before["status"] == "failed" and after["status"] == "passed"
+                and type(pause) in (int, float) and math.isfinite(pause)
+                and 0 < pause <= count(before["query_interval_ms"]))
+        yield "query-timing", dict(baseline=before["query_interval_ms"], protected=count(after["query_interval_ms"]),
+                                   pause=round(pause), delay=count(row["default_delay_ms"])), {
+            ("baseline", "assertion"): 1}, {}
+    elif name == "openmrs":
+        labels = row["original"]
+        require(labels and not row["alerts"]["baseline"] and count(row["checks_per_arm"]) == len(labels) * 2
+                and row["alerts"]["block"] == dict.fromkeys(labels, 1))
+        yield "class-cache", dict(modules=len(labels)), {}, {"class-file": sum(count(n) for n in labels.values())}
+    elif name == "tika":
+        require(count(row["packages"]) > 0 and SHA.fullmatch(row["input_sha256"]))
+        yield "entity-reference", dict(environments=row["packages"]), {}, {"local-entity": 1}
+
+
+def git_controls(row):
+    alerts = row["alerts"]
+    require(alerts and set(alerts) <= {"git-config", "git-version"})
+    total = sum(count(n) for n in alerts.values())
+    require(total and sum(count(n) for n in row["associations"].values()) == total)
+    arms = [row["arms"][a] for a in ARMS]
+    if row["associations"] == {"unique-temporal-match": total}:
+        require(all(a["roles"] == {"gradle": total} and a["all_queries"] == alerts for a in arms))
+        yield "git-gradle", dict(queries=total), {}, alerts
+    elif row["associations"] == {"ambiguous": total}:
+        require(all(a["stack_families"]["groovy"] == total and
+                    {k: v.get("script_evaluation", 0) for k, v in a["stack_results"].items()} == alerts for a in arms))
+        yield "git-ambiguous", dict(queries=total), {}, alerts
+    elif row["associations"] == {"no-matching-observation": total}:
+        require(all(set(a["recordings"]) == {"False"} and count(a["recordings"]["False"]) > 0
+                    and not a["observations"] for a in arms))
+        yield "git-unrecorded", {}, {}, alerts
+
+
+def read(pointer, archive, track):
+    """Read only a published report. Replacing the pointer or a source run invalidates the cached view."""
+    def raw(path):
+        track(path)
+        require(not path.is_symlink() and path.resolve().is_relative_to(archive.resolve()))
+        return path.read_bytes()
+
+    key = raw(pointer).decode("ascii").strip()
+    require(SHA.fullmatch(key))
+    data = raw(pointer.with_name(key + ".json"))
+    require(hashlib.sha256(data).hexdigest() == key)
+    doc = json.loads(data)
+    is_git = pointer.parent.name == "git-process-observations"
+    build = doc["build" if is_git else "candidate_sha256"]
+    require(pointer in pointers(archive, build) and doc["schema"] == (3 if is_git else 2))
+    result = []
+    for app, row in doc["applications"].items():
+        run = row["run"]
+        require(re.fullmatch("[a-z0-9][a-z0-9._-]*", app) and RUN.fullmatch(run))
+        source = raw(archive / "jvm-evidence" / run / "run.json")
+        stamp = hashlib.sha256(source).hexdigest()
+        meta = json.loads(source)
+        require(meta["state"] == "complete" and meta["agent_sha256"] == build
+                and app in meta["selected_apps"] and set(ARMS) <= set(meta["selected_arms"]))
+        if is_git:
+            require(all(meta["phases"][app + "/" + arm]["files_sha256"] == row["arms"][arm]["phase"]
+                        for arm in ARMS))
+            observations = git_controls(row)
+        else:
+            require(doc["manifests"][app] == stamp)
+            observations = controls(app, row)
+        result.extend(Diagnostic(app, run, stamp, key, *item) for item in observations)
+    return (build, pointer.parent.name), result
+
+
+def store(db, reports):
+    for report in reports:
+        for item in report:
+            key = "app-" + item.app
+            # The two indexed arms, the selected attempt and the original failure or
+            # alert counts must agree. Never borrow a control from a previous retry.
+            valid = db.execute("""
+                SELECT COUNT(*) FROM experiments e JOIN phases p USING(run)
+                WHERE e.scenario=? AND e.run=? AND e.scope='full' AND e.verified AND e.selected
+                  AND p.app=? AND p.manifest=? AND e.blocks=0 AND (
+                    (p.arm='baseline' AND p.tests=e.baseline_tests AND p.failed=e.baseline_failed) OR
+                    (p.arm='block' AND p.tests=e.protected_tests AND p.failed=e.protected_failed
+                        AND p.event_count=e.events AND p.jvm_starts=e.starts AND p.blocks=e.blocks))
+            """, (key, item.run, item.app, item.manifest)).fetchone()[0]
+            if valid != 2:
+                continue
+            args = (key, item.run)
+            failures = {(a, k): n for a, k, n in db.execute(
+                "SELECT arm,category,occurrences FROM test_failures WHERE scenario=? AND run=? AND scope='full'", args)}
+            alerts = dict(db.execute("""
+                SELECT operation,SUM(occurrences) FROM alert_contexts
+                WHERE scenario=? AND run=? AND scope='full' GROUP BY operation""", args))
+            if item.failures.items() <= failures.items() and item.alerts.items() <= alerts.items():
+                db.execute("INSERT INTO application_diagnostics VALUES(?,?,'full',?,?,?)",
+                           (*args, item.kind, json.dumps(item.metrics, sort_keys=True), item.report))
+
+
+def project(db, groups):
+    for key, kind, values in db.execute("SELECT scenario,kind,metrics FROM application_diagnostics ORDER BY scenario,kind"):
+        metrics = json.loads(values)
+        if kind in MESSAGES and all(type(n) is int for n in metrics.values()):
+            groups[key]["limitations"].append(MESSAGES[kind].format(**metrics))

@@ -1,0 +1,144 @@
+"""A control explains one measured outcome. It must not count as a new application test."""
+from contextlib import closing
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import application_diagnostics as controls
+from coverage_data import stamp
+from handoff_outcomes import Handoff
+import progress
+import progress_store
+from test_progress_store import BUILD, RUN, pair
+
+
+def put(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(value).encode()
+    path.write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
+class DiagnosticTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.archive = Path(temp.name)
+        self.pointer, self.git = controls.pointers(self.archive, BUILD)
+        self.run = self.archive / "jvm-evidence" / RUN / "run.json"
+        self.manifest = put(self.run, dict(agent_sha256=BUILD, state="complete",
+                                           selected_apps=["vertx"], selected_arms=["baseline", "block"]))
+        self.phases = [(RUN, "vertx", arm, 4, 5, 4, 1, 0, int(arm == "block"),
+                        0, 0, 2, 1, "private-image", self.manifest) for arm in controls.ARMS]
+        self.entry = dict(run=RUN, conditions={mode + "-" + arm: outcome
+                          for mode, outcome in (("loopback", "passed"), ("unmapped", "no-resolution"))
+                          for arm in controls.ARMS}, unused="PRIVATE_PARAMETER")
+        self.document = dict(candidate_sha256=BUILD, schema=2, applications=dict(vertx=self.entry),
+                             manifests=dict(vertx=self.manifest))
+        self.row = pair(failed=1, baseFailed=1, verdict="shared-failures",
+                        failureCounts={a: {"name-resolution": 1} for a in controls.ARMS})
+        self.view = dict(default=BUILD, builds={BUILD: {"vertx": [self.row]}},
+                         apps=["vertx"], updated="2026-12-12T00:00:00+00:00")
+        self.reports = Handoff(controls.read)
+        self.publish(self.pointer, self.document)
+
+    def publish(self, pointer, doc):
+        tmp = pointer.with_name("next")
+        digest = put(tmp, doc)
+        self.record = pointer.with_name(digest + ".json")
+        tmp.replace(self.record)
+        pointer.write_text(digest + "\n")
+
+    def collect(self, pointer=None, invalid=0):
+        reports, failures = self.reports.collect([pointer or self.pointer], self.archive, stamp)
+        self.assertEqual(invalid, failures)
+        return list(reports.values())
+
+    def test_only_explains_the_current_observation(self):
+        with closing(progress_store.build_database(self.view, phases=self.phases)) as db:
+            original = progress_store.project(db)
+        with closing(progress_store.build_database(self.view, phases=self.phases, diagnostics=self.collect())) as db:
+            updated = progress_store.project(db)
+            row = updated["scenarios"]["app-vertx"]
+            self.assertEqual("review", row["status"])
+            self.assertIn("本机测试服务", row["limitations"][0])
+            self.assertNotIn("PRIVATE_PARAMETER", json.dumps(updated))
+            self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
+            saved = self.archive / "progress.sqlite3"
+            saved.write_bytes(db.serialize())
+            output = progress.read(saved, case="app-vertx")
+            self.assertIn("本机测试服务", "\n".join(progress.tree(output["items"])))
+            row["limitations"].clear()
+            self.assertEqual(original, updated)
+
+    def test_missing_phase_wrong_failure_latest_retry_and_subset_cannot_borrow_the_control(self):
+        full = self.view["builds"][BUILD]["vertx"]
+        for phases, rows, partial in [
+                (self.phases[:1], [self.row], []),
+                (self.phases, [dict(self.row, failureCounts={})], []),
+                (self.phases, [dict(self.row, raw=False)], []),
+                (self.phases, [self.row, pair("20261211T130000Z-000000000002")], []),
+                (self.phases, [], [self.row])]:
+            full[:] = rows
+            self.view["supplemental"] = {BUILD: {"vertx": partial}}
+            with closing(progress_store.build_database(self.view, phases=phases, diagnostics=self.collect())) as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM application_diagnostics").fetchone())
+
+    def test_replaced_sources_invalidate_the_cached_result(self):
+        self.assertTrue(self.collect())
+        self.run.write_bytes(self.run.read_bytes() + b" ")
+        self.assertFalse(self.collect(invalid=1))
+        self.document["manifests"]["vertx"] = hashlib.sha256(self.run.read_bytes()).hexdigest()
+        self.publish(self.pointer, self.document)
+        self.assertTrue(self.collect())
+        self.record.write_bytes(self.record.read_bytes() + b" ")
+        self.assertFalse(self.collect(invalid=1))
+        self.pointer.write_text("../private")
+        self.assertFalse(self.collect(invalid=1))
+
+    def test_wrong_build_and_incomplete_controls_are_not_published(self):
+        self.publish(self.pointer, dict(self.document, candidate_sha256="2" * 64))
+        self.assertFalse(self.collect(invalid=1))
+        self.entry["conditions"].pop("unmapped-block")
+        self.publish(self.pointer, self.document)
+        self.assertFalse(self.collect(invalid=1))
+
+    def test_timing_numbers_are_never_interpreted_as_strings_or_a_proven_cause(self):
+        original = dict(status="failed", query_interval_ms=3001, gc_overlap_ms=2842.8)
+        measured = dict(status="passed", query_interval_ms=175)
+        trial = dict(arms=dict(baseline=original, block=measured), default_delay_ms=2000)
+        kind, values, _, _ = next(controls.controls("solr", trial))
+        self.assertEqual(2843, values["pause"])
+        self.assertIn("尚不能确认", controls.MESSAGES[kind].format(**values))
+        for sample in ("500", True, -1, 4000, float("inf"), float("nan")):
+            original["gc_overlap_ms"] = sample
+            with self.assertRaises(ValueError):
+                list(controls.controls("solr", trial))
+
+    def test_git_queries_must_match_the_sealed_arms_and_alert_counts(self):
+        phases = {"vertx/" + arm: dict(files_sha256=str(i)*64) for i, arm in enumerate(controls.ARMS)}
+        self.manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", phases=phases,
+                                          selected_apps=["vertx"], selected_arms=list(controls.ARMS)))
+        alerts = {"git-version": 2}
+        arms = {arm: dict(phase=phases["vertx/"+arm]["files_sha256"], all_queries=alerts,
+                          roles=dict(gradle=2)) for arm in controls.ARMS}
+        obs = dict(run=RUN, arms=arms, alerts=alerts, associations={"unique-temporal-match": 2})
+        report = dict(build=BUILD, schema=3, applications={"vertx": obs})
+        self.publish(self.git, report)
+        verified = self.collect(self.git)
+        rule = "command_execution_exploit_primitive"
+        phases = [(RUN, "vertx", arm, 4, 5, 5, 0, 0, int(arm == "block"),
+                   2 if arm == "block" else 0, 0, 2, 1, None, self.manifest) for arm in controls.ARMS]
+        for actual in (1, 2):
+            query = dict(rule=rule, operation="git-version", count=actual, located=0, suites=0, tests=0)
+            self.view["builds"][BUILD]["vertx"] = [pair(events=2, verdict="recorded-only",
+                rules=[dict(id=rule, action="log", count=2)], junitOutput=dict(contexts=[query]))]
+            with closing(progress_store.build_database(self.view, phases=phases, diagnostics=verified)) as db:
+                item = progress_store.project(db)["scenarios"]["app-vertx"]
+                self.assertEqual(2, item["logged"])
+                self.assertEqual(actual == 2, "Gradle" in "".join(item["limitations"]))
+        arms["block"]["phase"] = "2"*64
+        self.publish(self.git, report)
+        self.assertFalse(self.collect(self.git, invalid=1))
