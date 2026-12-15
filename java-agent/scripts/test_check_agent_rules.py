@@ -14,6 +14,7 @@ spec.loader.exec_module(rules)
 LAUNCHER = "shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java"
 ENGINE = "agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java"
 BACKPORT_HOOKS = "shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java"
+PRIMARY_HOOKS = "agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java"
 
 
 def valid_launcher() -> str:
@@ -67,6 +68,34 @@ public final class BackportHooks {
 """
 
 
+def valid_primary_hooks() -> str:
+    return """package io.ohmyrasp.agent.hook;
+public final class OhMyRaspHooks {
+  public static void installPolicy(Object policy, String agentKey) {
+    AgentRuntime.get().installPolicy(policy, agentKey);
+  }
+  public static Object currentRequest() {
+    return RequestHooks.currentRequestRaw();
+  }
+  public static boolean isDangerousDeserialization(String className) {
+    return DeserializationHooks.isDangerousDeserialization(className);
+  }
+  public static boolean blockingEnabled() {
+    return HookEmission.blockingEnabled();
+  }
+  public static void legacyNoop(Object value) {}
+  public static void beforeSql(Object receiver, String query) {
+    if (inactive()) return;
+    SqlHooks.beforeSqlWithReceiver(receiver, query);
+  }
+  public static void observeResponseString(String text, int off, int len) {
+    if (inactive() || respOff()) return;
+    RequestHooks.observeResponseString(text, off, len);
+  }
+}
+"""
+
+
 def valid_hooks(line: str) -> str:
     return f"""package io.ohmyrasp.agent.java{line};
 public final class Java{line}RaspHooks {{
@@ -96,6 +125,7 @@ class Tree:
         self.write(LAUNCHER, valid_launcher())
         self.write(ENGINE, valid_engine())
         self.write(BACKPORT_HOOKS, valid_backport_hooks())
+        self.write(PRIMARY_HOOKS, valid_primary_hooks())
         for line in ("8", "11", "17"):
             self.write(f"agents/java{line}/src/main/java/io/ohmyrasp/agent/java{line}/Java{line}RaspHooks.java", valid_hooks(line))
         self.write("shared/src/main/java/io/ohmyrasp/agent/net/NetworkHost.java", """package io.ohmyrasp.agent.net;
@@ -269,6 +299,24 @@ public final class BackportHooks {
         self.assertIn("BackportHooks.beforeFileRead", text)
         self.assertIn("BackportHooks.beforeFileWrite", text)
         self.assertIn("thin dispatch facade", text)
+
+    def test_primary_hooks_missing_guard_and_inline_logic_fail(self):
+        self.tree.write(PRIMARY_HOOKS, """package io.ohmyrasp.agent.hook;
+public final class OhMyRaspHooks {
+  public static void beforeSql(String query) {
+    SqlHooks.beforeSql(null, query);
+  }
+  public static void beforeFileRead(Object path) {
+    if (inactive()) return;
+    if (path != null) FileHooks.beforeFileRead(path);
+  }
+}
+""")
+        found = rules.check_primary_hooks_facade(self.root)
+        text = self.messages(found)
+        self.assertEqual(2, len(found))
+        self.assertIn("OhMyRaspHooks.beforeSql", text)
+        self.assertIn("OhMyRaspHooks.beforeFileRead", text)
 
     def test_per_line_test_must_start_with_its_reason(self):
         rel = "agents/java8/src/test/java/io/ohmyrasp/agent/java8/OnlyJava8Test.java"

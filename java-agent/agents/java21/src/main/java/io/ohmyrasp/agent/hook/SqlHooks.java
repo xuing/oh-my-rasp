@@ -41,6 +41,12 @@ final class SqlHooks {
     if (!HookEmission.detectionDisabled()) MyBatisSqlTrace.substitution(builder, value, handler, expression);
   }
 
+  static void beforeSqlWithReceiver(Object jdbcReceiver, String query) {
+    if (jdbcReceiver != null) {
+      beforeSql(jdbcReceiver, query);
+    }
+  }
+
   static void beforeSql(Object jdbcReceiver, String query) {
     inspectSql(jdbcReceiver, query);
   }

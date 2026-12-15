@@ -22,9 +22,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
 import static io.ohmyrasp.agent.backport.BackportSqlHooks.*;
@@ -35,6 +32,16 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Shared event formatting, dedup state, redaction, and tiny utilities for the backport hooks. */
 final class BackportEventWriter {
+  // When this thread last logged a finding (System.nanoTime), in slot 0: outside a request a repeat is
+  // suppressed only within REPEAT_WINDOW_NANOS of it. One array per thread, so the hot path allocates nothing.
+  static final ThreadLocal<long[]> LAST_LOGGED_AT =
+      new ThreadLocal<long[]>() {
+        @Override
+        protected long[] initialValue() {
+          return new long[1];
+        }
+      };
+
   static {
     BackportLine.initialise(
         BackportSemanticHooks.class,

@@ -20,7 +20,6 @@ import java.nio.file.SecureDirectoryStream;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.regex.Pattern;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.repairEnabled;
 
 /**
@@ -31,21 +30,6 @@ import static io.ohmyrasp.agent.backport.BackportEventWriter.repairEnabled;
  * {@link BackportProcessNetworkHooks}, {@link BackportDeserExpressionHooks}).
  */
 public final class BackportHooks {
-  static final Pattern REMOTE_JNDI_LOOKUP =
-      Pattern.compile(
-          "(?is)^(?:(ldap|ldaps|rmi|iiop|iiopname|corbaname|corbaloc|dns|nis)://[^\\s\\u0000]{1,2048}"
-              + "|(dns|iiopname):[^/\\s\\u0000][^\\s\\u0000]{0,2047})");
-
-  // When this thread last logged a finding (System.nanoTime), in slot 0: outside a request a repeat is
-  // suppressed only within REPEAT_WINDOW_NANOS of it. One array per thread, so the hot path allocates nothing.
-  static final ThreadLocal<long[]> LAST_LOGGED_AT =
-      new ThreadLocal<long[]>() {
-        @Override
-        protected long[] initialValue() {
-          return new long[1];
-        }
-      };
-
   private BackportHooks() {}
 
   public static void beforeHttpRequest(Object request) { if (inactive()) return; BackportRequestHooks.beforeHttpRequest(request); }
@@ -63,25 +47,25 @@ public final class BackportHooks {
   public static void exitBodyLine(String result, Object token) { if (inactive()) return; BackportRequestHooks.exitBodyLine(result, token); }
   public static void afterHttpRequest() { if (inactive()) return; BackportRequestHooks.afterHttpRequest(); }
 
-  public static void afterMultipartAccess(Object s, Object r, boolean i) { if (inactive()) return; BackportFileHooks.afterMultipartAccess(s, r, i); }
-  public static void afterMultipartLookup(Object r, Object req, int k, boolean b) { if (inactive()) return; BackportFileHooks.afterMultipartLookup(r, req, k, b); }
-  public static void inspectMultipartFilename(String f, boolean a) { if (inactive()) return; BackportFileHooks.inspectMultipartFilename(f, a); }
-  public static void beforeFileUpload(String f) { if (inactive()) return; BackportFileHooks.beforeFileUpload(f); }
+  public static void afterMultipartAccess(Object source, Object result, boolean iterator) { if (inactive()) return; BackportFileHooks.afterMultipartAccess(source, result, iterator); }
+  public static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) { if (inactive()) return; BackportFileHooks.afterMultipartLookup(result, request, kind, bulk); }
+  public static void inspectMultipartFilename(String filename, boolean archiveOnly) { if (inactive()) return; BackportFileHooks.inspectMultipartFilename(filename, archiveOnly); }
+  public static void beforeFileUpload(String filename) { if (inactive()) return; BackportFileHooks.beforeFileUpload(filename); }
   /** Previously transformed handlers supplied only descriptor text. */
-  public static void beforeSparkRestSubmit(String d) {}
-  public static void beforeSparkSubmitDispatch(boolean c, Object r, Class<?> a) { if (inactive()) return; BackportRequestHooks.beforeSparkSubmitDispatch(c, r, a); }
+  public static void beforeSparkRestSubmit(String descriptor) {}
+  public static void beforeSparkSubmitDispatch(boolean creation, Object request, Class<?> requestApi) { if (inactive()) return; BackportRequestHooks.beforeSparkSubmitDispatch(creation, request, requestApi); }
   /** Earlier instrumentation supplied the command descriptor before admission checks. */
-  public static void beforeYarnApplicationSubmit(Object s) {}
-  public static void afterYarnSubmitPrepared(Object p, Object r, Class<?> a) { if (inactive()) return; BackportRequestHooks.afterYarnSubmitPrepared(p, r, a); }
-  public static void beforeSpringProcessStart(ProcessBuilder b) { if (inactive()) return; BackportProcessNetworkHooks.beforeSpringProcessStart(b); }
-  public static void beforeProcessLaunch(String[] a) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessLaunch(a); }
-  public static void beforeProcessEnv(Map<?, ?> e) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessEnv(e); }
-  public static void beforeProcessBuilderStart(ProcessBuilder b) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessBuilderStart(b); }
-  public static void beforeRuntimeExecString(String c) { if (inactive()) return; BackportProcessNetworkHooks.beforeRuntimeExecString(c); }
-  public static void beforeRuntimeExecArray(String[] c) { if (inactive()) return; BackportProcessNetworkHooks.beforeRuntimeExecArray(c); }
-  public static void beforeJndiLookup(Object n) { if (inactive()) return; BackportProcessNetworkHooks.beforeJndiLookup(n); }
-  public static void beforeJndiProviderLookup(String u, Object p, String o) { if (inactive()) return; BackportProcessNetworkHooks.beforeJndiProviderLookup(u, p, o); }
-  public static void onJndiRoute(String u, String o) { if (inactive()) return; BackportProcessNetworkHooks.onJndiRoute(u, o); }
+  public static void beforeYarnApplicationSubmit(Object submission) {}
+  public static void afterYarnSubmitPrepared(Object prepared, Object request, Class<?> requestApi) { if (inactive()) return; BackportRequestHooks.afterYarnSubmitPrepared(prepared, request, requestApi); }
+  public static void beforeSpringProcessStart(ProcessBuilder builder) { if (inactive()) return; BackportProcessNetworkHooks.beforeSpringProcessStart(builder); }
+  public static void beforeProcessLaunch(String[] argv) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessLaunch(argv); }
+  public static void beforeProcessEnv(Map<?, ?> environment) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessEnv(environment); }
+  public static void beforeProcessBuilderStart(ProcessBuilder processBuilder) { if (inactive()) return; BackportProcessNetworkHooks.beforeProcessBuilderStart(processBuilder); }
+  public static void beforeRuntimeExecString(String command) { if (inactive()) return; BackportProcessNetworkHooks.beforeRuntimeExecString(command); }
+  public static void beforeRuntimeExecArray(String[] command) { if (inactive()) return; BackportProcessNetworkHooks.beforeRuntimeExecArray(command); }
+  public static void beforeJndiLookup(Object name) { if (inactive()) return; BackportProcessNetworkHooks.beforeJndiLookup(name); }
+  public static void beforeJndiProviderLookup(String url, Object provider, String operation) { if (inactive()) return; BackportProcessNetworkHooks.beforeJndiProviderLookup(url, provider, operation); }
+  public static void onJndiRoute(String url, String operation) { if (inactive()) return; BackportProcessNetworkHooks.onJndiRoute(url, operation); }
 
   /** Legacy entry hooks precede class resolution and have no selected type. */
   public static void beforeObjectStreamClassResolve(Object descriptor) {}
@@ -179,26 +163,26 @@ public final class BackportHooks {
     BackportFileHooks.beforeRandomAccessFileOpen(path, mode);
   }
 
-  public static void beforeUnixFileOpen(Path p, boolean r, int fd) { if (inactive()) return; BackportFileHooks.beforeUnixFileOpen(p, r, fd); }
-  public static void beforeUnixFileOpen(Path p, boolean r, int fd, boolean nf, boolean cn) { if (inactive()) return; BackportFileHooks.beforeUnixFileOpen(p, r, fd, nf, cn); }
-  public static Object beginNioRead(Object p) { if (inactive()) return null; return BackportFileHooks.beginNioRead(p); }
-  public static Object beginNioChannel(Object p, Object o) { if (inactive()) return null; return BackportFileHooks.beginNioChannel(p, o); }
-  public static void beforeNioFileRead(Object p) { if (inactive()) return; BackportFileHooks.beforeNioFileRead(p); }
-  public static void beforeNioFileWrite(Object p) { if (inactive()) return; BackportFileHooks.beforeNioFileWrite(p); }
-  public static void beforeGeneratedScriptFileWrite(Object p, Object c) { if (inactive()) return; BackportFileHooks.beforeGeneratedScriptFileWrite(p, c); }
-  public static void beforeXPathExpression(String e) { if (inactive()) return; BackportDeserExpressionHooks.beforeXPathExpression(e); }
-  public static void beforeNioByteChannelOpen(Object p, Object o) { if (inactive()) return; BackportFileHooks.beforeNioByteChannelOpen(p, o); }
-  public static void captureHttpSubmission(Object e, URI u) { if (inactive()) return; BackportProcessNetworkHooks.captureHttpSubmission(e, u); }
-  public static void finishHttpSubmission(CompletableFuture<?> f, Object e) { if (inactive()) return; BackportProcessNetworkHooks.finishHttpSubmission(f, e); }
-  public static void beforeHttpExchange(Object e, Object r, URI u) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpExchange(e, r, u); }
-  public static void beforeResolvedHttpExchange(Object r, URI u, InetSocketAddress a, InetSocketAddress p) { if (inactive()) return; BackportProcessNetworkHooks.beforeResolvedHttpExchange(r, u, a, p); }
-  public static void beforeUrlConnectionFactory(URL u) { if (inactive()) return; BackportProcessNetworkHooks.beforeUrlConnectionFactory(u); }
-  public static void captureHttpRedirect(Object c, URL t, URL f) { if (inactive()) return; BackportProcessNetworkHooks.captureHttpRedirect(c, t, f); }
-  public static void beginHttpRoute(Object c, URL u, Proxy p) { if (inactive()) return; BackportProcessNetworkHooks.beginHttpRoute(c, u, p); }
-  public static void beforeHttpDial(Object c, SocketAddress d) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpDial(c, d); }
-  public static void beforeHttpWrite(Object c, Object conn, URL u) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpWrite(c, conn, u); }
-  public static void beforeHttpTransport(Object c, URL u, boolean w) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpTransport(c, u, w); }
-  public static void beforeUrlOpen(Object u) { if (inactive()) return; BackportProcessNetworkHooks.beforeUrlOpen(u); }
+  public static void beforeUnixFileOpen(Path path, boolean read, int directoryFd) { if (inactive()) return; BackportFileHooks.beforeUnixFileOpen(path, read, directoryFd); }
+  public static void beforeUnixFileOpen(Path path, boolean read, int directoryFd, boolean noFollowFinal, boolean creatingNew) { if (inactive()) return; BackportFileHooks.beforeUnixFileOpen(path, read, directoryFd, noFollowFinal, creatingNew); }
+  public static Object beginNioRead(Object path) { if (inactive()) return null; return BackportFileHooks.beginNioRead(path); }
+  public static Object beginNioChannel(Object path, Object options) { if (inactive()) return null; return BackportFileHooks.beginNioChannel(path, options); }
+  public static void beforeNioFileRead(Object path) { if (inactive()) return; BackportFileHooks.beforeNioFileRead(path); }
+  public static void beforeNioFileWrite(Object path) { if (inactive()) return; BackportFileHooks.beforeNioFileWrite(path); }
+  public static void beforeGeneratedScriptFileWrite(Object path, Object content) { if (inactive()) return; BackportFileHooks.beforeGeneratedScriptFileWrite(path, content); }
+  public static void beforeXPathExpression(String expression) { if (inactive()) return; BackportDeserExpressionHooks.beforeXPathExpression(expression); }
+  public static void beforeNioByteChannelOpen(Object path, Object options) { if (inactive()) return; BackportFileHooks.beforeNioByteChannelOpen(path, options); }
+  public static void captureHttpSubmission(Object exchange, URI uri) { if (inactive()) return; BackportProcessNetworkHooks.captureHttpSubmission(exchange, uri); }
+  public static void finishHttpSubmission(CompletableFuture<?> future, Object exchange) { if (inactive()) return; BackportProcessNetworkHooks.finishHttpSubmission(future, exchange); }
+  public static void beforeHttpExchange(Object exchange, Object requestObject, URI uri) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpExchange(exchange, requestObject, uri); }
+  public static void beforeResolvedHttpExchange(Object requestObject, URI uri, InetSocketAddress address, InetSocketAddress proxy) { if (inactive()) return; BackportProcessNetworkHooks.beforeResolvedHttpExchange(requestObject, uri, address, proxy); }
+  public static void beforeUrlConnectionFactory(URL url) { if (inactive()) return; BackportProcessNetworkHooks.beforeUrlConnectionFactory(url); }
+  public static void captureHttpRedirect(Object connection, URL to, URL from) { if (inactive()) return; BackportProcessNetworkHooks.captureHttpRedirect(connection, to, from); }
+  public static void beginHttpRoute(Object client, URL url, Proxy proxy) { if (inactive()) return; BackportProcessNetworkHooks.beginHttpRoute(client, url, proxy); }
+  public static void beforeHttpDial(Object client, SocketAddress destination) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpDial(client, destination); }
+  public static void beforeHttpWrite(Object client, Object connection, URL url) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpWrite(client, connection, url); }
+  public static void beforeHttpTransport(Object connection, URL url, boolean write) { if (inactive()) return; BackportProcessNetworkHooks.beforeHttpTransport(connection, url, write); }
+  public static void beforeUrlOpen(Object url) { if (inactive()) return; BackportProcessNetworkHooks.beforeUrlOpen(url); }
 
   public static void beforeFastjsonClassResource(String resource) {
     if (inactive()) return;
@@ -422,41 +406,4 @@ public final class BackportHooks {
         BackportRequestBody.class);
   }
 
-  static final class Finding {
-    final String algorithm;
-    final int confidence;
-    final String message;
-    final String detailKey;
-    final String detailValue;
-    final String decisionBasis;
-    final String policyDigest;
-    final String[] extra;
-
-    Finding(String algorithm, int confidence, String message, String detailKey, String detailValue) {
-      this(algorithm, confidence, message, detailKey, detailValue, null);
-    }
-
-    Finding(String algorithm, int confidence, String message, String detailKey, String detailValue,
-        String decisionBasis) {
-      this(algorithm, confidence, message, detailKey, detailValue, decisionBasis, null);
-    }
-
-    Finding(String algorithm, int confidence, String message, String detailKey, String detailValue,
-        String decisionBasis, String policyDigest) {
-      this(algorithm, confidence, message, detailKey, detailValue, decisionBasis, policyDigest, null);
-    }
-
-    /** {@code extra}: more detail pairs, name then value, set only on a public finding (see publicFinding). */
-    Finding(String algorithm, int confidence, String message, String detailKey, String detailValue,
-        String decisionBasis, String policyDigest, String[] extra) {
-      this.extra = extra;
-      this.policyDigest = policyDigest;
-      this.decisionBasis = decisionBasis;
-      this.algorithm = algorithm;
-      this.confidence = confidence;
-      this.message = message;
-      this.detailKey = detailKey;
-      this.detailValue = detailValue;
-    }
-  }
 }
