@@ -39,9 +39,11 @@ def classify(row):
         return "blocked_unexpected"
     before, after = row.get("baseFailed"), row.get("failed")
     if before is not None and after is not None:
-        if after > before:
+        # A newly failing test matters even when another test recovered.
+        previous = (row.get("failureCounts") or {}).get("previous", {})
+        if after > before or previous.get("passed"):
             return "changed"
-        if before > after:
+        if before and not after:
             return "baseline"
         if before:
             return "review"
@@ -52,6 +54,13 @@ def classify(row):
 
 def _number(value):
     return value if type(value) is int and value >= 0 else 0
+
+
+def new_failure_count(row):
+    previous = (row.get("failureCounts") or {}).get("previous")
+    if previous:
+        return previous.get("passed", 0)
+    return max(0, _number(row.get("failed")) - _number(row.get("baseFailed")))
 
 
 def last_finished(rows):
@@ -93,12 +102,17 @@ def application(rows, samples, layer, history):
     else:
         label = ""
     reads = layer.get("uriReads")
+    previous = (row.get("failureCounts") or {}).get("previous", {})
     if reads and history.get("localDifferent"):
         status = "changed"
         label = f"健康检查读取请求路径的次数从 {reads['expected']} 次增加到 {reads['actual']} 次。"
+    elif previous.get("skipped") and not previous.get("passed"):
+        label = f"开启防护后失败的测试里，有 {previous['skipped']} 项在关闭防护时被跳过。"
     elif status == "changed":
         before, after = _number(row.get("baseFailed")), _number(row.get("failed"))
-        if before == after:
+        if previous.get("passed"):
+            label = f"关闭防护时有 {before} 项失败，开启后有 {after} 项失败，其中 {previous['passed']} 项原本通过。"
+        elif before == after:
             label = "两组失败数量相同，但运行结果有差异。"
         else:
             label = f"关闭防护时有 {before} 项失败" if before else "关闭防护时没有失败记录"
@@ -109,8 +123,12 @@ def application(rows, samples, layer, history):
         label = f"两组各有 {row['failed']} 项失败。"
         if row.get("verdict") == "different-failure-messages":
             label += "失败的用例相同，但报错内容不同。"
+        elif previous.get("failed") == row["failed"]:
+            label = f"同样的 {row['failed']} 项测试在开启和关闭防护时都失败了。"
         else:
             label += "无法据此判断防护是否影响了这些测试。"
+    elif status == "review" and row.get("failed") and row.get("baseFailed"):
+        label = f"关闭防护时有 {row['baseFailed']} 项失败，开启后有 {row['failed']} 项失败。"
     elif not row and any(r.get("state") in {"complete", "interrupted"} for r in rows + samples):
         status = "review"
         label = "有运行记录，但还不能核实两组结果。"
@@ -407,7 +425,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                 else:
                     difference = verdict in ("changed", "blocked_unexpected")
                     if difference:
-                        part["differences"] += max(1, _number(partial.get("failed")) - _number(partial.get("baseFailed")))
+                        part["differences"] += max(1, new_failure_count(partial))
                     if part["status"] != "changed":
                         part["status"] = "changed" if difference else "unknown"
             if outcome.get("incomplete") and checks["components"]["status"] != "changed":
@@ -433,7 +451,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
             if full and layer.get("behavior") == "worker-options-mismatch":
                 final = "review"
             checks["full"] = dict(status=final, comparisons=outcome["tests"] if app else int(outcome["full"]),
-                                  differences=0)
+                                  differences=new_failure_count(full) if full else 0)
             db.executemany("INSERT INTO stages VALUES(?,?,?,?,?,?)", (
                 (key, position, stage, checks[stage]["status"], checks[stage]["comparisons"],
                  checks[stage]["differences"]) for position, stage in enumerate(stages.STAGES, 1)))

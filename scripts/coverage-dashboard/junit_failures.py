@@ -1,5 +1,6 @@
 """Count error categories without publishing test names, messages, host names or stack traces."""
 from collections import Counter
+from typing import NamedTuple
 from xml.etree import ElementTree
 import zipfile
 
@@ -44,27 +45,56 @@ def category(error, disk_full):
     return "assertion" if kind.endswith(("AssertionError", ".AssertionFailedError")) else "other"
 
 
+class Report(NamedTuple):
+    counts: dict
+    tests: dict | None
+
+
 def inspect(folder, phase, arm, expected, report_arm):
     """A partial or foreign archive cannot explain the measured failure count."""
     if not pair_receipts.sealed_junit_archive(folder, phase):
-        return {}
+        return None
     counts = Counter()
+    tests = {}
+    unique = True
     try:
         with zipfile.ZipFile(folder / "junit.zip") as reports:
             for entry in reports.infolist():
                 with reports.open(entry) as stream:
                     root = ElementTree.parse(stream).getroot()
                 if report_arm(root) not in (None, arm):
-                    return {}
+                    return None
                 disk_full = any("DLedgerException: [code=415,name=DISK_FULL," in (node.text or "")
                                 for tag in ("system-out", "system-err") for node in root.iter(tag))
                 for case in root.iter("testcase"):
                     error = next((e for e in case if e.tag in ("error", "failure")), None)
                     if error is not None:
                         counts[category(error, disk_full)] += 1
+                    # Repeated display names cannot identify an individual invocation.
+                    identity = entry.filename, case.get("classname"), case.get("name")
+                    skipped = case.find("skipped") is not None
+                    # JUnit can report a class-level skip without a method name.
+                    # It must still have a class and match an identical skip on the other side.
+                    if (not identity[1] or (not identity[2] and not skipped) or identity in tests
+                            or (skipped and error is not None)):
+                        unique = False
+                    tests[identity] = "failed" if error is not None else "skipped" if skipped else "passed"
     except (ElementTree.ParseError, OSError, ValueError, zipfile.BadZipFile, RuntimeError):
-        return {}
-    return dict(counts) if sum(counts.values()) == expected else {}
+        return None
+    if sum(counts.values()) != expected:
+        return None
+    return Report(dict(counts), tests if unique else None)
+
+
+def transitions(reports, totals):
+    """Only compare complete, one-to-one identities. Never export their names."""
+    if not all(k in reports and reports[k].tests and len(reports[k].tests) == totals[k]
+               for k in ("baseline", "block")):
+        return None
+    before, after = reports["baseline"].tests, reports["block"].tests
+    if before.keys() != after.keys():
+        return None
+    return dict(Counter(before[k] for k in after if after[k] == "failed"))
 
 
 def store(db, scenario, scope, selected):
@@ -79,6 +109,15 @@ def store(db, scenario, scope, selected):
         rows = counts.get(arm, {})
         db.executemany("INSERT INTO test_failures VALUES (?,?,?,?,?,?)", (
             (scenario, selected["run"], scope, arm, kind, count) for kind, count in rows.items()))
+    previous = counts.get("previous")
+    if previous:
+        if (not previous.keys() <= {"passed", "failed", "skipped"}
+                or any(type(n) is not int or n <= 0 for n in previous.values())
+                or sum(previous.values()) != selected["failed"]
+                or previous.get("failed", 0) > selected["baseFailed"]):
+            raise ValueError("Invalid comparison of failing tests")
+        db.executemany("INSERT INTO previous_test_outcomes VALUES (?,?,?,?,?)", (
+            (scenario, selected["run"], scope, outcome, count) for outcome, count in previous.items()))
 
 
 def project(db, scenarios):

@@ -306,6 +306,37 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(list(stages.STAGES), [s["stage"] for s in row["stages"]])
         self.assertNotIn(OLD, json.dumps(item))
 
+    def test_a_new_failure_is_not_hidden_by_other_tests_recovering(self):
+        for total in (2, 3):
+            for scope in ("full", "components"):
+                with self.subTest(baseline=total, scope=scope):
+                    data = view()
+                    sample = pair(baseFailed=total, failed=2, verdict="command-failed",
+                                  failureCounts={"baseline": {"assertion": total}, "block": {"assertion": 2},
+                                                 "previous": {"passed": 2}})
+                    data["builds"][BUILD] = {APP: [sample]} if scope == "full" else {}
+                    if scope == "components":
+                        data["supplemental"] = {BUILD: {APP: [sample]}}
+                    with closing(progress_store.build_database(data)) as db:
+                        self.assertEqual([(scope, "passed", 2)], [tuple(row) for row in db.execute(
+                            "SELECT scope,outcome,occurrences FROM previous_test_outcomes")])
+                        app = progress_store.project(db)["scenarios"][SCENARIO]
+                        self.assertEqual("changed", app["status"])
+                        self.assertIn("2 项原本通过", app["note"])
+                        check = next(s for s in app["stages"] if s["stage"] == scope)
+                        self.assertEqual((check["status"], check["differences"]), ("changed", 2))
+                    sample["failureCounts"]["previous"] = {"failed": 2}
+                    if total == 2:
+                        sample["verdict"] = "shared-failures"
+                    reviewed = read(data)["scenarios"][SCENARIO]
+                    # A failed subset command must remain visible in its own right.
+                    self.assertEqual("changed" if scope == "components" and total == 3 else "review", reviewed["status"])
+                    if total == 2:
+                        self.assertIn("同样的 2 项", reviewed["note"])
+                    sample["verdict"] = "command-failed"
+                    sample["failureCounts"]["previous"] = {"skipped": 2}
+                    self.assertIn("被跳过", read(data)["scenarios"][SCENARIO]["note"])
+
     def test_shared_failure_and_partial_results_do_not_become_false_positive_counts(self):
         data = view()
         data["builds"][BUILD][APP] = [pair(baseFailed=1,failed=1)]

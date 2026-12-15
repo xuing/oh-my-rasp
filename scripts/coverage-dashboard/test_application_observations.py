@@ -123,6 +123,44 @@ class ObservationTest(unittest.TestCase):
         self.assertNotIn("junitOutput", self.wrong)
         return invalid
 
+    def test_new_failures_require_a_complete_unique_match_in_both_xml_archives(self):
+        run = self.root.parents[1]
+        sides = {}
+
+        def record(arm, results):
+            folder = run / "demo" / arm
+            folder.mkdir(exist_ok=True)
+            suite = ET.Element("testsuite", hostname="corpus-" + arm)
+            for name, status in results:
+                test = ET.SubElement(suite, "testcase", classname="PrivateTest", name=name)
+                if status:
+                    ET.SubElement(test, status, type="java.lang.AssertionError")
+            with zipfile.ZipFile(folder / "junit.zip", "w") as z:
+                z.writestr("private-suite.xml", ET.tostring(suite))
+            checksum = hashlib.sha256((folder / "junit.zip").read_bytes()).hexdigest()
+            seal = write(folder / "files.json", {"junit.zip": checksum})
+            self.manifest["phases"]["demo/" + arm] = dict(files_sha256=seal, junit_xml=1)
+            sides[arm] = dict(failed=sum(s == "failure" for _, s in results), tests=len(results))
+
+        def summary():
+            return self.data.failure_summary(run, "demo", self.manifest, sides, set())
+
+        record("baseline", [("first", "failure"), ("second", None), ("third", "skipped")])
+        record("block", [("third", "failure"), ("first", "failure"), ("second", "failure")])
+        self.assertEqual(summary()["previous"], {"passed": 1, "failed": 1, "skipped": 1})
+        self.assertNotIn("PrivateTest", json.dumps(summary()))
+        sides["baseline"]["tests"] = 4
+        self.assertNotIn("previous", summary())
+        sides["baseline"]["tests"] = 3
+        for name in ("other", "first", ""):
+            record("block", [("first", "failure"), (name, None), ("third", None)])
+            self.assertNotIn("previous", summary())
+        record("baseline", [("first", "failure"), ("", "skipped")])
+        record("block", [("first", "failure"), ("", "skipped")])
+        self.assertEqual(summary()["previous"], {"failed": 1})
+        record("block", [("first", "failure"), ("", "failure")])
+        self.assertNotIn("previous", summary())
+
     def test_error_categories_are_bound_to_the_exact_junit_arm_and_failure_count(self):
         suite = ET.Element("testsuite", name="PRIVATE-SUITE", hostname="corpus-block")
         for message in ("Container startup failed for image mcr.microsoft.com/mssql/server",

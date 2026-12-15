@@ -115,6 +115,13 @@ CREATE TABLE alert_source_checks(
   PRIMARY KEY(scenario,run,scope,rule,operation,result),
   FOREIGN KEY(scenario,run,scope,rule,operation) REFERENCES alert_contexts(scenario,run,scope,rule,operation)
 ) WITHOUT ROWID;
+-- For tests that failed with protection enabled, store how they did without it.
+CREATE TABLE previous_test_outcomes(
+  scenario TEXT, run TEXT, scope TEXT, outcome TEXT CHECK(outcome IN ('passed','failed','skipped')),
+  occurrences INTEGER NOT NULL CHECK(occurrences>0),
+  PRIMARY KEY(scenario,run,scope,outcome),
+  FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope)
+) WITHOUT ROWID;
 CREATE TABLE test_failures(
   scenario TEXT, run TEXT, scope TEXT, arm TEXT CHECK(arm IN ('baseline','block')), category TEXT,
   occurrences INTEGER NOT NULL CHECK(occurrences>0),

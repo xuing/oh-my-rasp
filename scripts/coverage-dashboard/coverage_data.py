@@ -977,7 +977,7 @@ class DashboardData:
         return True
 
     def failure_summary(self, directory, app, manifest, sides, watch):
-        result = {}
+        reports, totals = {}, {}
         for arm, info in sides.items():
             expected = info["failed"] if info else 0
             if not expected:
@@ -994,7 +994,11 @@ class DashboardData:
                 if not counts or key[-2:] != tuple(stamp(path) for path in files):
                     return {}
                 self.failure_counts[folder] = key, counts
-            result[arm] = self.failure_counts[folder][1]
+            reports[arm] = self.failure_counts[folder][1]
+            totals[arm] = info["tests"] if "tests" in info.keys() else None
+        result = {arm: report.counts for arm, report in reports.items()}
+        if previous := junit_failures.transitions(reports, totals):
+            result["previous"] = previous
         return result
 
     def application_rows(
