@@ -44,6 +44,16 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_no_junit_results_do_not_read_as_zero_failures(self):
+        data = view()
+        data["supplemental"] = {BUILD: {APP: [
+            pair("20261211T122000Z-000000000003", recipe="startup", verdict="baseline-too-small",
+                 baseline=0, protected=0, minimumPassed=5)]}}
+        row = read(data)["scenarios"][SCENARIO]
+        self.assertIn("两组都没有记录到用例结果", row["limitations"][0])
+        self.assertNotIn("失败 0 项", row["limitations"][0])
+        self.assertEqual((0, 5), (row["has_partial"], row["tests"]))
+
     def test_container_preparation_uses_a_slot_but_cannot_count_as_a_comparison(self):
         manifest = dict(selected_apps=[APP], runtime_images={})
 

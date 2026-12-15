@@ -23,8 +23,13 @@ MESSAGES = {
     "class-cache": "单独复测时，首次写入 {modules} 个模块的缓存触发了告警，重复读取没有新增告警。两组文件内容一致。",
     "entity-reference": "用相同的本地文件引用单独检查，{environments} 种 Java 组合都只告警。检查没有打开文件。",
     "git-gradle": "两组都记录到 {queries} 次 Gradle 查询 Git。每条 Git 告警在对应时间内都只有一条匹配记录。",
+    "git-gradle-mixed": "两组都记录到 {queries} 次 Gradle 查询 Git。按时间核对，{matched} 条告警能单独对应，"
+                        "另有 {ambiguous} 条无法逐条区分。",
     "git-ambiguous": "两组各有 {queries} 次 Git 查询经过 Groovy。时间相近的记录有多条，无法逐条对应告警。",
     "git-unrecorded": "两组的 JVM 记录都没有采集进程启动事件，无法用它们定位这些 Git 查询的调用来源。",
+    "listener-repeat": "容器无法解析自己的主机名，两组各有 {headers} 项请求头测试失败。将主机名指向本机后，"
+                       "两组各 {tests} 项都通过。另将异步测试各重复 {trials} 次，回调顺序与预期不符的情况"
+                       "在关闭防护时出现 {baseline} 次，开启后出现 {protected} 次。",
 }
 
 
@@ -42,6 +47,8 @@ class Diagnostic(NamedTuple):
     metrics: dict
     failures: dict
     alerts: dict
+    previous: str | None = None
+    previous_manifest: str | None = None
 
 
 def pointers(archive, build):
@@ -98,6 +105,18 @@ def controls(name, row):
     elif name == "tika":
         require(count(row["packages"]) > 0 and SHA.fullmatch(row["input_sha256"]))
         yield "entity-reference", dict(environments=row["packages"]), {}, {"local-entity": 1}
+    elif name == "jetty":
+        require(row["scope"] == "components" and SHA.fullmatch(row["plan"]) and SHA.fullmatch(row["receipt"]))
+        tests, headers = count(row["tests"]), count(row["headers"])
+        before, after = (row["counts"][a] for a in ARMS)
+        trials = count(before["attempted"])
+        require(0 < headers < tests and 0 < trials == count(after["attempted"]))
+        for side in (before, after):
+            require(count(side["alerts"]) == 0 and count(side["passed"]) == side["orders"].get("pass", 0)
+                    and sum(count(n) for n in side["orders"].values()) == trials)
+        metrics = dict(tests=tests, headers=headers, trials=trials, baseline=trials - before["passed"],
+                       protected=trials - after["passed"])
+        yield "listener-repeat", metrics, {}, {}, row["previous"], row["previous_manifest"]
 
 
 def git_controls(row):
@@ -107,14 +126,19 @@ def git_controls(row):
     total = sum(alerts.values())
     require(total and sum(count(n) for n in row["associations"].values()) == total)
     arms = [row["arms"][a] for a in ARMS]
-    if row["associations"] == {"unique-temporal-match": total}:
+    links = row["associations"]
+    if set(links) <= {"unique-temporal-match", "ambiguous"} and links.get("unique-temporal-match"):
         require(all(a["roles"] == {"gradle": total} and a["all_queries"] == alerts for a in arms))
-        yield "git-gradle", dict(queries=total), {}, alerts
-    elif row["associations"] == {"ambiguous": total}:
+        if links.get("ambiguous"):
+            yield "git-gradle-mixed", dict(queries=total, matched=links["unique-temporal-match"],
+                                           ambiguous=links["ambiguous"]), {}, alerts
+        else:
+            yield "git-gradle", dict(queries=total), {}, alerts
+    elif links == {"ambiguous": total}:
         require(all(a["stack_families"]["groovy"] == total and
                     {k: v.get("script_evaluation", 0) for k, v in a["stack_results"].items()} == alerts for a in arms))
         yield "git-ambiguous", dict(queries=total), {}, alerts
-    elif row["associations"] == {"no-matching-observation": total}:
+    elif links == {"no-matching-observation": total}:
         require(all(set(a["recordings"]) == {"False"} and count(a["recordings"]["False"]) > 0
                     and not a["observations"] for a in arms))
         yield "git-unrecorded", {}, {}, alerts
@@ -150,6 +174,14 @@ def read(pointer, archive, track):
             observations = git_controls(row)
         else:
             require(doc["manifests"][app] == stamp)
+            if app == "jetty":
+                previous = row["previous"]
+                require(RUN.fullmatch(previous) and previous < run)
+                old = raw(archive / "jvm-evidence" / previous / "run.json")
+                require(hashlib.sha256(old).hexdigest() == row["previous_manifest"])
+                prior = json.loads(old)
+                require(prior["state"] == "complete" and prior["agent_sha256"] == build
+                        and app in prior["selected_apps"] and set(ARMS) <= set(prior["selected_arms"]))
             observations = controls(app, row)
         result.extend(Diagnostic(app, run, stamp, key, *item) for item in observations)
     return (build, pointer.parent.name), result
@@ -159,27 +191,45 @@ def store(db, reports):
     for report in reports:
         for item in report:
             key = "app-" + item.app
+            scope = "components" if item.previous else "full"
             # The two indexed arms, the selected attempt and the original failure or
             # alert counts must agree. Never borrow a control from a previous retry.
             valid = db.execute("""
                 SELECT COUNT(*) FROM experiments e JOIN phases p USING(run)
-                WHERE e.scenario=? AND e.run=? AND e.scope='full' AND e.verified AND e.selected
+                WHERE e.scenario=? AND e.run=? AND e.scope=? AND e.verified AND e.selected
                   AND p.app=? AND p.manifest=? AND e.blocks=0 AND (
                     (p.arm='baseline' AND p.tests=e.baseline_tests AND p.failed=e.baseline_failed) OR
                     (p.arm='block' AND p.tests=e.protected_tests AND p.failed=e.protected_failed
                         AND p.event_count=e.events AND p.jvm_starts=e.starts AND p.blocks=e.blocks))
-            """, (key, item.run, item.app, item.manifest)).fetchone()[0]
+            """, (key, item.run, scope, item.app, item.manifest)).fetchone()[0]
             if valid != 2:
                 continue
-            args = (key, item.run)
+            args = (key, item.run, scope)
+            if item.previous:
+                # A later recheck may explain a failed subset only if both phases
+                # of the earlier comparison and the clean retry are still present.
+                tests, failed = item.metrics["tests"], item.metrics["headers"] + 1
+                match = db.execute("""
+                    SELECT COUNT(*) FROM experiments e JOIN experiments old USING(scenario,scope)
+                    JOIN phases p ON p.run=old.run AND p.arm IN ('baseline','block')
+                    WHERE e.scenario=? AND e.run=? AND e.scope=? AND e.verdict='clean'
+                      AND e.baseline_tests=? AND e.protected_tests=? AND e.baseline_failed=0 AND e.protected_failed=0
+                      AND old.run=? AND old.verdict='baseline-too-small' AND old.state='complete'
+                      AND p.app=? AND p.manifest=? AND p.tests=? AND p.failed=?
+                      AND old.baseline_tests=old.protected_tests AND old.baseline_tests=p.tests
+                      AND old.baseline_failed=old.protected_failed AND old.baseline_failed=p.failed
+                      AND old.events=0 AND old.blocks=0 AND e.events=0
+                """, (*args, tests, tests, item.previous, item.app, item.previous_manifest, tests, failed))
+                if match.fetchone()[0] != 2:
+                    continue
             failures = {(a, k): n for a, k, n in db.execute(
-                "SELECT arm,category,occurrences FROM test_failures WHERE scenario=? AND run=? AND scope='full'", args)}
+                "SELECT arm,category,occurrences FROM test_failures WHERE scenario=? AND run=? AND scope=?", args)}
             alerts = dict(db.execute("""
                 SELECT operation,SUM(occurrences) FROM alert_contexts
-                WHERE scenario=? AND run=? AND scope='full' GROUP BY operation""", args))
+                WHERE scenario=? AND run=? AND scope=? GROUP BY operation""", args))
             if item.failures.items() <= failures.items() and item.alerts.items() <= alerts.items():
-                db.execute("INSERT INTO application_diagnostics VALUES(?,?,'full',?,?,?)",
-                           (*args, item.kind, json.dumps(item.metrics, sort_keys=True), item.report))
+                db.execute("INSERT INTO application_diagnostics VALUES(?,?,?,?,?,?,?)",
+                           (*args, item.kind, json.dumps(item.metrics, sort_keys=True), item.report, item.previous))
 
 
 def project(db, groups):

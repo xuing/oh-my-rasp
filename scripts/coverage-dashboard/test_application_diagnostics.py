@@ -105,6 +105,33 @@ class DiagnosticTest(unittest.TestCase):
         self.publish(self.pointer, self.document)
         self.assertFalse(self.collect(invalid=1))
 
+    def test_listener_repetition_needs_both_comparisons_and_never_promotes_a_subset(self):
+        earlier = "20261211T105500Z-000000000002"
+        meta = dict(agent_sha256=BUILD, state="complete", selected_apps=["jetty"], selected_arms=list(controls.ARMS))
+        old = self.archive / "jvm-evidence" / earlier / "run.json"
+        seal = put(old, dict(meta, apps_sha256="1" * 64))
+        current = put(self.run, dict(meta, apps_sha256="2" * 64))
+        row = dict(run=RUN, previous=earlier, scope="components", receipt="3" * 64, plan="4" * 64,
+                   previous_manifest=seal, headers=1, tests=5, counts={
+                       "baseline": dict(attempted=3, passed=2, alerts=0, orders={"pass": 2, "PRIVATE": 1}),
+                       "block": dict(attempted=3, passed=3, alerts=0, orders={"pass": 3})})
+        doc = dict(self.document, applications={"jetty": row}, manifests={"jetty": current})
+        self.publish(self.pointer, doc)
+        data = dict(default=BUILD, apps=["jetty"], updated=self.view["updated"], supplemental={BUILD: {"jetty": [
+            pair(earlier, recipe="a", verdict="baseline-too-small", baseFailed=2, failed=2, minimumPassed=5),
+            pair(recipe="b")]}})
+        phases = [(rid, "jetty", a, 4, 5, 5 - failed, failed, 0, int(a == "block"), 0, 0, 1, 1, None, digest)
+                  for rid, failed, digest in ((earlier, 2, seal), (RUN, 0, current)) for a in controls.ARMS]
+        for records in (phases, phases[1:], phases[:-1]):
+            with closing(progress_store.build_database(data, phases=records, diagnostics=self.collect())) as db:
+                item = progress_store.project(db)["scenarios"]["app-jetty"]
+                self.assertEqual(("review", 0, 1), (item["status"], item["has_full"], item["has_partial"]))
+                self.assertEqual(len(records) == 4, "异步测试" in "".join(item["limitations"]))
+                self.assertNotIn("PRIVATE", json.dumps(item))
+                self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
+        put(old, dict(meta, agent_sha256="5" * 64))
+        self.assertFalse(self.collect(invalid=1))
+
     def test_timing_numbers_are_never_interpreted_as_strings_or_a_proven_cause(self):
         original = dict(status="failed", query_interval_ms=3001, gc_overlap_ms=2842.8)
         measured = dict(status="passed", query_interval_ms=175)
@@ -149,6 +176,12 @@ class DiagnosticTest(unittest.TestCase):
         row = dict(alerts=queries, arms=arms, associations={"unique-temporal-match": 5})
         result, = controls.git_controls(row)
         self.assertEqual(("git-gradle", {"queries": 5}, {}, queries), result)
+        mixed = dict(row, associations={"unique-temporal-match": 2, "ambiguous": 3})
+        kind, metrics, _, _ = next(controls.git_controls(mixed))
+        self.assertEqual({"queries": 5, "matched": 2, "ambiguous": 3}, metrics)
+        self.assertIn("3 条无法逐条区分", controls.MESSAGES[kind].format(**metrics))
+        with self.assertRaises(ValueError):
+            list(controls.git_controls(dict(row, associations={"unique-temporal-match": 4, "ambiguous": 2})))
         for changed in ({"git-branch": 5}, {"git-directory": 4, "git-branch": 1}):
             arms["baseline"]["all_queries"] = changed
             with self.assertRaises(ValueError):

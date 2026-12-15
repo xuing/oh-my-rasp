@@ -249,6 +249,9 @@ def _incomplete_tests(attempts):
         if attempt["verdict"] != "baseline-too-small":
             continue
         title = "完整测试" if attempt["scope"] == "full" else "局部测试"
+        if attempt["baseline_tests"] == attempt["protected_tests"] == 0:
+            yield f"有一次{title}两组都没有记录到用例结果，未计入对比。"
+            continue
         passed, minimum = attempt["baseline_passed"], attempt["minimum_passed"]
         if type(passed) is int and type(minimum) is int and 0 <= passed < minimum:
             message = f"{title}未计入对比。关闭防护时有 {passed} 项通过，至少需要 {minimum} 项。"

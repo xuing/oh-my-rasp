@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 14;
+PRAGMA user_version = 15;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -138,10 +138,11 @@ CREATE TABLE test_retries(
 -- A separate control can help explain an observation. It never contributes
 -- to test counts, changes the selected run or decides the application verdict.
 CREATE TABLE application_diagnostics(
-  scenario TEXT, run TEXT, scope TEXT CHECK(scope='full'), kind TEXT,
-  metrics TEXT NOT NULL CHECK(json_valid(metrics)), report TEXT NOT NULL,
+  scenario TEXT, run TEXT, scope TEXT CHECK(scope IN ('full','components')), kind TEXT,
+  metrics TEXT NOT NULL CHECK(json_valid(metrics)), report TEXT NOT NULL, previous_run TEXT,
   PRIMARY KEY(scenario,run,scope,kind),
-  FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope)
+  FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope),
+  FOREIGN KEY(scenario,previous_run,scope) REFERENCES experiments(scenario,run,scope)
 ) WITHOUT ROWID;
 -- Rechecks of individual cases are a subset of the existing application runs.
 -- Never add their counts to the application totals or upgrade the full verdict.
