@@ -1,5 +1,6 @@
 """Read an immutable layered acceptance report; publish only coverage metadata."""
 
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -9,6 +10,7 @@ import stages
 import policy_comparison
 
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+CURRENT = "current-layers.json"
 TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
 SOURCES = {
     "policy": {"finding", "runner-finding"},
@@ -114,9 +116,35 @@ def policy_actions(seed, expected, row, changes):
     return actions
 
 
+def selected_build(document):
+    require(isinstance(document, dict) and type(document.get("schema")) is int and document["schema"] == 1)
+    build = document.get("candidate_sha256")
+    published = document.get("published_at")
+    require(isinstance(build, str) and DIGEST.fullmatch(build))
+    require(isinstance(published, str) and datetime.fromisoformat(published).tzinfo is not None)
+    return build, published
+
+
+def select(pointers, archive, preferred):
+    """Old archives without a publication record need an unambiguous build."""
+    if not pointers:
+        return None, None, None, None
+    if len(pointers) > 1:
+        pointers = [p for p in pointers if p.parents[2].name == "sha256-" + (preferred or "")]
+        if len(pointers) != 1:
+            raise ValueError("Multiple builds found. Publish one complete report or select its build explicitly.")
+    pointer, = pointers
+    if pointer.name == CURRENT:
+        require(not pointer.is_symlink() and pointer.resolve().is_relative_to(archive.resolve()))
+        build, published = selected_build(json.loads(pointer.read_bytes()))
+        return pointer, pointer.parent / ("sha256-" + build), build, published
+    candidate = pointer.parents[2]
+    build = candidate.name.removeprefix("sha256-")
+    require(DIGEST.fullmatch(build))
+    return pointer, candidate, build, None
+
+
 def read(pointer, archive, track, *, app_states, run_states):
-    folder = pointer.parent
-    candidate = folder.parents[1]
 
     def raw(path):
         track(path)
@@ -131,6 +159,13 @@ def read(pointer, archive, track, *, app_states, run_states):
         return json.loads(data)
 
     ptr = json.loads(raw(pointer))
+    if pointer.name == CURRENT:
+        build, _ = selected_build(ptr)
+        candidate = pointer.parent / ("sha256-" + build)
+        folder = candidate / "checks/offline-acceptance"
+    else:
+        folder = pointer.parent
+        candidate = folder.parents[1]
     report_hash = ptr["report_sha256"]
     require(
         type(ptr["schema"]) is int

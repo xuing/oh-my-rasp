@@ -160,12 +160,19 @@ class AcceptanceLayersTest(unittest.TestCase):
         (folder / (digest(data) + ".json")).write_bytes(data)
         _, reference = self.check(jar=jar, seal=True)
         self.assertFalse((folder / "latest-layers.json").exists())
+        self.assertFalse((self.root / "current-layers.json").exists())
         self.assertTrue((folder / ("layers-" + digest(encode(reference)) + ".json")).is_file())
         _, report = self.check(jar=jar, publish=True)
         pointer = json.loads((folder / "latest-layers.json").read_bytes())
         saved = (folder / ("layers-" + pointer["report_sha256"] + ".json")).read_bytes()
         self.assertEqual(digest(saved), pointer["report_sha256"])
         self.assertEqual(report, json.loads(saved))
+        published = json.loads((self.root / "current-layers.json").read_bytes())
+        self.assertEqual(checksum, published["candidate_sha256"])
+        self.assertEqual(pointer["report_sha256"], published["report_sha256"])
+        self.assertTrue(published["published_at"].endswith("+00:00"))
+        layers.publish(report, jar, saved)
+        self.assertEqual(published, json.loads((self.root / "current-layers.json").read_bytes()))
 
 
 class ServletControlsTest(unittest.TestCase):

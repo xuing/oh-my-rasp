@@ -14,7 +14,7 @@ import stages
 import explorer
 import rule_sources
 
-SCHEMA = Path(__file__).with_name("progress.sql")
+SCHEMA = Path(__file__).with_name("progress.sql").read_text()
 DATABASE_ID = int.from_bytes(b"OMRP", "big")
 APPLICATIONS = "applications"
 VULNERABILITIES = "vulnerabilities"
@@ -307,7 +307,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
     db.row_factory = sqlite3.Row
     try:
         db.execute(f"PRAGMA application_id={DATABASE_ID}")
-        db.executescript(SCHEMA.read_text())
+        db.executescript(SCHEMA)
         current = view.get("default")
         report = (view.get("layerReports") or {}).get(current, {})
         apps = view.get("cohorts", {}).get(current) or view.get("apps", [])

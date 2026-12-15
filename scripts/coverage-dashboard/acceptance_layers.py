@@ -1,5 +1,7 @@
 """Combine independent offline observations without inferring missing application behavior."""
 from collections import Counter
+from datetime import datetime, timezone
+import json
 from pathlib import Path
 import subprocess
 
@@ -8,6 +10,7 @@ import archive_reads
 import detector_replay
 import jetty_fixture
 import junit_inputs
+import layer_view
 import project_storage
 import request_rule_controls
 import servlet_controls
@@ -163,7 +166,7 @@ def impact(fixture, paths):
 def publish(report, jar, data, *, current=True):
     """Only a full check against a sealed candidate may update the dashboard pointer."""
     from recover_advisory_inputs import save
-    if (report["selection"] != "all" or jar.name != "ohmyrasp-agent-all.jar"
+    if (report["selection"] != "all" or json.loads(data) != report or jar.name != "ohmyrasp-agent-all.jar"
             or jar.parent.name != "sha256-" + report["candidate_sha256"]
             or project_storage.file_digest(jar) != report["candidate_sha256"]):
         raise ValueError("Publication requires a full check of a content-addressed candidate")
@@ -188,6 +191,20 @@ def publish(report, jar, data, *, current=True):
     save(folder / ("layers-" + checksum + ".json"), data)
     if current:
         save(folder / "latest-layers.json", encode(dict(schema=1, report_sha256=checksum)))
+        selection = jar.parent.parent / layer_view.CURRENT
+        project_storage.guard_output(selection, "candidates")
+        if selection.is_symlink():
+            raise ValueError("Refusing redirected publication")
+        record = dict(schema=1, candidate_sha256=report["candidate_sha256"], report_sha256=checksum)
+        if selection.is_file():
+            try:
+                previous = json.loads(selection.read_bytes())
+                layer_view.selected_build(previous)
+                if all(previous.get(k) == v for k, v in record.items()):
+                    return
+            except ValueError:
+                pass
+        save(selection, encode(dict(record, published_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))))
 
 
 def summary(report):

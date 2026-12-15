@@ -94,7 +94,7 @@ class Snapshots:
         template = HERE / "dashboard.html"
         styles, script = HERE / "dashboard.css", HERE / "dashboard.js"
         extra_js, extra_css = HERE / "progress.js", HERE / "progress.css"
-        versions.extend(stamp(p) for p in (template, styles, script, extra_js, extra_css, progress_store.SCHEMA))
+        versions.extend(stamp(p) for p in (template, styles, script, extra_js, extra_css))
         files, marks, activity = self.check_inputs(self.current)
         if versions + marks == self.fingerprint and self.destination.is_file() and (
             not self.database or self.database.is_file()

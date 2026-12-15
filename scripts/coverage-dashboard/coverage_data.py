@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import datetime as dt
 import functools
 import hashlib
 import importlib.util
@@ -591,7 +590,11 @@ class DashboardData:
             if not folder.is_dir() or any(folder.glob("catalogue-*.json")) or any(folder.glob("hosted-rule-cases-*.json"))
         ]
         gradle = self.candidate_files("*/checks/gradle-native-identities/*/*.json")
-        layer_pointers = self.candidate_files("*/checks/offline-acceptance/latest-layers.json")
+        publication = self.archive / "candidates" / layer_view.CURRENT
+        if not publication.exists() and not publication.is_symlink():
+            publication = self.archive / layer_view.CURRENT
+        layer_pointers = ([publication] if publication.exists() or publication.is_symlink()
+                          else self.candidate_files("*/checks/offline-acceptance/latest-layers.json"))
         others = self.candidate_files("fix*/corpus-progress.json")
         summaries = runner_summaries(self.archive, self.report_dirs)
         index = self.archive / "jvm-evidence/index.sqlite3"
@@ -710,17 +713,13 @@ class DashboardData:
             notices.append(f"有 {invalid} 份验收汇总无法读取。")
         if not summaries:
             notices.append("未找到漏洞验收运行汇总。")
-        # A full quick check is published by replacing its pointer atomically. Older
-        # application ledgers can be refreshed by timers and are not a release clock.
-        newest = max(layer_pointers, key=lambda p: (p.stat().st_mtime_ns, p.parents[2].name), default=None)
-        published, bad_layers = self.layers.collect([newest] if newest else [], self.archive, stamp)
-        current = None
-        published_at = None
-        if newest and valid_sha(newest.parents[2].name.removeprefix("sha256-")):
-            current = newest.parents[2].name.removeprefix("sha256-")
-            published_at = dt.datetime.fromtimestamp(newest.stat().st_mtime, dt.timezone.utc).isoformat(timespec="seconds")
+        pointer, candidate, current, published_at = layer_view.select(layer_pointers, self.archive, self.default_candidate)
+        published, bad_layers = self.layers.collect([pointer] if pointer else [], self.archive, stamp)
+        if published and current not in published:
+            raise ValueError("Published build changed during refresh")
+        if current:
             # Keep the reference roster for validating the report, never its measured outcomes.
-            checks = newest.parents[1]
+            checks = candidate / "checks"
             comparisons, observations, handoff, retention, gradle = (
                 [p for p in paths if p.is_relative_to(checks)]
                 for paths in (comparisons, observations, handoff, retention, gradle)

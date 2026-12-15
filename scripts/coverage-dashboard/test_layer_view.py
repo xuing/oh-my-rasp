@@ -163,7 +163,7 @@ class LayerViewTest(unittest.TestCase):
             self.publish(self.report)
             self.assertFalse(self.snapshot()["layerReports"])
 
-    def test_latest_publication_replaces_the_screen_even_with_an_older_ledger_pin(self):
+    def test_publication_selects_exact_build_and_report_even_when_older_files_are_touched(self):
         self.store.data.default_candidate = self.sha
         self.publish(self.report)
         self.assertEqual(self.snapshot()["default"], self.sha)
@@ -176,7 +176,11 @@ class LayerViewTest(unittest.TestCase):
         report["cases"][self.app]["behavior"] = "unverified"
         checks = folder / "checks/offline-acceptance"
         pointer = checks / "latest-layers.json"
-        save(pointer, {"schema": 1, "report_sha256": hashed(checks, "layers-", report)})
+        report_hash = hashed(checks, "layers-", report)
+        save(pointer, {"schema": 1, "report_sha256": report_hash})
+        selected = self.candidate.parent / "current-layers.json"
+        save(selected, dict(schema=1, report_sha256=report_hash, candidate_sha256=latest,
+                            published_at="2026-12-10T12:34:56+00:00"))
         os.utime(self.pointer, (1000, 1000))
         os.utime(pointer, (2000, 2000))
         view = self.snapshot()
@@ -184,17 +188,39 @@ class LayerViewTest(unittest.TestCase):
         for name in ("layerReports", "builds"):
             self.assertEqual(set(view[name]), {latest})
         self.assertNotIn(self.sha, json.dumps(view))
-        self.assertEqual(view["layerReports"][latest]["publishedAt"], "1970-01-01T00:33:20+00:00")
+        self.assertEqual(view["layerReports"][latest]["publishedAt"], "2026-12-10T12:34:56+00:00")
         self.assertNotIn("候选 JAR", self.store.snapshot[0].decode())
         self.assertNotIn('id="build"', self.store.snapshot[0].decode())
         os.utime(self.candidate / "checks/application-set.json", (3000, 3000))
+        os.utime(self.pointer, (4000, 4000))
+        os.utime(selected, (5000, 5000))
         self.assertEqual(self.snapshot()["default"], latest)
         save(pointer, {"schema": 1, "report_sha256": "a"*64})
+        self.assertEqual(view["layerReports"], self.snapshot()["layerReports"])
+        save(checks / ("layers-" + report_hash + ".json"), b"damaged")
         fallback = self.snapshot()
         self.assertEqual(fallback["default"], latest)
         self.assertFalse(fallback["layerReports"])
         self.assertNotIn(self.sha, json.dumps(fallback))
         self.assertTrue(any("快速验收" in s for s in fallback["warnings"]))
+
+    def test_ambiguous_or_invalid_version_cannot_silently_select_an_older_pass(self):
+        self.publish(self.report)
+        parent = self.candidate.parent
+        other = parent / ("sha256-" + "a"*64) / "checks/offline-acceptance/latest-layers.json"
+        save(other, json.loads(self.pointer.read_bytes()))
+        with self.assertRaises(ValueError):
+            self.snapshot()
+        self.store.data.default_candidate = self.sha
+        self.assertEqual(self.sha, self.snapshot()["default"])
+        marker = parent / "current-layers.json"
+        save(marker, dict(schema=1, candidate_sha256="../elsewhere", report_sha256="a"*64))
+        with self.assertRaises(ValueError):
+            self.snapshot()
+        marker.unlink()
+        marker.symlink_to(self.pointer)
+        with self.assertRaises(ValueError):
+            self.snapshot()
 
     def test_only_consistent_health_read_counts_are_exposed(self):
         from layer_view import health_reads
