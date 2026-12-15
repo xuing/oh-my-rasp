@@ -44,6 +44,31 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_container_preparation_uses_a_slot_but_cannot_count_as_a_comparison(self):
+        manifest = dict(selected_apps=[APP], runtime_images={})
+
+        def phase():
+            return coverage_data.collection_stage(manifest, APP, "block")
+
+        self.assertEqual("queued", phase())
+        manifest["runtime_images"] = {"platform": "incomplete"}
+        self.assertEqual("queued", phase())
+        manifest["runtime_images"]["platform"] = "a" * 64
+        self.assertEqual("prepare", phase())
+        data = view()
+        data["builds"][BUILD][APP] = [pair(state="collecting", liveStage=phase(), protected=None, baseline=None)]
+        result = read(data)
+        counts = result["totals"]["applications"]
+        self.assertEqual((1, 0, 0), (counts["active"], counts["queued"], counts["complete"]))
+        self.assertEqual("prepare", result["scenarios"][SCENARIO]["running"])
+        manifest["selected_apps"].append("another")
+        self.assertEqual("queued", phase())
+        manifest["phases"] = {"another/block": {}}
+        self.assertEqual("queued", phase())
+        for arm, expected in (("prepare", "baseline"), ("baseline", "protected"), ("block", "checking")):
+            manifest["phases"][APP + "/" + arm] = {}
+            self.assertEqual(expected, phase())
+
     def test_independent_subsets_keep_each_result_and_retry_replaces_only_its_selection(self):
         old = pair("20261211T121000Z-000000000002", recipe="a", blocks=1, events=2,
                    verdict="detections", rules=[dict(id="report", action="block", count=1),

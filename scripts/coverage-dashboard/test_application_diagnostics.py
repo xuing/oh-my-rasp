@@ -142,3 +142,18 @@ class DiagnosticTest(unittest.TestCase):
         arms["block"]["phase"] = "2"*64
         self.publish(self.git, report)
         self.assertFalse(self.collect(self.git, invalid=1))
+
+    def test_branch_and_repository_queries_need_the_same_operations_on_both_sides(self):
+        queries = {"git-branch": 4, "git-directory": 1}
+        arms = {a: dict(roles={"gradle": 5}, all_queries=dict(queries)) for a in controls.ARMS}
+        row = dict(alerts=queries, arms=arms, associations={"unique-temporal-match": 5})
+        result, = controls.git_controls(row)
+        self.assertEqual(("git-gradle", {"queries": 5}, {}, queries), result)
+        for changed in ({"git-branch": 5}, {"git-directory": 4, "git-branch": 1}):
+            arms["baseline"]["all_queries"] = changed
+            with self.assertRaises(ValueError):
+                list(controls.git_controls(row))
+        for unknown in ({"arbitrary-command": 5}, {"git-branch": 5, "git-directory": 0}):
+            invalid = {a: dict(roles={"gradle": 5}, all_queries=unknown) for a in controls.ARMS}
+            with self.assertRaises(ValueError):
+                list(controls.git_controls(dict(row, alerts=unknown, arms=invalid)))

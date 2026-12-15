@@ -349,7 +349,7 @@ def _running(items, changes):
     item = max(pending, key=lambda r: r["run"])
     if any(item["run"] < row["run"] for row in items if row.get("state") == "complete"):
         return None
-    if item.get("liveStage") in ("baseline", "protected", "checking"):
+    if item.get("liveStage") in ("prepare", "baseline", "protected", "checking"):
         return item["liveStage"]
     if item.get("protected") is not None:
         return "checking"

@@ -526,6 +526,24 @@ class WorkloadScope:
         return None, None
 
 
+def collection_stage(manifest, app, protected):
+    """Show the last confirmed stage without treating container preparation as a test."""
+    phases = manifest.get("phases", {})
+    if app + "/" + protected in phases:
+        return "checking"
+    if app + "/baseline" in phases:
+        return "protected"
+    if app + "/prepare" in phases:
+        return "baseline"
+    # The image is captured after acquiring a slot and creating the container.
+    # A batch shares its image inventory, so a sibling may still be waiting.
+    images = manifest.get("runtime_images")
+    if (manifest.get("selected_apps") == [app] and isinstance(images, dict)
+            and any(valid_sha(value) for value in images.values())):
+        return "prepare"
+    return "queued"
+
+
 class DashboardData:
     def __init__(
         self, repo, archive, report_dirs, inventory_path=None, default_candidate=None
@@ -1354,11 +1372,7 @@ class DashboardData:
                         and scope.selected.get(app) == run,
                         "imported": bool(manifest.get("historical")),
                         "state": state,
-                        "liveStage": (
-                            "checking" if app + "/" + protected in manifest.get("phases", {}) else
-                            "protected" if app + "/baseline" in manifest.get("phases", {}) else
-                            "baseline" if app + "/prepare" in manifest.get("phases", {}) else "queued"
-                        ) if state == "collecting" else None,
+                        "liveStage": collection_stage(manifest, app, protected) if state == "collecting" else None,
                         "verdict": verdict,
                         "platformIds": native,
                         "xmlVerdict": xml,

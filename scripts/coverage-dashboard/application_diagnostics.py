@@ -5,6 +5,7 @@ import math
 import re
 from typing import NamedTuple
 
+from alert_context import GIT
 from handoff_outcomes import RUN, SHA
 
 ARMS = ("baseline", "block")
@@ -21,7 +22,7 @@ MESSAGES = {
                     "开启防护后相隔 {protected} 毫秒。默认缓存时间为 {delay} 毫秒，尚不能确认缓存是否因此过期。",
     "class-cache": "单独复测时，首次写入 {modules} 个模块的缓存触发了告警，重复读取没有新增告警。两组文件内容一致。",
     "entity-reference": "用相同的本地文件引用单独检查，{environments} 种 Java 组合都只告警。检查没有打开文件。",
-    "git-gradle": "两组都记录到 {queries} 次 Gradle 查询 Git。每条告警在对应时间内都只有一条匹配记录。",
+    "git-gradle": "两组都记录到 {queries} 次 Gradle 查询 Git。每条 Git 告警在对应时间内都只有一条匹配记录。",
     "git-ambiguous": "两组各有 {queries} 次 Git 查询经过 Groovy。时间相近的记录有多条，无法逐条对应告警。",
     "git-unrecorded": "两组的 JVM 记录都没有采集进程启动事件，无法用它们定位这些 Git 查询的调用来源。",
 }
@@ -101,8 +102,9 @@ def controls(name, row):
 
 def git_controls(row):
     alerts = row["alerts"]
-    require(alerts and set(alerts) <= {"git-config", "git-version"})
-    total = sum(count(n) for n in alerts.values())
+    require(alerts and set(alerts) <= {*GIT.values(), "git-directory"})
+    require(all(count(n) > 0 for n in alerts.values()))
+    total = sum(alerts.values())
     require(total and sum(count(n) for n in row["associations"].values()) == total)
     arms = [row["arms"][a] for a in ARMS]
     if row["associations"] == {"unique-temporal-match": total}:
