@@ -12,6 +12,7 @@ import re
 import sqlite3
 import sys
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import gradle_observations
@@ -654,7 +655,10 @@ class DashboardData:
         ]
         if self.inventory_path:
             tracked.append(self.inventory_path)
-        return [stamp(p) for p in tracked], (
+        # Preserve the order of all watched files, including missing inputs.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            versions = list(pool.map(stamp, tracked))
+        return versions, (
             index,
             audits,
             others,
@@ -1001,19 +1005,21 @@ class DashboardData:
             result["previous"] = previous
         return result
 
-    def application_rows(
-        self, db, fallback, bindings, candidates, aliases, receipts, manifests, verifier, selected_sha=None
-    ):
-        def query(sql):
-            return db.execute(sql) if db is not None else ()
+    @staticmethod
+    def application_index(db, aliases, selected_sha):
+        """Read only selected runs. Look up event files by the complete SQLite primary key."""
+        scope = "SELECT run FROM runs WHERE agent_sha256 = ? OR ? IS NULL"
 
-        supplemental = {}
+        def query(sql):
+            return db.execute(sql, (selected_sha, selected_sha)) if db is not None else ()
+
         indexed = {
             r["run"]: r["manifest_sha256"]
-            for r in query("SELECT run,manifest_sha256 FROM runs")
+            for r in query("SELECT run,manifest_sha256 FROM runs WHERE agent_sha256 = ? OR ? IS NULL")
         }
         observations = collections.defaultdict(collections.Counter)
-        for r in query("""SELECT run,app,arm,algorithm,action,COUNT(*) AS n FROM events WHERE arm IN ('block','monitor')
+        for r in query(f"""SELECT run,app,arm,algorithm,action,COUNT(*) AS n FROM events
+                WHERE run IN ({scope}) AND arm IN ('block','monitor')
                 AND (kind='detection' OR event='ohmyrasp-detection') AND action IN ('log','block')
                 GROUP BY run,app,arm,algorithm,action"""):
             rule = aliases.get(r["algorithm"], "~other")
@@ -1021,16 +1027,22 @@ class DashboardData:
             observations[r["run"], r["app"], r["arm"]][
                 rule, observed_id, r["action"]
             ] += r["n"]
-        streams = {
-            (r["run"], r["app"], r["arm"])
-            for r in query(
-                "SELECT run,app,arm FROM files WHERE arm IN ('block','monitor') AND path='events.jsonl'"
-            )
-        }
+        streams = set()
         phases = collections.defaultdict(dict)
-        for row in query("""SELECT run,app,arm,tests,failed,exit_code,jvm_starts,events,blocks,junit_xml
-                                 FROM phases WHERE arm IN ('baseline','block','monitor')"""):
+        for row in query(f"""SELECT run,app,arm,tests,failed,exit_code,jvm_starts,events,blocks,junit_xml,
+                     EXISTS (SELECT 1 FROM files f WHERE f.run=p.run AND f.app=p.app
+                             AND f.arm=p.arm AND f.path='events.jsonl') AS recorded
+                     FROM phases p WHERE run IN ({scope}) AND arm IN ('baseline','block','monitor')"""):
             phases[row["run"], row["app"]][row["arm"]] = row
+            if row["recorded"] and row["arm"] != "baseline":
+                streams.add((row["run"], row["app"], row["arm"]))
+        return indexed, observations, streams, phases
+
+    def application_rows(
+        self, db, fallback, bindings, candidates, aliases, receipts, manifests, verifier, selected_sha=None
+    ):
+        indexed, observations, streams, phases = self.application_index(db, aliases, selected_sha)
+        supplemental = {}
         junit_inputs = set()
         for file in manifests:
             directory, run = file.parent, file.parent.name
@@ -1069,6 +1081,10 @@ class DashboardData:
                         )
                 pair = phases[run, app] if indexed_now else {}
                 if not indexed_now:
+                    # The saved manifest can advance before SQLite is refreshed.
+                    # A stale stream cannot certify an arm in the new manifest.
+                    streams.discard((run, app, protected))
+                    observations.pop((run, app, protected), None)
                     for arm in ("baseline", protected):
                         entry = manifest["phases"].get(app + "/" + arm)
                         if not entry or not entry.get("summary_present"):

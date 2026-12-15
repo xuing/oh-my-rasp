@@ -6,6 +6,7 @@ import importlib.util
 import json
 import re
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -28,12 +29,14 @@ def verifier_function(corpus_dir):
 
 
 def receipt_paths(manifests):
-    paths = []
-    for mf in manifests:
-        for path in mf.parent.glob("*/verification*.json"):
-            if path.name == "verification.json" or VERSIONED.fullmatch(path.name):
-                paths.append(path)
-    return sorted(paths)
+    def find(manifest):
+        return [path for path in manifest.parent.glob("*/verification*.json")
+                if path.name == "verification.json" or VERSIONED.fullmatch(path.name)]
+
+    # A receipt may arrive after the run has finished. Check each directory,
+    # including old runs, without serializing round trips to the archive.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return sorted(path for paths in pool.map(find, manifests) for path in paths)
 
 
 def empty_junit_archive(phase_dir, metadata):

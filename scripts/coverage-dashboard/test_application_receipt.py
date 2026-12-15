@@ -1,10 +1,12 @@
 """The public verdict must be bound to a single candidate and its immutable pair, not a batch clock."""
 
 import copy
+from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 import zipfile
@@ -130,6 +132,47 @@ class ApplicationReceiptTest(unittest.TestCase):
         self.store.refresh()
         self.assertNotIn(b"PRIVATE marker", self.store.snapshot[1])
         return json.loads(self.store.snapshot[1])["builds"][SHA]
+
+    def test_index_selects_one_build_and_looks_for_the_exact_event_file(self):
+        import evidence_index
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript(evidence_index.SCHEMA)
+        old_run = "20261210T012345Z-abcdef123456"
+        for run, build in ((RUN, SHA), (old_run, OLD)):
+            db.execute("INSERT INTO runs(run,agent_sha256,manifest_sha256) VALUES (?,?,?)", (run, build, CURRENT))
+            for arm in ("baseline", "block", "monitor"):
+                db.execute("INSERT INTO phases(run,app,arm) VALUES (?,?,?)", (run, "openmrs", arm))
+                db.execute("INSERT INTO events(run,app,arm,line,kind,algorithm,action) VALUES (?,?,?,1,?,?,?)",
+                           (run, "openmrs", arm, "detection", "old-rule", "log"))
+            for app, arm, name in (("openmrs", "baseline", "events.jsonl"), ("openmrs", "block", "events.jsonl"),
+                                   ("other", "monitor", "events.jsonl"), ("openmrs", "monitor", "old-events.jsonl")):
+                db.execute("INSERT INTO files VALUES (?,?,?,?,?)", (run, app, arm, name, CURRENT))
+        aliases = {"old-rule": "rule"}
+        indexed, events, streams, phases = DashboardData.application_index(db, aliases, SHA)
+        self.assertEqual(indexed, {RUN: CURRENT})
+        self.assertEqual(set(phases), {(RUN, "openmrs")})
+        self.assertEqual(set(events), {(RUN, "openmrs", "block"), (RUN, "openmrs", "monitor")})
+        self.assertEqual(events[RUN, "openmrs", "block"], {("rule", "old-rule", "log"): 1})
+        self.assertEqual(streams, {(RUN, "openmrs", "block")})
+        self.assertEqual(set(DashboardData.application_index(db, aliases, None)[0]), {RUN, old_run})
+
+    def test_stale_index_cannot_supply_a_missing_event_stream(self):
+        import evidence_index
+
+        with closing(sqlite3.connect(self.run.parent / "index.sqlite3")) as db, db:
+            db.executescript(evidence_index.SCHEMA)
+            db.execute("INSERT INTO runs(run,agent_sha256,manifest_sha256) VALUES (?,?,?)", (RUN, SHA, OLD))
+            db.execute("INSERT INTO phases(run,app,arm) VALUES (?,?,?)", (RUN, "openmrs", "block"))
+            db.execute("INSERT INTO files VALUES (?,?,?,?,?)", (RUN, "openmrs", "block", "events.jsonl", OLD))
+        folder = self.app / "block"
+        files = json.loads((folder / "files.json").read_bytes())
+        del files["events.jsonl"]
+        self.meta["phases"]["openmrs/block"]["files_sha256"] = write(folder / "files.json", files)
+        write(self.run / "run.json", self.meta)
+        self.assertFalse(self.rows()["openmrs"][0]["raw"])
 
     def test_refresh_without_candidate_ledger_and_with_later_batch_state(self):
         self.assertIsNone(self.rows()["openmrs"][0]["offline"])
