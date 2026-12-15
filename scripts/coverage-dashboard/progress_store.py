@@ -34,6 +34,19 @@ def verified(row):
     return bool(protected.get("events") and protected.get("eventsMatched") and row.get("verdict") in stages.COMPARABLE)
 
 
+def gradle_confirms_same_tests(row):
+    """Use an explanation bound to this exact run. Keep the original XML verdict in experiments."""
+    proof = row.get("gradleIdentity") or {}
+    return (
+        row.get("sameWorkload") is True and row.get("protectedArm") == "block"
+        and row.get("verdict") in {"uncompared-tests", "different-outcomes", "differs", "detections"}
+        and row.get("blocks") == row.get("baseFailed") == row.get("failed") == 0
+        and proof.get("explains") is True and proof.get("status") == "different-display-labels"
+        and proof.get("matched") == row.get("baseline") == row.get("protected")
+        and 0 < _number(proof.get("changed")) <= _number(proof.get("matched"))
+    )
+
+
 def classify(row):
     if row.get("blocks"):
         return "blocked_unexpected"
@@ -47,7 +60,7 @@ def classify(row):
             return "baseline"
         if before:
             return "review"
-    if row.get("verdict") in stages.MATCHED:
+    if row.get("verdict") in stages.MATCHED or gradle_confirms_same_tests(row):
         return "matched"
     return "review"
 
@@ -97,7 +110,10 @@ def application(rows, samples, layer, history):
     incomplete = len(finished) != len(partials)
     if not full and incomplete and status == "matched":
         status = "review"
-    if full and full.get("verdict") == "matched-tests-different-labels":
+    if full and gradle_confirms_same_tests(full):
+        native = full["gradleIdentity"]
+        label = f"{native['changed']:,} 项测试的显示名不同。按 Gradle 的用例编号核对，{native['matched']:,} 项测试结果一致。"
+    elif full and full.get("verdict") == "matched-tests-different-labels":
         label = "两组显示名不同，测试框架记录的用例和结果相同。"
     else:
         label = ""

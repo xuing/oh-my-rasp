@@ -158,6 +158,19 @@ class GradleObservationTest(unittest.TestCase):
         put(self.path, self.report)
         self.assertEqual(self.view(), ({}, 1))
 
+    def test_native_identities_do_not_override_incorrect_test_worker_options(self):
+        pack = json.loads(self.pack.read_bytes())
+        pack["cases"]["app/demo"]["worker_options"] = {
+            "baseline": {"mismatched_workers": 0}, "block": {"mismatched_workers": 1}}
+        raw = json.dumps(pack).encode()
+        changed = self.pack.with_name(sha(raw) + ".json")
+        put(changed, raw)
+        self.report["output_pack"] = str(changed)
+        put(self.path, self.report)
+        views, bad = self.view()
+        self.assertEqual(bad, 0)
+        self.assertFalse(views[self.sha, self.dir.name, "demo"]["explains"])
+
     def test_missing_task_confirmation_or_writer_version_prevents_explanation(self):
         self.report.pop("output_pack")
         self.report.update(

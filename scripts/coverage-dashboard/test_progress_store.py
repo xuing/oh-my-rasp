@@ -342,6 +342,29 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(list(stages.STAGES), [s["stage"] for s in row["stages"]])
         self.assertNotIn(OLD, json.dumps(item))
 
+    def test_verified_gradle_names_explain_the_current_pair_but_preserve_its_xml_result(self):
+        data = view()
+        proof = dict(status="different-display-labels", explains=True, matched=5, changed=2)
+        sample = pair(sameWorkload=True, protectedArm="block", verdict="uncompared-tests", gradleIdentity=proof,
+                      events=1, rules=[dict(id="sample", action="log", count=1)])
+        runs = data["builds"][BUILD][APP] = [sample]
+        result = read(data)
+        item = result["scenarios"][SCENARIO]
+        self.assertEqual("matched", item["status"])
+        self.assertEqual("matched", item["stages"][-1]["status"])
+        self.assertEqual("uncompared-tests", item["attempts"][0]["verdict"])
+        self.assertIn("2 项测试的显示名不同", item["note"])
+        self.assertEqual((1, 1), (result["totals"]["applications"]["matched"], item["logged"]))
+        for change in (dict(gradleIdentity=None), dict(gradleIdentity=proof | {"explains": False}),
+                       dict(gradleIdentity=proof | {"matched": 4}), dict(gradleIdentity=proof | {"changed": 0}),
+                       dict(gradleIdentity=proof | {"status": "different-native-outcomes"}),
+                       dict(protectedArm="monitor"), dict(failed=1), dict(blocks=1), dict(verdict="command-failed")):
+            with self.subTest(change=change):
+                runs[:] = [sample | change]
+                self.assertNotEqual("matched", read(data)["scenarios"][SCENARIO]["status"])
+        runs[:] = [sample, pair("20261215T120000Z-000000000002", verdict="uncompared-tests")]
+        self.assertEqual("review", read(data)["scenarios"][SCENARIO]["status"])
+
     def test_a_new_failure_is_not_hidden_by_other_tests_recovering(self):
         for total in (2, 3):
             for scope in ("full", "components"):

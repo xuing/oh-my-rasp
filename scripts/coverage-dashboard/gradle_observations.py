@@ -211,6 +211,8 @@ def project(path, archive, track):
         and tasks_confirmed
         and pack_case is not None
         and pack_case.get("blocked") == 0
+        and (not pack_case.get("worker_options")
+             or all(pack_case["worker_options"][side]["mismatched_workers"] == 0 for side in SIDES))
         and (
             pack_case["status"] == "matched-tests-different-labels"
             or pack_case["status"]
