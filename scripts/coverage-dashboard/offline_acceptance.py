@@ -4,6 +4,8 @@
 import argparse
 import base64
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import json
 import os
@@ -271,6 +273,23 @@ def freeze(args):
     print(target)
 
 
+def run_checks(checks):
+    """Run independent readers in parallel, keeping the selection and output order fixed."""
+    def timed(check):
+        start = time.monotonic()
+        result = check()
+        return result, round(time.monotonic() - start, 3)
+
+    # The servlet reader can use two JVMs. Keep the total to four, including
+    # during a full replay. Each reader owns its own temporary files.
+    results, timings = {}, {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {name: pool.submit(timed, check) for name, check in checks.items()}
+        for name, future in futures.items():
+            results[name], timings[name] = future.result()
+    return results, timings
+
+
 def check(args, *, return_report=False):
     start = time.monotonic()
     reader = acceptance_diff.environment(args.java)
@@ -329,53 +348,49 @@ def check(args, *, return_report=False):
         raise ValueError("Only a full layered check can be published")
     if not recordings:
         cases = {name: dict(row, observations=[]) for name, row in cases.items()}
-    timings = {}
-    mark = time.monotonic()
-    servlet = {}
     store = getattr(args, "jvm_store", None)
     if store is None:
         pack_folder = args.pack.resolve().parent
         store = pack_folder.parent.parent.parent.parent / "jvm-evidence"
-    if components and fixture.get("servlet") and cases.keys() & fixture["servlet"]["cases"].keys():
-        servlet = servlet_controls.replay(args.java, jar, fixture["servlet"], store, cases, args.rule)
-    timings["servlet"] = round(time.monotonic() - mark, 3)
-    mark = time.monotonic()
-    archive_hooks = archive_reads.replay(args.java, jar, fixture, cases, args.rule) if components else {}
-    timings["archive_reads"] = round(time.monotonic() - mark, 3)
-    mark = time.monotonic()
-    classifiers, details = {}, {}
-    if examples or recordings:
-        classifiers, details = detector_replay.replay(
-            args.java, jar, fixture, cases, args.rule, include_unassigned=not args.case and not group,
-            sources=stages.classifier_sources(stage))
-    timings["classifier"] = round(time.monotonic() - mark, 3)
-    mark = time.monotonic()
-    controls = request_rule_controls.replay(args.java, jar, store, fixture, cases, args.rule) if examples else {}
-    if controls:
-        timings["request_controls"] = round(time.monotonic() - mark, 3)
-        mark = time.monotonic()
-    keys = {key for case in cases.values() for key in case["observations"]}
-    current = policy_table(args.java, jar, keys) if recordings else {}
-    timings["policy"] = round(time.monotonic() - mark, 3)
-    mark = time.monotonic()
     smoke = fixture["smoke"] if recordings and "app/spring-boot" in cases else {}
     if args.rule and args.rule != "request_default_credential":
         smoke = {}
-    observed = classify_smoke(args.java, jar, smoke)
+    checks = {}
+    if components:
+        if fixture.get("servlet") and cases.keys() & fixture["servlet"]["cases"].keys():
+            checks["servlet"] = partial(servlet_controls.replay, args.java, jar, fixture["servlet"], store, cases, args.rule)
+        checks["archive_reads"] = partial(archive_reads.replay, args.java, jar, fixture, cases, args.rule)
+    if examples:
+        checks["request_controls"] = partial(request_rule_controls.replay, args.java, jar, store, fixture, cases, args.rule)
+    if examples or recordings:
+        checks["classifier"] = partial(
+            detector_replay.replay, args.java, jar, fixture, cases, args.rule,
+            include_unassigned=not args.case and not group, sources=stages.classifier_sources(stage))
+    if recordings:
+        keys = {key for case in cases.values() for key in case["observations"]}
+        checks["policy"] = partial(policy_table, args.java, jar, keys)
+    if smoke:
+        checks["smoke"] = partial(classify_smoke, args.java, jar, smoke)
+    if components and check_jetty:
+        checks["jetty"] = partial(jetty_fixture.replay, args.java, jar, jetty)
+
+    values, timings = run_checks(checks)
+    servlet = values.get("servlet", {})
+    archive_hooks = values.get("archive_reads", {})
+    controls = values.get("request_controls", {})
+    classifiers, details = values.get("classifier", ({}, {}))
+    current = values.get("policy", {})
+    observed = values.get("smoke", {})
     classifier_changes = {key: {"reference": expected, "candidate": observed[key]}
                           for key, expected in smoke.items() if observed[key] != expected}
-    timings["smoke"] = round(time.monotonic() - mark, 3)
-    mark = time.monotonic()
     hook_differences = []
     hook_events_changed = False
-    check_jetty = components and check_jetty
-    if check_jetty:
-        outcomes, emitted = jetty_fixture.replay(args.java, jar, jetty)
+    if "jetty" in values:
+        outcomes, emitted = values["jetty"]
         hook_events_changed = emitted != jetty["expected_events"]
         for i, (expected, actual) in enumerate(zip(jetty["expected"], outcomes, strict=True)):
             if actual != expected:
                 hook_differences.append(dict(write=i + 1, expected=expected, candidate=actual))
-    timings["jetty"] = round(time.monotonic() - mark, 3)
     if sha(jar.read_bytes()) != digest:
         raise ValueError("Candidate JAR changed during replay")
     changes = {key: {i: {"reference": fixture["expected"][key][i], "candidate": v}
@@ -444,7 +459,7 @@ def check(args, *, return_report=False):
             row["replay_status"] = "changed"
         elif smoke and row["replay_status"] == "no-input":
             row["replay_status"] = "equal"
-    if check_jetty:
+    if "jetty" in values:
         row = results[jetty_fixture.CASE]
         if hook_differences or hook_events_changed:
             row["replay_status"] = "changed"

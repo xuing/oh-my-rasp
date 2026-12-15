@@ -1,5 +1,6 @@
 """Run tiny paired servlet controls against locally retained, pinned API JARs."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -185,14 +186,17 @@ def replay(java, jar, fixture, store, cases, rule):
         raise ValueError("Missing JDK")
     java = Path(java).resolve()
     javac = java.with_name("javac")
-    results = {case: dict(driver_sha256=digest(DRIVER.read_bytes()), namespaces={}) for case in selected}
-    for ns, checksum in sorted(fixture["apis"].items()):
+    driver = DRIVER.read_bytes()
+
+    def run_namespace(item):
+        ns, checksum = item
+        comparisons = []
         with tempfile.TemporaryDirectory(prefix="rasp-servlet-") as tmp:
             work = Path(tmp)
             api = work / "api.jar"
             api.write_bytes(api_bytes(store, checksum))
             source = work / DRIVER.name
-            source.write_text(DRIVER.read_text().replace("import javax.servlet", f"import {ns}.servlet"))
+            source.write_text(driver.decode().replace("import javax.servlet", f"import {ns}.servlet"))
             subprocess.run([javac, "-proc:none", "-cp", str(api), "-d", tmp, str(source)],
                            check=True, timeout=12, capture_output=True)
             for name, uris in selected.items():
@@ -214,5 +218,14 @@ def replay(java, jar, fixture, store, cases, rule):
                     if events:
                         raise ValueError("Unexpected baseline events")
                     candidate, actions = invoke(java, jar, folder, api, entries, policy)
-                    results[name]["namespaces"][key] = compare(entries, baseline, candidate, actions)[name]
+                    comparisons.append((name, key, compare(entries, baseline, candidate, actions)[name]))
+        return comparisons
+
+    # Each API has its own class path and logs. Keep baseline before protected
+    # within a pair, and merge completed namespaces in a stable order.
+    results = {case: dict(driver_sha256=digest(driver), namespaces={}) for case in selected}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for comparisons in pool.map(run_namespace, sorted(fixture["apis"].items())):
+            for name, key, result in comparisons:
+                results[name]["namespaces"][key] = result
     return results

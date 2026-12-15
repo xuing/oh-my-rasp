@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -40,6 +41,27 @@ class AcceptanceTest(unittest.TestCase):
         code, result = self.run_cases(["app/report"], self.golden)
         self.assertEqual(2, code)
         self.assertEqual("unverified", result["cases"]["app/report"]["behavior"])
+
+    def test_independent_readers_overlap_and_keep_their_results(self):
+        started = Barrier(2, timeout=5)
+
+        def reader(result):
+            def run():
+                started.wait()
+                return result
+            return run
+
+        checks = {"policy": reader({"allow": 1}), "classifier": reader(({}, {}))}
+        values, timings = replay.run_checks(checks)
+        self.assertEqual(list(values), list(checks))
+        self.assertEqual(values, {"policy": {"allow": 1}, "classifier": ({}, {})})
+        self.assertEqual(list(timings), list(checks))
+        self.assertTrue(all(t >= 0 for t in timings.values()))
+
+    def test_failed_reader_cannot_produce_a_partial_verdict(self):
+        with patch.object(replay.archive_reads, "replay", side_effect=ValueError("missing input")):
+            with self.assertRaisesRegex(ValueError, "missing input"):
+                self.run_cases(["app/report"], self.golden)
 
     def test_independent_measurements_bind_only_formal_pairs_and_never_change_the_policy_inputs(self):
         self.jar.write_bytes(b"next build")

@@ -176,6 +176,33 @@ class AcceptanceLayersTest(unittest.TestCase):
 
 
 class ServletControlsTest(unittest.TestCase):
+    def test_each_servlet_api_uses_its_own_baseline_before_the_agent(self):
+        apis = {"javax": "old", "jakarta": "new"}
+        fixture = {"apis": apis, "cases": {servlet.FORM: ["Lw=="]}}
+        calls = {api: [] for api in apis.values()}
+
+        def invoke(java, jar, folder, api, entries, policy):
+            tag = api.read_text()
+            calls[tag].append((folder, jar))
+            return tag, []
+
+        def compare(entries, baseline, candidate, actions):
+            self.assertEqual(baseline, candidate)
+            return {servlet.FORM: baseline}
+
+        with patch.object(servlet, "api_hashes", return_value=apis), \
+             patch.object(servlet, "api_bytes", side_effect=lambda _, tag: tag.encode()), \
+             patch.object(servlet.shutil, "which", return_value="/example/bin/java"), \
+             patch.object(servlet.subprocess, "run"), \
+             patch.object(servlet, "invoke", invoke), patch.object(servlet, "compare", compare):
+            result = servlet.replay("java", "agent", fixture, None, fixture["cases"], None)
+        self.assertEqual(list(result[servlet.FORM]["namespaces"].items()), sorted(apis.items()))
+        self.assertNotEqual(calls["old"][0][0].parent, calls["new"][0][0].parent)
+        for pair in calls.values():
+            folder = pair[0][0]
+            self.assertEqual(pair, [(folder, None), (folder, "agent")])
+            self.assertFalse(folder.exists())
+
     def test_compare_catches_double_read_lost_exception_and_missing_policy_event(self):
         entries = [(servlet.FORM, "uri", label) for label in ("plain", "error", "requires-review")]
         base = {0: [1, 1, "plain"], 1: [1, 1, "same-exception"], 2: [1, 1, "requires-review"]}
