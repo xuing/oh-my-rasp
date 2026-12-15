@@ -173,6 +173,8 @@ def vulnerability(row, case, build):
 
 def next_step(goal, outcome, running, checks, boundary):
     state = outcome["status"]
+    if running == "queued" and state in ("pending", "review") and not (outcome["full"] or outcome["partial"]):
+        return "等待测试资源"
     instructions = {
         "blocked_unexpected": "查明正常操作被拦截的原因",
         "changed": "比较开关防护时的应用行为",
@@ -259,7 +261,7 @@ def _steps(db, key, layer):
 
 
 def guest_activity(archive, build):
-    """A running guest has no JVM reports until import. Report progress only while its owner holds the lock."""
+    """Show isolated or queued workloads before their JVM reports become available."""
     try:
         import fcntl
     except ImportError:
@@ -276,30 +278,45 @@ def guest_activity(archive, build):
     plan = json.loads(batch.read_bytes())
     if plan.get("candidate_sha256") != build:
         return {}
+    def coordinator(state, settings):
+        lock = state.with_name("coordinator.lock")
+        config = state.with_name(settings)
+        if state.parent.is_symlink() or any(p.is_symlink() or not p.is_file() for p in (state, config, lock)):
+            return {}, {}
+        # The JSON can outlive the owner. SMB can return EACCES on contention.
+        with lock.open("rb") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES):
+                    raise
+                return json.loads(config.read_bytes()), json.loads(state.read_bytes())
+        return {}, {}
+
     active = {}
     for app, filename in plan.get("private_guest_workloads", {}).items():
         if (not re.fullmatch("[a-z0-9][a-z0-9._-]*", app)
                 or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*/coordinator\.json", filename)):
             continue
         state = checks / filename
-        config, lock = (state.with_name(name) for name in ("collector-plan.json", "coordinator.lock"))
-        if state.parent.is_symlink() or any(p.is_symlink() or not p.is_file() for p in (state, config, lock)):
-            continue
-        settings, status = (json.loads(p.read_bytes()) for p in (config, state))
+        settings, status = coordinator(state, "collector-plan.json")
         if (settings.get("candidate_sha256") != build or status.get("candidate_sha256", build) != build
                 or status.get("collector_commit") != settings.get("collector_commit")
                 or not settings.get("collector_commit") or status.get("state") != "running"):
             continue
-        # A stopped coordinator can leave its last JSON record behind. Never display
-        # stale progress based on that text alone. SMB can report EACCES on contention.
-        with lock.open("rb") as file:
-            try:
-                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except OSError as exc:
-                if exc.errno in (errno.EAGAIN, errno.EACCES):
-                    active[app] = {"phase": "checking" if state.with_name("runs.json").is_file() else "isolated"}
-                else:
-                    raise
+        active[app] = {"phase": "checking" if state.with_name("runs.json").is_file() else "isolated"}
+    workload = plan.get("workloads_sha256")
+    if isinstance(workload, str) and re.fullmatch("[0-9a-f]{64}", workload):
+        planned = {a for names in plan.get("groups", {}).values() for a in names}
+        for folder in checks.glob("*-exclusive-capacity"):
+            app = folder.name.removesuffix("-exclusive-capacity")
+            if app not in planned or app in active:
+                continue
+            settings, status = coordinator(folder / "coordinator.json", "basis.json")
+            if (settings.get("candidate_sha256") == status.get("candidate_sha256") == build
+                    and settings.get("workload_sha256") == workload
+                    and status.get("state") == "waiting-for-both-slots"):
+                active[app] = {"phase": "queued"}
     return active
 
 

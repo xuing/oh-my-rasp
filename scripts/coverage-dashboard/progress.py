@@ -188,6 +188,8 @@ def main():
         print(f"{title}　完整测试 {counts['complete']} / {counts['total']}")
         if goal == "applications":
             print(f"  仅局部测试 {counts['partial']}　拦截 {counts['blocks']} 次　告警 {counts['alerts']} 次　结果有差异 {counts['changed']} 个")
+            if counts.get("active") or counts.get("queued"):
+                print(f"  正在测试 {counts['active']} 个　排队 {counts['queued']} 个")
             if counts.get("before_tests") or counts.get("after_start"):
                 print(f"  告警时间　首个已记录的测试进程启动前 {counts['before_tests']} 次，启动后 {counts['after_start']} 次，时间未知 {counts['unknown_time']} 次")
         elif counts["complete"]:

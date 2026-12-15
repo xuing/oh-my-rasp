@@ -229,6 +229,42 @@ class ProgressTest(unittest.TestCase):
         sample["candidateMatched"] = False
         self.assertNotIn("alertContexts", read(data)["scenarios"][SCENARIO])
 
+    def test_exclusive_queue_requires_a_live_lock_and_the_selected_workload(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp)
+            folder = archive / "candidates" / ("sha256-" + BUILD) / "checks"
+            batch = folder / "complete-applications"
+            batch.mkdir(parents=True)
+            (batch / "batch.json").write_text(json.dumps(dict(
+                candidate_sha256=BUILD, workloads_sha256="b" * 64, groups={"services": [APP]})))
+            target = folder / (APP + "-exclusive-capacity")
+            target.mkdir()
+            config = target / "basis.json"
+            config.write_text(json.dumps(dict(candidate_sha256=BUILD, workload_sha256="b" * 64)))
+            status = target / "coordinator.json"
+            waiting = dict(state="waiting-for-both-slots", candidate_sha256=BUILD)
+            status.write_text(json.dumps(waiting))
+            with (target / "coordinator.lock").open("a") as owner:
+                fcntl.flock(owner, fcntl.LOCK_EX)
+                active = progress_store.guest_activity(archive, BUILD)
+                self.assertEqual(active, {APP: {"phase": "queued"}})
+                data = view()
+                data["builds"][BUILD][APP] = [pair(state="interrupted")]
+                with closing(progress_store.build_database(data, activity=active)) as db:
+                    report = progress_store.project(db)
+                    totals = report["totals"]["applications"]
+                    self.assertEqual((1, 0, 0), (totals["queued"], totals["active"], totals["complete"]))
+                    self.assertEqual("等待测试资源", report["scenarios"][SCENARIO]["next_step"])
+                for change in (dict(candidate_sha256=OLD), dict(state="complete")):
+                    status.write_text(json.dumps(waiting | change))
+                    self.assertFalse(progress_store.guest_activity(archive, BUILD))
+                status.write_text(json.dumps(waiting))
+                config.write_text(json.dumps(dict(candidate_sha256=BUILD, workload_sha256="c" * 64)))
+                self.assertFalse(progress_store.guest_activity(archive, BUILD))
+                config.write_text(json.dumps(dict(candidate_sha256=BUILD, workload_sha256="b" * 64)))
+            self.assertFalse(progress_store.guest_activity(archive, BUILD))
+
     def test_guest_is_visible_during_collection_and_cannot_grant_test_credit(self):
         import fcntl
         with tempfile.TemporaryDirectory() as tmp:
