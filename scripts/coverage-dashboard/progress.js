@@ -582,13 +582,28 @@ const overview = (() => {
     const text = row.running ? activity[row.running] : row.next_step;
     return text ? `<p class="next-step">${row.running ? "进度" : "下一步"}　${E(text)}</p>` : "";
   }
+  function measuredScope(row, scope) {
+    const runs = row.attempts.filter((a) => a.scope === scope && a.selected);
+    if (!runs.length) return null;
+    const item = {scope, runs: runs.length};
+    for (const field of ["baseline_tests", "protected_tests", "baseline_failed", "protected_failed"]) {
+      item[field] = runs.reduce((sum, run) => sum + run[field], 0);
+    }
+    if (runs.every((run) => run.seconds)) {
+      item.seconds = {
+        baseline: runs.reduce((sum, run) => sum + run.seconds.baseline, 0),
+        protected: runs.reduce((sum, run) => sum + run.seconds.protected, 0),
+      };
+    }
+    return item;
+  }
   function application(row) {
     const time = row.alertTiming;
     const triggered = row.related.filter((item) => item.actual);
     const indirect = row.related.filter((item) => !item.actual);
-    const measured = row.attempts.filter((item) => item.selected);
+    const measured = ["full", "components"].map((scope) => measuredScope(row, scope)).filter(Boolean);
     const counts = measured.map((item) => {
-      const scope = item.scope === "full" ? "完整对比" : "局部测试";
+      const scope = item.scope === "full" ? "完整对比" : item.runs > 1 ? fmt(item.runs) + " 组局部测试" : "局部测试";
       const failures = (row.failures || []).filter((f) => item.scope === f.scope).map((f) =>
         `<tr class="failure-category"><th scope="row" colspan="3">${E(f.label)}</th>
           <td>${fmt(f.baseline)} / ${fmt(f.protected)}</td></tr>`).join("");
@@ -709,7 +724,7 @@ const overview = (() => {
       case "examples": return item.checks ? fmt(item.checks) + " 次基础检查，只验证样例输入。" : "暂无单独验证这一项的样例。";
       case "recordings": return item.checks ? "用历史输入检查 " + fmt(item.checks) + " 次。" : "暂无适用的历史输入。";
       case "components": {
-        const run = row.attempts.find((a) => a.scope === "components" && a.selected);
+        const run = measuredScope(row, "components");
         if (run) return "局部实测 " + fmt(run.protected_tests) + " 项。关闭防护时失败 " + fmt(run.baseline_failed)
           + " 项，开启后失败 " + fmt(run.protected_failed) + " 项。";
         const unfinished = row.attempts.find((a) => a.scope === "components" && a.state !== "collecting");

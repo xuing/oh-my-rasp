@@ -161,7 +161,8 @@ def sample_records(ref, cohort, originals, ledger, digest, worker_java):
             selection = dict(run=run, input_sha256=key, phase_sha256=result["verified_phase_sha256"])
             record = application(ref, definition, name, dict(summary, run=run, batch_state="complete"),
                                  selection, verifier, digest, worker_java)
-            record.update(application=name, workload_sha256=meta["apps_sha256"], description=definition["what"])
+            record.update(application=name, workload_sha256=stages.workload_identity(definition, meta),
+                          apps_sha256=meta["apps_sha256"], description=definition["what"])
             samples[f"sample/{name}/{run}"] = record
     return samples
 

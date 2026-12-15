@@ -1,5 +1,7 @@
 """Ordered test stages. A successful check never establishes a result for a later stage."""
 from collections import Counter
+import hashlib
+import json
 
 STAGES = ("examples", "recordings", "components", "full")
 EXAMPLES = frozenset({"control", "test-class", "rule-control"})
@@ -49,13 +51,32 @@ def split(row):
     return results
 
 
+def workload_identity(definition, manifest):
+    """Fingerprint this application and its execution conditions, not a whole multi-app file."""
+    context = {key: manifest.get(key) for key in
+               ("host_budget", "jfr_requested", "fresh_prepare_requested", "runtime_images")}
+    return hashlib.sha256(json.dumps([definition, context], sort_keys=True).encode()).hexdigest()
+
+
+def latest_per_workload(attempts):
+    """Choose a finished attempt per test selection before assessing its outcome."""
+    latest = {}
+    for run, workload, item in attempts:
+        if workload not in latest or run > latest[workload][0]:
+            latest[workload] = run, item
+    return [item for _, item in sorted(latest.values(), key=lambda pair: pair[0], reverse=True)]
+
+
+def sample_changed(behavior, blocked):
+    return behavior in COMPARABLE and (bool(blocked) or behavior not in MATCHED | SHARED_FAILURES)
+
+
 def sample_status(samples):
     """Compare current partial runs separately. A retry replaces only the same test selection."""
-    latest = {item["workload_sha256"]: item for _, item in sorted(samples.items())}
-    if any(item["behavior"] in COMPARABLE and (item["blocked"] or item["behavior"] not in MATCHED | SHARED_FAILURES)
-           for item in latest.values()):
+    latest = latest_per_workload((run, item["workload_sha256"], item) for run, item in samples.items())
+    if any(sample_changed(item["behavior"], item["blocked"]) for item in latest):
         return "changed"
-    if any(item["behavior"] not in MATCHED or not item["tests"] for item in latest.values()):
+    if any(item["behavior"] not in MATCHED or not item["tests"] for item in latest):
         return "unknown"
     if latest:
         return "equal"

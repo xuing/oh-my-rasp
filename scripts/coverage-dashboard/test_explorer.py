@@ -36,6 +36,24 @@ def demo():
 
 
 class NavigationTest(unittest.TestCase):
+    def test_two_distinct_subsets_do_not_duplicate_event_counts_or_share_alert_evidence(self):
+        data = demo()
+        runs = [pair("20261211T1%d0000Z-00000000000%d" % (n, n), recipe=str(n), events=n,
+                     verdict="recorded-only", rules=[dict(id=FIRST, action="log", count=n)])
+                for n in (1, 2)]
+        data["supplemental"] = {BUILD: {APP: runs}}
+        with closing(progress_store.build_database(data)) as db:
+            observations = dict(db.execute(
+                "SELECT run,observations FROM hook_uses WHERE scope='components' AND origin='event'"))
+            self.assertEqual({runs[0]["run"]: 1, runs[1]["run"]: 2}, observations)
+            self.assertEqual(5, db.execute(
+                "SELECT observations FROM scenario_rule_links WHERE scenario=? AND rule=? AND kind='log'",
+                (SCENARIO, FIRST)).fetchone()[0])
+        runs[0]["junitOutput"] = dict(contexts=[dict(rule=FIRST, operation="compiler", count=2,
+                                                    located=0, suites=0, tests=0)])
+        with self.assertRaisesRegex(ValueError, "More described"):
+            progress_store.build_database(data)
+
     def test_archived_input_check_does_not_fill_a_gap_in_the_test_suite(self):
         data = demo()
         data["retainedRuleCases"] = {BUILD: dict(hostedRun=123, rules={

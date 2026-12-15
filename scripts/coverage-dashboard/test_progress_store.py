@@ -44,6 +44,71 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_independent_subsets_keep_each_result_and_retry_replaces_only_its_selection(self):
+        old = pair("20261211T121000Z-000000000002", recipe="a", blocks=1, events=2,
+                   verdict="detections", rules=[dict(id="report", action="block", count=1),
+                                                dict(id="read", action="log", count=1)])
+        other = pair("20261211T122000Z-000000000003", recipe="b", verdict="recorded-only",
+                     events=2, rules=[dict(id="read", action="log", count=2)])
+        data = view()
+        data["supplemental"] = {BUILD: {APP: [other, old]}}
+        items = data["supplemental"][BUILD][APP]
+        for retry, status, blocks, alerts, selected in [
+                (None, "blocked_unexpected", 1, 3, 2),
+                ("collecting", "blocked_unexpected", 1, 3, 2),
+                ("complete", "matched", 0, 2, 2)]:
+            if retry:
+                items[:] = [other, old, pair("20261211T123000Z-000000000004", recipe="a", state=retry)]
+            with self.subTest(retry=retry), closing(progress_store.build_database(data)) as db:
+                row = progress_store.project(db)["scenarios"][SCENARIO]
+                self.assertEqual((status, blocks, alerts), (row["status"], row["blocked"], row["logged"]))
+                self.assertEqual(5, row["tests"])
+                self.assertEqual(selected, sum(a["selected"] for a in row["attempts"] if a["scope"] == "components"))
+                component, full = row["stages"][-2:]
+                self.assertEqual(("changed" if blocks else "equal", 10, "matched"),
+                                 (component["status"], component["checks"], full["status"]))
+                self.assertEqual(alerts, db.execute(
+                    "SELECT occurrences FROM rules WHERE rule='read' AND source='log'").fetchone()[0])
+
+    def test_missing_result_does_not_borrow_an_unrelated_subsets_pass_or_duration(self):
+        data = view()
+        data["builds"][BUILD][APP] = []
+        first, second = pair(recipe="subset-a"), pair("20261211T130000Z-000000000003", recipe="subset-b")
+        data["supplemental"] = {BUILD:{APP:[first, second]}}
+        phases = [(r["run"], APP, arm, t, 5, 5, 0, 0, int(arm == "block"), 0, 0, 0, 1, None, "d"*64)
+                  for r,t in ((first, 3), (second, 5)) for arm in ("baseline","block")]
+
+        def result(records):
+            with closing(progress_store.build_database(data, phases=records)) as db:
+                return progress_store.project(db)["scenarios"][SCENARIO]
+
+        self.assertEqual(16, result(phases)["testSeconds"])
+        self.assertNotIn("testSeconds", result(phases[2:]))
+        data["supplemental"][BUILD][APP].append(
+            pair("20261211T135000Z-000000000004", recipe="subset-a", raw=False))
+        item = result(phases)
+        self.assertEqual(("review", 1, "unknown"),
+                         (item["status"], item["has_partial"], item["stages"][2]["status"]))
+        self.assertNotIn("testSeconds", item)
+
+    def test_read_side_effect_is_visible_even_when_worker_configuration_needs_review(self):
+        data = view()
+        data["layerReports"][BUILD]["rows"][SCENARIO].update(
+            uriReads=dict(expected=1, actual=2), behavior="worker-options-mismatch")
+        data["handoffCases"] = {BUILD: {APP: dict(localDifferent=1)}}
+        row = read(data)["scenarios"][SCENARIO]
+        self.assertIn("1 次增加到 2 次", row["note"])
+        self.assertIn("未按计划加载", row["note"])
+
+    def test_failed_subset_command_is_not_cleared_by_an_unrelated_clean_test_run(self):
+        data = view()
+        data["supplemental"] = {BUILD: {APP: [
+            pair("20261211T130000Z-000000000003", recipe="reports", verdict="command-failed"),
+            pair("20261211T140000Z-000000000004", recipe="accounts")]}}
+        row = read(data)["scenarios"][SCENARIO]
+        self.assertEqual(("changed", "changed", "matched"),
+                         (row["status"], row["stages"][2]["status"], row["stages"][3]["status"]))
+
     def test_current_rechecks_are_not_new_tests_or_a_complete_application_comparison(self):
         data = view()
         data["builds"][BUILD][APP] = []

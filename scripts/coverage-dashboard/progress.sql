@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 12;
+PRAGMA user_version = 13;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -62,7 +62,7 @@ CREATE TABLE stages(
   status TEXT NOT NULL, checks INTEGER NOT NULL, differences INTEGER NOT NULL,
   PRIMARY KEY(scenario,stage)
 ) WITHOUT ROWID;
-CREATE TABLE rules(
+CREATE TABLE check_rules(
   scenario TEXT REFERENCES scenarios(id), stage TEXT, rule TEXT, source TEXT,
   occurrences INTEGER NOT NULL, PRIMARY KEY(scenario,stage,rule,source)
 ) WITHOUT ROWID;
@@ -73,6 +73,16 @@ CREATE TABLE experiments(
   blocks INTEGER, events INTEGER, starts INTEGER, minimum_passed INTEGER,
   PRIMARY KEY(scenario,run,scope)
 ) WITHOUT ROWID;
+CREATE TABLE application_events(
+  scenario TEXT, run TEXT, scope TEXT, rule TEXT, action TEXT, occurrences INTEGER NOT NULL CHECK(occurrences>0),
+  PRIMARY KEY(scenario,run,scope,rule,action),
+  FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope)
+) WITHOUT ROWID;
+CREATE VIEW rules AS
+SELECT scenario,stage,rule,source,occurrences FROM check_rules
+UNION ALL
+SELECT scenario,scope,rule,action,SUM(occurrences) FROM application_events
+GROUP BY scenario,scope,rule,action;
 CREATE TABLE phases(
   run TEXT, app TEXT, arm TEXT, duration REAL, tests INTEGER, passed INTEGER, failed INTEGER,
   skipped INTEGER, jvm_starts INTEGER, event_count INTEGER, blocks INTEGER,
@@ -155,7 +165,8 @@ SELECT * FROM (SELECT v.id AS verification,v.checked_utc,v.question,v.rule,v.sec
   LEFT JOIN verification_steps s ON r.verification=s.verification AND r.scenario=s.scenario
   WHERE v.current_inputs=1) WHERE question_seq=1;
 CREATE VIEW latest_checks AS SELECT * FROM latest_checks_by_question WHERE seq=1;
-CREATE INDEX rules_by_rule ON rules(rule,stage);
+CREATE INDEX rules_by_rule ON check_rules(rule,stage);
+CREATE INDEX app_events_by_rule ON application_events(rule,scope);
 CREATE INDEX by_goal ON scenarios(goal,status);
 CREATE VIEW stage_totals AS
 SELECT goal, stage, COUNT(*) AS total, SUM(checks>0) AS checked,

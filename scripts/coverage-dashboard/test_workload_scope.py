@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from coverage_data import DashboardData, WorkloadScope
+from stages import workload_identity
 from server import ROOT
 
 SHA = "a" * 64
@@ -30,6 +31,16 @@ def write(path, data):
 
 
 class WorkloadTests(unittest.TestCase):
+    def test_retry_identity_belongs_to_one_application_and_its_runtime(self):
+        definition = {"name": "a", "test": "test reports", "java": 17, "ref": "a"*40}
+        manifest = dict(apps_sha256="b"*64, host_budget={"corpusCpus": 2}, runtime_images={"image": "v1"})
+        key = workload_identity(definition, manifest)
+        self.assertEqual(key, workload_identity(definition, dict(manifest, apps_sha256="c"*64)))
+        for changed in (dict(test="run all"), dict(java=21), dict(prepare="other"), dict(ref="d"*40)):
+            self.assertNotEqual(key, workload_identity(definition | changed, manifest))
+        for changed in (dict(host_budget={"corpusCpus": 1}), dict(runtime_images={"image": "v2"})):
+            self.assertNotEqual(key, workload_identity(definition, manifest | changed))
+
     def test_standalone_probe_control_does_not_claim_a_rule_catalogue(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

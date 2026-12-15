@@ -64,15 +64,30 @@ def latest(rows):
     return row if row and verified(row) else None
 
 
+def classify_subset(row):
+    status = classify(row)
+    if status == "review" and stages.sample_changed(row["verdict"], row.get("blocks")):
+        return "changed"
+    return status
+
+
 def application(rows, samples, layer, history):
     # Select by time, never by the outcome. A retry cannot hide a previous problem while it is running.
-    full, partial = latest(rows), latest(samples)
-    selected = [row for row in (full, partial) if row]
-    row = full or partial or {}
-    status = classify(row) if row else "pending"
-    if partial and classify(partial) in ("blocked_unexpected", "changed"):
-        status = classify(partial)
-        row = partial
+    full = latest(rows)
+    finished = stages.latest_per_workload(
+        (r["run"], r.get("recipe"), r) for r in samples if r["state"] != "collecting")
+    partials = [r for r in finished if verified(r)]
+    selected = ([full] if full else []) + partials
+    row = full or {}
+    status = classify(row) if full else "pending"
+    priority = {"pending": 0, "matched": 1, "baseline": 2, "review": 3, "changed": 4, "blocked_unexpected": 5}
+    for part in partials:
+        outcome = classify_subset(part)
+        if priority[outcome] > priority[status]:
+            status, row = outcome, part
+    incomplete = len(finished) != len(partials)
+    if not full and incomplete and status == "matched":
+        status = "review"
     if full and full.get("verdict") == "matched-tests-different-labels":
         label = "两组显示名不同，测试框架记录的用例和结果相同。"
     else:
@@ -82,9 +97,12 @@ def application(rows, samples, layer, history):
         status = "changed"
         label = f"健康检查读取请求路径的次数从 {reads['expected']} 次增加到 {reads['actual']} 次。"
     elif status == "changed":
-        before = _number(row.get("baseFailed"))
-        label = f"关闭防护时有 {before} 项失败" if before else "关闭防护时没有失败记录"
-        label += f"，开启后有 {_number(row.get('failed'))} 项失败。"
+        before, after = _number(row.get("baseFailed")), _number(row.get("failed"))
+        if before == after:
+            label = "两组失败数量相同，但运行结果有差异。"
+        else:
+            label = f"关闭防护时有 {before} 项失败" if before else "关闭防护时没有失败记录"
+            label += f"，开启后有 {after} 项失败。"
     elif status == "baseline":
         label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败。需要先确认测试环境。"
     elif status == "review" and row.get("failed") and row.get("baseFailed") == row["failed"]:
@@ -100,14 +118,16 @@ def application(rows, samples, layer, history):
         difference = row["baseline"] - row["protected"]
         label += f"开启防护后少了 {difference} 条测试记录，原因有待核实。"
     if full and layer.get("behavior") == "worker-options-mismatch":
-        status, label = "review", "有测试进程未按计划加载防护。"
+        if status != "changed":
+            status = "review"
+        label += "有测试进程未按计划加载防护。"
     blocked = sum(_number(r.get("blocks")) for r in selected)
     logs = sum(_number(rule.get("count")) for r in selected for rule in r.get("rules", []) if rule["action"] == "log")
     if blocked:
         status = "blocked_unexpected"
-    return dict(status=status, full=bool(full), partial=bool(partial), note=label, blocks=blocked,
+    return dict(status=status, full=bool(full), partial=bool(partials), incomplete=incomplete, note=label, blocks=blocked,
                 logs=logs, tests=_number(full and full.get("protected")), before=_number(row.get("baseFailed")),
-                after=_number(row.get("failed"))), full, partial
+                after=_number(row.get("failed"))), full, partials
 
 
 def vulnerability(row, case, build):
@@ -184,12 +204,11 @@ def _experiment(db, key, item, scope, selected):
                    (key, item["run"], scope, retries["methods"], retries["baseline"], retries["block"]))
 
 
-def _incomplete_tests(item):
-    """Only the latest finished attempt of each scope can explain a missing comparison."""
-    for scope, title in (("full", "完整测试"), ("components", "局部测试")):
-        attempt = next((a for a in item["attempts"] if a["scope"] == scope and a["state"] != "collecting"), None)
-        if not attempt or attempt["verdict"] != "baseline-too-small":
+def _incomplete_tests(attempts):
+    for attempt in attempts:
+        if attempt["verdict"] != "baseline-too-small":
             continue
+        title = "完整测试" if attempt["scope"] == "full" else "局部测试"
         passed, minimum = attempt["baseline_passed"], attempt["minimum_passed"]
         if type(passed) is int and type(minimum) is int and 0 <= passed < minimum:
             message = f"{title}未计入对比。关闭防护时有 {passed} 项通过，至少需要 {minimum} 项。"
@@ -203,7 +222,7 @@ def _incomplete_tests(item):
 
 def _rules(db, key, stage, values, source, count=1):
     for rule in set(values):
-        db.execute("INSERT INTO rules VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET occurrences=occurrences+excluded.occurrences",
+        db.execute("INSERT INTO check_rules VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET occurrences=occurrences+excluded.occurrences",
                    (key, stage, rule, source, count))
 
 
@@ -322,15 +341,15 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
             runtime = case.get("jdk", "")
             boundary = bool(not app and (case.get("boundary") or layer.get("setupOnly")))
             actual, samples = [], []
-            full, partial, running = None, None, None
+            full, partials, running = None, [], None
             if app:
                 actual = [r for r in view.get("builds", {}).get(current, {}).get(role, [])
                           if r.get("sameWorkload", True)]
                 samples = view.get("supplemental", {}).get(current, {}).get(role, [])
                 rechecks = view.get("handoffCases", {}).get(current, {}).get(role, {})
-                outcome, full, partial = application(actual, samples, layer, rechecks)
+                outcome, full, partials = application(actual, samples, layer, rechecks)
                 running = _running(actual + samples, (activity or {}).get(role))
-                runtime = (full or partial or {}).get("java")
+                runtime = (full or next(iter(partials), {})).get("java")
             else:
                 outcome = vulnerability(layer, case, current)
             status = outcome["status"]
@@ -367,27 +386,31 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
             db.executemany("INSERT INTO policy_actions VALUES(?,?,?,?,?)", (
                 (key, rule, context, action, count) for rule, modes in layer.get("actions", {}).items()
                 for context, result in modes.items() for action, count in result.items()))
-            for scope, items, selected in (("full", actual, full), ("components", samples, partial)):
+            for scope, items, chosen in (("full", actual, [full] if full else []), ("components", samples, partials)):
+                selected_ids = {entry["run"] for entry in chosen}
                 for item in items:
-                    _experiment(db, key, item, scope, item is selected)
-                if selected:
+                    _experiment(db, key, item, scope, item["run"] in selected_ids)
+                for selected in chosen:
                     for hit in selected["rules"]:
-                        _rules(db, key, scope, [hit["id"]], hit["action"], hit["count"])
+                        db.execute("INSERT INTO application_events VALUES(?,?,?,?,?,?) "
+                                   "ON CONFLICT DO UPDATE SET occurrences=occurrences+excluded.occurrences",
+                                   (key, selected["run"], scope, hit["id"], hit["action"], hit["count"]))
                     alert_context.store(db, key, scope, selected)
                     junit_failures.store(db, key, scope, selected)
-            if partial:
+            for partial in partials:
                 part = checks["components"]
                 part["comparisons"] += _number(partial["protected"])
-                if classify(partial) == "matched":
+                verdict = classify_subset(partial)
+                if verdict == "matched":
                     if part["status"] == "no-input":
                         part["status"] = "equal"
                 else:
-                    difference = classify(partial) in ("changed", "blocked_unexpected")
+                    difference = verdict in ("changed", "blocked_unexpected")
                     if difference:
                         part["differences"] += max(1, _number(partial.get("failed")) - _number(partial.get("baseFailed")))
                     if part["status"] != "changed":
                         part["status"] = "changed" if difference else "unknown"
-            elif last_finished(samples) and checks["components"]["status"] != "changed":
+            if outcome.get("incomplete") and checks["components"]["status"] != "changed":
                 # A successful isolated hook check cannot clear an incomplete application test.
                 checks["components"]["status"] = "unknown"
             if not app:
@@ -459,7 +482,8 @@ def project(db, locations=None):
         groups[row["scenario"]]["alertTiming"] = dict(row)
     alert_context.project(db, groups)
     junit_failures.project(db, groups)
-    for row in db.execute("""SELECT e.scenario,e.started,e.scope,e.verdict,e.state,e.verified,e.selected,
+    finished = {}
+    for row in db.execute("""SELECT e.scenario,e.run,e.test_definition,e.started,e.scope,e.verdict,e.state,e.verified,e.selected,
                             e.baseline_tests,e.protected_tests,e.baseline_failed,e.protected_failed,e.blocks,e.events,
                             e.minimum_passed,p.passed AS baseline_passed,p.duration AS baseline_seconds,
                             b.duration AS protected_seconds
@@ -475,17 +499,27 @@ def project(db, locations=None):
                            ORDER BY e.started DESC,e.run DESC"""):
         app = groups[row["scenario"]]
         attempt = dict(row)
+        run = attempt.pop("run")
+        definition = attempt.pop("test_definition")
+        if app["goal"] == APPLICATIONS and attempt["state"] != "collecting":
+            scope = attempt["scope"]
+            identity = (scope, definition if scope == "components" else None)
+            finished.setdefault(row["scenario"], []).append((run, identity, attempt))
         before, after = attempt.pop("baseline_seconds"), attempt.pop("protected_seconds")
         if (app["goal"] == APPLICATIONS and attempt["selected"] and attempt["verified"]
                 and all(type(t) in (int, float) and math.isfinite(t) and t > 0 for t in (before, after))):
             attempt["seconds"] = dict(baseline=before, protected=after)
-            # A subset cannot stand in for a full run whose timing data is missing.
-            if attempt["scope"] == ("full" if app["has_full"] else "components") and math.isfinite(before + after):
-                app["testSeconds"] = round(before + after, 3)
         app["attempts"].append(attempt)
-    for item in groups.values():
+    for key, item in groups.items():
         if item["goal"] == APPLICATIONS:
-            item["limitations"] = list(_incomplete_tests(item))
+            current = stages.latest_per_workload(finished.get(key, ()))
+            item["limitations"] = list(_incomplete_tests(current))
+            scope = "full" if item["has_full"] else "components"
+            runs = [a for a in current if a["scope"] == scope]
+            if runs and all("seconds" in a for a in runs):
+                total = sum(a["seconds"]["baseline"] + a["seconds"]["protected"] for a in runs)
+                if math.isfinite(total):
+                    item["testSeconds"] = round(total, 3)
     for row in db.execute("SELECT * FROM application_rechecks"):
         item = groups[row["scenario"]]
         counts = {k: row[k] for k in row.keys() if k != "scenario"}

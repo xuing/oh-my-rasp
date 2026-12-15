@@ -27,6 +27,7 @@ import policy_comparison
 import protection_result
 import analysis_catalogue
 import explorer
+import stages
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}\Z")
@@ -1323,11 +1324,7 @@ class DashboardData:
                         "protectedArm": protected,
                         "minimumPassed": definition.get("min_tests"),
                         "pairedRequested": paired,
-                        "recipe": hashlib.sha256(
-                            json.dumps(
-                                definition, sort_keys=True, ensure_ascii=True
-                            ).encode()
-                        ).hexdigest()[:12],
+                        "recipe": stages.workload_identity(definition, manifest),
                         "sourceRef": definition["ref"]
                         if source_key(definition)
                         else "",

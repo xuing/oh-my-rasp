@@ -132,8 +132,9 @@ def store(db, scenario, scope, selected):
     contexts = report.get("contexts", [])
     if not contexts:
         return
-    expected = dict(db.execute("SELECT rule,occurrences FROM rules WHERE scenario=? AND stage=? AND source='log'",
-                               (scenario, scope)))
+    expected = dict(db.execute("SELECT rule,occurrences FROM application_events "
+                               "WHERE scenario=? AND run=? AND scope=? AND action='log'",
+                               (scenario, selected["run"], scope)))
     actual = Counter()
     for row in contexts:
         actual[row["rule"]] += row["count"]

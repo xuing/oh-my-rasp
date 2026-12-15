@@ -66,8 +66,9 @@ def populate(db, view, layers):
     for key, run, scope in db.execute("SELECT scenario,run,scope FROM experiments WHERE selected AND verified"):
         if not key.startswith("app-"):
             continue
-        for rule, count in db.execute("""SELECT rule,SUM(occurrences) FROM rules WHERE scenario=?
-                AND stage=? AND source IN ('log','block','monitor') GROUP BY rule""", (key, scope)):
+        for rule, count in db.execute("""SELECT rule,SUM(occurrences) FROM application_events
+                WHERE scenario=? AND run=? AND scope=? AND action IN ('log','block','monitor')
+                GROUP BY rule""", (key, run, scope)):
             if rule in assigned and count:
                 db.execute("INSERT INTO hook_uses VALUES(?,?,?,?,?,?,?)",
                            (key, run, scope, assigned[rule], rule, "event", count))
