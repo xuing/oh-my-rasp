@@ -2,7 +2,7 @@
 
 Application-centric React frontend for the OhMyRasp control plane (`console/`).
 
-See [`../docs/console.md`](../docs/console.md) for the full screen inventory, technology stack, nginx security headers, and E2E setup, and [`CONVENTIONS.md`](CONVENTIONS.md) for the mandatory i18n and theming rules every UI change must follow.
+See [`../docs/console.md`](../docs/console.md) for the full screen inventory, technology stack, nginx security headers, and E2E setup, with i18n and semantic theming enforced by [`eslint-rules/conventions.js`](eslint-rules/conventions.js) and [`scripts/i18n-coverage.ts`](scripts/i18n-coverage.ts).
 
 ## Quick Start
 

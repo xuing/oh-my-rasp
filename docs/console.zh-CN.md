@@ -26,7 +26,7 @@
 - **以应用为中心的作用域**：`src/lib/app-context.ts` 在刷新间持久化当前选中的 `applicationId` 与可选的 `environmentId`，保证各视图始终限定在单个应用范围内。
 - **按路由懒加载与错误边界**：`src/router.tsx` 将每个路由拆分为独立 chunk，并用 `RootErrorBoundary` 包裹根路由，避免异常的 API 返回或渲染错误导致整个页面白屏。
 - **角色守卫**：`appLayout` 下的路由都需要会话令牌（`authToken()`）；`/access` 额外要求 `isPrivileged()`（即 `src/lib/session.ts` 中的 `admin` 或 `security_engineer`）。
-- **多语言与主题**：以英文原文为键的翻译表位于 `src/i18n/messages.ts`（含 `zh` 和 `ja`），深色/浅色 CSS 变量定义在 `src/styles.css`（`@theme` 默认深色，`:root.light` 覆盖浅色）。全部贡献规范见 [`../console/CONVENTIONS.md`](../console/CONVENTIONS.md)。
+- **多语言与主题**：以英文原文为键的翻译表位于 `src/i18n/messages.ts`（含 `zh` 和 `ja`），深色/浅色 CSS 变量定义在 `src/styles.css`（`@theme` 默认深色，`:root.light` 覆盖浅色）。由 [`../console/eslint-rules/conventions.js`](../console/eslint-rules/conventions.js) 与 `npm run i18n:check` 自动强制执行。
 
 ## 页面列表
 
@@ -125,7 +125,7 @@ console/
 
 ## 相关文档
 
-- [Console Conventions](../console/CONVENTIONS.md)：强制的 i18n 与语义主题规范（英文）
+- [控制台规范检查](../console/eslint-rules/conventions.js)：自动强制执行的 i18n 与语义主题检查规则
 - [系统架构](architecture.zh-CN.md)：控制台如何对接 Go API 与存储层
 - [API Reference](api-reference.md)：控制台调用的 REST 接口说明（英文）
 - [快速上手](getting-started.zh-CN.md)：在本地启动完整服务栈

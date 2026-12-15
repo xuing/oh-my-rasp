@@ -13,6 +13,7 @@ spec.loader.exec_module(rules)
 
 LAUNCHER = "shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java"
 ENGINE = "agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java"
+BACKPORT_HOOKS = "shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java"
 
 
 def valid_launcher() -> str:
@@ -38,6 +39,29 @@ public final class DetectorEngine {
   public Object detectScannerUserAgent(Object request) { return null; }
   final class Inner {
     public Object detectFileAccess(Object request) { return null; }
+  }
+}
+"""
+
+
+def valid_backport_hooks() -> str:
+    return """package io.ohmyrasp.agent.backport;
+public final class BackportHooks {
+  public static void initialise() {
+    BackportLine.initialise(BackportFileHooks.class);
+  }
+  public static void legacyEntry(Object value) {}
+  public static void beforeFileRead(Object path) {
+    if (inactive()) return;
+    BackportFileHooks.beforeFileRead(path);
+  }
+  public static Object enterBodyRead(Object source) {
+    if (HookActivation.inactive()) return null;
+    return BackportFileHooks.enterBodyRead(source);
+  }
+  public static void beforeFileWrite(Object path) {
+    if (inactive()) { return; }
+    BackportFileHooks.beforeFileWrite(path);
   }
 }
 """
@@ -71,6 +95,7 @@ class Tree:
     def valid(self) -> None:
         self.write(LAUNCHER, valid_launcher())
         self.write(ENGINE, valid_engine())
+        self.write(BACKPORT_HOOKS, valid_backport_hooks())
         for line in ("8", "11", "17"):
             self.write(f"agents/java{line}/src/main/java/io/ohmyrasp/agent/java{line}/Java{line}RaspHooks.java", valid_hooks(line))
         self.write("shared/src/main/java/io/ohmyrasp/agent/net/NetworkHost.java", """package io.ohmyrasp.agent.net;
@@ -210,6 +235,40 @@ public final class Java{line}RaspHooks {{
 }}
 """)
         self.assertEqual([], rules.check_hook_delegation(self.root))
+
+    def test_backport_hooks_missing_inactive_guard_fails_with_method_name(self):
+        self.tree.write(BACKPORT_HOOKS, """package io.ohmyrasp.agent.backport;
+public final class BackportHooks {
+  public static void beforeFileRead(Object path) {
+    BackportFileHooks.beforeFileRead(path);
+  }
+}
+""")
+        found = rules.check_backport_hooks_facade(self.root)
+        self.assertEqual(1, len(found))
+        self.assertIn("BackportHooks.beforeFileRead", found[0].message)
+        self.assertIn("must start", found[0].message)
+
+    def test_backport_hooks_inline_logic_after_guard_fails_with_method_name(self):
+        self.tree.write(BACKPORT_HOOKS, """package io.ohmyrasp.agent.backport;
+public final class BackportHooks {
+  public static void beforeFileRead(Object path) {
+    if (inactive()) return;
+    if (path != null) BackportFileHooks.beforeFileRead(path);
+  }
+  public static void beforeFileWrite(Object path) {
+    if (inactive()) return;
+    Object copy = path;
+    BackportFileHooks.beforeFileWrite(copy);
+  }
+}
+""")
+        found = rules.check_backport_hooks_facade(self.root)
+        text = self.messages(found)
+        self.assertEqual(2, len(found))
+        self.assertIn("BackportHooks.beforeFileRead", text)
+        self.assertIn("BackportHooks.beforeFileWrite", text)
+        self.assertIn("thin dispatch facade", text)
 
     def test_per_line_test_must_start_with_its_reason(self):
         rel = "agents/java8/src/test/java/io/ohmyrasp/agent/java8/OnlyJava8Test.java"

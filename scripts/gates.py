@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import json
 import subprocess
+import shlex
 import sys
 import threading
 import time
@@ -153,7 +154,41 @@ def select(paths: list[str], slow: bool) -> list[tuple[Gate, str]]:
     return chosen
 
 
-def _run_one(gate: Gate, capture: bool) -> dict:
+RATCHET_CHECK = "python3 scripts/ratchet_baseline.py --check"
+
+
+def valid_git_ref(ref: str | None) -> bool:
+    if not ref:
+        return False
+    probe = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    return probe.returncode == 0
+
+
+def default_base() -> str | None:
+    """Best local PR-base ref, preferring the remote default branch and falling back to HEAD."""
+    for ref in ("origin/main", "main", "HEAD"):
+        if valid_git_ref(ref):
+            return ref
+    return None
+
+
+def _augment_command(command: str, base: str | None) -> str:
+    """Add the local monotonic-ratchet comparison ref without changing the CI-facing gate table."""
+    if command != RATCHET_CHECK:
+        return command
+    if valid_git_ref(base):
+        return f"{command} --against-git-ref {shlex.quote(base)}"
+    for ref in (default_base(), "HEAD"):
+        if valid_git_ref(ref):
+            return f"{command} --against-git-ref {shlex.quote(ref)}"
+    return command
+
+
+def _run_one(gate: Gate, capture: bool, base: str | None = None) -> dict:
     start = time.monotonic()
     ok = True
     output_chunks: list[str] = []
@@ -161,7 +196,8 @@ def _run_one(gate: Gate, capture: bool) -> dict:
         print(f"== {gate.id}: {gate.what}", flush=True)
     else:
         output_chunks.append(f"== {gate.id}: {gate.what}\n")
-    for command in gate.commands:
+    for static_command in gate.commands:
+        command = _augment_command(static_command, base)
         if not capture:
             print(f"$ {command}", flush=True)
             rc = subprocess.run(["bash", "-c", command], cwd=ROOT).returncode
@@ -198,18 +234,18 @@ def _run_one(gate: Gate, capture: bool) -> dict:
     }
 
 
-def run(gates: list[Gate], jobs: int = 1, json_out: Path | None = None) -> int:
+def run(gates: list[Gate], jobs: int = 1, json_out: Path | None = None, base: str | None = None) -> int:
     results: list[dict] = []
     if jobs <= 1 or len(gates) <= 1:
         for gate in gates:
-            results.append(_run_one(gate, capture=False))
+            results.append(_run_one(gate, capture=False, base=base))
     else:
         # Serialize docker-heavy gates to avoid Gradle/Docker contention while running fast gates concurrently.
         fast = [g for g in gates if g.needs != "docker"]
         docker_gates = [g for g in gates if g.needs == "docker"]
         print_lock = threading.Lock()
         with ThreadPoolExecutor(max_workers=min(jobs, max(1, len(fast)))) as pool:
-            futures = {pool.submit(_run_one, g, True): g for g in fast}
+            futures = {pool.submit(_run_one, g, True, base): g for g in fast}
             for fut in as_completed(futures):
                 gate = futures[fut]
                 try:
@@ -221,7 +257,7 @@ def run(gates: list[Gate], jobs: int = 1, json_out: Path | None = None) -> int:
                 with print_lock:
                     print(res["output"], end="", flush=True)
         for gate in docker_gates:
-            results.append(_run_one(gate, capture=False))
+            results.append(_run_one(gate, capture=False, base=base))
 
     order = {g.id: i for i, g in enumerate(gates)}
     results.sort(key=lambda r: order[r["id"]])
@@ -273,10 +309,10 @@ def main():
             print(f"  not selected (slow, add --slow): {', '.join(skipped)}")
         if args.action == "changed":
             return
-        sys.exit(run([gate for gate, _ in chosen], jobs=args.jobs, json_out=args.json))
+        sys.exit(run([gate for gate, _ in chosen], jobs=args.jobs, json_out=args.json, base=args.base))
     if not args.gates:
         parser.error("name at least one gate, or pass --changed")
-    sys.exit(run([BY_ID[name] for name in args.gates], jobs=args.jobs, json_out=args.json))
+    sys.exit(run([BY_ID[name] for name in args.gates], jobs=args.jobs, json_out=args.json, base=args.base))
 
 
 if __name__ == "__main__":

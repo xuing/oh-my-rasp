@@ -16,8 +16,6 @@
 | 子系统 | 参考文档 |
 |---|---|
 | 平台总览与数据流 | [系统架构](architecture.zh-CN.md) |
-| 子系统契约（agent、控制平面、daemon、质量闭环，英文） | [Subsystem Contracts](subsystems/README.md) |
-| 工程复盘与升级记录（英文） | [LESSONS.md](../LESSONS.md) |
 | 运行时检测流水线与边界 | [检测引擎](detection.zh-CN.md) |
 | 可选语义决策模型（默认关闭） | [语义决策模型](decision-model.zh-CN.md) |
 | Java agent（`java-agent/`）、hook 与 JDK 版本线 | [Java Agent](agent.zh-CN.md) |
@@ -39,7 +37,6 @@
 
 | 文档（英文） | 说明 |
 |---|---|
-| [Development Guide](development/README.md) | 账本与自动生成的 agent 覆盖率报告如何保持同步。 |
 | [Algorithm Coverage](development/algorithm-coverage.md) | JDK 25 主线与回溯线的持久化检测器账本。 |
 | [Vulhub Coverage](development/vulhub-coverage.md) | CVE 级基线利用与防护模式验收清单。 |
 
@@ -54,11 +51,6 @@
 | [FALSE-POSITIVE-REPORT.md](../java-agent/docs/FALSE-POSITIVE-REPORT.md) | `bash java-agent/scripts/run-fp-report.sh` |
 | [Shirudo 顶层 README](../deploy/shirudo/README.md) 与各线路 README（`ohmyrasp/README.md` 及 `ohmyrasp-{java8,java11,java17,java21,java25}/README.md`） | `python3 deploy/shirudo/gen-readmes.py` |
 
-## 历史归档
-
-| 文档（英文） | 说明 |
-|---|---|
-| [Internal Archive](internal/README.md) | 保留用于追溯的早期审计与规划文档（已冻结，不代表当前行为）。 |
 
 ## 维护文档原则
 
@@ -66,4 +58,3 @@
 - **链接到符号而非行号：** 引用源码文件路径和具名类型或函数，避免常规编辑让链接失效。
 - **在同一 PR 中更新：** 只要改动影响了已文档化的接口、参数、状态转换或运维契约，就在同一个 PR 中更新对应文档；双语配对文档由 `scripts/check-docs.py` 检查结构与命令同步。
 - **重新生成派生文档：** 运行上述生成脚本并确认 `--check` 通过，不要手改自动生成的 Markdown。
-- **保持 `docs/internal/` 冻结：** 当前运行时行为记录在 `docs/` 下，不要修改历史规划或审计文件。

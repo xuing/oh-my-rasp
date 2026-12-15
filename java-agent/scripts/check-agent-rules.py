@@ -9,6 +9,7 @@ Checked here, with comments and string literals masked out so examples in prose 
   - Java<N>RaspHooks methods are one-statement delegations to BackportHooks;
   - a test held in one backport line's own src/test starts with its reason;
   - DetectorEngine exposes only the HTTP request-chain methods;
+  - BackportHooks methods start inert and stay thin dispatch facades;
   - acceptance scripts live in the directories the coverage tooling scans.
 
 Run: python3 java-agent/scripts/check-agent-rules.py
@@ -23,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = Path("shared/src/main/java/io/ohmyrasp/agent/launch/AgentLauncher.java")
 DETECTOR_ENGINE = Path("agents/java21/src/main/java/io/ohmyrasp/agent/detect/DetectorEngine.java")
+BACKPORT_HOOKS = Path("shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java")
 BACKPORT_LINES = ("8", "11", "17")
 AGENT_LINES = ("8", "11", "17", "21")
 
@@ -225,6 +227,61 @@ def check_hook_delegation(root: Path) -> list[Violation]:
     return found
 
 
+INACTIVE_GUARD = re.compile(
+    r"^if\s*\(\s*(?:HookActivation\s*\.\s*)?inactive\s*\(\s*\)\s*\)\s*(?:\{\s*return\b[^;]*;\s*\}|return\b[^;]*;)"
+)
+CONTROL_FLOW = re.compile(r"\b(?:if|for|while|try|switch)\b")
+
+
+def top_level_statement_count(text: str) -> int:
+    """Semicolon-terminated statements at nesting depth zero in already-masked Java source."""
+    paren = bracket = brace = 0
+    count = 0
+    for ch in text:
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+        elif ch == ";" and not paren and not bracket and not brace:
+            count += 1
+    return count
+
+
+def check_backport_hooks_facade(root: Path) -> list[Violation]:
+    """Every non-empty BackportHooks entry starts inert and remains a thin dispatch facade."""
+    rel = BACKPORT_HOOKS
+    masked = mask_java((root / rel).read_text(encoding="utf-8"))
+    found: list[Violation] = []
+    for match in METHOD_START.finditer(masked):
+        name = match.group(1)
+        opening = masked.find("{", match.start(), match.end())
+        closing = matching_brace(masked, opening)
+        body = masked[opening + 1:closing].strip()
+        if not body or name == "initialise":
+            continue
+        guard = INACTIVE_GUARD.match(body)
+        if not guard:
+            found.append(Violation(rel, line_of(masked, match.start()),
+                                   f"BackportHooks.{name} must start with `if (inactive()) return ...;` "
+                                   "so injected calls stay inert while hooks are off"))
+            continue
+        remainder = body[guard.end():].strip()
+        statements = top_level_statement_count(remainder)
+        if CONTROL_FLOW.search(remainder) or statements > 1 or (remainder and statements == 0):
+            found.append(Violation(rel, line_of(masked, match.start()),
+                                   f"BackportHooks.{name} must stay a thin dispatch facade: at most one top-level "
+                                   "statement after the inactive guard, with classification logic in a family helper"))
+    return found
+
+
 def check_per_line_tests(root: Path) -> list[Violation]:
     found: list[Violation] = []
     for line in BACKPORT_LINES:
@@ -298,7 +355,8 @@ def check_acceptance_layout(root: Path) -> list[Violation]:
 
 def check_tree(root: Path = ROOT) -> list[Violation]:
     return (check_launcher(root) + check_static_initializers(root) + check_hook_delegation(root) +
-            check_per_line_tests(root) + check_detector_engine(root) + check_acceptance_layout(root))
+            check_backport_hooks_facade(root) + check_per_line_tests(root) + check_detector_engine(root) +
+            check_acceptance_layout(root))
 
 
 def main(argv: list[str] | None = None) -> int:
