@@ -64,7 +64,13 @@ def publish(path, contents):
 
 
 class Snapshots:
-    def __init__(self, data, destination, database=None):
+    def __init__(self, data, destination, database=None, *, json_snapshot=None):
+        if json_snapshot is not None:
+            if (json_snapshot.suffix != ".json" or json_snapshot.is_symlink()
+                    or json_snapshot.resolve() in {p.resolve() for p in (destination, database) if p}):
+                raise ValueError("Use a separate JSON file for the dashboard export")
+            project_storage.guard_output(json_snapshot, "dashboard")
+        self.json_snapshot = json_snapshot
         self.database = database
         self.current = None
         self.data = data
@@ -96,9 +102,10 @@ class Snapshots:
         extra_js, extra_css = HERE / "progress.js", HERE / "progress.css"
         versions.extend(stamp(p) for p in (template, styles, script, extra_js, extra_css))
         files, marks, activity = self.check_inputs(self.current)
-        if versions + marks == self.fingerprint and self.destination.is_file() and (
-            not self.database or self.database.is_file()
-        ):
+        if self.json_snapshot and self.json_snapshot.is_symlink():
+            raise ValueError("Redirected dashboard export")
+        if versions + marks == self.fingerprint and all(
+                p.is_file() for p in (self.destination, self.database, self.json_snapshot) if p):
             self.stale = False
             return
         view = self.data.build(sources)
@@ -109,6 +116,9 @@ class Snapshots:
             files, marks, activity = self.check_inputs(current)
         history = progress_store.read_verifications(files)
         locations = rule_sources.locations(self.data.repo, self.data.archive, view)
+        revisions = {row["revision"] for fragments in locations.values() for row in fragments}
+        if len(revisions) == 1:
+            view["measuredRevision"] = revisions.pop()
         with closing(progress_store.build_database(view, activity=activity, phases=phases, history=history,
                                                    binding=self.data.publication, locations=locations)) as db:
             view["progress"] = progress_store.project(db, locations)
@@ -125,6 +135,8 @@ class Snapshots:
         if self.database:
             publish(self.database, database)
         publish(self.destination, html(template_text, payload, False))
+        if self.json_snapshot:
+            publish(self.json_snapshot, payload)
         self.snapshot = (
             html(template_text, payload, True),
             payload,
@@ -220,6 +232,8 @@ def parse_options(argv=None, description=__doc__):
         help="fallback formal ledger SHA-256 when no verified full quick check is available",
     )
     parser.add_argument("--database", type=Path, help="Progress SQLite file for this dashboard")
+    parser.add_argument("--json-snapshot", type=Path,
+                        help="Also write the filtered /api/coverage.json response for a private static site")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--interval", type=int, default=15)
     parser.add_argument(
@@ -265,6 +279,7 @@ def main():
         ),
         snapshot,
         database,
+        json_snapshot=args.json_snapshot,
     )
     store.refresh()
     if args.once:

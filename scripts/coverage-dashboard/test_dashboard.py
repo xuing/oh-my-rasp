@@ -285,7 +285,8 @@ class DashboardTests(unittest.TestCase):
             {"applications": [{"app": "mybatis-3"}]},
         )
         destination = archive / "portable/index.html"
-        store = Snapshots(DashboardData(ROOT, archive, [], None), destination)
+        feed = destination.with_name("coverage.json")
+        store = Snapshots(DashboardData(ROOT, archive, [], None), destination, json_snapshot=feed)
         store.refresh()
         old = store.snapshot
         self.assertEqual(
@@ -293,10 +294,14 @@ class DashboardTests(unittest.TestCase):
             "collecting",
         )
         self.assertNotIn(b"SECRET", old[1])
+        self.assertEqual(feed.read_bytes(), old[1])
         self.assertIn(b"constlive=false", destination.read_bytes().replace(b" ", b""))
         self.assertIn(b"constlive=true", old[0].replace(b" ", b""))
         store.refresh()
         self.assertIs(store.snapshot, old)
+        feed.unlink()
+        store.refresh()
+        self.assertEqual(feed.read_bytes(), store.snapshot[1])
         summary = {
             "tests": {"total": 2, "failed": 0},
             "exit_code": 0,
@@ -327,6 +332,7 @@ class DashboardTests(unittest.TestCase):
             (row["state"], row["baseline"], row["protected"]), ("interrupted", 2, None)
         )
         self.assertNotEqual(store.snapshot[2], old[2])
+        self.assertEqual(feed.read_bytes(), store.snapshot[1])
         with ThreadingHTTPServer(("127.0.0.1", 0), handler(store)) as srv:
             thread = threading.Thread(target=srv.serve_forever, daemon=True)
             thread.start()
@@ -355,12 +361,25 @@ class DashboardTests(unittest.TestCase):
                 srv.shutdown()
                 thread.join()
         original = destination.read_bytes()
+        original_feed = feed.read_bytes()
         (phase / "summary.json").write_text("{}")
         meta["state"] = "collecting"
         write(run / "run.json", meta)
         with self.assertRaises(ValueError):
             store.refresh()
         self.assertEqual(destination.read_bytes(), original)
+        self.assertEqual(feed.read_bytes(), original_feed)
+
+    def test_exported_json_cannot_replace_another_dashboard_output_or_follow_links(self):
+        file = self.root / "report.json"
+        target = self.root / "other.json"
+        target.write_bytes(b"unrelated")
+        file.symlink_to(target)
+        for destination, feed in [(self.root / "index.html", file), (target, target),
+                                  (self.root / "index.html", self.root / "progress.sqlite3")]:
+            with self.assertRaises(ValueError):
+                Snapshots(None, destination, json_snapshot=feed)
+        self.assertEqual(b"unrelated", target.read_bytes())
 
 
 if __name__ == "__main__":
