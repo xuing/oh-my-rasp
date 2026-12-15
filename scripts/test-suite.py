@@ -127,7 +127,7 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
     console_cmd = (
         f"cd console && {console_install}"
         "npm run i18n:check && npm run check:api-types && npm run test:rbac && "
-        "npm run lint && npm run typecheck && npm run build"
+        "npm run test:conventions && npm run lint && npm run typecheck && npm run build"
     )
 
     fast_build_dir = resolve_fast_build_dir()

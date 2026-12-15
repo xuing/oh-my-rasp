@@ -63,7 +63,7 @@ def render(cases: list[rule_cases.Case], uncovered: dict[str, dict[str, str]]) -
         "Each case is one input, the path that carries it into the agent, and what each engine does with it",
         "today: the primary agent (JDK 21 and 25) and the backport agents (Java 8, 11 and 17). The",
         "`rule-cases` probe runs every case on every agent line and fails when an engine does something",
-        "else. How to run and add cases: [java-agent/AGENTS.md](../AGENTS.md#rules).",
+        "else. How to run and add cases: [probes/common/rule_cases.py](../probes/common/rule_cases.py).",
         "",
         "Effects: **block** the agent stopped the operation and its event says block; **log** an event",
         "names the rule and the operation ran; **none** no event and the operation ran; **unreachable**",

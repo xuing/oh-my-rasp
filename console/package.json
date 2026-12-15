@@ -18,8 +18,9 @@
     "check:api-types": "node scripts/gen-api-types.ts --check",
     "test:rbac": "node scripts/rbac-parity.ts",
     "test:e2e": "playwright test",
-    "test": "npm run i18n:check && npm run check:api-types && npm run test:rbac && npm run lint && npm run typecheck && npm run test:e2e",
-    "test:e2e:live": "playwright test -c playwright.live.config.ts"
+    "test": "npm run i18n:check && npm run check:api-types && npm run test:rbac && npm run test:conventions && npm run lint && npm run typecheck && npm run test:e2e",
+    "test:e2e:live": "playwright test -c playwright.live.config.ts",
+    "test:conventions": "node scripts/test-conventions.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.6",

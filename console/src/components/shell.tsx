@@ -208,7 +208,7 @@ function Topbar({
             value={selectedAppId ?? ""}
             onChange={(e) => selectApplication(e.target.value || null)}
             className="h-9 max-w-[230px] cursor-pointer truncate rounded-md border border-hairline-bright/60 bg-panel pl-3 pr-9 text-sm font-medium text-ink transition-colors hover:border-signal/40 focus:outline-hidden focus:ring-2 focus:ring-signal/30"
-            aria-label="Select application"
+            aria-label={t("Select application")}
           >
             {applications.length === 0 && <option value="">{t("No applications")}</option>}
             {applications.map((a) => (
@@ -227,7 +227,7 @@ function Topbar({
               value={selectedEnvId ?? ""}
               onChange={(e) => selectEnvironment(e.target.value || null)}
               className="readout h-9 cursor-pointer rounded-md border border-hairline bg-panel pl-3 pr-7 text-[12px] text-muted focus:outline-hidden focus:ring-2 focus:ring-signal/30"
-              aria-label="Select environment"
+              aria-label={t("Select environment")}
             >
               <option value="">{t("All environments")}</option>
               {environmentIds.map((id) => (
