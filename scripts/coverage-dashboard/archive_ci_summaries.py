@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Archive existing GitHub Actions runner reports and extract only the dated JSON summaries."""
+"""Archive existing Actions reports and extract dated summaries and their verified observations."""
 import argparse
 import hashlib
 import io
@@ -13,6 +13,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from project_storage import guard_output  # noqa: E402
+import report_observations  # noqa: E402
 
 ARTIFACT = re.compile(r"vulhub-report-shard-([1-9]\d*)\Z")
 MEMBER = re.compile(r"(\d{8}T\d{6}Z)/summary\.json\Z")
@@ -41,6 +42,29 @@ def summary_member(raw, shard, head):
     return entry.filename, data, total
 
 
+def observations(bundle, summary):
+    report = json.loads(summary)
+    run = report["meta"]["run_id"]
+    with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+        names = archive.namelist()
+        for row in report["results"]:
+            checksum = row.get("protection_sha256")
+            if checksum is None:
+                continue
+            if not isinstance(checksum, str) or not report_observations.SHA.fullmatch(checksum):
+                raise ValueError("Invalid observation reference")
+            path = "observations/" + checksum + ".json"
+            name = run + "/" + path
+            if names.count(name) != 1:
+                raise ValueError("Missing or duplicate observation member")
+            data = archive.read(name)
+            doc = report_observations.validate(data, checksum, run)
+            if (doc["agent_sha256"] != row.get("agent_sha256", report["meta"].get("agent_sha256"))
+                    or doc["script"] != report_observations.script_name(row["script"])):
+                raise ValueError("Observation belongs to a different result")
+            yield path, data
+
+
 def verified_provenance(summary):
     directory = summary.parent
     proof = json.loads((directory / "provenance.json").read_bytes())
@@ -56,6 +80,10 @@ def verified_provenance(summary):
     if (name != proof["member"] or total != proof["total_shards"] or summary.read_bytes() != data
             or hashlib.sha256(data).hexdigest() != proof["summary_sha256"]):
         raise ValueError("Archived Actions summary differs from its ZIP member")
+    for relative, raw in observations(bundle, data):
+        file = directory / relative
+        if file.is_symlink() or file.parent.is_symlink() or not file.is_file() or file.read_bytes() != raw:
+            raise ValueError("Archived observation differs from its ZIP member")
     return proof
 
 
@@ -69,6 +97,8 @@ def archived_summaries(history, run_id=None):
 
 
 def retain(path, data):
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("Redirected report path")
     if path.is_file():
         if path.read_bytes() != data:
             raise ValueError(f"Conflicting existing artifact: {path}")
@@ -124,6 +154,8 @@ def collect(repo, run_id, head, history):
                           zip_sha256=item["digest"][7:], member=member, summary_sha256=hashlib.sha256(summary).hexdigest(),
                           shard=shard, total_shards=total, url=run["html_url"])
         retain(bundle, data)
+        for relative, raw in observations(data, summary):
+            retain(directory / relative, raw)
         retain(directory / "provenance.json", (json.dumps(provenance, indent=2) + "\n").encode())
         retain(directory / "summary.json", summary)
         saved.append(provenance)
