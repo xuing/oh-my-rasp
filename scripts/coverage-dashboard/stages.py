@@ -73,7 +73,8 @@ def sample_changed(behavior, blocked):
 
 def sample_status(samples):
     """Compare current partial runs separately. A retry replaces only the same test selection."""
-    latest = latest_per_workload((run, item["workload_sha256"], item) for run, item in samples.items())
+    latest = latest_per_workload((run, item.get("selection_sha256", item["workload_sha256"]), item)
+                                 for run, item in samples.items())
     if any(sample_changed(item["behavior"], item["blocked"]) for item in latest):
         return "changed"
     if any(item["behavior"] not in MATCHED or not item["tests"] for item in latest):

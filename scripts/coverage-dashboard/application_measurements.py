@@ -41,6 +41,7 @@ def validate(snapshot, fixture, digest):
         name = item["application"]
         if (key != f"sample/{name}/{item['run']}" or "app/" + name not in names
                 or not valid_sha(item["workload_sha256"]) or key in rows
+                or ("selection_sha256" in item and not valid_sha(item["selection_sha256"]))
                 or item["run"] == rows["app/" + name].get("run")):
             raise ValueError("Unbound supplemental application run")
         rows[key] = item
@@ -73,9 +74,12 @@ def supplemental_rows(snapshot, digest):
         if not record["paired"]:
             continue
         name = "app/" + record["application"]
-        results.setdefault(name, {})[record["run"]] = dict(
+        item = dict(
             workload_sha256=record["workload_sha256"], tests=record["tests"], blocked=record["blocked"],
             behavior=behavior(record, digest))
+        if "selection_sha256" in record:
+            item["selection_sha256"] = record["selection_sha256"]
+        results.setdefault(name, {})[record["run"]] = item
     return results
 
 

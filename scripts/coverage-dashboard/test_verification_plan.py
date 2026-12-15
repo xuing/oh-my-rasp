@@ -164,6 +164,10 @@ class PlanTest(TestCase):
             ({"a": dict(good, blocked=1)}, "changed"),
             ({"a": bad, "b": good}, "passed"),
             ({"a": bad, "b": dict(good, workload_sha256="2" * 64)}, "changed"),
+            ({"a": dict(bad, selection_sha256="3" * 64),
+              "b": dict(good, workload_sha256="2" * 64, selection_sha256="3" * 64)}, "passed"),
+            ({"a": dict(bad, selection_sha256="3" * 64),
+              "b": dict(good, selection_sha256="4" * 64)}, "changed"),
         ]:
             def execute(stage, ids):
                 return {"demo": dict(example(stage), measured_samples=runs)}
