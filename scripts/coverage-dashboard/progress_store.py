@@ -395,7 +395,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                         db.execute("INSERT INTO application_events VALUES(?,?,?,?,?,?) "
                                    "ON CONFLICT DO UPDATE SET occurrences=occurrences+excluded.occurrences",
                                    (key, selected["run"], scope, hit["id"], hit["action"], hit["count"]))
-                    alert_context.store(db, key, scope, selected)
+                    alert_context.store(db, key, scope, selected, layer.get("compilerAlerts"))
                     junit_failures.store(db, key, scope, selected)
             for partial in partials:
                 part = checks["components"]

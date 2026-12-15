@@ -18,6 +18,33 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def fixture_matches(proof, report, report_hash, tree):
+    """Check a recorded comparison with fixed test inputs. A suite does not identify a request."""
+    require(proof["candidate_sha256"] == report["candidate_sha256"]
+            and proof["source_run"] == report["run"]
+            and proof["event_stream_sha256"] == report["events_sha256"]
+            and proof["output_locations_sha256"] == report_hash
+            and tree["state"] == "observed" and tree["patch_sha256"] is None
+            and tree["commit"] == proof["source_commit"]
+            and type(proof["empty_authorization_matches"]) is int and proof["empty_authorization_matches"] == 0)
+    by_line = proof["matched_fixture_lines_by_event_line"]
+    require(isinstance(by_line, dict) and type(proof["events"]) is int
+            and proof["events"] == len(report["rows"]) == len(by_line)
+            and set(by_line) == {str(row["event_line"]) for row in report["rows"]})
+    matched = 0
+    for row in report["rows"]:
+        require(row["rule"] == "request_default_credential" and row["action"] == "log"
+                and row["status"] == "one-output-location")
+        location, = row["locations"]
+        require(location["scope"] == "testsuite")
+        lines = proof["suite_fixture_sources"][location["java_name"]]["fixture_lines"]
+        found = by_line[str(row["event_line"])]
+        require(isinstance(found, list) and all(type(n) is int and n > 0 and n in lines for n in found))
+        matched += bool(found)
+    require(type(proof["events_with_matching_fixture"]) is int and matched == proof["events_with_matching_fixture"])
+    return matched
+
+
 def junit_view(report, directory, app, arm, aliases):
     # The trusted reader only parses retained files. Compare complete event records
     # and their location lists before discarding names, report IDs and line numbers.
@@ -211,6 +238,10 @@ class Observations:
                     root / "files.json",
                     *(root / k for k in sorted(artifacts)),
                 ]
+                fixtures = None
+                if junit and app == "spring-boot" and arm == "block":
+                    fixtures = source.parents[1] / "spring-boot-credential-observations/source-fixtures.json"
+                    deps.extend((fixtures, root / "source-tree.json"))
                 require(
                     all(
                         (root / k).resolve().is_relative_to(root.resolve())
@@ -242,6 +273,17 @@ class Observations:
                     )
                     if junit:
                         payload = junit_view(report, run_dir, app, arm, aliases)
+                        if fixtures and fixtures.is_file():
+                            try:
+                                require(not fixtures.is_symlink() and fixtures.resolve().is_relative_to(source.parents[1].resolve()))
+                                tree = safe_file(root, "source-tree.json")
+                                raw = tree.read_bytes()
+                                require(hashlib.sha256(raw).hexdigest() == files[tree.name])
+                                payload["fixtureMatches"] = fixture_matches(
+                                    json.loads(fixtures.read_bytes()), report, file_hash(source), json.loads(raw))
+                            except (KeyError, TypeError, ValueError, OSError):
+                                # The independently verified test output is still usable.
+                                payload["fixtureMatches"] = None
                     else:
                         require(file_hash(safe_file(run_dir, "agent.jar")) == candidate)
                         for name in ("summary.json", "events.jsonl"):
@@ -261,7 +303,11 @@ class Observations:
                         and current["phases"][app + "/" + arm]["files_sha256"] == seal
                     )
                 cache[source] = (key, payload)
-                row[kind] = payload
+                if payload.get("fixtureMatches", 0) is None:
+                    invalid += 1
+                    row[kind] = {k: v for k, v in payload.items() if k != "fixtureMatches"}
+                else:
+                    row[kind] = payload
             except (
                 KeyError,
                 ValueError,

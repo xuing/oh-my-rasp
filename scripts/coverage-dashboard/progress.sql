@@ -108,6 +108,13 @@ CREATE TABLE alert_bases(
   PRIMARY KEY(scenario,run,scope,rule,operation,basis),
   FOREIGN KEY(scenario,run,scope,rule,operation) REFERENCES alert_contexts(scenario,run,scope,rule,operation)
 ) WITHOUT ROWID;
+CREATE TABLE alert_source_checks(
+  scenario TEXT, run TEXT, scope TEXT, rule TEXT, operation TEXT,
+  result TEXT CHECK(result IN ('compiler-expected','compiler-unexpected','test-input')),
+  occurrences INTEGER NOT NULL CHECK(occurrences>0),
+  PRIMARY KEY(scenario,run,scope,rule,operation,result),
+  FOREIGN KEY(scenario,run,scope,rule,operation) REFERENCES alert_contexts(scenario,run,scope,rule,operation)
+) WITHOUT ROWID;
 CREATE TABLE test_failures(
   scenario TEXT, run TEXT, scope TEXT, arm TEXT CHECK(arm IN ('baseline','block')), category TEXT,
   occurrences INTEGER NOT NULL CHECK(occurrences>0),

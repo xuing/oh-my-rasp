@@ -228,6 +228,7 @@ def read(pointer, archive, track, *, app_states, run_states):
 
         require(control_profile == request_rule_controls.profile(reference))
     checked = {}
+    unavailable_reviews = 0
     driver = Path(__file__).with_name("OfflinePolicy.java")
     track(driver)
     same_policy_reader = report.get("harness_sha256") == sha256(driver.read_bytes()).hexdigest()
@@ -290,6 +291,16 @@ def read(pointer, archive, track, *, app_states, run_states):
             tests, blocks = row["measured_tests"], row["measured_blocks"]
             require(all(type(n) is int and n >= 0 for n in (tests, blocks)))
             checked[case].update(measuredTests=tests, measuredBlocks=blocks)
+            if case in reference.get("compiler_sources", {}).get("cases", {}):
+                import compiler_inputs
+
+                try:
+                    alerts = compiler_inputs.current_alerts(reference, case, measured[case], archive / "jvm-evidence", raw)
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    unavailable_reviews += 1
+                else:
+                    if alerts:
+                        checked[case]["compilerAlerts"] = alerts
             workers = measured[case]["worker_options"]
             timing = workers.get("alert_timing")
             if timing:
@@ -406,6 +417,7 @@ def read(pointer, archive, track, *, app_states, run_states):
     require(all(type(n) in (int, float) and 0 <= n <= 50 for n in timings.values()))
     return current, dict(
         reportSha=report_hash,
+        unavailableReviews=unavailable_reviews,
         readerSha=report.get("reader_sha256"),
         measurementsSha=report.get("measurements_sha256"),
         measuredSamples=samples,

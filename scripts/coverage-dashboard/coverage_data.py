@@ -899,6 +899,8 @@ class DashboardData:
         if current in published:
             try:
                 report = published[current]
+                if report.get("unavailableReviews"):
+                    notices.append("有编译告警无法与保存的源码核对，已保留原始告警计数。")
                 reference = bindings.get(report["referenceSha"])
                 names = reference.names if reference else official | set(repo_workloads)
                 view = layer_view.project(report, names, cases, aliases, script_id)

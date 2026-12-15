@@ -165,6 +165,33 @@ class ProgressTest(unittest.TestCase):
         rows.append(pair("20261211T130000Z-000000000002"))
         self.assertNotIn("failures", read(data)["scenarios"][SCENARIO])
 
+    def test_alert_source_checks_follow_the_selected_run_and_do_not_change_the_verdict(self):
+        data = view()
+        compiler = "java_compile_runtime"
+        auth = "request_default_credential"
+        checks = dict(run=RUN, expected=2, unexpected=1)
+        data["layerReports"][BUILD]["rows"][SCENARIO]["compilerAlerts"] = checks
+        contexts = [dict(rule=compiler, operation="compiler", count=3, located=0, suites=0, tests=0),
+                    dict(rule=auth, operation="basic-auth", count=1, located=1, suites=1, tests=0)]
+        row = data["builds"][BUILD][APP][0]
+        row.update(verdict="recorded-only", events=4, rules=[
+            dict(id=compiler, action="log", count=3), dict(id=auth, action="log", count=1)],
+            junitOutput=dict(contexts=contexts, fixtureMatches=1))
+        with closing(progress_store.build_database(data)) as db:
+            self.assertEqual(dict(db.execute("SELECT result,occurrences FROM alert_source_checks")),
+                             {"compiler-expected": 2, "compiler-unexpected": 1, "test-input": 1})
+            result = progress_store.project(db)["scenarios"][SCENARIO]
+            self.assertEqual((result["logged"], result["blocked"]), (4, 0))
+            self.assertEqual(sum(r["count"] for r in result["alertReasons"]), 4)
+            self.assertIn("复查误报", " ".join(progress.alert_details(result, compiler)))
+            db.execute("DROP TABLE alert_source_checks")
+            self.assertNotIn("alertReasons", progress_store.project(db)["scenarios"][SCENARIO])
+        checks["expected"] = 3
+        with self.assertRaisesRegex(ValueError, "source check"):
+            read(data)
+        checks["run"] = "previous"
+        self.assertEqual([auth], [r["rule"] for r in read(data)["scenarios"][SCENARIO]["alertReasons"]])
+
     def test_only_current_verified_alerts_have_operation_examples(self):
         data = view()
         rule = "command_execution_exploit_primitive"

@@ -24,6 +24,16 @@ CONTROLS = (
 )
 
 
+def logged_source(text):
+    if not 0 < len(text) <= 1024 * 1024:
+        raise ValueError("Invalid Java source length")
+    code = text.strip("".join(map(chr, range(33))))
+    # The backport writes at most 1,200 UTF-16 code units, followed by an ellipsis if truncated.
+    units = code.encode("utf-16-le")
+    excerpt = units[:2400].decode("utf-16-le") + ("..." if len(units) > 2400 else "")
+    return "javac " + excerpt
+
+
 def validate_text(raw, observation, review):
     """A log excerpt alone is not a complete source file or an expected result."""
     if digest(raw) != review["source_sha256"] or type(review["expected"]) is not bool:
@@ -33,15 +43,61 @@ def validate_text(raw, observation, review):
             or observation.get("action") != "log" or observation.get("event") != "ohmyrasp-detection"):
         raise ValueError("Expected a compiler alert")
     text = raw.decode("utf-8")
-    if not 0 < len(text) <= 1024 * 1024:
-        raise ValueError("Invalid Java source length")
-    code = text.strip("".join(map(chr, range(33))))
-    # The backport writes at most 1,200 UTF-16 code units, followed by an ellipsis if truncated.
-    units = code.encode("utf-16-le")
-    excerpt = units[:2400].decode("utf-16-le") + ("..." if len(units) > 2400 else "")
-    if observation["details"]["source"] != "javac " + excerpt:
+    if observation["details"]["source"] != logged_source(text):
         raise ValueError("Source and compilation alert disagree")
     return rule, text, rule if review["expected"] else "-"
+
+
+def current_alerts(pack, case, record, store, read):
+    """Match current alerts to previously reviewed files at the same unmodified commit.
+
+    A truncated excerpt can identify several files. Leave those alerts unexplained.
+    Multiple reviews or earlier runs of the same file cannot multiply the count.
+    """
+    def verified_bytes(file, checksum):
+        data = read(file)
+        if digest(data) != checksum:
+            raise ValueError("Different compiler observation")
+        return data
+
+    phase = store / record["run"] / case.removeprefix("app/") / "block"
+    files = json.loads(verified_bytes(phase / "files.json", record["phase_sha256"]["block"]))
+    tree = json.loads(verified_bytes(phase / "source-tree.json", files["source-tree.json"]))
+    if tree["state"] != "observed" or tree.get("patch_sha256"):
+        return {}
+
+    review = pack["compiler_sources"]["review"]
+    if review["reference_sha256"] != pack["reference_sha256"]:
+        raise ValueError("Different compiler review")
+    units = {}
+    for row in review["units"]:
+        if row["case"] == case and row["commit"] == tree["commit"]:
+            units.setdefault(row["source_sha256"], set()).add((row["path"], row["expected"]))
+    matches = {}
+    detectors = pack["detectors"]
+    for key, rule, source, checksum, _ in detectors["cases"][case]["checks"]:
+        if source != "compiler-source" or checksum not in units:
+            continue
+        line, kind, text, expected = detectors["inputs"][key]
+        if (not LABEL.fullmatch(rule) or rule != f"java{line}_java_compile_runtime_execution"
+                or kind != "java-source" or digest(text.encode()) != checksum or expected not in ("-", rule)):
+            raise ValueError("Unbound Java source")
+        for path, positive in units[checksum]:
+            if positive is not (expected == rule):
+                raise ValueError("Conflicting source review")
+            matches.setdefault((rule, logged_source(text)), set()).add((path, checksum, positive))
+
+    counts = Counter()
+    for raw in verified_bytes(phase / "events.jsonl", files["events.jsonl"]).splitlines():
+        event = json.loads(raw)
+        if (event.get("event") != "ohmyrasp-detection" or event.get("action") != "log"
+                or event.get("hook") != "JavaCompiler.getTask"):
+            continue
+        found = matches.get((event.get("algorithm"), event.get("details", {}).get("source")), ())
+        if len(found) == 1:
+            (_, _, positive), = found
+            counts["expected" if positive else "unexpected"] += 1
+    return dict(run=record["run"], **counts) if counts else {}
 
 
 def source_at(checkouts, app, revision, name):

@@ -22,12 +22,15 @@ class ReviewedSourceTest(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.text = b'class Report { String label = "ProcessBuilder.start()"; }'
+        self.record(b'class Report { String label = "ProcessBuilder.start()"; }')
+
+    def record(self, text):
+        self.text = text
         self.event = dict(algorithm=RULE, action="log", event="ohmyrasp-detection",
                           hook="JavaCompiler.getTask", details=dict(source="javac " + self.text.decode()))
         observation = json.dumps(self.event).encode()
         phase = self.root / RUN / "reports/block"
-        phase.mkdir(parents=True)
+        phase.mkdir(parents=True, exist_ok=True)
         saved = {"events.jsonl": observation + b"\n", "source-tree.json": encode(dict(state="observed", commit=REVISION))}
         for k, v in saved.items():
             (phase / k).write_bytes(v)
@@ -45,6 +48,35 @@ class ReviewedSourceTest(unittest.TestCase):
     def attach(self):
         with patch.object(compiler_inputs, "source_at", return_value=self.text):
             compiler_inputs.attach(self.pack, self.review, self.root, self.root)
+
+    def current(self):
+        return compiler_inputs.current_alerts(self.pack, CASE, self.pack["cases"][CASE], self.root, Path.read_bytes)
+
+    def test_only_unique_reviewed_sources_at_the_observed_commit_are_described(self):
+        self.attach()
+        self.assertEqual(self.current(), dict(run=RUN, unexpected=1))
+        # Independent observations of identical bytes do not increase today's count.
+        entries = self.pack["compiler_sources"]["review"]["units"]
+        entries.append(dict(entries[0], run="history"))
+        self.assertEqual(self.current(), dict(run=RUN, unexpected=1))
+        entries[1]["path"] = "Other.java"
+        self.assertEqual(self.current(), {})
+        for entry in entries:
+            entry["commit"] = "e" * 40
+        self.assertEqual(self.current(), {})
+
+    def test_source_checks_require_both_the_review_and_the_current_recording(self):
+        self.record(compiler_inputs.CONTROLS[-1][0].encode())
+        self.entry["expected"] = True
+        self.attach()
+        self.assertEqual(self.current(), dict(run=RUN, expected=1))
+        self.entry["expected"] = False
+        with self.assertRaisesRegex(ValueError, "Conflicting source review"):
+            self.current()
+        self.entry["expected"] = True
+        (self.root / RUN / "reports/block/events.jsonl").write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "Different compiler observation"):
+            self.current()
 
     def test_verified_review_is_specific_to_input_and_observation(self):
         self.attach()

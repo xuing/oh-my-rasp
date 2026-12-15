@@ -23,6 +23,12 @@ GIT = {
     "branch --show-current": "git-branch",
 }
 
+SOURCE_CHECKS = {
+    "compiler-expected": ("源码中有对应调用", "编译记录中的片段与核对过的源码吻合。编译时看到了调用，不能据此判断它是否执行。"),
+    "compiler-unexpected": ("编译告警与源码不符", "这段代码此前核对过，预期不触发规则。需要复查误报。"),
+    "test-input": ("测试中的固定输入也能触发规则", "相同测试组中的固定输入能触发告警，空输入没有触发。记录只能定位到测试组。"),
+}
+
 
 class Basis(NamedTuple):
     rule: str
@@ -126,7 +132,7 @@ def summarize(path, digest, rows, aliases):
             for key, n in sorted(counts.items())]
 
 
-def store(db, scenario, scope, selected):
+def store(db, scenario, scope, selected, compiler=None):
     """The database keeps the operation and counts for this run. Labels are a display choice."""
     report = selected.get("junitOutput") or {}
     contexts = report.get("contexts", [])
@@ -146,6 +152,17 @@ def store(db, scenario, scope, selected):
         db.execute("INSERT INTO alert_contexts VALUES(?,?,?,?,?,?,?,?,?)",
                    (scenario, selected["run"], scope, row["rule"], row["operation"], row["count"],
                     row["located"], row["suites"], row["tests"]))
+        checks = {}
+        if (row["operation"] == "compiler" and row["rule"] == "java_compile_runtime" and scope == "full"
+                and compiler and compiler["run"] == selected["run"]):
+            checks = {"compiler-" + name: compiler.get(name, 0) for name in ("expected", "unexpected")}
+        if row["operation"] == "basic-auth" and row["rule"] == "request_default_credential":
+            checks = {"test-input": report.get("fixtureMatches", 0)}
+        if any(type(n) is not int or n < 0 for n in checks.values()) or sum(checks.values()) > row["count"]:
+            raise ValueError("Invalid source check count")
+        db.executemany("INSERT INTO alert_source_checks VALUES(?,?,?,?,?,?,?)", (
+            (scenario, selected["run"], scope, row["rule"], row["operation"], result, n)
+            for result, n in checks.items() if n))
         bases = row.get("bases", {})
         if sum(bases.values()) > row["count"]:
             raise ValueError("More conditions than recorded alerts")
@@ -183,3 +200,11 @@ def project(db, groups):
         spec = BASES[row["basis"]]
         groups[row["scenario"]].setdefault("alertReasons", []).append(
             dict(rule=row["rule"], scope=row["scope"], count=row["total"], title=spec.title, reason=spec.reason))
+    # A CLI upgrade can precede the next atomic database refresh.
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='alert_source_checks'").fetchone():
+        return
+    for row in db.execute("""SELECT scenario,scope,rule,result,SUM(occurrences) AS total FROM alert_source_checks
+                             GROUP BY scenario,scope,rule,result ORDER BY scenario,rule,scope,result"""):
+        title, reason = SOURCE_CHECKS[row["result"]]
+        groups[row["scenario"]].setdefault("alertReasons", []).append(
+            dict(rule=row["rule"], scope=row["scope"], count=row["total"], title=title, reason=reason))

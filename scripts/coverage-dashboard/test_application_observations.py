@@ -10,7 +10,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 import zipfile
 
-from application_observations import Observations
+from application_observations import Observations, fixture_matches
 import junit_failures
 from coverage_data import DashboardData, stamp
 from server import ROOT
@@ -23,6 +23,24 @@ def write(path, data):
 
 
 class ObservationTest(unittest.TestCase):
+    def test_fixture_matches_are_bound_to_the_output_suite_and_a_negative_control(self):
+        row = dict(action="log", rule="request_default_credential", status="one-output-location",
+                   event_line=3, locations=[dict(scope="testsuite", java_name="PrivateTest")])
+        report = dict(candidate_sha256=self.sha, run=self.run, events_sha256="e" * 64, rows=[row])
+        tree = dict(state="observed", patch_sha256=None, commit="d" * 40)
+        proof = dict(candidate_sha256=self.sha, source_run=self.run, event_stream_sha256=report["events_sha256"],
+                     output_locations_sha256="b" * 64, source_commit=tree["commit"], events=1,
+                     matched_fixture_lines_by_event_line={"3": [12, 19]}, events_with_matching_fixture=1,
+                     suite_fixture_sources={"PrivateTest": {"fixture_lines": [12, 19]}}, empty_authorization_matches=0)
+        # Several matching inputs from one suite still explain only one event.
+        self.assertEqual(1, fixture_matches(proof, report, "b" * 64, tree))
+        for change in (dict(source_run="old"), dict(candidate_sha256="a"*64), dict(source_commit="b"*40),
+                       dict(empty_authorization_matches=1), dict(matched_fixture_lines_by_event_line={"3": [20]}),
+                       dict(matched_fixture_lines_by_event_line={"4": [12]}), dict(output_locations_sha256="c"*64),
+                       dict(event_stream_sha256="f"*64), dict(events_with_matching_fixture=2)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                fixture_matches(proof | change, report, "b" * 64, tree)
+
     def test_stderr_explanation_requires_the_actual_java_notice(self):
         error = ET.Element("failure", type="org.opentest4j.AssertionFailedError",
                            message="expected: <50> but was: <51>")
