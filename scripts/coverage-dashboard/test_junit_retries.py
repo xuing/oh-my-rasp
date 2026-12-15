@@ -1,4 +1,5 @@
 """Raw counts stay authoritative when a runner records a failed attempt as skipped."""
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -59,9 +60,66 @@ class RetryTests(unittest.TestCase):
         return self.reader.read(self.directory, "app", self.manifest, self.totals,
                                 self.watch, stamp, self.arm)
 
+    def platform_run(self, side, retries, *, source="a", method="read", extra=False, marker=True):
+        import platform_ids
+        folder = self.directory / "app" / side
+        owner = "org.example.Reports"
+        root = ET.Element("testsuite", hostname="corpus-" + side)
+        def encode(value):
+            return base64.b64encode(value.encode()).decode()
+
+        lines = ["plan\t1\t" + encode(side) + "\t" + encode(":reports:test")]
+        # Two template methods in one class have the same XML display name.
+        for name, count in (("list", 0), (method, retries)):
+            for n in range(1, count + 2):
+                display = f"[{n}]"
+                node = ET.SubElement(root, "testcase", classname=owner, name=display)
+                state = "SUCCESSFUL"
+                if n <= count:
+                    state = "ABORTED"
+                    skip = ET.SubElement(node, "skipped", type="org.opentest4j.TestAbortedException")
+                    if marker:
+                        skip.text = (f"Test execution #{n} (of up to 5) failed ~> will retry in 0 ms...\n"
+                                     "at org.junitpioneer.jupiter.RetryingTestExtension$FailedTestRetrier.failed(X.java:1)\n"
+                                     f"at {owner}.{name}(Reports.java:2)")
+                uid = (f"[engine:junit-jupiter]/[class:{owner}]/[test-template:{name}()]/"
+                       f"[test-template-invocation:#{n}]")
+                lines.append(f"event\t{encode(uid)}\ttest\t{state}\t{encode(display)}")
+        if extra:
+            lines.append(lines[-1])
+        lines.append(f"end\t{len(lines) - 1}")
+        archive = folder / "junit-platform.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("task.tsv", "\n".join(lines) + "\n")
+        with zipfile.ZipFile(folder / "junit.zip", "w") as z:
+            z.writestr("reports/build/test-results/test/TEST-reports.xml", ET.tostring(root))
+        files = {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+                 for name in ("junit.zip", "junit-platform.zip")}
+        files["source-tree.json"] = put(folder/"source-tree.json",
+                                        dict(state="observed", commit=source*40, patch_sha256=None))
+        files["summary.json"] = put(folder/"summary.json", dict(platform_ids=platform_ids.observe(folder, side)))
+        self.manifest["phases"]["app/" + side] = dict(junit_xml=1, files_sha256=put(folder/"files.json", files))
+        self.totals[side] = retries + 2
+
+    def test_numbered_attempts_require_same_platform_method_source_and_retry_evidence(self):
+        self.platform_run("baseline", 2)
+        self.platform_run("block", 0)
+        self.assertEqual({"methods": 1, "baseline": 2, "block": 0}, self.read())
+        with (self.directory/"app/block/junit-platform.zip").open("ab") as f:
+            f.write(b"changed")
+        self.assertIsNone(self.read())
+        for change in (dict(method="different"), dict(extra=True), dict(source="b")):
+            self.platform_run("block", 0, **change)
+            self.assertIsNone(self.read())
+        self.platform_run("block", 0)
+        self.platform_run("baseline", 2, marker=False)
+        self.assertIsNone(self.read())
+
     def test_each_attempt_is_recorded_and_only_counts_leave_the_reader(self):
         self.assertEqual({"methods": 1, "baseline": 1, "block": 0}, self.read())
-        self.assertEqual(6, len(self.watch))
+        for arm in ("baseline", "block"):
+            for name in ("junit.zip", "files.json", "classpath.json"):
+                self.assertIn(self.directory / "app" / arm / name, self.watch)
         self.write("block", ["retry", "retry", "pass"])
         self.assertEqual({"methods": 1, "baseline": 1, "block": 2}, self.read())
         (self.directory / "app/block/classpath.json").write_text("{}")
