@@ -44,6 +44,15 @@ jobs:
         run: bash scripts/check-detector-parity.sh
       - name: Test the parity check's call-site filter
         run: python3 -m unittest discover -s java-agent/scripts -p 'test_check_detector_parity.py'
+      - name: Reuse downloaded Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/gradle-home/caches/modules-2
+            !${{ runner.temp }}/gradle-home/caches/modules-2/**/*.lock
+            !${{ runner.temp }}/gradle-home/caches/modules-2/**/gc.properties
+          key: gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('java-agent/Dockerfile', 'java-agent/**/*.gradle.kts', 'java-agent/**/gradle.properties', 'java-agent/gradle/*.toml', 'java-agent/probes/hook-targets/libraries.toml') }}
+          restore-keys: gradle-deps-${{ runner.os }}-${{ runner.arch }}-
       - name: Test and package every agent compatibility line
         run: |
           set -euo pipefail
@@ -54,9 +63,11 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" != push ]]; then
             replay_tasks+=(:acceptance:benign:installDist)
           fi
-          docker run --pull always --rm \
+          mkdir -p "$RUNNER_TEMP/gradle-home"
+          build=(docker run --pull always --rm \
             -u "$(id -u):$(id -g)" \
             -e GRADLE_USER_HOME=/tmp/gradle-home \
+            -v "$RUNNER_TEMP/gradle-home:/tmp/gradle-home" \
             -v "$PWD/java-agent:/workspace" \
             -w /workspace \
             "$gradle_image" \
@@ -69,7 +80,21 @@ jobs:
             :agents:java17:shirudoUpatchJar \
             :agents:java21:shirudoUpatchJar \
             :playgrounds:jakarta:war \
-            :playgrounds:javax:war "${replay_tasks[@]}"
+            :playgrounds:javax:war "${replay_tasks[@]}")
+          log="$RUNNER_TEMP/gradle-build.log"
+          if "${build[@]}" 2>&1 | tee "$log"; then
+            exit 0
+          else
+            status=$?
+          fi
+          # Retry only configuration-time throttling. Never rerun a failed test.
+          if grep -q '^> Task ' "$log" || ! grep -Fq "Could not GET 'https://repo.maven.apache.org/" "$log" \
+              || ! grep -Fq 'Received status code 429 ' "$log"; then
+            exit "$status"
+          fi
+          echo 'Maven Central throttled dependency resolution. Retrying once in 30 seconds.'
+          sleep 30
+          "${build[@]}"
       - name: Replay the Spring application against the packaged agent
         if: github.event_name != 'push'
         env:
