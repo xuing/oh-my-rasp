@@ -46,6 +46,10 @@ def tree(rows, descriptions=None):
         yield "  " + title + "  " + state + ("  " + row["next_step"] if row["next_step"] else "")
         if row["note"]:
             yield "    " + row["note"]
+        if row.get("inputChecks"):
+            yield f"    用保存的输入测试识别规则 {row['inputChecks']} 次。"
+        if row.get("decisionChecks"):
+            yield f"    核对命中后的处理策略 {row['decisionChecks']} 次。"
         for attempt in row.get("attempts", []):
             if timing := attempt.get("seconds"):
                 yield (f"    {STAGES[attempt['scope']]}用时　关闭防护 {elapsed(timing['baseline'])}，"
@@ -190,8 +194,9 @@ def main():
             print(f"  已检测 {counts['detected']}　已拦截 {counts['prevented']}　未检测 {counts['missed']}")
         else:
             print("  还没有当前版本的完整检测记录，无法判断检出率。")
-        if goal == "vulnerabilities" and counts.get("replayed"):
-            print(f"  使用历史数据检查，{counts['replayed']} 个场景符合预期。完整测试单独统计。")
+        if goal == "vulnerabilities" and (counts.get("input_cases") or counts.get("decision_cases")):
+            print(f"  历史复查　{counts['input_cases']} 个场景用保存的输入测过识别规则，"
+                  f"{counts['decision_cases']} 个核对过命中后是告警还是拦截。")
         if goal == "vulnerabilities" and counts.get("cves"):
             print(f"  涉及 {counts['cves']} 个不同的 CVE 编号，{counts['detected_cves']} 个有本版检出记录。")
         rows = [r for r in result["items"] if r["goal"] == goal]

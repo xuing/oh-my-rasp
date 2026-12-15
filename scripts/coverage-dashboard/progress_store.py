@@ -483,6 +483,21 @@ def project(db, locations=None):
     groups = {}
     for row in db.execute("SELECT * FROM scenarios ORDER BY goal,product,title,id"):
         groups[row["id"]] = dict(row, stages=[], targets=[], rules=[], attempts=[])
+    if VULNERABILITIES in totals:
+        # Checking what to do with a known finding never exercises the detector.
+        # A scenario can have both kinds of checks, each with several inputs.
+        inputs = decisions = 0
+        for key, samples, actions in db.execute("""
+                SELECT s.id,
+                       SUM(CASE WHEN t.source='archived-event' THEN t.checks ELSE 0 END),
+                       SUM(CASE WHEN t.source IN ('finding','runner-finding') THEN t.checks ELSE 0 END)
+                  FROM scenarios s LEFT JOIN test_sources t ON t.scenario=s.id AND t.stage='recordings'
+                 WHERE s.goal=? GROUP BY s.id""", (VULNERABILITIES,)):
+            groups[key]["inputChecks"] = samples
+            groups[key]["decisionChecks"] = actions
+            inputs += bool(samples)
+            decisions += bool(actions)
+        totals[VULNERABILITIES].update(input_cases=inputs, decision_cases=decisions)
     for row in db.execute("SELECT * FROM stages ORDER BY scenario,position"):
         groups[row["scenario"]]["stages"].append(dict(row))
     for key, value in db.execute("SELECT scenario,target FROM targets ORDER BY target"):

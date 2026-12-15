@@ -556,6 +556,29 @@ class ProgressTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verification steps"):
             progress_store.build_database(view(), history=[("f"*64, record)], binding=binding)
 
+    def test_historical_inputs_and_policy_decisions_are_counted_separately(self):
+        def layer(**sources):
+            n = sum(sources.values())
+            return dict(status="equal" if n else "no-input", comparisons=n, differences=0,
+                        sources=sources, rules=["example"] if n else [])
+
+        data = view()
+        measured = data["layerReports"][BUILD]["rows"][ADVISORY]
+        measured["layers"] = dict(policy=layer(finding=8, **{"runner-finding": 8}),
+                                  detector=layer(control=2, **{"rule-control": 1}), hook=layer())
+        for archived in (False, True):
+            if archived:
+                measured["layers"]["detector"] = layer(control=2, **{"archived-event": 3})
+            result = read(data)
+            counts = result["totals"]["vulnerabilities"]
+            self.assertEqual((int(archived), 1, 0), (counts["input_cases"], counts["decision_cases"], counts["complete"]))
+            row = result["scenarios"][ADVISORY]
+            self.assertEqual((3 if archived else 0, 16), (row["inputChecks"], row["decisionChecks"]))
+            self.assertEqual(archived, "用保存的输入" in " ".join(progress.tree([row])))
+        measured["layers"]["policy"] = layer()
+        counts = read(data)["totals"]["vulnerabilities"]
+        self.assertEqual((1, 0, 0), (counts["input_cases"], counts["decision_cases"], counts["complete"]))
+
     def test_old_markdown_cannot_turn_a_case_into_a_pass(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)

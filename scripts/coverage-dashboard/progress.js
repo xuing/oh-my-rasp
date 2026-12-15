@@ -223,7 +223,8 @@ const overview = (() => {
     };
     if (goal === "vulnerabilities") return {
       all: "全部结果", blocked: "已拦截", detected: "已检出（含拦截）", missed: "未检出", full: "有完整结果",
-      missing: "缺完整结果", replayed: "历史验证符合预期", setup: "只测到安装或授权", issues: "有差异或失败",
+      missing: "缺完整结果", inputs: "用历史输入测过规则", decisions: "历史记录只核对了处理策略",
+      replayed: "历史复查符合预期", setup: "只测到安装或授权", issues: "有差异或失败",
       multiple: "涉及多条规则", direct: "涉及明确条件", heuristic: "涉及启发式判断",
     };
     return {
@@ -270,6 +271,8 @@ const overview = (() => {
       case "missing": return !row.has_full;
       case "active": return row.running && row.running !== "interrupted";
       case "setup": return !!row.boundary;
+      case "inputs": return row.inputChecks > 0;
+      case "decisions": return row.decisionChecks > 0 && !row.inputChecks;
       case "replayed": return stage(row, "recordings")?.status === "equal";
       case "detected": return ["detected", "blocked"].includes(row.status);
       case "multiple": return row.links.size > 1;
@@ -334,7 +337,7 @@ const overview = (() => {
     if (key === "applications") return stat("完整对比", n.complete) + stat("有差异", n.changed)
       + stat("告警", n.alerts) + stat("拦截", n.blocks);
     return stat("完整测试", n.complete) + (n.complete ? stat("已检出", n.detected) + stat("已拦截", n.prevented)
-      + stat("未检出", n.missed) : stat("历史检查符合预期", n.replayed));
+      + stat("未检出", n.missed) : stat("用历史输入测规则", n.input_cases ?? 0) + stat("核对处理策略", n.decision_cases ?? 0));
   }
   function cards() {
     return Object.entries(goals).map(([key, g]) =>
@@ -555,12 +558,21 @@ const overview = (() => {
     </div>`;
   }
 
+  function historicalChecks(row, level) {
+    if (!level?.checks) return "暂无适用的历史记录。";
+    const checks = [];
+    if (row.inputChecks) checks.push("用保存的输入测试识别规则 " + fmt(row.inputChecks) + " 次");
+    if (row.decisionChecks) checks.push("核对命中后的处理策略 " + fmt(row.decisionChecks) + " 次");
+    return checks.length ? checks.join("，") + "。" : "历史数据检查 " + fmt(level.checks) + " 次。";
+  }
   function investigation(row) {
     const ids = cves(row);
     const info = row.explanation;
     const level = stage(row, "recordings");
-    const historical = level?.checks ? "历史数据检查 " + fmt(level.checks) + " 次，" +
-      (statusNames[level.status] || "待核对") + "。" : "";
+    const historical = level?.checks ? historicalChecks(row, level) +
+      "复查结果" + (statusNames[level.status] || "待核对") + "。" : "";
+    const limitation = row.decisionChecks && !row.inputChecks
+      ? "这部分记录只说明规则命中后会怎么处理，无法验证原始输入能否触发规则。" : "";
     const result = row.note || (row.has_full ? {
       blocked: "本版实测已检出并拦截。", detected: "本版实测已检出，未拦截。",
       missed: "本版完整测试未检出该场景。",
@@ -569,7 +581,7 @@ const overview = (() => {
     const associations = relatedList("more-rules", row.related);
     return `${info ? `<p class="intro">${E(info.cause)}</p>${fold("cause", "查看漏洞原理和修复建议", cause(info, ids), "cause")}` : ""}
       <div class="finding ${isIssue(row) ? "issue" : ""}">${icon("test")}
-        <div><p><b>本版验证</b>　${E(result)}${E(historical)}</p>${labels}${nextStep(row)}</div>
+        <div><p><b>本版验证</b>　${E(result)}${E(historical)}${E(limitation)}</p>${labels}${nextStep(row)}</div>
       </div>
       <section class="reading-section" id="relatedRules">
         ${subheading("rules", "关联规则", row.links.size)}
@@ -722,7 +734,7 @@ const overview = (() => {
   function stageText(row, item) {
     switch (item.stage) {
       case "examples": return item.checks ? fmt(item.checks) + " 次基础检查，只验证样例输入。" : "暂无单独验证这一项的样例。";
-      case "recordings": return item.checks ? "用历史输入检查 " + fmt(item.checks) + " 次。" : "暂无适用的历史输入。";
+      case "recordings": return historicalChecks(row, item);
       case "components": {
         const run = measuredScope(row, "components");
         if (run) return "局部实测 " + fmt(run.protected_tests) + " 项。关闭防护时失败 " + fmt(run.baseline_failed)
