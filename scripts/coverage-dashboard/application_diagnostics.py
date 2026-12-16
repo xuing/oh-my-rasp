@@ -16,6 +16,9 @@ REPORTS = ("application-diagnostics", "git-process-observations")
 # All text is owned by the view. Only measured numbers, never test parameters,
 # host names, commands or raw exception messages, are eligible for substitution.
 MESSAGES = {
+    "http-inputs": "两组各通过 {passed} 项，跳过 {skipped} 项。{varied} 项测试把随机文本写进了名称，"
+                   "两组输入不同，无法直接匹配。用相同的 {values} 段文本复测，两组各 {calls} 次编码检查均通过。"
+                   "跳过的测试中有 {offline} 项需要解析外部域名，改用本机 HTTPS 服务补测后两组均通过。",
     "map-xml": "在 {original} 项测试中，{reads} 条告警指向 GeoServer 自带的 DTD 文件（用于描述 XML 结构），"
                "另有 {loopback} 条指向测试文件中的本机地址。单独复测其中 {tests} 项，两组全部通过。"
                "{methods} 个测试方法在解析返回的地图服务说明时，开关防护两组各读取这份 DTD 文件 {reads} 次。"
@@ -97,17 +100,47 @@ def count(n):
     return n
 
 
-def map_xml(row, checks, meta, raw):
-    """A separate JFR trial can explain local DTD reads, never overwrite the original alerts."""
+def paired_trial(row, checks, meta, raw, app, directory, scope):
+    """An independent trial must refer to the same build and both original phases."""
     plan, receipt = row["plan"], row["receipt"]
-    require(row["scope"] == "components" and SHA.fullmatch(plan) and SHA.fullmatch(receipt))
-    content = raw(checks / "geoserver-xml-references" / plan / (receipt + ".json"))
+    require(row["scope"] == scope and SHA.fullmatch(plan) and SHA.fullmatch(receipt))
+    content = raw(checks / directory / plan / (receipt + ".json"))
     require(hashlib.sha256(content).hexdigest() == receipt)
     record = json.loads(content)
     require(record["schema"] == 1 and record["run"] == row["run"] and record["plan"] == plan
-            and record["agent"] == meta["agent_sha256"] and SHA.fullmatch(record["resource"])
+            and record["agent"] == meta["agent_sha256"]
             and all(SHA.fullmatch(record["phases"][a]) for a in ARMS)
-            and record["phases"] == {a: meta["phases"]["geoserver/" + a]["files_sha256"] for a in ARMS})
+            and record["phases"] == {a: meta["phases"][app + "/" + a]["files_sha256"] for a in ARMS})
+    return record
+
+
+def http_inputs(row, checks, meta, raw):
+    """Different random values stay unmatched even if all fixed-input comparisons succeed."""
+    record = paired_trial(row, checks, meta, raw, "keycloak", "keycloak-full/controls", "full")
+    left, right = (record["arms"][a] for a in ARMS)
+    passed, skipped = count(left["passed"]), count(left["skipped"])
+    varied = passed + skipped - count(record["same_names"])
+    values = left["values"]
+    require(0 < varied <= passed and isinstance(values, dict) and values == right["values"]
+            and all(SHA.fullmatch(key) and count(n) == 2 for key, n in values.items()))
+    inputs = [a["original_values"] for a in (left, right)]
+    require(all(isinstance(group, list) and len(group) == len(set(group)) and set(group) <= values.keys()
+                and 2 * len(group) == varied for group in inputs)
+            and set(inputs[0]).isdisjoint(inputs[1]))
+    offline = count(record["dns_skips"])
+    require(0 < offline <= skipped and record["network"] == "none")
+    for index, side in enumerate((left, right)):
+        require(count(side["passed"]) == passed and count(side["skipped"]) == skipped
+                and count(side["https_retested"]) == offline and count(side["starts"]) == 2 * index
+                and count(side["events"]) == 0 and count(side["failures"]) == 0)
+    return dict(passed=passed, skipped=skipped, varied=varied, values=len(values), calls=sum(values.values()),
+                offline=offline)
+
+
+def map_xml(row, checks, meta, raw):
+    """A separate JFR trial can explain local DTD reads, never overwrite the original alerts."""
+    record = paired_trial(row, checks, meta, raw, "geoserver", "geoserver-xml-references", "components")
+    require(SHA.fullmatch(record["resource"]))
     original, alerts = count(record["original_tests"]), count(record["original_alerts"])
     loopback = count(record["original_loopback"])
     left, right = (record["arms"][a] for a in ARMS)
@@ -374,6 +407,10 @@ def read(pointer, archive, track):
             observations = git_controls(row)
         else:
             require(doc["manifests"][app] == stamp)
+            if app == "keycloak":
+                metrics = http_inputs(row, pointer.parents[1], meta, raw)
+                result.append(Diagnostic(app, run, stamp, key, "http-inputs", metrics, {}, {}))
+                continue
             if app == "geoserver":
                 metrics = map_xml(row, pointer.parents[1], meta, raw)
                 result.append(Diagnostic(app, run, stamp, key, "map-xml", metrics, {}, {}, scope="components"))
@@ -441,6 +478,16 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
+            if item.kind == "http-inputs":
+                count_rows, = db.execute("""
+                    SELECT COUNT(*) FROM experiments e JOIN phases p USING(run)
+                    WHERE e.scenario=? AND e.run=? AND e.scope=? AND e.verdict='uncompared-tests'
+                      AND p.app=? AND p.manifest=? AND p.arm IN ('baseline','block')
+                      AND p.passed=? AND p.skipped=? AND p.tests=p.passed+p.skipped
+                      AND p.failed=0 AND p.event_count=0 AND e.events=0
+                """, (*args, item.app, item.manifest, item.metrics["passed"], item.metrics["skipped"])).fetchone()
+                if count_rows != 2:
+                    continue
             if item.kind == "map-xml" and not db.execute("""
                 SELECT 1 FROM experiments JOIN application_events USING(scenario,run,scope)
                   WHERE scenario=? AND run=? AND scope=? AND verdict='recorded-only'

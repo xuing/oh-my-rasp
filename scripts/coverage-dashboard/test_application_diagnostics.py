@@ -199,6 +199,49 @@ class DiagnosticTest(unittest.TestCase):
                 self.assertEqual(matches, reason["count"])
                 self.assertEqual(matches == 2 and run == RUN, "1 个测试方法" in reason["reason"])
 
+    def test_http_rechecks_preserve_unmatched_cases_and_skips(self):
+        phases = dict(baseline="1" * 64, block="2" * 64)
+        manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["keycloak"],
+                       selected_arms=list(controls.ARMS), phases={"keycloak/" + a: dict(files_sha256=h)
+                       for a, h in phases.items()}))
+        plan = "a" * 64
+        values = {"b" * 64: 2, "c" * 64: 2, "d" * 64: 2}
+        trial = dict(schema=1, plan=plan, agent=BUILD, run=RUN, phases=phases, network="none",
+                     same_names=3, dns_skips=1, arms={
+                         a: dict(passed=4, skipped=1, original_values=[list(values)[i]], values=values.copy(),
+                                 https_retested=1, starts=2*i, events=0, failures=0)
+                         for i, a in enumerate(controls.ARMS)})
+        folder = self.pointer.parents[1] / "keycloak-full/controls" / plan
+
+        def publish():
+            digest = put(folder / "next", trial)
+            (folder / "next").replace(folder / (digest + ".json"))
+            row = dict(run=RUN, scope="full", plan=plan, receipt=digest)
+            self.publish(self.pointer, dict(self.document, applications={"keycloak": row},
+                                            manifests={"keycloak": manifest}))
+
+        publish()
+        for skipped in (1, 2):
+            data = dict(default=BUILD, apps=["keycloak"], updated=self.view["updated"],
+                        builds={BUILD: {"keycloak": [pair(verdict="uncompared-tests")]}})
+            records = [(RUN, "keycloak", a, 4, 5, 5-skipped, 0, skipped, i, 0, 0, 1, 1, None, manifest)
+                       for i, a in enumerate(controls.ARMS)]
+            with closing(progress_store.build_database(data, phases=records, diagnostics=self.collect())) as db:
+                case = progress_store.project(db)["scenarios"]["app-keycloak"]
+                self.assertEqual(("review", 1, 5), (case["status"], case["has_full"], case["tests"]))
+                self.assertEqual(skipped == 1, "6 次编码检查" in "".join(case["limitations"]))
+                self.assertNotIn("b" * 64, json.dumps(case))
+        for field, value in (("values", {"c" * 64: 2}), ("original_values", ["b" * 64]),
+                             ("starts", 1), ("https_retested", 0), ("failures", 1), ("events", 1)):
+            arm = trial["arms"]["block"]
+            old, arm[field] = arm[field], value
+            publish()
+            self.assertFalse(self.collect(invalid=1))
+            arm[field] = old
+        trial["network"] = "connected"
+        publish()
+        self.assertFalse(self.collect(invalid=1))
+
     def test_local_dtd_trial_is_bound_to_the_original_partial_run(self):
         phases = dict(baseline="1" * 64, block="2" * 64)
         manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["geoserver"],
