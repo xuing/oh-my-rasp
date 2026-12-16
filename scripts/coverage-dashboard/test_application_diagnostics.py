@@ -105,6 +105,25 @@ class DiagnosticTest(unittest.TestCase):
         self.publish(self.pointer, self.document)
         self.assertFalse(self.collect(invalid=1))
 
+    def test_method_detail_requires_fixed_inputs_in_the_selected_pair_and_never_adds_alerts(self):
+        app, rule = "spring-boot", "request_default_credential"
+        context = dict(rule=rule, operation="basic-auth", count=2, located=2, suites=1, tests=0)
+        sample = pair(verdict="recorded-only", events=2, rules=[dict(id=rule, action="log", count=2)],
+                      junitOutput=dict(contexts=[context]))
+        data = dict(default=BUILD, apps=[app], updated=self.view["updated"], builds={BUILD: {app: [sample]}})
+        phases = [(RUN, app, a, 4, 5, 5, 0, 0, i, 2*i, 0, 1, 1, None, self.manifest)
+                  for i, a in enumerate(controls.ARMS)]
+        metrics = dict(alerts=2, methods=1, calls=1, ok=0, not_found=1, unchecked=0, error_paths=1)
+        item = controls.Diagnostic(app, RUN, self.manifest, "a"*64, "client-methods", metrics, {}, {"basic-auth": 2})
+        for matches, run in [(1, RUN), (2, "20261211T130000Z-000000000002"), (2, RUN)]:
+            sample["junitOutput"]["fixtureMatches"] = matches
+            with closing(progress_store.build_database(data, phases=phases, diagnostics=[[item._replace(run=run)]])) as db:
+                result = progress_store.project(db)["scenarios"]["app-" + app]
+                self.assertEqual((2, 0), (result["logged"], result["blocked"]))
+                reason, = result["alertReasons"]
+                self.assertEqual(matches, reason["count"])
+                self.assertEqual(matches == 2 and run == RUN, "1 个测试方法" in reason["reason"])
+
     def test_live_cxf_health_does_not_clear_a_direct_dispatch_failure(self):
         manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["cxf"],
                                       selected_arms=list(controls.ARMS)))

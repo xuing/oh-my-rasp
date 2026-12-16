@@ -5,7 +5,8 @@ import math
 import re
 from typing import NamedTuple
 
-from alert_context import GIT
+import gradle_output
+from alert_context import GIT, SOURCE_CHECKS
 from handoff_outcomes import RUN, SHA
 
 ARMS = ("baseline", "block")
@@ -195,6 +196,12 @@ def read(pointer, archive, track):
             observations = git_controls(row)
         else:
             require(doc["manifests"][app] == stamp)
+            if app == "spring-boot":
+                track(gradle_output.DRIVER)
+                metrics = gradle_output.verified_metrics(row, pointer.parents[1], archive, meta, raw)
+                result.append(Diagnostic(app, run, stamp, key, "client-methods", metrics, {},
+                                         {"basic-auth": metrics["alerts"]}))
+                continue
             if app == "jetty":
                 previous = row["previous"]
                 require(RUN.fullmatch(previous) and previous < run)
@@ -226,6 +233,11 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
+            if item.kind == "client-methods" and not db.execute("""
+                SELECT 1 FROM alert_source_checks WHERE scenario=? AND run=? AND scope=?
+                  AND rule='request_default_credential' AND operation='basic-auth'
+                  AND result='test-input' AND occurrences=?""", (*args, item.metrics["alerts"])).fetchone():
+                continue
             if item.previous:
                 # A later recheck may explain a failed subset only if both phases
                 # of the earlier comparison and the clean retry are still present.
@@ -256,5 +268,17 @@ def store(db, reports):
 def project(db, groups):
     for key, kind, values in db.execute("SELECT scenario,kind,metrics FROM application_diagnostics ORDER BY scenario,kind"):
         metrics = json.loads(values)
-        if kind in MESSAGES and all(type(n) is int for n in metrics.values()):
+        if not all(type(n) is int for n in metrics.values()):
+            continue
+        if kind == "client-methods":
+            for item in groups[key].get("alertReasons", []):
+                if (item["rule"] == "request_default_credential" and item["scope"] == "full"
+                        and item["count"] == metrics["alerts"] and item["title"] == SOURCE_CHECKS["test-input"][0]):
+                    item["reason"] = (
+                        "固定的测试凭据触发了告警，空输入没有触发。Gradle 记录指向 {methods} 个测试方法，"
+                        "开关防护时都通过了。源码中有 {calls} 次请求，其中 {ok} 次检查返回 200，"
+                        "{not_found} 次检查返回 404，{unchecked} 次未单独检查响应。"
+                        "有 {error_paths} 条告警指向错误页。单独测试发现，一次请求经过错误页可以记录两次。"
+                        "原日志缺少请求编号，无法确认哪些告警重复。").format(**metrics)
+        elif kind in MESSAGES:
             groups[key]["limitations"].append(MESSAGES[kind].format(**metrics))
