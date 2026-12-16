@@ -8,6 +8,9 @@ from handoff_outcomes import ARMS, RUN, SHA
 # Keys are internal evidence types. Rule IDs are canonical so the same
 # explanation appears under the application and its linked rule.
 ALERTS = {
+    "deployment-tests": ("tomcat9", "writeFile_script", "自动部署测试写入 WAR 包",
+        "写入位置都在 {classes} 个测试类各自的临时目录中，涉及 {destinations} 个文件路径。"
+        "每条记录的时间都落在对应测试的 JVM 运行期间。重复写入同一路径会产生多条告警。"),
     "compiled-classes": ("jetty", "writeFile_script", "构建输出目录中的类文件",
         "写入目标包括 {main} 个应用类和 {test} 个测试类。告警时间只与 Maven 的 JVM 记录重合。"
         "两组最终文件内容一致，不能据此判断类是否执行。"),
@@ -53,7 +56,30 @@ def verified_metrics(row, archive, raw, build):
     checks = archive / "candidates" / ("sha256-" + build) / "checks"
     metrics = dict(alerts=count(row["alerts"]))
     require(metrics["alerts"] > 0)
-    if kind == "compiled-classes":
+    if kind == "deployment-tests":
+        require(scope == "components" and SHA.fullmatch(row["receipt"]))
+        folder = checks / "request-tests/tomcat9/groups/lifecycle"
+        content = raw(folder / ("recordings-" + row["receipt"] + ".json"))
+        require(hashlib.sha256(content).hexdigest() == row["receipt"])
+        report = json.loads(content)
+        classes, writes = report["classes"], report["deployments"]
+        require(report["run"] == run and writes["stream"] == row["stream"]
+                and count(writes["alerts"]) == metrics["alerts"] and set(classes) == set(ARMS)
+                and classes["baseline"].keys() == classes["block"].keys())
+        for arm in ARMS:
+            observed = [h for k, h in phases[arm].items() if k.startswith("jvm/jfr/") and k.endswith(".jfr")]
+            require(len(set(observed)) == len(observed) == len(classes[arm])
+                    and set(observed) == set(classes[arm].values()))
+        recordings = writes["recordings"]
+        selected = {h for name, h in classes["block"].items()
+                    if name.startswith("org.apache.catalina.startup.TestHostConfigAutomaticDeployment")}
+        require(count(report["agent_starts"]) == len(classes["block"])
+                and set(recordings) <= selected
+                and all(SHA.fullmatch(h) and count(n) > 0 for h, n in recordings.items())
+                and sum(recordings.values()) == metrics["alerts"])
+        metrics.update(classes=len(recordings), destinations=count(writes["destinations"]))
+        require(0 < metrics["classes"] <= metrics["destinations"] <= metrics["alerts"])
+    elif kind == "compiled-classes":
         metrics.update(main=count(row["main"]), test=count(row["test"]))
         require(metrics["main"] + metrics["test"] == metrics["alerts"] and row["same_outputs"] is True
                 and SHA.fullmatch(row["recording"]) and any(path.endswith(".jfr") and value == row["recording"]

@@ -471,6 +471,43 @@ class DiagnosticTest(unittest.TestCase):
             self.assertFalse(self.collect(invalid=1))
             record[key] = good
 
+    def test_deployment_writes_need_matching_worker_and_stream(self):
+        app = "tomcat9"
+        worker = "org.apache.catalina.startup.TestHostConfigAutomaticDeploymentExample"
+        logs, streams = {}, {}
+        for arm, digest in zip(controls.ARMS, ("b" * 64, "c" * 64)):
+            streams[arm] = {worker: digest}
+            index = {"jvm/jfr/worker.jfr": digest, "events.jsonl": "a" * 64}
+            logs[app + "/" + arm] = dict(files_sha256=put(self.run.parent / app / arm / "files.json", index))
+        stamp = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=[app],
+                                   selected_arms=list(controls.ARMS), phases=logs))
+        folder = self.pointer.parents[1] / "request-tests/tomcat9/groups/lifecycle"
+        report = dict(run=RUN, classes=streams, agent_starts=1, deployments=dict(
+            alerts=3, destinations=1, stream="a" * 64, recordings={"c" * 64: 3}))
+
+        def publish():
+            seal = put(folder / "next", report)
+            (folder / "next").rename(folder / ("recordings-" + seal + ".json"))
+            row = dict(run=RUN, scope="components", manifest=stamp, stream="a" * 64,
+                       kind="deployment-tests", alerts=3, receipt=seal)
+            self.publish(self.pointer, dict(self.document, applications={}, manifests={}, alert_observations=[row]))
+
+        publish()
+        item = self.collect()[0][0]
+        self.assertEqual(item.metrics, dict(alerts=3, classes=1, destinations=1))
+        for target, key, bad in ((report, "agent_starts", 2), (report["deployments"], "destinations", 4),
+                                 (report["deployments"], "stream", "f" * 64),
+                                 (report["deployments"], "recordings", {"b" * 64: 3}),
+                                 (report["deployments"], "recordings", {"c" * 64: 2})):
+            original, target[key] = target[key], bad
+            publish()
+            self.assertFalse(self.collect(invalid=1))
+            target[key] = original
+        for arm in controls.ARMS:
+            streams[arm]["AnotherTest"] = streams[arm].pop(worker)
+        publish()
+        self.assertFalse(self.collect(invalid=1))
+
     def test_map_and_login_alerts_do_not_borrow_evidence_from_other_runs(self):
         for app, kind in (("geoserver", "map-image"), ("shiro", "login-window")):
             stream = "a" * 64
