@@ -46,6 +46,10 @@ def tree(rows, descriptions=None):
         yield "  " + title + "  " + state + ("  " + row["next_step"] if row["next_step"] else "")
         if row["note"]:
             yield "    " + row["note"]
+        if counts := row.get("retest"):
+            yield (f"    交接时关闭防护通过 {counts['original_passed']:,} 项，按测试名称去重后已复测 {counts['paired']:,} 项，"
+                   f"两组都通过 {counts['passed_both']:,} 项，开启后失败 {counts['regressions']:,} 项，"
+                   f"尚缺成对结果 {counts['not_retested']:,} 项。")
         if row.get("inputChecks"):
             yield f"    用保存的输入测试识别规则 {row['inputChecks']} 次。"
         if row.get("decisionChecks"):

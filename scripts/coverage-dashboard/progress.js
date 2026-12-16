@@ -609,6 +609,12 @@ const overview = (() => {
     }
     return item;
   }
+  function retestSummary(stats) {
+    return "交接时关闭防护有 " + fmt(stats.original_passed) + " 项通过。本版按测试名称去重，已复测 "
+      + fmt(stats.paired) + " 项，其中 " + fmt(stats.passed_both) + " 项两组都通过。"
+      + (stats.regressions ? "有 " + fmt(stats.regressions) + " 项仅开启防护后失败。" : "")
+      + "尚有 " + fmt(stats.not_retested) + " 项缺少成对结果。";
+  }
   function application(row) {
     const time = row.alertTiming;
     const triggered = row.related.filter((item) => item.actual);
@@ -634,7 +640,10 @@ const overview = (() => {
       : (row.has_full && row.has_partial ? "完整和局部测试" : row.has_full ? "完整测试" : "局部测试") + "中有 "
         + fmt(row.logged) + " 次告警、" + fmt(row.blocked) + " 次拦截。");
     return `<div class="finding ${isIssue(row) ? "issue" : ""}">${icon("test")}<div><p>${E(summary)}</p>${nextStep(row)}</div></div>
-      ${compare}${measured.some((a) => a.seconds) ? note("用时包括测试容器启动。两组各测一次，机器负载也会影响结果。") : ""}
+      ${row.retest ? note(retestSummary(row.retest)) : ""}
+      ${compare}
+      ${measured.some((a) => a.scope === "components") ? note("表中局部测试按运行次数累计，包含重试和跳过的记录。") : ""}
+      ${measured.some((a) => a.seconds) ? note("用时包括测试容器启动，机器负载也会影响结果。") : ""}
       ${(row.limitations || []).map((message) => note(message)).join("")}${timing}
       <section class="reading-section" id="relatedRules">${subheading("rules", "实际触发的规则", triggered.length)}
         ${relatedList("triggered", triggered) || note("暂无本版实际触发规则的记录。")}
@@ -739,9 +748,10 @@ const overview = (() => {
       case "recordings": return historicalChecks(row, item);
       case "components": {
         const run = measuredScope(row, "components");
+        if (row.retest) return retestSummary(row.retest);
         if (run && row.localHttpRecheck && run.runs === 1)
           return "使用本地 HTTP 服务复测相同的 " + fmt(run.protected_tests) + " 项。原环境的测试结果单独保留。";
-        if (run) return "局部实测 " + fmt(run.protected_tests) + " 项。关闭防护时失败 " + fmt(run.baseline_failed)
+        if (run) return "局部测试累计记录 " + fmt(run.protected_tests) + " 条。关闭防护时失败 " + fmt(run.baseline_failed)
           + " 项，开启后失败 " + fmt(run.protected_failed) + " 项。";
         const unfinished = row.attempts.find((a) => a.scope === "components" && a.state !== "collecting");
         if (unfinished?.verdict === "baseline-too-small") return "关闭防护时通过的测试数量不足，暂时无法对比。";

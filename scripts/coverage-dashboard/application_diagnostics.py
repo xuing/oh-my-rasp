@@ -93,6 +93,65 @@ class Diagnostic(NamedTuple):
     alternate: tuple[str, str] | None = None
 
 
+class Retest(NamedTuple):
+    app: str
+    report: str
+    manifests: dict
+    metrics: dict
+    source: str
+
+
+def retests(data, checks, build, key, raw):
+    """Only transfer totals from a checked comparison, never the original test names."""
+    require(SHA.fullmatch(data["report"]) and SHA.fullmatch(data["comparison"]))
+    content = raw(checks / "subset-verification.json")
+    require(hashlib.sha256(content).hexdigest() == data["comparison"])
+    comparison = json.loads(content)
+    counts = comparison["upstream"]["applications"]
+    require(comparison["report_sha256"] == data["report"] and comparison["candidate_sha256"] == build
+            and set(counts) == set(data["runs"]))
+    for app, manifests in data["runs"].items():
+        require(re.fullmatch("[a-z0-9][a-z0-9._-]*", app) and isinstance(manifests, dict))
+        if not manifests:
+            continue
+        for run, seal in manifests.items():
+            require(RUN.fullmatch(run) and SHA.fullmatch(seal)
+                    and comparison["pairs"]["sample/" + app + "/" + run]["application"] == app)
+        metrics = {name: count(counts[app][name]) for name in
+                   ("original_passed", "paired", "passed_both", "regressions", "not_retested")}
+        require(metrics["paired"] + metrics["not_retested"] == metrics["original_passed"]
+                and metrics["passed_both"] + metrics["regressions"] <= metrics["paired"])
+        yield Retest(app, data["report"], manifests, metrics, key)
+
+
+def store_retest(db, item):
+    scenario = "app-" + item.app
+    current = db.execute("""
+        SELECT 1 FROM scenarios JOIN snapshot ON snapshot.report=?
+        WHERE scenarios.id=? AND has_full=0 AND has_partial=1
+    """, (item.report, scenario)).fetchone()
+    if not current:
+        return
+    # Require exactly the same selected pairs, including all their phase receipts.
+    runs = db.execute("""
+        SELECT e.run, p.manifest, b.manifest, e.baseline_tests, e.protected_tests
+        FROM experiments e
+        LEFT JOIN phases p ON p.run=e.run AND p.app=? AND p.arm='baseline'
+             AND p.tests=e.baseline_tests AND p.failed=e.baseline_failed
+        LEFT JOIN phases b ON b.run=e.run AND b.app=? AND b.arm='block'
+             AND b.tests=e.protected_tests AND b.failed=e.protected_failed
+             AND b.event_count=e.events AND b.blocks=e.blocks AND b.jvm_starts=e.starts
+        WHERE e.scenario=? AND e.scope='components' AND e.selected AND e.verified
+    """, (item.app, item.app, scenario)).fetchall()
+    if {r[0] for r in runs} != item.manifests.keys() or any(
+            left != right or left != item.manifests[run] for run, left, right, _, _ in runs):
+        return
+    if item.metrics["paired"] > sum(min(r[3], r[4]) for r in runs):
+        return
+    db.execute("INSERT INTO application_diagnostics VALUES(?,?,?,?,?,?,?)",
+               (scenario, max(item.manifests), "components", "retested", json.dumps(item.metrics), item.source, None))
+
+
 def pointers(archive, build):
     if not build or not SHA.fullmatch(build):
         return []
@@ -470,6 +529,8 @@ def read(pointer, archive, track):
     build = doc["build" if is_git else "candidate_sha256"]
     require(pointer in pointers(archive, build) and doc["schema"] == (3 if is_git else 2))
     result = []
+    if not is_git and "retests" in doc:
+        result.extend(retests(doc["retests"], pointer.parents[1], build, key, raw))
     for app, row in doc["applications"].items():
         run = row["run"]
         require(re.fullmatch("[a-z0-9][a-z0-9._-]*", app) and RUN.fullmatch(run))
@@ -549,6 +610,9 @@ def read(pointer, archive, track):
 def store(db, reports):
     for report in reports:
         for item in report:
+            if isinstance(item, Retest):
+                store_retest(db, item)
+                continue
             key = "app-" + item.app
             scope = item.scope
             # The two indexed arms, the selected attempt and the original failure or
@@ -659,7 +723,9 @@ def project(db, groups):
         metrics = json.loads(values)
         if not all(type(n) is int for n in metrics.values()):
             continue
-        if kind == "client-methods":
+        if kind == "retested":
+            groups[key]["retest"] = metrics
+        elif kind == "client-methods":
             for item in groups[key].get("alertReasons", []):
                 if (item["rule"] == "request_default_credential" and item["scope"] == "full"
                         and item["count"] == metrics["alerts"] and item["title"] == SOURCE_CHECKS["test-input"][0]):

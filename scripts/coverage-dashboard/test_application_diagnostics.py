@@ -199,6 +199,60 @@ class DiagnosticTest(unittest.TestCase):
                 self.assertEqual(matches, reason["count"])
                 self.assertEqual(matches == 2 and run == RUN, "1 个测试方法" in reason["reason"])
 
+    def test_unique_retests_are_bound_to_the_current_report_and_all_phase_pairs(self):
+        app = "test-app"
+        earlier = "20261211T105500Z-000000000002"
+        runs = {earlier: "2" * 64, RUN: "3" * 64}
+        report = "5" * 64
+        metrics = dict(original_passed=8, paired=6, passed_both=5, regressions=1, not_retested=2)
+        source = self.pointer.parents[1] / "subset-verification.json"
+        data = dict(candidate_sha256=BUILD, report_sha256=report,
+                    upstream=dict(applications={app: metrics}), pairs={
+                        f"sample/{app}/{rid}": dict(application=app) for rid in runs})
+
+        def publish():
+            details = dict(report=report, comparison=put(source, data), runs={app: runs})
+            self.publish(self.pointer, dict(self.document, applications={}, manifests={}, retests=details))
+
+        publish()
+        view = dict(default=BUILD, apps=[app], updated=self.view["updated"],
+                    layerReports={BUILD: dict(reportSha=report, rows={})},
+                    supplemental={BUILD: {app: [pair(earlier, recipe="a"), pair(recipe="b")]}})
+        phases = [(rid, app, a, 4, 5, 5, 0, 0, int(a == "block"), 0, 0, 1, 1, None, seal)
+                  for rid, seal in runs.items() for a in controls.ARMS]
+
+        def project(records):
+            with closing(progress_store.build_database(view, phases=records, diagnostics=self.collect())) as db:
+                self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
+                return progress_store.project(db)["scenarios"]["app-" + app]
+
+        row = project(phases)
+        self.assertEqual(metrics, row["retest"])
+        self.assertEqual((0, 1), (row["has_full"], row["has_partial"]))
+        self.assertNotIn(RUN, json.dumps(row["retest"]))
+        for missing in (phases[1:], phases[2:], phases[:-1]):
+            self.assertNotIn("retest", project(missing))
+        view["layerReports"][BUILD]["reportSha"] = "6" * 64
+        self.assertNotIn("retest", project(phases))
+        view["layerReports"][BUILD]["reportSha"] = report
+        view["supplemental"][BUILD][app].pop()
+        self.assertNotIn("retest", project(phases))
+        view["supplemental"][BUILD][app].append(pair(recipe="b"))
+        runs[earlier] = "c" * 64
+        publish()
+        self.assertNotIn("retest", project(phases))
+        runs[earlier] = "2" * 64
+        metrics.update(original_passed=12, paired=11, not_retested=1)
+        publish()
+        self.assertNotIn("retest", project(phases))
+        metrics["paired"] = 9
+        publish()
+        self.assertFalse(self.collect(invalid=1))
+        metrics["paired"] = 11
+        data["candidate_sha256"] = "9" * 64
+        publish()
+        self.assertFalse(self.collect(invalid=1))
+
     def test_gradle_comparison_keeps_repeated_labels_and_skips(self):
         app = "spring-security"
         seals = dict(baseline="1" * 64, block="2" * 64)
