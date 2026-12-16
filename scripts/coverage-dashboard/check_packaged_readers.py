@@ -11,6 +11,7 @@ import time
 
 import archive_reads
 import detector_replay
+import protocol_types
 import junit_inputs
 from cohort_audit import encode, evidence
 from detector_inputs import Corpus
@@ -79,6 +80,12 @@ def main():
             fields[sha(encode(row))] = row + ["-"]
         if detector_replay.run("java", jar, fields) != dict.fromkeys(fields, "-"):
             raise SystemExit("An ordinary report field triggered a recorded-field classifier")
+        types = {}
+        for name, result in (("java.lang.String", protocol_types.RULE), ("java.lang.IllegalArgumentException", "-")):
+            row = ["11", protocol_types.KIND, name]
+            types[sha(encode(row))] = row + [result]
+        if detector_replay.run("java", jar, types) != {key: row[3] for key, row in types.items()}:
+            raise SystemExit("The protocol type check did not distinguish an exception from a string")
         paths = {name: {sha(b"demo.jar"): "/reports/demo.jar"} for name in set(archive_reads.LINES.values())}
         if any(archive_reads.run("java", jar, paths).values()):
             raise SystemExit("An ordinary archive path triggered the packaged hook")

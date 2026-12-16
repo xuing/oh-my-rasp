@@ -9,6 +9,7 @@ from cohort_audit import digest, encode
 from coverage_data import valid_sha
 from detector_fields import bindings, intact
 import project_storage
+import protocol_types
 
 
 # Rule family -> emitting hook, original field, isolated classifier, normal control.
@@ -17,7 +18,7 @@ SPECS = {
     "jdbc_h2_code_execution": ("org.h2.jdbc.JdbcConnection.<init>", "jdbc_url", "jdbc-text", "jdbc:h2:mem:reports"),
     "jndi_remote_lookup": ("InitialContext.lookup", "lookup", "lookup-field", "java:comp/env/reports"),
 }
-KINDS = frozenset(v[2] for v in SPECS.values())
+KINDS = frozenset(v[2] for v in SPECS.values()) | {protocol_types.KIND}
 
 
 def rule_parts(rule):
@@ -56,7 +57,7 @@ def literal(event):
     return line, kind, value, control
 
 
-def streams(fixture):
+def streams(fixture, *, types=False):
     """Only use a unique, hash-bound stream with the exact original decision multiset."""
     from detector_inputs import detections, grouped
     from offline_acceptance import read_bound
@@ -84,7 +85,8 @@ def streams(fixture):
                 raise ValueError("Invalid event count")
             expected[key][item["rule"], item["basis"], item["archived_action"]] += item["count"]
     for key, decisions in sorted(expected.items()):
-        if key in shared or len(owners[key]) != 1 or not any(rule_parts(rule) for rule, _, _ in decisions):
+        if key in shared or len(owners[key]) != 1 or not any(
+                rule_parts(rule) or (types and rule == protocol_types.RULE) for rule, _, _ in decisions):
             continue
         token = fixture["detectors"]["streams"][key]
         if token is None:
@@ -99,12 +101,14 @@ def streams(fixture):
             yield next(iter(owners[key])), token, events
 
 
-def recover(fixture):
+def recover(fixture, *, types=False):
     inputs = {}
     pairs = Counter()
-    for case, source, events in streams(fixture):
+    for case, source, events in streams(fixture, types=types):
         for event in events:
             sample = literal(event)
+            if sample is None and types:
+                sample = protocol_types.literal(event)
             if sample is None:
                 continue
             line, kind, value, control = sample
@@ -127,9 +131,12 @@ def resolve(fixture):
         if marked:
             raise ValueError("Missing event stream verification")
         return {}
-    inputs, linked = recover(fixture)
+    version = fixture["recorded_operands"]["schema"]
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("Unrecognized recorded operand version")
+    inputs, linked = recover(fixture, types=version == 2)
     if (not inputs or marked != inputs.keys() or fixture["recorded_operands"] !=
-            dict(schema=1, bindings=digest(encode(linked))) or not linked.keys() <= ext["cases"].keys()):
+            dict(schema=version, bindings=digest(encode(linked))) or not linked.keys() <= ext["cases"].keys()):
         raise ValueError("Different recorded event selection")
     for key, (line, kind, _, expected) in inputs.items():
         if ext["inputs"][key] != [line, kind, None, expected]:
@@ -147,7 +154,7 @@ def attach(fixture, handoff, java):
     expected = fixture["runner_findings"]["jar_sha256"]
     if "recorded_operands" in fixture or project_storage.file_digest(handoff) != expected:
         raise ValueError("Expected an unextended pack and the original handoff JAR")
-    inputs, linked = recover(fixture)
+    inputs, linked = recover(fixture, types=True)
     if not inputs:
         raise ValueError("No complete archived operands")
     observed = detector_replay.run(java, handoff, inputs)
@@ -170,7 +177,7 @@ def attach(fixture, handoff, java):
                 if not gap[2]:
                     record["gaps"].remove(gap)
         record["checks"].extend(checks)
-    fixture["recorded_operands"] = dict(schema=1, bindings=digest(encode(linked)))
+    fixture["recorded_operands"] = dict(schema=2, bindings=digest(encode(linked)))
     resolve(fixture)
     return linked
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from cohort_audit import digest, encode
 import detector_operands as operands
 import detector_replay
+import protocol_types as types
 
 
 class OperandTests(unittest.TestCase):
@@ -51,6 +52,38 @@ class OperandTests(unittest.TestCase):
     def attach(self):
         with patch.object(detector_replay, "run", side_effect=lambda j, b, data: {k: v[3] for k, v in data.items()}):
             operands.attach(self.fixture, self.jar, "java")
+
+    def test_legacy_selection_and_unknown_version(self):
+        self.attach()
+        prior = operands.resolve(self.fixture)
+        self.fixture["recorded_operands"]["schema"] = 1
+        self.assertEqual(operands.resolve(self.fixture), prior)
+        for version in [True, 3, "2"]:
+            self.fixture["recorded_operands"]["schema"] = version
+            with self.assertRaises(ValueError):
+                operands.resolve(self.fixture)
+
+    def test_protocol_selection_binds_original_name_rule_and_control(self):
+        name = "org.springframework.context.example.TestDocument"
+        self.item.update(rule=types.RULE, basis="non_throwable_constructor")
+        self.event.update(algorithm=types.RULE, hook="OpenWire.createThrowable",
+                          details={"class": name, "decision_basis": self.item["basis"]})
+        self.record["gaps"] = [[types.RULE, "unsupported", 2]]
+        self.pin()
+        self.assertEqual(operands.recover(self.fixture, types=False), ({}, {}))
+        self.attach()
+        self.assertEqual(self.record["gaps"], [])
+        self.assertEqual({v[2] for v in operands.resolve(self.fixture).values()}, {name, types.CONTROL})
+        self.assertNotIn(name, json.dumps(self.fixture))
+        self.assertEqual({r[2]: r[4] for r in self.record["checks"]}, {"archived-event": 2, "control": 1})
+        for invalid in (types.CONTROL, "org.example.Other", "java.lang.String", name + "\tother", name + ".class/"):
+            self.assertIsNone(types.literal(dict(self.event, details=dict(self.event["details"], **{"class": invalid}))))
+        for change in (dict(hook="other"), dict(action="log"), dict(algorithm="other"),
+                       dict(details={"class": name}), dict(details=dict(self.event["details"], operand="partial"))):
+            self.assertIsNone(types.literal(dict(self.event, **change)))
+        self.fixture["recorded_operands"]["schema"] = 1
+        with self.assertRaises(ValueError):
+            operands.resolve(self.fixture)
 
     def test_replay_reopens_sources_and_counts_normal_controls_separately(self):
         self.attach()

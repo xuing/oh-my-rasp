@@ -12,6 +12,7 @@ from cohort_audit import digest, encode
 from coverage_data import valid_sha
 import detector_fields
 import detector_operands
+import protocol_types
 
 DRIVER = Path(__file__).with_name("ArchivedClassifiers.java")
 MAIN = "io.ohmyrasp.agent.backport.ArchivedClassifiers"
@@ -42,13 +43,19 @@ def run(java, jar, inputs):
         raise ValueError("Expected a full JDK with java and javac")
     javac = Path(executable).resolve().with_name("javac")
     groups = defaultdict(dict)
+    types = {}
     for key, (line, op, value, expected) in inputs.items():
         limit = 1024 * 1024 if op == "java-source" else 8192
         if (line not in ("8", "11", "17") or op not in KINDS or not RESULT.fullmatch(expected)
                 or not 0 < len(value) <= limit or digest(encode([line, op, value])) != key):
             raise ValueError("Invalid classifier input")
-        groups[line][key] = op + "\t" + base64.b64encode(value.encode()).decode()
-    observed = {}
+        if op == protocol_types.KIND:
+            types[key] = inputs[key]
+        else:
+            groups[line][key] = op + "\t" + base64.b64encode(value.encode()).decode()
+    observed = protocol_types.run(java, jar, types)
+    if not groups:
+        return observed
     with tempfile.TemporaryDirectory(prefix="rasp-classifiers-") as directory:
         # Compiling into the original package gives the reader access to package-private
         # classifier functions. Java source-file mode would use a different class loader.
