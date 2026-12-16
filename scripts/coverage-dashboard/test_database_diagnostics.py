@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 import application_diagnostics as controls
+import database_diagnostics
 import progress_store
 from test_progress_store import BUILD, RUN, pair
 
@@ -99,3 +100,34 @@ class DatabaseTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.collect()
             row[field] = previous
+
+    def test_only_single_thread_nonoverlapping_reads_within_the_scheduler_window(self):
+        folder = self.pointer.parents[1] / "quartz-reversed-full"
+        source = self.store / "jvm-evidence" / LATER
+        meta = json.loads((source / "run.json").read_bytes())
+        data = dict(run=LATER, build=BUILD, sql_tests=3, threshold_ms=20, arms={})
+        for arm in controls.ARMS:
+            index = {"junit.zip": "1"*64, "jvm/jfr/worker.jfr": "2"*64}
+            phase = put(source / "quartz" / arm / "files.json", index)
+            meta["phases"]["quartz/"+arm]["files_sha256"] = phase
+            data["arms"][arm] = dict(phase=phase, junit=index["junit.zip"], jfr="2"*64,
+                                     start=1, stop=100001, reads=[dict(begin=0, end=40000, thread=1)])
+        before = data["arms"]["baseline"]
+        before.update(observed=2, expected=3)
+        before["reads"].append(dict(begin=60000, end=99000, thread=1))
+
+        def metrics():
+            key = put(folder / "new", data)
+            (folder / "new").replace(folder / ("derby-"+key+".json"))
+            return database_diagnostics.scheduler(dict(run=LATER, derby_waits=key), self.pointer.parents[1],
+                                                  self.store, meta, Path.read_bytes)
+
+        result = metrics()
+        self.assertEqual((79, 40, 100), (result["baseline_ms"], result["block_ms"], result["baseline_span_ms"]))
+        for target, field, change in [(before, "jfr", "a"*64), (before, "observed", 3),
+                                      (before["reads"][1], "begin", 39000), (before["reads"][1], "end", 101000),
+                                      (before["reads"][1], "thread", 2), (data, "threshold_ms", 500)]:
+            old, target[field] = target[field], change
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                metrics()
+            target[field] = old

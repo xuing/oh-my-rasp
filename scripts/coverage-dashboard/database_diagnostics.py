@@ -23,6 +23,41 @@ def bound(raw, path, key):
     return json.loads(body)
 
 
+def scheduler(row, checks, archive, meta, raw):
+    """Count only Derby reads on the scheduler thread during this test's scheduler lifetime."""
+    key = row["derby_waits"]
+    require(SHA.fullmatch(key))
+    data = bound(raw, checks / "quartz-reversed-full" / ("derby-" + key + ".json"), key)
+    require(data["build"] == meta["agent_sha256"] and data["run"] == row["run"]
+            and data["threshold_ms"] == 20 and meta["selected_arms"] == ["block", "baseline"])
+    before = data["arms"]["baseline"]
+    metrics = dict(expected=count(before["expected"]), observed=count(before["observed"]),
+                   sql_tests=count(data["sql_tests"]))
+    require(metrics["expected"] > metrics["observed"] and metrics["sql_tests"] > 0)
+    for arm in ARMS:
+        observation = data["arms"][arm]
+        folder = archive / "jvm-evidence" / row["run"] / "quartz" / arm
+        require(meta["phases"]["quartz/" + arm]["files_sha256"] == observation["phase"])
+        files = bound(raw, folder / "files.json", observation["phase"])
+        require(observation["junit"] == files["junit.zip"] and SHA.fullmatch(observation["jfr"])
+                and observation["jfr"] in {h for p, h in files.items() if p.startswith("jvm/jfr/") and p.endswith(".jfr")})
+        start, stop = observation["start"], observation["stop"]
+        require(type(start) is int and type(stop) is int and 0 < start < stop)
+        span = count(stop - start)
+        end = wait = 0
+        threads = set()
+        for interval in observation["reads"]:
+            left, right = count(interval["begin"]), count(interval["end"])
+            require(end <= left < right <= span)
+            threads.add(count(interval["thread"]))
+            wait += right - left
+            end = right
+        require(len(threads) <= 1)
+        metrics[arm + "_ms"] = round(wait / 1000)
+        metrics[arm + "_span_ms"] = round(span / 1000)
+    return metrics
+
+
 def setup(row, checks, meta, raw):
     folder = checks / "quartz-database-fixture" / "original"
     sequence = bound(raw, folder / "jdbc-sequence.json", row["jdbc_sequence"])

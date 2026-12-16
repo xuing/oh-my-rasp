@@ -39,6 +39,11 @@ MESSAGES = {
     "database-order": "单独复测两个 SQL Server 测试类，每次 {tests} 项。先开启防护，通过 {block_passed} 项、"
                       "失败 {block_failed} 项、跳过 {block_skipped} 项。再关闭防护，通过 {baseline_passed} 项、"
                       "失败 {baseline_failed} 项、跳过 {baseline_skipped} 项。完整测试的结果单独保留。",
+    "scheduler-reads": "本轮完整测试中，两组的 {sql_tests} 项 SQL Server 测试结果一致。"
+                       "关闭防护时，Derby 定时任务只记录到 {observed} 次触发，测试要求至少 {expected} 次。"
+                       "调度器运行的 {baseline_span_ms:,} 毫秒内，调度线程等待读取 Derby 响应用了 {baseline_ms:,} 毫秒。"
+                       "开启防护时测试通过，{block_span_ms:,} 毫秒内记录到 {block_ms:,} 毫秒的读取等待。"
+                       "只统计持续至少 20 毫秒的读取，不能据此判断防护是否影响了速度。",
     "query-timing": "两次查询相隔 {baseline} 毫秒，期间垃圾回收暂停了约 {pause} 毫秒。"
                     "开启防护后相隔 {protected} 毫秒。默认缓存时间为 {delay} 毫秒，尚不能确认缓存是否因此过期。",
     "class-cache": "单独复测时，首次写入 {modules} 个模块的缓存触发了告警，重复读取没有新增告警。两组文件内容一致。",
@@ -334,6 +339,11 @@ def read(pointer, archive, track):
         else:
             require(doc["manifests"][app] == stamp)
             if app == "quartz":
+                if "derby_waits" in row:
+                    metrics = database_diagnostics.scheduler(row, pointer.parents[1], archive, meta, raw)
+                    result.append(Diagnostic(app, run, stamp, key, "scheduler-reads", metrics,
+                                             {("baseline", "assertion"): 1}, {}))
+                    continue
                 if "sql_recheck" in row:
                     rid, seal, metrics = database_diagnostics.reversed_order(
                         row, pointer.parents[1], archive, meta, stamp, raw)
@@ -391,6 +401,11 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
+            if item.kind == "scheduler-reads" and not db.execute("""
+                SELECT 1 FROM experiments WHERE scenario=? AND run=? AND scope=?
+                  AND baseline_failed=1 AND protected_failed=0 AND baseline_tests=protected_tests
+                  AND baseline_tests>=? AND events=0""", (*args, item.metrics["sql_tests"])).fetchone():
+                continue
             if item.kind == "database-order":
                 original, seal = item.alternate
                 bound = db.execute("""
