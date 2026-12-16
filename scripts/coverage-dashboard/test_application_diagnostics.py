@@ -199,6 +199,95 @@ class DiagnosticTest(unittest.TestCase):
                 self.assertEqual(matches, reason["count"])
                 self.assertEqual(matches == 2 and run == RUN, "1 个测试方法" in reason["reason"])
 
+    def test_gradle_comparison_keeps_repeated_labels_and_skips(self):
+        app = "spring-security"
+        seals = dict(baseline="1" * 64, block="2" * 64)
+        manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=[app],
+                       selected_arms=list(controls.ARMS), phases={app + "/" + a: dict(files_sha256=h)
+                       for a, h in seals.items()}))
+        folder = self.pointer.parents[1] / "spring-security-full/method-review" / RUN
+        folder.mkdir(parents=True)
+        info = dict(run=RUN, seals=seals, methods=dict(common=5, baseline_only=0, block_only=0),
+                    displays=dict(common=4, baseline_only=1, block_only=1),
+                    totals={a: dict(SUCCESS=4, SKIPPED=1) for a in controls.ARMS})
+        lines = [f"/stores/{arm}-web\tPRIVATE\tm{i}\t{arm if i == 1 else 'same'}\t"
+                 + ("SKIPPED" if i == 4 else "SUCCESS") for arm in controls.ARMS for i in range(5)]
+
+        def publish(records):
+            data = "\n".join(records).encode()
+            (folder / "tests.tsv").write_bytes(data)
+            receipt = put(folder / "summary.json", dict(info, data=hashlib.sha256(data).hexdigest()))
+            row = dict(run=RUN, scope="full", receipt=receipt)
+            self.publish(self.pointer, dict(self.document, applications={app: row}, manifests={app: manifest}))
+
+        publish(lines)
+        view = dict(default=BUILD, apps=[app], updated=self.view["updated"],
+                    builds={BUILD: {app: [pair(verdict="uncompared-tests")]}})
+        phases = [(RUN, app, a, 4, 5, 4, 0, 1, i, 0, 0, 1, 1, None, manifest) for i, a in enumerate(controls.ARMS)]
+        for records in (phases, phases[:1]):
+            with closing(progress_store.build_database(view, phases=records, diagnostics=self.collect())) as db:
+                item = progress_store.project(db)["scenarios"]["app-" + app]
+                self.assertEqual("review", item["status"])
+                self.assertEqual(len(records) == 2, "按 Gradle" in "".join(item["limitations"]))
+                self.assertNotIn("PRIVATE", json.dumps(item))
+        for bad in (lines[:-1], lines + [lines[-1]], lines[:-1] + [lines[-1].replace("m4", "m3")],
+                    lines[:-1] + [lines[-1].replace("SKIPPED", "SUCCESS")]):
+            publish(bad)
+            self.assertFalse(self.collect(invalid=1))
+        seals["block"] = "3" * 64
+        publish(lines)
+        self.assertFalse(self.collect(invalid=1))
+
+    def test_browser_explanation_requires_same_names_and_both_attempts(self):
+        app = "javalin"
+        earlier = "20261211T105500Z-000000000002"
+        manifests = {}
+        for rid in (earlier, RUN):
+            retry = rid == RUN
+            directory = self.archive / "jvm-evidence" / rid
+            phases = {}
+            for arm in controls.ARMS:
+                block = arm == "block"
+                side = directory / app / arm
+                summary = dict(app=app, arm=arm, identity={"sha256": BUILD} if block else None,
+                               agent=dict(starts=int(block)), detections=[], timed_out=False, agent_changed=False,
+                               exit_code=0 if retry else 1, tests=dict(total=5, skipped=0, passed=5 if retry else 0,
+                                                                    failed=0 if retry else 5), ref="rev", image_id="image")
+                cases = {"PRIVATE" + str(i): "passed" if retry else "failed" for i in range(5)}
+                log = b"Driver location: /tmp/wdm/chromedriver/1" if retry else b"UnknownHostException: googlechromelabs.github.io"
+                files = {"summary.json": put(side / "summary.json", summary), "tests.json": put(side / "tests.json", cases),
+                         "test.console.log": hashlib.sha256(log).hexdigest()}
+                (side / "test.console.log").write_bytes(log)
+                phases[app + "/" + arm] = dict(files_sha256=put(side / "files.json", files))
+            meta = dict(agent_sha256=BUILD, state="complete", selected_apps=[app], selected_arms=list(controls.ARMS), phases=phases)
+            manifests[rid] = put(directory / "run.json", meta)
+
+        def publish():
+            row = dict(run=RUN, scope="components", previous=earlier, previous_manifest=manifests[earlier])
+            self.publish(self.pointer, dict(self.document, applications={app: row}, manifests={app: manifests[RUN]}))
+
+        publish()
+        view = dict(default=BUILD, apps=[app], updated=self.view["updated"], supplemental={BUILD: {app: [
+            pair(earlier, recipe="a", verdict="baseline-too-small", baseFailed=5, failed=5, minimumPassed=5),
+            pair(recipe="b")]}})
+        records = [(rid, app, a, 4, 5, 5 - n, n, 0, int(a == "block"), 0, 0, 1, 1, None, manifests[rid])
+                   for rid, n in ((earlier, 5), (RUN, 0)) for a in controls.ARMS]
+        for rows in (records, records[1:], records[:-1]):
+            with closing(progress_store.build_database(view, phases=rows, diagnostics=self.collect())) as db:
+                item = progress_store.project(db)["scenarios"]["app-" + app]
+                self.assertEqual(("review", 0), (item["status"], item["has_full"]))
+                self.assertEqual(len(rows) == 4, "镜像自带" in "".join(item["limitations"]))
+                self.assertNotIn("PRIVATE", json.dumps(item))
+        cases["different"] = cases.pop("PRIVATE1")
+        files["tests.json"] = put(side / "tests.json", cases)
+        phases[app + "/block"]["files_sha256"] = put(side / "files.json", files)
+        manifests[RUN] = put(self.run, meta)
+        publish()
+        self.assertFalse(self.collect(invalid=1))
+        manifests[RUN] = put(self.run, dict(meta, agent_sha256="f" * 64))
+        publish()
+        self.assertFalse(self.collect(invalid=1))
+
     def test_http_rechecks_preserve_unmatched_cases_and_skips(self):
         phases = dict(baseline="1" * 64, block="2" * 64)
         manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["keycloak"],

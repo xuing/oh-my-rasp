@@ -1,4 +1,5 @@
 """Link independent observations to the selected application run without changing its verdict."""
+from collections import Counter
 import hashlib
 import json
 import math
@@ -16,6 +17,10 @@ REPORTS = ("application-diagnostics", "git-process-observations")
 # All text is owned by the view. Only measured numbers, never test parameters,
 # host names, commands or raw exception messages, are eligible for substitution.
 MESSAGES = {
+    "browser-driver": "首次运行时，浏览器驱动管理工具无法解析下载站点的域名，两组各有 {tests} 项失败。"
+                      "改用镜像自带的驱动后，开关防护复测相同的 {tests} 项，全部通过，没有跳过或告警。",
+    "gradle-methods": "开关防护各通过 {passed:,} 项，跳过 {skipped} 项。{changed} 项测试的显示名称不同。"
+                      "按 Gradle 记录的模块、类和方法名核对，两组的执行次数和结果都一致。",
     "http-inputs": "两组各通过 {passed} 项，跳过 {skipped} 项。{varied} 项测试把随机文本写进了名称，"
                    "两组输入不同，无法直接匹配。用相同的 {values} 段文本复测，两组各 {calls} 次编码检查均通过。"
                    "跳过的测试中有 {offline} 项需要解析外部域名，改用本机 HTTPS 服务补测后两组均通过。",
@@ -112,6 +117,78 @@ def paired_trial(row, checks, meta, raw, app, directory, scope):
             and all(SHA.fullmatch(record["phases"][a]) for a in ARMS)
             and record["phases"] == {a: meta["phases"][app + "/" + a]["files_sha256"] for a in ARMS})
     return record
+
+
+def browser_retry(row, prior, current, archive, raw):
+    """Both attempts must have run the same browser tests with the same build and image."""
+    require(row["scope"] == "components")
+    identities = set()
+
+    def bound(folder, name, files):
+        data = raw(folder / name)
+        require(hashlib.sha256(data).hexdigest() == files[name])
+        return data
+
+    for attempt, source in (("previous", prior), ("run", current)):
+        retry = attempt == "run"
+        for arm in ARMS:
+            folder = archive / "jvm-evidence" / row[attempt] / "javalin" / arm
+            index = raw(folder / "files.json")
+            require(hashlib.sha256(index).hexdigest() == source["phases"]["javalin/" + arm]["files_sha256"])
+            files = json.loads(index)
+
+            info = json.loads(bound(folder, "summary.json", files))
+            cases = json.loads(bound(folder, "tests.json", files))
+            log = bound(folder, "test.console.log", files)
+            require(info["app"] == "javalin" and info["arm"] == arm and not info["timed_out"]
+                    and not info["agent_changed"] and not info["detections"]
+                    and bool(info["agent"]["starts"]) == (arm == "block")
+                    and (info.get("identity") or {}).get("sha256") == (source["agent_sha256"] if arm == "block" else None)
+                    and info["exit_code"] == (0 if retry else 1))
+            require(isinstance(cases, dict) and len(cases) == count(info["tests"]["total"]) > 0
+                    and count(info["tests"]["passed" if retry else "failed"]) == len(cases)
+                    and count(info["tests"]["skipped"]) == 0
+                    and set(cases.values()) == ({"passed"} if retry else {"failed"})
+                    and (b"UnknownHostException: googlechromelabs.github.io" in log) != retry
+                    and (b"Driver location: /tmp/wdm/chromedriver/" in log) == retry)
+            identities.add((info["image_id"], info["ref"], frozenset(cases)))
+    require(len(identities) == 1)
+    return dict(tests=len(identities.pop()[2]))
+
+
+def gradle_methods(row, checks, meta, raw):
+    """Retain the raw XML verdict. Only explain a complete, separately matched Gradle comparison."""
+    require(row["scope"] == "full" and SHA.fullmatch(row["receipt"]))
+    folder = checks / "spring-security-full/method-review" / row["run"]
+    content = raw(folder / "summary.json")
+    require(hashlib.sha256(content).hexdigest() == row["receipt"])
+    result = json.loads(content)
+    records = raw(folder / "tests.tsv")
+    require(result["run"] == row["run"] and hashlib.sha256(records).hexdigest() == result["data"])
+    identities = {arm: Counter() for arm in ARMS}
+    displays = {arm: Counter() for arm in ARMS}
+    for line in records.splitlines():
+        store, cls, method, display, status = line.split(b"\t")
+        match = re.fullmatch(rb"/stores/(baseline|block)-([a-z0-9-]+)", store)
+        require(match and cls and method and display and status in (b"SUCCESS", b"SKIPPED"))
+        arm, module = match[1].decode(), match[2]
+        identities[arm][module, cls, method, status] += 1
+        displays[arm][module, cls, display, status] += 1
+    require(identities["baseline"] == identities["block"])
+    methods, labels = result["methods"], result["displays"]
+    passed = count(result["totals"]["baseline"]["SUCCESS"])
+    skipped = count(result["totals"]["baseline"]["SKIPPED"])
+    changed = count(labels["baseline_only"])
+    require(sum((displays["baseline"] - displays["block"]).values()) == changed)
+    counts = Counter(key[-1] for key in identities["baseline"].elements())
+    require(counts == {b"SUCCESS": passed, b"SKIPPED": skipped})
+    require(0 < changed == count(labels["block_only"]) <= passed and count(labels["common"]) + changed == passed + skipped
+            and count(methods["common"]) == passed + skipped and count(methods["baseline_only"]) == count(methods["block_only"]) == 0)
+    for arm in ARMS:
+        seal = result["seals"][arm]
+        require(SHA.fullmatch(seal) and seal == meta["phases"]["spring-security/" + arm]["files_sha256"]
+                and result["totals"][arm] == {"SUCCESS": passed, "SKIPPED": skipped})
+    return dict(passed=passed, skipped=skipped, changed=changed)
 
 
 def http_inputs(row, checks, meta, raw):
@@ -447,7 +524,7 @@ def read(pointer, archive, track):
                 result.append(Diagnostic(app, run, stamp, key, "client-methods", metrics, {},
                                          {"basic-auth": metrics["alerts"]}))
                 continue
-            if app == "jetty":
+            if app in ("jetty", "javalin"):
                 previous = row["previous"]
                 require(RUN.fullmatch(previous) and previous < run)
                 old = raw(archive / "jvm-evidence" / previous / "run.json")
@@ -455,6 +532,15 @@ def read(pointer, archive, track):
                 prior = json.loads(old)
                 require(prior["state"] == "complete" and prior["agent_sha256"] == build
                         and app in prior["selected_apps"] and set(ARMS) <= set(prior["selected_arms"]))
+                if app == "javalin":
+                    metrics = browser_retry(row, prior, meta, archive, raw)
+                    result.append(Diagnostic(app, run, stamp, key, "browser-driver", metrics, {}, {},
+                                             previous, row["previous_manifest"], "components"))
+                    continue
+            if app == "spring-security":
+                metrics = gradle_methods(row, pointer.parents[1], meta, raw)
+                result.append(Diagnostic(app, run, stamp, key, "gradle-methods", metrics, {}, {}))
+                continue
             observations = controls(app, row)
         result.extend(Diagnostic(app, run, stamp, key, *item) for item in observations)
     return (build, pointer.parent.name), result
@@ -478,7 +564,7 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
-            if item.kind == "http-inputs":
+            if item.kind in ("http-inputs", "gradle-methods"):
                 count_rows, = db.execute("""
                     SELECT COUNT(*) FROM experiments e JOIN phases p USING(run)
                     WHERE e.scenario=? AND e.run=? AND e.scope=? AND e.verdict='uncompared-tests'
@@ -543,7 +629,8 @@ def store(db, reports):
             if item.previous:
                 # A later recheck may explain a failed subset only if both phases
                 # of the earlier comparison and the clean retry are still present.
-                tests, failed = item.metrics["tests"], item.metrics["headers"] + 1
+                tests = item.metrics["tests"]
+                failed = tests if item.kind == "browser-driver" else item.metrics["headers"] + 1
                 match = db.execute("""
                     SELECT COUNT(*) FROM experiments e JOIN experiments old USING(scenario,scope)
                     JOIN phases p ON p.run=old.run AND p.arm IN ('baseline','block')
