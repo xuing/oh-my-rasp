@@ -429,6 +429,86 @@ class DiagnosticTest(unittest.TestCase):
         publish()
         self.assertFalse(self.collect(invalid=1))
 
+    def test_alert_reasons_are_bound_to_matched_counts_and_both_phase_receipts(self):
+        app = "jetty"
+        stream, recording, library = ("f" * 64, "a" * 64, "b" * 64)
+        phases = {}
+        for arm in controls.ARMS:
+            folder = self.run.parent / app / arm
+            cp = put(folder / "classpath.json", dict(entries={"SECRET": dict(status="jar", sha256=library)}))
+            files = {"classpath.json": cp, "calls.jfr": recording, "events.jsonl": stream}
+            phases[app + "/" + arm] = dict(files_sha256=put(folder / "files.json", files))
+        seal = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=[app],
+                                  selected_arms=list(controls.ARMS), phases=phases))
+        base = dict(run=RUN, scope="components", manifest=seal, stream=stream)
+        one = dict(base, kind="compiled-classes", alerts=3, main=2, test=1, recording=recording, same_outputs=True)
+        two = dict(base, kind="upload-fixtures", alerts=4, named=2, length_only=2, fixtures=2, tests=2, library=library)
+
+        def publish():
+            self.publish(self.pointer, dict(self.document, applications={}, manifests={}, alert_observations=[one, two]))
+
+        publish()
+        for n in (2, 3):
+            rules = [dict(id=rule, action="log", count=v) for rule, v in
+                     (("writeFile_script", n), ("fileUpload_multipart_html", 4))]
+            sample = pair(verdict="recorded-only", events=n + 4, rules=rules)
+            view = dict(default=BUILD, apps=[app], updated=self.view["updated"], supplemental={BUILD: {app: [sample]}})
+            rows = [(RUN, app, arm, 4, 5, 5, 0, 0, i, i*(n+4), 0, 1, 1, None, seal)
+                    for i, arm in enumerate(controls.ARMS)]
+            for records in (rows, rows[:1]):
+                with closing(progress_store.build_database(view, phases=records, diagnostics=self.collect())) as db:
+                    card = progress_store.project(db)["scenarios"]["app-jetty"]
+                    reasons = card.get("alertReasons", [])
+                    self.assertEqual(n + 4, card["logged"])
+                    self.assertEqual(0 if len(records) == 1 else 4 + (3 if n == 3 else 0), sum(r["count"] for r in reasons))
+                    self.assertNotIn("SECRET", json.dumps(card))
+                    self.assertNotIn(recording, json.dumps(card))
+        for record, key, bad in ((one, "same_outputs", False), (one, "test", 3), (one, "recording", "0"*64),
+                                 (two, "named", 1), (two, "library", "c"*64), (two, "tests", 1),
+                                 (two, "stream", "0"*64), (two, "manifest", "e"*64)):
+            good, record[key] = record[key], bad
+            publish()
+            self.assertFalse(self.collect(invalid=1))
+            record[key] = good
+
+    def test_map_and_login_alerts_do_not_borrow_evidence_from_other_runs(self):
+        for app, kind in (("geoserver", "map-image"), ("shiro", "login-window")):
+            stream = "a" * 64
+            seals = {a: put(self.run.parent / app / a / "files.json", {"events.jsonl": stream, "arm": a})
+                     for a in controls.ARMS}
+            stamp = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=[app],
+                        selected_arms=list(controls.ARMS), phases={app + "/" + k: dict(files_sha256=v)
+                        for k, v in seals.items()}))
+            row = dict(run=RUN, scope="components", manifest=stamp, stream=stream, kind=kind, alerts=1)
+            checks = self.pointer.parents[1]
+            if app == "geoserver":
+                folder = checks / "geoserver-protocol"
+                plan = put(folder / "next", dict(run=RUN, agent=BUILD, phases=seals))
+                (folder / plan).mkdir()
+                (folder / "next").rename(folder / plan / "plan.json")
+                proof = dict(trial=plan, windows=[[1, 2], [5, 7]], event=6, arms={a: dict(tested=3) for a in controls.ARMS})
+                row.update(plan=plan, stacks=put(folder / plan / "checked-stack.json", proof), tests=3)
+            else:
+                folder = checks / "shiro-full/clean-verify"
+                alerts = dict(sample_tests=1, events=[dict(active=2, sample=1, parent=1)])
+                trial = dict(agent=BUILD, clean=dict(run=RUN, phases=seals, arms={"block": dict(alerts=alerts)}))
+                seal = put(folder / "next", trial)
+                (folder / "next").rename(folder / ("verified-" + seal + ".json"))
+                row.update(trial=seal, part="clean")
+            self.publish(self.pointer, dict(self.document, applications={}, manifests={}, alert_observations=[row]))
+            self.assertEqual(kind, self.collect()[0][0].kind)
+            other = "20261211T132700Z-000000000004"
+            (self.run.parent.parent / other).mkdir(exist_ok=True)
+            (self.run.parent.parent / other / "run.json").write_bytes(self.run.read_bytes())
+            for arm in controls.ARMS:
+                put(self.run.parent.parent / other / app / arm / "files.json", {"events.jsonl": stream, "arm": arm})
+            self.publish(self.pointer, dict(self.document, applications={}, manifests={},
+                                            alert_observations=[dict(row, run=other)]))
+            self.assertFalse(self.collect(invalid=1))
+            row["alerts"] = 2
+            self.publish(self.pointer, dict(self.document, applications={}, manifests={}, alert_observations=[row]))
+            self.assertFalse(self.collect(invalid=1))
+
     def test_local_dtd_trial_is_bound_to_the_original_partial_run(self):
         phases = dict(baseline="1" * 64, block="2" * 64)
         manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["geoserver"],
@@ -461,6 +541,7 @@ class DiagnosticTest(unittest.TestCase):
                 case = progress_store.project(db)["scenarios"]["app-geoserver"]
                 self.assertEqual((n, 0, 1), (case["logged"], case["has_full"], case["has_partial"]))
                 self.assertEqual(explain, "各读取这份 DTD 文件 2 次" in "".join(case["limitations"]))
+                self.assertEqual(explain, "地图服务说明" in json.dumps(case.get("alertReasons", []), ensure_ascii=False))
                 self.assertNotIn("b" * 64, json.dumps(case))
         for field, value in (("linked_alerts", {"e" * 64: 2}), ("recording", phases["baseline"]),
                              ("starts", 0), ("blocks", 1), ("passed", 3), ("selection", "f" * 64)):

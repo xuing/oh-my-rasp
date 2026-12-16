@@ -6,6 +6,7 @@ import math
 import re
 from typing import NamedTuple
 
+import alert_evidence
 import database_diagnostics
 import gradle_output
 from alert_context import GIT, SOURCE_CHECKS
@@ -165,6 +166,11 @@ def pointers(archive, build):
 def count(n):
     require(type(n) is int and 0 <= n < 2**31)
     return n
+
+
+def alert_observation(row, archive, raw, build, report):
+    app, stamp, metrics = alert_evidence.verified_metrics(row, archive, raw, build)
+    return Diagnostic(app, row["run"], stamp, report, row["kind"], metrics, {}, {}, scope=row["scope"])
 
 
 def paired_trial(row, checks, meta, raw, app, directory, scope):
@@ -568,6 +574,10 @@ def read(pointer, archive, track):
     result = []
     if not is_git and "retests" in doc:
         result.extend(retests(doc["retests"], pointer.parents[1], build, key, raw))
+    if not is_git:
+        observations = [alert_observation(row, archive, raw, build, key) for row in doc.get("alert_observations", [])]
+        require(len({(item.run, item.kind) for item in observations}) == len(observations))
+        result.extend(observations)
     for app, row in doc["applications"].items():
         run = row["run"]
         require(re.fullmatch("[a-z0-9][a-z0-9._-]*", app) and RUN.fullmatch(run))
@@ -669,6 +679,13 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
+            if item.kind in alert_evidence.ALERTS:
+                app, rule, _, _ = alert_evidence.ALERTS[item.kind]
+                if item.app != app or not db.execute("""
+                    SELECT 1 FROM application_events WHERE scenario=? AND run=? AND scope=?
+                      AND rule=? AND action='log' AND occurrences=?""",
+                    (*args, rule, item.metrics["alerts"])).fetchone():
+                    continue
             if item.kind == "clean-build":
                 retry, manifest = item.alternate
                 for rid, level, seal, failed in ((item.run, "full", item.manifest, item.metrics["fixed"]),
@@ -780,10 +797,19 @@ def store(db, reports):
 
 
 def project(db, groups):
-    for key, kind, values in db.execute("SELECT scenario,kind,metrics FROM application_diagnostics ORDER BY scenario,kind"):
+    for key, kind, values, scope in db.execute("SELECT scenario,kind,metrics,scope FROM application_diagnostics ORDER BY scenario,kind,scope"):
         metrics = json.loads(values)
         if not all(type(n) is int for n in metrics.values()):
             continue
+        if kind in alert_evidence.ALERTS or kind == "map-xml":
+            if kind == "map-xml":
+                rule, title, reason = "xxe_protocol", "地图服务说明中的 XML 引用", MESSAGES[kind]
+            else:
+                _, rule, title, reason = alert_evidence.ALERTS[kind]
+            reasons = groups[key].setdefault("alertReasons", [])
+            if not any(r["rule"] == rule and r["scope"] == scope for r in reasons):
+                reasons.append(dict(rule=rule, scope=scope, title=title, count=metrics["alerts"],
+                                    reason=reason.format(**metrics)))
         if kind == "retested":
             groups[key]["retest"] = metrics
         elif kind == "client-methods":
