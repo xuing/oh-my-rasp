@@ -199,6 +199,50 @@ class DiagnosticTest(unittest.TestCase):
                 self.assertEqual(matches, reason["count"])
                 self.assertEqual(matches == 2 and run == RUN, "1 个测试方法" in reason["reason"])
 
+    def test_local_dtd_trial_is_bound_to_the_original_partial_run(self):
+        phases = dict(baseline="1" * 64, block="2" * 64)
+        manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["geoserver"],
+                       selected_arms=list(controls.ARMS), phases={"geoserver/" + a: dict(files_sha256=h)
+                       for a, h in phases.items()}))
+        plan = "a" * 64
+        counts = {"b" * 64: 2}
+        trial = dict(schema=1, plan=plan, agent=BUILD, run=RUN, resource="c" * 64, phases=phases,
+                     original_tests=5, original_alerts=3, original_local_dtd=2, original_loopback=1, arms={
+                         a: dict(selection="d" * 64, recording=phases[a], total=4, passed=4, starts=i, blocks=0,
+                                 alerts=2*i, reads=counts, linked_alerts=counts if i else {})
+                         for i, a in enumerate(controls.ARMS)})
+        folder = self.pointer.parents[1] / "geoserver-xml-references" / plan
+
+        def publish():
+            digest = put(folder / "next", trial)
+            (folder / "next").replace(folder / (digest + ".json"))
+            row = dict(run=RUN, scope="components", plan=plan, receipt=digest)
+            self.publish(self.pointer, dict(self.document, applications={"geoserver": row},
+                                            manifests={"geoserver": manifest}))
+
+        publish()
+        for n, rule, explain in ((3, "xxe_protocol", True), (2, "xxe_protocol", False), (3, "other", False)):
+            sample = pair(verdict="recorded-only", events=n, rules=[dict(id=rule, action="log", count=n)])
+            data = dict(default=BUILD, apps=["geoserver"], updated=self.view["updated"],
+                        supplemental={BUILD: {"geoserver": [sample]}})
+            records = [(RUN, "geoserver", a, 4, 5, 5, 0, 0, i, i*n, 0, 1, 1, None, manifest)
+                       for i, a in enumerate(controls.ARMS)]
+            with closing(progress_store.build_database(data, phases=records, diagnostics=self.collect())) as db:
+                case = progress_store.project(db)["scenarios"]["app-geoserver"]
+                self.assertEqual((n, 0, 1), (case["logged"], case["has_full"], case["has_partial"]))
+                self.assertEqual(explain, "各读取这份 DTD 文件 2 次" in "".join(case["limitations"]))
+                self.assertNotIn("b" * 64, json.dumps(case))
+        for field, value in (("linked_alerts", {"e" * 64: 2}), ("recording", phases["baseline"]),
+                             ("starts", 0), ("blocks", 1), ("passed", 3), ("selection", "f" * 64)):
+            arm = trial["arms"]["block"]
+            old, arm[field] = arm[field], value
+            publish()
+            self.assertFalse(self.collect(invalid=1))
+            arm[field] = old
+        trial["phases"]["baseline"] = "0" * 64
+        publish()
+        self.assertFalse(self.collect(invalid=1))
+
     def test_live_cxf_health_does_not_clear_a_direct_dispatch_failure(self):
         manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["cxf"],
                                       selected_arms=list(controls.ARMS)))

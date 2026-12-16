@@ -16,6 +16,10 @@ REPORTS = ("application-diagnostics", "git-process-observations")
 # All text is owned by the view. Only measured numbers, never test parameters,
 # host names, commands or raw exception messages, are eligible for substitution.
 MESSAGES = {
+    "map-xml": "在 {original} 项测试中，{reads} 条告警指向 GeoServer 自带的 DTD 文件（用于描述 XML 结构），"
+               "另有 {loopback} 条指向测试文件中的本机地址。单独复测其中 {tests} 项，两组全部通过。"
+               "{methods} 个测试方法在解析返回的地图服务说明时，开关防护两组各读取这份 DTD 文件 {reads} 次。"
+               "开启防护后每次读取都记录了告警，没有拦截。",
     "cxf-health": "Apache CXF 是开发 Web 服务的 Java 框架。上游测试用模拟请求直接调用服务。"
                   "另在 Tomcat 10、Tomcat 11 和 Jetty 12 中，开关防护各发出 {requests} 次 HEAD 健康检查，"
                   "全部返回 200，没有告警或拦截。带计数器的请求每次都只读取一次路径。",
@@ -91,6 +95,38 @@ def pointers(archive, build):
 def count(n):
     require(type(n) is int and 0 <= n < 2**31)
     return n
+
+
+def map_xml(row, checks, meta, raw):
+    """A separate JFR trial can explain local DTD reads, never overwrite the original alerts."""
+    plan, receipt = row["plan"], row["receipt"]
+    require(row["scope"] == "components" and SHA.fullmatch(plan) and SHA.fullmatch(receipt))
+    content = raw(checks / "geoserver-xml-references" / plan / (receipt + ".json"))
+    require(hashlib.sha256(content).hexdigest() == receipt)
+    record = json.loads(content)
+    require(record["schema"] == 1 and record["run"] == row["run"] and record["plan"] == plan
+            and record["agent"] == meta["agent_sha256"] and SHA.fullmatch(record["resource"])
+            and all(SHA.fullmatch(record["phases"][a]) for a in ARMS)
+            and record["phases"] == {a: meta["phases"]["geoserver/" + a]["files_sha256"] for a in ARMS})
+    original, alerts = count(record["original_tests"]), count(record["original_alerts"])
+    loopback = count(record["original_loopback"])
+    left, right = (record["arms"][a] for a in ARMS)
+    reads = left["reads"]
+    require(isinstance(reads, dict) and reads and reads == right["reads"] == right["linked_alerts"]
+            and left["linked_alerts"] == {} and all(SHA.fullmatch(k) for k in reads))
+    methods = len(reads)
+    total = sum(count(n) for n in reads.values())
+    tests = count(left["passed"])
+    require(0 < methods < tests <= original and 0 < total == count(record["original_local_dtd"])
+            and loopback > 0 and total + loopback == alerts
+            and left["selection"] == right["selection"] and SHA.fullmatch(left["selection"])
+            and left["recording"] != right["recording"])
+    for index, arm in enumerate((left, right)):
+        require(SHA.fullmatch(arm["recording"]) and count(arm["passed"]) == tests
+                and count(arm["total"]) == tests and count(arm["blocks"]) == 0
+                and count(arm["starts"]) == index and count(arm["alerts"]) == index * total
+                and all(count(n) > 0 for n in arm["reads"].values()))
+    return dict(original=original, alerts=alerts, methods=methods, reads=total, tests=tests, loopback=loopback)
 
 
 def controls(name, row):
@@ -338,6 +374,10 @@ def read(pointer, archive, track):
             observations = git_controls(row)
         else:
             require(doc["manifests"][app] == stamp)
+            if app == "geoserver":
+                metrics = map_xml(row, pointer.parents[1], meta, raw)
+                result.append(Diagnostic(app, run, stamp, key, "map-xml", metrics, {}, {}, scope="components"))
+                continue
             if app == "quartz":
                 if "derby_waits" in row:
                     metrics = database_diagnostics.scheduler(row, pointer.parents[1], archive, meta, raw)
@@ -401,6 +441,14 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
+            if item.kind == "map-xml" and not db.execute("""
+                SELECT 1 FROM experiments JOIN application_events USING(scenario,run,scope)
+                  WHERE scenario=? AND run=? AND scope=? AND verdict='recorded-only'
+                  AND rule='xxe_protocol' AND action='log' AND occurrences=events
+                  AND events=? AND baseline_tests=? AND protected_tests=baseline_tests
+                  AND baseline_failed=0 AND protected_failed=0""",
+                (*args, item.metrics["alerts"], item.metrics["original"])).fetchone():
+                continue
             if item.kind == "scheduler-reads" and not db.execute("""
                 SELECT 1 FROM experiments WHERE scenario=? AND run=? AND scope=?
                   AND baseline_failed=1 AND protected_failed=0 AND baseline_tests=protected_tests
