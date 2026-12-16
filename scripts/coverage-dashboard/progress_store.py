@@ -317,18 +317,40 @@ def guest_activity(archive, build):
         return {}, {}
 
     active = {}
+    workload = plan.get("workloads_sha256")
     for app, filename in plan.get("private_guest_workloads", {}).items():
         if (not re.fullmatch("[a-z0-9][a-z0-9._-]*", app)
                 or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*/coordinator\.json", filename)):
             continue
         state = checks / filename
         settings, status = coordinator(state, "collector-plan.json")
-        if (settings.get("candidate_sha256") != build or status.get("candidate_sha256", build) != build
-                or status.get("collector_commit") != settings.get("collector_commit")
-                or not settings.get("collector_commit") or status.get("state") != "running"):
+        if (settings.get("candidate_sha256") == status.get("candidate_sha256", build) == build
+                and settings.get("collector_commit") and status.get("collector_commit") == settings["collector_commit"]
+                and status.get("state") == "running"):
+            active[app] = {"phase": "checking" if state.with_name("runs.json").is_file() else "isolated"}
             continue
-        active[app] = {"phase": "checking" if state.with_name("runs.json").is_file() else "isolated"}
-    workload = plan.get("workloads_sha256")
+        # A repeat uses a separate workspace so the original result stays available
+        # until the new pair is verified. Its plan must refer to that exact first run.
+        retry = checks / (app + "-reversed-full")
+        settings, status = coordinator(retry / "coordinator.json", "plan.json")
+        original = settings.get("original", "")
+        if (settings.get("build") != build or status.get("candidate_sha256") != build
+                or not isinstance(workload, str) or not re.fullmatch("[0-9a-f]{64}", workload)
+                or settings.get("recipe") != workload or settings.get("order") != ["block", "baseline"]
+                or not settings.get("collector") or settings["collector"] != status.get("collector_commit")
+                or status.get("state") not in ("running", "queued")
+                or not isinstance(original, str) or not re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{12}", original)):
+            continue
+        manifest = archive / "jvm-evidence" / original / "run.json"
+        if manifest.resolve() != manifest.absolute() or not manifest.is_file():
+            continue
+        prior = json.loads(manifest.read_bytes())
+        if (prior.get("state") != "complete" or prior.get("agent_sha256") != build
+                or prior.get("apps_sha256") != workload or prior.get("runner_head") != settings["collector"]
+                or prior.get("selected_apps") != [app] or prior.get("selected_arms") != ["baseline", "block"]):
+            continue
+        phase = "checking" if (retry / "original/runs.json").is_file() else "isolated"
+        active[app] = {"phase": "queued" if status["state"] == "queued" else phase}
     if isinstance(workload, str) and re.fullmatch("[0-9a-f]{64}", workload):
         planned = {a for names in plan.get("groups", {}).values() for a in names}
         for folder in checks.glob("*-exclusive-capacity"):

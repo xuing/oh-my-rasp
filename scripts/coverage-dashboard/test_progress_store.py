@@ -340,6 +340,46 @@ class ProgressTest(unittest.TestCase):
                 plan.write_text(json.dumps(record))
             self.assertFalse(progress_store.guest_activity(archive, BUILD))
 
+    def test_reversed_guest_retains_the_previous_verdict_and_requires_a_matching_live_trial(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp)
+            checks = archive / "candidates" / ("sha256-" + BUILD) / "checks"
+            batch = checks / "complete-applications"
+            batch.mkdir(parents=True)
+            recipe = "b" * 64
+            (batch / "batch.json").write_text(json.dumps(dict(candidate_sha256=BUILD, workloads_sha256=recipe,
+                private_guest_workloads={APP: "first/coordinator.json"})))
+            original = archive / "jvm-evidence" / RUN
+            original.mkdir(parents=True)
+            meta = dict(agent_sha256=BUILD, selected_apps=[APP], selected_arms=["baseline", "block"],
+                        state="complete", runner_head="a"*40, apps_sha256=recipe)
+            (original / "run.json").write_text(json.dumps(meta))
+            folder = checks / (APP + "-reversed-full")
+            folder.mkdir()
+            plan = dict(build=BUILD, collector="a"*40, original=RUN, recipe=recipe, order=["block", "baseline"])
+            status = dict(candidate_sha256=BUILD, collector_commit="a"*40, state="running")
+            (folder / "plan.json").write_text(json.dumps(plan))
+            (folder / "coordinator.json").write_text(json.dumps(status))
+            with (folder / "coordinator.lock").open("a") as owner:
+                fcntl.flock(owner, fcntl.LOCK_EX)
+                active = progress_store.guest_activity(archive, BUILD)
+                self.assertEqual({APP: {"phase": "isolated"}}, active)
+                data = view()
+                data["builds"][BUILD][APP] = [pair(verdict="command-failed", baseFailed=2)]
+                with closing(progress_store.build_database(data, activity=active)) as db:
+                    app = progress_store.project(db)["scenarios"][SCENARIO]
+                    self.assertEqual(("baseline", 2, "isolated"), (app["status"], app["baseline_failed"], app["running"]))
+                for change in (dict(order=["baseline", "block"]), dict(original="../outside"), dict(collector="b"*40),
+                               dict(build=OLD), dict(recipe="7"*64)):
+                    (folder / "plan.json").write_text(json.dumps(plan | change))
+                    self.assertFalse(progress_store.guest_activity(archive, BUILD))
+                (folder / "plan.json").write_text(json.dumps(plan))
+                (original / "run.json").write_text(json.dumps(meta | dict(selected_apps=["other"])))
+                self.assertFalse(progress_store.guest_activity(archive, BUILD))
+                (original / "run.json").write_text(json.dumps(meta))
+            self.assertFalse(progress_store.guest_activity(archive, BUILD))
+
     def test_old_detection_cannot_confirm_prevention_or_replace_a_new_measurement(self):
         data = view()
         binding = dict(reader="a"*64, inputs="b"*64)
