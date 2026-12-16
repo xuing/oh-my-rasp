@@ -2,6 +2,7 @@
 import argparse
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import tempfile
 import time
 
 import archive_reads
+import detector_replay
 import junit_inputs
 from cohort_audit import encode, evidence
 from detector_inputs import Corpus
@@ -65,6 +67,15 @@ def main():
         store = Path(tmp)
         fixture = controls(args.jar, store, args.apis)
         jar = args.jar.resolve(strict=True)
+        # The public smoke test needs no private archive, only the same literal predicates.
+        fields = {}
+        for kind, value in (("config-field", "label\tmonthly report"),
+                            ("expression-field", "column\treport date"),
+                            ("derby-statement", "select count(*) from reports")):
+            row = ["8", kind, value]
+            fields[sha(encode(row))] = row + ["-"]
+        if detector_replay.run("java", jar, fields) != dict.fromkeys(fields, "-"):
+            raise SystemExit("An ordinary report field triggered a recorded-field classifier")
         paths = {name: {sha(b"demo.jar"): "/reports/demo.jar"} for name in set(archive_reads.LINES.values())}
         if any(archive_reads.run("java", jar, paths).values()):
             raise SystemExit("An ordinary archive path triggered the packaged hook")
@@ -92,9 +103,9 @@ def main():
         data = encode(fixture)
         pack = store / (sha(data) + ".json")
         pack.write_bytes(data)
-        result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("offline_acceptance.py"), "check",
-                                 pack, "--jar", args.jar, "--jvm-store", store, "--all", "--gate", "replay"],
-                                stdout=subprocess.PIPE, timeout=DEADLINE + 5)
+        check = [sys.executable, "-B", Path(__file__).with_name("offline_acceptance.py"), "check",
+                 pack, "--jar", args.jar, "--jvm-store", store, "--gate", "replay"]
+        result = subprocess.run([*check, "--all"], stdout=subprocess.PIPE, timeout=DEADLINE + 5)
         if result.returncode:
             sys.stdout.buffer.write(result.stdout)
             raise SystemExit("Packaged reader controls failed")
@@ -105,6 +116,13 @@ def main():
                 or report["distinct_comparisons"] != 8
                 or report["layer_counts"]["hook"] != {"equal": 2}):
             raise SystemExit("Incomplete packaged reader coverage")
+        shared = store / "shared"
+        shared.mkdir()
+        shared.chmod(0o770)
+        invalid = subprocess.run([*check, "--case", servlet_controls.FORM], capture_output=True,
+                                 env=dict(os.environ, TMPDIR=str(shared)), timeout=DEADLINE + 5)
+        if invalid.returncode != 3 or b"Agent rejected the test policy path" not in invalid.stderr or invalid.stdout:
+            raise SystemExit("An untrusted test policy must stop verification before a verdict")
         print(f"Public policy, classifier and hook reader controls passed in {time.monotonic() - started:.3f}s")
 
 

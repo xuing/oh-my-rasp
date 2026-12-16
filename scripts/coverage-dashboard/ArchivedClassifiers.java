@@ -5,6 +5,11 @@ import io.ohmyrasp.agent.java8.Java8RaspLine;
 import io.ohmyrasp.agent.java11.Java11RaspLine;
 import io.ohmyrasp.agent.java17.Java17RaspLine;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
+import io.ohmyrasp.agent.rules.request.HttpRequestView;
+import io.ohmyrasp.agent.rules.request.RequestConfigPayloadRules;
+import io.ohmyrasp.agent.rules.request.RequestExpressionRules;
+import io.ohmyrasp.agent.sql.JdbcCodeLoadingRules;
+import io.ohmyrasp.agent.sql.SqlStatement;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -12,14 +17,41 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Calls the packaged classifiers in their own package. The input language contains only
  * literal strings. Never resolve a class, open an archived path, parse XML or perform a lookup.
  */
 public final class ArchivedClassifiers {
+    // An isolated field is not a reconstruction of a request. Leave the URL,
+    // method and headers empty so a route cannot supply a missing signal.
+    private record Field(Map<String, List<String>> parameters) implements HttpRequestView {
+        public boolean active() { return true; }
+        public String uri() { return ""; }
+        public String method() { return ""; }
+        public String body() { return ""; }
+        public String query() { return ""; }
+        public String headerValue(String name) { return ""; }
+        public Map<String, String> headers() { return Map.of(); }
+    }
+
     private static String evaluate(String kind, String text) throws Exception {
         switch (kind) {
+            case "config-field", "expression-field":
+                int split = text.indexOf('\t');
+                if (split < 1 || split >= 64 || text.lastIndexOf('\t') != split
+                        || text.length() - split - 1 >= 256 || text.substring(split + 1).isBlank()) {
+                    throw new IllegalArgumentException("Incomplete recorded field");
+                }
+                var input = new Field(Map.of(text.substring(0, split), List.of(text.substring(split + 1))));
+                var hit = kind.equals("config-field") ? RequestConfigPayloadRules.dynamicScriptConfig(input)
+                                                       : RequestExpressionRules.expressionParameter(input);
+                return hit == null ? "-" : hit.family;
+            case "derby-statement":
+                if (text.length() >= 1200 || text.isBlank()) throw new IllegalArgumentException("Incomplete statement");
+                return JdbcCodeLoadingRules.isDerbyJarSqlOperation(new SqlStatement(text)) ? "sql_derby_code_execution" : "-";
             case "process-stack":
                 // ProcessStart in JFR has class/method metadata, not live Java frames.
                 // Only class names are consumed by this predicate. No command is passed in.
@@ -58,7 +90,9 @@ public final class ArchivedClassifiers {
     public static void main(String[] args) throws Exception {
         Path jar = Path.of(args[0]).toRealPath();
         for (Class<?> type : new Class<?>[]{StreamTypeNames.class, HostReadPath.class, BackportFileHooks.class,
-                BackportRequestClassifier.class, BackportDeserExpressionHooks.class, BackportProcessNetworkHooks.class}) {
+                BackportRequestClassifier.class, BackportDeserExpressionHooks.class, BackportProcessNetworkHooks.class,
+                HttpRequestView.class, RequestConfigPayloadRules.class, RequestExpressionRules.class,
+                SqlStatement.class, JdbcCodeLoadingRules.class}) {
             if (!jar.equals(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath())) {
                 throw new IllegalStateException("Unexpected classifier implementation");
             }

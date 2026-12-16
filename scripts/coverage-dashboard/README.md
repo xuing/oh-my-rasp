@@ -44,6 +44,8 @@ Use `--stage` to inspect one [stage](stages.py) and `--group` to select applicat
 
 [Compiler checks](compiler_inputs.py) bind previously reviewed alerts to complete source files from the recorded application revision. The reader treats these files as text. Keep the resulting inputs in the local evidence archive.
 
+For a pack with archived runner findings, [the field reader](detector_fields.py) can verify a complete parameter or SQL string against the original classifier and a benign control. Its index stores hashes. Rechecking requires the same local archive. The reader never evaluates the text or connects to a database. A field match says nothing about whether the current application executed the hook or blocked a request.
+
 ## Stored evidence
 
 For a large archive, [verify application pairs](verify_pairs.py) before refreshing the cohort. Workers use separate processes. A new verification supplies both the per-application receipt and the result used by the cohort report. A saved result is reusable only when it agrees with the matching receipt, verifier, build and sealed inputs. Use `--force` to re-read the original files. The command checks recorded results without running an application.

@@ -126,8 +126,13 @@ def invoke(java, jar, work, api, entries, policy=CONTROL):
     if jar:
         args.append("-javaagent:" + str(jar))
     records = "".join(f"{i}\t{uri}\t{label}\n" for i, (_, uri, label) in enumerate(entries))
-    result = subprocess.run([*args, "-cp", os.pathsep.join((str(api.parent), str(api))), DRIVER.stem],
+    command = [*args, "-cp", os.pathsep.join((str(api.parent), str(api))), DRIVER.stem]
+    if jar:
+        command.append("check-policy")
+    result = subprocess.run(command,
                             input=records, text=True, capture_output=True, timeout=12, cwd=work)
+    if jar and result.returncode == 78:
+        raise ValueError("Agent rejected the test policy path. Use a private TMPDIR with trusted parent directories.")
     if result.returncode:
         raise ValueError("Servlet fixture failed to launch")
     events = [json.loads(line) for line in log.read_bytes().splitlines()] if log.is_file() else []

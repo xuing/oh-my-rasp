@@ -2,6 +2,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -167,6 +168,15 @@ public final class ServletControls extends HttpServlet {
     }
 
     public static void main(String[] args) throws Exception {
+        // Check the packaged agent's own trust rules. A rejected test policy
+        // cannot give evidence about which request the policy would deny.
+        if (args.length == 1 && args[0].equals("check-policy")) {
+            var trust = Class.forName("io.ohmyrasp.agent.util.TrustedControlFiles")
+                .getMethod("isTrustedFile", Path.class, Integer.class);
+            if (!Boolean.TRUE.equals(trust.invoke(null, Path.of(System.getProperty("ohmyrasp.control")), null))) {
+                System.exit(78);
+            }
+        }
         ServletControls servlet = new ServletControls();
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         for (String row; (row = in.readLine()) != null;) {

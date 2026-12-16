@@ -10,7 +10,7 @@ from coverage_data import valid_sha
 HERE = Path(__file__).resolve().parent
 READERS = ("analysis_catalogue.py", "verification_plan.py", "stages.py", "protection_result.py", "runner_findings.py", "request_rule_controls.py", "RequestRuleControls.java", "application_measurements.py", "junit_inputs.py", "archive_reads.py", "ArchiveReadHooks.java", "offline_acceptance.py", "acceptance_layers.py", "acceptance_diff.py", "detector_replay.py",
            "jetty_fixture.py", "servlet_controls.py", "OfflinePolicy.java", "ArchivedClassifiers.java",
-           "JettyFixtureWrites.java", "ServletControls.java")
+           "JettyFixtureWrites.java", "ServletControls.java", "detector_fields.py")
 
 
 def environment(java):

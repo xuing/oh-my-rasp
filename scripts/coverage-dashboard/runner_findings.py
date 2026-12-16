@@ -13,10 +13,9 @@ import project_storage
 ACTIONS = {"block", "log", "monitor"}
 
 
-def observations(raw):
-    """A failure handler can print a record twice. Never reconstruct missing fields or export payloads."""
+def detections(raw):
+    """A failure handler can print a record twice. Yield each original event once."""
     seen = set()
-    counts = defaultdict(Counter)
     for line in raw.splitlines():
         try:
             row = json.loads(line)
@@ -31,7 +30,14 @@ def observations(raw):
         details = row.get("details", {})
         if not isinstance(details, dict) or row.get("action") not in ACTIONS or not row.get("hook"):
             raise ValueError("Invalid runner detection")
-        rule, basis = policy_comparison.pair(dict(rule=row.get("algorithm"), basis=details.get("decision_basis")))
+        yield row
+
+
+def observations(raw):
+    """Never reconstruct missing fields or export payloads."""
+    counts = defaultdict(Counter)
+    for row in detections(raw):
+        rule, basis = policy_comparison.pair(dict(rule=row.get("algorithm"), basis=row.get("details", {}).get("decision_basis")))
         counts[rule + "|" + (basis or "")][row["action"]] += 1
     return {key: dict(value) for key, value in counts.items()}
 
