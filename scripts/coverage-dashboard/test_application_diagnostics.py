@@ -105,6 +105,81 @@ class DiagnosticTest(unittest.TestCase):
         self.publish(self.pointer, self.document)
         self.assertFalse(self.collect(invalid=1))
 
+    def test_local_http_recheck_never_replaces_original_network_failures(self):
+        later = "20261211T130000Z-000000000002"
+        def manifest(run, workload):
+            return dict(agent_sha256=BUILD, state="complete", apps_sha256=workload,
+                        selected_apps=["vertx"], selected_arms=list(controls.ARMS),
+                        phases={"vertx/"+arm: dict(files_sha256=hashlib.sha256((run+arm).encode()).hexdigest())
+                                for arm in controls.ARMS})
+        original, repeat = manifest(RUN, "1"*64), manifest(later, "2"*64)
+        seals = {RUN: put(self.run, original), later: put(self.run.parents[1] / later / "run.json", repeat)}
+        self.document["manifests"]["vertx"] = seals[RUN]
+        folder = self.pointer.parents[1] / "vertx-default-port/full-suite"
+        put(folder / "host-isolation.json", dict(candidate_sha256=BUILD, app="vertx", host_network_mode="none",
+                                                host_port_bindings={}, publish_all_ports=False))
+        files = folder / "endpoint-observations"
+        files.mkdir()
+        for arm in controls.ARMS:
+            (files / (arm+"-served")).write_bytes(b"one matching loopback GET on port 80\n")
+        def outcome(meta, n):
+            return {a: dict(tests=5, skipped=1, passed=4-n, failed=n, method="failed" if n else "passed",
+                            phase=meta["phases"]["vertx/"+a]["files_sha256"]) for a in controls.ARMS}
+        report = dict(original=RUN, run=later, build=BUILD, manifests=seals,
+                      results={RUN: outcome(original, 1), later: outcome(repeat, 0)},
+                      changes={a: dict(different=1, same=4, only_default_port=True) for a in controls.ARMS},
+                      served=dict.fromkeys(controls.ARMS, 1), current_pair=dict(same=5, different=0))
+        def publish():
+            pending = folder / "next"
+            token = put(pending, report)
+            pending.replace(folder / ("comparison-"+token+".json"))
+            self.entry["http_suite"] = token
+            self.publish(self.pointer, self.document)
+        publish()
+        extra = [pair(later, recipe="alternate")]
+        self.view["supplemental"] = {BUILD: {"vertx": extra}}
+        all_phases = [(r, "vertx", a, 4, 5, 4-failed, failed, 1, int(a=="block"), 0, 0, 2, 1, None, seals[r])
+                      for r, failed in ((RUN, 1), (later, 0)) for a in controls.ARMS]
+        for records in (all_phases, all_phases[:-1], all_phases[1:]):
+            with closing(progress_store.build_database(self.view, phases=records, diagnostics=self.collect())) as db:
+                item = progress_store.project(db)["scenarios"]["app-vertx"]
+                self.assertEqual(("review", 1, 1), (item["status"], item["baseline_failed"], item["protected_failed"]))
+                self.assertEqual(len(records) == 4, "localHttpRecheck" in item)
+                if len(records) == 4:
+                    self.assertEqual(dict(tests=5, passed=4, skipped=1), item["localHttpRecheck"])
+                    self.assertIn("本地 HTTP 复测用时", "\n".join(progress.tree([item])))
+                    self.assertEqual(1, len(item["limitations"]))
+        extra.append(pair("20261211T140000Z-000000000003", recipe="alternate"))
+        with closing(progress_store.build_database(self.view, phases=all_phases, diagnostics=self.collect())) as db:
+            self.assertNotIn("localHttpRecheck", progress_store.project(db)["scenarios"]["app-vertx"])
+        for field, replacement in (("passed", 3), ("skipped", True), ("phase", "0"*64), ("method", "skipped")):
+            arm = report["results"][later]["block"]
+            old, arm[field] = arm[field], replacement
+            publish()
+            self.assertFalse(self.collect(invalid=1))
+            arm[field] = old
+        publish()
+        self.assertTrue(self.collect())
+        (files / "baseline-served").unlink()
+        self.assertFalse(self.collect(invalid=1))
+
+    def test_diagnostic_updates_only_count_independently_checked_results(self):
+        folder = self.pointer.parents[1] / "jgit-merge-prompt" / ("update-results-"+RUN)
+        plan = put(folder / "plan.json", dict(run=RUN, agent=BUILD, iterations=1, condition="pinned",
+                                              order=["ab", "ba", "ba", "ab"]))
+        results = {a: dict(LOCK_FAILURE=29, NO_CHANGE=2, failed=2, passed=2) for a in controls.ARMS}
+        def metrics():
+            h = put(folder / "summary.json", dict(plan=plan, results=results))
+            proof = dict(run=RUN, summary=h, results=results)
+            return controls.update_results(dict(run=RUN, diagnostic_updates=proof), self.pointer.parents[1], Path.read_bytes)
+        self.assertEqual(dict(failures=4, updates=62), metrics())
+        for key, value in (("LOCK_FAILURE", 19), ("LOCK_FAILURE", 39), ("NO_CHANGE", 1), ("passed", True)):
+            counts = results["baseline"]
+            old, counts[key] = counts[key], value
+            with self.assertRaises(ValueError):
+                metrics()
+            counts[key] = old
+
     def test_method_detail_requires_fixed_inputs_in_the_selected_pair_and_never_adds_alerts(self):
         app, rule = "spring-boot", "request_default_credential"
         context = dict(rule=rule, operation="basic-auth", count=2, located=2, suites=1, tests=0)

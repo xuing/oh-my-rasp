@@ -52,7 +52,11 @@ def tree(rows, descriptions=None):
             yield f"    核对命中后的处理策略 {row['decisionChecks']} 次。"
         for attempt in row.get("attempts", []):
             if timing := attempt.get("seconds"):
-                yield (f"    {STAGES[attempt['scope']]}用时　关闭防护 {elapsed(timing['baseline'])}，"
+                scope = STAGES[attempt["scope"]]
+                if row.get("localHttpRecheck") and attempt["scope"] == "components":
+                    scope = "本地 HTTP 复测" if sum(a["scope"] == "components" and a["selected"]
+                                                for a in row["attempts"]) == 1 else "补充测试"
+                yield (f"    {scope}用时　关闭防护 {elapsed(timing['baseline'])}，"
                        f"开启防护 {elapsed(timing['protected'])}（含测试容器启动）")
         for failure in row.get("failures", []):
             scope = STAGES[failure["scope"]]

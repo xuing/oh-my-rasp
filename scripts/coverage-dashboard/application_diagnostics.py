@@ -18,13 +18,19 @@ MESSAGES = {
     "cxf-health": "Apache CXF 是开发 Web 服务的 Java 框架。上游测试用模拟请求直接调用服务。"
                   "另在 Tomcat 10、Tomcat 11 和 Jetty 12 中，开关防护各发出 {requests} 次 HEAD 健康检查，"
                   "全部返回 200，没有告警或拦截。带计数器的请求每次都只读取一次路径。",
-    "local-resolution": "隔离复测时，两组都无法解析域名。将域名指向本机测试服务后，两组都通过。",
+    "local-resolution": "单独复测默认端口请求时，两组都无法解析域名。将域名指向本机测试服务后，这一项在两组都通过。",
+    "local-http-suite": "原环境中，两组都因域名解析失败而无法完成默认端口请求。"
+                        "改用本地 HTTP 服务复测相同的 {tests:,} 项，两组各通过 {passed:,} 项、跳过 {skipped:,} 项。"
+                        "只有这项请求的结果发生变化。原环境仍记录为失败。",
     "merge-tool": "单独复测时，两组都找不到合并工具。配置工具后，两组都在启动工具前按预期取消。",
     "concurrent-read": "两个线程同时更新同一 Git 分支。单独复测各 {trials} 次，关闭防护时失败 {baseline} 次，开启后失败 {protected} 次。",
     "concurrent-update": "两个线程同时更新同一 Git 分支。每种配置下，开关防护各复测 {trials} 次。"
                          "限制为 2 个 CPU、1 GB 内存时，关闭防护失败 {quota_before} 次，开启后失败 {quota_after} 次。"
                          "固定 4 个 CPU、16 GB 内存时，关闭防护失败 {pinned_before} 次，开启后失败 {pinned_after} 次。"
                          "两种配置同时改变了 CPU 和内存，无法单独判断哪一项影响了结果。",
+    "update-results": "原测试要求一个线程创建分支，另一个拿不到锁。另加日志复测时，"
+                      "{failures} 次断言失败都是因为另一个线程返回了“无需修改”。"
+                      "核对了 {updates:,} 次更新，分支都指向预期提交。原测试没有记录线程返回值。",
     "database-start": "关闭防护时，测试日志记录了 SQL Server 启动失败。另有 {ports} 项在容器启动前读取端口。",
     "query-timing": "两次查询相隔 {baseline} 毫秒，期间垃圾回收暂停了约 {pause} 毫秒。"
                     "开启防护后相隔 {protected} 毫秒。默认缓存时间为 {delay} 毫秒，尚不能确认缓存是否因此过期。",
@@ -60,6 +66,7 @@ class Diagnostic(NamedTuple):
     previous: str | None = None
     previous_manifest: str | None = None
     scope: str = "full"
+    alternate: tuple[str, str] | None = None
 
 
 def pointers(archive, build):
@@ -222,6 +229,73 @@ def git_controls(row):
         yield "git-unrecorded", {}, {}, alerts
 
 
+def local_http_suite(row, checks, archive, meta, stamp, raw):
+    """The original pair stays selected. A different network environment can only explain it."""
+    token = row["http_suite"]
+    require(SHA.fullmatch(token))
+    folder = checks / "vertx-default-port" / "full-suite"
+    data = raw(folder / ("comparison-" + token + ".json"))
+    require(hashlib.sha256(data).hexdigest() == token)
+    doc = json.loads(data)
+    original, alternate = row["run"], doc["run"]
+    require(doc["original"] == original and RUN.fullmatch(alternate) and original < alternate
+            and doc["manifests"][original] == stamp and doc["build"] == meta["agent_sha256"])
+    other = raw(archive / "jvm-evidence" / alternate / "run.json")
+    alternate_stamp = hashlib.sha256(other).hexdigest()
+    require(doc["manifests"][alternate] == alternate_stamp)
+    second = json.loads(other)
+    require(second["state"] == "complete" and second["agent_sha256"] == doc["build"]
+            and second["selected_apps"] == ["vertx"] and set(second["selected_arms"]) == set(ARMS)
+            and second["apps_sha256"] != meta["apps_sha256"])
+    isolation = json.loads(raw(folder / "host-isolation.json"))
+    require(isolation["candidate_sha256"] == doc["build"] and isolation["app"] == "vertx"
+            and isolation["host_network_mode"] == "none" and not isolation["host_port_bindings"]
+            and isolation["publish_all_ports"] is False)
+    tests = count(doc["results"][original]["baseline"]["tests"])
+    skipped = count(doc["results"][original]["baseline"]["skipped"])
+    require(tests > skipped)
+    for run, manifest in ((original, meta), (alternate, second)):
+        failed = int(run == original)
+        for arm in ARMS:
+            obs = doc["results"][run][arm]
+            require(obs["phase"] == manifest["phases"]["vertx/" + arm]["files_sha256"]
+                    and count(obs["tests"]) == tests and count(obs["skipped"]) == skipped
+                    and count(obs["failed"]) == failed and count(obs["passed"]) == tests - skipped - failed
+                    and obs["method"] == ("failed" if failed else "passed"))
+    for arm in ARMS:
+        delta = doc["changes"][arm]
+        require(raw(folder / "endpoint-observations" / (arm + "-served")) == b"one matching loopback GET on port 80\n")
+        require(count(doc["served"][arm]) == 1 and delta["only_default_port"] is True
+                and count(delta["different"]) == 1 and count(delta["same"]) == tests - 1)
+    require(count(doc["current_pair"]["different"]) == 0 and count(doc["current_pair"]["same"]) == tests)
+    return (alternate, alternate_stamp), dict(tests=tests, passed=tests - skipped, skipped=skipped)
+
+
+def update_results(row, checks, raw):
+    proof = row["diagnostic_updates"]
+    require(proof["run"] == row["run"])
+    folder = checks / "jgit-merge-prompt" / ("update-results-" + row["run"])
+    data = raw(folder / "summary.json")
+    require(hashlib.sha256(data).hexdigest() == proof["summary"])
+    report = json.loads(data)
+    plan = raw(folder / "plan.json")
+    require(hashlib.sha256(plan).hexdigest() == report["plan"])
+    plan = json.loads(plan)
+    require(plan["run"] == row["run"] and "sha256-" + plan["agent"] == checks.parent.name
+            and plan["condition"] == "pinned" and plan["order"] == ["ab", "ba", "ba", "ab"]
+            and report["results"] == proof["results"] and set(report["results"]) == set(ARMS))
+    trials = count(plan["iterations"]) * len(plan["order"])
+    failures = updates = 0
+    for side in report["results"].values():
+        passed, failed = count(side["passed"]), count(side["failed"])
+        locked, unchanged = count(side["LOCK_FAILURE"]), count(side["NO_CHANGE"])
+        require(passed + failed == trials and unchanged == failed and 10 * passed <= locked <= 10 * passed + 9 * failed)
+        failures += failed
+        updates += locked + unchanged
+    require(failures > 0)
+    return dict(failures=failures, updates=updates)
+
+
 def read(pointer, archive, track):
     """Read only a published report. Replacing the pointer or a source run invalidates the cached view."""
     def raw(path):
@@ -254,6 +328,14 @@ def read(pointer, archive, track):
             require(doc["manifests"][app] == stamp)
             if app == "jgit" and "profiles" in row:
                 verify_profiles(row, pointer.parents[1], raw)
+                if "diagnostic_updates" in row:
+                    metrics = update_results(row, pointer.parents[1], raw)
+                    result.append(Diagnostic(app, run, stamp, key, "update-results", metrics,
+                                             {(a, "assertion"): 1 for a in ARMS}, {}))
+            if app == "vertx" and "http_suite" in row:
+                alternate, metrics = local_http_suite(row, pointer.parents[1], archive, meta, stamp, raw)
+                result.append(Diagnostic(app, run, stamp, key, "local-http-suite", metrics,
+                                         {(a, "name-resolution"): 1 for a in ARMS}, {}, alternate=alternate))
             if app == "spring-boot":
                 track(gradle_output.DRIVER)
                 metrics = gradle_output.verified_metrics(row, pointer.parents[1], archive, meta, raw)
@@ -291,6 +373,24 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
+            if item.alternate:
+                run, stamp = item.alternate
+                # Both runs must still be current in their own scope. A later retry
+                # or an unverified phase cannot inherit the earlier explanation.
+                match = db.execute("""
+                    SELECT COUNT(*) FROM experiments e JOIN experiments alt USING(scenario)
+                    JOIN phases p ON p.run=alt.run AND p.arm IN ('baseline','block')
+                    WHERE e.scenario=? AND e.run=? AND e.scope=? AND e.verdict='shared-failures'
+                      AND e.baseline_tests=e.protected_tests AND e.baseline_failed=1 AND e.protected_failed=1
+                      AND e.baseline_tests=? AND e.events=0 AND alt.scope='components' AND alt.run=?
+                      AND alt.selected AND alt.verified AND alt.verdict='clean' AND alt.events=0 AND alt.blocks=0
+                      AND alt.baseline_tests=e.baseline_tests AND alt.protected_tests=e.protected_tests
+                      AND alt.baseline_failed=0 AND alt.protected_failed=0 AND p.app=? AND p.manifest=?
+                      AND p.tests=e.baseline_tests AND p.failed=0 AND p.passed=? AND p.skipped=?
+                      AND p.event_count=0 AND p.blocks=0 AND p.jvm_starts=CASE p.arm WHEN 'block' THEN alt.starts ELSE 0 END
+                """, (*args, item.metrics["tests"], run, item.app, stamp, item.metrics["passed"], item.metrics["skipped"]))
+                if match.fetchone()[0] != 2:
+                    continue
             if item.kind == "client-methods" and not db.execute("""
                 SELECT 1 FROM alert_source_checks WHERE scenario=? AND run=? AND scope=?
                   AND rule='request_default_credential' AND operation='basic-auth'
@@ -339,4 +439,7 @@ def project(db, groups):
                         "有 {error_paths} 条告警指向错误页。单独测试发现，一次请求经过错误页可以记录两次。"
                         "原日志缺少请求编号，无法确认哪些告警重复。").format(**metrics)
         elif kind in MESSAGES:
-            groups[key]["limitations"].append(MESSAGES[kind].format(**metrics))
+            if kind == "local-http-suite":
+                groups[key]["localHttpRecheck"] = metrics
+            if kind != "local-resolution" or "localHttpRecheck" not in groups[key]:
+                groups[key]["limitations"].append(MESSAGES[kind].format(**metrics))

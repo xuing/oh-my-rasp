@@ -615,7 +615,9 @@ const overview = (() => {
     const indirect = row.related.filter((item) => !item.actual);
     const measured = ["full", "components"].map((scope) => measuredScope(row, scope)).filter(Boolean);
     const counts = measured.map((item) => {
-      const scope = item.scope === "full" ? "完整对比" : item.runs > 1 ? fmt(item.runs) + " 组局部测试" : "局部测试";
+      const scope = item.scope === "full" ? "完整对比"
+        : row.localHttpRecheck ? (item.runs === 1 ? "本地 HTTP 复测" : "补充测试")
+        : item.runs > 1 ? fmt(item.runs) + " 组局部测试" : "局部测试";
       const failures = (row.failures || []).filter((f) => item.scope === f.scope).map((f) =>
         `<tr class="failure-category"><th scope="row" colspan="3">${E(f.label)}</th>
           <td>${fmt(f.baseline)} / ${fmt(f.protected)}</td></tr>`).join("");
@@ -737,6 +739,8 @@ const overview = (() => {
       case "recordings": return historicalChecks(row, item);
       case "components": {
         const run = measuredScope(row, "components");
+        if (run && row.localHttpRecheck && run.runs === 1)
+          return "使用本地 HTTP 服务复测相同的 " + fmt(run.protected_tests) + " 项。原环境的测试结果单独保留。";
         if (run) return "局部实测 " + fmt(run.protected_tests) + " 项。关闭防护时失败 " + fmt(run.baseline_failed)
           + " 项，开启后失败 " + fmt(run.protected_failed) + " 项。";
         const unfinished = row.attempts.find((a) => a.scope === "components" && a.state !== "collecting");
