@@ -253,6 +253,50 @@ class DiagnosticTest(unittest.TestCase):
         publish()
         self.assertFalse(self.collect(invalid=1))
 
+    def test_clean_build_needs_both_original_and_rebuilt_classes_and_tests(self):
+        later = "20261211T130000Z-000000000002"
+        app = "shiro"
+        trial = dict(schema=1, agent=BUILD, changes=["9" * 64], prepared={"service": 2})
+        records, manifests = [], {}
+        for rid, part, failures in [(RUN, "initial", 1), (later, "clean", 0)]:
+            phases = {side: str(1 + i + 2 * failures) * 64 for i, side in enumerate(controls.ARMS)}
+            meta = dict(agent_sha256=BUILD, state="complete", selected_apps=[app], selected_arms=list(controls.ARMS),
+                        apps_sha256=phases["baseline"], phases={app + "/" + k: {"files_sha256": v} for k, v in phases.items()})
+            manifests[rid] = put(self.run.parent.parent / rid / "run.json", meta)
+            trial[part] = dict(run=rid, command=meta["apps_sha256"], phases=phases, arms={})
+            for i, arm in enumerate(controls.ARMS):
+                trial[part]["arms"][arm] = dict(total=5, starts=i, skipped_weaves=failures,
+                    tests=dict(passed=4 - failures, skipped=1, failed=failures),
+                    classes={"service": dict(advice=0 if failures else 2)})
+                records.append((rid, app, arm, 4, 5, 4 - failures, failures, 1, i, 0, 0, 1, 1, None, manifests[rid]))
+        folder = self.pointer.parents[1] / "shiro-full/clean-verify"
+
+        def publish():
+            receipt = put(folder / "next", trial)
+            (folder / "next").replace(folder / ("verified-" + receipt + ".json"))
+            row = dict(run=RUN, clean=later, scope="full", receipt=receipt)
+            self.publish(self.pointer, dict(self.document, applications={app: row}, manifests={app: manifests[RUN]}))
+
+        publish()
+        original = pair(verdict="shared-failures", baseFailed=1, failed=1)
+        view = dict(default=BUILD, apps=[app], updated=self.view["updated"], builds={BUILD: {app: [original]}},
+                    supplemental={BUILD: {app: [pair(later, recipe="clean")]}})
+        for selected in (records, records[1:], records[:-1]):
+            with closing(progress_store.build_database(view, phases=selected, diagnostics=self.collect())) as db:
+                row = progress_store.project(db)["scenarios"]["app-shiro"]
+                self.assertEqual(("review", 1, 1), (row["status"], row["baseline_failed"], row["protected_failed"]))
+                self.assertEqual(len(selected) == 4, "AspectJ" in "".join(row["limitations"]))
+        side = trial["clean"]["arms"]["block"]
+        for field, value in (("classes", {"service": {"advice": 0}}), ("skipped_weaves", 1),
+                             ("starts", 0), ("total", 4), ("tests", dict(passed=3, skipped=2))):
+            old, side[field] = side[field], value
+            publish()
+            self.assertFalse(self.collect(invalid=1))
+            side[field] = old
+        trial["clean"]["phases"]["block"] = "0" * 64
+        publish()
+        self.assertFalse(self.collect(invalid=1))
+
     def test_gradle_comparison_keeps_repeated_labels_and_skips(self):
         app = "spring-security"
         seals = dict(baseline="1" * 64, block="2" * 64)

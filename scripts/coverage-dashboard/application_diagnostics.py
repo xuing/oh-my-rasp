@@ -17,6 +17,9 @@ REPORTS = ("application-diagnostics", "git-process-observations")
 # All text is owned by the view. Only measured numbers, never test parameters,
 # host names, commands or raw exception messages, are eligible for substitution.
 MESSAGES = {
+    "clean-build": "原始构建重新编译了服务类，AspectJ 跳过了权限检查代码的重新插入。"
+                   "在测试前清理构建目录，用同样的 {total:,} 项复测，两组原先失败的 {fixed} 项均恢复通过，"
+                   "其余结果不变。两组各通过 {passed:,} 项，跳过 {skipped} 项。",
     "browser-driver": "首次运行时，浏览器驱动管理工具无法解析下载站点的域名，两组各有 {tests} 项失败。"
                       "改用镜像自带的驱动后，开关防护复测相同的 {tests} 项，全部通过，没有跳过或告警。",
     "gradle-methods": "开关防护各通过 {passed:,} 项，跳过 {skipped} 项。{changed} 项测试的显示名称不同。"
@@ -176,6 +179,40 @@ def paired_trial(row, checks, meta, raw, app, directory, scope):
             and all(SHA.fullmatch(record["phases"][a]) for a in ARMS)
             and record["phases"] == {a: meta["phases"][app + "/" + a]["files_sha256"] for a in ARMS})
     return record
+
+
+def clean_build(row, checks, meta, raw):
+    """Tie a rebuild to both full-suite measurements and their four phase hashes."""
+    require(row["scope"] == "full" and SHA.fullmatch(row["receipt"])
+            and RUN.fullmatch(row["clean"]) and row["run"] < row["clean"])
+    content = raw(checks / "shiro-full/clean-verify" / ("verified-" + row["receipt"] + ".json"))
+    require(hashlib.sha256(content).hexdigest() == row["receipt"])
+    trial = json.loads(content)
+    repeat = raw(checks.parents[2] / "jvm-evidence" / row["clean"] / "run.json")
+    after = json.loads(repeat)
+    require(trial["schema"] == 1 and trial["agent"] == meta["agent_sha256"] == after["agent_sha256"]
+            and after["state"] == "complete" and after["selected_apps"] == ["shiro"] and set(after["selected_arms"]) == set(ARMS))
+    fixed = len(trial["changes"])
+    require(fixed > 0 and fixed == len(set(trial["changes"])) and all(SHA.fullmatch(h) for h in trial["changes"]))
+    prepared = trial["prepared"]
+    require(prepared and all(count(n) > 0 for n in prepared.values()))
+    passed, skipped = (count(trial["clean"]["arms"]["baseline"]["tests"][s]) for s in ("passed", "skipped"))
+    for part, rid, source, failed in (("initial", row["run"], meta, fixed), ("clean", row["clean"], after, 0)):
+        run = trial[part]
+        require(run["run"] == rid and run["command"] == source["apps_sha256"])
+        for arm in ARMS:
+            side = run["arms"][arm]
+            tests = side["tests"]
+            seal = run["phases"][arm]
+            require(SHA.fullmatch(seal) and seal == source["phases"]["shiro/" + arm]["files_sha256"]
+                    and count(side["total"]) == passed + skipped and count(tests["skipped"]) == skipped
+                    and count(tests["passed"]) == passed - failed and count(tests.get("failed", 0)) == failed
+                    and (count(side["starts"]) > 0) == (arm == "block")
+                    and (count(side["skipped_weaves"]) > 0) == bool(failed)
+                    and side["classes"].keys() == prepared.keys()
+                    and all(count(side["classes"][k]["advice"]) == (0 if failed else n) for k, n in prepared.items()))
+    metrics = dict(total=passed + skipped, fixed=fixed, passed=passed, skipped=skipped)
+    return metrics, (row["clean"], hashlib.sha256(repeat).hexdigest())
 
 
 def browser_retry(row, prior, current, archive, raw):
@@ -602,6 +639,10 @@ def read(pointer, archive, track):
                 metrics = gradle_methods(row, pointer.parents[1], meta, raw)
                 result.append(Diagnostic(app, run, stamp, key, "gradle-methods", metrics, {}, {}))
                 continue
+            if app == "shiro":
+                metrics, alternate = clean_build(row, pointer.parents[1], meta, raw)
+                result.append(Diagnostic(app, run, stamp, key, "clean-build", metrics, {}, {}, alternate=alternate))
+                continue
             observations = controls(app, row)
         result.extend(Diagnostic(app, run, stamp, key, *item) for item in observations)
     return (build, pointer.parent.name), result
@@ -628,6 +669,26 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
+            if item.kind == "clean-build":
+                retry, manifest = item.alternate
+                for rid, level, seal, failed in ((item.run, "full", item.manifest, item.metrics["fixed"]),
+                                                 (retry, "components", manifest, 0)):
+                    valid, = db.execute("""
+                        SELECT COUNT(*) FROM experiments e JOIN phases p USING(run)
+                        WHERE e.scenario=? AND e.run=? AND e.scope=? AND e.verified AND e.selected
+                          AND p.app=? AND p.manifest=? AND p.arm IN ('baseline','block')
+                          AND p.tests=? AND p.failed=? AND p.skipped=? AND p.tests=p.passed+p.failed+p.skipped
+                          AND e.baseline_tests=p.tests AND e.protected_tests=p.tests AND e.blocks=0 AND p.blocks=0
+                          AND p.event_count=CASE p.arm WHEN 'block' THEN e.events ELSE 0 END
+                          AND p.jvm_starts=CASE p.arm WHEN 'block' THEN e.starts ELSE 0 END
+                          AND ((e.scope='full' AND e.verdict='shared-failures')
+                               OR (e.scope='components' AND e.verdict IN ('clean','recorded-only')))
+                          AND e.baseline_failed=p.failed AND e.protected_failed=p.failed""",
+                        (key, rid, level, item.app, seal, item.metrics["total"], failed, item.metrics["skipped"])).fetchone()
+                    if valid != 2:
+                        break
+                if valid != 2:
+                    continue
             if item.kind in ("http-inputs", "gradle-methods"):
                 count_rows, = db.execute("""
                     SELECT COUNT(*) FROM experiments e JOIN phases p USING(run)
@@ -667,7 +728,7 @@ def store(db, reports):
                 if observed != {a: tuple(item.metrics[a + "_" + k] for k in ("passed", "failed", "skipped"))
                                 for a in ARMS}:
                     continue
-            elif item.alternate:
+            elif item.alternate and item.kind != "clean-build":
                 run, stamp = item.alternate
                 # Both runs must still be current in their own scope. A later retry
                 # or an unverified phase cannot inherit the earlier explanation.

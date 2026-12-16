@@ -274,7 +274,9 @@ ref = "86819589b3fe4442f4ec1b1cf34e6113afbba73b"
 image = "maven:3.9.11-eclipse-temurin-8"
 java = 8
 prepare = "mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests install"
-test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false verify"
+# Recompilation can overwrite woven classes while AspectJ's incremental build
+# still reports no changes. Start both arms clean so the advice runs in tests.
+test = "mvn -B -ntp -Dmaven.test.failure.ignore=true -Dmaven.build.cache.enabled=false clean verify"
 timeout_minutes = 45
 min_tests = 300
 
