@@ -222,6 +222,60 @@ class DiagnosticTest(unittest.TestCase):
         self.publish(self.git, report)
         self.assertFalse(self.collect(self.git, invalid=1))
 
+    def test_groovy_queries_with_mixed_timing_do_not_require_a_gradle_worker(self):
+        queries = {"git-config": 1, "git-version": 1}
+        arms = {a: dict(roles={"maven": 4}, all_queries={k: 2 for k in queries},
+                        stack_families={"groovy": 2}, stack_results={
+                            k: {"script_evaluation": 1, "-": 1} for k in queries}) for a in controls.ARMS}
+        row = dict(alerts=queries, arms=arms, associations={"unique-temporal-match": 1, "ambiguous": 1})
+        kind, metrics, failures, counts = next(controls.git_controls(row))
+        self.assertEqual(("git-groovy", dict(queries=2, matched=1, ambiguous=1), {}, queries),
+                         (kind, metrics, failures, counts))
+        for arm in arms.values():
+            arm.update(roles={"gradle": 2}, all_queries=queries)
+        self.assertEqual("git-gradle-mixed", next(controls.git_controls(row))[0])
+        arms["baseline"]["roles"] = {"maven": 2}
+        arms["baseline"]["stack_results"]["git-version"]["script_evaluation"] = 0
+        with self.assertRaises(ValueError):
+            list(controls.git_controls(row))
+
+    def test_concurrent_updates_keep_both_resource_settings_and_original_failure(self):
+        app = "jgit"
+        manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=[app],
+                                      selected_arms=list(controls.ARMS)))
+        folder = self.pointer.parents[1] / "jgit-merge-prompt" / ("profile-" + RUN)
+        resources = {"quota": ["--cpus", "2", "--memory", "1g"],
+                     "pinned": ["--cpus", "4", "--cpuset-cpus", "0,1,2,3", "--memory", "16g", "--memory-swap", "16g"]}
+        order = [(mode, side) for mode in resources for side in ("ab", "ba")]
+        plan = dict(run=RUN, jar=BUILD, repeats=2, resources=resources, order=order)
+        details = {str(i): dict(mode=mode, order=side, assertions=dict(baseline=[1], block=[1, 2] if i == 2 else []))
+                   for i, (mode, side) in enumerate(order)}
+        failed = dict(quota=dict(baseline=2, block=0), pinned=dict(baseline=2, block=2))
+        summary = dict(plan=put(folder / "plan.json", plan), run=RUN, details=details,
+                       repeats_per_arm_per_profile=4, failed=failed)
+        profiles = dict(failed=failed, attempts=4, run=RUN, report=put(folder / "summary.json", summary))
+        doc = dict(self.document, manifests={app: manifest}, applications={app: dict(run=RUN, profiles=profiles)})
+        self.publish(self.pointer, doc)
+        row = dict(self.row, failureCounts={a: {"assertion": 1} for a in controls.ARMS})
+        data = dict(self.view, apps=[app], builds={BUILD: {app: [row]}})
+        phases = [(rid, app, *values, manifest) for rid, _, *values, _ in self.phases]
+        with closing(progress_store.build_database(data, phases=phases, diagnostics=self.collect())) as db:
+            item = progress_store.project(db)["scenarios"]["app-jgit"]
+            self.assertEqual(("review", 1, 1), (item["status"], item["baseline_failed"], item["protected_failed"]))
+            self.assertIn("开启后失败 0 次", "".join(item["limitations"]))
+            self.assertIn("开启后失败 2 次", "".join(item["limitations"]))
+        for bad in ([2, 2], [1, 3], [True, 2], [1]):
+            details["2"]["assertions"]["block"] = bad
+            profiles["report"] = put(folder / "summary.json", summary)
+            self.publish(self.pointer, doc)
+            self.assertFalse(self.collect(invalid=1))
+        details["2"]["assertions"]["block"] = [1, 2]
+        for change in (dict(order=[("quota", "ab")] * 4), dict(jar="2" * 64), dict(run="stale")):
+            summary["plan"] = put(folder / "plan.json", dict(plan, **change))
+            profiles["report"] = put(folder / "summary.json", summary)
+            self.publish(self.pointer, doc)
+            self.assertFalse(self.collect(invalid=1))
+
     def test_branch_and_repository_queries_need_the_same_operations_on_both_sides(self):
         queries = {"git-branch": 4, "git-directory": 1}
         arms = {a: dict(roles={"gradle": 5}, all_queries=dict(queries)) for a in controls.ARMS}

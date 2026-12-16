@@ -20,7 +20,11 @@ MESSAGES = {
                   "全部返回 200，没有告警或拦截。带计数器的请求每次都只读取一次路径。",
     "local-resolution": "隔离复测时，两组都无法解析域名。将域名指向本机测试服务后，两组都通过。",
     "merge-tool": "单独复测时，两组都找不到合并工具。配置工具后，两组都在启动工具前按预期取消。",
-    "concurrent-read": "并发读取测试各复测 {trials} 次，关闭防护时失败 {baseline} 次，开启后失败 {protected} 次。",
+    "concurrent-read": "两个线程同时更新同一 Git 分支。单独复测各 {trials} 次，关闭防护时失败 {baseline} 次，开启后失败 {protected} 次。",
+    "concurrent-update": "两个线程同时更新同一 Git 分支。每种配置下，开关防护各复测 {trials} 次。"
+                         "限制为 2 个 CPU、1 GB 内存时，关闭防护失败 {quota_before} 次，开启后失败 {quota_after} 次。"
+                         "固定 4 个 CPU、16 GB 内存时，关闭防护失败 {pinned_before} 次，开启后失败 {pinned_after} 次。"
+                         "两种配置同时改变了 CPU 和内存，无法单独判断哪一项影响了结果。",
     "database-start": "关闭防护时，测试日志记录了 SQL Server 启动失败。另有 {ports} 项在容器启动前读取端口。",
     "query-timing": "两次查询相隔 {baseline} 毫秒，期间垃圾回收暂停了约 {pause} 毫秒。"
                     "开启防护后相隔 {protected} 毫秒。默认缓存时间为 {delay} 毫秒，尚不能确认缓存是否因此过期。",
@@ -30,6 +34,8 @@ MESSAGES = {
     "git-gradle-mixed": "两组都记录到 {queries} 次 Gradle 查询 Git。按时间核对，{matched} 条告警能单独对应，"
                         "另有 {ambiguous} 条无法逐条区分。",
     "git-ambiguous": "两组各有 {queries} 次 Git 查询经过 Groovy。时间相近的记录有多条，无法逐条对应告警。",
+    "git-groovy": "两组各有 {queries} 次 Git 查询经过 Groovy。按时间核对，{matched} 条告警只有一条对应记录，"
+                  "{ambiguous} 条有多条可能的记录。",
     "git-unrecorded": "两组的 JVM 记录都没有采集进程启动事件，无法用它们定位这些 Git 查询的调用来源。",
     "listener-repeat": "容器无法解析自己的主机名，两组各有 {headers} 项请求头测试失败。将主机名指向本机后，"
                        "两组各 {tests} 项都通过。另将异步测试各重复 {trials} 次，回调顺序与预期不符的情况"
@@ -74,6 +80,15 @@ def controls(name, row):
         require(row["conditions"] == {mode + "-" + arm: outcome
                 for mode, outcome in (("loopback", "passed"), ("unmapped", "no-resolution")) for arm in ARMS})
         yield "local-resolution", {}, {(a, "name-resolution"): 1 for a in ARMS}, {}
+    elif name == "jgit" and "profiles" in row:
+        profile = row["profiles"]
+        trials = count(profile["attempts"])
+        values = dict(trials=trials)
+        require(trials and set(profile["failed"]) == {"quota", "pinned"})
+        for mode, counts in profile["failed"].items():
+            require(set(counts) == set(ARMS) and all(count(n) <= trials for n in counts.values()))
+            values[mode + "_before"], values[mode + "_after"] = (counts[a] for a in ARMS)
+        yield "concurrent-update", values, {(a, "assertion"): 1 for a in ARMS}, {}
     elif name == "jgit":
         require(row["prompt"]["outcomes"] == {mode + "-" + arm: outcome
                 for mode, outcome in (("available", "CANCELLED_BEFORE_EXECUTION"),
@@ -141,6 +156,40 @@ def controls(name, row):
         yield "listener-repeat", metrics, {}, {}, row["previous"], row["previous_manifest"], "components"
 
 
+def verify_profiles(row, checks, raw):
+    """Recount failed iterations in both execution orders, keeping each profile separate."""
+    profile = row["profiles"]
+    folder = checks / "jgit-merge-prompt" / ("profile-" + row["run"])
+    data = raw(folder / "summary.json")
+    require(hashlib.sha256(data).hexdigest() == profile["report"])
+    report = json.loads(data)
+    plan = raw(folder / "plan.json")
+    require(hashlib.sha256(plan).hexdigest() == report["plan"])
+    plan = json.loads(plan)
+    require(report["run"] == plan["run"] == profile["run"] == row["run"]
+            and "sha256-" + plan["jar"] == checks.parent.name)
+    require(isinstance(plan["resources"]["pinned"], list) and len(plan["resources"]["pinned"]) == 8)
+    cpu_list = plan["resources"]["pinned"][3]
+    require(re.fullmatch(r"[0-9]+(?:,[0-9]+){3}", cpu_list) and len(set(map(int, cpu_list.split(",")))) == 4)
+    require(plan["resources"] == {"quota": ["--cpus", "2", "--memory", "1g"],
+            "pinned": ["--cpus", "4", "--cpuset-cpus", cpu_list, "--memory", "16g", "--memory-swap", "16g"]})
+    trials = count(plan["repeats"])
+    require(trials > 0 and len(report["details"]) == len(plan["order"]) > 0)
+    failed = {name: dict.fromkeys(ARMS, 0) for name in plan["resources"]}
+    runs = {name: {"ab": 0, "ba": 0} for name in failed}
+    for i, (mode, order) in enumerate(plan["order"]):
+        item = report["details"][str(i)]
+        require(item["mode"] == mode and item["order"] == order and set(item["assertions"]) == set(ARMS))
+        runs[mode][order] += 1
+        for arm, indices in item["assertions"].items():
+            require(isinstance(indices, list) and all(0 < count(n) <= trials for n in indices)
+                    and len(indices) == len(set(indices)))
+            failed[mode][arm] += len(indices)
+    require(len({n for group in runs.values() for n in group.values()}) == 1
+            and report["repeats_per_arm_per_profile"] == profile["attempts"] == trials * sum(runs["quota"].values())
+            and failed == profile["failed"] == report["failed"])
+
+
 def git_controls(row):
     alerts = row["alerts"]
     require(alerts and set(alerts) <= {*GIT.values(), "git-directory"})
@@ -149,17 +198,24 @@ def git_controls(row):
     require(total and sum(count(n) for n in row["associations"].values()) == total)
     arms = [row["arms"][a] for a in ARMS]
     links = row["associations"]
-    if set(links) <= {"unique-temporal-match", "ambiguous"} and links.get("unique-temporal-match"):
-        require(all(a["roles"] == {"gradle": total} and a["all_queries"] == alerts for a in arms))
+    if set(links) <= {"unique-temporal-match", "ambiguous"}:
+        # The time window identifies possible records, not the caller. Maven and
+        # Gradle can both start multiple Git processes within the same window.
+        gradle = all(a.get("roles") == {"gradle": total} and a["all_queries"] == alerts for a in arms)
+        if not gradle and all(a.get("stack_families", {}).get("groovy") == total and
+               {k: v.get("script_evaluation", 0) for k, v in a["stack_results"].items()} == alerts for a in arms):
+            if links.get("unique-temporal-match"):
+                yield "git-groovy", dict(queries=total, matched=links["unique-temporal-match"],
+                                         ambiguous=links.get("ambiguous", 0)), {}, alerts
+            else:
+                yield "git-ambiguous", dict(queries=total), {}, alerts
+            return
+        require(gradle)
         if links.get("ambiguous"):
-            yield "git-gradle-mixed", dict(queries=total, matched=links["unique-temporal-match"],
+            yield "git-gradle-mixed", dict(queries=total, matched=links.get("unique-temporal-match", 0),
                                            ambiguous=links["ambiguous"]), {}, alerts
         else:
             yield "git-gradle", dict(queries=total), {}, alerts
-    elif links == {"ambiguous": total}:
-        require(all(a["stack_families"]["groovy"] == total and
-                    {k: v.get("script_evaluation", 0) for k, v in a["stack_results"].items()} == alerts for a in arms))
-        yield "git-ambiguous", dict(queries=total), {}, alerts
     elif links == {"no-matching-observation": total}:
         require(all(set(a["recordings"]) == {"False"} and count(a["recordings"]["False"]) > 0
                     and not a["observations"] for a in arms))
@@ -196,6 +252,8 @@ def read(pointer, archive, track):
             observations = git_controls(row)
         else:
             require(doc["manifests"][app] == stamp)
+            if app == "jgit" and "profiles" in row:
+                verify_profiles(row, pointer.parents[1], raw)
             if app == "spring-boot":
                 track(gradle_output.DRIVER)
                 metrics = gradle_output.verified_metrics(row, pointer.parents[1], archive, meta, raw)
