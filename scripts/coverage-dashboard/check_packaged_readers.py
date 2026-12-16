@@ -71,6 +71,9 @@ def main():
         fields = {}
         for kind, value in (("config-field", "label\tmonthly report"),
                             ("expression-field", "column\treport date"),
+                            ("script-text", "monthlyReport.total\n"),
+                            ("jdbc-text", "jdbc:h2:mem:reports"),
+                            ("lookup-field", "java:comp/env/reports"),
                             ("derby-statement", "select count(*) from reports")):
             row = ["8", kind, value]
             fields[sha(encode(row))] = row + ["-"]

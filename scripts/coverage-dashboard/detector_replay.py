@@ -11,10 +11,12 @@ import tempfile
 from cohort_audit import digest, encode
 from coverage_data import valid_sha
 import detector_fields
+import detector_operands
 
 DRIVER = Path(__file__).with_name("ArchivedClassifiers.java")
 MAIN = "io.ohmyrasp.agent.backport.ArchivedClassifiers"
-KINDS = {"upload", "entity", "path", "read", "write", "naming", "type", "process-stack", "java-source"} | detector_fields.KINDS
+PRIVATE_KINDS = detector_fields.KINDS | detector_operands.KINDS
+KINDS = {"upload", "entity", "path", "read", "write", "naming", "type", "process-stack", "java-source"} | PRIVATE_KINDS
 SOURCES = {"control", "test-class", "archive-read", "test-resource", "archived-event", "compiler-source"}
 GAPS = {"unsupported", "incomplete", "missing", "shared", "mismatch"}
 RESULT = re.compile(r"-|[a-zA-Z0-9_]{1,160}")
@@ -82,7 +84,10 @@ def replay(java, jar, fixture, cases, rule, *, include_unassigned=False, sources
     matches = select(fixture, rule)
     inputs, rows = {}, {}
     # Verify the selection even if a damaged pack has lost all of its field rows.
-    resolved = detector_fields.resolve(fixture) if any(k.startswith("advisory/") for k in cases) else {}
+    resolved = {}
+    if any(k.startswith("advisory/") for k in cases):
+        resolved = detector_fields.resolve(fixture)
+        resolved.update(detector_operands.resolve(fixture))
     records = {name: extension["cases"][name] for name in cases}
     if include_unassigned and extension.get("unassigned"):
         records["unassigned"] = extension["unassigned"]
@@ -102,7 +107,7 @@ def replay(java, jar, fixture, cases, rule, *, include_unassigned=False, sources
             if sources is not None and source not in sources:
                 continue
             inputs[key] = extension["inputs"][key]
-            if inputs[key][1] in detector_fields.KINDS:
+            if inputs[key][1] in PRIVATE_KINDS:
                 if key not in resolved:
                     raise ValueError("Missing original field evidence")
                 inputs[key] = resolved[key]

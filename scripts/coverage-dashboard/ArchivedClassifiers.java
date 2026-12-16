@@ -73,6 +73,10 @@ public final class ArchivedClassifiers {
         }
         // The measured JAR may return either a nested or a top-level Finding.
         var finding = switch (kind) {
+            // Classification only. Never load an engine, JDBC driver or naming provider.
+            case "script-text" -> BackportDeserExpressionHooks.classifyScriptEval(text);
+            case "jdbc-text" -> BackportSqlHooks.classifyJdbcUrl(text);
+            case "lookup-field" -> BackportProcessNetworkHooks.classifyJndiLookup(text, "declared_lookup");
             case "java-source" -> BackportDeserExpressionHooks.classifyJavaCompilation("javac", text);
             case "write" -> BackportFileHooks.classifyFileWrite(text);
             case "upload" -> BackportFileHooks.classifyFileUpload(text);
@@ -90,7 +94,8 @@ public final class ArchivedClassifiers {
     public static void main(String[] args) throws Exception {
         Path jar = Path.of(args[0]).toRealPath();
         for (Class<?> type : new Class<?>[]{StreamTypeNames.class, HostReadPath.class, BackportFileHooks.class,
-                BackportRequestClassifier.class, BackportDeserExpressionHooks.class, BackportProcessNetworkHooks.class,
+                BackportRequestClassifier.class, BackportSqlHooks.class,
+                BackportDeserExpressionHooks.class, BackportProcessNetworkHooks.class,
                 HttpRequestView.class, RequestConfigPayloadRules.class, RequestExpressionRules.class,
                 SqlStatement.class, JdbcCodeLoadingRules.class}) {
             if (!jar.equals(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath())) {
