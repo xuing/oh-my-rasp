@@ -1,4 +1,4 @@
-"""Link independently checked controls to the selected full application run, without changing its verdict."""
+"""Link independent observations to the selected application run without changing its verdict."""
 import hashlib
 import json
 import math
@@ -14,6 +14,9 @@ REPORTS = ("application-diagnostics", "git-process-observations")
 # All text is owned by the view. Only measured numbers, never test parameters,
 # host names, commands or raw exception messages, are eligible for substitution.
 MESSAGES = {
+    "cxf-health": "Apache CXF 是开发 Web 服务的 Java 框架。上游测试用模拟请求直接调用服务。"
+                  "另在 Tomcat 10、Tomcat 11 和 Jetty 12 中，开关防护各发出 {requests} 次 HEAD 健康检查，"
+                  "全部返回 200，没有告警或拦截。带计数器的请求每次都只读取一次路径。",
     "local-resolution": "隔离复测时，两组都无法解析域名。将域名指向本机测试服务后，两组都通过。",
     "merge-tool": "单独复测时，两组都找不到合并工具。配置工具后，两组都在启动工具前按预期取消。",
     "concurrent-read": "并发读取测试各复测 {trials} 次，关闭防护时失败 {baseline} 次，开启后失败 {protected} 次。",
@@ -49,6 +52,7 @@ class Diagnostic(NamedTuple):
     alerts: dict
     previous: str | None = None
     previous_manifest: str | None = None
+    scope: str = "full"
 
 
 def pointers(archive, build):
@@ -105,6 +109,23 @@ def controls(name, row):
     elif name == "tika":
         require(count(row["packages"]) > 0 and SHA.fullmatch(row["input_sha256"]))
         yield "entity-reference", dict(environments=row["packages"]), {}, {"local-entity": 1}
+    elif name == "cxf":
+        require(row["scope"] == "components" and set(row["containers"]) == {"tomcat10", "tomcat11", "jetty12"})
+        requests = 0
+        for item in row["containers"].values():
+            require(SHA.fullmatch(item["plan"]) and SHA.fullmatch(item["report"]))
+            before, after = (item["arms"][arm] for arm in ARMS)
+            total = count(before["http_200"])
+            require(total > 0 and total == count(after["http_200"]))
+            for index, arm in enumerate((before, after)):
+                reads = arm["wrapped_reads"]
+                require(isinstance(reads, list) and 2 * len(reads) == total and all(count(n) == 1 for n in reads))
+                entries = arm["service_entries"]
+                require(isinstance(entries, list) and len(entries) == len(reads) + 1 and all(count(n) == 1 for n in entries))
+                require(count(arm["direct_reads"]) == 1 + index and count(arm["agent_starts"]) == index
+                        and arm["actions"] == [])
+            requests += total
+        yield "cxf-health", dict(requests=requests), {("block", "extra-call"): 1}, {}, None, None, "components"
     elif name == "jetty":
         require(row["scope"] == "components" and SHA.fullmatch(row["plan"]) and SHA.fullmatch(row["receipt"]))
         tests, headers = count(row["tests"]), count(row["headers"])
@@ -116,7 +137,7 @@ def controls(name, row):
                     and sum(count(n) for n in side["orders"].values()) == trials)
         metrics = dict(tests=tests, headers=headers, trials=trials, baseline=trials - before["passed"],
                        protected=trials - after["passed"])
-        yield "listener-repeat", metrics, {}, {}, row["previous"], row["previous_manifest"]
+        yield "listener-repeat", metrics, {}, {}, row["previous"], row["previous_manifest"], "components"
 
 
 def git_controls(row):
@@ -191,7 +212,7 @@ def store(db, reports):
     for report in reports:
         for item in report:
             key = "app-" + item.app
-            scope = "components" if item.previous else "full"
+            scope = item.scope
             # The two indexed arms, the selected attempt and the original failure or
             # alert counts must agree. Never borrow a control from a previous retry.
             valid = db.execute("""

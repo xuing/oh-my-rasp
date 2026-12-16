@@ -105,6 +105,39 @@ class DiagnosticTest(unittest.TestCase):
         self.publish(self.pointer, self.document)
         self.assertFalse(self.collect(invalid=1))
 
+    def test_live_cxf_health_does_not_clear_a_direct_dispatch_failure(self):
+        manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["cxf"],
+                                      selected_arms=list(controls.ARMS)))
+        observations = {
+            name: dict(plan="a" * 64, report="b" * 64, arms={
+                arm: dict(http_200=6, agent_starts=i, direct_reads=1+i, wrapped_reads=[1] * 3,
+                          service_entries=[1] * 4, actions=[]) for i, arm in enumerate(controls.ARMS)})
+            for name in ("tomcat10", "tomcat11", "jetty12")}
+        row = dict(run=RUN, scope="components", containers=observations)
+        doc = dict(self.document, applications={"cxf": row}, manifests={"cxf": manifest})
+        self.publish(self.pointer, doc)
+        failed = pair(verdict="command-failed", failed=1, failureCounts={"block": {"extra-call": 1}})
+        data = dict(default=BUILD, apps=["cxf"], updated=self.view["updated"],
+                    supplemental={BUILD: {"cxf": [failed]}})
+        phases = [(RUN, "cxf", a, 4, 5, 5-i, i, 0, i, 0, 0, 1, 1, None, manifest)
+                  for i, a in enumerate(controls.ARMS)]
+        for problem in ("extra-call", "timeout"):
+            failed["failureCounts"]["block"] = {problem: 1}
+            with closing(progress_store.build_database(data, phases=phases, diagnostics=self.collect())) as db:
+                item = progress_store.project(db)["scenarios"]["app-cxf"]
+                self.assertEqual(("changed", 0, 1), (item["status"], item["has_full"], item["has_partial"]))
+                self.assertEqual(problem == "extra-call", "各发出 18 次" in "".join(item["limitations"]))
+        arm = observations["jetty12"]["arms"]["block"]
+        for field, value in (("actions", ["log"]), ("wrapped_reads", [1, 2, 1]), ("http_200", 5),
+                             ("direct_reads", 1), ("service_entries", [1]), ("agent_starts", 0)):
+            old, arm[field] = arm[field], value
+            self.publish(self.pointer, doc)
+            self.assertFalse(self.collect(invalid=1))
+            arm[field] = old
+        del observations["tomcat10"]
+        self.publish(self.pointer, doc)
+        self.assertFalse(self.collect(invalid=1))
+
     def test_listener_repetition_needs_both_comparisons_and_never_promotes_a_subset(self):
         earlier = "20261211T105500Z-000000000002"
         meta = dict(agent_sha256=BUILD, state="complete", selected_apps=["jetty"], selected_arms=list(controls.ARMS))
