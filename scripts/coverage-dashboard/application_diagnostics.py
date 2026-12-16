@@ -5,6 +5,7 @@ import math
 import re
 from typing import NamedTuple
 
+import database_diagnostics
 import gradle_output
 from alert_context import GIT, SOURCE_CHECKS
 from handoff_outcomes import RUN, SHA
@@ -32,6 +33,12 @@ MESSAGES = {
                       "{failures} 次断言失败都是因为另一个线程返回了“无需修改”。"
                       "核对了 {updates:,} 次更新，分支都指向预期提交。原测试没有记录线程返回值。",
     "database-start": "关闭防护时，测试日志记录了 SQL Server 启动失败。另有 {ports} 项在容器启动前读取端口。",
+    "database-cache": "关闭防护时，SQL Server 在就绪前退出。首项失败的测试耗时约 {seconds} 秒，"
+                      "随后 {ports} 项在读取容器端口时失败，合计耗时 {later_ms:,} 毫秒。"
+                      "测试驱动在启动前就缓存容器，启动失败后，后续测试可能复用未就绪的容器。",
+    "database-order": "单独复测两个 SQL Server 测试类，每次 {tests} 项。先开启防护，通过 {block_passed} 项、"
+                      "失败 {block_failed} 项、跳过 {block_skipped} 项。再关闭防护，通过 {baseline_passed} 项、"
+                      "失败 {baseline_failed} 项、跳过 {baseline_skipped} 项。完整测试的结果单独保留。",
     "query-timing": "两次查询相隔 {baseline} 毫秒，期间垃圾回收暂停了约 {pause} 毫秒。"
                     "开启防护后相隔 {protected} 毫秒。默认缓存时间为 {delay} 毫秒，尚不能确认缓存是否因此过期。",
     "class-cache": "单独复测时，首次写入 {modules} 个模块的缓存触发了告警，重复读取没有新增告警。两组文件内容一致。",
@@ -326,6 +333,17 @@ def read(pointer, archive, track):
             observations = git_controls(row)
         else:
             require(doc["manifests"][app] == stamp)
+            if app == "quartz":
+                if "sql_recheck" in row:
+                    rid, seal, metrics = database_diagnostics.reversed_order(
+                        row, pointer.parents[1], archive, meta, stamp, raw)
+                    result.append(Diagnostic(app, rid, seal, key, "database-order", metrics, {}, {},
+                                             scope="components", alternate=(run, stamp)))
+                if "jdbc_sequence" in row:
+                    _, _, failures, _ = next(controls(app, row))
+                    metrics = database_diagnostics.setup(row, pointer.parents[1], meta, raw)
+                    result.append(Diagnostic(app, run, stamp, key, "database-cache", metrics, failures, {}))
+                    continue
             if app == "jgit" and "profiles" in row:
                 verify_profiles(row, pointer.parents[1], raw)
                 if "diagnostic_updates" in row:
@@ -373,7 +391,23 @@ def store(db, reports):
             if valid != 2:
                 continue
             args = (key, item.run, scope)
-            if item.alternate:
+            if item.kind == "database-order":
+                original, seal = item.alternate
+                bound = db.execute("""
+                    SELECT COUNT(*) FROM experiments e JOIN phases p USING(run)
+                    WHERE e.scenario=? AND e.run=? AND e.verified AND e.selected AND e.scope='full'
+                      AND p.app=? AND p.manifest=? AND p.arm IN ('baseline','block')""",
+                    (key, original, item.app, seal)).fetchone()[0]
+                if bound != 2:
+                    continue
+                observed = {arm: (passed, failed, skipped) for arm, passed, failed, skipped in db.execute("""
+                    SELECT arm,passed,failed,skipped FROM phases
+                    WHERE run=? AND app=? AND arm IN ('baseline','block') AND event_count=0 AND blocks=0""",
+                    (item.run, item.app))}
+                if observed != {a: tuple(item.metrics[a + "_" + k] for k in ("passed", "failed", "skipped"))
+                                for a in ARMS}:
+                    continue
+            elif item.alternate:
                 run, stamp = item.alternate
                 # Both runs must still be current in their own scope. A later retry
                 # or an unverified phase cannot inherit the earlier explanation.
@@ -441,5 +475,7 @@ def project(db, groups):
         elif kind in MESSAGES:
             if kind == "local-http-suite":
                 groups[key]["localHttpRecheck"] = metrics
+            if kind == "database-cache":
+                metrics["seconds"] = round(metrics["start_ms"] / 1000, 1)
             if kind != "local-resolution" or "localHttpRecheck" not in groups[key]:
                 groups[key]["limitations"].append(MESSAGES[kind].format(**metrics))
