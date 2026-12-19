@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 func TestWriteErrorMapsDomainErrorsToTheErrorContract(t *testing.T) {
@@ -200,10 +200,10 @@ func TestConsoleErrorResponsesUseTheSharedEnvelope(t *testing.T) {
 }
 
 // Every failed sign-in gets the same answer, including an empty or malformed
-// email: those reach the store, which compares a dummy hash for them, so
-// neither the answer nor its timing tells which emails exist.
+// email: the store compares a dummy hash for those, so neither the answer
+// nor its timing tells which emails exist.
 func TestLoginFailuresAreIndistinguishable(t *testing.T) {
-	store := &loginCountingStore{Store: testMemoryStore(time.Now)}
+	store := testMemoryStore(time.Now)
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 	leaver, _ := client.createUser(t, "leaver@example.test", []control.Role{control.RoleViewer}, nil)
 	disabled := time.Now()
@@ -218,25 +218,18 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 		{"email": "", "password": "change-me"},
 		{"email": "not an email", "password": "change-me"},
 		{"email": "admin@ohmyrasp.local\u0000", "password": "change-me"},
-		{"email": "bad\u001bemail", "password": "change-me"},
+		{"email": "admin@ohmyrasp.local\u001b", "password": "change-me"},
+		{"email": "admin@ohmyrasp.local\ufffd", "password": "change-me"},
 	} {
-		before := store.logins
-		rec := client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, credentials)
-		assertErrorBody(t, rec, http.StatusUnauthorized, want)
-		if store.logins != before+1 {
-			t.Fatalf("login with %#v was answered before the store compared a password hash", credentials)
-		}
+		storetest.RequirePasswordCompared(t, fmt.Sprintf("sign-in with %#v", credentials), func() {
+			assertErrorBody(t, client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, credentials), http.StatusUnauthorized, want)
+		})
 	}
-}
-
-type loginCountingStore struct {
-	control.Store
-	logins int
-}
-
-func (s *loginCountingStore) Login(ctx context.Context, email string, password string) (control.Session, control.User, error) {
-	s.logins++
-	return s.Store.Login(ctx, email, password)
+	// Invalid UTF-8 reaches the store as U+FFFD, which names no account.
+	storetest.RequirePasswordCompared(t, "sign-in with invalid UTF-8", func() {
+		rec := client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, "{\"email\":\"admin@ohmyrasp.local\xff\",\"password\":\"change-me\"}")
+		assertErrorBody(t, rec, http.StatusUnauthorized, want)
+	})
 }
 
 func TestAgentRegistrationRequiresAnEnvironment(t *testing.T) {
