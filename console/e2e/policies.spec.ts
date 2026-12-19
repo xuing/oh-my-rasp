@@ -1,6 +1,8 @@
 import type { Request } from "@playwright/test";
 import { zListPolicyAssignmentHistoryResponse, zPreviewPolicyAssignmentResponse, zValidatePolicyRulesResponse } from "../src/api/gen/zod.gen";
 import { createPolicy } from "../src/api/gen/sdk.gen";
+import { signOut } from "./api";
+import { adminCredentials } from "./env";
 import { contract, expect, t, test } from "./fixtures";
 
 test("the seeded policy is listed with its owner and assignment", async ({ page, seed }) => {
@@ -282,6 +284,55 @@ test("a draft changed while offline is never shown as checked, and checks once b
   await page.context().setOffline(false);
   await expect(page.getByText(t.policies.allValid)).toBeVisible();
   await expect(saveVersion).toBeEnabled();
+});
+
+test("a check that fails after the save dialog opened holds its Save, and nothing is written", async ({ page, seed, api: client }) => {
+  const { data: policy } = await createPolicy({
+    client,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} held save`,
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+    },
+  });
+  const versions: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === `/api/v1/policies/${policy.id}/versions`) versions.push(request.url());
+  });
+  await page.clock.install();
+  await page.goto(`/policies/${policy.id}`);
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  const json = page.getByRole("textbox", { name: t.policies.viewJson });
+  await json.fill((await json.inputValue()).replace('"action": "block"', '"action": "log"'));
+  await expect(page.getByText(t.policies.allValid)).toBeVisible();
+  await page.getByRole("button", { name: t.policies.saveVersion }).click();
+  const dialog = page.getByRole("dialog", { name: t.policies.saveTitle });
+  await expect(dialog.getByRole("button", { name: t.policies.saveVersion })).toBeEnabled();
+
+  // From here every check fails. The session ends at the next background refresh and the same person signs in again,
+  // which checks every read anew, this draft's verdict included.
+  await page.route(/\/api\/v1\/policies\/validate$/, (route) => route.abort("failed"));
+  let ended = false;
+  await page.route(/\/api\/v1\/applications$/, (route) => {
+    if (ended || route.request().method() !== "GET") return route.continue();
+    ended = true;
+    return route.fulfill({ status: 401, json: { error: "unauthorized", message: "session ended" } });
+  });
+  await page.clock.fastForward("01:01");
+  const expired = page.getByRole("dialog", { name: t.auth.expiredTitle });
+  await expired.getByLabel(t.auth.password).fill(adminCredentials().password);
+  await expired.getByRole("button", { name: t.auth.signIn }).click();
+  await expect(expired).toBeHidden();
+  const renewed = await page.evaluate(() => (JSON.parse(localStorage.getItem("ohmyrasp.session") ?? "{}") as { token?: string }).token);
+  try {
+    await expect(dialog.getByRole("button", { name: t.policies.saveVersion })).toBeDisabled();
+    await dialog.getByRole("button", { name: t.policies.saveVersion }).click({ force: true });
+    expect(versions).toEqual([]);
+  } finally {
+    // The session this test signed in again is not the stored one teardown ends.
+    if (renewed) await signOut(renewed);
+  }
 });
 
 test("an earlier organization default is listed and restoring it asks first", async ({ page, seed }) => {

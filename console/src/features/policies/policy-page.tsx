@@ -392,24 +392,25 @@ function DraftEditor({
   const validation = useQuery({
     ...postReadOptions("validatePolicyRules", validatePolicyRules, { rules: debounced.value }),
     enabled: evaluates && debounced.value.length > 0,
+    // A draft's verdict does not age: it is checked again only when a write invalidates it or the operator retries.
+    staleTime: Infinity,
   });
-  // Only an answer for this exact draft counts (the query key is the draft): no previous draft's result stands in
-  // while a check waits, a refetch of this draft keeps its answer, and a check that cannot run (offline) has failed.
+  // Only the latest check of this exact draft counts (the query key is the draft). One still out is checking, and one
+  // that failed or cannot run (offline) has failed, even when an earlier check of the same draft passed: the answer
+  // TanStack keeps from that check is not this one's.
   const verdict: Verdict = unparsed
     ? { kind: "unparsed" }
     : rules.length === 0
       ? { kind: "empty" }
       : !evaluates
         ? { kind: "unchecked" }
-        : !debounced.settled
+        : !debounced.settled || validation.isFetching
           ? { kind: "checking" }
-          : validation.data
-            ? checked(splitProblems(validation.data))
-            : validation.isFetching
-              ? { kind: "checking" }
-              : validation.isError || validation.isPaused
-                ? { kind: "failed" }
-                : { kind: "checking" };
+          : validation.isError || validation.isPaused
+            ? { kind: "failed" }
+            : validation.data
+              ? checked(splitProblems(validation.data))
+              : { kind: "checking" };
   const problems = verdict.kind === "problems" ? verdict : { byRule: [], overall: [] };
   const problemsFor = (index: number) => problems.byRule.filter((problem) => problem.index === index);
   const indexOf = new Map(rules.map((entry, index) => [entry.key, index]));

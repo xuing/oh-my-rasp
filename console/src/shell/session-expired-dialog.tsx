@@ -35,6 +35,7 @@ function SignInAgain() {
   return (
     <DialogContent
       dismissible={false}
+      busy={signIn.isPending}
       title={t.auth.expiredTitle}
       description={t.auth.expiredBody(email)}
       footer={
