@@ -163,6 +163,8 @@ When `cloud.usable()` is true (`enabled = true` with non-empty `backend_url`, `a
 - **One daemon per control and buffer directory.** Running multiple daemon instances against the same control file or the same `buffer.dir` is not supported: each instance expects sole ownership of its cursor, WAL outbox segments, and persisted agent identity.
 - **The upload schema cannot say "assigned, but refused".** When the daemon refuses a cloud policy that would make the control file larger than the agents read, it reports the version that is installed (in `/api/stats` and in the uploaded events), not the assignment it refused. The refusal is visible locally, in `control_status.write_refused`, and not to the cloud.
 
+- **The rules budget is a compact-JSON budget, not a control-file guarantee.** The API accepts up to `524288` compact bytes of rules, and the daemon writes the policy into `control.json` as a JSON string, which escapes every `"` and `\` of it once more. The document the agents read (`1048576` bytes at most) therefore holds the policy's length, plus one for each `"` and `\` in it, plus the rest of the file, and the rest of the file is about `6 KiB` for a host with 40 algorithm switches, 20 custom rules and a decision-model projection. A policy made mostly of quotes and backslashes can exceed it; the daemon then keeps the previous document, reports `control_write_refused`, and keeps reporting the policy that is installed. The agents read `policy` only as a string, so embedding the document as JSON is not an option for the daemon alone.
+
 ## Module Map
 
 | File | Responsibility |
