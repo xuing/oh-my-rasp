@@ -59,8 +59,9 @@ fn rules_costing(cost: usize) -> String {
 /// exactly what the API reserves for that. It is the recorded active answer
 /// (`api/internal/httpapi/testdata/agent_contract/policy_active.json`) with what the API's
 /// envelope test serves besides (a 20-byte policy id, the widest version and timestamps, the
-/// default decision model) and an allowlist entry an operator stored, as long as the rest of the
-/// reservation.
+/// default decision model, which an operator enabled on every semantic hook, so the agents'
+/// projection of it is the reference host's) and an allowlist entry an operator stored, as long
+/// as the rest of the reservation.
 fn served_document(rules: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../api/internal/httpapi/testdata/agent_contract/policy_active.json");
@@ -73,7 +74,7 @@ fn served_document(rules: &str) -> String {
     body["config"]["decision_model"] = json!({
         "api_key_configured": false,
         "block_threshold": 0.85,
-        "enabled": false,
+        "enabled": true,
         "enabled_hooks": crate::decision::SEMANTIC_HOOKS,
         "endpoint": "https://api.typesafe.ai/v1/systemone",
         "fail_mode": "open",
@@ -121,17 +122,19 @@ fn documents_at_budget() -> Vec<(&'static str, String)> {
     let api = Path::new(env!("CARGO_MANIFEST_DIR")).join(API_SERVED_POLICY_AT_BUDGET);
     match std::fs::read_to_string(&api) {
         Ok(text) => documents.push(("served by the API's boundary test", text)),
-        Err(_) => eprintln!(
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => eprintln!(
             "{} is not there yet: only the derived document is replayed",
             api.display()
         ),
+        Err(err) => panic!("reading {}: {err}", api.display()),
     }
     documents
 }
 
 /// A document served at the budget installs on the reference host through the pull and install
-/// path the daemon runs (the decision broker attached), the control file stays within what the
-/// agents read, and a restart reads the same policy back as installed.
+/// path the daemon runs (the decision broker attached, its evaluate endpoint bound), the agents
+/// get the decision model the document serves, the control file stays within what they read,
+/// and a restart reads the same policy back as installed.
 #[tokio::test]
 async fn a_policy_served_at_the_budget_installs_on_the_reference_host_and_survives_a_restart() {
     for (origin, served) in documents_at_budget() {
@@ -149,7 +152,9 @@ async fn a_policy_served_at_the_budget_installs_on_the_reference_host_and_surviv
         let dir = tempfile::tempdir().unwrap();
         let (path, controller) = crate::contract_tests::reference_host(dir.path());
         let controller = Arc::new(controller);
-        controller.attach_decision_broker(Arc::new(crate::decision::DecisionBroker::disabled()));
+        let broker = crate::decision::DecisionBroker::disabled();
+        broker.set_bound_addr("127.0.0.1:9".parse().unwrap());
+        controller.attach_decision_broker(Arc::new(broker));
         queue_policy(&mock, std::slice::from_ref(&served));
         {
             let (mut control, _shipper, _outbox, _status) =
@@ -162,11 +167,23 @@ async fn a_policy_served_at_the_budget_installs_on_the_reference_host_and_surviv
                 controller.status()
             );
         }
-        let written = std::fs::metadata(&path).unwrap().len() as usize;
+        let written = std::fs::read(&path).unwrap();
         assert!(
-            written <= MAX_CONTROL_BYTES,
-            "{origin}: the control file is {written} bytes"
+            written.len() <= MAX_CONTROL_BYTES,
+            "{origin}: the control file is {} bytes",
+            written.len()
         );
+        let served_model =
+            serde_json::from_str::<Value>(&served).unwrap()["config"]["decision_model"].clone();
+        let projection =
+            serde_json::from_slice::<Value>(&written).unwrap()["decision_model"].clone();
+        assert_eq!(projection["enabled"], served_model["enabled"], "{origin}");
+        if served_model["enabled"] == true {
+            assert_eq!(
+                projection["enabled_hooks"], served_model["enabled_hooks"],
+                "{origin}"
+            );
+        }
 
         drop(controller);
         let restarted = Controller::load_or_init(&path, Mode::Monitor).unwrap();
