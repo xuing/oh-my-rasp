@@ -12,7 +12,7 @@
 | Lease-based background workers and webhook SSRF guard | [alert_delivery_worker.go](../../api/internal/httpapi/alert_delivery_worker.go), [event_outbox_worker.go](../../api/internal/httpapi/event_outbox_worker.go) |
 | Serialized schema migrations | [migrations.go](../../api/internal/storage/migrations/migrations.go), [036_add_worker_leases.sql](../../api/internal/storage/migrations/postgres/036_add_worker_leases.sql), [008_replace_rule_overhead_rollups.sql](../../api/internal/storage/migrations/clickhouse/008_replace_rule_overhead_rollups.sql) |
 | Low-cardinality Prometheus exposition | [metrics.go](../../api/internal/httpapi/metrics.go) |
-| Generated Console TypeScript API types and RBAC matrix | [api-types.gen.ts](../../console/src/lib/api-types.gen.ts), [gen-api-types.ts](../../console/scripts/gen-api-types.ts), [rbac.ts](../../console/src/lib/rbac.ts), [rbac-parity.ts](../../console/scripts/rbac-parity.ts) |
+| Console API client generated from the contract (capabilities come from `GET /me`, so the console keeps no copy of the role matrix) | [openapi-ts.config.ts](../../console/openapi-ts.config.ts), [check-clean.ts](../../console/scripts/check-clean.ts), [me.ts](../../console/src/api/me.ts) |
 | Helm deployment and nginx proxy | [api-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/api-deployment.yaml), [web-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/web-deployment.yaml), [default.conf.template](../../console/nginx/default.conf.template) |
 
 ## Failure semantics and design contracts
