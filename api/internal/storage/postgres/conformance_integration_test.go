@@ -43,3 +43,8 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 		}
 	})
 }
+
+func TestPostgresStoreOrganizationsKeepTheirAgents(t *testing.T) {
+	store, adminID := openFreshStore(t)
+	storetest.OrganizationsKeepTheirAgents(t, store, inOrganization(t, store, "org_other"), adminID)
+}

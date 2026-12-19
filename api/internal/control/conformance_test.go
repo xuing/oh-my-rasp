@@ -34,3 +34,7 @@ func TestMemoryStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 	store := control.NewMemoryStore(time.Now)
 	storetest.InconsistentAssignmentsAreUnavailable(t, store, "usr_admin", store.EmptyPolicyVersion)
 }
+
+func TestMemoryStoreOrganizationsKeepTheirAgents(t *testing.T) {
+	storetest.OrganizationsKeepTheirAgents(t, control.NewMemoryStore(time.Now), control.NewMemoryStore(time.Now), "usr_admin")
+}

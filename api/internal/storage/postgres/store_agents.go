@@ -369,9 +369,9 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	if err := tx.QueryRowContext(ctx, `
 		SELECT secret_hash
 		FROM applications
-		WHERE id = $1 AND deleted_at IS NULL
+		WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL
 		FOR SHARE
-	`, appID).Scan(&storedSecretHash); err != nil {
+	`, appID, s.organizationID).Scan(&storedSecretHash); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.Agent{}, control.ErrUnauthorized
 		}
@@ -424,8 +424,8 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT secret_hash
 		FROM applications
-		WHERE id = $1 AND deleted_at IS NULL
-	`, appID).Scan(&storedSecretHash); err != nil {
+		WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL
+	`, appID, s.organizationID).Scan(&storedSecretHash); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.ErrUnauthorized
 		}
@@ -451,10 +451,10 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 		var agentAppID string
 		var agentEnvID string
 		if err := s.db.QueryRowContext(ctx, `
-			SELECT application_id, environment_id
-			FROM agents
-			WHERE id = $1
-		`, agentID).Scan(&agentAppID, &agentEnvID); err != nil {
+			SELECT g.application_id, g.environment_id
+			FROM agents g JOIN applications a ON a.id = g.application_id
+			WHERE g.id = $1 AND a.organization_id = $2 AND a.deleted_at IS NULL
+		`, agentID, s.organizationID).Scan(&agentAppID, &agentEnvID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return control.ErrAgentNotFound
 			}
@@ -499,10 +499,10 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 			updated_at = $3,
 			labels = CASE WHEN $4::jsonb IS NULL THEN g.labels ELSE COALESCE(g.labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb) END
 		FROM applications a
-		WHERE g.id = $1 AND a.id = g.application_id AND a.deleted_at IS NULL
+		WHERE g.id = $1 AND a.id = g.application_id AND a.organization_id = $5 AND a.deleted_at IS NULL
 		RETURNING g.id, g.application_id, g.environment_id, g.hostname, COALESCE(g.alias, ''), g.runtime, g.version, g.status, g.last_seen_at,
 			g.created_at, g.ignored_at, COALESCE(g.labels->'runtime_state', 'null'::jsonb)::text
-	`, agentID, status, s.now().UTC(), stateJSON))
+	`, agentID, status, s.now().UTC(), stateJSON, s.organizationID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.Agent{}, control.ErrAgentNotFound
 	}
@@ -535,8 +535,8 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Age
 	err = tx.QueryRowContext(ctx, `
 		SELECT g.application_id, g.environment_id
 		FROM agents g JOIN applications a ON a.id = g.application_id
-		WHERE g.id = $1 AND a.deleted_at IS NULL
-	`, agentID).Scan(&appID, &envID)
+		WHERE g.id = $1 AND a.organization_id = $2 AND a.deleted_at IS NULL
+	`, agentID, s.organizationID).Scan(&appID, &envID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.AgentPolicy{}, control.ErrAgentNotFound
 	}
@@ -570,7 +570,10 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Age
 
 func (s *Store) agentEnvironmentID(ctx context.Context, agentID string) (string, error) {
 	var environmentID string
-	if err := s.db.QueryRowContext(ctx, `SELECT environment_id FROM agents WHERE id = $1`, agentID).Scan(&environmentID); err != nil {
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT g.environment_id FROM agents g JOIN applications a ON a.id = g.application_id
+		WHERE g.id = $1 AND a.organization_id = $2 AND a.deleted_at IS NULL
+	`, agentID, s.organizationID).Scan(&environmentID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", control.ErrNotFound
 		}
