@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Rule } from "@/api/gen/types.gen";
-import { diffRules, fromDraft, hasChanges, normalizeRule, ruleProblems, splitPredicateField, toDraft } from "./rules.ts";
+import { diffRules, fromDraft, hasChanges, normalizeRule, splitPredicateField, splitProblems, toDraft } from "./rules.ts";
 
 const rule = (overrides: Partial<Rule> = {}): Rule => ({
   id: "rul_1",
@@ -53,21 +53,33 @@ test("a duplicated rule that kept its id counts as added", () => {
   assert.deepEqual(diffRules(base, [normalizeRule(base[0]!), normalizeRule(base[0]!)]), { added: 1, removed: 0, changed: 0, reordered: false });
 });
 
-test("server problems split into the rule index and the member they point at", () => {
-  const problems = ruleProblems([
-    { path: "/rules/3/expression", code: "invalid", message: "" },
-    { path: "/rules/0/when/2/value", code: "required", message: "" },
-    { path: "/rules/1", code: "invalid", message: "" },
-    { path: "/note", code: "too_long", message: "" },
-  ]);
+test("server problems split into the rule they point into and the rules as a whole", () => {
+  const { byRule, overall } = splitProblems({
+    valid: false,
+    problems: [
+      { path: "/rules/3/expression", code: "invalid", message: "" },
+      { path: "/rules/0/when/2/value", code: "required", message: "" },
+      { path: "/rules/1", code: "invalid", message: "" },
+      { path: "/rules", code: "too_long", message: "" },
+    ],
+  });
   assert.deepEqual(
-    problems.map(({ index, field }) => [index, field]),
+    byRule.map(({ index, field }) => [index, field]),
     [
       [3, "expression"],
       [0, "when.2.value"],
       [1, ""],
     ],
   );
+  assert.deepEqual(
+    overall.map(({ path, code }) => [path, code]),
+    [["/rules", "too_long"]],
+  );
+});
+
+test("an invalid verdict with no problems is still a problem, and a valid one with none is clean", () => {
+  assert.deepEqual(splitProblems({ valid: false, problems: [] }).overall.length, 1);
+  assert.deepEqual(splitProblems({ valid: true, problems: [] }), { byRule: [], overall: [] });
 });
 
 test("header and param predicate fields split into the prefix and the name", () => {

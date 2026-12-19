@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useEffectEvent, useId, useMemo, useState } f
 import { type Control, Controller, type FieldPath, get, useController, useForm, useFormState, useWatch } from "react-hook-form";
 import { toast } from "@/ui/toaster";
 import { z } from "zod";
-import { ApiError, errorMessage, isStale } from "@/api/errors";
+import { ApiError, errorMessage, fieldMessage, isStale } from "@/api/errors";
 import { updateApplicationSettings, updateEnvironmentSettings } from "@/api/gen/sdk.gen";
 import type { DecisionModelInput, ScopeSettings, ScopeSettingsPatch, SettingSource } from "@/api/gen/types.gen";
 import { zAllowlistEntry, zDecisionModelInput, zHardeningMode, zOutsideRequestAction } from "@/api/gen/zod.gen";
@@ -175,10 +175,9 @@ export function SettingsForm({
           return;
         }
         if (!(error instanceof ApiError)) return;
-        const messages: Record<string, string> = t.errors.field;
         for (const field of error.fields) {
           const name = formField(field.path);
-          if (name) form.setError(name as FieldPath<FormValues>, { type: "server", message: messages[field.code] ?? t.errors.field.invalid });
+          if (name) form.setError(name as FieldPath<FormValues>, { type: "server", message: fieldMessage(t, field) });
         }
       },
     },

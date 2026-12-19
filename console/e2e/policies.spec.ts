@@ -66,3 +66,63 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await expect(page.getByRole("heading", { name: t.policies.version(2) })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: rule })).toBeVisible();
 });
+
+test("JSON edits are the draft, and text that is not rules holds Save and asks before the table drops it", async ({ page, seed }) => {
+  await page.goto(`/policies/${seed.policy.id}`);
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  const json = page.getByRole("textbox", { name: t.policies.viewJson });
+  const logged = (await json.inputValue()).replace('"action": "block"', '"action": "log"');
+  const saveVersion = page.getByRole("button", { name: t.policies.saveVersion });
+
+  // No apply step: the text that reads as rules is what Save would send.
+  await json.fill(logged);
+  await expect(page.getByText(t.policies.changed(1))).toBeVisible();
+  await expect(page.getByText(t.policies.allValid)).toBeVisible();
+  await expect(saveVersion).toBeEnabled();
+
+  await json.fill(`${logged},`);
+  await expect(page.getByText(t.policies.jsonInvalid)).toBeVisible();
+  await expect(page.getByText(t.policies.jsonPending)).toBeVisible();
+  await expect(saveVersion).toBeDisabled();
+
+  const discard = page.getByRole("dialog", { name: t.common.discardTitle });
+  await page.getByRole("radio", { name: t.policies.viewTable }).click();
+  await discard.getByRole("button", { name: t.common.cancel }).click();
+  await expect(json).toHaveValue(`${logged},`);
+  await page.getByRole("radio", { name: t.policies.viewTable }).click();
+  await discard.getByRole("button", { name: t.common.discard }).click();
+  await expect(page.getByText(t.policies.changed(1))).toBeVisible();
+  await expect(saveVersion).toBeEnabled();
+});
+
+test("a problem with the rules as a whole holds Save, and a check that fails offers a retry", async ({ page, seed }) => {
+  let answer: "whole-set" | "fail" | "pass" = "whole-set";
+  await page.route(/\/api\/v1\/policies\/validate$/, (route) =>
+    answer === "whole-set"
+      ? route.fulfill({ json: { valid: false, problems: [{ path: "/rules", code: "too_long", message: "is too long when encoded" }] } })
+      : answer === "fail"
+        ? route.abort("failed")
+        : route.continue(),
+  );
+  await page.goto(`/policies/${seed.policy.id}`);
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  const json = page.getByRole("textbox", { name: t.policies.viewJson });
+  const logged = (await json.inputValue()).replace('"action": "block"', '"action": "log"');
+  const saveVersion = page.getByRole("button", { name: t.policies.saveVersion });
+
+  await json.fill(logged);
+  await expect(page.getByText(`${t.policies.wholeSet} ${t.errors.field.too_long}`)).toBeVisible();
+  await expect(page.getByText(t.policies.problemCount(1))).toBeVisible();
+  await expect(saveVersion).toBeDisabled();
+
+  answer = "fail";
+  await json.fill(logged.replace('"action": "log"', '"action": "ignore"'));
+  await expect(page.getByText(t.policies.checkFailed)).toBeVisible({ timeout: 15_000 });
+  await expect(saveVersion).toBeDisabled();
+  answer = "pass";
+  await page.getByRole("button", { name: t.common.retry }).click();
+  await expect(page.getByText(t.policies.allValid)).toBeVisible();
+  await expect(saveVersion).toBeEnabled();
+});

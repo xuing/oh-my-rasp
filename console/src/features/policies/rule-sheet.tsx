@@ -7,6 +7,7 @@ import { z } from "zod";
 import { listPolicyAlgorithmsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { RuleInput } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
+import { fieldMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
 import { Button } from "@/ui/button";
@@ -206,9 +207,8 @@ function RuleEditor({
 
   const problems = JSON.stringify(mode.kind === "edit" ? mode.problems.map(({ field, problem }) => [field, problem.code]) : []);
   useEffect(() => {
-    const messages: Record<string, string> = t.errors.field;
     for (const [field, code] of JSON.parse(problems) as [string, string][]) {
-      form.setError((field || "root") as Parameters<typeof form.setError>[0], { type: "server", message: messages[code] ?? t.errors.field.invalid });
+      form.setError((field || "root") as Parameters<typeof form.setError>[0], { type: "server", message: fieldMessage(t, { code }) });
     }
   }, [problems, form, t]);
 

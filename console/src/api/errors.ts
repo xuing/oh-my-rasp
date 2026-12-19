@@ -121,6 +121,11 @@ export function errorMessage(error: unknown, t: Catalog, overrides?: ErrorOverri
  */
 export function fieldErrorMap(error: unknown, t: Catalog): Record<string, string> {
   if (!(error instanceof ApiError)) return {};
+  return Object.fromEntries(error.fields.map((field) => [field.path.replace(/^\//, "").replaceAll("/", "."), fieldMessage(t, field)]));
+}
+
+/** What a field problem's code says to the reader; a code the console does not know reads as a generic "not valid". */
+export function fieldMessage(t: Catalog, { code }: { code: string }): string {
   const messages: Record<string, string> = t.errors.field;
-  return Object.fromEntries(error.fields.map((field) => [field.path.replace(/^\//, "").replaceAll("/", "."), messages[field.code] ?? t.errors.field.invalid]));
+  return messages[code] ?? t.errors.field.invalid;
 }

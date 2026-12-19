@@ -5,11 +5,12 @@ import { useMemo, useState } from "react";
 import { toast } from "@/ui/toaster";
 import { getPolicyOptions, getPolicyVersionOptions, restorePolicyDefaultsMutation, updatePolicyMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { validatePolicyRules } from "@/api/gen/sdk.gen";
-import type { Policy, PolicyVersion, RuleInput } from "@/api/gen/types.gen";
+import type { FieldError, Policy, PolicyVersion, RuleInput } from "@/api/gen/types.gen";
 import { actorName } from "@/api/actor";
 import { useMe } from "@/api/me";
 import { postReadOptions } from "@/api/post-read";
 import { useAction } from "@/api/use-action";
+import { fieldMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { useDebounced } from "@/lib/use-debounced";
@@ -28,8 +29,8 @@ import { RelativeTime } from "@/ui/time";
 import { PolicyDetailsDialog } from "./policy-details-dialog";
 import { OwnerLabel, rolloutText, RuleActionBadge, RuleSeverity, scopeName } from "./presentation";
 import { RuleSheet, type RuleSheetMode } from "./rule-sheet";
-import { RulesJson } from "./rules-json";
-import { type DraftRule, diffRules, fromDraft, hasChanges, normalizeRule, type RuleDiff, ruleProblems, toDraft } from "./rules";
+import { formatRules, parseRules, RulesJson } from "./rules-json";
+import { type DraftRule, diffRules, fromDraft, hasChanges, normalizeRule, type RuleDiff, type RuleProblem, splitProblems, toDraft } from "./rules";
 import { SaveVersionDialog } from "./save-version-dialog";
 
 const route = getRouteApi("/_app/policies/$policyId");
@@ -336,6 +337,19 @@ function ChangeSummary({ diff }: { diff: RuleDiff }) {
 
 const newKey = () => crypto.randomUUID();
 
+/**
+ * Where the draft stands with the server's rule check. Save is offered from valid, or from unchecked when the reader
+ * cannot evaluate rules (the save itself is checked); never while the JSON view holds text that does not parse.
+ */
+type Verdict =
+  | { kind: "empty" }
+  | { kind: "unparsed" }
+  | { kind: "unchecked" }
+  | { kind: "checking" }
+  | { kind: "failed" }
+  | { kind: "problems"; byRule: RuleProblem[]; overall: FieldError[] }
+  | { kind: "valid" };
+
 function DraftEditor({
   policy,
   base,
@@ -351,25 +365,43 @@ function DraftEditor({
 }) {
   const { t } = useI18n();
   const { can } = useMe();
-  const [view, setView] = useState<"table" | "json">("table");
+  const evaluates = can("policies:evaluate");
+  // The JSON view's text while it is open; the table view shows the draft itself.
+  const [json, setJson] = useState<string | null>(null);
+  const [discardingJson, setDiscardingJson] = useState(false);
   const [sheet, setSheet] = useState<{ mode: RuleSheetMode; index?: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const inputs = fromDraft(rules);
   const diff = diffRules(base.rules, inputs);
   const dirty = hasChanges(diff);
+  const parsed = json === null ? undefined : parseRules(json);
+  const unparsed = parsed !== undefined && "error" in parsed;
 
   const debounced = useDebounced(inputs, 400);
   const validation = useQuery({
     ...postReadOptions("validatePolicyRules", validatePolicyRules, { rules: debounced.value }),
-    enabled: can("policies:evaluate") && debounced.value.length > 0,
+    enabled: evaluates && debounced.value.length > 0,
     placeholderData: keepPreviousData,
   });
-  const problems = debounced.settled && validation.data ? ruleProblems(validation.data.problems) : [];
-  const problemsFor = (index: number) => problems.filter((problem) => problem.index === index);
+  const verdict: Verdict = unparsed
+    ? { kind: "unparsed" }
+    : rules.length === 0
+      ? { kind: "empty" }
+      : !evaluates
+        ? { kind: "unchecked" }
+        : !debounced.settled || validation.isFetching
+          ? { kind: "checking" }
+          : validation.isError
+            ? { kind: "failed" }
+            : validation.data
+              ? checked(splitProblems(validation.data))
+              : { kind: "checking" };
+  const problems = verdict.kind === "problems" ? verdict : { byRule: [], overall: [] };
+  const problemsFor = (index: number) => problems.byRule.filter((problem) => problem.index === index);
   const indexOf = new Map(rules.map((entry, index) => [entry.key, index]));
-  const checking = !debounced.settled || validation.isFetching;
+  const canSave = dirty && (verdict.kind === "valid" || verdict.kind === "unchecked");
 
-  const guard = useDiscardGuard(dirty, { busy: saving, description: t.policies.leaveBody });
+  const guard = useDiscardGuard(dirty || unparsed, { busy: saving, description: t.policies.leaveBody });
 
   const replace = (index: number, rule: RuleInput) => onChange(rules.map((entry, position) => (position === index ? { ...entry, rule } : entry)));
   const remove = (index: number) => onChange(rules.filter((_, position) => position !== index));
@@ -378,6 +410,27 @@ function DraftEditor({
     if (!source) return;
     const { id: _id, ...copy } = source.rule;
     onChange([...rules.slice(0, index + 1), { key: newKey(), rule: { ...copy, name: `${copy.name} ${t.policies.copySuffix}` } }, ...rules.slice(index + 1)]);
+  };
+  const editJson = (text: string) => {
+    setJson(text);
+    const next = parseRules(text);
+    if ("error" in next) return;
+    // A rule keeps its table row by id; a second copy of one id is a new row.
+    const byId = new Map(rules.map((entry) => [entry.rule.id, entry.key]));
+    const used = new Set<string>();
+    onChange(
+      next.rules.map((rule) => {
+        const kept = rule.id === undefined ? undefined : byId.get(rule.id);
+        const key = kept !== undefined && !used.has(kept) ? kept : newKey();
+        used.add(key);
+        return { key, rule };
+      }),
+    );
+  };
+  const showView = (view: "table" | "json") => {
+    if (view === "json") setJson(formatRules(inputs));
+    else if (unparsed) setDiscardingJson(true);
+    else setJson(null);
   };
 
   const columns: Column<DraftRule>[] = [
@@ -440,7 +493,7 @@ function DraftEditor({
           <Button size="sm" variant="ghost" onClick={() => guard.confirm(() => onDone())}>
             {t.policies.discard}
           </Button>
-          <Button size="sm" variant="primary" disabled={!dirty || checking || problems.length > 0 || rules.length === 0} onClick={() => setSaving(true)}>
+          <Button size="sm" variant="primary" disabled={!canSave} onClick={() => setSaving(true)}>
             {t.policies.saveVersion}
           </Button>
         </>
@@ -449,56 +502,55 @@ function DraftEditor({
       <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2.5">
         <Segmented
           label={t.policies.versions}
-          value={view}
-          onValueChange={setView}
+          value={json === null ? "table" : "json"}
+          onValueChange={showView}
           options={[
             { value: "table", label: t.policies.viewTable },
             { value: "json", label: t.policies.viewJson },
           ]}
         />
-        {view === "table" ? (
+        {json === null ? (
           <Button size="sm" onClick={() => setSheet({ mode: { kind: "new" } })}>
             <Plus />
             {t.policies.addRule}
           </Button>
         ) : null}
-        <p aria-live="polite" className="ml-auto text-xs">
-          {checking ? (
-            <span className="text-fg-muted">{t.policies.checking}</span>
-          ) : problems.length > 0 ? (
-            <span className="text-danger-text">{t.policies.problemCount(problems.length)}</span>
-          ) : validation.isSuccess ? (
-            <span className="text-accent-text">{t.policies.allValid}</span>
+        <div className="ml-auto flex items-center gap-2 text-xs">
+          <p aria-live="polite">
+            <VerdictText verdict={verdict} />
+          </p>
+          {verdict.kind === "failed" ? (
+            <Button size="sm" variant="ghost" onClick={() => void validation.refetch()}>
+              {t.common.retry}
+            </Button>
           ) : null}
-        </p>
+        </div>
       </div>
-      {validation.isError ? (
-        <Notice tone="danger" className="m-4">
-          {t.errors.unexpected}
-        </Notice>
-      ) : null}
-      {view === "table" ? (
-        <DataTable
-          label={t.policies.draftOf(base.version)}
-          columns={columns}
-          rows={rules}
-          getRowId={(entry) => entry.key}
-          onRowClick={(entry) => {
-            const index = indexOf.get(entry.key) ?? -1;
-            setSheet({ mode: { kind: "edit", rule: entry.rule, problems: problemsFor(index) }, index });
-          }}
-          empty={t.policies.noRules}
-        />
+      {json === null ? (
+        <>
+          {problems.overall.length > 0 ? (
+            <Notice tone="danger" className="m-4">
+              {problems.overall.map((problem) => (
+                <p key={`${problem.path}:${problem.code}`}>
+                  <span className="font-medium">{t.policies.wholeSet}</span> {fieldMessage(t, problem)}
+                </p>
+              ))}
+            </Notice>
+          ) : null}
+          <DataTable
+            label={t.policies.draftOf(base.version)}
+            columns={columns}
+            rows={rules}
+            getRowId={(entry) => entry.key}
+            onRowClick={(entry) => {
+              const index = indexOf.get(entry.key) ?? -1;
+              setSheet({ mode: { kind: "edit", rule: entry.rule, problems: problemsFor(index) }, index });
+            }}
+            empty={t.policies.noRules}
+          />
+        </>
       ) : (
-        <RulesJson
-          rules={inputs}
-          problems={problems}
-          onApply={(next) => {
-            const byId = new Map(rules.map((entry) => [entry.rule.id, entry.key]));
-            onChange(next.map((rule) => ({ key: (rule.id && byId.get(rule.id)) || newKey(), rule })));
-            toast.success(t.policies.jsonApplied);
-          }}
-        />
+        <RulesJson text={json} onTextChange={editJson} parsed={parsed ?? { rules: inputs }} rules={inputs} problems={problems} />
       )}
       <RuleSheet
         mode={sheet?.mode ?? null}
@@ -510,9 +562,41 @@ function DraftEditor({
         }}
       />
       <SaveVersionDialog open={saving} onOpenChange={setSaving} policy={policy} rules={inputs} diff={diff} onSaved={(saved) => onDone(saved)} />
+      <ConfirmDialog
+        open={discardingJson}
+        onOpenChange={setDiscardingJson}
+        title={t.common.discardTitle}
+        description={t.policies.jsonDiscardBody}
+        confirmLabel={t.common.discard}
+        onConfirm={async () => setJson(null)}
+      />
       {guard.dialog}
     </Panel>
   );
+}
+
+function checked({ byRule, overall }: { byRule: RuleProblem[]; overall: FieldError[] }): Verdict {
+  return byRule.length + overall.length > 0 ? { kind: "problems", byRule, overall } : { kind: "valid" };
+}
+
+function VerdictText({ verdict }: { verdict: Verdict }) {
+  const { t } = useI18n();
+  switch (verdict.kind) {
+    case "empty":
+      return null;
+    case "unparsed":
+      return <span className="text-danger-text">{t.policies.jsonPending}</span>;
+    case "unchecked":
+      return <span className="text-fg-muted">{t.policies.checkedOnSave}</span>;
+    case "checking":
+      return <span className="text-fg-muted">{t.policies.checking}</span>;
+    case "failed":
+      return <span className="text-danger-text">{t.policies.checkFailed}</span>;
+    case "problems":
+      return <span className="text-danger-text">{t.policies.problemCount(verdict.byRule.length + verdict.overall.length)}</span>;
+    case "valid":
+      return <span className="text-accent-text">{t.policies.allValid}</span>;
+  }
 }
 
 function WhereItRuns({ policy }: { policy: Policy }) {

@@ -91,12 +91,20 @@ export type RuleProblem = { index: number; field: string; problem: FieldError };
 
 const pointer = /^\/rules\/(\d+)(?:\/(.*))?$/;
 
-export function ruleProblems(problems: readonly FieldError[]): RuleProblem[] {
-  return problems.flatMap((problem) => {
-    const match = pointer.exec(problem.path ?? "");
-    if (!match) return [];
-    return [{ index: Number(match[1]), field: (match[2] ?? "").replaceAll("/", "."), problem }];
-  });
+/**
+ * A validation's problems, split into those inside one rule and those about the rules as a whole (an encoded size, a
+ * count). A verdict of invalid with nothing to point at still counts as one whole-set problem, so it cannot read as valid.
+ */
+export function splitProblems({ valid, problems }: { valid: boolean; problems: readonly FieldError[] }): { byRule: RuleProblem[]; overall: FieldError[] } {
+  const byRule: RuleProblem[] = [];
+  const overall: FieldError[] = [];
+  for (const problem of problems) {
+    const match = pointer.exec(problem.path);
+    if (match) byRule.push({ index: Number(match[1]), field: (match[2] ?? "").replaceAll("/", "."), problem });
+    else overall.push(problem);
+  }
+  if (!valid && problems.length === 0) overall.push({ path: "/rules", code: "invalid", message: "" });
+  return { byRule, overall };
 }
 
 /** A predicate field as the editor shows it: the field, or a header/param prefix with the name after it. */
