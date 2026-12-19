@@ -32,6 +32,11 @@ func TestPostgresStoreBrowsesEventsNewestFirst(t *testing.T) {
 	storetest.EventsBrowseNewestFirst(t, store, adminID)
 }
 
+func TestPostgresStoreEventFiltersSelectByOwnerAndDimension(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventFiltersSelectByOwnerAndDimension(t, store, adminID)
+}
+
 func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
 	store, adminID := openIsolatedStore(t, time.Now)
 	storetest.EventFacetsCountWhatTheListSelects(t, store, adminID)

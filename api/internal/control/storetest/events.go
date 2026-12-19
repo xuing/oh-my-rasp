@@ -738,3 +738,81 @@ func EventsKeepTheTimesStoresCanHold(t *testing.T, store control.Store, actorID 
 		t.Fatalf("expected a batch with an event in the year 10000 refused, got %v", err)
 	}
 }
+
+// EventFiltersSelectByOwnerAndDimension checks each owner and dimension
+// filter on a fixture of two applications, two environments with an agent
+// each, and policies and algorithms that cross them, so every filter is the
+// only thing separating the events it lists from the ones it leaves out. The
+// expected events are written out by hand; the counts follow from them.
+func EventFiltersSelectByOwnerAndDimension(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	first, other := newEventSource(t, store, actorID), newEventSource(t, store, actorID)
+	staging, err := store.CreateEnvironment(ctx, actorID, first.app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	if err != nil {
+		t.Fatalf("create environment: %v", err)
+	}
+	stagingAgent, err := store.RegisterAgent(ctx, first.app.ID, first.app.Secret, control.Agent{EnvironmentID: staging.ID, Hostname: "events-2", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+	second := eventSource{app: first.app, env: staging, agent: stagingAgent}
+	shared, own := control.NewID("pol"), control.NewID("pol")
+	fixtures := []struct {
+		source eventSource
+		event  control.SecurityEvent
+	}{
+		{first, control.SecurityEvent{PolicyID: shared, Algorithm: "sql_regex", Hook: "sql", Severity: "critical", Message: "production shared regex"}},
+		{first, control.SecurityEvent{PolicyID: own, Algorithm: "sql_regex", Hook: "sql", Severity: "high", Message: "production own regex"}},
+		{second, control.SecurityEvent{PolicyID: shared, Algorithm: "sql_tautology", Hook: "sql", Severity: "medium", Message: "staging shared tautology"}},
+		{second, control.SecurityEvent{Hook: "command", Severity: "low", Message: "staging unattributed"}},
+		{other, control.SecurityEvent{PolicyID: shared, Algorithm: "sql_regex", Hook: "sql", Severity: "info", Message: "other shared regex"}},
+	}
+	for _, fixture := range fixtures {
+		fixture.source.ingest(t, store, fixture.event)
+	}
+	for _, tc := range []struct {
+		name   string
+		filter control.EventFilter
+		want   []int
+	}{
+		{"one application", control.EventFilter{ApplicationID: first.app.ID}, []int{0, 1, 2, 3}},
+		{"the other application", control.EventFilter{ApplicationID: other.app.ID}, []int{4}},
+		{"one environment", control.EventFilter{ApplicationID: first.app.ID, EnvironmentID: staging.ID}, []int{2, 3}},
+		{"one agent", control.EventFilter{ApplicationID: first.app.ID, AgentID: first.agent.ID}, []int{0, 1}},
+		{"one policy", control.EventFilter{ApplicationID: first.app.ID, PolicyID: shared}, []int{0, 2}},
+		{"one algorithm", control.EventFilter{ApplicationID: first.app.ID, Algorithm: "sql_regex"}, []int{0, 1}},
+		{"a policy across applications", control.EventFilter{PolicyID: shared, Algorithm: "sql_regex"}, []int{0, 4}},
+		{"an environment of another application", control.EventFilter{ApplicationID: first.app.ID, EnvironmentID: other.env.ID}, nil},
+		{"an agent of another environment", control.EventFilter{EnvironmentID: staging.ID, AgentID: first.agent.ID}, nil},
+		{"an algorithm compared exactly", control.EventFilter{ApplicationID: first.app.ID, Algorithm: "SQL_REGEX"}, nil},
+	} {
+		want := control.EventFacets{Types: map[string]int{}, Severities: map[string]int{}, Actions: map[string]int{}, Hooks: map[string]int{}}
+		var messages []string
+		for _, i := range tc.want {
+			event := fixtures[i].event
+			messages = append(messages, event.Message)
+			want.Total++
+			want.Types["hook"]++
+			want.Severities[event.Severity]++
+			want.Actions["unknown"]++
+			want.Hooks[event.Hook]++
+		}
+		slices.Sort(messages)
+		var listed []string
+		for _, event := range listAll(t, store, ctx, tc.filter, control.MaxEventPageSize) {
+			listed = append(listed, event.Message)
+		}
+		slices.Sort(listed)
+		if !slices.Equal(listed, messages) {
+			t.Fatalf("%s: expected the list %v, got %v", tc.name, messages, listed)
+		}
+		facets, err := store.EventFacets(ctx, tc.filter)
+		if err != nil {
+			t.Fatalf("%s: facets: %v", tc.name, err)
+		}
+		if !sameFacets(facets, want) {
+			t.Fatalf("%s: facets\n got: %+v\nwant: %+v", tc.name, facets, want)
+		}
+	}
+}

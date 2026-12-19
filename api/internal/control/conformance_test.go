@@ -28,6 +28,10 @@ func TestMemoryStoreBrowsesEventsNewestFirst(t *testing.T) {
 	storetest.EventsBrowseNewestFirst(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
+func TestMemoryStoreEventFiltersSelectByOwnerAndDimension(t *testing.T) {
+	storetest.EventFiltersSelectByOwnerAndDimension(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
 func TestMemoryStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
 	storetest.EventFacetsCountWhatTheListSelects(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
