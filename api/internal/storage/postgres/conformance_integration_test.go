@@ -293,14 +293,14 @@ func TestPostgresStoreRuleOverheadNamesOnlyVisiblePolicies(t *testing.T) {
 func TestPostgresStoreFleet(t *testing.T) {
 	for name, check := range storetest.Fleet {
 		t.Run(name, func(t *testing.T) {
-			store, adminID := openFreshStore(t)
-			check(t, store, adminID)
+			store, admin := openScratchStore(t)
+			check(t, store, admin.UserID)
 		})
 	}
 }
 
 func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
-	store, adminID := openFreshStore(t)
+	store, admin := openScratchStore(t)
 	exec := func(statement string, args ...any) {
 		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
 			t.Fatal(err)
@@ -316,7 +316,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 			EXECUTE format('ALTER TABLE policy_assignments DROP CONSTRAINT %I', fk.conname);
 		END LOOP;
 	END $$`)
-	storetest.InconsistentAssignmentsAreUnavailable(t, store, adminID, map[string]storetest.Corruption{
+	storetest.InconsistentAssignmentsAreUnavailable(t, store, admin.UserID, map[string]storetest.Corruption{
 		"emptied": func(policyID string, version int) {
 			exec(`UPDATE policy_versions SET rules = '[]', rule_count = 0 WHERE policy_id = $1 AND version = $2`, policyID, version)
 		},
@@ -327,15 +327,15 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 }
 
 func TestPostgresStoreOrganizationsKeepTheirAgents(t *testing.T) {
-	store, adminID := openFreshStore(t)
-	storetest.OrganizationsKeepTheirAgents(t, store, inOrganization(t, store, "org_other"), adminID)
+	store, admin := openScratchStore(t)
+	storetest.OrganizationsKeepTheirAgents(t, store, inOrganization(t, store, "org_other"), admin.UserID)
 }
 
 func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
-	store, adminID := openFreshStore(t)
+	store, admin := openScratchStore(t)
 	// Both foreign keys hold: the agents table was created with one to the
 	// application and one to the environment, and none that ties them together.
-	storetest.MisplacedAgentsAreUnavailable(t, store, adminID, func(agentID string, environmentID string) {
+	storetest.MisplacedAgentsAreUnavailable(t, store, admin.UserID, func(agentID string, environmentID string) {
 		if _, err := store.db.ExecContext(t.Context(), `UPDATE agents SET environment_id = $2 WHERE id = $1`, agentID, environmentID); err != nil {
 			t.Fatal(err)
 		}
@@ -343,18 +343,18 @@ func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
 }
 
 func TestPostgresStoreLastSeenNeverGoesBack(t *testing.T) {
-	store, adminID := openFreshStore(t)
-	storetest.LastSeenNeverGoesBack(t, store, adminID, func(at time.Time) { store.now = func() time.Time { return at } })
+	store, admin := openScratchStore(t)
+	storetest.LastSeenNeverGoesBack(t, store, admin.UserID, func(at time.Time) { store.now = func() time.Time { return at } })
 }
 
 func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
-	store, adminID := openFreshStore(t)
+	store, admin := openScratchStore(t)
 	exec := func(statement string, args ...any) {
 		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	storetest.AuthorsAreRecordedAtWriteTime(t, store, adminID,
+	storetest.AuthorsAreRecordedAtWriteTime(t, store, admin.UserID,
 		func(userID string, email string) { exec(`UPDATE users SET email = $2 WHERE id = $1`, userID, email) },
 		func(userID string) { exec(`DELETE FROM users WHERE id = $1`, userID) })
 }
@@ -363,7 +363,7 @@ func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
 // constraint against rows written behind the store's back: it holds what
 // control.NormalizedStatus accepts and refuses what it refuses.
 func TestPostgresStatusConstraintMeansWhatGoMeans(t *testing.T) {
-	store, _ := openFreshStore(t)
+	store, _ := openScratchStore(t)
 	ctx := t.Context()
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at)
 		VALUES ('agt_status', $1, $2, 'status', 'java', '1.0.0', 'online', now())`, defaultAppID, defaultEnvironmentID); err != nil {

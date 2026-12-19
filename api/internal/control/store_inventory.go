@@ -254,6 +254,8 @@ func NormalizeBaselineFindingQuery(query BaselineFindingQuery) (BaselineFindingQ
 	return query, nil
 }
 
+// checkLength holds a value to the contract's maxLength as it was submitted:
+// a caller that trims afterwards still answers for the padding it sent.
 func checkLength(fields []FieldError, path, value string, limit int) []FieldError {
 	if utf8.RuneCountInString(value) > limit {
 		return append(fields, FieldError{Path: path, Code: FieldTooLong, Message: fmt.Sprintf("must be at most %d characters", limit)})

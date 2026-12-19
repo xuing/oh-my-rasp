@@ -15,7 +15,7 @@ import (
 // The database buckets agents for the canary with a function of its own, so the
 // views and previews it classifies agree with what an agent resolves in Go.
 func TestCanaryBucketInSQLMatchesTheResolver(t *testing.T) {
-	store, _ := openFreshStore(t)
+	store, _ := openScratchStore(t)
 	ids := []string{"", "a", "agt_0000000000000000", "agt_3f9c2a1b7d4e5f60", "agt_ffffffffffffffff", "agt_émoji", "日本語のエージェント", control.NewID("agt") + control.NewID("agt")}
 	for range 3000 {
 		ids = append(ids, control.NewID("agt"))

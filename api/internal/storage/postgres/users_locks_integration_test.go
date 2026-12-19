@@ -13,13 +13,6 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
-func (h heldLock) exec(t *testing.T, query string, args ...any) {
-	t.Helper()
-	if _, err := h.tx.ExecContext(t.Context(), query, args...); err != nil {
-		t.Fatalf("%s: %v", query, err)
-	}
-}
-
 // userChanges are the four writes that lock the organization and re-validate
 // who asks. Each takes the actor, the user it is about and what it needs.
 var userChanges = map[string]func(store *Store, actor control.Actor, target control.User) error{

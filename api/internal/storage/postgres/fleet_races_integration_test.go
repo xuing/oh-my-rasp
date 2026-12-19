@@ -26,13 +26,13 @@ type fleetFixture struct {
 
 func newFleetFixture(t *testing.T) fleetFixture {
 	t.Helper()
-	store, actor := openFreshStore(t)
-	f := fleetFixture{t: t, store: store, actor: actor}
+	store, admin := openScratchStore(t)
+	f := fleetFixture{t: t, store: store, actor: admin.UserID}
 	var err error
-	if f.app, err = store.CreateApplication(t.Context(), actor, control.Application{Name: "Races"}); err != nil {
+	if f.app, err = store.CreateApplication(t.Context(), f.actor, control.Application{Name: "Races"}); err != nil {
 		t.Fatal(err)
 	}
-	if f.env, err = store.CreateEnvironment(t.Context(), actor, f.app.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
+	if f.env, err = store.CreateEnvironment(t.Context(), f.actor, f.app.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
 		t.Fatal(err)
 	}
 	f.policy = f.newPolicy("Base")
@@ -79,7 +79,7 @@ func (f fleetFixture) assign(scope control.PolicyScope, policyID string, version
 }
 
 func (f fleetFixture) holdOrganization(t *testing.T) heldLock {
-	return beginLocked(t, f.store, fmt.Sprintf(`SELECT 1 FROM organizations WHERE id = '%s' FOR NO KEY UPDATE`, f.store.organizationID))
+	return beginLocked(t, f.store, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, f.store.organizationID)
 }
 
 // organizationLock is the statement assignment writers serialize on.
@@ -116,12 +116,12 @@ func TestAssignmentWritersAtOneRevisionSerializeAcrossScopes(t *testing.T) {
 	}
 	holder := f.holdOrganization(t)
 	org, env := newWorker(t, f.store), newWorker(t, f.store)
-	orgDone := pending(func() (control.PolicyAssignment, error) {
+	orgDone := pendingValue(func() (control.PolicyAssignment, error) {
 		return org.ChangePolicyAssignment(t.Context(), f.actor, draft(organizationScope()), revision)
 	})
 	requireBlocked(t, f.store, "the organization write", holder, org, orgDone)
 	requireWaitingIn(t, f.store, "the organization write", org, organizationLock)
-	envDone := pending(func() (control.PolicyAssignment, error) {
+	envDone := pendingValue(func() (control.PolicyAssignment, error) {
 		return env.ChangePolicyAssignment(t.Context(), f.actor, draft(f.environmentScope()), revision)
 	})
 	requireBlocked(t, f.store, "the environment write", holder, env, envDone)
@@ -142,18 +142,18 @@ func TestAssignmentWritersAtOneRevisionSerializeAcrossScopes(t *testing.T) {
 // other finds it.
 func TestIdenticalVersionCreationAndRestoreDefaultsAllocateOnce(t *testing.T) {
 	f := newFleetFixture(t)
-	holder := beginLocked(t, f.store, fmt.Sprintf(`SELECT 1 FROM policies WHERE id = '%s' FOR UPDATE`, f.policy.ID))
+	holder := beginLocked(t, f.store, `SELECT 1 FROM policies WHERE id = $1 FOR UPDATE`, f.policy.ID)
 	creator, restorer := newWorker(t, f.store), newWorker(t, f.store)
 	type result struct {
 		version control.PolicyVersion
 		created bool
 	}
-	creatorDone := pending(func() (result, error) {
+	creatorDone := pendingValue(func() (result, error) {
 		version, created, err := creator.CreatePolicyVersion(t.Context(), f.actor, f.policy.ID, control.DefaultPolicyRules(), "")
 		return result{version, created}, err
 	})
 	requireBlocked(t, f.store, "version creation", holder, creator, creatorDone)
-	restorerDone := pending(func() (result, error) {
+	restorerDone := pendingValue(func() (result, error) {
 		version, created, err := restorer.RestorePolicyDefaults(t.Context(), f.actor, f.policy.ID)
 		return result{version, created}, err
 	})
@@ -194,14 +194,14 @@ func TestArchiveAndAssignAreExclusive(t *testing.T) {
 			var archiveDone chan outcome[control.Policy]
 			var assignDone chan outcome[control.PolicyAssignment]
 			if archiveFirst {
-				archiveDone = pending(archive)
+				archiveDone = pendingValue(archive)
 				requireBlocked(t, f.store, "archiving", holder, archiver, archiveDone)
-				assignDone = pending(assign)
+				assignDone = pendingValue(assign)
 				requireBlocked(t, f.store, "assigning", holder, assigner, assignDone)
 			} else {
-				assignDone = pending(assign)
+				assignDone = pendingValue(assign)
 				requireBlocked(t, f.store, "assigning", holder, assigner, assignDone)
-				archiveDone = pending(archive)
+				archiveDone = pendingValue(archive)
 				requireBlocked(t, f.store, "archiving", holder, archiver, archiveDone)
 			}
 			requireWaitingIn(t, f.store, "archiving", archiver, organizationLock)
@@ -250,12 +250,11 @@ func TestPulledDocumentIsOneSnapshotAcrossAssignmentsAndSettings(t *testing.T) {
 
 	// The pull reads settings last. The holder keeps them locked, changes
 	// them, and commits when the assignment change has.
-	holder := beginLocked(t, f.store,
-		`LOCK TABLE application_settings IN ACCESS EXCLUSIVE MODE`,
-		fmt.Sprintf(`INSERT INTO application_settings (application_id, environment_id, key, value) VALUES ('%s', NULL, 'protection.allowlist', '{"enabled": true, "mode": "block", "entries": []}')
-			ON CONFLICT (application_id, key) WHERE environment_id IS NULL DO UPDATE SET value = EXCLUDED.value`, f.app.ID))
+	holder := beginLocked(t, f.store, `LOCK TABLE application_settings IN ACCESS EXCLUSIVE MODE`)
+	holder.exec(t, `INSERT INTO application_settings (application_id, environment_id, key, value) VALUES ($1, NULL, 'protection.allowlist', '{"enabled": true, "mode": "block", "entries": []}')
+		ON CONFLICT (application_id, key) WHERE environment_id IS NULL DO UPDATE SET value = EXCLUDED.value`, f.app.ID)
 	puller := newWorker(t, f.store)
-	done := pending(func() (control.AgentPolicy, error) { return puller.GetAgentPolicy(t.Context(), agent.ID) })
+	done := pendingValue(func() (control.AgentPolicy, error) { return puller.GetAgentPolicy(t.Context(), agent.ID) })
 	requireBlocked(t, f.store, "the pull", holder, puller, done)
 	f.assign(f.applicationScope(), second.ID, 1)
 	holder.release(t)
@@ -300,7 +299,7 @@ func TestPulledSettingsAreOneSnapshotWithInheritance(t *testing.T) {
 
 	holder := beginLocked(t, f.store, `LOCK TABLE policy_assignments IN ACCESS EXCLUSIVE MODE`)
 	puller := newWorker(t, f.store)
-	done := pending(func() (control.AgentPolicy, error) { return puller.GetAgentPolicy(ctx, agent.ID) })
+	done := pendingValue(func() (control.AgentPolicy, error) { return puller.GetAgentPolicy(ctx, agent.ID) })
 	requireBlocked(t, f.store, "the pull", holder, puller, done)
 	put("", hardening, map[string]any{"mode": "monitor", "outside_request": "block"})
 	if err := f.store.DeleteApplicationSetting(ctx, f.actor, f.app.ID, f.env.ID, hardening); err != nil {
@@ -351,11 +350,10 @@ func TestPreviewIsOneSnapshotOfAgentsAndAssignments(t *testing.T) {
 		t.Fatalf("before: the two agents outside the override are decided: %#v, %v", before, err)
 	}
 
-	holder := beginLocked(t, f.store,
-		`LOCK TABLE agents IN ACCESS EXCLUSIVE MODE`,
-		fmt.Sprintf(`DELETE FROM agents WHERE id = '%s'`, goes.ID))
+	holder := beginLocked(t, f.store, `LOCK TABLE agents IN ACCESS EXCLUSIVE MODE`)
+	holder.exec(t, `DELETE FROM agents WHERE id = $1`, goes.ID)
 	previewer := newWorker(t, f.store)
-	done := pending(func() (control.AssignmentPreview, error) { return previewer.PreviewPolicyAssignment(ctx, draft) })
+	done := pendingValue(func() (control.AssignmentPreview, error) { return previewer.PreviewPolicyAssignment(ctx, draft) })
 	requireBlocked(t, f.store, "the preview", holder, previewer, done)
 	if _, err := f.store.ChangePolicyAssignment(ctx, f.actor, control.AssignmentDraft{Scope: otherScope, Action: control.UnassignPolicy}, before.Revision); err != nil {
 		t.Fatal(err)
@@ -377,11 +375,10 @@ func TestPreviewIsOneSnapshotOfAgentsAndAssignments(t *testing.T) {
 // registration is refused and stores no agent.
 func TestRegistrationWaitsForTheApplicationRowAndFindsItDeleted(t *testing.T) {
 	f := newFleetFixture(t)
-	holder := beginLocked(t, f.store,
-		fmt.Sprintf(`SELECT 1 FROM applications WHERE id = '%s' FOR UPDATE`, f.app.ID),
-		fmt.Sprintf(`UPDATE applications SET deleted_at = now() WHERE id = '%s'`, f.app.ID))
+	holder := beginLocked(t, f.store, `SELECT 1 FROM applications WHERE id = $1 FOR UPDATE`, f.app.ID)
+	holder.exec(t, `UPDATE applications SET deleted_at = now() WHERE id = $1`, f.app.ID)
 	registrar := newWorker(t, f.store)
-	done := pending(func() (control.Agent, error) {
+	done := pendingValue(func() (control.Agent, error) {
 		return registrar.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: "late", Version: "1.0.0"})
 	})
 	requireBlocked(t, f.store, "the registration", holder, registrar, done)
@@ -403,11 +400,10 @@ func TestRegistrationWaitsForTheApplicationRowAndFindsItDeleted(t *testing.T) {
 // agent's foreign key.
 func TestRegistrationWaitsForTheEnvironmentRowAndFindsItGone(t *testing.T) {
 	f := newFleetFixture(t)
-	holder := beginLocked(t, f.store,
-		fmt.Sprintf(`SELECT 1 FROM environments WHERE id = '%s' FOR UPDATE`, f.env.ID),
-		fmt.Sprintf(`DELETE FROM environments WHERE id = '%s'`, f.env.ID))
+	holder := beginLocked(t, f.store, `SELECT 1 FROM environments WHERE id = $1 FOR UPDATE`, f.env.ID)
+	holder.exec(t, `DELETE FROM environments WHERE id = $1`, f.env.ID)
 	registrar := newWorker(t, f.store)
-	done := pending(func() (control.Agent, error) {
+	done := pendingValue(func() (control.Agent, error) {
 		return registrar.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: "late", Version: "1.0.0"})
 	})
 	requireBlocked(t, f.store, "the registration", holder, registrar, done)
@@ -428,11 +424,10 @@ func TestRegistrationWaitsForTheEnvironmentRowAndFindsItGone(t *testing.T) {
 // holds, and many at once all register.
 func TestRegistrationsShareTheirRows(t *testing.T) {
 	f := newFleetFixture(t)
-	holder := beginLocked(t, f.store,
-		fmt.Sprintf(`SELECT 1 FROM applications WHERE id = '%s' FOR SHARE`, f.app.ID),
-		fmt.Sprintf(`SELECT 1 FROM environments WHERE id = '%s' FOR SHARE`, f.env.ID))
+	holder := beginLocked(t, f.store, `SELECT 1 FROM applications WHERE id = $1 FOR SHARE`, f.app.ID)
+	holder.exec(t, `SELECT 1 FROM environments WHERE id = $1 FOR SHARE`, f.env.ID)
 	registrar := newWorker(t, f.store)
-	done := pending(func() (control.Agent, error) {
+	done := pendingValue(func() (control.Agent, error) {
 		return registrar.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: "beside", Version: "1.0.0"})
 	})
 	if got := requireFinished(t, "a registration beside another", done); got.err != nil {
@@ -444,7 +439,7 @@ func TestRegistrationsShareTheirRows(t *testing.T) {
 	results := make([]chan outcome[control.Agent], together)
 	for i := range together {
 		w := newWorker(t, f.store)
-		results[i] = pending(func() (control.Agent, error) {
+		results[i] = pendingValue(func() (control.Agent, error) {
 			return w.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: fmt.Sprintf("together-%d", i), Version: "1.0.0"})
 		})
 	}
@@ -470,9 +465,9 @@ func TestHeartbeatResolvesUnderTheAgentRowLock(t *testing.T) {
 	agent := f.agent("beating")
 	holder := beginLocked(t, f.store, `LOCK TABLE policy_assignments IN ACCESS EXCLUSIVE MODE`)
 	beater, deleter := newWorker(t, f.store), newWorker(t, f.store)
-	beat := pending(func() (control.Agent, error) { return beater.HeartbeatAgent(t.Context(), agent.ID, "online") })
+	beat := pendingValue(func() (control.Agent, error) { return beater.HeartbeatAgent(t.Context(), agent.ID, "online") })
 	requireBlocked(t, f.store, "the heartbeat", holder, beater, beat)
-	deletion := pending(func() (control.AgentBatchOperationReport, error) {
+	deletion := pendingValue(func() (control.AgentBatchOperationReport, error) {
 		return deleter.DeleteAgents(t.Context(), f.actor, []string{agent.ID})
 	})
 	requireBlocked(t, f.store, "the deletion", heldLock{pid: beater.pid}, deleter, deletion)
@@ -510,9 +505,9 @@ func TestHeartbeatsOfOneAgentTakeTheirTimeUnderTheRowLock(t *testing.T) {
 	slow, quick := newWorker(t, f.store), newWorker(t, f.store)
 	slow.now, quick.now = clock, clock
 
-	slowDone := pending(func() (control.Agent, error) { return slow.HeartbeatAgent(t.Context(), agent.ID, "online") })
+	slowDone := pendingValue(func() (control.Agent, error) { return slow.HeartbeatAgent(t.Context(), agent.ID, "online") })
 	<-entered
-	quickDone := pending(func() (control.Agent, error) { return quick.HeartbeatAgent(t.Context(), agent.ID, "degraded") })
+	quickDone := pendingValue(func() (control.Agent, error) { return quick.HeartbeatAgent(t.Context(), agent.ID, "degraded") })
 	requireBlocked(t, f.store, "the second heartbeat", heldLock{pid: slow.pid}, quick, quickDone)
 	close(release)
 

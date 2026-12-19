@@ -103,22 +103,30 @@ func (r *PolicyRef) same(other *PolicyRef) bool {
 	return r != nil && other != nil && r.PolicyID == other.PolicyID && r.Version == other.Version
 }
 
-// Actor is who made a change, as recorded when it was made: a user with the
-// email the account had then, or the system for a change no user made (the
-// upgrade that converted earlier assignments). Changing or deleting the
-// account never changes it.
-type Actor struct {
-	Kind  string
+// ActorKind says what kind of party did something.
+type ActorKind string
+
+const (
+	ActorUser   ActorKind = "user"
+	ActorSystem ActorKind = "system"
+)
+
+// RecordedActor is who made a change, as recorded when it was made: a user
+// with the email the account had then, or the system for a change no user
+// made (the upgrade that converted earlier assignments). Changing or deleting
+// the account never changes it.
+type RecordedActor struct {
+	Kind  ActorKind
 	ID    string
 	Email string
 }
 
 // ActorFor records the user with the id, or the system when there is none.
-func ActorFor(userID string, email string) Actor {
+func ActorFor(userID string, email string) RecordedActor {
 	if userID == "" {
-		return Actor{Kind: "system"}
+		return RecordedActor{Kind: ActorSystem}
 	}
-	return Actor{Kind: "user", ID: userID, Email: email}
+	return RecordedActor{Kind: ActorUser, ID: userID, Email: email}
 }
 
 // PolicyAssignment is one change to what a scope runs. Without a target the
@@ -135,7 +143,7 @@ type PolicyAssignment struct {
 	CanaryPercent int
 	Baseline      *PolicyRef
 	RestoredFrom  string
-	CreatedBy     Actor
+	CreatedBy     RecordedActor
 	CreatedAt     time.Time
 	SupersededAt  *time.Time
 }
@@ -150,14 +158,6 @@ func (a PolicyAssignment) Clone() PolicyAssignment {
 	}
 	a.SupersededAt = cloneTime(a.SupersededAt)
 	return a
-}
-
-func cloneTime(t *time.Time) *time.Time {
-	if t == nil {
-		return nil
-	}
-	copied := *t
-	return &copied
 }
 
 // CanaryShare is the percentage of agents a canary selects, 0 for an
@@ -805,7 +805,7 @@ type PolicyVersionSummary struct {
 	Version   int
 	RuleCount int
 	Note      string
-	CreatedBy *Actor
+	CreatedBy *RecordedActor
 	CreatedAt time.Time
 }
 
@@ -891,8 +891,9 @@ const RestoredDefaultsNote = "Restored default rules"
 // lets it trim. Without rules the first version holds the default rules.
 func NormalizePolicyDraft(draft PolicyDraft) (PolicyDraft, error) {
 	fields := checkPolicyName(draft.Name, nil)
-	draft.Description, fields = checkLength("/description", draft.Description, MaxPolicyDescriptionLength, fields)
-	draft.Note, fields = checkLength("/note", draft.Note, MaxVersionNoteLength, fields)
+	fields = checkLength(fields, "/description", draft.Description, MaxPolicyDescriptionLength)
+	fields = checkLength(fields, "/note", draft.Note, MaxVersionNoteLength)
+	draft.Description, draft.Note = strings.TrimSpace(draft.Description), strings.TrimSpace(draft.Note)
 	draft.ApplicationID = strings.TrimSpace(draft.ApplicationID)
 	if draft.Rules == nil {
 		draft.Rules = DefaultPolicyRules()
@@ -914,9 +915,8 @@ func NormalizePolicyPatch(patch PolicyPatch) (PolicyPatch, error) {
 		fields = checkPolicyName(*patch.Name, fields)
 	}
 	if patch.Description != nil {
-		var description string
-		description, fields = checkLength("/description", *patch.Description, MaxPolicyDescriptionLength, fields)
-		patch.Description = &description
+		fields = checkLength(fields, "/description", *patch.Description, MaxPolicyDescriptionLength)
+		patch.Description = new(strings.TrimSpace(*patch.Description))
 	}
 	if len(fields) > 0 {
 		return PolicyPatch{}, ValidationError{Fields: fields}
@@ -926,11 +926,10 @@ func NormalizePolicyPatch(patch PolicyPatch) (PolicyPatch, error) {
 
 // NormalizeVersionNote checks a version note's length as submitted and trims it.
 func NormalizeVersionNote(note string) (string, error) {
-	note, fields := checkLength("/note", note, MaxVersionNoteLength, nil)
-	if len(fields) > 0 {
+	if fields := checkLength(nil, "/note", note, MaxVersionNoteLength); len(fields) > 0 {
 		return "", ValidationError{Fields: fields}
 	}
-	return note, nil
+	return strings.TrimSpace(note), nil
 }
 
 // checkPolicyName holds a name to the contract's PolicyName: one non-empty
@@ -945,17 +944,7 @@ func checkPolicyName(name string, fields []FieldError) []FieldError {
 	case unicode.IsSpace(first) || unicode.IsSpace(last) || strings.ContainsAny(name, "\n\r\u2028\u2029"):
 		return append(fields, FieldError{Path: "/name", Code: FieldInvalidFormat, Message: "must be one line without leading or trailing whitespace"})
 	}
-	_, fields = checkLength("/name", name, MaxPolicyNameLength, fields)
-	return fields
-}
-
-// checkLength limits the length of the submitted value, then returns it
-// trimmed: padding does not count against what the caller sent.
-func checkLength(path string, value string, limit int, fields []FieldError) (string, []FieldError) {
-	if utf8.RuneCountInString(value) > limit {
-		fields = append(fields, FieldError{Path: path, Code: FieldTooLong, Message: fmt.Sprintf("must be at most %d characters", limit)})
-	}
-	return strings.TrimSpace(value), fields
+	return checkLength(fields, "/name", name, MaxPolicyNameLength)
 }
 
 // ApplyPolicyPatch sets the patched members on a policy and returns the
