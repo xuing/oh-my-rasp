@@ -12,30 +12,46 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
+// alertRuleReadSQL selects the live rules of the organization with the
+// newest delivery of each. Rules of a deleted application are gone, as in the
+// memory store.
+const alertRuleReadSQL = `
+	SELECT r.id, COALESCE(r.application_id, ''), r.name, r.description, r.enabled, r.event_type, r.severity, r.condition, r.target,
+		r.created_at, r.updated_at, ld.status, ld.created_at
+	FROM alert_rules r
+	LEFT JOIN applications a ON a.id = r.application_id
+	LEFT JOIN LATERAL (
+		SELECT d.status, d.created_at FROM alert_deliveries d
+		WHERE d.alert_rule_id = r.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1
+	) ld ON true
+	WHERE r.organization_id = $1 AND r.deleted_at IS NULL AND (r.application_id IS NULL OR a.deleted_at IS NULL)`
+
+// alertRuleVisibleSQL limits rules to the caller's applications and the
+// organization-wide rules everyone sees.
+func alertRuleVisibleSQL(scope tenancy.Scope, args []any) (string, []any) {
+	if scope == nil {
+		return "", args
+	}
+	args = append(args, []string(scope))
+	return fmt.Sprintf(" AND (r.application_id IS NULL OR r.application_id = ANY($%d::text[]))", len(args)), args
+}
+
 func (s *Store) ListAlertRules(ctx context.Context, queries ...control.AlertRuleQuery) ([]control.AlertRule, error) {
 	query := first(queries)
-	sqlQuery := `
-		SELECT id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, target, created_at, updated_at
-		FROM alert_rules
-		WHERE organization_id = $1
-	`
-	filters, args := query.Scope.PostgreSQL("application_id", nil, []any{s.organizationID})
-	if len(filters) > 0 {
-		sqlQuery += " AND " + filters[0]
-	}
+	visible, args := alertRuleVisibleSQL(query.Scope, []any{s.organizationID})
+	sqlQuery := alertRuleReadSQL + visible
 	if query.ApplicationID != "" {
 		args = append(args, strings.TrimSpace(query.ApplicationID))
-		sqlQuery += fmt.Sprintf(" AND (application_id IS NULL OR application_id = $%d)", len(args))
+		sqlQuery += fmt.Sprintf(" AND (r.application_id IS NULL OR r.application_id = $%d)", len(args))
 	}
-	sqlQuery += " ORDER BY name"
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
+	rows, err := s.db.QueryContext(ctx, sqlQuery+" ORDER BY r.name, r.id", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var rules []control.AlertRule
 	for rows.Next() {
-		rule, err := scanAlertRule(rows)
+		rule, err := scanAlertRuleWithLastDelivery(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -44,10 +60,29 @@ func (s *Store) ListAlertRules(ctx context.Context, queries ...control.AlertRule
 	return rules, rows.Err()
 }
 
+func (s *Store) GetAlertRule(ctx context.Context, alertRuleID string) (control.AlertRule, error) {
+	return s.readAlertRule(ctx, s.db, alertRuleID, "")
+}
+
+// readAlertRule reads one live rule the caller may see; lock is "FOR UPDATE OF r"
+// to hold the row for a write.
+func (s *Store) readAlertRule(ctx context.Context, q queryer, alertRuleID string, lock string) (control.AlertRule, error) {
+	visible, args := alertRuleVisibleSQL(tenancy.FromContext(ctx), []any{s.organizationID})
+	args = append(args, alertRuleID)
+	rule, err := scanAlertRuleWithLastDelivery(q.QueryRowContext(ctx, alertRuleReadSQL+visible+fmt.Sprintf(" AND r.id = $%d ", len(args))+lock, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return control.AlertRule{}, control.ErrNotFound
+	}
+	return rule, err
+}
+
 func (s *Store) CreateAlertRule(ctx context.Context, actorID string, input control.AlertRule) (control.AlertRule, error) {
 	rule, err := control.PrepareAlertRule(input, s.now().UTC())
 	if err != nil {
 		return control.AlertRule{}, err
+	}
+	if !tenancy.FromContext(ctx).Allows(rule.ApplicationID) {
+		return control.AlertRule{}, control.ErrForbidden
 	}
 	rule.ID = control.NewID("alr")
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -55,128 +90,146 @@ func (s *Store) CreateAlertRule(ctx context.Context, actorID string, input contr
 		return control.AlertRule{}, err
 	}
 	defer rollback(tx)
-	if err := s.requireApplication(ctx, tx, rule.ApplicationID); err != nil {
-		return control.AlertRule{}, err
+	if rule.ApplicationID != "" {
+		// Shared, so deleting the application waits for the rule or refuses it.
+		live, err := rowExists(ctx, tx, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL FOR SHARE`, rule.ApplicationID, s.organizationID)
+		if err != nil {
+			return control.AlertRule{}, err
+		}
+		if !live {
+			return control.AlertRule{}, control.InvalidField("/application_id", control.FieldNotFound, "does not name an application")
+		}
 	}
-
-	row := tx.QueryRowContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO alert_rules (
 			id, organization_id, application_id, name, description, enabled, event_type, severity,
 			condition, target, created_by, created_at, updated_at
 		)
 		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13)
-		RETURNING id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, target, created_at, updated_at
-	`, rule.ID, s.organizationID, rule.ApplicationID, rule.Name, rule.Description, rule.Enabled, rule.EventType, rule.Severity, rule.Condition, rule.Target, actorID, rule.CreatedAt.UTC(), rule.UpdatedAt.UTC())
-	created, err := scanAlertRule(row)
-	if err != nil {
+	`, rule.ID, s.organizationID, rule.ApplicationID, rule.Name, rule.Description, rule.Enabled, rule.EventType, rule.Severity, rule.Condition, rule.Target, actorID, rule.CreatedAt.UTC(), rule.UpdatedAt.UTC()); err != nil {
 		return control.AlertRule{}, err
 	}
-	if err := s.audit(ctx, tx, actorID, "alert_rule.create", created.ID, map[string]any{"name": created.Name, "severity": created.Severity}); err != nil {
+	if err := s.audit(ctx, tx, actorID, "alert_rule.create", rule.ID, map[string]any{"name": rule.Name, "severity": rule.Severity}); err != nil {
 		return control.AlertRule{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return control.AlertRule{}, err
 	}
-	return created, nil
+	return rule, nil
 }
 
-func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, input control.AlertRule) (control.AlertRule, error) {
-	rule, err := control.PrepareAlertRule(input, s.now().UTC())
-	if err != nil {
-		return control.AlertRule{}, err
-	}
+func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, patch control.AlertRulePatch) (control.AlertRule, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.AlertRule{}, err
 	}
 	defer rollback(tx)
-	if err := s.requireApplication(ctx, tx, rule.ApplicationID); err != nil {
-		return control.AlertRule{}, err
-	}
-
-	if scope := tenancy.FromContext(ctx); scope != nil {
-		var previous string
-		err := tx.QueryRowContext(ctx, `SELECT coalesce(application_id,'') FROM alert_rules WHERE id=$1 AND organization_id=$2 FOR UPDATE`, alertRuleID, s.organizationID).Scan(&previous)
-		if errors.Is(err, sql.ErrNoRows) {
-			return control.AlertRule{}, control.ErrNotFound
-		}
-		if err != nil {
-			return control.AlertRule{}, err
-		}
-		if !scope.Allows(previous) || !scope.Allows(rule.ApplicationID) {
-			return control.AlertRule{}, control.ErrForbidden
-		}
-	}
-	row := tx.QueryRowContext(ctx, `
-		UPDATE alert_rules
-		SET application_id = NULLIF($3, ''), name = $4, description = $5, enabled = $6, event_type = $7,
-			severity = $8, condition = $9, target = $10, updated_at = $11
-		WHERE id = $1 AND organization_id = $2
-		RETURNING id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, target, created_at, updated_at
-	`, alertRuleID, s.organizationID, rule.ApplicationID, rule.Name, rule.Description, rule.Enabled, rule.EventType, rule.Severity, rule.Condition, rule.Target, rule.UpdatedAt.UTC())
-	updated, err := scanAlertRule(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.AlertRule{}, control.ErrNotFound
-	}
+	current, err := s.readAlertRule(ctx, tx, alertRuleID, "FOR UPDATE OF r")
 	if err != nil {
 		return control.AlertRule{}, err
 	}
+	if !tenancy.FromContext(ctx).Allows(current.ApplicationID) {
+		return control.AlertRule{}, control.ErrForbidden
+	}
+	updated, err := control.ApplyAlertRulePatch(current, patch, s.now().UTC())
+	if err != nil {
+		return control.AlertRule{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE alert_rules
+		SET name = $3, description = $4, enabled = $5, event_type = $6, severity = $7, condition = $8, target = $9, updated_at = $10
+		WHERE id = $1 AND organization_id = $2
+	`, alertRuleID, s.organizationID, updated.Name, updated.Description, updated.Enabled, updated.EventType, updated.Severity, updated.Condition, updated.Target, updated.UpdatedAt.UTC()); err != nil {
+		return control.AlertRule{}, err
+	}
+	if !updated.Enabled {
+		if err := s.cancelQueuedAlertDeliveries(ctx, tx, alertRuleID, control.AlertDeliveryCancelledDisabled); err != nil {
+			return control.AlertRule{}, err
+		}
+	}
 	if err := s.audit(ctx, tx, actorID, "alert_rule.update", alertRuleID, map[string]any{"name": updated.Name, "enabled": updated.Enabled}); err != nil {
+		return control.AlertRule{}, err
+	}
+	result, err := s.readAlertRule(ctx, tx, alertRuleID, "")
+	if err != nil {
 		return control.AlertRule{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return control.AlertRule{}, err
 	}
-	return updated, nil
+	return result, nil
+}
+
+// DeleteAlertRule keeps the row, so past deliveries still name their rule.
+func (s *Store) DeleteAlertRule(ctx context.Context, actorID string, alertRuleID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	current, err := s.readAlertRule(ctx, tx, alertRuleID, "FOR UPDATE OF r")
+	if err != nil {
+		return err
+	}
+	if !tenancy.FromContext(ctx).Allows(current.ApplicationID) {
+		return control.ErrForbidden
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE alert_rules SET deleted_at = $3 WHERE id = $1 AND organization_id = $2`, alertRuleID, s.organizationID, s.now().UTC()); err != nil {
+		return err
+	}
+	if err := s.cancelQueuedAlertDeliveries(ctx, tx, alertRuleID, control.AlertDeliveryCancelledDeleted); err != nil {
+		return err
+	}
+	if err := s.audit(ctx, tx, actorID, "alert_rule.delete", alertRuleID, map[string]any{"name": current.Name}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// cancelQueuedAlertDeliveries fails the rule's deliveries that have not been
+// sent, including one a worker has claimed, whose completion then loses its
+// lease. The caller holds the rule row, and ingest reads rules FOR SHARE, so
+// no delivery is queued for the rule after this commits.
+func (s *Store) cancelQueuedAlertDeliveries(ctx context.Context, tx *sql.Tx, alertRuleID string, reason string) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE alert_deliveries
+		SET status = 'failed', last_error = $3, claimed_by = NULL, lease_until = NULL, next_attempt_at = NULL
+		WHERE alert_rule_id = $1 AND organization_id = $2 AND status = 'queued'
+	`, alertRuleID, s.organizationID, reason)
+	return err
 }
 
 func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.AlertDeliveryQuery) ([]control.AlertDelivery, error) {
 	query := first(queries)
 	sqlQuery := `
-		SELECT id, COALESCE(application_id, ''), alert_rule_id, alert_rule_name, event_id, event_type, severity,
-			target, status, attempts, last_error, created_at, delivered_at
-		FROM alert_deliveries
-		WHERE organization_id = $1
+		SELECT d.id, COALESCE(d.application_id, ''), CASE WHEN r.deleted_at IS NULL THEN d.alert_rule_id ELSE '' END,
+			d.alert_rule_name, d.event_id, d.event_type, d.severity, d.target, d.status,
+			GREATEST(d.attempts, d.attempt_count), d.last_error, d.created_at, d.delivered_at
+		FROM alert_deliveries d
+		JOIN alert_rules r ON r.id = d.alert_rule_id
+		LEFT JOIN applications a ON a.id = d.application_id
+		WHERE d.organization_id = $1 AND (d.application_id IS NULL OR a.deleted_at IS NULL)
 	`
-	filters, args := query.Scope.PostgreSQL("application_id", nil, []any{s.organizationID})
+	filters, args := query.Scope.PostgreSQL("d.application_id", nil, []any{s.organizationID})
 	if len(filters) > 0 {
 		sqlQuery += " AND " + filters[0]
 	}
-	if query.ApplicationID != "" {
-		args = append(args, strings.TrimSpace(query.ApplicationID))
-		sqlQuery += fmt.Sprintf(" AND application_id = $%d", len(args))
-	}
-	sqlQuery += " ORDER BY created_at DESC LIMIT 500"
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var deliveries []control.AlertDelivery
-	for rows.Next() {
-		delivery, err := scanAlertDelivery(rows)
-		if err != nil {
-			return nil, err
+	for _, filter := range []struct{ column, value string }{{"d.application_id", query.ApplicationID}, {"d.alert_rule_id", query.RuleID}, {"d.status", query.Status}} {
+		if filter.value != "" {
+			args = append(args, strings.TrimSpace(filter.value))
+			sqlQuery += fmt.Sprintf(" AND %s = $%d", filter.column, len(args))
 		}
-		deliveries = append(deliveries, delivery)
 	}
-	return deliveries, rows.Err()
-}
-
-func (s *Store) ListQueuedAlertDeliveries(ctx context.Context, limit int) ([]control.AlertDelivery, error) {
-	if limit <= 0 {
-		limit = 50
+	if after := query.After; after != nil {
+		args = append(args, after.CreatedAt.UTC(), after.ID)
+		sqlQuery += fmt.Sprintf(" AND (d.created_at, d.id) < ($%d, $%d)", len(args)-1, len(args))
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, COALESCE(application_id, ''), alert_rule_id, alert_rule_name, event_id, event_type, severity,
-			target, status, GREATEST(attempts, attempt_count), last_error, created_at, delivered_at
-		FROM alert_deliveries
-		WHERE organization_id = $1
-			AND status = 'queued'
-			AND (next_attempt_at IS NULL OR next_attempt_at <= $2)
-		ORDER BY created_at ASC, id ASC
-		LIMIT $3
-	`, s.organizationID, s.now().UTC(), limit)
+	sqlQuery += " ORDER BY d.created_at DESC, d.id DESC"
+	if query.Limit > 0 {
+		args = append(args, query.Limit)
+		sqlQuery += fmt.Sprintf(" LIMIT $%d", len(args))
+	}
+	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -325,44 +378,20 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 	return delivery, nil
 }
 
-func (s *Store) RecordAlertDeliveryAttempt(ctx context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (control.AlertDelivery, error) {
-	if status != "delivered" && status != "failed" {
-		return control.AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", control.ErrInvalid)
-	}
-	var deliveredValue any
-	if deliveredAt != nil {
-		deliveredValue = deliveredAt.UTC()
-	}
-	row := s.db.QueryRowContext(ctx, `
-		UPDATE alert_deliveries
-		SET status = $3,
-			attempts = GREATEST(attempts, attempt_count) + 1,
-			attempt_count = GREATEST(attempts, attempt_count) + 1,
-			last_error = $4,
-			delivered_at = $5,
-			claimed_by = NULL,
-			lease_until = NULL,
-			next_attempt_at = NULL
-		WHERE id = $1 AND organization_id = $2
-		RETURNING id, COALESCE(application_id, ''), alert_rule_id, alert_rule_name, event_id, event_type, severity,
-			target, status, GREATEST(attempts, attempt_count), last_error, created_at, delivered_at
-	`, deliveryID, s.organizationID, status, strings.TrimSpace(lastError), deliveredValue)
-	delivery, err := scanAlertDelivery(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.AlertDelivery{}, control.ErrNotFound
-	}
-	return delivery, err
-}
-
+// listEnabledAlertRulesForEvent holds the rules FOR SHARE until the ingest
+// commits, so a rule disabled or deleted meanwhile waits and then cancels the
+// deliveries this ingest queued.
 func (s *Store) listEnabledAlertRulesForEvent(ctx context.Context, q queryer, eventType string, applicationID string) ([]control.AlertRule, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, target, created_at, updated_at
 		FROM alert_rules
 		WHERE organization_id = $1
 			AND enabled = true
+			AND deleted_at IS NULL
 			AND event_type = $2
 			AND (application_id IS NULL OR application_id = $3)
 		ORDER BY name
+		FOR SHARE
 	`, s.organizationID, eventType, strings.TrimSpace(applicationID))
 	if err != nil {
 		return nil, err
@@ -396,6 +425,20 @@ func scanAlertRule(row interface {
 		&rule.CreatedAt,
 		&rule.UpdatedAt,
 	)
+	return rule, err
+}
+
+func scanAlertRuleWithLastDelivery(row interface {
+	Scan(...any) error
+}) (control.AlertRule, error) {
+	var rule control.AlertRule
+	var status sql.NullString
+	var at sql.NullTime
+	err := row.Scan(&rule.ID, &rule.ApplicationID, &rule.Name, &rule.Description, &rule.Enabled, &rule.EventType, &rule.Severity,
+		&rule.Condition, &rule.Target, &rule.CreatedAt, &rule.UpdatedAt, &status, &at)
+	if status.Valid && at.Valid {
+		rule.LastDelivery = &control.AlertRuleLastDelivery{Status: status.String, At: at.Time}
+	}
 	return rule, err
 }
 

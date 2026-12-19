@@ -258,7 +258,7 @@ func TestMemoryStoreAlertRulesAreApplicationScoped(t *testing.T) {
 		EventType:     "attack",
 		Severity:      "critical",
 		Condition:     "severity == critical",
-		Target:        "secops",
+		Target:        "https://hooks.example.test/secops",
 	})
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)

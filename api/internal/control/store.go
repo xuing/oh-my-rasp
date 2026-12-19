@@ -58,13 +58,13 @@ type Store interface {
 	ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (ApplicationConfig, error)
 	MaintenanceCleanup(ctx context.Context, actorID string, request MaintenanceCleanupRequest) (MaintenanceCleanupReport, error)
 	ListAlertRules(ctx context.Context, queries ...AlertRuleQuery) ([]AlertRule, error)
+	GetAlertRule(ctx context.Context, alertRuleID string) (AlertRule, error)
 	CreateAlertRule(ctx context.Context, actorID string, input AlertRule) (AlertRule, error)
-	UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error)
+	UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, patch AlertRulePatch) (AlertRule, error)
+	DeleteAlertRule(ctx context.Context, actorID string, alertRuleID string) error
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
-	ListQueuedAlertDeliveries(ctx context.Context, limit int) ([]AlertDelivery, error)
 	ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error)
 	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error)
-	RecordAlertDeliveryAttempt(ctx context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ResourceOwners(ctx context.Context, kind ResourceKind, ids []string) (map[string]string, error)

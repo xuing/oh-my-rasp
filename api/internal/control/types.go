@@ -364,6 +364,27 @@ type AlertRule struct {
 	Target        string    `json:"target"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+	// LastDelivery is the newest delivery the rule queued; lists and single
+	// reads fill it, writes do not.
+	LastDelivery *AlertRuleLastDelivery `json:"last_delivery,omitempty"`
+	DeletedAt    *time.Time             `json:"-"`
+}
+
+type AlertRuleLastDelivery struct {
+	Status string    `json:"status"`
+	At     time.Time `json:"at"`
+}
+
+// AlertRulePatch changes the members that are set; nil members stay as
+// stored. Condition is the stored text, from CompileAlertConditions.
+type AlertRulePatch struct {
+	Name        *string
+	Description *string
+	Enabled     *bool
+	EventType   *string
+	Severity    *string
+	Condition   *string
+	Target      *string
 }
 
 type AlertRuleQuery struct {
@@ -390,9 +411,21 @@ type AlertDelivery struct {
 	NextAttemptAt *time.Time `json:"-"`
 }
 
+// AlertDeliveryQuery lists deliveries newest first. After, when set, resumes
+// after the delivery at that position; Limit 0 returns everything.
 type AlertDeliveryQuery struct {
 	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
+	RuleID        string `json:"rule_id,omitempty"`
+	Status        string `json:"status,omitempty"`
+	After         *AlertDeliveryPosition
+	Limit         int
+}
+
+// AlertDeliveryPosition is where a page of deliveries ended.
+type AlertDeliveryPosition struct {
+	CreatedAt time.Time
+	ID        string
 }
 
 type Overview struct {

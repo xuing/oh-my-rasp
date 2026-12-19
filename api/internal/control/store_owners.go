@@ -48,6 +48,7 @@ func (s *MemoryStore) ResourceOwners(_ context.Context, kind ResourceKind, ids [
 		case ResourceAlertRule:
 			var rule AlertRule
 			rule, ok = s.alertRules[id]
+			ok = ok && rule.DeletedAt == nil
 			owner = rule.ApplicationID
 		default:
 			return nil, fmt.Errorf("unknown resource kind %q", kind)
