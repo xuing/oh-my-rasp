@@ -742,29 +742,45 @@ func TestDeliveryStatusFilterKnowsCancelledAndRefusesOtherValues(t *testing.T) {
 
 // Filters are trimmed once, before the store and before the cursor binds them,
 // so both stores and every spelling of a filter see the same list.
-func TestDeliveryFiltersAreTrimmedBeforeStoresAndCursors(t *testing.T) {
+// An id filter is authorized as written and used as written. One with
+// whitespace in it names no id, so it is refused for every caller, before the
+// caller's scope is consulted, and a canonical filter pages on.
+func TestPaddedIdFiltersAreRefusedNotTrimmed(t *testing.T) {
 	client := newTestClient(t)
-	token := client.login(t)
-	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"application_id": "app_default", "conditions": []any{}}))
+	admin := client.login(t)
+	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"application_id": "app_default", "conditions": []any{}}))
 	id := created["id"].(string)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		client.ingestAttack(t, "sql", "high")
 	}
-	padded := "?rule_id=%20" + id + "%20&application_id=%20app_default%20&limit=2"
-	_, page := client.call(t, http.MethodGet, "/api/v1/alert-deliveries"+padded, token, nil)
-	if got := len(arrayValue(t, page, "items")); got != 2 {
-		t.Fatalf("padded filters match like trimmed ones: %d deliveries", got)
-	}
-	cursor := page["next_cursor"].(string)
-	for name, query := range map[string]string{"trimmed": "?rule_id=" + id + "&application_id=app_default&limit=2&cursor=" + cursor, "padded": padded + "&cursor=" + cursor} {
-		code, next := client.call(t, http.MethodGet, "/api/v1/alert-deliveries"+query, token, nil)
-		if got := len(arrayValue(t, next, "items")); code != http.StatusOK || got != 1 {
-			t.Errorf("a cursor from the padded list continues the %s one: %d %d %v", name, code, got, next)
+	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})
+	for _, token := range []string{scoped, admin} {
+		for query, member := range map[string]string{
+			"/api/v1/alert-deliveries?rule_id=%20" + id:                      "/rule_id",
+			"/api/v1/alert-deliveries?rule_id=" + id + "%09":                 "/rule_id",
+			"/api/v1/alert-deliveries?application_id=%20app_default%20":      "/application_id",
+			"/api/v1/alert-rules?application_id=app_default%0A":              "/application_id",
+			"/api/v1/events?application_id=app_default&agent_id=%20agt_live": "/agent_id",
+			"/api/v1/events?application_id=app_default&policy_id=pol%20x":    "/policy_id",
+			"/api/v1/agents?application_id=app_default&environment_id=%20e":  "/environment_id",
+		} {
+			code, answer := client.call(t, http.MethodGet, query, token, nil)
+			if code != http.StatusBadRequest || fieldProblems(t, answer)[member] != "invalid_format" {
+				t.Errorf("%s is refused at %s: %d %v", query, member, code, answer)
+			}
 		}
 	}
-	_, rules := client.call(t, http.MethodGet, "/api/v1/alert-rules?application_id=%20app_default%20", token, nil)
-	if got := len(arrayValue(t, rules, "items")); got != 1 {
-		t.Fatalf("the rule list trims its application filter: %d", got)
+	canonical := "/api/v1/alert-deliveries?rule_id=" + id + "&application_id=app_default&limit=2"
+	code, page := client.call(t, http.MethodGet, canonical, scoped, nil)
+	if got := len(arrayValue(t, page, "items")); code != http.StatusOK || got != 2 {
+		t.Fatalf("the scoped engineer reads its application's deliveries: %d %d", code, got)
+	}
+	code, next := client.call(t, http.MethodGet, canonical+"&cursor="+page["next_cursor"].(string), scoped, nil)
+	if got := len(arrayValue(t, next, "items")); code != http.StatusOK || got != 1 || next["next_cursor"] != nil {
+		t.Errorf("the cursor continues the list: %d %d %v", code, got, next)
+	}
+	if code, rules := client.call(t, http.MethodGet, "/api/v1/alert-rules?application_id=app_default", scoped, nil); code != http.StatusOK || len(arrayValue(t, rules, "items")) != 1 {
+		t.Errorf("the canonical rule filter reads: %d %v", code, rules)
 	}
 }
 

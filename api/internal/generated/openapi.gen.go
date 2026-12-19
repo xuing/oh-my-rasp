@@ -2390,6 +2390,9 @@ type ReportedDependency struct {
 	Vulnerabilities *[]DependencyVulnerability `json:"vulnerabilities,omitempty"`
 }
 
+// ResourceID An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed.
+type ResourceID = string
+
 // Role defines model for Role.
 type Role string
 
@@ -2790,8 +2793,8 @@ type AlertRuleID = string
 // AppID defines model for AppID.
 type AppID = string
 
-// ApplicationIDQuery defines model for ApplicationIDQuery.
-type ApplicationIDQuery = string
+// ApplicationIDQuery An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed.
+type ApplicationIDQuery = ResourceID
 
 // CountedLimit defines model for CountedLimit.
 type CountedLimit = int
@@ -2805,8 +2808,8 @@ type CursorLimit = int
 // EnvID defines model for EnvID.
 type EnvID = string
 
-// EnvironmentIDQuery defines model for EnvironmentIDQuery.
-type EnvironmentIDQuery = string
+// EnvironmentIDQuery An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed.
+type EnvironmentIDQuery = ResourceID
 
 // EventID defines model for EventID.
 type EventID = string
@@ -2897,7 +2900,7 @@ type GetAgentPolicyParams struct {
 // ListAlertDeliveriesParams defines parameters for ListAlertDeliveries.
 type ListAlertDeliveriesParams struct {
 	ApplicationId *ApplicationIDQuery  `form:"application_id,omitempty" json:"application_id,omitempty"`
-	RuleId        *string              `form:"rule_id,omitempty" json:"rule_id,omitempty"`
+	RuleId        *ResourceID          `form:"rule_id,omitempty" json:"rule_id,omitempty"`
 	Status        *AlertDeliveryStatus `form:"status,omitempty" json:"status,omitempty"`
 	Limit         *CursorLimit         `form:"limit,omitempty" json:"limit,omitempty"`
 	Cursor        *Cursor              `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -3050,8 +3053,8 @@ type ListEventsParams struct {
 	Action        *ActionQuery        `form:"action,omitempty" json:"action,omitempty"`
 	Hook          *string             `form:"hook,omitempty" json:"hook,omitempty"`
 	Algorithm     *string             `form:"algorithm,omitempty" json:"algorithm,omitempty"`
-	AgentId       *string             `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId      *string             `form:"policy_id,omitempty" json:"policy_id,omitempty"`
+	AgentId       *ResourceID         `form:"agent_id,omitempty" json:"agent_id,omitempty"`
+	PolicyId      *ResourceID         `form:"policy_id,omitempty" json:"policy_id,omitempty"`
 
 	// Q Matches message or request URI
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
@@ -3103,8 +3106,8 @@ type GetEventFacetsParams struct {
 	Action        *ActionQuery        `form:"action,omitempty" json:"action,omitempty"`
 	Hook          *string             `form:"hook,omitempty" json:"hook,omitempty"`
 	Algorithm     *string             `form:"algorithm,omitempty" json:"algorithm,omitempty"`
-	AgentId       *string             `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId      *string             `form:"policy_id,omitempty" json:"policy_id,omitempty"`
+	AgentId       *ResourceID         `form:"agent_id,omitempty" json:"agent_id,omitempty"`
+	PolicyId      *ResourceID         `form:"policy_id,omitempty" json:"policy_id,omitempty"`
 	Q             *string             `form:"q,omitempty" json:"q,omitempty"`
 
 	// From Inclusive lower bound

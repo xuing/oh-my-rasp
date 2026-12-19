@@ -20,7 +20,7 @@ const defaultAlertDeliveryPageSize = 50
 func (s *strictServer) ListAlertRules(ctx context.Context, request generated.ListAlertRulesRequestObject) (generated.ListAlertRulesResponseObject, error) {
 	rules, err := s.server.store.ListAlertRules(ctx, control.AlertRuleQuery{
 		Scope:         tenancy.FromContext(ctx),
-		ApplicationID: strings.TrimSpace(stringFromPointer(request.Params.ApplicationId)),
+		ApplicationID: stringFromPointer(request.Params.ApplicationId),
 	})
 	if err != nil {
 		return nil, err
@@ -143,8 +143,8 @@ func (s *strictServer) TestAlertTarget(ctx context.Context, request generated.Te
 func (s *strictServer) ListAlertDeliveries(ctx context.Context, request generated.ListAlertDeliveriesRequestObject) (generated.ListAlertDeliveriesResponseObject, error) {
 	params := request.Params
 	filter := alertDeliveryFilter{
-		Application: strings.TrimSpace(stringFromPointer(params.ApplicationId)),
-		Rule:        strings.TrimSpace(stringFromPointer(params.RuleId)),
+		Application: stringFromPointer(params.ApplicationId),
+		Rule:        stringFromPointer(params.RuleId),
 	}
 	if params.Status != nil {
 		if !params.Status.Valid() {

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -355,6 +357,9 @@ type filterSet struct {
 func filters[R any](named func(R) filterSet) scopeRule {
 	return typedRule("filters", func(ctx context.Context, a *access, request R) error {
 		f := named(request)
+		if err := f.check(); err != nil {
+			return err
+		}
 		if err := a.environmentReference(ctx, stringFromPointer(f.application), stringFromPointer(f.environment), "/application_id", "/environment_id"); err != nil {
 			return err
 		}
@@ -375,6 +380,23 @@ func filters[R any](named func(R) filterSet) scopeRule {
 		}
 		return nil
 	})
+}
+
+// check refuses a filter that holds whitespace, which no id does, for every
+// caller alike. The filter is authorized as written and the read uses it as
+// written, so no padded spelling can pass one check and mean another id.
+func (f filterSet) check() error {
+	for _, filter := range []struct {
+		path  string
+		value *string
+	}{
+		{"/application_id", f.application}, {"/environment_id", f.environment}, {"/agent_id", f.agent}, {"/rule_id", f.alertRule}, {"/policy_id", f.policy},
+	} {
+		if strings.IndexFunc(stringFromPointer(filter.value), unicode.IsSpace) >= 0 {
+			return control.InvalidField(filter.path, control.FieldInvalidFormat, "must not contain whitespace")
+		}
+	}
+	return nil
 }
 
 // environment authorizes an environment addressed by its application's path.

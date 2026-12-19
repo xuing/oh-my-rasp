@@ -1726,7 +1726,8 @@ paths:
       - $ref: "#/components/parameters/ApplicationIDQuery"
       - name: rule_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: status
         in: query
         schema:
@@ -2142,10 +2143,12 @@ paths:
         schema: {type: string, maxLength: 200}
       - name: agent_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: policy_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: q
         in: query
         description: Matches message or request URI
@@ -2197,10 +2200,12 @@ paths:
         schema: {type: string, maxLength: 200}
       - name: agent_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: policy_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: q
         in: query
         schema: {type: string, maxLength: 200}
@@ -2546,12 +2551,14 @@ components:
     ApplicationIDQuery:
       name: application_id
       in: query
-      schema: {type: string}
+      schema:
+        $ref: "#/components/schemas/ResourceID"
     EnvironmentIDQuery:
       name: environment_id
       in: query
       description: Requires application_id
-      schema: {type: string}
+      schema:
+        $ref: "#/components/schemas/ResourceID"
     From:
       name: from
       in: query
@@ -4456,6 +4463,10 @@ components:
         cvss: {type: number, format: double}
         known_exploited: {type: boolean}
         fixed_version: {type: string}
+    ResourceID:
+      type: string
+      pattern: "^\\S*$"
+      description: "An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed."
     AlertConditionInput:
       type: object
       required: [field, operator, value]
