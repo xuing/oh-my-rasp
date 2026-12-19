@@ -242,13 +242,25 @@ func TestExactIntegerReadsTheTextAlone(t *testing.T) {
 // value the edge validated, it fails with errBindingFallback, a server
 // fault, and never decodes the body a second time without the edge.
 func TestABoundConsoleDocumentIsNeverDecodedAgain(t *testing.T) {
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
-	request.Body = &document{value: map[string]any{"expected_secret_version": "one"}}
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	contract, err := contractFor(http.MethodPost, "/api/v1/applications/{appID}/secret/rotate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A value the binder cannot bind, read as the edge reads a console body
+	// but not validated, stands in for a contract and a bound type that
+	// disagree.
+	sent := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"expected_secret_version":"one"}`))
+	request, release, err := server.canonicalBody(httptest.NewRecorder(), sent, contract, smallForm, true, newFieldReport())
+	defer release()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var body generated.SecretRotation
 	if err := runtime.BindJSONBody(request, &body); !errors.Is(err, errBindingFallback) {
 		t.Fatalf("expected errBindingFallback, got %v", err)
 	}
 	rec := httptest.NewRecorder()
-	NewServer(testMemoryStore(time.Now), discardLogger()).writeRequestError(rec, request, fmt.Errorf("can't decode JSON body: %w", errBindingFallback))
+	server.writeRequestError(rec, request, fmt.Errorf("can't decode JSON body: %w", errBindingFallback))
 	assertErrorBody(t, rec, http.StatusInternalServerError, map[string]any{"error": "internal_error", "message": "The server could not complete the request."})
 }
