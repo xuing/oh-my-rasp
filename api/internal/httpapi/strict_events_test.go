@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -94,7 +96,7 @@ func TestListEventsPagesNewestFirstWithMicroseconds(t *testing.T) {
 }
 
 // A cursor continues only the filters that issued it: with other filters it
-// is refused on /cursor, and so is a cursor the server never issued.
+// is refused on /cursor, and so is a malformed one.
 func TestListEventsCursorIsBoundToItsFilters(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
@@ -114,6 +116,87 @@ func TestListEventsCursorIsBoundToItsFilters(t *testing.T) {
 	expectField(t, fieldErrors(t, forged), "/cursor", control.FieldInvalidFormat)
 	badType := client.raw(t, http.MethodGet, "/api/v1/events?type=attack&type=nonsense", token, nil, nil)
 	expectField(t, fieldErrors(t, badType), "/type/1", control.FieldInvalidFormat)
+}
+
+// A cursor is not signed. One whose position was edited continues from that
+// position in the same list, one whose filter digest was edited is refused as
+// another list's, and one with a member that cannot be a position is invalid.
+func TestListEventsCursorTamperingGrantsNothing(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	base := time.Date(2026, 5, 30, 12, 0, 0, 0, time.UTC)
+	var ids []string
+	for i := range 3 {
+		ids = append(ids, client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "page", OccurredAt: base.Add(time.Duration(i) * time.Second)}))
+	}
+	oldest := ids[0]
+	page := client.request(t, http.MethodGet, "/api/v1/events?application_id=app_default&limit=1", token, nil)
+	issued, err := base64.RawURLEncoding.DecodeString(stringValue(t, page, "next_cursor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var members map[string]any
+	if err := json.Unmarshal(issued, &members); err != nil {
+		t.Fatal(err)
+	}
+	edited := func(change func(map[string]any)) string {
+		copied := maps.Clone(members)
+		change(copied)
+		raw, err := json.Marshal(copied)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return url.QueryEscape(base64.RawURLEncoding.EncodeToString(raw))
+	}
+	list := func(cursor string) *httptest.ResponseRecorder {
+		return client.raw(t, http.MethodGet, "/api/v1/events?application_id=app_default&limit=10&cursor="+cursor, token, nil, nil)
+	}
+
+	// Moving the position back to between the oldest event and the next continues from there.
+	moved := list(edited(func(m map[string]any) { m["t"] = base.Add(500 * time.Millisecond).UnixMicro(); m["id"] = "evt_edited" }))
+	if moved.Code != http.StatusOK {
+		t.Fatalf("expected an edited position to continue, got %d: %s", moved.Code, moved.Body.String())
+	}
+	var continued struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(moved.Body.Bytes(), &continued); err != nil || len(continued.Items) != 1 || continued.Items[0].ID != oldest {
+		t.Fatalf("expected the oldest event after the edited position, got %s (%v)", moved.Body.String(), err)
+	}
+	expectField(t, fieldErrors(t, list(edited(func(m map[string]any) { m["f"] = "AAAAAAAAAAAAAAAA" }))), "/cursor", control.FieldNotAllowed)
+	for name, change := range map[string]func(map[string]any){
+		"no position":     func(m map[string]any) { delete(m, "t") },
+		"zero time":       func(m map[string]any) { m["t"] = time.Time{}.UnixMicro() },
+		"empty id":        func(m map[string]any) { m["id"] = "" },
+		"unknown version": func(m map[string]any) { m["v"] = 2 },
+	} {
+		if code := fieldErrors(t, list(edited(change))); len(code) != 1 || code[0]["code"] != control.FieldInvalidFormat {
+			t.Fatalf("%s: expected an invalid cursor, got %v", name, code)
+		}
+	}
+}
+
+// What a producer puts under attributes.reported_severity never reaches a
+// reader: the reported severity is the one the store kept from the agent's
+// own severity field, shown when it differs from the vocabulary's.
+func TestEventReportedSeverityCannotBeForgedThroughAttributes(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	forged := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "forged", Attributes: map[string]any{"reported_severity": "catastrophic"}})
+	odd := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "FATAL", Message: "odd", Attributes: map[string]any{"reported_severity": "low"}})
+	for id, want := range map[string]any{forged: nil, odd: "FATAL"} {
+		detail := client.request(t, http.MethodGet, "/api/v1/events/"+id, token, nil)
+		attributes, _ := detail["attributes"].(map[string]any)
+		got, present := attributes["reported_severity"]
+		if want == nil && present || want != nil && got != want {
+			t.Fatalf("event %s: expected reported_severity %v, got %v (present %v)", id, want, got, present)
+		}
+	}
+	if severity := client.request(t, http.MethodGet, "/api/v1/events/"+odd, token, nil)["severity"]; severity != "critical" {
+		t.Fatalf("expected FATAL to read as critical, got %v", severity)
+	}
 }
 
 // A severity outside the vocabulary is listed as unknown with the reported
@@ -226,7 +309,7 @@ func TestExportEventCaseRedactsRequestDetailAndAddresses(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("export: %d %s", rec.Code, rec.Body.String())
 	}
-	for _, secret := range []string{"tok-uri-1", "key-query-2", "pw-detail-3", "203.0.113.7", "192.0.2.10", "198.51.100.23", "198.51.100.77", "edge-gateway-7", "lb-3"} {
+	for _, secret := range []string{"tok-uri-1", "key-query-2", "pw-detail-3", "203.0.113.7", "192.0.2.10", "198.51.100.23", "198.51.100.77", "169.254.169.254", "edge-gateway-7", "lb-3"} {
 		if strings.Contains(rec.Body.String(), secret) {
 			t.Fatalf("export leaked %q: %s", secret, rec.Body.String())
 		}
@@ -243,13 +326,13 @@ func TestExportEventCaseRedactsRequestDetailAndAddresses(t *testing.T) {
 	wantAttributes := map[string]any{
 		"request.method":    "POST",
 		"request.uri":       "/login?user=bob&access_token=<REDACTED>&page=2",
-		"request.query":     "q=1%27+OR+1%3D1&api_key=<REDACTED>&from=<REDACTED>",
-		"request.headers":   map[string]any{"X-Forwarded-For": "<REDACTED>", "Accept": "text/html"},
+		"request.query":     "q=1%27+OR+1%3D1&api_key=<REDACTED>&from=<public-4>",
+		"request.headers":   map[string]any{"X-Forwarded-For": "<public-3>", "Accept": "text/html"},
 		"detail.payload":    "1' OR '1'='1",
 		"detail.password":   "<REDACTED>",
-		"detail.target":     "169.254.169.254",
-		"client_ip":         "<REDACTED>",
-		"peer":              "<REDACTED>",
+		"detail.target":     "<link-local>",
+		"client_ip":         "<public-1>",
+		"peer":              "<public-2>:51234",
 		"remoteAddr":        "<REDACTED>",
 		"upstreamIPAddress": "<REDACTED>",
 		"note":              "line one\nline \"two\"",
@@ -260,7 +343,7 @@ func TestExportEventCaseRedactsRequestDetailAndAddresses(t *testing.T) {
 		t.Fatalf("sanitized attributes\n got: %s\nwant: %s", got, want)
 	}
 	wantFields := []string{
-		"attributes.client_ip", "attributes.detail.password", "attributes.peer", "attributes.remoteAddr",
+		"attributes.client_ip", "attributes.detail.password", "attributes.detail.target", "attributes.peer", "attributes.remoteAddr",
 		"attributes.request.headers.X-Forwarded-For", "attributes.request.query", "attributes.request.uri",
 		"attributes.upstreamIPAddress",
 	}
@@ -271,11 +354,11 @@ func TestExportEventCaseRedactsRequestDetailAndAddresses(t *testing.T) {
 		"[case.request]",
 		`method = "POST"`,
 		`uri = "/login?user=bob&access_token=<REDACTED>&page=2"`,
-		`query = "q=1%27+OR+1%3D1&api_key=<REDACTED>&from=<REDACTED>"`,
+		`query = "q=1%27+OR+1%3D1&api_key=<REDACTED>&from=<public-4>"`,
 		"[case.detail]",
 		`password = "<REDACTED>"`,
 		`payload = "1' OR '1'='1"`,
-		`target = "169.254.169.254"`,
+		`target = "<link-local>"`,
 		`rule_family = "sql_userinput"`,
 		`expect = "match"`,
 	} {

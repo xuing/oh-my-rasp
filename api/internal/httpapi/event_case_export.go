@@ -20,38 +20,68 @@ import (
 
 const redactedMarker = "<REDACTED>"
 
+// secretNames are the names, as they appear in text, of values that grant
+// access. A name matches with anything around it ("access_token", "x-api-key").
+const secretNames = `password|passwd|secret|token|api[-_]?key|apikey|jsessionid|session[-_]?id|signature|credential`
+
 var (
 	exportPemPattern             = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
 	exportBearerPattern          = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+`)
 	exportUrlCredPattern         = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@:]+:[^/\s@]*@`)
-	exportQueryAssignmentPattern = regexp.MustCompile(`(?i)([?&](?:JSESSIONID|password|passwd|api_key|secret_key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s&;,"'<>}\]]+)`)
-	exportAssignmentPattern      = regexp.MustCompile(`(?i)\b((?:JSESSIONID|password|passwd|api_key|secret_key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s;,"'<>}\]]+)`)
+	exportQueryAssignmentPattern = regexp.MustCompile(`(?i)([?&][a-z0-9_-]*(?:` + secretNames + `)[a-z0-9_-]*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s&;,"'<>}\]]+)`)
+	exportAssignmentPattern      = regexp.MustCompile(`(?i)\b([a-z0-9_-]*(?:` + secretNames + `)[a-z0-9_-]*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s;,"'<>}\]]+)`)
 	exportJwtPattern             = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]*\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+`)
 	exportAwsKeyPattern          = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
 	exportEmailPattern           = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)
+	exportQuerySegmentPattern    = regexp.MustCompile(`\?[^\s"'<>#]+`)
+	exportForwardedNodePattern   = regexp.MustCompile(`(?i)\b(?:for|by)=(?:"[^"]*"|[^;,\s]*)`)
 	exportCaseSlugPattern        = regexp.MustCompile(`[^a-z0-9_-]+`)
 	tomlBareKeyPattern           = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	exportDottedQuadPattern      = regexp.MustCompile(`^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$`)
 )
 
+// exportName is a header, parameter or attribute name in the one form every
+// comparison uses: lowercase letters and digits, so "api-key", "API_KEY" and
+// "apiKey" are the same name.
+func exportName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// isSensitiveExportKey reports a name that holds a credential, by what it
+// contains in exportName form.
 func isSensitiveExportKey(key string) bool {
-	lower := strings.ToLower(strings.TrimSpace(key))
+	name := exportName(key)
 	for _, token := range []string{
-		"authorization", "cookie", "set-cookie", "x-api-key", "api_key", "apikey",
-		"password", "passwd", "secret", "token", "access_token", "refresh_token",
-		"private_key", "credential", "session", "auth",
+		"authorization", "cookie", "apikey", "password", "passwd", "secret", "token",
+		"privatekey", "credential", "session", "auth", "signature", "csrf", "xsrf",
 	} {
-		if strings.Contains(lower, token) {
+		if strings.Contains(name, token) {
 			return true
 		}
 	}
 	return false
 }
 
-// isSensitiveQueryParameter adds URL signatures to the sensitive key names:
-// a signed URL's signature grants access like a token.
+// isSensitiveQueryParameter adds the short names credentials travel under in
+// URLs (an OAuth code, a signed URL's sig, a Google-style key) to the
+// sensitive key names.
 func isSensitiveQueryParameter(name string) bool {
-	lower := strings.ToLower(name)
-	return isSensitiveExportKey(lower) || lower == "sig" || strings.Contains(lower, "signature")
+	return isSensitiveExportKey(name) || slices.Contains([]string{"sig", "sid", "code", "key"}, exportName(name))
+}
+
+// exportSafeHeaders are the only headers a case keeps, in exportName form.
+// Their values are still scrubbed; every other header is redacted, as is any
+// header block that is not a structured object.
+var exportSafeHeaders = []string{
+	"accept", "acceptencoding", "acceptlanguage", "cachecontrol", "connection", "contentlength",
+	"contenttype", "dnt", "forwarded", "host", "origin", "referer", "te", "upgrade", "useragent", "via",
+	"xforwardedfor", "xforwardedhost", "xforwardedport", "xforwardedproto", "xrealip", "xrequestedwith",
 }
 
 // keyWords splits an attribute key into lowercase words at punctuation and
@@ -83,11 +113,9 @@ func keyWords(key string) []string {
 	return words
 }
 
-// isIPAttribute reports an attribute that holds an IP address: its key names
-// one (client_ip, remoteAddr, X-Forwarded-For) or, outside the detection
-// payload, its whole value is one or a list of them, with or without a port.
-// A payload keeps its addresses: an SSRF case needs the address it targeted.
-func isIPAttribute(key string, value any, payload bool) bool {
+// isIPKey reports a name that says its value is an address: client_ip,
+// remoteAddr, X-Forwarded-For.
+func isIPKey(key string) bool {
 	words := keyWords(key)
 	joined := strings.Join(words, "")
 	for i, word := range words {
@@ -98,39 +126,47 @@ func isIPAttribute(key string, value any, payload bool) bool {
 			return true
 		}
 	}
-	if strings.HasSuffix(joined, "forwardedfor") || joined == "forwarded" || strings.HasSuffix(joined, "realip") {
-		return true
-	}
-	text, ok := value.(string)
-	if payload || !ok || strings.TrimSpace(text) == "" {
-		return false
-	}
-	for _, part := range strings.Split(text, ",") {
-		part = strings.TrimSpace(part)
-		if _, err := netip.ParseAddr(part); err == nil {
-			continue
-		}
-		if _, err := netip.ParseAddrPort(part); err == nil {
-			continue
-		}
-		return false
-	}
-	return true
+	return strings.HasSuffix(joined, "forwardedfor") || joined == "forwarded" || strings.HasSuffix(joined, "realip")
 }
 
-// redactQuery replaces the values of sensitive and address parameters in a
-// query string and keeps everything else byte for byte.
-func redactQuery(query string, payload bool) (string, bool) {
-	parameters := strings.Split(query, "&")
-	changed := false
-	for i, parameter := range parameters {
-		name, value, hasValue := strings.Cut(parameter, "=")
-		if hasValue && (isSensitiveQueryParameter(unescape(name)) || isIPAttribute(unescape(name), unescape(value), payload)) {
-			parameters[i] = name + "=" + redactedMarker
-			changed = true
+// isRawRepresentation reports a value that carries a request's headers or
+// body as one piece of text or an unparsed structure: nothing in it can be
+// told apart from a credential, so it is never kept.
+func isRawRepresentation(key string, value any) bool {
+	words := keyWords(key)
+	if len(words) == 0 {
+		return false
+	}
+	if slices.Contains(words, "body") {
+		return true
+	}
+	if last := words[len(words)-1]; last == "headers" || last == "header" {
+		_, structured := value.(map[string]any)
+		return !structured
+	}
+	return false
+}
+
+// headerName is the header an attribute holds, when it holds one: the member
+// of a headers object (key is the header) or a dotted key under "headers"
+// ("request.headers.Referer"). ok is false for any other attribute.
+func headerName(key string, inHeaders bool) (name string, ok bool) {
+	words := keyWords(key)
+	for i, word := range words {
+		if (word == "headers" || word == "header") && i+1 < len(words) {
+			return strings.Join(words[i+1:], ""), true
 		}
 	}
-	return strings.Join(parameters, "&"), changed
+	if inHeaders {
+		return exportName(key), true
+	}
+	return "", false
+}
+
+// namesHeaders reports a key whose map value is a set of headers.
+func namesHeaders(key string) bool {
+	words := keyWords(key)
+	return len(words) > 0 && (words[len(words)-1] == "headers" || words[len(words)-1] == "header")
 }
 
 func unescape(component string) string {
@@ -141,24 +177,36 @@ func unescape(component string) string {
 }
 
 // caseSanitizer redacts an event for export and records the path of every
-// value it changed.
+// value it changed. Every IP address it meets becomes a placeholder naming
+// its category, with public addresses numbered in the order they are first
+// met, so one address is one placeholder throughout the export.
 type caseSanitizer struct {
-	redacted map[string]struct{}
+	redacted  map[string]struct{}
+	addresses map[netip.Addr]string
+	public    int
+}
+
+func newCaseSanitizer() *caseSanitizer {
+	return &caseSanitizer{redacted: map[string]struct{}{}, addresses: map[netip.Addr]string{}}
 }
 
 func (c *caseSanitizer) mark(path string) { c.redacted[path] = struct{}{} }
 
-// text scrubs secrets that can appear inside any string.
+// text scrubs secrets and addresses that can appear inside any string.
 func (c *caseSanitizer) text(value string, path string) string {
-	scrubbed, changed := scrub(value)
+	scrubbed, changed := c.scrub(value)
 	if changed {
 		c.mark(path)
 	}
 	return scrubbed
 }
 
-func scrub(value string) (string, bool) {
-	out, changed := value, false
+func (c *caseSanitizer) scrub(value string) (string, bool) {
+	// Query strings first: their parameters are judged by name, and what
+	// they leave is not an assignment the patterns below could mistake.
+	out := exportQuerySegmentPattern.ReplaceAllStringFunc(value, func(segment string) string {
+		return "?" + c.query(segment[1:])
+	})
 	for _, rule := range []struct {
 		pattern     *regexp.Regexp
 		replacement string
@@ -172,82 +220,212 @@ func scrub(value string) (string, bool) {
 		{exportAwsKeyPattern, redactedMarker},
 		{exportEmailPattern, redactedMarker},
 	} {
-		if rule.pattern.MatchString(out) {
-			out = rule.pattern.ReplaceAllString(out, rule.replacement)
-			changed = true
-		}
+		out = rule.pattern.ReplaceAllString(out, rule.replacement)
 	}
-	return out, changed
+	out = c.replaceAddresses(out)
+	return out, out != value
 }
 
-// object sanitizes the members of an attribute object at path. A key that
-// itself holds a secret is scrubbed, and the member is recorded under the
-// scrubbed key. At the top, the detail.* members and the legacy payload keys
-// are the detection payload.
-func (c *caseSanitizer) object(members map[string]any, path string, depth int, payload bool) map[string]any {
+// query redacts the values of sensitive parameters in a query string and
+// keeps everything else byte for byte. A parameter named for an address keeps
+// its value only as address placeholders.
+func (c *caseSanitizer) query(query string) string {
+	parameters := strings.Split(query, "&")
+	for i, parameter := range parameters {
+		name, value, hasValue := strings.Cut(parameter, "=")
+		if !hasValue {
+			continue
+		}
+		switch decoded := unescape(name); {
+		case isSensitiveQueryParameter(decoded):
+			parameters[i] = name + "=" + redactedMarker
+		case isIPKey(decoded):
+			parameters[i] = name + "=" + c.addressValue(unescape(value))
+		}
+	}
+	return strings.Join(parameters, "&")
+}
+
+// addressValue is the value of an attribute named for an address, with its
+// addresses replaced; a value that holds none is a host name or an opaque
+// identifier and is redacted whole.
+func (c *caseSanitizer) addressValue(value string) string {
+	replaced := c.replaceAddresses(value)
+	if replaced == value {
+		return redactedMarker
+	}
+	return replaced
+}
+
+// replaceAddresses replaces every IP address in text, however it is written:
+// bare, with a port, in brackets, in a URL host or a Forwarded header, as
+// IPv4-mapped IPv6, or as dotted quads with leading zeros.
+func (c *caseSanitizer) replaceAddresses(text string) string {
+	isAddressByte := func(b byte) bool {
+		return b == ':' || b == '.' || '0' <= b && b <= '9' || 'a' <= b && b <= 'f' || 'A' <= b && b <= 'F'
+	}
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		if !isAddressByte(text[i]) {
+			out.WriteByte(text[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(text) && isAddressByte(text[j]) {
+			j++
+		}
+		out.WriteString(c.addressRun(text[i:j]))
+		i = j
+	}
+	return out.String()
+}
+
+// addressRun replaces the address in a run of address characters, if the run
+// is one, keeping a port and sentence punctuation after it.
+func (c *caseSanitizer) addressRun(run string) string {
+	if addr, ok := parseExportAddr(run); ok {
+		return c.placeholder(addr)
+	}
+	core := strings.TrimRight(run, ".:")
+	if addr, ok := parseExportAddr(core); ok {
+		return c.placeholder(addr) + run[len(core):]
+	}
+	if host, port, found := strings.Cut(core, ":"); found && port != "" && strings.Trim(port, "0123456789") == "" {
+		if addr, ok := parseExportAddr(host); ok && addr.Is4() {
+			return c.placeholder(addr) + core[len(host):] + run[len(core):]
+		}
+	}
+	return run
+}
+
+// parseExportAddr reads an IPv4 address with or without leading zeros, which
+// some parsers read as octal, or an IPv6 address.
+func parseExportAddr(text string) (netip.Addr, bool) {
+	if addr, err := netip.ParseAddr(text); err == nil {
+		return addr, true
+	}
+	octets := exportDottedQuadPattern.FindStringSubmatch(text)
+	if octets == nil {
+		return netip.Addr{}, false
+	}
+	var quad [4]byte
+	for i, octet := range octets[1:] {
+		n, _ := strconv.Atoi(octet)
+		if n > 255 {
+			return netip.Addr{}, false
+		}
+		quad[i] = byte(n)
+	}
+	return netip.AddrFrom4(quad), true
+}
+
+// placeholder names addr by category. Equal addresses get equal placeholders.
+func (c *caseSanitizer) placeholder(addr netip.Addr) string {
+	addr = addr.Unmap().WithZone("")
+	if known, ok := c.addresses[addr]; ok {
+		return known
+	}
+	var name string
+	switch {
+	case addr.IsLoopback():
+		name = "<loopback>"
+	case addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast():
+		name = "<link-local>"
+	case addr.IsPrivate() && addr.Is4():
+		name = "<private>"
+	case addr.IsPrivate():
+		name = "<unique-local>"
+	case addr.IsUnspecified():
+		name = "<unspecified>"
+	case addr.IsMulticast():
+		name = "<multicast>"
+	default:
+		c.public++
+		name = fmt.Sprintf("<public-%d>", c.public)
+	}
+	c.addresses[addr] = name
+	return name
+}
+
+// forwarded keeps the nodes of a Forwarded header as address placeholders and
+// redacts the ones that are not addresses, which are obfuscated identifiers
+// of the proxy chain.
+func (c *caseSanitizer) forwarded(value string) string {
+	value = c.replaceAddresses(value)
+	return exportForwardedNodePattern.ReplaceAllStringFunc(value, func(match string) string {
+		if strings.Contains(match, "<") {
+			return match
+		}
+		name, _, _ := strings.Cut(match, "=")
+		return name + "=" + redactedMarker
+	})
+}
+
+// object sanitizes the members of an attribute object at path, in key order
+// so the export is the same every time. A key that itself holds a secret is
+// scrubbed, and the member is recorded under the scrubbed key.
+func (c *caseSanitizer) object(members map[string]any, path string, depth int, inHeaders bool) map[string]any {
 	out := make(map[string]any, len(members))
-	for key, value := range members {
-		safeKey, changed := scrub(key)
+	for _, key := range slices.Sorted(maps.Keys(members)) {
+		safeKey, changed := c.scrub(key)
 		childPath := path + "." + safeKey
 		if changed {
 			c.mark(childPath)
 		}
-		inPayload := payload || depth == 0 && (key == "detail" || strings.HasPrefix(key, "detail.") || slices.Contains(legacyCaseDetailKeys, key))
-		out[safeKey] = c.attribute(key, value, childPath, depth+1, inPayload)
+		out[safeKey] = c.attribute(key, members[key], childPath, depth+1, inHeaders)
 	}
 	return out
 }
 
 // attribute sanitizes one attribute value at path, whose key is key. Keys are
 // judged word by word, so the daemon's dotted keys ("request.query",
-// "detail.password") are judged like nested ones.
-func (c *caseSanitizer) attribute(key string, value any, path string, depth int, payload bool) any {
+// "detail.password") are judged like nested ones. What is kept is what is
+// known to be safe: headers on the allowlist, and text with its secrets and
+// addresses scrubbed; raw headers and bodies are not kept.
+func (c *caseSanitizer) attribute(key string, value any, path string, depth int, inHeaders bool) any {
 	if depth > 8 {
 		c.mark(path)
 		return nil
 	}
-	if isSensitiveExportKey(key) || isIPAttribute(key, value, payload) {
+	if isRawRepresentation(key, value) || isSensitiveExportKey(key) {
+		c.mark(path)
+		return redactedMarker
+	}
+	if name, isHeader := headerName(key, inHeaders); isHeader && !slices.Contains(exportSafeHeaders, name) {
 		c.mark(path)
 		return redactedMarker
 	}
 	switch typed := value.(type) {
 	case string:
-		if redacted, changed := redactQueryIn(key, typed, payload); changed {
-			typed = redacted
+		original := typed
+		switch words := keyWords(key); {
+		case isIPKey(key) && strings.HasSuffix(strings.Join(words, ""), "forwarded"):
+			typed = c.forwarded(typed)
+		case isIPKey(key):
+			typed = c.addressValue(typed)
+		case len(words) > 0 && (words[len(words)-1] == "query" || strings.HasSuffix(strings.Join(words, ""), "querystring")):
+			typed = c.query(typed)
+		}
+		if typed != original {
 			c.mark(path)
 		}
 		return c.text(typed, path)
 	case map[string]any:
-		return c.object(typed, path, depth, payload)
+		return c.object(typed, path, depth, namesHeaders(key))
 	case []any:
 		out := make([]any, len(typed))
 		for i, item := range typed {
-			out[i] = c.attribute(key, item, fmt.Sprintf("%s[%d]", path, i), depth+1, payload)
+			out[i] = c.attribute(key, item, fmt.Sprintf("%s[%d]", path, i), depth+1, inHeaders)
 		}
 		return out
 	default:
+		if isIPKey(key) {
+			c.mark(path)
+			return redactedMarker
+		}
 		return typed
 	}
-}
-
-// redactQueryIn redacts sensitive query parameters in an attribute that holds
-// a query string (request.query) or a URI with one (request.uri).
-func redactQueryIn(key string, value string, payload bool) (string, bool) {
-	words := keyWords(key)
-	if len(words) == 0 {
-		return value, false
-	}
-	switch last := words[len(words)-1]; {
-	case last == "query" || strings.HasSuffix(strings.Join(words, ""), "querystring"):
-		return redactQuery(value, payload)
-	case last == "uri" || last == "url" || last == "href":
-		if target, query, found := strings.Cut(value, "?"); found {
-			if redacted, changed := redactQuery(query, payload); changed {
-				return target + "?" + redacted, true
-			}
-		}
-	}
-	return value, false
 }
 
 func sanitizeCaseName(raw string, eventID string, kind string) string {
@@ -279,7 +457,7 @@ func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseEx
 	if kind != "benign" && kind != "attack" {
 		return generated.EventCaseExportResponse{}, control.InvalidField("/kind", control.FieldInvalidFormat, "must be benign or attack")
 	}
-	sanitizer := caseSanitizer{redacted: map[string]struct{}{}}
+	sanitizer := newCaseSanitizer()
 	attributes := sanitizer.object(event.Attributes, "attributes", 0, false)
 	hook := sanitizer.text(event.Hook, "hook")
 	algorithm := sanitizer.text(event.Algorithm, "algorithm")
@@ -331,7 +509,7 @@ func buildTomlPreview(sanitizedCase map[string]any) string {
 	field := func(name string) string { text, _ := sanitizedCase[name].(string); return text }
 	attributes, _ := sanitizedCase["attributes"].(map[string]any)
 	var b strings.Builder
-	b.WriteString("# Exported sanitized feedback regression case (verified secret-free)\n")
+	b.WriteString("# Exported sanitized feedback regression case; review before sharing\n")
 	b.WriteString("[[case]]\n")
 	writeTomlPair(&b, "name", field("case_name"))
 	writeTomlPair(&b, "kind", field("kind"))

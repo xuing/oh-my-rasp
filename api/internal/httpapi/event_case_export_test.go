@@ -157,3 +157,148 @@ func TestExportRedactionCorpus(t *testing.T) {
 		t.Logf("EXPORT_SAMPLE %s", data)
 	}
 }
+
+// exportJSON is everything an export hands the caller, as one string to
+// search: the sanitized case and the TOML built from it.
+func exportJSON(t *testing.T, attributes map[string]any) (generated.EventCaseExportResponse, string) {
+	t.Helper()
+	exported, err := buildEventCaseExport(control.SecurityEvent{ID: "evt_h4", Hook: "request", Algorithm: "request_scanner", Message: "m", Attributes: attributes},
+		generated.EventCaseExportRequest{Kind: "attack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(exported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exported, string(encoded)
+}
+
+// Every string representation of request data that carries a credential is
+// redacted, in the JSON and in the TOML, and the export says where.
+func TestExportRedactsCredentialsInEveryRepresentation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		attributes map[string]any
+		secret     string
+		receipt    string
+	}{
+		{"raw header block", map[string]any{"request.headers": "Cookie: sid=private-session"}, "private-session", "attributes.request.headers"},
+		{"raw header lines", map[string]any{"request.headers": []any{"Cookie: sid=private-session"}}, "private-session", "attributes.request.headers"},
+		{"raw body", map[string]any{"request.body": `{"token":"private-token"}`}, "private-token", "attributes.request.body"},
+		{"structured body", map[string]any{"request": map[string]any{"body": map[string]any{"otp": "private-token"}}}, "private-token", "attributes.request.body"},
+		{"referer in a dotted key", map[string]any{"request.headers.Referer": "https://example.test/?access_token=private-token"}, "private-token", "attributes.request.headers.Referer"},
+		{"referer in a headers object", map[string]any{"request.headers": map[string]any{"Referer": "https://example.test/?access_token=private-token"}}, "private-token", "attributes.request.headers.Referer"},
+		{"header that is not on the allowlist", map[string]any{"request.headers": map[string]any{"X-Internal-Trace": "private-trace"}}, "private-trace", "attributes.request.headers.X-Internal-Trace"},
+		{"request line in the payload", map[string]any{"detail.payload": "GET /download?token=private-token"}, "private-token", "attributes.detail.payload"},
+		{"payload in a nested detail", map[string]any{"detail": map[string]any{"payload": "GET /download?token=private-token"}}, "private-token", "attributes.detail.payload"},
+		{"hyphenated parameter name", map[string]any{"request.query": "api-key=private-key"}, "private-key", "attributes.request.query"},
+		{"upper case parameter name", map[string]any{"request.query": "API_KEY=private-key&x=1"}, "private-key", "attributes.request.query"},
+		{"camel case parameter name", map[string]any{"request.query": "apiKey=private-key"}, "private-key", "attributes.request.query"},
+		{"oauth code in the uri", map[string]any{"request.uri": "/callback?code=private-code"}, "private-code", "attributes.request.uri"},
+		{"signature in the uri", map[string]any{"request.uri": "/file?sig=private-sig&x=1"}, "private-sig", "attributes.request.uri"},
+		{"token in a json payload", map[string]any{"detail.payload": `{"access-token": "private-token"}`}, "private-token", "attributes.detail.payload"},
+		{"cookie header in the payload", map[string]any{"detail.payload": "Cookie: sid=private-session; theme=dark"}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exported, encoded := exportJSON(t, tc.attributes)
+			if tc.secret != "" && strings.Contains(encoded, tc.secret) {
+				t.Fatalf("export leaked %q: %s", tc.secret, encoded)
+			}
+			if tc.receipt != "" && !slices.Contains(exported.RedactedFields, tc.receipt) {
+				t.Fatalf("expected the receipt %q, got %v", tc.receipt, exported.RedactedFields)
+			}
+			if exported.TomlPreview == nil || strings.Contains(*exported.TomlPreview, "verified secret-free") {
+				t.Fatalf("expected a TOML preview that makes no claim to be verified, got %v", exported.TomlPreview)
+			}
+			if tc.secret != "" && strings.Contains(*exported.TomlPreview, tc.secret) {
+				t.Fatalf("TOML leaked %q:\n%s", tc.secret, *exported.TomlPreview)
+			}
+		})
+	}
+
+	exported, _ := exportJSON(t, map[string]any{
+		"request.uri":     "/callback?code=private-code&state=x",
+		"request.query":   "api-key=private-key&page=2",
+		"detail.payload":  "GET /download?token=private-token&file=a.txt",
+		"request.headers": map[string]any{"Referer": "https://example.test/?access_token=private-token&p=1", "Accept": "text/html", "Cookie": "sid=private-session"},
+	})
+	attributes := exported.SanitizedCase["attributes"].(map[string]any)
+	want := map[string]any{
+		"request.uri":     "/callback?code=<REDACTED>&state=x",
+		"request.query":   "api-key=<REDACTED>&page=2",
+		"detail.payload":  "GET /download?token=<REDACTED>&file=a.txt",
+		"request.headers": map[string]any{"Referer": "https://example.test/?access_token=<REDACTED>&p=1", "Accept": "text/html", "Cookie": "<REDACTED>"},
+	}
+	if got, expected := mustJSON(t, attributes), mustJSON(t, want); got != expected {
+		t.Fatalf("sanitized attributes\n got: %s\nwant: %s", got, expected)
+	}
+	for _, line := range []string{`uri = "/callback?code=<REDACTED>&state=x"`, `query = "api-key=<REDACTED>&page=2"`, `payload = "GET /download?token=<REDACTED>&file=a.txt"`} {
+		if !slices.Contains(strings.Split(*exported.TomlPreview, "\n"), line) {
+			t.Fatalf("expected TOML line %s in:\n%s", line, *exported.TomlPreview)
+		}
+	}
+	if !strings.HasPrefix(*exported.TomlPreview, "# Exported sanitized feedback regression case; review before sharing\n") {
+		t.Fatalf("unexpected TOML header:\n%s", *exported.TomlPreview)
+	}
+}
+
+func mustJSON(t *testing.T, value any) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+// Every IP address becomes a placeholder for its category, wherever it is
+// written; one address is one placeholder, and public addresses are numbered
+// in the order they are met.
+func TestExportReplacesEveryAddressWithAPlaceholder(t *testing.T) {
+	attributes := map[string]any{
+		"client_ip":       "203.0.113.7",
+		"request.uri":     "http://198.51.100.9:8080/a?next=http://[2001:db8::5]:443/x",
+		"request.headers": map[string]any{"X-Forwarded-For": "203.0.113.7, 10.1.2.3, 198.51.100.9", "Forwarded": `for=192.0.2.60;proto=http;by=203.0.113.43, for="[2001:db8:cafe::17]:4711", for=_hidden`, "Host": "[::1]:8080"},
+		"detail.target":   "169.254.169.254",
+		"detail.payload":  "fetch http://127.0.0.1:6379/ and http://[fd00::1]/ then 010.000.000.001 and ::ffff:10.0.0.9.",
+		"nested":          map[string]any{"deep": []any{map[string]any{"addr": "peer 172.16.0.4:99 via fe80::1%eth0"}}},
+		"request.query":   "from=198.51.100.9&client_ip=203.0.113.7&to=2001:db8::5",
+		"note":            "no address here: 10:30:45 version 1.2.3",
+	}
+	exported, encoded := exportJSON(t, attributes)
+	for _, literal := range []string{
+		"203.0.113.7", "10.1.2.3", "198.51.100.9", "192.0.2.60", "203.0.113.43", "2001:db8::5", "2001:db8:cafe::17",
+		"_hidden", "169.254.169.254", "127.0.0.1", "fd00::1", "010.000.000.001", "10.0.0.9", "172.16.0.4", "fe80::1",
+	} {
+		if strings.Contains(encoded, literal) {
+			t.Fatalf("export kept %q: %s", literal, encoded)
+		}
+	}
+	got := exported.SanitizedCase["attributes"].(map[string]any)
+	want := map[string]any{
+		"client_ip":       "<public-1>",
+		"request.uri":     "http://<public-5>:8080/a?next=http://[<public-6>]:443/x",
+		"request.headers": map[string]any{"X-Forwarded-For": "<public-1>, <private>, <public-5>", "Forwarded": `for=<public-2>;proto=http;by=<public-3>, for="[<public-4>]:4711", for=<REDACTED>`, "Host": "[<loopback>]:8080"},
+		"detail.target":   "<link-local>",
+		"detail.payload":  "fetch http://<loopback>:6379/ and http://[<unique-local>]/ then <private> and <private>.",
+		"nested":          map[string]any{"deep": []any{map[string]any{"addr": "peer <private>:99 via <link-local>%eth0"}}},
+		"request.query":   "from=<public-5>&client_ip=<public-1>&to=<public-6>",
+		"note":            "no address here: 10:30:45 version 1.2.3",
+	}
+	if g, w := mustJSON(t, got), mustJSON(t, want); g != w {
+		t.Fatalf("sanitized attributes\n got: %s\nwant: %s", g, w)
+	}
+	for _, path := range []string{"attributes.client_ip", "attributes.detail.target", "attributes.detail.payload", "attributes.request.uri", "attributes.request.query", "attributes.request.headers.Forwarded"} {
+		if !slices.Contains(exported.RedactedFields, path) {
+			t.Fatalf("expected the receipt %q, got %v", path, exported.RedactedFields)
+		}
+	}
+	if strings.Contains(*exported.TomlPreview, "169.254") || !strings.Contains(*exported.TomlPreview, `target = "<link-local>"`) {
+		t.Fatalf("expected the placeholder in the TOML:\n%s", *exported.TomlPreview)
+	}
+	again, _ := exportJSON(t, attributes)
+	if mustJSON(t, again.SanitizedCase["attributes"]) != mustJSON(t, got) {
+		t.Fatal("expected the same export every time")
+	}
+}
