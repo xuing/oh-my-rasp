@@ -1,3 +1,6 @@
+/* eslint-disable jsx-a11y-x/no-redundant-roles, jsx-a11y-x/no-interactive-element-to-noninteractive-role -- the stacked
+   layout restyles the table with display: block, which drops the implicit table roles in some browsers; the explicit
+   roles are the elements' own, kept through the restyle. */
 import { Link, type LinkOptions } from "@tanstack/react-router";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { useI18n } from "@/i18n";
@@ -70,9 +73,11 @@ function interactiveTarget(event: MouseEvent) {
 }
 
 /**
- * The one table. Rows come from the server already filtered and paged; the
- * table only renders them, keeps long values inside their cell, and drops
- * low-priority columns on small screens so the page never scrolls sideways.
+ * The one table. Rows come from the server already filtered and paged; the table only renders them, keeps long values
+ * inside their cell, and drops low-priority columns on small screens so the page never scrolls sideways. Below `sm`
+ * each row stacks: its primary cell on top, every other column as a labelled line under it. The roles are explicit
+ * because a table restyled with `display: block` loses its table semantics in some browsers; with them, a screen
+ * reader still announces each value with its column header.
  */
 export function DataTable<T>({
   columns,
@@ -130,15 +135,30 @@ export function DataTable<T>({
   };
 
   const cellBase = "px-3 first:pl-4 last:pr-4";
+  const stackedRow = cn("max-sm:relative max-sm:flex max-sm:flex-col max-sm:gap-1 max-sm:px-4 max-sm:py-3", selection && "max-sm:pl-12");
+  const stackedCell = (column: Column<T>) =>
+    column.id === primaryId
+      ? "max-sm:order-first max-sm:h-auto max-sm:w-full max-sm:p-0 max-sm:font-medium"
+      : "max-sm:flex max-sm:h-auto max-sm:w-full max-sm:items-baseline max-sm:justify-between max-sm:gap-3 max-sm:p-0 max-sm:text-right";
+  const stackedLabel = (column: Column<T>) =>
+    column.id === primaryId ? null : (
+      <span aria-hidden className="shrink-0 text-xs text-fg-muted sm:hidden">
+        {column.header}
+      </span>
+    );
+  const stackedCheckbox = "max-sm:absolute max-sm:top-3 max-sm:left-4 max-sm:p-0";
   const showEmpty = !loading && rows !== undefined && rows.length === 0;
 
   return (
     <div className={cn("min-w-0 overflow-x-auto", className)}>
-      <table className="w-full table-fixed border-collapse text-sm" aria-label={label} aria-busy={loading || undefined}>
-        <thead>
-          <tr className="border-b border-border text-left text-xs font-medium text-fg-muted">
+      <table role="table" className="w-full table-fixed border-collapse text-sm max-sm:block" aria-label={label} aria-busy={loading || undefined}>
+        <thead role="rowgroup" className="max-sm:block">
+          <tr
+            role="row"
+            className="border-b border-border text-left text-xs font-medium text-fg-muted max-sm:flex max-sm:min-h-9 max-sm:items-center max-sm:px-4"
+          >
             {selection ? (
-              <th scope="col" className="w-10 py-2 pl-4">
+              <th role="columnheader" scope="col" className="w-10 py-2 pl-4 max-sm:p-0">
                 <Checkbox
                   checked={allState}
                   onCheckedChange={toggleAll}
@@ -150,10 +170,11 @@ export function DataTable<T>({
             {columns.map((column) => (
               <th
                 key={column.id}
+                role="columnheader"
                 scope="col"
                 className={cn(
                   cellBase,
-                  "h-9 font-medium whitespace-nowrap",
+                  "h-9 font-medium whitespace-nowrap max-sm:sr-only",
                   column.align === "right" && "text-right",
                   column.hideBelow && hide[column.hideBelow],
                   column.className,
@@ -164,13 +185,17 @@ export function DataTable<T>({
             ))}
           </tr>
         </thead>
-        <tbody inert={stale} className={cn(stale && "opacity-60")}>
+        <tbody role="rowgroup" inert={stale} className={cn("max-sm:block", stale && "opacity-60")}>
           {loading && rows === undefined
             ? Array.from({ length: 6 }, (_, index) => (
-                <tr key={index} className="border-b border-border last:border-0">
-                  {selection ? <td className="py-3 pl-4" /> : null}
+                <tr key={index} role="row" className={cn("border-b border-border last:border-0", stackedRow)}>
+                  {selection ? <td role="cell" className={cn("py-3 pl-4", stackedCheckbox)} /> : null}
                   {columns.map((column) => (
-                    <td key={column.id} className={cn(cellBase, "py-3", column.hideBelow && hide[column.hideBelow], column.className)}>
+                    <td
+                      key={column.id}
+                      role="cell"
+                      className={cn(cellBase, "py-3", column.hideBelow && hide[column.hideBelow], column.className, stackedCell(column))}
+                    >
                       <Skeleton className="h-4 w-3/4" />
                     </td>
                   ))}
@@ -183,6 +208,7 @@ export function DataTable<T>({
                 return (
                   <tr
                     key={id}
+                    role="row"
                     data-active={active || undefined}
                     data-selected={selected || undefined}
                     onClick={opens ? (event) => !interactiveTarget(event) && openFrom(event.currentTarget) : undefined}
@@ -190,25 +216,29 @@ export function DataTable<T>({
                       "border-b border-border transition-colors last:border-0",
                       opens && "cursor-pointer hover:bg-surface-2",
                       "data-[selected]:bg-accent-soft/60 data-[active]:bg-surface-2",
+                      stackedRow,
                     )}
                   >
                     {selection ? (
-                      <td className="py-2 pl-4">
+                      <td role="cell" className={cn("py-2 pl-4", stackedCheckbox)}>
                         <Checkbox checked={selected} onCheckedChange={() => toggle(id)} aria-label={t.common.selectRow(rowName(row))} />
                       </td>
                     ) : null}
                     {columns.map((column) => (
                       <td
                         key={column.id}
+                        role="cell"
                         className={cn(
                           cellBase,
                           "h-11 min-w-0 py-2 align-middle",
                           column.align === "right" && "text-right tnum",
                           column.hideBelow && hide[column.hideBelow],
                           column.className,
+                          stackedCell(column),
                         )}
                       >
-                        {renderCell(column, row)}
+                        {stackedLabel(column)}
+                        {column.id === primaryId ? renderCell(column, row) : <span className="min-w-0 max-sm:truncate">{renderCell(column, row)}</span>}
                       </td>
                     ))}
                   </tr>
