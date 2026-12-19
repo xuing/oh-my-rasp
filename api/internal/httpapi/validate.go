@@ -200,6 +200,11 @@ func describeSchemaViolation(violation *openapi3.SchemaError, base string) []con
 	case "format":
 		return refuse(describeFormat(schema.Format, violation.Value))
 	case "enum":
+		// The engine checks an enum before the type; a value of another
+		// JSON type is answered as one, as it is where there is no enum.
+		if !holdsType(schema, violation.Value) {
+			return refuse(control.FieldInvalidType, "must be %s", typeName(schema))
+		}
 		allowed := make([]string, 0, len(schema.Enum))
 		for _, value := range schema.Enum {
 			encoded, _ := json.Marshal(value)
@@ -228,6 +233,33 @@ func describeFormat(format string, value any) (string, string) {
 		return control.FieldInvalidFormat, "must be an http or https URL with a host and no user name or password"
 	}
 	return control.FieldInvalidFormat, "is not in the expected format"
+}
+
+// holdsType reports whether value is of a JSON type schema allows: an
+// integer is also a number.
+func holdsType(schema *openapi3.Schema, value any) bool {
+	typ := jsonType(value)
+	return schema.Type.Permits(typ) || typ == openapi3.TypeInteger && schema.Type.Permits(openapi3.TypeNumber)
+}
+
+// jsonType is the schema type of a document value.
+func jsonType(value any) string {
+	switch value := value.(type) {
+	case string:
+		return openapi3.TypeString
+	case bool:
+		return openapi3.TypeBoolean
+	case json.Number:
+		if _, err := value.Int64(); err == nil {
+			return openapi3.TypeInteger
+		}
+		return openapi3.TypeNumber
+	case []any:
+		return openapi3.TypeArray
+	case map[string]any:
+		return openapi3.TypeObject
+	}
+	return openapi3.TypeNull
 }
 
 // typeName names the JSON type a schema asks for, as the binder's errors do.

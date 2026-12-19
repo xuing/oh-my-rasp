@@ -2643,9 +2643,12 @@ components:
             \ empty for the whole body."
         code:
           type: string
-          description: "Machine-readable reason, one of a closed list: required, invalid_type, invalid_format (pattern, enum, URL, date), too_short,\
-            \ too_long, out_of_range, not_found (a referenced id does not exist or is not visible), not_allowed (valid in general, refused here),\
-            \ conflict, incorrect (a wrong current password), invalid (anything else)."
+          enum: [required, invalid_type, invalid_format, too_short, too_long, out_of_range, not_found, not_allowed, conflict, incorrect, invalid]
+          description: "Machine-readable reason: required; invalid_type (a value of another JSON type, null included, whether or not the member\
+            \ lists allowed values); invalid_format (a pattern, or a format: date-time, email, URL); too_short and too_long (a length or count\
+            \ under or over its bound); out_of_range (a number outside its bounds); not_found (a referenced id does not exist or is not visible);\
+            \ not_allowed (valid in general, refused here); conflict; incorrect (a wrong current password); invalid (anything else, a value\
+            \ outside the member's allowed values among them)."
         message:
           type: string
           description: "Reads after the member name, such as \"must be a number\"."

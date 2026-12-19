@@ -222,7 +222,7 @@ func writeErrorResponse(w http.ResponseWriter, status int, code string, message 
 	if len(fields) > 0 {
 		wire := make([]generated.FieldError, 0, len(fields))
 		for _, field := range fields {
-			wire = append(wire, generated.FieldError{Path: field.Path, Code: field.Code, Message: field.Message})
+			wire = append(wire, generated.FieldError{Path: field.Path, Code: generated.FieldErrorCode(field.Code), Message: field.Message})
 		}
 		body.Fields = &wire
 	}

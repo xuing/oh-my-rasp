@@ -4,9 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -299,5 +304,38 @@ func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, status int, w
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("error body mismatch\n got: %#v\nwant: %#v", got, want)
+	}
+}
+
+// The field codes the server sends are exactly the closed list the contract
+// enumerates, which the console localizes: the constants control/errors.go
+// declares, read from its source so a new constant cannot be forgotten here.
+func TestFieldCodesAreTheContractsEnum(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "../control/errors.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var declared []string
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, name := range spec.Names {
+			if literal, ok := spec.Values[i].(*ast.BasicLit); ok && literal.Kind == token.STRING && strings.HasPrefix(name.Name, "Field") {
+				value, _ := strconv.Unquote(literal.Value)
+				declared = append(declared, value)
+			}
+		}
+		return true
+	})
+	var enumerated []string
+	for _, value := range spec.Components.Schemas["FieldError"].Value.Properties["code"].Value.Enum {
+		enumerated = append(enumerated, value.(string))
+	}
+	slices.Sort(declared)
+	slices.Sort(enumerated)
+	if !slices.Contains(declared, control.FieldIncorrect) || !slices.Equal(declared, enumerated) {
+		t.Fatalf("control/errors.go declares field codes %q, the contract enumerates %q", declared, enumerated)
 	}
 }

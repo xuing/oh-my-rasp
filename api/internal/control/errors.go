@@ -26,8 +26,8 @@ var (
 	ErrLeaseLost = errors.New("lease lost")
 )
 
-// Machine-readable reasons for FieldError.Code. Add a code when a check
-// first reports it.
+// Machine-readable reasons for FieldError.Code: exactly the closed list the
+// contract's FieldError.code enumerates, which the console localizes.
 const (
 	FieldRequired      = "required"
 	FieldInvalidType   = "invalid_type"
@@ -38,6 +38,7 @@ const (
 	FieldNotFound      = "not_found"
 	FieldNotAllowed    = "not_allowed"
 	FieldConflict      = "conflict"
+	FieldIncorrect     = "incorrect"
 	FieldInvalid       = "invalid"
 )
 
