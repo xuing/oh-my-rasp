@@ -377,7 +377,7 @@ fn a_refused_policy_is_logged_once_per_assignment_not_per_size() {
         let text = format!("{big}{}", "b".repeat(extra));
         assert!(ctrl.set_policy_assigned(Some(text), Some("p1@3")).is_err());
         let refused = ctrl.status().policy_refused.unwrap();
-        assert_eq!(refused.identity.as_deref(), Some("p1@3"));
+        assert_eq!(refused.policy.as_deref(), Some("p1@3"));
         let first = first.get_or_insert_with(|| (refused.size_bytes, refused.at.clone()));
         assert_eq!(
             (refused.size_bytes, &refused.at),
@@ -392,7 +392,7 @@ fn a_refused_policy_is_logged_once_per_assignment_not_per_size() {
             .is_err()
     );
     assert_eq!(
-        ctrl.status().policy_refused.unwrap().identity.as_deref(),
+        ctrl.status().policy_refused.unwrap().policy.as_deref(),
         Some("p1@4")
     );
 
@@ -400,14 +400,11 @@ fn a_refused_policy_is_logged_once_per_assignment_not_per_size() {
     // refusal, whatever size the document has, and another text is another.
     assert!(ctrl.set_policy(Some(format!("{big}x"))).is_err());
     let hashed = ctrl.status().policy_refused.unwrap();
-    assert!(hashed.identity.as_deref().unwrap().starts_with("sha:"));
+    assert!(hashed.policy.as_deref().unwrap().starts_with("sha:"));
     assert!(ctrl.set_policy(Some(format!("{big}x"))).is_err());
     assert_eq!(ctrl.status().policy_refused.unwrap().at, hashed.at);
     assert!(ctrl.set_policy(Some(format!("{big}y"))).is_err());
-    assert_ne!(
-        ctrl.status().policy_refused.unwrap().identity,
-        hashed.identity
-    );
+    assert_ne!(ctrl.status().policy_refused.unwrap().policy, hashed.policy);
 }
 
 /// When the policy the cloud wants becomes the installed one (the cloud reverts, or

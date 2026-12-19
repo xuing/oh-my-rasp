@@ -557,7 +557,10 @@ async function tick(force){
     renderCloud(s.cloud, s.spool_path, s.control);
     const cs = s.control_status || {};
     const notes = [];
-    for (const [refused, what] of [[cs.policy_refused, 'The cloud policy was not installed'],
+    const refusedPolicy = cs.policy_refused && cs.policy_refused.policy
+      ? 'The cloud policy ' + cs.policy_refused.policy + ' was not installed'
+      : 'The cloud policy was not installed';
+    for (const [refused, what] of [[cs.policy_refused, refusedPolicy],
                                    [cs.write_refused, 'The control file was not updated']]) {
       if (refused) notes.push(what + ': ' + refused.message + (refused.agents_apply_state
           ? '. The agent keeps following the previous document.'

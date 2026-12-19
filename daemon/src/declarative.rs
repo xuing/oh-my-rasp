@@ -67,8 +67,10 @@ pub struct WriteRefused {
     pub at: String,
     pub message: String,
     pub agents_apply_state: bool,
-    #[serde(skip)]
-    pub identity: Option<String>,
+    /// The refused cloud policy, as `<id>@<version>` (`sha:<hash>` for one the control plane
+    /// did not name); none for a refused console change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
 }
 
 /// A control file found at start-up that was larger than the agents read, which the daemon

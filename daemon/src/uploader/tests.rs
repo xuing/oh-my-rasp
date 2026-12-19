@@ -779,7 +779,12 @@ async fn a_refused_document_is_named_by_its_own_identity_and_keeps_the_installed
     control.heartbeat().await;
 
     let refused = controller.status().policy_refused.expect("refusal");
-    assert_eq!(refused.identity.as_deref(), Some("pol_2@2"));
+    assert_eq!(refused.policy.as_deref(), Some("pol_2@2"));
+    // `/api/stats` shows it as `control_status`.
+    assert_eq!(
+        serde_json::to_value(controller.status()).unwrap()["policy_refused"]["policy"],
+        json!("pol_2@2")
+    );
     assert_eq!(control.installed.current(), Some(assignment("pol_1", 1)));
     assert_eq!(status.snapshot().policy_id.as_deref(), Some("pol_1"));
     assert_eq!(status.snapshot().policy_version, 1);

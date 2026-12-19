@@ -623,7 +623,7 @@ fn render_metrics(status: &CloudStatus, control: &ControlStatus) -> String {
     );
     gauge(
         "ohmyrasp_control_write_refused",
-        "Whether a cloud policy or a console change is refused because the control document would be larger than the agents read (1) or not (0).",
+        "Whether a cloud policy or a console change is refused (1) or not (0): the control document would be larger than the agents read, or the daemon rejects a cloud policy's decision-model configuration.",
         (control.policy_refused.is_some() || control.write_refused.is_some()) as i64,
     );
     gauge(
@@ -906,7 +906,7 @@ mod tests {
                 at: "t".into(),
                 message: "m".into(),
                 agents_apply_state: true,
-                identity: None,
+                policy: None,
             }),
         };
         let text = render_metrics(&status, &refused);

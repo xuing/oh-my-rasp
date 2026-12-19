@@ -789,7 +789,7 @@ impl Controller {
         };
         // The cloud policy is pulled again at every heartbeat: say it loudly once per
         // assignment, not each time, and not again because the same text came out a byte longer.
-        let repeated = identity.is_some() && slot.as_ref().is_some_and(|r| r.identity == identity);
+        let repeated = identity.is_some() && slot.as_ref().is_some_and(|r| r.policy == identity);
         if repeated {
             if let Some(refused) = slot.as_mut() {
                 refused.agents_apply_state = agents_apply_state;
@@ -820,7 +820,7 @@ impl Controller {
                 at: now_rfc3339(),
                 message,
                 agents_apply_state,
-                identity,
+                policy: identity,
             });
         }
         refusal
