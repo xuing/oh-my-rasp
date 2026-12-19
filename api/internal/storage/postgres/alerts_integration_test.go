@@ -363,13 +363,14 @@ func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 		return httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{WorkerID: id, LeaseTTL: time.Minute, AllowPrivateTargets: true})
 	}
 
-	slowDone := make(chan int, 1)
+	type outcome struct {
+		processed int
+		err       error
+	}
+	slowDone := make(chan outcome, 1)
 	go func() {
 		n, err := worker(slow, "slow").ProcessOnce(context.Background())
-		if err != nil {
-			t.Errorf("slow worker: %v", err)
-		}
-		slowDone <- n
+		slowDone <- outcome{n, err}
 	}()
 	select {
 	case <-reached:
@@ -377,12 +378,14 @@ func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 		t.Fatal("the slow worker never reached the webhook")
 	}
 	n, err := worker(fast, "fast").ProcessOnce(ctx)
+	fastHits := hits.Load()
 	close(release)
-	if err != nil || n != 0 || hits.Load() != 1 {
-		t.Fatalf("the fast worker sends nothing: processed %d, %v, webhook called %d times", n, err, hits.Load())
+	slowOutcome := <-slowDone
+	if err != nil || n != 0 || fastHits != 1 {
+		t.Fatalf("the fast worker sends nothing: processed %d, %v, webhook called %d times", n, err, fastHits)
 	}
-	if n := <-slowDone; n != 1 {
-		t.Fatalf("the slow worker records its send, got %d", n)
+	if slowOutcome.err != nil || slowOutcome.processed != 1 {
+		t.Fatalf("the slow worker records its send: %+v", slowOutcome)
 	}
 	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].Status != "delivered" || got[0].Attempts != 1 {
 		t.Fatalf("one delivery, sent once: %+v", got)

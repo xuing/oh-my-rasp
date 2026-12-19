@@ -255,26 +255,30 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 
 	recorder := &claimRecorder{Store: h.Store}
 	worker := httpapi.NewAlertDeliveryWorker(recorder, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
-	processed := make(chan int, 1)
+	type outcome struct {
+		processed int
+		err       error
+	}
+	done := make(chan outcome, 1)
 	go func() {
 		n, err := worker.ProcessOnce(ctx)
-		if err != nil {
-			t.Errorf("process: %v", err)
-		}
-		processed <- n
+		done <- outcome{n, err}
 	}()
 	select {
 	case <-reached:
 	case <-time.After(10 * time.Second):
 		close(release)
+		<-done
 		t.Fatal("the worker never reached the first webhook")
 	}
-	if err := h.Store.DeleteAlertRule(ctx, h.Actor, rules["second"].ID); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
+	deleted := h.Store.DeleteAlertRule(ctx, h.Actor, rules["second"].ID)
 	close(release)
-	if n := <-processed; n != 1 {
-		t.Fatalf("the worker completes the one delivery it sent, got %d", n)
+	result := <-done
+	if deleted != nil {
+		t.Fatalf("delete: %v", deleted)
+	}
+	if result.err != nil || result.processed != 1 {
+		t.Fatalf("the worker completes the one delivery it sent: %+v", result)
 	}
 	if len(recorder.claims) != 1 || !slices.Equal(recorder.claims[0], want) {
 		t.Fatalf("one claim holds both deliveries, oldest first: got %v, want [%v]", recorder.claims, want)
