@@ -147,7 +147,9 @@ async fn mock_control_plane(mock: Arc<Mutex<Mock>>) -> std::net::SocketAddr {
                         m.heartbeat_404_once = false;
                         return (
                             StatusCode::NOT_FOUND,
-                            Json(json!({ "error": "agent not found" })),
+                            Json(
+                                json!({ "error": "agent_not_found", "message": "agent not found" }),
+                            ),
                         );
                     }
                     if m.heartbeat_500 {
@@ -315,7 +317,7 @@ async fn a_refused_policy_is_not_reported_as_the_active_version() {
     {
         let mut m = mock.lock().unwrap();
         m.version = 2;
-        m.policy = "a".repeat(crate::control::MAX_CONTROL_BYTES);
+        m.policy = too_large_policy_doc("p2", 2);
     }
     control.heartbeat().await;
     assert_eq!(status.snapshot().policy_version, 1);
@@ -395,7 +397,7 @@ async fn a_console_write_clearing_a_refusal_does_not_make_the_refused_version_ac
     {
         let mut m = mock.lock().unwrap();
         m.version = 2;
-        m.policy = "a".repeat(crate::control::MAX_CONTROL_BYTES);
+        m.policy = too_large_policy_doc("p2", 2);
     }
     control.heartbeat().await;
     assert!(controller.policy_refused());
@@ -430,6 +432,17 @@ fn policy_doc(id: &str, version: i64) -> String {
     .to_string()
 }
 
+/// A policy document that makes the control file larger than the agents read.
+fn too_large_policy_doc(id: &str, version: i64) -> String {
+    json!({
+        "policy_id": id,
+        "version": version,
+        "status": "active",
+        "rules": [{ "pad": "a".repeat(crate::control::MAX_CONTROL_BYTES) }],
+    })
+    .to_string()
+}
+
 /// The document the control plane serves when nothing is assigned.
 fn empty_policy_doc() -> String {
     json!({ "version": 0, "status": "empty", "rules": [], "canary_percent": 0 }).to_string()
@@ -446,6 +459,167 @@ fn fleet_controller(dir: &Path) -> Arc<Controller> {
     Arc::new(
         Controller::load_or_init(&dir.join("control.json"), crate::control::Mode::Monitor).unwrap(),
     )
+}
+
+/// What one answer to a policy pull did to the policy installed in the control file.
+#[derive(Debug, PartialEq, Eq)]
+enum PullEffect {
+    /// The installed policy stays, and so does the agent's identity.
+    Keeps,
+    /// The document says nothing is assigned: it replaces the policy.
+    Withdraws,
+    /// The control plane no longer knows the agent: it registers again, keeping the policy.
+    Registers,
+    Other(String),
+}
+
+/// Installs `pol_a@4`, then answers the next pull with `status` and `body` (and any pull after
+/// it with a failure) and says what became of the installed policy.
+async fn effect_of_pull_answer(status: StatusCode, body: &str) -> PullEffect {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    let (mut control, _shipper, _outbox, _status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+    queue_policy(&mock, &[policy_doc("pol_a", 4)]);
+    control.ensure_registered().await;
+    let installed = controller.snapshot().policy;
+    assert_eq!(installed, Some(policy_doc("pol_a", 4)));
+
+    {
+        let mut m = mock.lock().unwrap();
+        m.policy_script.push_back((status, body.to_string()));
+        m.policy_script
+            .push_back((StatusCode::INTERNAL_SERVER_ERROR, String::new()));
+    }
+    control.heartbeat().await;
+    let registered_again = mock.lock().unwrap().register_calls > 1;
+    let held = controller.snapshot().policy;
+    let current = control.installed.current();
+    let a4 = Some(assignment("pol_a", 4));
+    match (registered_again, held, current) {
+        (false, held, current) if held == installed && current == a4 => PullEffect::Keeps,
+        (true, held, current) if held == installed && current == a4 => PullEffect::Registers,
+        (false, Some(text), None) if text == body => PullEffect::Withdraws,
+        (again, held, current) => PullEffect::Other(format!(
+            "registered again: {again}, control file policy: {held:?}, installed: {current:?}"
+        )),
+    }
+}
+
+/// Only an explicit empty document withdraws the policy, and only `agent_not_found` makes the
+/// agent register again. Anything else is a failed pull: the daemon keeps what it installed.
+#[tokio::test]
+async fn only_an_explicit_empty_document_withdraws_the_installed_policy() {
+    let agent_not_found = r#"{"error":"agent_not_found","message":"agent not found"}"#;
+    let answers = [
+        (
+            StatusCode::NOT_FOUND,
+            r#"{"error":"not_found","message":"no policy"}"#,
+            PullEffect::Keeps,
+        ),
+        (
+            StatusCode::NOT_FOUND,
+            "<html><body><h1>404 Not Found</h1></body></html>",
+            PullEffect::Keeps,
+        ),
+        (
+            StatusCode::NOT_FOUND,
+            "404 page not found",
+            PullEffect::Keeps,
+        ),
+        (StatusCode::NOT_FOUND, "", PullEffect::Keeps),
+        (
+            StatusCode::OK,
+            "<html><body>maintenance</body></html>",
+            PullEffect::Keeps,
+        ),
+        (StatusCode::OK, "[]", PullEffect::Keeps),
+        (
+            StatusCode::CONFLICT,
+            r#"{"error":"conflict"}"#,
+            PullEffect::Keeps,
+        ),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"error":"unavailable"}"#,
+            PullEffect::Keeps,
+        ),
+        (
+            StatusCode::NOT_FOUND,
+            agent_not_found,
+            PullEffect::Registers,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (status, body, expected) in answers {
+        let effect = effect_of_pull_answer(status, body).await;
+        if effect != expected {
+            wrong.push(format!(
+                "{status} {body:?}: expected {expected:?}, got {effect:?}"
+            ));
+        }
+    }
+    let empty = empty_policy_doc();
+    let effect = effect_of_pull_answer(StatusCode::OK, &empty).await;
+    if effect != PullEffect::Withdraws {
+        wrong.push(format!("200 {empty}: expected Withdraws, got {effect:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A heartbeat answered by something other than the control plane (a proxy's error page) does
+/// not make the agent register again: only `agent_not_found` says the agent is gone.
+#[tokio::test]
+async fn a_heartbeat_404_without_agent_not_found_keeps_the_agent_identity() {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut control, _shipper, _outbox, status) = make_harness(dir.path(), addr, None);
+    control.ensure_registered().await;
+    assert_eq!(control.identity.agent_id, "ag_1");
+
+    mock.lock().unwrap().heartbeat_raw_script.push_back((
+        StatusCode::NOT_FOUND,
+        "<html><body><h1>404 Not Found</h1></body></html>".into(),
+    ));
+    control.heartbeat().await;
+    assert_eq!(control.identity.agent_id, "ag_1");
+    assert_eq!(mock.lock().unwrap().register_calls, 1);
+    assert!(status.snapshot().registered);
+    assert!(!status.snapshot().connected);
+}
+
+/// The control plane can forget an agent between its registration and the first pull. That
+/// enrollment is never kept, persisted or published; the next attempt registers again.
+#[tokio::test]
+async fn a_registration_whose_first_pull_says_agent_not_found_is_not_kept() {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut control, _shipper, _outbox, status) =
+        make_harness(dir.path(), addr, Some(fleet_controller(dir.path())));
+    mock.lock().unwrap().policy_script.push_back((
+        StatusCode::NOT_FOUND,
+        r#"{"error":"agent_not_found","message":"agent not found"}"#.into(),
+    ));
+    control.ensure_registered().await;
+    assert_eq!(
+        control.identity.agent_id, "",
+        "the rejected enrollment is kept"
+    );
+    assert!(!status.snapshot().registered);
+    assert!(
+        !std::fs::read_dir(dir.path())
+            .unwrap()
+            .any(|e| e.unwrap().file_name() == "agent-identity.json"),
+        "the rejected enrollment is persisted"
+    );
+
+    control.ensure_registered().await;
+    assert_eq!(control.identity.agent_id, "ag_2");
+    assert!(status.snapshot().registered);
 }
 
 #[test]
@@ -1517,6 +1691,8 @@ struct BatchMock {
     policy_down: bool,
     heartbeat_bodies: Vec<(String, Value)>,
     heartbeat_script: VecDeque<(StatusCode, Value)>,
+    /// Answers sent as they are, before `heartbeat_script`: a proxy's page, plain text.
+    heartbeat_raw_script: VecDeque<(StatusCode, String)>,
     policy_script: VecDeque<(StatusCode, String)>,
     batch_requests: Vec<Value>,
     batch_script: VecDeque<ScriptedBatch>,
@@ -1536,6 +1712,7 @@ impl Default for BatchMock {
             policy_down: false,
             heartbeat_bodies: Vec::new(),
             heartbeat_script: VecDeque::new(),
+            heartbeat_raw_script: VecDeque::new(),
             policy_script: VecDeque::new(),
             batch_requests: Vec::new(),
             batch_script: VecDeque::new(),
@@ -1583,16 +1760,20 @@ async fn mock_batch_control_plane(mock: Arc<Mutex<BatchMock>>) -> std::net::Sock
                         let mut m = state.lock().unwrap();
                         m.calls.push("heartbeat");
                         m.heartbeat_bodies.push((id.clone(), body));
+                        if let Some((status, text)) = m.heartbeat_raw_script.pop_front() {
+                            return (status, text);
+                        }
                         if let Some((status, resp)) = m.heartbeat_script.pop_front() {
-                            return (status, Json(resp));
+                            return (status, resp.to_string());
                         }
                         (
                             StatusCode::OK,
-                            Json(json!({
+                            json!({
                                 "id": id,
                                 "policy_id": "pol_1",
                                 "policy_version": 1,
-                            })),
+                            })
+                            .to_string(),
                         )
                     },
                 ),
@@ -2048,7 +2229,10 @@ async fn agent_not_found_404_reregisters_on_batch_and_policy_while_401_retains()
         json!("ag_2")
     );
 
-    // Policy pull 404 with plain not_found withdraws policy WITHOUT re-registering.
+    // A policy pull 404 without agent_not_found is a failure: the installed policy stays, and
+    // the agent keeps its identity.
+    let installed = controller.snapshot().policy;
+    assert!(installed.is_some());
     mock.lock().unwrap().policy_script.push_back((
         StatusCode::NOT_FOUND,
         r#"{"error":"not_found","message":"no policy"}"#.into(),
@@ -2056,7 +2240,7 @@ async fn agent_not_found_404_reregisters_on_batch_and_policy_while_401_retains()
     control.heartbeat().await;
     assert_eq!(control.identity.agent_id, "ag_2");
     assert_eq!(mock.lock().unwrap().register_calls, 2);
-    assert!(controller.snapshot().policy.is_none());
+    assert_eq!(controller.snapshot().policy, installed);
 
     // Policy pull 404 with agent_not_found triggers re-registration -> ag_3!
     mock.lock().unwrap().policy_script.push_back((

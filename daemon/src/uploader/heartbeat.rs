@@ -266,13 +266,28 @@ impl ControlHeartbeatTask {
                 if let Some(id) = assignment.agent_id {
                     self.identity.agent_id = id;
                 }
-                self.backoff.reset();
-
                 let assigned = PolicyRef {
                     id: assignment.policy_id,
                     version: assignment.policy_version,
                 };
-                let (reported, _) = self.settle_policy(assigned).await;
+                let (reported, agent_not_found) = self.settle_policy(assigned).await;
+                if agent_not_found {
+                    // Forgotten between the registration and the first pull: this enrollment
+                    // is not kept, and the next attempt registers again after a back-off.
+                    tracing::warn!(
+                        agent_id = %self.identity.agent_id,
+                        "the control plane does not know the agent it just registered; \
+                         registering again"
+                    );
+                    self.identity.agent_id.clear();
+                    self.status.update(|s| {
+                        s.registered = false;
+                        s.last_error =
+                            Some("register: the first policy pull answered agent_not_found".into());
+                    });
+                    return;
+                }
+                self.backoff.reset();
                 self.identity.policy_id = reported.id.clone();
                 self.identity.policy_version = reported.version;
                 self.persist_identity();
@@ -393,8 +408,8 @@ impl ControlHeartbeatTask {
         )
     }
 
-    /// Pull policy and apply it to `control.json`. Returns `true` when the control
-    /// plane rejected the request with `404 agent_not_found`.
+    /// Pulls the policy document and installs it in the control file. Returns `true` when the
+    /// control plane answered `404 agent_not_found`; any other failure keeps what is installed.
     async fn refresh_policy(&mut self, assigned: &PolicyRef) -> bool {
         let Some(controller) = self.controller.clone() else {
             return false;
@@ -403,8 +418,11 @@ impl ControlHeartbeatTask {
             return false;
         }
         match self.client.pull_policy(&self.identity.agent_id).await {
-            Ok(policy) => {
-                match self.installed.install(&controller, policy, assigned) {
+            Ok(document) => {
+                match self
+                    .installed
+                    .install(&controller, Some(document.text), assigned)
+                {
                     Ok(changed) => {
                         if changed {
                             tracing::info!("distributed updated policy to the control file");
@@ -419,16 +437,8 @@ impl ControlHeartbeatTask {
                 false
             }
             Err(UploadError::AgentNotFound { .. }) => true,
-            Err(UploadError::AuthRejected { status, body }) => {
-                tracing::warn!(
-                    status,
-                    %body,
-                    "policy pull authentication rejected; keeping last policy"
-                );
-                false
-            }
             Err(err) => {
-                tracing::debug!(%err, "policy pull failed; keeping last policy");
+                tracing::warn!(%err, "policy pull failed; keeping the installed policy");
                 false
             }
         }

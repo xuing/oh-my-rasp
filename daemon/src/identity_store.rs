@@ -102,7 +102,7 @@ pub(crate) struct PolicyRef {
 /// What a policy document says about itself. The identity of an installed policy is read from
 /// the document that was written, not from the heartbeat that preceded the pull: an assignment
 /// can change in between.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DocumentPolicy {
     /// `status: "empty"`: the control plane assigns this agent nothing.
     Empty,
@@ -113,14 +113,41 @@ pub(crate) enum DocumentPolicy {
     Unnamed,
 }
 
+/// A policy document as the control plane served it: a JSON object, and what it says about
+/// itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PolicyDocument {
+    pub(crate) text: String,
+    pub(crate) policy: DocumentPolicy,
+}
+
+impl PolicyDocument {
+    /// `None` when `text` is not a JSON object: whatever answered (a proxy's page, an array)
+    /// served no document.
+    pub(crate) fn parse(text: String) -> Option<Self> {
+        let doc = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text).ok()?;
+        Some(Self {
+            policy: policy_of(&doc),
+            text,
+        })
+    }
+}
+
+/// What the policy text in a control file says about itself; a text that is not a JSON object
+/// names nothing.
 pub(crate) fn document_policy(text: &str) -> DocumentPolicy {
-    let Ok(doc) = serde_json::from_str::<serde_json::Value>(text) else {
-        return DocumentPolicy::Unnamed;
-    };
-    if doc["status"].as_str() == Some("empty") {
+    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text)
+        .map_or(DocumentPolicy::Unnamed, |doc| policy_of(&doc))
+}
+
+fn policy_of(doc: &serde_json::Map<String, serde_json::Value>) -> DocumentPolicy {
+    if doc.get("status").and_then(serde_json::Value::as_str) == Some("empty") {
         return DocumentPolicy::Empty;
     }
-    match (doc["policy_id"].as_str(), doc["version"].as_i64()) {
+    match (
+        doc.get("policy_id").and_then(serde_json::Value::as_str),
+        doc.get("version").and_then(serde_json::Value::as_i64),
+    ) {
         (Some(id), Some(version)) if !id.is_empty() => DocumentPolicy::Named(PolicyRef {
             id: Some(id.to_string()),
             version,
