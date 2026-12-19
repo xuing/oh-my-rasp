@@ -840,8 +840,13 @@ paths:
       operationId: createPolicyVersion
       tags: [policies]
       description: "Versions are immutable. Rules identical to those of any existing version, compared as stored (after normalization, with ids\
-        \ minted), return the newest such version with 200 instead of creating one.\n The rules' encoded size, measured as stored, is limited to\
-        \ 512 KiB, so the daemon's control file stays under its 1 MiB limit."
+        \ minted), return the newest such version with 200 instead of creating one.\n The rules' size is limited twice, measured as stored: their\
+        \ JSON encoding is at most 512 KiB, and what they cost in the daemon's control file is at most 1 MiB less 34 KiB. The daemon installs a\
+        \ policy by writing it into that file as a JSON string, so each quote and backslash of the policy costs one byte more there, and the\
+        \ agents ignore a file over 1 MiB. The 34 KiB is kept for what the daemon writes around the policy on a fully configured host and for\
+        \ the document around the rules. Rules over either limit are refused with `too_long` at `/rules`, so that a version this API accepts\
+        \ is one every daemon can install. Application settings beyond the defaults are not counted: a daemon whose control file would still\
+        \ not fit keeps the document it has and reports it."
       requestBody:
         required: true
         content:
@@ -904,8 +909,8 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
-      description: "Checks rules without saving them, including the encoded-size limit. The rules' encoded size is limited to 512 KiB, so the\
-        \ daemon's control file stays under its 1 MiB limit."
+      description: "Checks rules without saving them, including both size limits of a policy version: the JSON encoding at most 512 KiB, and the\
+        \ cost in the daemon's control file (where each quote and backslash counts twice) at most 1 MiB less 34 KiB. See createPolicyVersion."
   /api/v1/policies/test:
     post:
       operationId: testPolicyRule
@@ -2891,6 +2896,7 @@ components:
           type: array
           minItems: 1
           maxItems: 500
+          description: "Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits."
           items:
             $ref: "#/components/schemas/RuleInput"
     RuleInput:
@@ -4070,6 +4076,7 @@ components:
           type: array
           minItems: 1
           maxItems: 500
+          description: "Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits."
           items:
             $ref: "#/components/schemas/RuleInput"
         note: {type: string, maxLength: 200}
@@ -4089,6 +4096,7 @@ components:
           type: array
           minItems: 1
           maxItems: 500
+          description: "Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits."
           items:
             $ref: "#/components/schemas/RuleInput"
         note: {type: string, maxLength: 200}

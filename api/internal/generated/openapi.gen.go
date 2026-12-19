@@ -2235,11 +2235,13 @@ type PolicyAssignmentPreview struct {
 // PolicyCreate defines model for PolicyCreate.
 type PolicyCreate struct {
 	// ApplicationId Omit for an organization-wide policy
-	ApplicationId *string      `json:"application_id,omitempty"`
-	Description   *string      `json:"description,omitempty"`
-	Name          PolicyName   `json:"name"`
-	Note          *string      `json:"note,omitempty"`
-	Rules         *[]RuleInput `json:"rules,omitempty"`
+	ApplicationId *string    `json:"application_id,omitempty"`
+	Description   *string    `json:"description,omitempty"`
+	Name          PolicyName `json:"name"`
+	Note          *string    `json:"note,omitempty"`
+
+	// Rules Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
+	Rules *[]RuleInput `json:"rules,omitempty"`
 }
 
 // PolicyList defines model for PolicyList.
@@ -2324,7 +2326,9 @@ type PolicyVersion struct {
 
 // PolicyVersionCreate defines model for PolicyVersionCreate.
 type PolicyVersionCreate struct {
-	Note  *string     `json:"note,omitempty"`
+	Note *string `json:"note,omitempty"`
+
+	// Rules Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
 	Rules []RuleInput `json:"rules"`
 }
 
@@ -2421,6 +2425,7 @@ type RuleInputAction string
 
 // RuleListInput defines model for RuleListInput.
 type RuleListInput struct {
+	// Rules Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
 	Rules []RuleInput `json:"rules"`
 }
 
