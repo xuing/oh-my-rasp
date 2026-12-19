@@ -78,7 +78,7 @@ func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err e
 		writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", string(tooLarge), nil)
 		return
 	}
-	if errors.Is(err, errBodiesBusy) {
+	if errors.Is(err, errBodiesBusy) || errors.Is(err, errBindingFallback) {
 		s.writeError(w, err)
 		return
 	}

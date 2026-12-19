@@ -2,16 +2,20 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
@@ -928,4 +932,42 @@ func must[T any](value T, err error) T {
 		panic(err)
 	}
 	return value
+}
+
+// dispatchRecorder records each request object a handler receives, as the
+// strict handler bound it, keyed by operation.
+type dispatchRecorder struct {
+	mu       sync.Mutex
+	requests map[string][]any
+}
+
+func (d *dispatchRecorder) take(operation string) []any {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	taken := d.requests[operation]
+	delete(d.requests, operation)
+	return taken
+}
+
+// newRecordingClient serves server's operations through serve, as Routes
+// does, with a strict middleware innermost, after authorization, that
+// records what reaches each handler: a request it holds was dispatched.
+func newRecordingClient(t *testing.T, server *Server) (*testClient, *dispatchRecorder) {
+	t.Helper()
+	recorder := &dispatchRecorder{requests: map[string][]any{}}
+	record := func(next generated.StrictHandlerFunc, operation string) generated.StrictHandlerFunc {
+		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+			recorder.mu.Lock()
+			recorder.requests[operation] = append(recorder.requests[operation], request)
+			recorder.mu.Unlock()
+			return next(ctx, w, r, request)
+		}
+	}
+	strict := generated.NewStrictHandlerWithOptions(&strictServer{server: server}, []generated.StrictMiddlewareFunc{record, server.authorize}, generated.StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  server.writeRequestError,
+		ResponseErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) { server.writeError(w, err) },
+	})
+	source := chi.NewRouter()
+	generated.HandlerWithOptions(strict, generated.ChiServerOptions{BaseRouter: source, ErrorHandlerFunc: server.writeParameterError})
+	return &testClient{handler: server.serve(source), store: server.store}, recorder
 }

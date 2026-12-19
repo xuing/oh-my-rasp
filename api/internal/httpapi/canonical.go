@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -110,6 +112,12 @@ const (
 	errTooDeep       overBudget = "Request body nests deeper than this operation takes."
 )
 
+// errBindingFallback is a console document the binder could not bind:
+// the edge validated it, so the contract and the bound type disagree, a
+// server fault. The binder would otherwise decode the body a second time,
+// without the edge's checks.
+var errBindingFallback = errors.New("the binder could not bind a validated document")
+
 // errBodiesBusy is a request that found no room among the bodies the server
 // holds (inFlightBodyBytes) within bodyAdmissionWait.
 var errBodiesBusy = errors.New("the server is holding as many request bodies as it takes")
@@ -133,7 +141,7 @@ func (s *Server) canonicalInputs(contract routeContract, budget bodyBudget, vali
 			report := newFieldReport()
 			query := r.URL.Query()
 			storableQuery(contract.parameters, query, report)
-			r, release, err := s.canonicalBody(w, r, contract, budget, report)
+			r, release, err := s.canonicalBody(w, r, contract, budget, validate, report)
 			defer release()
 			if err != nil {
 				s.writeRequestError(w, r, err)
@@ -250,10 +258,21 @@ func codePrecedence(code string) int {
 // one JSON document. The generated binder binds the parsed document itself
 // (runtime.BindJSONBody binds a body's ValidatedValue), so the handler
 // receives exactly what the edge checked and validated, member names
-// matched exactly.
+// matched exactly. A console document has no bytes: should the binder fail
+// to bind its value, reading it fails with errBindingFallback rather than
+// decode it again. An agent document keeps its bytes, which the binder
+// decodes when a value does not fit, for the type errors the frozen agent
+// contract answers with.
 type document struct {
-	*bytes.Reader
 	value any
+	raw   *bytes.Reader
+}
+
+func (d *document) Read(p []byte) (int, error) {
+	if d.raw == nil {
+		return 0, errBindingFallback
+	}
+	return d.raw.Read(p)
 }
 
 func (*document) Close() error { return nil }
@@ -270,10 +289,12 @@ func requestDocument(r *http.Request) any {
 
 // canonicalBody returns r with its body replaced: by nothing when the
 // operation declares none, so no one reads it, otherwise by the document it
-// holds, read within budget. Text no store can hold is reported to report.
+// holds, read within budget. Text no store can hold is reported to report;
+// so, when the console contract applies (validate), is a number no bound
+// type can hold, and its integers are written as integers (canonicalNumbers).
 // While the body is held, until release, it counts against
 // inFlightBodyBytes.
-func (s *Server) canonicalBody(w http.ResponseWriter, r *http.Request, contract routeContract, budget bodyBudget, report *fieldReport) (*http.Request, func(), error) {
+func (s *Server) canonicalBody(w http.ResponseWriter, r *http.Request, contract routeContract, budget bodyBudget, validate bool, report *fieldReport) (*http.Request, func(), error) {
 	r = r.WithContext(r.Context())
 	release := func() {}
 	if contract.body == nil {
@@ -316,8 +337,135 @@ func (s *Server) canonicalBody(w http.ResponseWriter, r *http.Request, contract 
 	if err != nil {
 		return r, release, err
 	}
-	r.Body, r.ContentLength = &document{Reader: bytes.NewReader(raw), value: value}, int64(len(raw))
+	body := &document{value: value}
+	if validate {
+		report.nextCheck()
+		body.value = canonicalNumbers(value, contract.body, report)
+	} else {
+		body.raw = bytes.NewReader(raw)
+	}
+	r.Body, r.ContentLength = body, int64(len(raw))
 	return r, release, nil
+}
+
+// canonicalNumbers writes each number of value that schema types an
+// integer as exact integer text when it is one ("1.0" and "1e0" as "1"):
+// the schema engine takes either as the integer 1, but the binder binds an
+// integer from its text and would refuse them. It reports, at its pointer,
+// a number there that is not an integer, an integer beyond int64 and a
+// number beyond float64, which no bound type holds. value is changed in place and returned.
+func canonicalNumbers(value any, schema *openapi3.Schema, report *fieldReport) any {
+	walk := numberWalk{report: report}
+	return walk.visit(value, schema)
+}
+
+type numberWalk struct {
+	path   []string
+	report *fieldReport
+}
+
+func (n *numberWalk) visit(value any, schema *openapi3.Schema) any {
+	if schema == nil {
+		return value
+	}
+	switch value := value.(type) {
+	case json.Number:
+		if schema.Type.Is(openapi3.TypeInteger) {
+			integer, ok := exactInteger(string(value))
+			switch {
+			case ok:
+				return integer
+			case integer == "":
+				n.refuse(control.FieldOutOfRange, fmt.Sprintf("must be between %d and %d", math.MinInt64, math.MaxInt64))
+			default:
+				// The engine reads a number as a double, in which 1e-400
+				// is the integer 0; the text says otherwise.
+				n.refuse(control.FieldInvalidType, "must be an integer")
+			}
+		} else if schema.Type.Is(openapi3.TypeNumber) {
+			if number, err := value.Float64(); err != nil || math.IsInf(number, 0) {
+				n.refuse(control.FieldOutOfRange, fmt.Sprintf("must be between %g and %g", -math.MaxFloat64, math.MaxFloat64))
+			}
+		}
+	case map[string]any:
+		for name, member := range value {
+			property := schema.Properties[name]
+			if property == nil && schema.AdditionalProperties.Schema != nil {
+				property = schema.AdditionalProperties.Schema
+			}
+			if property != nil {
+				n.path = append(n.path, jsonPointerEscaper.Replace(name))
+				value[name] = n.visit(member, property.Value)
+				n.path = n.path[:len(n.path)-1]
+			}
+		}
+	case []any:
+		if schema.Items != nil {
+			for i, item := range value {
+				n.path = append(n.path, strconv.Itoa(i))
+				value[i] = n.visit(item, schema.Items.Value)
+				n.path = n.path[:len(n.path)-1]
+			}
+		}
+	}
+	for _, part := range schema.AllOf {
+		value = n.visit(value, part.Value)
+	}
+	return value
+}
+
+func (n *numberWalk) refuse(code string, message string) {
+	length := 0
+	for _, step := range n.path {
+		length += 1 + len(step)
+	}
+	if !n.report.room(length) {
+		return
+	}
+	n.report.add("/"+strings.Join(n.path, "/"), code, message)
+}
+
+// exactInteger is the exact integer text of the JSON number text when it is
+// an integer int64 holds. It returns ok false with the text when the number
+// is not an integer, and with "" when it is one int64 cannot hold. It reads
+// the text's digits, never computing a power of its exponent, so an
+// exponent of a billion costs nothing.
+func exactInteger(text string) (integer json.Number, ok bool) {
+	mantissa, exponentText, _ := strings.Cut(strings.ToLower(text), "e")
+	negative := strings.HasPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(strings.TrimPrefix(mantissa, "-"), ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	shift := -len(fraction)
+	if exponentText != "" {
+		exponent, err := strconv.Atoi(exponentText)
+		if err != nil && digits != "" {
+			// An exponent beyond int: the number is too large for int64
+			// or not an integer.
+			if strings.HasPrefix(exponentText, "-") {
+				return json.Number(text), false
+			}
+			return "", false
+		}
+		shift += exponent
+	}
+	trimmed := strings.TrimRight(digits, "0")
+	shift += len(digits) - len(trimmed)
+	switch {
+	case trimmed == "":
+		return "0", true
+	case shift < 0:
+		return json.Number(text), false
+	case len(trimmed)+shift > 19:
+		return "", false
+	}
+	exact := trimmed + strings.Repeat("0", shift)
+	if negative {
+		exact = "-" + exact
+	}
+	if _, err := strconv.ParseInt(exact, 10, 64); err != nil {
+		return "", false
+	}
+	return json.Number(exact), true
 }
 
 // parseDocument reads raw as exactly one JSON document within budget, its

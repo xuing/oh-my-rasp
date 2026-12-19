@@ -3,12 +3,19 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/oapi-codegen/runtime"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 // Each keyword the schema engine checks answers with its field code, at the
@@ -159,4 +166,89 @@ func TestEveryURIIsAnHTTPURL(t *testing.T) {
 	if uris == 0 {
 		t.Fatal("expected the contract to format some URL as uri")
 	}
+}
+
+// A console body's integers reach the handler as the integers they are,
+// however the client wrote them (1.0, 1e0, 10e-1), because the handler
+// receives the value the edge validated; an integer no int64 holds and a
+// number no double holds are refused at their pointers, and a number that
+// is not an integer is the wrong type, all before any handler.
+func TestIntegersBindAsTheIntegersTheyAre(t *testing.T) {
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	token := client.login(t)
+	for _, written := range []string{"1", "1.0", "1e0", "10e-1", "0.001e3"} {
+		rec := client.rawBody(t, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", token, nil, `{"expected_secret_version":`+written+`}`)
+		requests := dispatched.take("RotateApplicationSecret")
+		if len(requests) != 1 || rec.Code != http.StatusNotImplemented {
+			t.Fatalf("%s: expected the handler reached once, got %d requests and %d: %s", written, len(requests), rec.Code, rec.Body.String())
+		}
+		if got := requests[0].(generated.RotateApplicationSecretRequestObject).Body.ExpectedSecretVersion; got != 1 {
+			t.Errorf("%s: expected the handler to receive 1, got %d", written, got)
+		}
+	}
+	for _, tc := range []struct {
+		target, body string
+		field        map[string]any
+	}{
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":9223372036854775808}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1e999999999}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1.5}`,
+			map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1e-999999999}`,
+			map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
+		{"/api/v1/applications/app_default/settings", `{"decision_model":{"block_threshold":1e400}}`,
+			map[string]any{"path": "/decision_model/block_threshold", "code": "out_of_range", "message": "must be between -1.7976931348623157e+308 and 1.7976931348623157e+308"}},
+	} {
+		method := http.MethodPost
+		if strings.HasSuffix(tc.target, "/settings") {
+			method = http.MethodPatch
+		}
+		rec := client.rawBody(t, method, tc.target, token, nil, tc.body)
+		var answer struct {
+			Fields []map[string]any `json:"fields"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &answer)
+		if rec.Code != http.StatusBadRequest || !slices.ContainsFunc(answer.Fields, func(field map[string]any) bool { return reflect.DeepEqual(field, tc.field) }) {
+			t.Errorf("%s: expected 400 with %v, got %d: %s", tc.body, tc.field, rec.Code, rec.Body.String())
+		}
+	}
+	if requests := dispatched.take("RotateApplicationSecret"); len(requests) != 0 {
+		t.Errorf("expected no refused body to reach the handler, %d did", len(requests))
+	}
+}
+
+// exactInteger reads a number's digits and exponent without computing a
+// power of ten, so no exponent costs more than its text.
+func TestExactIntegerReadsTheTextAlone(t *testing.T) {
+	for _, tc := range []struct {
+		text, want string
+		ok         bool
+	}{
+		{"0", "0", true}, {"-0.0e5", "0", true}, {"10", "10", true}, {"1.50e1", "15", true}, {"-1E+2", "-100", true},
+		{"9223372036854775807", "9223372036854775807", true}, {"-9223372036854775808", "-9223372036854775808", true},
+		{"9223372036854775808", "", false}, {"1e19", "", false}, {"1e99999999999999999999", "", false},
+		{"0.5", "0.5", false}, {"1e-1", "1e-1", false}, {"1e-99999999999999999999", "1e-99999999999999999999", false},
+	} {
+		got, ok := exactInteger(tc.text)
+		if string(got) != tc.want || ok != tc.ok {
+			t.Errorf("%s: expected %q %v, got %q %v", tc.text, tc.want, tc.ok, got, ok)
+		}
+	}
+}
+
+// A console document has no bytes: should the binder ever fail to bind the
+// value the edge validated, it fails with errBindingFallback, a server
+// fault, and never decodes the body a second time without the edge.
+func TestABoundConsoleDocumentIsNeverDecodedAgain(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request.Body = &document{value: map[string]any{"expected_secret_version": "one"}}
+	var body generated.SecretRotation
+	if err := runtime.BindJSONBody(request, &body); !errors.Is(err, errBindingFallback) {
+		t.Fatalf("expected errBindingFallback, got %v", err)
+	}
+	rec := httptest.NewRecorder()
+	NewServer(testMemoryStore(time.Now), discardLogger()).writeRequestError(rec, request, fmt.Errorf("can't decode JSON body: %w", errBindingFallback))
+	assertErrorBody(t, rec, http.StatusInternalServerError, map[string]any{"error": "internal_error", "message": "The server could not complete the request."})
 }
