@@ -19,20 +19,14 @@ func (s *MemoryStore) DeletePolicyVersion(policyID string, number int) {
 	policy.versions = policy.versions[:number-1]
 }
 
-// ChangeUserEmail and RemoveUser change an account the way the users area
-// does, for tests of what history keeps of it.
+// ChangeUserEmail changes an account's email as no store operation does, for
+// tests of what history keeps of the account.
 func (s *MemoryStore) ChangeUserEmail(userID string, email string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	user := s.users[userID]
 	user.Email = email
 	s.users[userID] = user
-}
-
-func (s *MemoryStore) RemoveUser(userID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.users, userID)
 }
 
 // MoveAgent stores an agent under an environment as only a database can,

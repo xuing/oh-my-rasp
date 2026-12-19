@@ -345,8 +345,8 @@ func TestMemoryStoreOrganizationsKeepTheirAgents(t *testing.T) {
 }
 
 func TestMemoryStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
-	store := control.NewMemoryStore(time.Now)
-	storetest.AuthorsAreRecordedAtWriteTime(t, store, "usr_admin", store.ChangeUserEmail, store.RemoveUser)
+	store, admin := memoryAdmin(t)
+	storetest.AuthorsAreRecordedAtWriteTime(t, store, admin, store.ChangeUserEmail)
 }
 
 func TestMemoryStoreMisplacedAgentsAreUnavailable(t *testing.T) {

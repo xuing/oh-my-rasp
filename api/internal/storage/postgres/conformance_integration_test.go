@@ -354,9 +354,8 @@ func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	storetest.AuthorsAreRecordedAtWriteTime(t, store, admin.UserID,
-		func(userID string, email string) { exec(`UPDATE users SET email = $2 WHERE id = $1`, userID, email) },
-		func(userID string) { exec(`DELETE FROM users WHERE id = $1`, userID) })
+	storetest.AuthorsAreRecordedAtWriteTime(t, store, admin,
+		func(userID string, email string) { exec(`UPDATE users SET email = $2 WHERE id = $1`, userID, email) })
 }
 
 // TestPostgresStatusConstraintMeansWhatGoMeans checks the stored-status

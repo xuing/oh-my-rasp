@@ -304,7 +304,7 @@ func BaselineFindings(t *testing.T, store control.Store, actorID string) {
 	t.Helper()
 	ctx := t.Context()
 	f := newInventoryFixture(t, store, actorID)
-	if _, err := store.UpdateAgentAlias(ctx, actorID, f.stageAgent.ID, "payments canary"); err != nil {
+	if _, err := store.UpdateAgent(ctx, actorID, f.stageAgent.ID, control.AgentPatch{Alias: new("payments canary")}); err != nil {
 		t.Fatalf("alias: %v", err)
 	}
 	at := time.Now().UTC().Truncate(time.Second)

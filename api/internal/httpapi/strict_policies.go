@@ -113,7 +113,7 @@ func (s *strictServer) ValidatePolicyRules(_ context.Context, request generated.
 	validation := control.ValidateRules(controlRules(request.Body.Rules))
 	problems := make([]generated.FieldError, len(validation.Problems))
 	for i, problem := range validation.Problems {
-		problems[i] = generated.FieldError{Path: problem.Path, Code: problem.Code, Message: problem.Message}
+		problems[i] = generated.FieldError{Path: problem.Path, Code: generated.FieldErrorCode(problem.Code), Message: problem.Message}
 	}
 	return generated.ValidatePolicyRules200JSONResponse{Valid: validation.Valid, Problems: problems}, nil
 }
@@ -150,14 +150,14 @@ func (s *strictServer) TestPolicyRule(ctx context.Context, request generated.Tes
 			Attributes: copyStringAnyMap(mapFromPointer(body.Event.Attributes)),
 		}
 	default:
-		events, err := s.server.store.ListEvents(ctx, control.SecurityEventQuery{Scope: tenancy.FromContext(ctx), ID: eventID, Limit: 1})
+		stored, err := s.server.store.GetEvent(ctx, eventID)
+		if errors.Is(err, control.ErrNotFound) {
+			return nil, control.InvalidField("/event_id", control.FieldNotFound, "does not name an event")
+		}
 		if err != nil {
 			return nil, err
 		}
-		if len(events) == 0 {
-			return nil, control.InvalidField("/event_id", control.FieldNotFound, "does not name an event")
-		}
-		event = events[0]
+		event = stored
 	}
 	result := control.TestRule(rule, event)
 	return generated.TestPolicyRule200JSONResponse{Matched: result.Matched, Action: result.Action, Algorithm: result.Algorithm, Confidence: result.Confidence}, nil

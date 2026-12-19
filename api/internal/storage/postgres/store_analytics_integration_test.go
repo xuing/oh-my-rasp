@@ -43,7 +43,7 @@ func TestPostgresObservabilityWithoutAnalyticsStorageIsUnavailableNotEmpty(t *te
 
 func TestPostgresObservabilityNamesAttributedPoliciesAndPassesTheQueryOn(t *testing.T) {
 	store, adminID := openSeededStore(t)
-	policy, err := store.CreatePolicy(t.Context(), adminID, control.PolicySet{Name: "Observed " + control.NewID("pol")})
+	policy, err := store.CreatePolicy(t.Context(), adminID, control.PolicyDraft{Name: "Observed " + control.NewID("pol")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +89,8 @@ func populatedReport(policyIDs ...string) control.ObservabilityReport {
 // Naming policies is an extra: an id the database cannot represent, or a lookup
 // that fails, leaves the names off and every dataset in the report.
 func TestPostgresObservabilityKeepsEveryDatasetWhenPolicyNamesCannotBeLookedUp(t *testing.T) {
-	policyName := func(store *Store, adminID string) control.PolicySet {
-		policy, err := store.CreatePolicy(t.Context(), adminID, control.PolicySet{Name: "Named " + control.NewID("pol")})
+	policyName := func(store *Store, adminID string) control.Policy {
+		policy, err := store.CreatePolicy(t.Context(), adminID, control.PolicyDraft{Name: "Named " + control.NewID("pol")})
 		if err != nil {
 			t.Fatal(err)
 		}

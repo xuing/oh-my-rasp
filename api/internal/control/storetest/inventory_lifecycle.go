@@ -191,7 +191,7 @@ func BaselineAgentNamesStayWithinTheirScope(t *testing.T, store control.Store, a
 		}
 	}
 	for _, agent := range []control.Agent{f.prodAgent, f.stageAgent, other.prodAgent} {
-		if _, err := store.UpdateAgentAlias(ctx, actorID, agent.ID, "alias of "+agent.Hostname); err != nil {
+		if _, err := store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Alias: new("alias of " + agent.Hostname)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -576,7 +576,7 @@ func BaselineReingestDropsDerivedAgentNames(t *testing.T, store control.Store, a
 	t.Helper()
 	ctx := t.Context()
 	f := newInventoryFixture(t, store, actorID)
-	if _, err := store.UpdateAgentAlias(ctx, actorID, f.prodAgent.ID, "front door"); err != nil {
+	if _, err := store.UpdateAgent(ctx, actorID, f.prodAgent.ID, control.AgentPatch{Alias: new("front door")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{

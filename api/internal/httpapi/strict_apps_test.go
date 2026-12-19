@@ -226,10 +226,10 @@ func TestListApplicationsReturnsTheCallersScopeWithEnvironmentsAndFleetCounts(t 
 		client.registerAgent(t, appHeaders(target.app.ID, target.app.Secret), target.env, "host")
 	}
 	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: visible.ID})
-	if err != nil || len(agents) != 2 {
+	if err != nil || len(agents.Items) != 2 {
 		t.Fatalf("expected two registered agents: %v (%v)", agents, err)
 	}
-	if _, err := client.store.SetAgentIgnored(t.Context(), testAdminID, agents[0].ID, true); err != nil {
+	if _, err := client.store.UpdateAgent(t.Context(), testAdminID, agents.Items[0].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	_, scoped := client.createUser(t, "scoped@example.test", []control.Role{control.RoleViewer}, []string{visible.ID})

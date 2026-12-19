@@ -111,7 +111,7 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 	if _, err := store.HeartbeatAgent(ctx, agents[1].ID, "offline"); err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}
-	if _, err := store.SetAgentIgnored(ctx, actorID, agents[2].ID, true); err != nil {
+	if _, err := store.UpdateAgent(ctx, actorID, agents[2].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatalf("ignore agent: %v", err)
 	}
 	listed, ok := listedApplication(t, store, nil, created.ID)
@@ -408,9 +408,9 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	notFound("resolved config", err)
 	_, err = store.GetAgentPolicy(ctx, agent.ID)
 	notFound("agent policy", err)
-	_, err = store.UpdateAgentAlias(ctx, actorID, agent.ID, "alias")
+	_, err = store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Alias: new("alias")})
 	notFound("agent alias", err)
-	_, err = store.SetAgentIgnored(ctx, actorID, agent.ID, true)
+	_, err = store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Ignored: new(true)})
 	notFound("agent ignore", err)
 	_, err = store.DeleteAgents(ctx, actorID, []string{agent.ID})
 	notFound("agent delete", err)
@@ -439,15 +439,15 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	}
 	for _, query := range []control.AgentQuery{{ApplicationID: app.ID}, {EnvironmentID: env.ID}, {Scope: tenancy.Scope{app.ID}}} {
 		agents, err := store.ListAgents(ctx, query)
-		if err != nil || len(agents) != 0 {
+		if err != nil || agents.Total != 0 || len(agents.Items) != 0 {
 			t.Fatalf("a deleted application has no agents for %#v, got %#v (%v)", query, agents, err)
 		}
 	}
-	all, err := store.ListAgents(ctx)
+	all, err := store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true})
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
-	if slices.ContainsFunc(all, func(listed control.Agent) bool { return listed.ID == agent.ID }) {
+	if slices.ContainsFunc(all.Items, func(listed control.AgentView) bool { return listed.ID == agent.ID }) {
 		t.Fatal("a deleted application's agent was listed")
 	}
 
@@ -530,8 +530,8 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 		if err != nil {
 			t.Fatalf("%s: list agents: %v", what, err)
 		}
-		stored := make([]string, 0, len(agents))
-		for _, agent := range agents {
+		stored := make([]string, 0, len(agents.Items))
+		for _, agent := range agents.Items {
 			stored = append(stored, agent.ID)
 		}
 		slices.Sort(registered)
@@ -720,7 +720,7 @@ func AgentRegistrationDefaults(t *testing.T, store control.Store, actorID string
 		t.Fatalf("expected the java runtime and an online status, got %#v", registered)
 	}
 	agents, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID})
-	if err != nil || len(agents) != 1 || agents[0].Runtime != "java" {
+	if err != nil || len(agents.Items) != 1 || agents.Items[0].Runtime != "java" {
 		t.Fatalf("the stored agent must carry the default runtime, got %#v (%v)", agents, err)
 	}
 }

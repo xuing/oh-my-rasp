@@ -222,7 +222,7 @@ func TestOverviewAnalyticsCountsTheFleetThatIsNotIgnored(t *testing.T) {
 	register("current", "1.4.0")
 	register("old", "0.9.0")
 	ignored := register("ignored", "0.1.0")
-	if _, err := client.store.SetAgentIgnored(ctx, testAdminID, ignored.ID, true); err != nil {
+	if _, err := client.store.UpdateAgent(ctx, testAdminID, ignored.ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	fleet := asMap(t, client.get(t, "/api/v1/analytics/overview?application_id=app_default", token)["fleet"])

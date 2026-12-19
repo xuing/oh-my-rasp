@@ -252,7 +252,7 @@ func (s *MemoryStore) ruleOverheadItems(query ObservabilityQuery) []RuleOverhead
 		if total.executions > 0 {
 			item.AverageLatencyUS = float64(total.totalNS) / float64(total.executions) / 1000
 		}
-		if policy, ok := s.policies[k.policyID]; ok && k.policyID != "" && (policy.ApplicationID == "" || query.Scope.Allows(policy.ApplicationID)) {
+		if policy := s.policy(k.policyID); policy != nil && k.policyID != "" && (policy.ApplicationID == "" || query.Scope.Allows(policy.ApplicationID)) {
 			item.PolicyName = policy.Name
 		}
 		items = append(items, item)

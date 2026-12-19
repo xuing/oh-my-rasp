@@ -1031,11 +1031,11 @@ func AgentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.
 		t.Fatalf("delete agent: %v", err)
 	}
 	dependencies, err := store.ListDependencies(ctx, control.DependencyQuery{ApplicationID: app.ID})
-	if err != nil || len(dependencies) != 1 || dependencies[0].AgentID != "" {
+	if err != nil || len(dependencies.Items) != 1 || dependencies.Items[0].AgentID != "" {
 		t.Fatalf("the dependency stays and forgets its agent: %#v, %v", dependencies, err)
 	}
 	findings, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: app.ID})
-	if err != nil || len(findings) != 0 {
+	if err != nil || len(findings.Items) != 0 {
 		t.Fatalf("a deleted agent's findings are deleted with it: %#v, %v", findings, err)
 	}
 }

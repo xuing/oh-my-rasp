@@ -9,13 +9,17 @@ import (
 
 // AuthorsAreRecordedAtWriteTime checks that a version's author and an
 // assignment's actor are the user id and the email the account had when they
-// wrote, through an email change and the account's deletion. changeEmail and
-// deleteUser change the account behind the store's back, as the users area
-// does.
-func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, actorID string, changeEmail func(userID string, email string), deleteUser func(userID string)) {
+// wrote, through an email change and the account's deletion. changeEmail
+// changes the account behind the store's back: the users area never changes
+// an email, which names the account, but what history records must not
+// depend on that.
+func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin control.Actor, changeEmail func(userID string, email string)) {
 	ctx := t.Context()
 	email := "author-" + strings.ToLower(control.NewID("x")) + "@example.com"
-	author, err := store.CreateUser(ctx, actorID, control.User{Email: email, Name: "Author", Roles: []control.Role{control.RoleAdmin}}, "correct-horse-battery-staple")
+	author, err := store.CreateUser(ctx, admin, control.NewUser{
+		Email: email, Name: "Author", Password: "correct-horse-battery-staple",
+		Roles: []control.Role{control.RoleAdmin}, Access: control.UserAccess{Mode: control.AccessAll},
+	})
 	if err != nil {
 		t.Fatalf("create author: %v", err)
 	}
@@ -56,6 +60,8 @@ func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, actorID st
 	check("as written")
 	changeEmail(author.ID, "renamed-"+email)
 	check("after the email changed")
-	deleteUser(author.ID)
+	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
+		t.Fatalf("delete author: %v", err)
+	}
 	check("after the account was deleted")
 }

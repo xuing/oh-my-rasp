@@ -324,8 +324,8 @@ func TestPostgresStoreStaysInsideItsOrganization(t *testing.T) {
 		}
 	}
 
-	agents, err := store.ListAgents(ctx)
-	if err != nil || len(agents) != 1 || agents[0].ID != own.ID {
+	agents, err := store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true})
+	if err != nil || agents.Total != 1 || agents.Items[0].ID != own.ID {
 		t.Fatalf("an unrestricted list must hold this organization's agent only, got %#v (%v)", agents, err)
 	}
 	if err := store.AuthorizeAgent(ctx, "app_other", foreignSecret, "env_other", "agt_other"); !errors.Is(err, control.ErrUnauthorized) {
@@ -345,10 +345,10 @@ func TestPostgresStoreStaysInsideItsOrganization(t *testing.T) {
 	if _, err := store.HeartbeatAgent(ctx, "agt_other", "online"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("heartbeat of another organization's agent: expected ErrAgentNotFound, got %v", err)
 	}
-	if _, err := store.UpdateAgentAlias(ctx, adminID, "agt_other", "alias"); !errors.Is(err, control.ErrNotFound) {
+	if _, err := store.UpdateAgent(ctx, adminID, "agt_other", control.AgentPatch{Alias: new("alias")}); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("alias of another organization's agent: expected ErrNotFound, got %v", err)
 	}
-	if _, err := store.SetAgentIgnored(ctx, adminID, "agt_other", true); !errors.Is(err, control.ErrNotFound) {
+	if _, err := store.UpdateAgent(ctx, adminID, "agt_other", control.AgentPatch{Ignored: new(true)}); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("ignoring another organization's agent: expected ErrNotFound, got %v", err)
 	}
 	if _, err := store.DeleteAgents(ctx, adminID, []string{"agt_other"}); !errors.Is(err, control.ErrNotFound) {

@@ -373,7 +373,7 @@ func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 		t.Fatalf("expected rules just under %d bytes encoded, built %d", encodedRulesLimit, encoded)
 	}
 	if validation := control.ValidateRules(ruleSet); !validation.Valid {
-		t.Fatalf("expected the rule validator to accept the rules, got %v", validation.Errors[:min(3, len(validation.Errors))])
+		t.Fatalf("expected the rule validator to accept the rules, got %v", validation.Problems[:min(3, len(validation.Problems))])
 	}
 	version := map[string]any{"rules": ruleSet, "note": strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))}
 	var compact, indented bytes.Buffer

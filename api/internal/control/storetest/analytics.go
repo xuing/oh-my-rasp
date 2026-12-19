@@ -382,8 +382,8 @@ func RuleOverheadPolicyNames(t *testing.T, store control.Store, actorID string, 
 		return app
 	}
 	appA, appB := newApp("A"), newApp("B")
-	newPolicy := func(applicationID, name string) control.PolicySet {
-		policy, err := store.CreatePolicy(ctx, actorID, control.PolicySet{ApplicationID: applicationID, Name: name + " " + control.NewID("pol")})
+	newPolicy := func(applicationID, name string) control.Policy {
+		policy, err := store.CreatePolicy(ctx, actorID, control.PolicyDraft{ApplicationID: applicationID, Name: name + " " + control.NewID("pol")})
 		if err != nil {
 			t.Fatalf("create policy: %v", err)
 		}

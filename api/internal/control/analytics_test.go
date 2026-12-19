@@ -227,7 +227,7 @@ func newObservabilityStore(t *testing.T) (*control.MemoryStore, string, string, 
 func TestMemoryObservabilityKeysRuleOverheadByAlgorithm(t *testing.T) {
 	store, appID, prodID, stagingID := newObservabilityStore(t)
 	ctx := context.Background()
-	policy, err := store.CreatePolicy(ctx, "usr_admin", control.PolicySet{ApplicationID: appID, Name: "Strict"})
+	policy, err := store.CreatePolicy(ctx, "usr_admin", control.PolicyDraft{ApplicationID: appID, Name: "Strict"})
 	if err != nil {
 		t.Fatal(err)
 	}

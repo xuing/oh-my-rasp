@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -298,37 +297,6 @@ func TestPostgresOwnPasswordChangeRechecksUnderTheUserLock(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// Deleting a user who authored records elsewhere works and keeps the records,
-// with the author cleared.
-func TestPostgresDeletingAnAuthorKeepsTheirRecords(t *testing.T) {
-	store, admin := openScratchStore(t)
-	ctx := t.Context()
-	author := storetest.NewUser(t, store, admin, []control.Role{control.RoleAdmin}, storetest.AllApplications)
-	policy, err := store.CreatePolicy(ctx, author.ID, control.PolicySet{Name: "Authored " + control.NewID("p")})
-	if err != nil {
-		t.Fatalf("create policy: %v", err)
-	}
-	// The author is recorded on the version, not on the policy.
-	if _, err := store.AddPolicyVersion(ctx, author.ID, policy.ID, []control.Rule{{
-		Name: "SQL", Hook: "sql", Algorithm: "sql_userinput", Action: "block", Severity: "high", Expression: `algorithm == "sql_userinput"`,
-	}}); err != nil {
-		t.Fatalf("add policy version: %v", err)
-	}
-	if countRows(t, store, `SELECT count(*) FROM policy_versions WHERE policy_id = $1 AND created_by = $2`, policy.ID, author.ID) != 1 {
-		t.Fatal("the version must name its author before the deletion")
-	}
-	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
-		t.Fatalf("delete the author: %v", err)
-	}
-	policies, err := store.ListPolicies(ctx)
-	if err != nil || !slices.ContainsFunc(policies, func(p control.PolicySet) bool { return p.ID == policy.ID && len(p.Versions) == 1 }) {
-		t.Fatalf("the policy and its version must outlive their author: %v", err)
-	}
-	if countRows(t, store, `SELECT count(*) FROM policy_versions WHERE policy_id = $1 AND created_by IS NULL`, policy.ID) != 1 {
-		t.Fatal("the version must stay with its author cleared")
 	}
 }
 
