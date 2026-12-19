@@ -372,8 +372,8 @@ fn registered_algorithms() -> Vec<String> {
         .collect()
 }
 
-/// What the daemon's control file holds around the cloud policy on the fullest host the
-/// control plane budgets for: bytes of the file less the policy's cost as a JSON string (its
+/// The fullest host the control plane budgets for, with its control file. What its file holds
+/// around the cloud policy is its size less the policy's cost as a JSON string (the policy's
 /// length, plus one for each quote and backslash in it). The host:
 ///
 /// - `mode` and the host's `outside_request`, a revision of 20 digits, a timestamp with a
@@ -386,9 +386,8 @@ fn registered_algorithms() -> Vec<String> {
 /// The members the daemon leaves to the host and does not bound (longer custom rules, URI
 /// lists, other switch names) are not in it: the daemon measures the file it writes and refuses
 /// one that does not fit, whatever this says.
-fn fullest_envelope_bytes() -> usize {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("control.json");
+fn fullest_host(dir: &Path) -> (PathBuf, Controller) {
+    let path = dir.join("control.json");
     let algorithms: serde_json::Map<String, Value> = registered_algorithms()
         .into_iter()
         .map(|name| (name, false.into()))
@@ -426,6 +425,13 @@ fn fullest_envelope_bytes() -> usize {
     crate::util::atomic_write_file(&path, &serde_json::to_vec_pretty(&seed).unwrap(), 0o600)
         .unwrap();
     let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
+    (path, ctrl)
+}
+
+/// The bytes of [`fullest_host`]'s control file around a policy, measured on the real writer.
+fn fullest_envelope_bytes() -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, ctrl) = fullest_host(dir.path());
     // A policy of quotes and backslashes only: the cost of each byte is known.
     let policy = "\"\\".repeat(1000);
     ctrl.set_policy(Some(policy.clone())).unwrap();
@@ -452,6 +458,25 @@ fn the_contracts_control_envelope_is_what_the_daemon_writes_around_a_policy() {
         "control/limits.properties control_envelope_bytes against the {envelope} bytes the \
          fullest host's control file holds around a policy"
     );
+}
+
+/// The room the contract reserves is enough: on the fullest host, a policy that costs exactly
+/// what is left of the limit after `control_envelope_bytes` installs, and the file the daemon
+/// writes is within the limit the agents read.
+#[test]
+fn a_policy_costing_what_the_contract_leaves_installs_on_the_fullest_host() {
+    let reserved: usize = limits()["control_envelope_bytes"].parse().unwrap();
+    // Plain text costs its length: no quote and no backslash.
+    let policy = "x".repeat(crate::control::MAX_CONTROL_BYTES - reserved);
+    let dir = tempfile::tempdir().unwrap();
+    let (path, ctrl) = fullest_host(dir.path());
+    assert!(ctrl.set_policy(Some(policy.clone())).unwrap());
+    let written = fs::metadata(&path).unwrap().len() as usize;
+    assert!(
+        written <= crate::control::MAX_CONTROL_BYTES,
+        "the control file is {written} bytes"
+    );
+    assert_eq!(ctrl.snapshot().policy.as_deref(), Some(policy.as_str()));
 }
 
 /// `control/hand-edited/*.json`: documents an operator edited by hand to a spelling of the mode
