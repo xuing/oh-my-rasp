@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { expireSession, sessionToken, sessionUserId, subscribeSession } from "@/lib/session";
-import { ApiError, toApiError } from "./errors";
+import { z } from "zod";
+import { ApiError, refusedBeforeSending, toApiError } from "./errors";
 import { client } from "./gen/client.gen";
 import { invalidatingMutationCache } from "./write-invalidation";
 
@@ -14,6 +15,7 @@ client.setConfig({ auth: () => sessionToken() });
 client.interceptors.error.use((error, response, request) => {
   if (error instanceof DOMException && error.name === "AbortError") return error;
   if (error instanceof ApiError) return error;
+  if (error instanceof z.ZodError && !response) return refusedBeforeSending(error);
   if (!response) return new ApiError(0, "network_error", error instanceof Error ? error.message : "");
   if (response.ok) {
     // The body parsed but failed the generated response schema: the server and console disagree.

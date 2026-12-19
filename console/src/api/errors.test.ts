@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { en } from "../i18n/en.ts";
 import { zh } from "../i18n/zh.ts";
-import { errorMessage, fieldErrorMap, isStale, toApiError } from "./errors.ts";
+import { z } from "zod";
+import { errorMessage, fieldErrorMap, isStale, refusedBeforeSending, toApiError } from "./errors.ts";
+import { zCreatePolicyBody } from "./gen/zod.gen.ts";
 
 const envelope = (error: string, message: string, fields?: unknown) => ({ error, message, ...(fields === undefined ? {} : { fields }) });
 
@@ -61,4 +63,16 @@ test("only a conflict naming an expected_ token is stale", () => {
   assert.equal(isStale(taken), false);
   assert.equal(isStale(toApiError(409, envelope("conflict", ""))), false);
   assert.equal(isStale(toApiError(400, envelope("invalid_request", "", [{ path: "/expected_revision", code: "required", message: "" }]))), false);
+});
+
+test("a request the client refuses before sending lands on its fields and never reads as a lost connection", () => {
+  // The same shape the generated SDK validates before sending: { body, path, query }.
+  const request = z.object({ body: zCreatePolicyBody });
+  const refusal = request.safeParse({ body: { description: "x".repeat(501), note: "" } });
+  assert.ok(!refusal.success);
+  const error = refusedBeforeSending(refusal.error);
+  assert.equal(error.code, "invalid_request");
+  assert.deepEqual(fieldErrorMap(error, en), { name: en.errors.field.required, description: en.errors.field.too_long });
+  assert.equal(errorMessage(error, en), en.errors.invalidFields(2));
+  assert.notEqual(errorMessage(error, en), en.errors.network);
 });

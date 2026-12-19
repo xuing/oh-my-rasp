@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { zRole } from "@/api/gen/zod.gen";
+import { zListUsersQuery } from "@/api/gen/zod.gen";
 
 export const usersSearch = z.object({
-  q: z.string().max(200).optional().catch(undefined),
-  role: zRole.optional().catch(undefined),
-  status: z.enum(["active", "disabled"]).optional().catch(undefined),
+  q: zListUsersQuery.shape.q.catch(undefined),
+  role: zListUsersQuery.shape.role.catch(undefined),
+  status: zListUsersQuery.shape.status.catch(undefined),
   user: z.string().optional().catch(undefined),
   create: z.boolean().optional().catch(undefined),
 });

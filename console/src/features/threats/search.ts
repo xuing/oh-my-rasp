@@ -1,18 +1,19 @@
 import { z } from "zod";
 import type { ListEventsData } from "@/api/gen/types.gen";
-import { zEventAction, zEventSeverity, zEventType } from "@/api/gen/zod.gen";
+import { zListEventsQuery } from "@/api/gen/zod.gen";
+import { listFilter } from "@/lib/search";
 import { timeRangeSchema } from "@/lib/time-range";
 
-const list = <T extends z.ZodType>(item: T) => z.array(item).optional().catch(undefined);
+const query = zListEventsQuery.shape;
 
 /** Everything the Threats page shows is in the URL, so a view can be shared and survives a reload. */
 export const threatsSearch = z.object({
-  q: z.string().max(200).optional().catch(undefined),
-  type: list(zEventType),
-  severity: list(zEventSeverity),
-  action: list(zEventAction),
-  hook: z.string().max(200).optional().catch(undefined),
-  algorithm: z.string().max(200).optional().catch(undefined),
+  q: query.q.catch(undefined),
+  type: listFilter(query.type),
+  severity: listFilter(query.severity),
+  action: listFilter(query.action),
+  hook: query.hook.catch(undefined),
+  algorithm: query.algorithm.catch(undefined),
   range: timeRangeSchema.optional().catch(undefined),
   bin: z.boolean().optional().catch(undefined),
   event: z.string().optional().catch(undefined),

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Catalog } from "@/i18n/catalog";
 
 /** One invalid field, addressed by JSON pointer into the request body ("/rules/0/hook"). */
@@ -32,6 +33,29 @@ function parseFields(value: unknown): FieldError[] {
     isRecord(item) && typeof item.path === "string" && typeof item.message === "string"
       ? [{ path: item.path, code: typeof item.code === "string" ? item.code : "invalid", message: item.message }]
       : [],
+  );
+}
+
+const fieldCodes: Partial<Record<string, (issue: z.core.$ZodIssue) => string>> = {
+  invalid_type: (issue) => (issue.input === undefined ? "required" : "invalid_type"),
+  too_small: (issue) => ("origin" in issue && issue.origin === "string" ? "too_short" : "out_of_range"),
+  too_big: (issue) => ("origin" in issue && issue.origin === "string" ? "too_long" : "out_of_range"),
+  invalid_format: () => "invalid_format",
+};
+
+const pointer = (path: PropertyKey[]) => path.map((key) => "/" + String(key).replaceAll("~", "~0").replaceAll("/", "~1")).join("");
+
+/**
+ * The generated client checks each request against the contract before sending it. A request it refuses reads like
+ * the server's own refusal: an invalid_request whose pointers are relative to the body or query, so a form places each
+ * on its field and nothing claims the server could not be reached.
+ */
+export function refusedBeforeSending(error: z.ZodError): ApiError {
+  return new ApiError(
+    400,
+    "invalid_request",
+    "",
+    error.issues.map((issue) => ({ path: pointer(issue.path.slice(1)), code: fieldCodes[issue.code]?.(issue) ?? "invalid", message: issue.message })),
   );
 }
 

@@ -1,18 +1,20 @@
 import { z } from "zod";
 import type { ListBaselineFindingsData, ListDependenciesData } from "@/api/gen/types.gen";
-import { zBaselineSeverity, zBaselineStatus, zVulnerabilitySeverity } from "@/api/gen/zod.gen";
+import { zListBaselineFindingsQuery, zListDependenciesQuery } from "@/api/gen/zod.gen";
 
-const text = z.string().max(200).optional().catch(undefined);
+const dependencies = zListDependenciesQuery.shape;
+const findings = zListBaselineFindingsQuery.shape;
 
 /** Both views keep their filters in the URL; switching views starts the other one unfiltered. */
 export const softwareSearch = z.object({
   view: z.enum(["dependencies", "baseline"]).optional().catch(undefined),
-  q: text,
-  ecosystem: text,
+  // q feeds whichever view is shown, so it keeps to both views' rule.
+  q: dependencies.q.and(findings.q).catch(undefined),
+  ecosystem: dependencies.ecosystem.catch(undefined),
   risk: z.enum(["vulnerable", "exploited"]).optional().catch(undefined),
-  min_severity: zVulnerabilitySeverity.optional().catch(undefined),
-  severity: zBaselineSeverity.optional().catch(undefined),
-  status: zBaselineStatus.optional().catch(undefined),
+  min_severity: dependencies.min_severity.catch(undefined),
+  severity: findings.severity.catch(undefined),
+  status: findings.status.catch(undefined),
   offset: z.number().int().min(0).optional().catch(undefined),
   dependency: z.string().optional().catch(undefined),
   finding: z.string().optional().catch(undefined),

@@ -1,13 +1,14 @@
 import { z } from "zod";
-import { zAgentPolicyStatus, zAgentStatus, zAgentVersionStatus } from "@/api/gen/zod.gen";
+import { zListAgentsQuery } from "@/api/gen/zod.gen";
+import { listFilter } from "@/lib/search";
 
-const list = <T extends z.ZodType>(item: T) => z.array(item).optional().catch(undefined);
+const query = zListAgentsQuery.shape;
 
 export const instancesSearch = z.object({
-  q: z.string().max(200).optional().catch(undefined),
-  status: zAgentStatus.optional().catch(undefined),
-  version: list(zAgentVersionStatus),
-  policy: list(zAgentPolicyStatus),
+  q: query.q.catch(undefined),
+  status: query.status.catch(undefined),
+  version: listFilter(query.version_status),
+  policy: listFilter(query.policy_status),
   ignored: z.boolean().optional().catch(undefined),
   offset: z.number().int().min(0).optional().catch(undefined),
   agent: z.string().optional().catch(undefined),
