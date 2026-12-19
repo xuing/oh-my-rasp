@@ -172,7 +172,6 @@ func (s *Store) AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]c
 	defer rows.Close()
 	groups := []control.AgentStatusGroup{}
 	for rows.Next() {
-		s.observe("agents.status_groups", 1)
 		var group control.AgentStatusGroup
 		if err := rows.Scan(&group.ApplicationID, &group.EnvironmentID, &group.Status, &group.Agents, &group.LastSeenAt); err != nil {
 			return nil, err
@@ -204,15 +203,11 @@ func (s *Store) agentView(ctx context.Context, q queryer, agentID string) (contr
 
 // agentViews runs the agent views statement against q. A paged read counts
 // every match and fails when any agent the filter selects has an
-// inconsistent assignment, then reads only the query's page. Every row a
-// query hands Go is observed.
+// inconsistent assignment, then reads only the query's page.
 func (s *Store) agentViews(ctx context.Context, q queryer, filter agentFilter, paged bool) ([]control.AgentView, int, error) {
 	fleet := control.AgentFleet{Now: s.now().UTC(), OfflineTTL: s.offlineTTL()}
 	err := q.QueryRowContext(ctx, `SELECT COALESCE(value->>'version', '') FROM system_settings WHERE key = $1`, control.AgentMinimumVersionKey).Scan(&fleet.MinimumVersion)
-	switch {
-	case err == nil:
-		s.observe("agents.minimum_version", 1)
-	case !errors.Is(err, sql.ErrNoRows):
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, err
 	}
 	total := 0
@@ -223,7 +218,6 @@ func (s *Store) agentViews(ctx context.Context, q queryer, filter agentFilter, p
 		if err := q.QueryRowContext(ctx, statement+`SELECT count(*) FILTER (WHERE `+policy+`), COALESCE(bool_or(inconsistent), false) FROM classified`, args...).Scan(&total, &inconsistent); err != nil {
 			return nil, 0, err
 		}
-		s.observe("agents.count", 1)
 		if inconsistent {
 			return nil, 0, control.ErrInconsistentAssignment
 		}
@@ -245,7 +239,6 @@ func (s *Store) agentViews(ctx context.Context, q queryer, filter agentFilter, p
 	defer rows.Close()
 	var views []control.AgentView
 	for rows.Next() {
-		s.observe("agents", 1)
 		view, inconsistent, err := scanAgentView(rows)
 		if err != nil {
 			return nil, 0, err

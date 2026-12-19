@@ -478,9 +478,19 @@ type AssignmentFacts struct {
 	Revision int64
 	// Scope is the change's scope, with its names; the store has checked that
 	// it exists.
-	Scope   ScopeView
+	Scope ScopeView
+	// Current holds the current rows of the scope and of the scopes that
+	// enclose it, which is everything a change is decided against besides
+	// InnerCanary: a store never loads the scopes inside for a change.
 	Current Assignments
-	Target  AssignableVersion
+	// InnerCanary is whether a scope inside this one runs a canary.
+	InnerCanary bool
+	// Inside holds the current rows with a target of the scopes inside this
+	// one, which a change would not reach. Only a preview reads them, as it
+	// names them in its answer; the number of them is the number of overrides
+	// the organization has made.
+	Inside Assignments
+	Target AssignableVersion
 	// Source is the assignment a restore names, nil when it does not exist.
 	Source *PolicyAssignment
 }
@@ -623,10 +633,8 @@ func (f AssignmentFacts) canaryFallback(target PolicyRef) (*PolicyRef, error) {
 			return nil, assignmentConflict("A scope enclosing this one runs a canary. Finish it or unassign it before starting another.")
 		}
 	}
-	for _, row := range f.Current {
-		if row.canary() && scope.encloses(row.Scope.PolicyScope) {
-			return nil, assignmentConflict("A scope inside this one runs a canary. Finish it or unassign it before starting another.")
-		}
+	if f.InnerCanary {
+		return nil, assignmentConflict("A scope inside this one runs a canary. Finish it or unassign it before starting another.")
 	}
 	current := f.Current[scope.Key()]
 	if current.canary() {
@@ -663,7 +671,7 @@ type DecidedAgents struct {
 // Decides reports whether the change the facts were read for decides what an
 // agent of the application and environment runs.
 func (f AssignmentFacts) Decides(appID string, envID string) bool {
-	return f.Scope.covers(appID, envID) && !f.Current.overrides(f.Scope.PolicyScope, appID, envID)
+	return f.Scope.covers(appID, envID) && !f.Inside.overrides(f.Scope.PolicyScope, appID, envID)
 }
 
 // AssignmentPreview is what an assignment change would do now.
@@ -687,10 +695,8 @@ type AssignmentPreview struct {
 func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, decided DecidedAgents) AssignmentPreview {
 	scope := row.Scope.PolicyScope
 	preview := AssignmentPreview{Revision: facts.Revision, Target: row.Target, Baseline: row.Baseline, OverriddenScopes: []ScopeView{}, AffectedAgents: decided.Agents}
-	for _, other := range facts.Current {
-		if other.Target != nil && scope.encloses(other.Scope.PolicyScope) {
-			preview.OverriddenScopes = append(preview.OverriddenScopes, other.Scope)
-		}
+	for _, other := range facts.Inside {
+		preview.OverriddenScopes = append(preview.OverriddenScopes, other.Scope)
 	}
 	slices.SortFunc(preview.OverriddenScopes, func(x, y ScopeView) int {
 		return cmp.Or(cmp.Compare(x.Kind, y.Kind), cmp.Compare(x.ApplicationName, y.ApplicationName), cmp.Compare(x.EnvironmentName, y.EnvironmentName))

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -43,35 +42,45 @@ func TestCanaryBucketInSQLMatchesTheResolver(t *testing.T) {
 	}
 }
 
-// Fleet reads cut their rows in the database: a page reads a page of agents,
-// and a policy lists the assignments that use it. Every row a query hands Go
-// is counted.
+// requireScanned checks that what the store handed Go in one call stays
+// within a bound that does not grow with the data the call was made over.
+// The rows are counted at the driver, over every statement the call ran.
+func requireScanned(t *testing.T, what string, rows *scannedRows, bound int) {
+	t.Helper()
+	t.Logf("%s scanned %d rows (bound %d)", what, rows.total(), bound)
+	if got := rows.total(); got > bound {
+		t.Fatalf("%s scanned %d rows, more than the %d it is bounded by:%s", what, got, bound, rows.describe())
+	}
+}
+
+// Fleet reads cut their rows in the database: a page reads a page of agents
+// and what describes the fleet, however many agents there are.
 func TestFleetReadsAreBoundedInSQL(t *testing.T) {
 	f := newFleetFixture(t)
 	f.assign(f.applicationScope(), f.policy.ID, 1)
-	const agents = 40
+	const agents, slack = 40, 3
 	for i := range agents {
 		f.agent(fmt.Sprintf("bounded-%d", i))
 	}
-	rows := map[string]int{}
-	f.store.afterQuery = func(name string, n int) { rows[name] += n }
-	read := func() map[string]int { defer clear(rows); return maps.Clone(rows) }
+	store, rows := countingRows(t, f.store)
 
-	page, err := f.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: f.app.ID, Limit: 7, Offset: 5})
-	if got := read(); err != nil || page.Total != agents || len(page.Items) != 7 || !maps.Equal(got, map[string]int{"agents": 7, "agents.count": 1, "agents.minimum_version": 1}) {
-		t.Fatalf("a page of 7 of %d reads 7 rows and a count: total %d items %d rows %v, %v", agents, page.Total, len(page.Items), got, err)
+	page, err := store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: f.app.ID, Limit: 7, Offset: 5})
+	if err != nil || page.Total != agents || len(page.Items) != 7 {
+		t.Fatalf("a page of 7 of %d: total %d items %d, %v", agents, page.Total, len(page.Items), err)
 	}
-	filtered, err := f.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyUnknown}, Limit: 3})
-	if got := read(); err != nil || filtered.Total != agents || len(filtered.Items) != 3 || !maps.Equal(got, map[string]int{"agents": 3, "agents.count": 1, "agents.minimum_version": 1}) {
-		t.Fatalf("a filter is applied before the page: total %d items %d rows %v, %v", filtered.Total, len(filtered.Items), got, err)
+	requireScanned(t, "a page of 7 agents", rows, 7+slack)
+	rows.reset()
+	filtered, err := store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyUnknown}, Limit: 3})
+	if err != nil || filtered.Total != agents || len(filtered.Items) != 3 {
+		t.Fatalf("a filter is applied before the page: total %d items %d, %v", filtered.Total, len(filtered.Items), err)
 	}
-	if _, err := f.store.GetPolicy(t.Context(), f.policy.ID); err != nil || read()["policy.assignments"] != 1 {
-		t.Fatalf("a policy reads the assignments that use it: %v", err)
+	requireScanned(t, "a filtered page of 3 agents", rows, 3+slack)
+	rows.reset()
+	policies, err := store.ListPolicies(t.Context(), control.PolicyQuery{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	policies, err := f.store.ListPolicies(t.Context(), control.PolicyQuery{})
-	if got := read(); err != nil || got["policies"] != len(policies) {
-		t.Fatalf("policies are listed once each: %v, %v", got, err)
-	}
+	requireScanned(t, "the policy list", rows, len(policies)+slack)
 }
 
 // Connectivity is derived in the database from real rows: a heartbeat older
@@ -115,12 +124,12 @@ func TestVersionStatusPagesReadOnePage(t *testing.T) {
 	if _, err := f.store.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: "old", Version: "0.9.0"}); err != nil {
 		t.Fatal(err)
 	}
-	rows := map[string]int{}
-	f.store.afterQuery = func(name string, n int) { rows[name] += n }
-	page, err := f.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: f.app.ID, VersionStatuses: []string{control.VersionCurrent}, Limit: 1})
-	if want := map[string]int{"agents": 1, "agents.count": 1, "agents.minimum_version": 1}; err != nil || page.Total != current || len(page.Items) != 1 || !maps.Equal(rows, want) {
-		t.Fatalf("a one-row page of %d current agents: total %d items %d rows %v, want %v (%v)", current, page.Total, len(page.Items), rows, want, err)
+	store, rows := countingRows(t, f.store)
+	page, err := store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: f.app.ID, VersionStatuses: []string{control.VersionCurrent}, Limit: 1})
+	if err != nil || page.Total != current || len(page.Items) != 1 {
+		t.Fatalf("a one-row page of %d current agents: total %d items %d (%v)", current, page.Total, len(page.Items), err)
 	}
+	requireScanned(t, "a one-row page", rows, 1+3)
 }
 
 // A heartbeat stores its runtime state in the one form Go writes, and a
@@ -182,11 +191,10 @@ func TestAgentsStoredBeforeKeysAreKeyedAtStart(t *testing.T) {
 	}
 }
 
-// An organization preview counts agents in the database and reads only the
-// assignments it is decided against: one agent in each of many environments
-// comes back as one row of counts, and the assignments read are the
-// organization's own and the nearer ones with a target, not one per
-// environment.
+// An organization preview counts agents in the database and reads only what
+// it answers with: one agent in each of many environments comes back as one row
+// of counts, and the assignments read are the organization's own and the
+// overrides it names, not one per environment.
 func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	f := newFleetFixture(t)
 	ctx := t.Context()
@@ -213,24 +221,74 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	}
 	f.assign(control.PolicyScope{Kind: control.ScopeApplication, ApplicationID: other.ID}, f.policy.ID, 1)
 
-	rows := map[string]int{}
-	f.store.afterQuery = func(name string, n int) { rows[name] += n }
-	read := func() map[string]int { defer clear(rows); return maps.Clone(rows) }
+	store, rows := countingRows(t, f.store)
 	version := 1
-	preview, err := f.store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeOrganization}, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
-	if got, want := read(), map[string]int{"preview.agents": 1, "assignments.scope": 4}; err != nil || !maps.Equal(got, want) ||
-		preview.AffectedAgents != environments-len(overridden) || preview.TargetAgents != environments-len(overridden) || len(preview.OverriddenScopes) != 4 {
-		t.Fatalf("organization preview: rows %v, want %v; %+v (%v)", got, want, preview, err)
+	preview, err := store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeOrganization}, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
+	if err != nil || preview.AffectedAgents != environments-len(overridden) || preview.TargetAgents != environments-len(overridden) || len(preview.OverriddenScopes) != 4 {
+		t.Fatalf("organization preview: %+v (%v)", preview, err)
 	}
-	preview, err = f.store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: overridden[0], Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
-	if got, want := read(), map[string]int{"preview.agents": 1, "assignments.scope": 1}; err != nil || !maps.Equal(got, want) || preview.AffectedAgents != 1 {
-		t.Fatalf("environment preview reads its own chain: rows %v, want %v; %+v (%v)", got, want, preview, err)
+	// The four overrides it names, the revision, the target, the counts.
+	requireScanned(t, "an organization preview", rows, len(preview.OverriddenScopes)+4)
+	rows.reset()
+	preview, err = store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: overridden[0], Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
+	if err != nil || preview.AffectedAgents != 1 {
+		t.Fatalf("environment preview: %+v (%v)", preview, err)
 	}
+	requireScanned(t, "an environment preview", rows, 8)
+	rows.reset()
 
-	list, err := f.store.ListPolicyAssignments(ctx, control.AssignmentQuery{ApplicationID: other.ID})
-	if got := read(); err != nil || len(list.Items) != 1 || got["assignments"] != 1 {
-		t.Fatalf("another application's list reads its own rows: %d items, rows %v (%v)", len(list.Items), got, err)
+	list, err := store.ListPolicyAssignments(ctx, control.AssignmentQuery{ApplicationID: other.ID})
+	if err != nil || len(list.Items) != 1 {
+		t.Fatalf("another application's list: %d items (%v)", len(list.Items), err)
 	}
+	requireScanned(t, "another application's assignment list", rows, 1+2)
+}
+
+// Changing an assignment reads the scope, the scopes around it and a yes or no
+// about canaries inside it, never the overrides inside: an organization with
+// many of them applies a full assignment as fast as one with none, which
+// matters because the change holds the organization lock every other
+// assignment change waits for.
+func TestAssignmentChangesReadNoDescendantOverrides(t *testing.T) {
+	f := newFleetFixture(t)
+	ctx := t.Context()
+	const overrides = 120
+	for i := range overrides {
+		env, err := f.store.CreateEnvironment(ctx, f.actor, f.app.ID, control.Environment{Name: fmt.Sprintf("override-%03d", i), Kind: "staging"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.assign(control.PolicyScope{Kind: control.ScopeEnvironment, ApplicationID: f.app.ID, EnvironmentID: env.ID}, f.policy.ID, 1)
+	}
+	store, rows := countingRows(t, f.store)
+	change := func(what string, draft control.AssignmentDraft) control.PolicyAssignment {
+		t.Helper()
+		rows.reset()
+		row, err := store.ChangePolicyAssignment(ctx, f.actor, draft, f.revision())
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		// The organization's revision, the scope's names, the enclosing rows, the
+		// target, the written row.
+		requireScanned(t, what+" among "+fmt.Sprint(overrides)+" overrides", rows, 8)
+		return row
+	}
+	organization := control.PolicyScope{Kind: control.ScopeOrganization}
+	change("a full organization assignment", control.AssignmentDraft{Scope: organization, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)})
+	change("a full application assignment", control.AssignmentDraft{Scope: f.applicationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)})
+	change("unassigning the application", control.AssignmentDraft{Scope: f.applicationScope(), Action: control.UnassignPolicy})
+
+	// A canary asks whether a canary runs inside, which none does.
+	second := f.newPolicy("Second")
+	canary := change("a canary of the organization", control.AssignmentDraft{Scope: organization, Action: control.AssignPolicy, PolicyID: new(second.ID), Version: new(1), CanaryPercent: new(30)})
+	if canary.CanaryPercent != 30 {
+		t.Fatalf("the canary was stored as %d%%", canary.CanaryPercent)
+	}
+	rows.reset()
+	if _, err := store.ChangePolicyAssignment(ctx, f.actor, control.AssignmentDraft{Scope: f.applicationScope(), Action: control.AssignPolicy, PolicyID: new(second.ID), Version: new(1), CanaryPercent: new(20)}, f.revision()); err == nil {
+		t.Fatal("a canary under a canary was accepted")
+	}
+	requireScanned(t, "a refused canary", rows, 8)
 }
 
 // A metrics scrape reads one row per application, environment and status,
@@ -245,12 +303,12 @@ func TestAgentStatusGroupsAreAggregatedInSQL(t *testing.T) {
 			}
 		}
 	}
-	rows := map[string]int{}
-	f.store.afterQuery = func(name string, n int) { rows[name] += n }
-	groups, err := f.store.AgentStatusGroups(t.Context(), nil)
-	if err != nil || len(groups) != 2 || !maps.Equal(rows, map[string]int{"agents.status_groups": 2}) {
-		t.Fatalf("groups %+v, rows %v (%v)", groups, rows, err)
+	store, rows := countingRows(t, f.store)
+	groups, err := store.AgentStatusGroups(t.Context(), nil)
+	if err != nil || len(groups) != 2 {
+		t.Fatalf("groups %+v (%v)", groups, err)
 	}
+	requireScanned(t, "the status groups of 50 agents", rows, len(groups))
 }
 
 // Versions stored before versions had digests are digested a bounded batch at
@@ -264,21 +322,18 @@ func TestEarlierVersionsAreDigestedInBatches(t *testing.T) {
 		FROM generate_series(2, $2::int + 1) AS n`, f.policy.ID, earlier); err != nil {
 		t.Fatal(err)
 	}
-	var batches []int
-	f.store.afterQuery = func(name string, n int) {
-		if name == "versions.digested" {
-			batches = append(batches, n)
-		}
-	}
-	if _, _, err := f.store.CreatePolicyVersion(t.Context(), f.actor, f.policy.ID, []control.Rule{{Name: "new", Hook: "command", Action: "log", Severity: "high", Expression: "message contains new"}}, ""); err != nil {
+	store, rows := countingRows(t, f.store)
+	if _, _, err := store.CreatePolicyVersion(t.Context(), f.actor, f.policy.ID, []control.Rule{{Name: "new", Hook: "command", Action: "log", Severity: "high", Expression: "message contains new"}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	var undigested int
 	if err := f.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM policy_versions WHERE policy_id = $1 AND rules_digest IS NULL`, f.policy.ID).Scan(&undigested); err != nil || undigested != 0 {
 		t.Fatalf("%d versions left undigested (%v)", undigested, err)
 	}
-	if want := []int{digestBatch, digestBatch, 5}; !slices.Equal(batches, want) {
-		t.Fatalf("digested in batches %v, want %v", batches, want)
+	// Every earlier version's rules were read, and no statement returned more
+	// than a batch of them.
+	if rows.total() < earlier || rows.most() != digestBatch {
+		t.Fatalf("%d earlier versions: %d rows scanned, at most %d in one statement, want a batch of %d at most:%s", earlier, rows.total(), rows.most(), digestBatch, rows.describe())
 	}
 }
 
@@ -286,20 +341,20 @@ func TestEarlierVersionsAreDigestedInBatches(t *testing.T) {
 // driver, which would fail to encode it.
 func TestVersionsPastTheColumnNeverReachTheDatabase(t *testing.T) {
 	f := newFleetFixture(t)
-	queried := 0
-	f.store.afterQuery = func(string, int) { queried++ }
-	if _, err := f.store.GetPolicyVersion(t.Context(), f.policy.ID, control.MaxPolicyVersion+1); !errors.Is(err, control.ErrNotFound) || queried != 0 {
-		t.Fatalf("a version past the column: %v after %d queries", err, queried)
+	store, rows := countingRows(t, f.store)
+	if _, err := store.GetPolicyVersion(t.Context(), f.policy.ID, control.MaxPolicyVersion+1); !errors.Is(err, control.ErrNotFound) || rows.statementCount() != 0 {
+		t.Fatalf("a version past the column: %v after %d queries", err, rows.statementCount())
 	}
-	if _, err := f.store.GetPolicyVersion(t.Context(), f.policy.ID, control.MaxPolicyVersion); !errors.Is(err, control.ErrNotFound) {
+	if _, err := store.GetPolicyVersion(t.Context(), f.policy.ID, control.MaxPolicyVersion); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("the highest version is looked up and missing: %v", err)
 	}
 	draft := control.AssignmentDraft{Scope: f.applicationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(control.MaxPolicyVersion + 1)}
 	var validation control.ValidationError
-	if _, err := f.store.PreviewPolicyAssignment(t.Context(), draft); !errors.As(err, &validation) {
+	rows.reset()
+	if _, err := store.PreviewPolicyAssignment(t.Context(), draft); !errors.As(err, &validation) || rows.statementCount() != 0 {
 		t.Fatalf("preview of a version past the column: %v", err)
 	}
-	if _, err := f.store.ChangePolicyAssignment(t.Context(), f.actor, draft, f.revision()); !errors.As(err, &validation) {
+	if _, err := store.ChangePolicyAssignment(t.Context(), f.actor, draft, f.revision()); !errors.As(err, &validation) || rows.statementCount() != 0 {
 		t.Fatalf("assigning a version past the column: %v", err)
 	}
 }

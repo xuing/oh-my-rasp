@@ -88,7 +88,6 @@ func (s *Store) ListPolicies(ctx context.Context, query control.PolicyQuery) ([]
 		}
 		summaries = append(summaries, summary)
 	}
-	s.observe("policies", len(summaries))
 	return summaries, rows.Err()
 }
 
@@ -172,7 +171,6 @@ func (s *Store) CreatePolicy(ctx context.Context, actorID string, draft control.
 func (s *Store) policyAssignments(ctx context.Context, q queryer, policyID string) ([]control.PolicyAssignment, error) {
 	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL AND (pa.policy_id = $2 OR pa.baseline_policy_id = $2)`, policyID)
 	control.SortAssignments(rows)
-	s.observe("policy.assignments", len(rows))
 	return rows, err
 }
 
@@ -381,7 +379,6 @@ func (s *Store) digestEarlierVersions(ctx context.Context, tx *sql.Tx, policyID 
 		if err := rows.Err(); err != nil || len(numbers) == 0 {
 			return err
 		}
-		s.observe("versions.digested", len(numbers))
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE policy_versions v SET rules_digest = d.digest
 			FROM unnest($2::int[], $3::text[]) AS d(version, digest)
@@ -517,22 +514,42 @@ func (s *Store) queryAssignments(ctx context.Context, q queryer, clause string, 
 	return assignments, rows.Err()
 }
 
-// scopeAssignments reads the current assignments a change at scope is
-// decided against: those of the scope and the scopes enclosing it, and those
-// with a target of the scopes it encloses, which it would override.
-func (s *Store) scopeAssignments(ctx context.Context, q queryer, scope control.PolicyScope) (control.Assignments, error) {
-	args := sqlArgs{s.organizationID}
-	chain := args.add(scope.ChainKeys())
-	enclosed := map[control.ScopeKind]string{
-		control.ScopeOrganization: `pa.scope_kind <> 'organization'`,
-		control.ScopeEnvironment:  `false`,
-	}[scope.Kind]
-	if scope.Kind == control.ScopeApplication {
-		enclosed = `pa.scope_kind = 'environment' AND pa.application_id = ` + args.add(scope.ApplicationID)
+// scopeChain reads the current rows of the scope and the scopes enclosing it,
+// which is all a change at scope is decided against besides innerCanary.
+func (s *Store) scopeChain(ctx context.Context, q queryer, scope control.PolicyScope) (control.Assignments, error) {
+	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL AND pa.scope_key = ANY($2::text[])`, scope.ChainKeys())
+	return control.NewAssignments(rows), err
+}
+
+// insideScope is the condition on an assignment row (pa) that its scope lies
+// strictly inside scope, with the arguments it takes.
+func insideScope(scope control.PolicyScope, args *sqlArgs) string {
+	switch scope.Kind {
+	case control.ScopeOrganization:
+		return `pa.scope_kind <> 'organization'`
+	case control.ScopeApplication:
+		return `pa.scope_kind = 'environment' AND pa.application_id = ` + args.add(scope.ApplicationID)
 	}
-	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL AND (pa.scope_key = ANY(`+chain+`::text[]) OR (pa.policy_id IS NOT NULL AND `+enclosed+`))`,
-		args[1:]...)
-	s.observe("assignments.scope", len(rows))
+	return `false`
+}
+
+// innerCanary asks, without reading any of them, whether a scope inside scope
+// runs a canary.
+func (s *Store) innerCanary(ctx context.Context, q queryer, scope control.PolicyScope) (bool, error) {
+	args := sqlArgs{s.organizationID}
+	inside := insideScope(scope, &args)
+	return rowExists(ctx, q, `
+		SELECT 1 FROM policy_assignments pa LEFT JOIN applications a ON a.id = pa.application_id
+		WHERE pa.organization_id = $1 AND pa.superseded_at IS NULL AND (pa.application_id IS NULL OR a.deleted_at IS NULL)
+			AND pa.policy_id IS NOT NULL AND pa.canary_percent < 100 AND `+inside+` LIMIT 1`, args...)
+}
+
+// insideAssignments reads the current rows with a target of the scopes inside
+// scope, for a preview to name: the overrides a change would not reach.
+func (s *Store) insideAssignments(ctx context.Context, q queryer, scope control.PolicyScope) (control.Assignments, error) {
+	args := sqlArgs{s.organizationID}
+	inside := insideScope(scope, &args)
+	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL AND pa.policy_id IS NOT NULL AND `+inside, args[1:]...)
 	return control.NewAssignments(rows), err
 }
 
@@ -564,7 +581,6 @@ func (s *Store) ListPolicyAssignments(ctx context.Context, query control.Assignm
 	if err != nil {
 		return control.AssignmentList{}, err
 	}
-	s.observe("assignments", len(rows))
 	control.SortAssignments(rows)
 	list.Items = append(list.Items, rows...)
 	return list, nil
@@ -606,6 +622,9 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 	if err != nil {
 		return control.AssignmentPreview{}, err
 	}
+	if facts.Inside, err = s.insideAssignments(ctx, tx, draft.Scope); err != nil {
+		return control.AssignmentPreview{}, err
+	}
 	row, err := control.PlanAssignment(draft, facts)
 	if err != nil {
 		return control.AssignmentPreview{}, err
@@ -633,7 +652,6 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 		s.organizationID, draft.Scope.ApplicationID, draft.Scope.EnvironmentID, row.CanaryShare()).Scan(&decided.Agents, &decided.InCanary); err != nil {
 		return control.AssignmentPreview{}, err
 	}
-	s.observe("preview.agents", 1)
 	return control.PreviewAssignment(row, facts, decided), nil
 }
 
@@ -705,11 +723,14 @@ func (s *Store) assignmentFacts(ctx context.Context, q queryer, draft control.As
 	if err != nil {
 		return control.AssignmentFacts{}, err
 	}
-	current, err := s.scopeAssignments(ctx, q, draft.Scope)
+	current, err := s.scopeChain(ctx, q, draft.Scope)
 	if err != nil {
 		return control.AssignmentFacts{}, err
 	}
 	facts := control.AssignmentFacts{Revision: revision, Scope: scope, Current: current}
+	if facts.InnerCanary, err = s.innerCanary(ctx, q, draft.Scope); err != nil {
+		return control.AssignmentFacts{}, err
+	}
 	if draft.Action == control.RestoreAssignment {
 		sources, err := s.queryAssignments(ctx, q, ` AND pa.id = $2`, draft.RestoredID())
 		if err != nil {

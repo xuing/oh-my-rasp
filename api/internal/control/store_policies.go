@@ -209,6 +209,7 @@ func (s *MemoryStore) PreviewPolicyAssignment(_ context.Context, draft Assignmen
 	if err != nil {
 		return AssignmentPreview{}, err
 	}
+	facts.Inside = s.insideAssignments(draft.Scope)
 	row, err := PlanAssignment(draft, facts)
 	if err != nil {
 		return AssignmentPreview{}, err
@@ -261,7 +262,16 @@ func (s *MemoryStore) assignmentFacts(draft AssignmentDraft) (AssignmentFacts, e
 		_, appFound := s.applications[draft.Scope.ApplicationID]
 		return AssignmentFacts{}, ScopeNotFound(draft.Scope, appFound, false)
 	}
-	facts := AssignmentFacts{Revision: s.assignmentRevision, Scope: scope, Current: s.currentAssignments()}
+	current := s.currentAssignments()
+	facts := AssignmentFacts{Revision: s.assignmentRevision, Scope: scope, Current: Assignments{}}
+	for _, key := range draft.Scope.ChainKeys() {
+		if row, ok := current[key]; ok {
+			facts.Current[key] = row
+		}
+	}
+	for _, row := range current {
+		facts.InnerCanary = facts.InnerCanary || row.canary() && draft.Scope.encloses(row.Scope.PolicyScope)
+	}
 	if draft.Action == RestoreAssignment {
 		for _, row := range s.assignments {
 			if row.ID != draft.RestoredID() {
@@ -283,6 +293,18 @@ func (s *MemoryStore) assignmentFacts(draft AssignmentDraft) (AssignmentFacts, e
 		}
 	}
 	return facts, nil
+}
+
+// insideAssignments are the current rows with a target of the scopes inside
+// scope, by scope key.
+func (s *MemoryStore) insideAssignments(scope PolicyScope) Assignments {
+	inside := Assignments{}
+	for key, row := range s.currentAssignments() {
+		if row.Target != nil && scope.encloses(row.Scope.PolicyScope) {
+			inside[key] = row
+		}
+	}
+	return inside
 }
 
 // currentAssignments are the current rows of scopes that still exist, with
