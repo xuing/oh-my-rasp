@@ -57,23 +57,23 @@ type bodyBudget struct {
 var (
 	// smallForm: sign-in and most console forms, the largest of which are
 	// an application with its environments (6,267 bytes) and a rule test
-	// (86 values). For sign-in it also bounds the email, which the schema
+	// (102 values). For sign-in it also bounds the email, which the schema
 	// does not: the longest account email, 254 characters, written escaped
 	// (1,524 bytes), with a password leaves over 5 KiB for the white space
 	// sign-in trims.
 	smallForm = bodyBudget{bytes: 8 << 10, values: 128, depth: 8}
 	// form: alert rules (36,310 bytes), webhook tests, system settings,
-	// lists of up to 500 ids (502 values), and users, whose application
-	// list the schema does not bound: 2,048 values hold over 2,000 ids.
+	// lists of up to 500 ids (502 values), and users with up to 500
+	// applications (511 values).
 	form = bodyBudget{bytes: 64 << 10, values: 2048, depth: 8}
-	// settings: application and environment settings (605,019 bytes, 409
+	// settings: application and environment settings (605,304 bytes, 427
 	// values).
 	settings = bodyBudget{bytes: 640 << 10, values: 2048, depth: 8}
 	// rules: policies, their versions and rule validation. Encoded rules
 	// are limited to 512 KiB (in Go's encoding); a client may escape or
 	// space them otherwise, so they are allowed twice that, and 16 KiB more
-	// for the other members. The values bound holds the 38,506 the schema allows
-	// a policy and leaves the tags it does not bound 27,000 more.
+	// for the other members. The values bound holds the 46,506 the schema
+	// allows a policy, 16 tags to each of its 500 rules.
 	rules = bodyBudget{bytes: 1<<20 + 16<<10, values: 1 << 16, depth: 8}
 	// agentState: an agent's registration and heartbeat (308 bytes and 13
 	// values by the schema's bounds; their text is unbounded).
