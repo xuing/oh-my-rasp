@@ -48,3 +48,14 @@ test("a refresh an hour later still covers the last 24 hours", async ({ page, se
   await page.clock.fastForward("01:00:00");
   await expect.poll(() => (starts.at(-1) ?? first) - first).toBeGreaterThanOrEqual(3_600_000);
 });
+
+test("a hook in the rankings opens its attacks over the same period", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/overview?range=7d`);
+  await page.getByRole("list", { name: t.overview.byHook }).getByRole("link", { name: "sql", exact: true }).click();
+  await expect(page).toHaveURL(/\/threats\?/);
+  const url = new URL(page.url());
+  expect(url.searchParams.get("range")).toBe("7d");
+  expect(url.searchParams.get("hook")).toBe("sql");
+  expect(url.searchParams.get("type")).toContain("attack");
+  await expect(page.getByRole("combobox", { name: t.time.range })).toHaveText(t.time.last7d);
+});

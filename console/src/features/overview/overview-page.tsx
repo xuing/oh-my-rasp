@@ -114,13 +114,14 @@ export function OverviewPage() {
   );
 }
 
+/** The rankings count attacks over the chosen period, so the list they open keeps both. */
 function ThreatsLink({ filter, children }: { filter: { hook?: string; algorithm?: string }; children: string }) {
   const { app } = useAppScope();
   return (
     <Link
       to="/apps/$appId/threats"
       params={{ appId: app.id }}
-      search={(previous) => ({ env: previous.env, ...filter })}
+      search={(previous) => ({ env: previous.env, range: previous.range, type: ["attack"], ...filter })}
       className="font-mono text-[13px] text-fg underline-offset-2 hover:text-accent-text hover:underline"
     >
       {children}
@@ -174,7 +175,7 @@ function Activity({ overview }: { overview: Overview }) {
         <div className="flex items-center gap-1">
           {toggle}
           <Button size="sm" variant="ghost" asChild>
-            <Link to="/apps/$appId/threats" params={{ appId: app.id }} search={(previous) => ({ env: previous.env, type: ["attack"] })}>
+            <Link to="/apps/$appId/threats" params={{ appId: app.id }} search={(previous) => ({ env: previous.env, range: previous.range, type: ["attack"] })}>
               {t.overview.viewThreats}
               <ArrowRight />
             </Link>
