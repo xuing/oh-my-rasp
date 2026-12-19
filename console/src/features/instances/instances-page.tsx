@@ -107,7 +107,15 @@ export function InstancesPage() {
 
   const total = query.data?.total ?? 0;
   const filtered = hasFilters(search);
-  const firstRun = query.isSuccess && total === 0 && !filtered && !search.ignored;
+  const emptyByDefault = query.isSuccess && total === 0 && !filtered && !search.ignored;
+  // Only an application that never had an agent gets the setup panel: one whose agents are all ignored keeps its
+  // toolbar, so the switch that shows them stays in reach.
+  const withIgnored = useQuery({
+    ...listAgentsOptions({ query: { application_id: app.id, environment_id: environmentId, ignored: true, limit: 1 } }),
+    enabled: emptyByDefault,
+  });
+  const firstRun = emptyByDefault && withIgnored.data?.total === 0;
+  const allIgnored = emptyByDefault && (withIgnored.data?.total ?? 0) > 0;
 
   return (
     <Page>
@@ -168,19 +176,21 @@ export function InstancesPage() {
               columns={columns}
               rows={query.data?.items}
               getRowId={(agent) => agent.id}
-              loading={query.isPending}
+              loading={query.isPending || (emptyByDefault && withIgnored.isPending)}
               rowLink={(agent) => ({ to: ".", search: (previous) => ({ ...previous, agent: agent.id }) })}
               isRowActive={(agent) => agent.id === search.agent}
               selection={canManage ? selection : undefined}
               empty={
                 <EmptyState
                   icon={filtered ? Search : Server}
-                  title={filtered ? t.instances.filteredTitle : t.instances.emptyTitle}
+                  title={filtered ? t.instances.filteredTitle : allIgnored ? t.instances.allIgnoredTitle : t.instances.emptyTitle}
                   action={
                     filtered ? (
                       <Button onClick={() => setSearch({ q: undefined, status: undefined, version: undefined, policy: undefined })}>
                         {t.common.clearFilters}
                       </Button>
+                    ) : allIgnored ? (
+                      <Button onClick={() => setSearch({ ignored: true })}>{t.instances.showIgnored}</Button>
                     ) : undefined
                   }
                 />
