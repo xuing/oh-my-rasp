@@ -3,9 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 func TestBuildStoreRequiresExplicitMemoryModeWithoutPostgresDSN(t *testing.T) {
@@ -56,6 +63,66 @@ func TestBuildStoreRejectsUnknownStoreMode(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "OHMYRASP_STORE") {
 		t.Fatalf("expected store mode error, got %v", err)
 	}
+}
+
+// scratchPostgresDSN returns a DSN whose search_path is a fresh schema of the
+// integration database, dropped when the test ends.
+func scratchPostgresDSN(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
+	}
+	owner, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open postgres: %v", err)
+	}
+	if err := pgtest.EnsureCitext(t.Context(), owner, migrations.PostgresMigrationLockID); err != nil {
+		t.Fatalf("install citext: %v", err)
+	}
+	schema := fmt.Sprintf("main_test_%d", time.Now().UnixNano())
+	if _, err := owner.ExecContext(t.Context(), `CREATE SCHEMA `+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = owner.ExecContext(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
+		_ = owner.Close()
+	})
+	separator := "?"
+	if strings.Contains(dsn, "?") {
+		separator = "&"
+	}
+	return dsn + separator + "search_path=" + schema + ",public"
+}
+
+func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.T) {
+	t.Setenv("OHMYRASP_STORE", "")
+	t.Setenv("OHMYRASP_POSTGRES_DSN", scratchPostgresDSN(t))
+	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
+	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
+	t.Setenv("OHMYRASP_AUTO_MIGRATE", "true")
+
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "")
+	if _, _, cleanup, err := buildStore(context.Background(), testLogger()); err == nil {
+		cleanup()
+		t.Fatal("initializing an empty database without the bootstrap password must fail")
+	} else if !strings.Contains(strings.ToLower(err.Error()), "password") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
+	_, _, cleanup, err := buildStore(context.Background(), testLogger())
+	if err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+	cleanup()
+
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "")
+	_, _, cleanup, err = buildStore(context.Background(), testLogger())
+	if err != nil {
+		t.Fatalf("an initialized installation must start without the bootstrap password: %v", err)
+	}
+	cleanup()
 }
 
 func testLogger() *slog.Logger {
