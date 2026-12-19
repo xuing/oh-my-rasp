@@ -29,7 +29,7 @@ func TestMemoryDispatchRefusesAnUnsendableClaimLeftQueued(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			store := NewMemoryStoreWithSeed(time.Now, MemorySeed{ApplicationID: "app_default"})
+			store := must(NewMemoryStoreWithSeed(time.Now, MemorySeed{ApplicationID: "app_default"}))
 			rule, err := store.CreateAlertRule(ctx, "usr_admin", AlertRule{
 				Name: "Everywhere", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/x",
 			})
