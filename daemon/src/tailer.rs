@@ -50,9 +50,30 @@ pub struct SpoolCursor {
     pub offset: u64,
     /// The lines read up to this position, counted since the cursor was first kept: it orders
     /// positions, which the offset cannot, as a spool truncated in place restarts at 0 and an
-    /// inode can be reused. A cursor written before the count was kept reads as 0.
-    #[serde(default)]
+    /// inode can be reused.
     pub seq: u64,
+}
+
+/// The cursor file as this or an earlier version wrote it.
+#[derive(Deserialize)]
+struct StoredCursor {
+    dev: u64,
+    ino: u64,
+    offset: u64,
+    /// None in a file written by a version that kept no count, and so no receipts: such a file
+    /// is newer than every receipt there is.
+    seq: Option<u64>,
+}
+
+impl StoredCursor {
+    fn numbered(&self, seq: u64) -> SpoolCursor {
+        SpoolCursor {
+            dev: self.dev,
+            ino: self.ino,
+            offset: self.offset,
+            seq,
+        }
+    }
 }
 
 impl SpoolCursor {
@@ -425,16 +446,24 @@ impl Tailer {
     async fn init_active(&mut self) -> io::Result<()> {
         self.initialized = true;
         let stored = self.load_cursor();
-        self.saved_cursor = SpoolCursor::newer(stored, self.received);
-        if self.saved_cursor != stored
-            && let Some(received) = self.saved_cursor
+        let numbered = stored
+            .as_ref()
+            .and_then(|stored| stored.seq.map(|seq| stored.numbered(seq)));
+        self.saved_cursor = match &stored {
+            Some(unnumbered @ StoredCursor { seq: None, .. }) => {
+                Some(unnumbered.numbered(self.received.map_or(0, |received| received.seq)))
+            }
+            _ => SpoolCursor::newer(numbered, self.received),
+        };
+        if self.saved_cursor != numbered
+            && let Some(resumed) = self.saved_cursor
         {
             tracing::info!(
-                ?stored,
-                ?received,
-                "resuming the spool after the last line recorded before the cursor was committed"
+                ?numbered,
+                ?resumed,
+                "resuming the spool where the newest line recorded or the cursor file says"
             );
-            if let Err(err) = self.store_cursor(received) {
+            if let Err(err) = self.store_cursor(resumed) {
                 tracing::warn!(%err, "failed to persist spool cursor");
             }
         }
@@ -761,10 +790,10 @@ impl Tailer {
         Ok(false)
     }
 
-    fn load_cursor(&self) -> Option<SpoolCursor> {
+    fn load_cursor(&self) -> Option<StoredCursor> {
         let path = self.cursor_path.as_ref()?;
         match crate::util::read_to_string_nofollow(path) {
-            Ok(text) => match serde_json::from_str::<SpoolCursor>(&text) {
+            Ok(text) => match serde_json::from_str::<StoredCursor>(&text) {
                 Ok(cursor) => Some(cursor),
                 Err(err) => {
                     tracing::warn!(
@@ -1225,7 +1254,8 @@ mod tests {
     }
 
     /// Reading resumes from the newer, by number, of the cursor file and the newest receipt: the
-    /// offset does not tell, as a spool truncated in place restarts at 0.
+    /// offset does not tell, as a spool truncated in place restarts at 0. A cursor file an earlier
+    /// version wrote, without a number, is newer than any receipt.
     #[tokio::test]
     async fn resumes_from_the_newer_of_the_cursor_file_and_the_newest_receipt() {
         let dir = tempfile::tempdir().unwrap();
@@ -1255,6 +1285,27 @@ mod tests {
                 after(1, 2),
             ),
         ];
+        let unnumbered = |cursor: SpoolCursor| serde_json::json!({ "dev": cursor.dev, "ino": cursor.ino, "offset": cursor.offset });
+        let cases = cases
+            .into_iter()
+            .map(|(case, stored, received, read, resumed_from)| {
+                (
+                    case,
+                    serde_json::to_value(stored).unwrap(),
+                    received,
+                    read,
+                    resumed_from,
+                )
+            });
+        let cases = cases.chain([(
+            // An earlier version, which records no receipts, ran after the receipt was recorded
+            // and read on: what it read is not read again.
+            "a cursor file an earlier version wrote",
+            unnumbered(after(2, 0)),
+            after(1, 5),
+            vec!["{\"n\":3}"],
+            after(2, 5),
+        )]);
         for (case, stored, received, read, resumed_from) in cases {
             std::fs::write(&cursor_path, serde_json::to_vec(&stored).unwrap()).unwrap();
             let mut tailer = Tailer::new(
