@@ -214,12 +214,15 @@ func TestAChunkedBodyIsBoundedOnTheWire(t *testing.T) {
 func TestARequestRefusedOrLeftEarlyHoldsNoRoom(t *testing.T) {
 	server := NewServer(testMemoryStore(time.Now), discardLogger())
 	listener := httptest.NewServer(server.Routes())
-	defer listener.Close()
+	t.Cleanup(listener.Close)
 	dial := func(head string) (net.Conn, *bufio.Reader) {
 		conn, err := net.Dial("tcp", listener.Listener.Addr().String())
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Closed before the listener, which waits for the request on every
+		// connection to end, so a failure does not wait for the server.
+		t.Cleanup(func() { _ = conn.Close() })
 		if _, err := io.WriteString(conn, head); err != nil {
 			t.Fatal(err)
 		}
