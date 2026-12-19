@@ -1,97 +1,192 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
-	"errors"
+	"fmt"
+	"runtime"
 	"testing"
 	"time"
 )
 
-// pending is an operation running on its own goroutine.
-type pending struct{ done chan error }
-
-func start(operation func() error) *pending {
-	p := &pending{done: make(chan error, 1)}
-	go func() { p.done <- operation() }()
-	return p
+// pending starts work that is expected to wait on a row lock and reports its
+// outcome on the returned channel.
+func pending(work func() error) chan error {
+	done := make(chan error, 1)
+	go func() { done <- work() }()
+	return done
 }
 
-// finished reports the result if the operation has returned.
-func (p *pending) finished() (error, bool) {
-	select {
-	case err := <-p.done:
-		p.done <- err
-		return err, true
-	default:
-		return nil, false
-	}
-}
-
-func (p *pending) wait(t *testing.T) error {
-	t.Helper()
-	select {
-	case err := <-p.done:
-		return err
-	case <-time.After(30 * time.Second):
-		t.Fatal("the operation did not finish after every lock it waited for was released")
-		return nil
-	}
-}
-
-// holder is an open transaction on a connection of its own, whose backend
-// other statements can be observed waiting for.
-type holder struct {
-	*sql.Tx
+// worker is the store on a connection of its own, so that a wait Postgres
+// reports can be attributed to the work this store runs and to nothing else.
+type worker struct {
+	*Store
 	pid int
 }
 
-func beginHolder(t *testing.T, store *Store) holder {
+func newWorker(t *testing.T, store *Store) worker {
+	t.Helper()
+	dsn, ok := connectionStrings.Load(store.db)
+	if !ok {
+		t.Fatal("the store was not opened by an integration helper")
+	}
+	db, err := sql.Open("pgx", dsn.(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	own := *store
+	own.db = db
+	w := worker{Store: &own}
+	if err := db.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&w.pid); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// heldLock is an open transaction holding a lock the test took, with the
+// backend id other sessions' waits are attributed to.
+type heldLock struct {
+	tx  *sql.Tx
+	pid int
+}
+
+func beginLocked(t *testing.T, store *Store, lock string, args ...any) heldLock {
 	t.Helper()
 	tx, err := store.db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rollback(tx) })
-	h := holder{Tx: tx}
-	if err := tx.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&h.pid); err != nil {
+	t.Cleanup(func() { _ = tx.Rollback() })
+	held := heldLock{tx: tx}
+	if err := tx.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&held.pid); err != nil {
 		t.Fatal(err)
 	}
-	return h
-}
-
-func (h holder) exec(t *testing.T, query string, args ...any) {
-	t.Helper()
-	if _, err := h.ExecContext(t.Context(), query, args...); err != nil {
-		t.Fatalf("%s: %v", query, err)
+	if _, err := tx.ExecContext(t.Context(), lock, args...); err != nil {
+		t.Fatalf("take lock: %v", err)
 	}
+	return held
 }
 
-// waitForBlocked returns the backend that waits for a lock the backend holder
-// holds, once PostgreSQL reports one, so a test releases the lock only after
-// the operation under test has reached it. It fails if one of the operations
-// returns first: it never waited.
-func waitForBlocked(t *testing.T, store *Store, holderPID int, operations ...*pending) int {
+// requireBlocked waits until Postgres itself reports the worker's own backend
+// queued behind the held lock, so neither a goroutine that has not run yet nor
+// another session waiting on the same holder can pass for it, and then checks
+// that the work has not finished. Row-lock waiters queue behind each other, so
+// the worker counts as blocked by the holder when the holder is anywhere in its
+// chain of blockers. Its monitoring queries are bounded, so a stalled one fails
+// the test instead of hanging it.
+func requireBlocked(t *testing.T, store *Store, what string, holder heldLock, w worker, done chan error) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	requireBlockedWithin(t, 10*time.Second, store, what, holder, w, done)
+}
+
+func requireBlockedWithin(t testing.TB, within time.Duration, store *Store, what string, holder heldLock, w worker, done chan error) {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	for {
-		for _, operation := range operations {
-			if err, done := operation.finished(); done {
-				t.Fatalf("an operation returned (%v) without waiting for the lock held by backend %d", err, holderPID)
-			}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		var waiting bool
+		err := store.db.QueryRowContext(ctx, `
+			WITH RECURSIVE blockers(pid) AS (
+				SELECT blocker FROM unnest(pg_blocking_pids($1::int)) AS blocker
+				UNION
+				SELECT blocker FROM blockers, LATERAL unnest(pg_blocking_pids(blockers.pid)) AS blocker
+			)
+			SELECT EXISTS (SELECT 1 FROM blockers WHERE pid = $2::int)`, w.pid, holder.pid).Scan(&waiting)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: ask Postgres whether backend %d waits for %d: %v", what, w.pid, holder.pid, err)
 		}
-		var waiter int
-		err := store.db.QueryRowContext(t.Context(), `
-			SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1
-		`, holderPID).Scan(&waiter)
-		if err == nil {
-			return waiter
+		if waiting {
+			break
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			t.Fatal(err)
+		select {
+		case err := <-done:
+			t.Fatalf("%s must wait for the lock, but finished with %v", what, err)
+		case <-time.After(10 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no backend waited for a lock held by backend %d", holderPID)
+			t.Fatalf("%s never waited for the lock", what)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
+	select {
+	case err := <-done:
+		t.Fatalf("%s must wait for the lock, but finished with %v", what, err)
+	default:
+	}
+}
+
+func requireFinished(t *testing.T, what string, done chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s never finished after the lock was released", what)
+		return nil
+	}
+}
+
+// requireRowFree fails unless another transaction can lock the row of table
+// at once and finds it: the work waiting elsewhere must not have taken it yet.
+func requireRowFree(t *testing.T, store *Store, table string, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var found int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE id = $1 FOR UPDATE NOWAIT`, id).Scan(&found); err != nil {
+		t.Fatalf("the %s row %s must still be free to lock: %v", table, id, err)
+	}
+}
+
+// A wait that belongs to another session does not count as the worker's: a
+// session queued behind the same holder must not make a worker that has not
+// started look blocked.
+func TestRequireBlockedAttributesTheWaitToTheWorker(t *testing.T) {
+	store, admin := openScratchStore(t)
+	bystander, idle := newWorker(t, store), newWorker(t, store)
+	holder := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.UserID)
+	t.Cleanup(func() { _ = holder.tx.Rollback() }) // before the workers' pools close
+	waiting := pending(func() error {
+		_, err := bystander.db.ExecContext(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, admin.UserID)
+		return err
+	})
+	requireBlocked(t, store, "the bystander", holder, bystander, waiting)
+
+	failure := make(chan string, 1)
+	go func() {
+		recorder := &fatalRecorder{TB: t}
+		defer func() { failure <- recorder.message }()
+		requireBlockedWithin(recorder, 300*time.Millisecond, store, "the idle worker", holder, idle, make(chan error))
+	}()
+	if message := <-failure; message != "the idle worker never waited for the lock" {
+		t.Fatalf("a worker that never queued must not pass for a blocked one, the helper reported %q", message)
+	}
+
+	if err := holder.tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireFinished(t, "the bystander", waiting); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fatalRecorder lets a test observe the failure of a helper that would
+// otherwise fail the test.
+type fatalRecorder struct {
+	testing.TB
+	message string
+}
+
+func (r *fatalRecorder) Helper() {}
+
+func (r *fatalRecorder) Fatalf(format string, args ...any) {
+	r.message = fmt.Sprintf(format, args...)
+	runtime.Goexit()
 }

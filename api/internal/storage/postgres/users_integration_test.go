@@ -134,20 +134,23 @@ func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.
 	}
 }
 
-// Every privilege-changing mutation queues on the organization row.
+// Every privilege-changing mutation queues on the organization row. The test
+// holds it FOR NO KEY UPDATE, which conflicts with the store's explicit lock
+// but not with the key-share lock an insert's foreign key takes, so a change
+// that lost its explicit lock does not wait.
 func TestPostgresPrivilegeChangesWaitForTheOrganizationLock(t *testing.T) {
 	for name, change := range userChanges {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
 			target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-			first := beginHolder(t, store)
-			first.exec(t, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, store.organizationID)
-			request := start(func() error { return change(store, admin, target) })
-			waitForBlocked(t, store, first.pid, request)
-			if err := first.Commit(); err != nil {
+			worker := newWorker(t, store)
+			first := beginLocked(t, store, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, store.organizationID)
+			request := pending(func() error { return change(worker.Store, admin, target) })
+			requireBlocked(t, store, "the change", first, worker, request)
+			if err := first.tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
-			if err := request.wait(t); err != nil {
+			if err := requireFinished(t, "the change", request); err != nil {
 				t.Fatalf("the change must complete once the lock is free: %v", err)
 			}
 		})
@@ -217,21 +220,21 @@ func TestPostgresRequestFromARevokedSessionChangesNothing(t *testing.T) {
 	stale := storetest.SignIn(t, store, other.Email, storetest.InitialPassword)
 	target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
 
-	first := beginHolder(t, store)
-	first.exec(t, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, store.organizationID)
-	request := start(func() error {
+	worker := newWorker(t, store)
+	first := beginLocked(t, store, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, store.organizationID)
+	request := pending(func() error {
 		name := "Too late"
-		_, err := store.UpdateUser(ctx, stale, target.ID, control.UserPatch{Name: &name})
+		_, err := worker.UpdateUser(ctx, stale, target.ID, control.UserPatch{Name: &name})
 		return err
 	})
-	waitForBlocked(t, store, first.pid, request)
+	requireBlocked(t, store, "the request", first, worker, request)
 	// While the request waits, the administrator is demoted and signed out.
 	first.exec(t, `UPDATE users SET roles = '{viewer}' WHERE id = $1`, other.ID)
 	first.exec(t, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1`, other.ID)
-	if err := first.Commit(); err != nil {
+	if err := first.tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := request.wait(t); !errors.Is(err, control.ErrUnauthorized) {
+	if err := requireFinished(t, "the request", request); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a request authenticated before the revocation must be refused, got %v", err)
 	}
 	if got, _ := store.ListUsers(ctx, control.UserQuery{Search: target.Email}); len(got) != 1 || got[0].Name != target.Name {
@@ -260,17 +263,17 @@ func TestPostgresOwnPasswordChangeRechecksUnderTheUserLock(t *testing.T) {
 			if err := store.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1`, person.ID).Scan(&before); err != nil {
 				t.Fatal(err)
 			}
-			first := beginHolder(t, store)
-			first.exec(t, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, person.ID)
-			change := start(func() error {
-				return store.ChangeOwnPassword(ctx, actor, storetest.InitialPassword, "brand-new-password")
+			worker := newWorker(t, store)
+			first := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, person.ID)
+			change := pending(func() error {
+				return worker.ChangeOwnPassword(ctx, actor, storetest.InitialPassword, "brand-new-password")
 			})
-			waitForBlocked(t, store, first.pid, change)
+			requireBlocked(t, store, "the change", first, worker, change)
 			first.exec(t, tc.interfere, person.ID)
-			if err := first.Commit(); err != nil {
+			if err := first.tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
-			if err := change.wait(t); !tc.want(err) {
+			if err := requireFinished(t, "the change", change); !tc.want(err) {
 				t.Fatalf("unexpected result %v", err)
 			}
 			var after string

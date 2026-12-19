@@ -11,6 +11,13 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
+func (h heldLock) exec(t *testing.T, query string, args ...any) {
+	t.Helper()
+	if _, err := h.tx.ExecContext(t.Context(), query, args...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
 // userChanges are the four writes that lock the organization and re-validate
 // who asks. Each takes the actor, the user it is about and what it needs.
 var userChanges = map[string]func(store *Store, actor control.Actor, target control.User) error{
@@ -48,16 +55,16 @@ func TestPostgresSessionRevokedWhileWaitingForTheActorRow(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			first := beginHolder(t, store)
-			first.exec(t, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.UserID)
-			request := start(func() error { return change(store, stale, target) })
-			waitForBlocked(t, store, first.pid, request)
+			worker := newWorker(t, store)
+			first := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.UserID)
+			request := pending(func() error { return change(worker.Store, stale, target) })
+			requireBlocked(t, store, "the request", first, worker, request)
 			first.exec(t, `UPDATE sessions SET revoked_at = now() WHERE token_hash = $1`, hashSecret(stale.SessionToken))
-			if err := first.Commit(); err != nil {
+			if err := first.tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
 
-			if err := request.wait(t); !errors.Is(err, control.ErrUnauthorized) {
+			if err := requireFinished(t, "the request", request); !errors.Is(err, control.ErrUnauthorized) {
 				t.Fatalf("a session revoked while the request waited must be refused, got %v", err)
 			}
 			if got := countRows(t, store, `SELECT count(*) FROM users`); got != users {
@@ -81,22 +88,22 @@ func TestPostgresLogoutWaitsForARequestOfTheSameUser(t *testing.T) {
 	store, admin := openScratchStore(t)
 	target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
 
-	first := beginHolder(t, store)
-	first.exec(t, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, target.ID)
-	reset := start(func() error {
-		return store.ResetUserPassword(context.Background(), admin, target.ID, "another-password")
+	resetter, loggingOut := newWorker(t, store), newWorker(t, store)
+	first := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, target.ID)
+	reset := pending(func() error {
+		return resetter.ResetUserPassword(context.Background(), admin, target.ID, "another-password")
 	})
-	resetPID := waitForBlocked(t, store, first.pid, reset)
-	logout := start(func() error { return store.Logout(context.Background(), admin.SessionToken) })
-	waitForBlocked(t, store, resetPID, logout)
-	if err := first.Commit(); err != nil {
+	requireBlocked(t, store, "the reset", first, resetter, reset)
+	logout := pending(func() error { return loggingOut.Logout(context.Background(), admin.SessionToken) })
+	requireBlocked(t, store, "the logout", heldLock{pid: resetter.pid}, loggingOut, logout)
+	if err := first.tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := reset.wait(t); err != nil {
+	if err := requireFinished(t, "the reset", reset); err != nil {
 		t.Fatalf("the reset validated the session before the logout and must complete: %v", err)
 	}
-	if err := logout.wait(t); err != nil {
+	if err := requireFinished(t, "the logout", logout); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UserForToken(t.Context(), admin.SessionToken); !errors.Is(err, control.ErrUnauthorized) {
@@ -114,22 +121,22 @@ func TestPostgresLogoutWaitsForTheOwnPasswordChange(t *testing.T) {
 
 	// The change revokes the other session after it has checked this one; a
 	// lock on that session row parks it there.
-	first := beginHolder(t, store)
-	first.exec(t, `SELECT 1 FROM sessions WHERE token_hash = $1 FOR UPDATE`, hashSecret(elsewhere.SessionToken))
-	change := start(func() error {
-		return store.ChangeOwnPassword(context.Background(), here, storetest.InitialPassword, "brand-new-password")
+	changer, loggingOut := newWorker(t, store), newWorker(t, store)
+	first := beginLocked(t, store, `SELECT 1 FROM sessions WHERE token_hash = $1 FOR UPDATE`, hashSecret(elsewhere.SessionToken))
+	change := pending(func() error {
+		return changer.ChangeOwnPassword(context.Background(), here, storetest.InitialPassword, "brand-new-password")
 	})
-	changePID := waitForBlocked(t, store, first.pid, change)
-	logout := start(func() error { return store.Logout(context.Background(), here.SessionToken) })
-	waitForBlocked(t, store, changePID, logout)
-	if err := first.Commit(); err != nil {
+	requireBlocked(t, store, "the password change", first, changer, change)
+	logout := pending(func() error { return loggingOut.Logout(context.Background(), here.SessionToken) })
+	requireBlocked(t, store, "the logout", heldLock{pid: changer.pid}, loggingOut, logout)
+	if err := first.tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := change.wait(t); err != nil {
+	if err := requireFinished(t, "the password change", change); err != nil {
 		t.Fatalf("the change checked the session before the logout and must complete: %v", err)
 	}
-	if err := logout.wait(t); err != nil {
+	if err := requireFinished(t, "the logout", logout); err != nil {
 		t.Fatal(err)
 	}
 	storetest.SignIn(t, store, person.Email, "brand-new-password")
@@ -152,44 +159,43 @@ func TestPostgresUserWritesLockApplicationsBeforeUsers(t *testing.T) {
 	slices.Sort(apps)
 	first, last := apps[0], apps[1]
 	target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-	grant := func() error {
+	grant := func(store *Store) error {
 		_, err := store.UpdateUser(ctx, admin, target.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{last, first}}})
 		return err
 	}
 
 	t.Run("waits for the last application before touching any user", func(t *testing.T) {
-		settings := beginHolder(t, store)
-		settings.exec(t, `SELECT 1 FROM applications WHERE id = $1 FOR UPDATE`, last)
-		update := start(grant)
-		waitForBlocked(t, store, settings.pid, update)
+		worker := newWorker(t, store)
+		settings := beginLocked(t, store, `SELECT 1 FROM applications WHERE id = $1 FOR UPDATE`, last)
+		update := pending(func() error { return grant(worker.Store) })
+		requireBlocked(t, store, "the grant", settings, worker, update)
 
-		probe := beginHolder(t, store)
-		probe.exec(t, `SELECT 1 FROM users WHERE id IN ($1, $2) FOR UPDATE NOWAIT`, admin.UserID, target.ID)
-		_, err := probe.ExecContext(ctx, `SELECT 1 FROM applications WHERE id = $1 FOR UPDATE NOWAIT`, first)
+		probe := beginLocked(t, store, `SELECT 1 FROM users WHERE id IN ($1, $2) FOR UPDATE NOWAIT`, admin.UserID, target.ID)
+		_, err := probe.tx.ExecContext(ctx, `SELECT 1 FROM applications WHERE id = $1 FOR UPDATE NOWAIT`, first)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
 			t.Fatalf("the earlier application must already be locked while the later one is awaited, got %v", err)
 		}
-		_ = probe.Rollback()
-		if err := settings.Commit(); err != nil {
+		_ = probe.tx.Rollback()
+		if err := settings.tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
-		if err := update.wait(t); err != nil {
+		if err := requireFinished(t, "the grant", update); err != nil {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("a writer that holds an application and needs the user does not deadlock", func(t *testing.T) {
-		settings := beginHolder(t, store)
-		settings.exec(t, `SELECT 1 FROM applications WHERE id = $1 FOR UPDATE`, last)
-		update := start(grant)
-		waitForBlocked(t, store, settings.pid, update)
+		worker := newWorker(t, store)
+		settings := beginLocked(t, store, `SELECT 1 FROM applications WHERE id = $1 FOR UPDATE`, last)
+		update := pending(func() error { return grant(worker.Store) })
+		requireBlocked(t, store, "the grant", settings, worker, update)
 		// The foreign key of updated_by takes this lock on the author.
 		settings.exec(t, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, target.ID)
-		if err := settings.Commit(); err != nil {
+		if err := settings.tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
-		if err := update.wait(t); err != nil {
+		if err := requireFinished(t, "the grant", update); err != nil {
 			t.Fatal(err)
 		}
 	})
