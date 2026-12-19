@@ -1675,4 +1675,162 @@ mod tests {
         std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o642)).unwrap();
         assert!(Controller::load_or_init(&path, Mode::Block).is_err());
     }
+
+    /// The control file of a host that uses everything the daemon writes besides the policy: a
+    /// switch per algorithm, the host's `outside_request`, hot custom rules and the decision
+    /// model projection.
+    fn realistic_control_file(dir: &Path) -> PathBuf {
+        let path = dir.join("control.json");
+        let algorithms: serde_json::Map<String, serde_json::Value> = (0..40)
+            .map(|n| (format!("algorithm_number_{n:02}"), (n % 3 != 0).into()))
+            .collect();
+        let custom_rules: Vec<serde_json::Value> = (0..20)
+            .map(|n| {
+                serde_json::json!({
+                    "id": format!("custom-{n}"),
+                    "hook": "sql",
+                    "pattern": "(?i)union\\s+select",
+                    "action": "log",
+                    "description": "a rule an operator wrote by hand and keeps on this host",
+                })
+            })
+            .collect();
+        seed(
+            &path,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "mode": "block",
+                "outside_request": "log",
+                "algorithms": algorithms,
+                "custom_rules": custom_rules,
+                "decision_model": {
+                    "enabled": true,
+                    "block_threshold": 0.9,
+                    "log_threshold": 0.5,
+                    "timeout_ms": 800,
+                    "fail_mode": "open",
+                    "trigger_mode": "suspicious",
+                    "require_suspicious": true,
+                    "enabled_hooks": ["sql", "command", "file", "ssrf", "deserialization"],
+                },
+                "revision": 7,
+                "updated_at": "2026-01-01T00:00:00Z",
+            }))
+            .unwrap(),
+        );
+        path
+    }
+
+    /// A policy document of exactly `bytes` compact bytes whose single rule has `description`
+    /// padded with `pad`.
+    fn policy_of_compact_size(bytes: usize, description: &str, pad: char) -> String {
+        let build = |description: &str| {
+            serde_json::json!({
+                "policy_id": "pol_big",
+                "version": 3,
+                "status": "active",
+                "rules": [{ "algorithm": "sqli", "action": "block", "description": description }],
+            })
+            .to_string()
+        };
+        let base = build(description).len();
+        assert!(base <= bytes, "{base} > {bytes}");
+        // A padding character may cost more than one byte once the document is compact.
+        let unit = serde_json::to_string(&pad.to_string()).unwrap().len() - 2;
+        let (count, odd) = ((bytes - base) / unit, (bytes - base) % unit);
+        let padded = format!(
+            "{description}{}{}",
+            "x".repeat(odd),
+            pad.to_string().repeat(count)
+        );
+        let text = build(&padded);
+        assert_eq!(text.len(), bytes);
+        text
+    }
+
+    /// What `text` costs inside the control file: the policy travels as a JSON string, so every
+    /// quote and backslash of the compact document is escaped once more.
+    fn escaped_cost(text: &str) -> usize {
+        text.len() + text.bytes().filter(|b| matches!(b, b'"' | b'\\')).count()
+    }
+
+    const RULES_BUDGET_BYTES: usize = 524_288;
+
+    /// What the control file holds around the policy once it is written: its size less the
+    /// escaped policy.
+    fn envelope_of(path: &Path, policy: &str) -> usize {
+        std::fs::read_to_string(path).unwrap().len() - escaped_cost(policy)
+    }
+
+    #[test]
+    fn a_policy_at_the_rules_budget_fits_the_control_file_unless_it_is_mostly_quotes_and_backslashes()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let path = realistic_control_file(dir.path());
+        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
+
+        // Ordinary rules: quotes are a small share of the text.
+        let ordinary = policy_of_compact_size(RULES_BUDGET_BYTES, "an ordinary rule note ", 'x');
+        assert!(ctrl.set_policy(Some(ordinary.clone())).unwrap());
+        let envelope = envelope_of(&path, &ordinary);
+        assert!(
+            envelope < 8 * 1024,
+            "the document around the policy is {envelope} bytes"
+        );
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(on_disk.len() <= MAX_CONTROL_BYTES);
+        let reloaded = Controller::load_or_init(&path, Mode::Monitor).unwrap();
+        assert_eq!(
+            reloaded.snapshot().policy.as_deref(),
+            Some(ordinary.as_str())
+        );
+
+        // Worst case: the budget spent on backslashes, which double again. The document is
+        // refused whole, and the previous policy stays.
+        let worst = policy_of_compact_size(RULES_BUDGET_BYTES, "", '\\');
+        assert!(escaped_cost(&worst) + envelope > MAX_CONTROL_BYTES);
+        let refusal = ctrl.set_policy(Some(worst)).unwrap_err();
+        let refusal = refusal
+            .downcast_ref::<ControlTooLarge>()
+            .expect("ControlTooLarge");
+        assert_eq!(refusal.limit_bytes, MAX_CONTROL_BYTES);
+        assert!(refusal.size_bytes > MAX_CONTROL_BYTES);
+        assert_eq!(ctrl.snapshot().policy.as_deref(), Some(ordinary.as_str()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), on_disk);
+    }
+
+    #[test]
+    fn the_largest_policy_the_control_file_holds_is_set_by_its_quotes_and_backslashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = realistic_control_file(dir.path());
+        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
+        // A first policy measures the envelope; revisions of equal width keep it.
+        let first = policy_of_compact_size(300, "", ' ');
+        ctrl.set_policy(Some(first.clone())).unwrap();
+        let envelope = envelope_of(&path, &first);
+        // `updated_at` is formatted without trailing zeros in the fraction, so the document
+        // varies by a few bytes from write to write: keep that much clear of the limit.
+        const TIMESTAMP_JITTER: usize = 16;
+        let room = MAX_CONTROL_BYTES - envelope - TIMESTAMP_JITTER;
+
+        // The policy costing `room` bytes in the file: backslashes cost four each (two in the
+        // compact document, doubled again), the rest is plain padding.
+        let bare = policy_of_compact_size(first.len() - 150, "", ' ');
+        let spare = room - escaped_cost(&bare);
+        let (backslashes, padding) = (spare / 4, spare % 4);
+        let exact = policy_of_compact_size(
+            bare.len() + backslashes * 2 + padding,
+            &"\\".repeat(backslashes),
+            'x',
+        );
+        assert_eq!(escaped_cost(&exact), room);
+        assert!(ctrl.set_policy(Some(exact.clone())).unwrap());
+        assert!(std::fs::read_to_string(&path).unwrap().len() <= MAX_CONTROL_BYTES);
+
+        // Twenty more backslashes cost eighty bytes in the file, past the jitter and the limit.
+        let past =
+            policy_of_compact_size(exact.len() + 2 * 20, &"\\".repeat(backslashes + 20), 'x');
+        let err = ctrl.set_policy(Some(past)).unwrap_err();
+        assert!(err.downcast_ref::<ControlTooLarge>().is_some(), "{err}");
+        assert_eq!(ctrl.snapshot().policy.as_deref(), Some(exact.as_str()));
+    }
 }
