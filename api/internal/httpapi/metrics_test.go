@@ -10,22 +10,28 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 type spyMetricsStore struct {
 	*control.MemoryStore
 	listEventsCalls     atomic.Int32
 	eventFreshnessCalls atomic.Int32
-	listAgentsCalls     atomic.Int32
+	statusGroupCalls    atomic.Int32
 	delay               time.Duration
 }
 
-func (s *spyMetricsStore) ListAgents(ctx context.Context, query control.AgentQuery) (control.AgentPage, error) {
-	s.listAgentsCalls.Add(1)
+func (s *spyMetricsStore) AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]control.AgentStatusGroup, error) {
+	s.statusGroupCalls.Add(1)
 	if s.delay > 0 {
 		time.Sleep(s.delay)
 	}
-	return s.MemoryStore.ListAgents(ctx, query)
+	return s.MemoryStore.AgentStatusGroups(ctx, scope)
+}
+
+// ListAgents is never what a scrape reads: it materializes every agent.
+func (s *spyMetricsStore) ListAgents(context.Context, control.AgentQuery) (control.AgentPage, error) {
+	panic("a metrics scrape must not list agents")
 }
 
 func (s *spyMetricsStore) ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
@@ -135,7 +141,7 @@ func TestMetricsSingleflightCoalescesConcurrentRefreshes(t *testing.T) {
 	}
 	wg.Wait()
 
-	if calls := spy.listAgentsCalls.Load(); calls != 1 {
+	if calls := spy.statusGroupCalls.Load(); calls != 1 {
 		t.Fatalf("expected singleflight to coalesce %d concurrent scrapes into 1 store refresh, got %d", scrapers, calls)
 	}
 	for i := 1; i < scrapers; i++ {

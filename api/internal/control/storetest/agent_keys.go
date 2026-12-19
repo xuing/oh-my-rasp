@@ -2,10 +2,12 @@ package storetest
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // AgentSearchAndOrderFollowGo checks that searching and ordering agents fold
@@ -128,6 +130,68 @@ func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, actorID 
 		page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID, VersionStatuses: []string{status}, Limit: 1})
 		if err != nil || page.Total != want || len(page.Items) != 1 || page.Items[0].VersionStatus != status {
 			t.Fatalf("filter %s: total %d, want %d (%v)", status, page.Total, want, err)
+		}
+	}
+}
+
+// AgentStatusGroupsCountTheViews checks that the groups a metrics scrape
+// reads count the agents as the store's own views classify them, ignored
+// agents included, and only those of applications the scope allows.
+func AgentStatusGroupsCountTheViews(t *testing.T, store control.Store, actorID string) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	app, env := f.application("Grouped")
+	staging := f.environment(app, "staging")
+	other, otherEnv := f.application("Other")
+	reports := []string{"", " ONLINE ", "Degraded", "\vOFFLINE\v", "\tdisabled\f", "degraded"}
+	for i, report := range reports {
+		agent := f.agent(app, []control.Environment{env, staging}[i%2], "grouped-"+strconv.Itoa(i))
+		if _, err := store.HeartbeatAgent(ctx, agent.ID, report); err != nil {
+			t.Fatalf("heartbeat %q: %v", report, err)
+		}
+		if i == 2 {
+			yes := true
+			if _, err := store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Ignored: &yes}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f.agent(other, otherEnv, "elsewhere")
+
+	for _, scope := range []tenancy.Scope{nil, {app.ID}} {
+		page, err := store.ListAgents(ctx, control.AgentQuery{Scope: scope, IncludeIgnored: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[[3]string]control.AgentStatusGroup{}
+		for _, view := range page.Items {
+			key := [3]string{view.ApplicationID, view.EnvironmentID, control.AgentStatus(view.Status, view.Connectivity)}
+			group := want[key]
+			group.ApplicationID, group.EnvironmentID, group.Status = key[0], key[1], key[2]
+			group.Agents++
+			if view.LastSeenAt.After(group.LastSeenAt) {
+				group.LastSeenAt = view.LastSeenAt
+			}
+			want[key] = group
+		}
+		groups, err := store.AgentStatusGroups(ctx, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[[3]string]control.AgentStatusGroup{}
+		for _, group := range groups {
+			got[[3]string{group.ApplicationID, group.EnvironmentID, group.Status}] = group
+		}
+		if len(got) != len(want) || len(groups) != len(want) {
+			t.Fatalf("scope %v: groups %+v, views say %+v", scope, groups, want)
+		}
+		for key, group := range want {
+			if g := got[key]; g.Agents != group.Agents || !g.LastSeenAt.Equal(group.LastSeenAt) {
+				t.Fatalf("scope %v: group %v is %+v, views say %+v", scope, key, g, group)
+			}
+		}
+		if scope != nil && len(want) != len(reports) {
+			t.Fatalf("scope %v: %d groups, want %d (%v)", scope, len(want), len(reports), want)
 		}
 	}
 }

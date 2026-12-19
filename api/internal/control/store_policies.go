@@ -206,27 +206,17 @@ func (s *MemoryStore) PreviewPolicyAssignment(_ context.Context, draft Assignmen
 	if err != nil {
 		return AssignmentPreview{}, err
 	}
-	groups := map[[2]string]*AgentGroup{}
+	var decided DecidedAgents
 	for _, agent := range s.agents {
-		if _, live := s.liveAgent(agent.ID); !live || !agent.IgnoredAt.IsZero() {
+		if _, live := s.liveAgent(agent.ID); !live || !agent.IgnoredAt.IsZero() || !facts.Decides(agent.ApplicationID, agent.EnvironmentID) {
 			continue
 		}
-		key := [2]string{agent.ApplicationID, agent.EnvironmentID}
-		if groups[key] == nil {
-			groups[key] = &AgentGroup{ApplicationID: agent.ApplicationID, EnvironmentID: agent.EnvironmentID}
-		}
-		groups[key].Agents++
+		decided.Agents++
 		if CanaryBucket(agent.ID) < row.CanaryShare() {
-			groups[key].InCanary++
+			decided.InCanary++
 		}
 	}
-	return PreviewAssignment(row, facts, slices.Collect(func(yield func(AgentGroup) bool) {
-		for _, group := range groups {
-			if !yield(*group) {
-				return
-			}
-		}
-	}))
+	return PreviewAssignment(row, facts, decided), nil
 }
 
 func (s *MemoryStore) ChangePolicyAssignment(_ context.Context, actorID string, draft AssignmentDraft, expectedRevision int64) (PolicyAssignment, error) {

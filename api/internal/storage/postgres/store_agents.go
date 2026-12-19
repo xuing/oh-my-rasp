@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // sqlArgs collects the arguments of a query built in pieces.
@@ -150,6 +151,36 @@ func (s *Store) ListAgents(ctx context.Context, query control.AgentQuery) (contr
 	defer rollback(tx)
 	views, total, err := s.agentViews(ctx, tx, agentFilter{AgentQuery: query}, true)
 	return control.AgentPage{Items: views, Total: total}, err
+}
+
+// AgentStatusGroups counts agents by application, environment and status in
+// the database, one row per group, as control.AgentStatus groups them.
+func (s *Store) AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]control.AgentStatusGroup, error) {
+	args := sqlArgs{s.organizationID}
+	cutoff := args.add(s.now().UTC().Add(-s.offlineTTL()))
+	where, args := scope.PostgreSQL("g.application_id", []string{"a.organization_id = $1", "a.deleted_at IS NULL"}, args)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT g.application_id, g.environment_id, derived.grouped, count(*), max(g.last_seen_at)
+		FROM agents g
+		JOIN applications a ON a.id = g.application_id
+		CROSS JOIN LATERAL (SELECT CASE WHEN `+connectivitySQL("g.status", "g.last_seen_at", cutoff)+` = 'offline' THEN 'offline'
+			ELSE `+normalizedStatusSQL("g.status")+` END AS grouped) derived
+		WHERE `+strings.Join(where, " AND ")+`
+		GROUP BY g.application_id, g.environment_id, derived.grouped`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := []control.AgentStatusGroup{}
+	for rows.Next() {
+		s.observe("agents.status_groups", 1)
+		var group control.AgentStatusGroup
+		if err := rows.Scan(&group.ApplicationID, &group.EnvironmentID, &group.Status, &group.Agents, &group.LastSeenAt); err != nil {
+			return nil, err
+		}
+		groups = append(groups, group)
+	}
+	return groups, rows.Err()
 }
 
 func (s *Store) GetAgent(ctx context.Context, agentID string) (control.AgentView, error) {

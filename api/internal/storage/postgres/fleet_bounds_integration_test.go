@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -177,5 +178,105 @@ func TestAgentsStoredBeforeKeysAreKeyedAtStart(t *testing.T) {
 	page, err := f.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: f.app.ID, Search: "istanbul-12", Limit: 1})
 	if err != nil || page.Total != 15 || page.Items[0].DisplayName() != "İSTANBUL-1201" {
 		t.Fatalf("legacy agents are searched and ordered by their keys: total %d, %#v, %v", page.Total, page.Items, err)
+	}
+}
+
+// An organization preview counts agents in the database and reads only the
+// assignments it is decided against: one agent in each of many environments
+// comes back as one row of counts, and the assignments read are the
+// organization's own and the nearer ones with a target, not one per
+// environment.
+func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
+	f := newFleetFixture(t)
+	ctx := t.Context()
+	const environments = 60
+	var overridden []control.PolicyScope
+	for i := range environments {
+		env, err := f.store.CreateEnvironment(ctx, f.actor, f.app.ID, control.Environment{Name: fmt.Sprintf("env-%02d", i), Kind: "staging"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.RegisterAgent(ctx, f.app.ID, f.app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: fmt.Sprintf("agent-%02d", i)}); err != nil {
+			t.Fatal(err)
+		}
+		if i < 3 {
+			overridden = append(overridden, control.PolicyScope{Kind: control.ScopeEnvironment, ApplicationID: f.app.ID, EnvironmentID: env.ID})
+		}
+	}
+	for _, scope := range overridden {
+		f.assign(scope, f.policy.ID, 1)
+	}
+	other, err := f.store.CreateApplication(ctx, f.actor, control.Application{Name: "Elsewhere"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.assign(control.PolicyScope{Kind: control.ScopeApplication, ApplicationID: other.ID}, f.policy.ID, 1)
+
+	rows := map[string]int{}
+	f.store.afterQuery = func(name string, n int) { rows[name] += n }
+	read := func() map[string]int { defer clear(rows); return maps.Clone(rows) }
+	version := 1
+	preview, err := f.store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeOrganization}, Action: control.AssignPolicy, PolicyID: f.policy.ID, Version: &version})
+	if got, want := read(), map[string]int{"preview.agents": 1, "assignments.scope": 4}; err != nil || !maps.Equal(got, want) ||
+		preview.AffectedAgents != environments-len(overridden) || preview.TargetAgents != environments-len(overridden) || len(preview.OverriddenScopes) != 4 {
+		t.Fatalf("organization preview: rows %v, want %v; %+v (%v)", got, want, preview, err)
+	}
+	preview, err = f.store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: overridden[0], Action: control.AssignPolicy, PolicyID: f.policy.ID, Version: &version})
+	if got, want := read(), map[string]int{"preview.agents": 1, "assignments.scope": 1}; err != nil || !maps.Equal(got, want) || preview.AffectedAgents != 1 {
+		t.Fatalf("environment preview reads its own chain: rows %v, want %v; %+v (%v)", got, want, preview, err)
+	}
+
+	list, err := f.store.ListPolicyAssignments(ctx, control.AssignmentQuery{ApplicationID: other.ID})
+	if got := read(); err != nil || len(list.Items) != 1 || got["assignments"] != 1 {
+		t.Fatalf("another application's list reads its own rows: %d items, rows %v (%v)", len(list.Items), got, err)
+	}
+}
+
+// A metrics scrape reads one row per application, environment and status,
+// however many agents there are.
+func TestAgentStatusGroupsAreAggregatedInSQL(t *testing.T) {
+	f := newFleetFixture(t)
+	for i := range 50 {
+		agent := f.agent(fmt.Sprintf("grouped-%d", i))
+		if i%10 == 0 {
+			if _, err := f.store.HeartbeatAgent(t.Context(), agent.ID, " Degraded "); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rows := map[string]int{}
+	f.store.afterQuery = func(name string, n int) { rows[name] += n }
+	groups, err := f.store.AgentStatusGroups(t.Context(), nil)
+	if err != nil || len(groups) != 2 || !maps.Equal(rows, map[string]int{"agents.status_groups": 2}) {
+		t.Fatalf("groups %+v, rows %v (%v)", groups, rows, err)
+	}
+}
+
+// Versions stored before versions had digests are digested a bounded batch at
+// a time: their rules documents are each up to half a megabyte.
+func TestEarlierVersionsAreDigestedInBatches(t *testing.T) {
+	f := newFleetFixture(t)
+	const earlier = 2*digestBatch + 5
+	if _, err := f.store.db.ExecContext(t.Context(), `
+		INSERT INTO policy_versions (policy_id, version, rules)
+		SELECT $1, n, jsonb_build_array(jsonb_build_object('name', 'r' || n, 'hook', 'command', 'action', 'log', 'severity', 'high', 'expression', 'message contains r' || n))
+		FROM generate_series(2, $2::int + 1) AS n`, f.policy.ID, earlier); err != nil {
+		t.Fatal(err)
+	}
+	var batches []int
+	f.store.afterQuery = func(name string, n int) {
+		if name == "versions.digested" {
+			batches = append(batches, n)
+		}
+	}
+	if _, _, err := f.store.CreatePolicyVersion(t.Context(), f.actor, f.policy.ID, []control.Rule{{Name: "new", Hook: "command", Action: "log", Severity: "high", Expression: "message contains new"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	var undigested int
+	if err := f.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM policy_versions WHERE policy_id = $1 AND rules_digest IS NULL`, f.policy.ID).Scan(&undigested); err != nil || undigested != 0 {
+		t.Fatalf("%d versions left undigested (%v)", undigested, err)
+	}
+	if want := []int{digestBatch, digestBatch, 5}; !slices.Equal(batches, want) {
+		t.Fatalf("digested in batches %v, want %v", batches, want)
 	}
 }

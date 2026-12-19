@@ -342,38 +342,49 @@ func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, actorID string,
 	return version, true, err
 }
 
-// digestEarlierVersions digests the versions stored before versions had
-// digests, so their rules are found like any other's.
+// digestBatch is how many earlier versions digestEarlierVersions holds in
+// memory at once.
+const digestBatch = 32
+
+// digestEarlierVersions digests the versions of the policy stored before
+// versions had digests, so their rules are found like any other's. Only the
+// policy's first new version finds any; it digests them under the policy
+// row's lock a batch at a time, as rules documents run to half a megabyte.
 func (s *Store) digestEarlierVersions(ctx context.Context, tx *sql.Tx, policyID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT version, rules::text FROM policy_versions WHERE policy_id = $1 AND rules_digest IS NULL`, policyID)
-	if err != nil {
-		return err
-	}
-	digests := map[int]string{}
-	for rows.Next() {
-		var number int
-		var encoded string
-		if err := rows.Scan(&number, &encoded); err != nil {
-			rows.Close()
+	for {
+		rows, err := tx.QueryContext(ctx, `SELECT version, rules::text FROM policy_versions WHERE policy_id = $1 AND rules_digest IS NULL ORDER BY version LIMIT $2`, policyID, digestBatch)
+		if err != nil {
 			return err
 		}
-		var rules []control.Rule
-		if err := json.Unmarshal([]byte(encoded), &rules); err != nil {
-			rows.Close()
+		var numbers []int
+		var digests []string
+		for rows.Next() {
+			var number int
+			var encoded string
+			var rules []control.Rule
+			if err := rows.Scan(&number, &encoded); err != nil {
+				rows.Close()
+				return err
+			}
+			if err := json.Unmarshal([]byte(encoded), &rules); err != nil {
+				rows.Close()
+				return err
+			}
+			numbers, digests = append(numbers, number), append(digests, control.DigestRules(policyID, rules))
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil || len(numbers) == 0 {
 			return err
 		}
-		digests[number] = control.DigestRules(policyID, rules)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for number, digest := range digests {
-		if _, err := tx.ExecContext(ctx, `UPDATE policy_versions SET rules_digest = $3 WHERE policy_id = $1 AND version = $2`, policyID, number, digest); err != nil {
+		s.observe("versions.digested", len(numbers))
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE policy_versions v SET rules_digest = d.digest
+			FROM unnest($2::int[], $3::text[]) AS d(version, digest)
+			WHERE v.policy_id = $1 AND v.version = d.version
+		`, policyID, numbers, digests); err != nil {
 			return err
 		}
 	}
-	return nil
 }
 
 func (s *Store) GetPolicyVersion(ctx context.Context, policyID string, number int) (control.PolicyVersion, error) {
@@ -498,8 +509,22 @@ func (s *Store) queryAssignments(ctx context.Context, q queryer, clause string, 
 	return assignments, rows.Err()
 }
 
-func (s *Store) currentAssignments(ctx context.Context, q queryer) (control.Assignments, error) {
-	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL`)
+// scopeAssignments reads the current assignments a change at scope is
+// decided against: those of the scope and the scopes enclosing it, and those
+// with a target of the scopes it encloses, which it would override.
+func (s *Store) scopeAssignments(ctx context.Context, q queryer, scope control.PolicyScope) (control.Assignments, error) {
+	args := sqlArgs{s.organizationID}
+	chain := args.add(scope.ChainKeys())
+	enclosed := map[control.ScopeKind]string{
+		control.ScopeOrganization: `pa.scope_kind <> 'organization'`,
+		control.ScopeEnvironment:  `false`,
+	}[scope.Kind]
+	if scope.Kind == control.ScopeApplication {
+		enclosed = `pa.scope_kind = 'environment' AND pa.application_id = ` + args.add(scope.ApplicationID)
+	}
+	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL AND (pa.scope_key = ANY(`+chain+`::text[]) OR (pa.policy_id IS NOT NULL AND `+enclosed+`))`,
+		args[1:]...)
+	s.observe("assignments.scope", len(rows))
 	return control.NewAssignments(rows), err
 }
 
@@ -520,15 +545,20 @@ func (s *Store) ListPolicyAssignments(ctx context.Context, query control.Assignm
 	if err := tx.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = $1`, s.organizationID).Scan(&list.Revision); err != nil {
 		return control.AssignmentList{}, err
 	}
-	current, err := s.currentAssignments(ctx, tx)
+	clause, args := ` AND pa.superseded_at IS NULL`, sqlArgs{s.organizationID}
+	if query.Scope != nil {
+		clause += ` AND (pa.scope_kind = 'organization' OR pa.application_id = ANY(` + args.add([]string(query.Scope)) + `::text[]))`
+	}
+	if query.ApplicationID != "" {
+		clause += ` AND (pa.scope_kind = 'organization' OR pa.application_id = ` + args.add(query.ApplicationID) + `)`
+	}
+	rows, err := s.queryAssignments(ctx, tx, clause, args[1:]...)
 	if err != nil {
 		return control.AssignmentList{}, err
 	}
-	for _, row := range current.VisibleTo(query.Scope) {
-		if query.Matches(row) {
-			list.Items = append(list.Items, row)
-		}
-	}
+	s.observe("assignments", len(rows))
+	control.SortAssignments(rows)
+	list.Items = append(list.Items, rows...)
 	return list, nil
 }
 
@@ -569,33 +599,31 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 	if err != nil {
 		return control.AssignmentPreview{}, err
 	}
-	// Agents are counted by placement in the database, with the canary's
-	// members counted by the same bucket function agents resolve with.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT g.application_id, g.environment_id, count(*),
-			count(*) FILTER (WHERE $4::int > 0 AND ohmyrasp_canary_bucket(g.id) < $4::int)
+	// The agents the change decides are counted in the database, as
+	// AssignmentFacts.Decides selects them: inside the scope and without a
+	// current assignment of their own nearer than it; the canary's members by
+	// the bucket function agents resolve with.
+	nearer := map[control.ScopeKind]string{
+		control.ScopeOrganization: `'application:' || g.application_id, 'environment:' || g.environment_id`,
+		control.ScopeApplication:  `'environment:' || g.environment_id`,
+	}[draft.Scope.Kind]
+	overridden := "false"
+	if nearer != "" {
+		overridden = `EXISTS (SELECT 1 FROM policy_assignments pa WHERE pa.organization_id = $1 AND pa.superseded_at IS NULL
+			AND pa.policy_id IS NOT NULL AND pa.scope_key IN (` + nearer + `))`
+	}
+	var decided control.DecidedAgents
+	if err := tx.QueryRowContext(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE $4::int > 0 AND ohmyrasp_canary_bucket(g.id) < $4::int)
 		FROM agents g JOIN applications a ON a.id = g.application_id
 		WHERE a.organization_id = $1 AND a.deleted_at IS NULL AND g.ignored_at IS NULL
 			AND ($2::text = '' OR g.application_id = $2::text) AND ($3::text = '' OR g.environment_id = $3::text)
-		GROUP BY g.application_id, g.environment_id
-	`, s.organizationID, draft.Scope.ApplicationID, draft.Scope.EnvironmentID, row.CanaryShare())
-	if err != nil {
+			AND NOT `+overridden,
+		s.organizationID, draft.Scope.ApplicationID, draft.Scope.EnvironmentID, row.CanaryShare()).Scan(&decided.Agents, &decided.InCanary); err != nil {
 		return control.AssignmentPreview{}, err
 	}
-	defer rows.Close()
-	var groups []control.AgentGroup
-	for rows.Next() {
-		var group control.AgentGroup
-		if err := rows.Scan(&group.ApplicationID, &group.EnvironmentID, &group.Agents, &group.InCanary); err != nil {
-			return control.AssignmentPreview{}, err
-		}
-		groups = append(groups, group)
-	}
-	if err := rows.Err(); err != nil {
-		return control.AssignmentPreview{}, err
-	}
-	s.observe("preview.groups", len(groups))
-	return control.PreviewAssignment(row, facts, groups)
+	s.observe("preview.agents", 1)
+	return control.PreviewAssignment(row, facts, decided), nil
 }
 
 // ChangePolicyAssignment makes one assignment change under the organization
@@ -663,7 +691,7 @@ func (s *Store) assignmentFacts(ctx context.Context, q queryer, draft control.As
 	if err != nil {
 		return control.AssignmentFacts{}, err
 	}
-	current, err := s.currentAssignments(ctx, q)
+	current, err := s.scopeAssignments(ctx, q, draft.Scope)
 	if err != nil {
 		return control.AssignmentFacts{}, err
 	}

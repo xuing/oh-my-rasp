@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 type Store interface {
@@ -20,6 +22,7 @@ type Store interface {
 	CreateEnvironment(ctx context.Context, actorID string, appID string, input Environment) (Environment, error)
 	ListAgents(ctx context.Context, query AgentQuery) (AgentPage, error)
 	GetAgent(ctx context.Context, agentID string) (AgentView, error)
+	AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error)
 	UpdateAgent(ctx context.Context, actorID string, agentID string, patch AgentPatch) (AgentView, error)
 	DeleteAgents(ctx context.Context, actorID string, agentIDs []string) (AgentBatchOperationReport, error)
 	RegisterAgent(ctx context.Context, appID string, appSecret string, input Agent) (Agent, error)

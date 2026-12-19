@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"hash/fnv"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -635,13 +634,18 @@ func assignmentConflict(message string) ConflictError {
 	return ConflictError{Resource: "policy_assignment", Message: message}
 }
 
-// AgentGroup counts the agents of one placement. InCanary is how many of them
-// a canary at the percentage of the previewed change selects.
-type AgentGroup struct {
-	ApplicationID string
-	EnvironmentID string
-	Agents        int
-	InCanary      int
+// DecidedAgents counts the agents a change at a scope decides: inside the
+// scope, not ignored, and not overridden by a nearer scope's own assignment.
+// InCanary is how many of them a canary at the previewed percentage selects.
+type DecidedAgents struct {
+	Agents   int
+	InCanary int
+}
+
+// Decides reports whether the change the facts were read for decides what an
+// agent of the application and environment runs.
+func (f AssignmentFacts) Decides(appID string, envID string) bool {
+	return f.Scope.covers(appID, envID) && !f.Current.overrides(f.Scope.PolicyScope, appID, envID)
 }
 
 // AssignmentPreview is what an assignment change would do now.
@@ -657,21 +661,14 @@ type AssignmentPreview struct {
 	OverriddenScopes  []ScopeView
 }
 
-// PreviewAssignment counts what writing row would do to the agents: those it
-// decides (inside the scope and not overridden by an enclosed scope's own
-// assignment), how many of them would run the target or the baseline, and how
-// many would be left with no policy.
-func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, groups []AgentGroup) (AssignmentPreview, error) {
+// PreviewAssignment counts what writing row would do to the agents it
+// decides: every one of them runs what decides the scope after the change,
+// the row itself when it has a target, else the enclosing assignment the
+// scope inherits, else nothing. PlanAssignment has checked that whatever
+// decides resolves.
+func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, decided DecidedAgents) AssignmentPreview {
 	scope := row.Scope.PolicyScope
-	after := maps.Clone(facts.Current)
-	if after == nil {
-		after = Assignments{}
-	}
-	after[scope.Key()] = row
-	preview := AssignmentPreview{Revision: facts.Revision, Target: row.Target, Baseline: row.Baseline, OverriddenScopes: []ScopeView{}}
-	if row.Target != nil {
-		preview.CanaryPercent = row.CanaryPercent
-	}
+	preview := AssignmentPreview{Revision: facts.Revision, Target: row.Target, Baseline: row.Baseline, OverriddenScopes: []ScopeView{}, AffectedAgents: decided.Agents}
 	for _, other := range facts.Current {
 		if other.Target != nil && scope.encloses(other.Scope.PolicyScope) {
 			preview.OverriddenScopes = append(preview.OverriddenScopes, other.Scope)
@@ -680,29 +677,24 @@ func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, groups []Age
 	slices.SortFunc(preview.OverriddenScopes, func(x, y ScopeView) int {
 		return cmp.Or(cmp.Compare(x.Kind, y.Kind), cmp.Compare(x.ApplicationName, y.ApplicationName), cmp.Compare(x.EnvironmentName, y.EnvironmentName))
 	})
-	for _, group := range groups {
-		if !scope.covers(group.ApplicationID, group.EnvironmentID) || facts.Current.overrides(scope, group.ApplicationID, group.EnvironmentID) {
-			continue
-		}
-		preview.AffectedAgents += group.Agents
-		decider, ok := after.decider(group.ApplicationID, group.EnvironmentID)
-		if !ok {
-			preview.UnprotectedAgents += group.Agents
-			continue
-		}
-		if err := decider.consistent(); err != nil {
-			return AssignmentPreview{}, err
-		}
-		switch {
-		case decider.Scope.Key() != scope.Key():
-		case decider.canary():
-			preview.TargetAgents += group.InCanary
-			preview.BaselineAgents += group.Agents - group.InCanary
-		default:
-			preview.TargetAgents += group.Agents
-		}
+	switch {
+	case row.canary():
+		preview.CanaryPercent = row.CanaryPercent
+		preview.TargetAgents, preview.BaselineAgents = decided.InCanary, decided.Agents-decided.InCanary
+	case row.Target != nil:
+		preview.CanaryPercent = row.CanaryPercent
+		preview.TargetAgents = decided.Agents
+	case !slices.ContainsFunc(scope.enclosingKeys(), func(key string) bool { return facts.Current[key].Target != nil }):
+		preview.UnprotectedAgents = decided.Agents
 	}
-	return preview, nil
+	return preview
+}
+
+// ChainKeys lists the scope and the scopes that enclose it, nearest first:
+// the assignments a change at the scope is decided against, besides those
+// of the scopes it encloses.
+func (s PolicyScope) ChainKeys() []string {
+	return append([]string{s.Key()}, s.enclosingKeys()...)
 }
 
 // AssignmentList is the current assignments a caller sees and the revision

@@ -6,6 +6,8 @@ import (
 	"maps"
 	"strings"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *MemoryStore) WithAgentOfflineTTL(ttl time.Duration) *MemoryStore {
@@ -27,6 +29,32 @@ func (s *MemoryStore) ListAgents(_ context.Context, query AgentQuery) (AgentPage
 		}
 	}
 	return s.agentFleet().Page(agents, s.currentAssignments(), query)
+}
+
+func (s *MemoryStore) AgentStatusGroups(_ context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fleet := s.agentFleet()
+	groups := map[[3]string]*AgentStatusGroup{}
+	for _, agent := range s.agents {
+		if _, live := s.applications[agent.ApplicationID]; !live || !scope.Allows(agent.ApplicationID) {
+			continue
+		}
+		status := AgentStatus(agent.Status, AgentConnectivity(agent.Status, agent.LastSeenAt, fleet.Now, fleet.OfflineTTL))
+		key := [3]string{agent.ApplicationID, agent.EnvironmentID, status}
+		if groups[key] == nil {
+			groups[key] = &AgentStatusGroup{ApplicationID: agent.ApplicationID, EnvironmentID: agent.EnvironmentID, Status: status}
+		}
+		groups[key].Agents++
+		if agent.LastSeenAt.After(groups[key].LastSeenAt) {
+			groups[key].LastSeenAt = agent.LastSeenAt
+		}
+	}
+	result := make([]AgentStatusGroup, 0, len(groups))
+	for _, group := range groups {
+		result = append(result, *group)
+	}
+	return result, nil
 }
 
 func (s *MemoryStore) GetAgent(_ context.Context, agentID string) (AgentView, error) {

@@ -182,6 +182,25 @@ func CheckReportedStatus(status string) (string, error) {
 	return status, nil
 }
 
+// AgentStatusGroup counts the agents of one application and environment
+// with one status: "offline" for an agent whose connectivity is offline, the
+// normalized report otherwise. LastSeenAt is the group's newest heartbeat.
+type AgentStatusGroup struct {
+	ApplicationID string
+	EnvironmentID string
+	Status        string
+	Agents        int
+	LastSeenAt    time.Time
+}
+
+// AgentStatus is the status an agent is grouped by.
+func AgentStatus(reported string, connectivity string) string {
+	if connectivity == AgentOffline {
+		return AgentOffline
+	}
+	return NormalizedStatus(reported)
+}
+
 // AgentQuery selects agent views. Limit 0 returns every match.
 type AgentQuery struct {
 	tenancy.Scope
