@@ -16,11 +16,18 @@ export type Column<T> = {
   /** Width and alignment classes shared by header and cells. */
   className?: string;
   align?: "left" | "right";
-  /** Columns that matter less disappear on narrow screens instead of overflowing the page. */
-  hideBelow?: "sm" | "md" | "lg" | "xl";
-  /** The cell that names the row and becomes its link or button; the first column unless one is marked. */
-  primary?: boolean;
-};
+} & (
+  | {
+      /** The cell that names the row and becomes its link or button, so it shows at every width. */
+      primary: true;
+      hideBelow?: never;
+    }
+  | {
+      primary?: false;
+      /** Columns that matter less disappear on narrow screens, header and cells alike, instead of overflowing the page. */
+      hideBelow?: "sm" | "md" | "lg" | "xl";
+    }
+);
 
 type Selection = { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void };
 
@@ -85,6 +92,12 @@ type DataTableProps<T> = RowOpen<T> &
 
 const hide = { sm: "max-sm:hidden", md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" } as const;
 
+/**
+ * A column's one visibility rule, which its header and its cells both follow: hidden below its breakpoint, or else shown
+ * at every width, stacked on a phone, where its header stays for screen readers to name each cell by.
+ */
+const placement = <T,>(column: Column<T>, stacked: string) => (column.hideBelow ? hide[column.hideBelow] : stacked);
+
 function interactiveTarget(event: MouseEvent) {
   const target = event.target as HTMLElement;
   return target.closest("a,button,input,label,[role=checkbox],[role=menuitem]") !== null;
@@ -113,7 +126,7 @@ export function DataTable<T>({
   className,
 }: DataTableProps<T>) {
   const { t } = useI18n();
-  const primaryId = (columns.find((column) => column.primary) ?? columns[0])?.id;
+  const primaryId = (columns.find((column) => column.primary) ?? columns.find((column) => !column.hideBelow))?.id;
   const opens = rowLink !== undefined || onRowClick !== undefined;
   // A click anywhere on the row goes through its opener, so focus sits on a control the sheet can give it back to.
   const openFrom = (tr: HTMLElement) => {
@@ -192,10 +205,10 @@ export function DataTable<T>({
                 scope="col"
                 className={cn(
                   cellBase,
-                  "h-9 font-medium whitespace-nowrap max-sm:sr-only",
+                  "h-9 font-medium whitespace-nowrap",
                   column.align === "right" && "text-right",
-                  column.hideBelow && hide[column.hideBelow],
                   column.className,
+                  placement(column, "max-sm:sr-only"),
                 )}
               >
                 {column.header}
@@ -209,11 +222,7 @@ export function DataTable<T>({
                 <tr key={index} role="row" className={cn("border-b border-border last:border-0", stackedRow)}>
                   {selection ? <td role="cell" className={cn("py-3 pl-4", stackedCheckbox)} /> : null}
                   {columns.map((column) => (
-                    <td
-                      key={column.id}
-                      role="cell"
-                      className={cn(cellBase, "py-3", column.hideBelow && hide[column.hideBelow], column.className, stackedCell(column))}
-                    >
+                    <td key={column.id} role="cell" className={cn(cellBase, "py-3", column.className, placement(column, stackedCell(column)))}>
                       <Skeleton className="h-4 w-3/4" />
                     </td>
                   ))}
@@ -250,9 +259,8 @@ export function DataTable<T>({
                           cellBase,
                           "h-11 min-w-0 py-2 align-middle",
                           column.align === "right" && "text-right tnum",
-                          column.hideBelow && hide[column.hideBelow],
                           column.className,
-                          stackedCell(column),
+                          placement(column, stackedCell(column)),
                         )}
                       >
                         {stackedLabel(column)}

@@ -207,3 +207,23 @@ test("the count of matching events is never one filter's total beside another fi
   held.splice(0).forEach((release) => release());
   await expect(count).toBeVisible();
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("each event stacks under its message, which names its link, and every value shown keeps its column header", async ({ page, seed }) => {
+    await page.goto(`/apps/${seed.application.id}/threats`);
+    const row = page.getByRole("row").filter({ hasText: seed.attack.message });
+    const link = row.getByRole("link", { name: seed.attack.message });
+    await expect(link).toBeVisible();
+
+    // The accessibility tree leaves out what is not displayed and keeps the visually hidden headers.
+    const headers = page.getByRole("columnheader");
+    await expect(headers).toHaveCount(await row.getByRole("cell").count());
+    await expect(headers.filter({ hasText: t.threats.action })).toHaveCount(0);
+
+    const [message, rest] = await Promise.all([link.boundingBox(), row.getByRole("cell").last().boundingBox()]);
+    expect(message && rest && message.y < rest.y).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+});

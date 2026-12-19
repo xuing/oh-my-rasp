@@ -149,6 +149,7 @@ export function ThreatsPage() {
     {
       id: "event",
       header: t.threats.event,
+      primary: true,
       cell: (event) => (
         <span className="grid min-w-0 gap-0.5">
           <span className="truncate font-medium text-fg">{event.message || t.events.type[event.type]}</span>
