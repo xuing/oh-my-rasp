@@ -48,7 +48,15 @@ test("a user is added, reset, disabled, enabled and deleted", async ({ page, see
   await expect(page.getByText(t.users.resetDone(name))).toBeVisible();
   await expect(resetting).toBeHidden();
   expect(userWrites).toEqual([]);
-  await sheet.getByRole("radio", { name: t.users.roles.security_engineer }).check();
+
+  // Changing only the role sends only the role: access stays exactly as stored.
+  const patch = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/users/"));
+  await sheet.getByRole("radio", { name: t.users.roles.viewer }).check();
+  await sheet.getByRole("button", { name: t.common.saveChanges }).click();
+  expect((await patch).postDataJSON()).toEqual({ roles: ["viewer"] });
+  await expect(row).toContainText(t.users.roles.viewer);
+  sheet = await open();
+  await expect(sheet.getByRole("checkbox", { name: seed.application.name, exact: true })).toBeChecked();
   const stale = await login({ client: anonymous, body: { email, password } });
   expect(stale.response?.status).toBe(401);
   await login({ client: anonymous, body: { email, password: reset }, throwOnError: true });

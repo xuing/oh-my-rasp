@@ -32,8 +32,17 @@ test("a rule for one application is created, tested, paused and deleted", async 
   await expect(page.getByText(t.alerts.pausedToast(name))).toBeVisible();
   await expect(enabled).not.toBeChecked();
 
+  // Removing the last condition is an edit like any other: the request says the list is now empty.
   await row.getByRole("link").click();
   const opened = page.getByRole("dialog", { name });
+  await opened.getByRole("button", { name: t.alerts.removeCondition }).click();
+  const patch = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/alert-rules/"));
+  await opened.getByRole("button", { name: t.common.saveChanges }).click();
+  expect((await patch).postDataJSON()).toEqual({ conditions: [] });
+  await expect(page.getByText(t.alerts.saved(name))).toBeVisible();
+  await expect(row).not.toContainText(t.alerts.operators.at_least);
+
+  await row.getByRole("link").click();
   await opened.getByRole("button", { name: t.alerts.deleteRule }).click();
   const confirm = page.getByRole("dialog", { name: t.alerts.deleteTitle(name) });
   await confirm.getByRole("button", { name: t.alerts.deleteRule }).click();
