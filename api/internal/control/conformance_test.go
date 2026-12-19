@@ -48,7 +48,8 @@ func TestMemoryStoreAuditPagesAreStableUnderInserts(t *testing.T) {
 }
 
 func TestMemoryStoreAuditPagesBreakTiesById(t *testing.T) {
-	instant := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	// A remainder below a microsecond is what the store drops on writing.
+	instant := time.Date(2026, 12, 19, 12, 0, 0, 123_456_789, time.UTC)
 	storetest.AuditPagesBreakTiesById(t, control.NewMemoryStore(func() time.Time { return instant }), "usr_admin")
 }
 

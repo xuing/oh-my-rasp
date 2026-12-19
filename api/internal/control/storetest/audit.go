@@ -179,38 +179,60 @@ func AuditPagesAreStableUnderInserts(t *testing.T, store control.Store, actorID 
 }
 
 // AuditPagesBreakTiesById checks that entries recorded at one instant are
-// listed by id, highest first, and paged without repeats or gaps. The store
-// must run on a clock that never moves.
+// listed by id, highest byte-wise first, and paged without repeats or gaps
+// through cursors as a client holds them, encoded and decoded. The store must
+// run on a clock that never moves and reads an instant with a remainder below
+// a microsecond, which the store keeps no finer than.
 func AuditPagesBreakTiesById(t *testing.T, store control.Store, actorID string) {
 	t.Helper()
 	ctx := t.Context()
 	source := newAuditSource(store, actorID)
 	var recorded []control.AuditLog
-	for _, name := range []string{"1", "2", "3", "4", "5"} {
+	for _, name := range []string{"1", "2", "3", "4", "5", "6", "7"} {
 		recorded = append(recorded, source.record(t, actorID, name))
 	}
-	if recorded[0].CreatedAt != recorded[4].CreatedAt {
-		t.Fatalf("the clock moved: %v and %v", recorded[0].CreatedAt, recorded[4].CreatedAt)
+	for _, entry := range recorded {
+		if !entry.CreatedAt.Equal(recorded[0].CreatedAt) || entry.CreatedAt.Nanosecond()%1000 != 0 {
+			t.Fatalf("expected one instant on a whole microsecond, got %v and %v", recorded[0].CreatedAt, entry.CreatedAt)
+		}
 	}
-	want := slices.Clone(recorded)
-	slices.SortFunc(want, control.CompareAuditNewestFirst)
-	var got []control.AuditLog
+	// The order, written out without the code under test: ids by their bytes,
+	// the highest first.
+	want := make([]string, len(recorded))
+	for i, entry := range recorded {
+		want[i] = entry.ID
+	}
+	slices.Sort(want)
+	slices.Reverse(want)
+	filter, err := source.filter().Normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
 	var cursor *control.AuditCursor
 	for pages := 0; ; pages++ {
-		if pages > 5 {
-			t.Fatalf("the list does not end: %v after %d pages", resources(got), pages)
+		if pages > 7 {
+			t.Fatalf("the list does not end: %v after %d pages", got, pages)
 		}
-		page, err := store.ListAuditLogs(ctx, source.filter(), cursor, 2)
+		page, err := store.ListAuditLogs(ctx, filter, cursor, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, page.Items...)
-		if cursor = page.Next; cursor == nil {
+		for _, entry := range page.Items {
+			got = append(got, entry.ID)
+		}
+		if page.Next == nil {
 			break
 		}
+		token := page.Next.Encode(filter)
+		decoded, err := control.DecodeAuditCursor(token, filter)
+		if err != nil {
+			t.Fatalf("a cursor the list issued did not decode: %v", err)
+		}
+		cursor = &decoded
 	}
-	if !slices.EqualFunc(got, want, func(a, b control.AuditLog) bool { return a.ID == b.ID }) {
-		t.Fatalf("expected the entries by descending id, got %v want %v", resources(got), resources(want))
+	if !slices.Equal(got, want) {
+		t.Fatalf("expected the entries by descending id\n got: %v\nwant: %v", got, want)
 	}
 }
 
@@ -394,26 +416,49 @@ func AuditRecordsSignInsAndNotAgents(t *testing.T, store control.Store, actorID 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Whatever an agent does must add nothing to the log, under any action and
+	// any resource: compare the whole log before and after.
+	page, err = store.ListAuditLogs(ctx, control.AuditFilter{}, nil, 1)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("expected the log to hold what setting up wrote, got %v (%v)", page.Items, err)
+	}
+	newest := page.Items[0]
 	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "agent-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
+	if err := store.AuthorizeAgent(ctx, app.ID, app.Secret, env.ID, agent.ID); err != nil {
+		t.Fatalf("authenticate: %v", err)
+	}
 	if _, err := store.HeartbeatAgent(ctx, agent.ID, "online"); err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}
-	dependency, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: app.ID, AgentID: agent.ID, Name: "lib", Version: "1", Ecosystem: "maven"})
-	if err != nil {
+	if _, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: app.ID, AgentID: agent.ID, Name: "lib", Version: "1", Ecosystem: "maven"}); err != nil {
 		t.Fatalf("ingest dependency: %v", err)
 	}
-	finding, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, CheckID: "c1", Title: "t", Severity: "low", Status: "failed"})
-	if err != nil {
+	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, CheckID: "c1", Title: "t", Severity: "low", Status: "failed"}); err != nil {
 		t.Fatalf("ingest finding: %v", err)
 	}
-	for _, resource := range []string{agent.ID, dependency.ID, finding.ID} {
-		page, err := store.ListAuditLogs(ctx, control.AuditFilter{Resource: resource}, nil, 10)
-		if err != nil || len(page.Items) != 0 {
-			t.Fatalf("expected nothing audited about %s, got %+v (%v)", resource, page.Items, err)
+	var added []string
+	for cursor := (*control.AuditCursor)(nil); ; {
+		page, err := store.ListAuditLogs(ctx, control.AuditFilter{}, cursor, control.MaxAuditPageSize)
+		if err != nil {
+			t.Fatal(err)
 		}
+		for _, entry := range page.Items {
+			if entry.ID == newest.ID {
+				page.Next = nil
+				break
+			}
+			added = append(added, entry.Action+" "+entry.Resource)
+		}
+		if page.Next == nil {
+			break
+		}
+		cursor = page.Next
+	}
+	if len(added) != 0 {
+		t.Fatalf("expected agents to leave the log as it was, got new entries %v", added)
 	}
 }
 

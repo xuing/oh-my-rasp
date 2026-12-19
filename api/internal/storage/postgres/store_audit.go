@@ -161,7 +161,7 @@ type auditExport struct {
 }
 
 func (s *Store) ExportAuditLogs(ctx context.Context, filter control.AuditFilter, limit int) (control.AuditExport, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	tx, err := s.beginExportSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -173,14 +173,17 @@ func (s *Store) ExportAuditLogs(ctx context.Context, filter control.AuditFilter,
 	return export, nil
 }
 
+// beginExportSnapshot opens the one snapshot an export reads, so that the
+// count that decides whether it is truncated and the rows it holds are of
+// the same log however many entries are recorded between the two queries.
+func (s *Store) beginExportSnapshot(ctx context.Context) (*sql.Tx, error) {
+	return s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+}
+
 func openAuditExport(ctx context.Context, tx *sql.Tx, filter control.AuditFilter, limit int) (*auditExport, error) {
 	conditions, args := auditWhere(filter, nil)
-	where := ""
-	if len(conditions) > 0 {
-		where = ` WHERE ` + strings.Join(conditions, ` AND `)
-	}
-	var matching int
-	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM audit_logs%s LIMIT %d) AS counted`, where, limit+1), args...).Scan(&matching); err != nil {
+	matching, err := countMatchingAuditLogs(ctx, tx, conditions, args, limit)
+	if err != nil {
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, selectAuditLogs(conditions, limit), args...)
@@ -188,6 +191,18 @@ func openAuditExport(ctx context.Context, tx *sql.Tx, filter control.AuditFilter
 		return nil, err
 	}
 	return &auditExport{tx: tx, rows: rows, truncated: matching > limit}, nil
+}
+
+// countMatchingAuditLogs counts the entries the conditions select, up to one
+// more than limit, which is all an export needs to know.
+func countMatchingAuditLogs(ctx context.Context, tx *sql.Tx, conditions []string, args []any, limit int) (int, error) {
+	where := ""
+	if len(conditions) > 0 {
+		where = ` WHERE ` + strings.Join(conditions, ` AND `)
+	}
+	var matching int
+	err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM audit_logs%s LIMIT %d) AS counted`, where, limit+1), args...).Scan(&matching)
+	return matching, err
 }
 
 func (e *auditExport) Truncated() bool { return e.truncated }
