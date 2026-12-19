@@ -4473,7 +4473,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          pattern: "^(?!.*&&)"
+          pattern: "^(?:[^&]|&[^&])*&?$"
           description: "May not contain &&"
     CleanupClass:
       type: string
