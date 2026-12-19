@@ -573,6 +573,46 @@ class DiagnosticTest(unittest.TestCase):
             self.publish(self.pointer, dict(self.document, applications={}, manifests={}, alert_observations=[row]))
             self.assertFalse(self.collect(invalid=1))
 
+    def test_local_map_reference_requires_the_recorded_path_and_rule(self):
+        app = "geoserver"
+        resource = "[dtd] file:/work/src/src/wms/src/test/resources/geoserver/schemas/wms/1.1.1/WMS_MS_Capabilities.dtd"
+        event = dict(event="ohmyrasp-detection", algorithm="java17_xxe_external_entity_protocol", action="log",
+                     hook="XMLEntityManager.setupCurrentEntity",
+                     details=dict(decision_basis="local_entity", entity=resource))
+        folder = self.run.parent / app
+        def record(second):
+            data = b"".join(json.dumps(item).encode() + b"\n" for item in (dict(kind="startup"), event, second))
+            stream = hashlib.sha256(data).hexdigest()
+            phases = {app + "/" + arm: dict(files_sha256=put(folder / arm / "files.json", {"events.jsonl": stream}))
+                      for arm in controls.ARMS}
+            (folder / "block/events.jsonl").write_bytes(data)
+            stamp = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=[app],
+                                       selected_arms=list(controls.ARMS), phases=phases))
+            row = dict(scope="components", kind="map-local-dtd", alerts=2, run=RUN, manifest=stamp, stream=stream)
+            self.publish(self.pointer, dict(self.document, applications={}, manifests={}, alert_observations=[row]))
+            return stamp
+
+        stamp = record(event)
+        sample = pair(verdict="recorded-only", events=2, rules=[dict(id="xxe_protocol", action="log", count=2)])
+        view = dict(default=BUILD, apps=[app], updated=self.view["updated"], supplemental={BUILD: {app: [sample]}})
+        phases = [(RUN, app, arm, 4, 5, 5, 0, 0, i, 2*i, 0, 1, 1, None, stamp)
+                  for i, arm in enumerate(controls.ARMS)]
+        with closing(progress_store.build_database(view, phases=phases, diagnostics=self.collect())) as db:
+            card = progress_store.project(db)["scenarios"]["app-geoserver"]
+            reason, = card["alertReasons"]
+            self.assertEqual((reason["rule"], reason["count"]), ("xxe_protocol", 2))
+            self.assertNotIn("/work/", json.dumps(card))
+
+        with (folder / "block/events.jsonl").open("ab") as out:
+            out.write(b"\n")
+        self.assertFalse(self.collect(invalid=1))
+        for other in (dict(event, event="other"), dict(event, action="block"),
+                      dict(event, algorithm="other"), dict(event, hook="other"),
+                      dict(event, details=dict(event["details"], entity=resource + ".bak")),
+                      dict(event, details=dict(event["details"], decision_basis="other"))):
+            record(other)
+            self.assertFalse(self.collect(invalid=1))
+
     def test_local_dtd_trial_is_bound_to_the_original_partial_run(self):
         phases = dict(baseline="1" * 64, block="2" * 64)
         manifest = put(self.run, dict(agent_sha256=BUILD, state="complete", selected_apps=["geoserver"],

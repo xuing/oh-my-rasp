@@ -20,6 +20,9 @@ ALERTS = {
     "map-image": ("geoserver", "ssrf_protocol", "静态图片加载时尝试 FTP 连接",
         "单独复测地图模块 {tests} 项，两组都通过。调用栈显示，开关防护时同一项图片样式测试都尝试了 FTP 连接。"
         "没有证据表明连接成功。"),
+    "map-local-dtd": ("geoserver", "xxe_protocol", "地图测试引用本地 XML 结构文件",
+        "告警中的文件地址都指向 GeoServer 测试目录里的地图服务说明 DTD。"
+        "记录的是解析器收到引用的次数，不能据此判断文件是否读取成功。"),
     "login-window": ("shiro", "request_default_credential", "示例登录测试期间的默认凭据告警",
         "告警时间与 Spring Hibernate 示例登录测试所在的 JVM 及 Maven 主进程重合。"
         "仅凭时间不能确定是哪次请求触发了告警。"),
@@ -79,6 +82,19 @@ def verified_metrics(row, archive, raw, build):
                 and sum(recordings.values()) == metrics["alerts"])
         metrics.update(classes=len(recordings), destinations=count(writes["destinations"]))
         require(0 < metrics["classes"] <= metrics["destinations"] <= metrics["alerts"])
+    elif kind == "map-local-dtd":
+        require(scope == "components")
+        stream = raw(directory / app / "block" / "events.jsonl")
+        require(hashlib.sha256(stream).hexdigest() == row["stream"])
+        # Compare the literal test resource. Never open a path supplied by an event.
+        resource = "[dtd] file:/work/src/src/wms/src/test/resources/geoserver/schemas/wms/1.1.1/WMS_MS_Capabilities.dtd"
+        events = (json.loads(line) for line in stream.splitlines() if line.strip())
+        matches = sum(event.get("event") == "ohmyrasp-detection"
+                      and event.get("algorithm") == "java17_xxe_external_entity_protocol"
+                      and event.get("action") == "log" and event.get("hook") == "XMLEntityManager.setupCurrentEntity"
+                      and event.get("details", {}).get("decision_basis") == "local_entity"
+                      and event["details"].get("entity") == resource for event in events)
+        require(matches == metrics["alerts"])
     elif kind == "compiled-classes":
         metrics.update(main=count(row["main"]), test=count(row["test"]))
         require(metrics["main"] + metrics["test"] == metrics["alerts"] and row["same_outputs"] is True
