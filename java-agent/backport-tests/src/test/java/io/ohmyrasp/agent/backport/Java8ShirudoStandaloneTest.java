@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.java8.Java8RaspBlockException;
 import io.ohmyrasp.agent.java8.Java8RaspHooks;
 import io.ohmyrasp.agent.java8.Java8RaspLine;
@@ -802,6 +803,46 @@ final class Java8ShirudoStandaloneTest {
     assertTrue(RaspRuntime.blockingAllowed(true, null, false));
     assertTrue(RaspRuntime.blockingAllowed(false, null, true));
     assertFalse(RaspRuntime.blockingAllowed(false, null, false));
+  }
+
+  @Test
+  void eventTargetUsesTheStartupEnvironmentAfterPropertyOverridesAreCleared() {
+    Map<String, String> env = new HashMap<>();
+    env.put("OHMYRASP_LOG", "initial.jsonl");
+    System.setProperty("ohmyrasp.log", "global.jsonl");
+    StartupSettings.Lookup start = RaspRuntime.Config.captureLogEnvironment(StartupSettings.lookupOf(env));
+    assertEquals("global.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    env.clear();
+    System.setProperty("ohmyrasp.java8.log", "line.jsonl");
+    assertEquals("line.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    System.clearProperty("ohmyrasp.java8.log");
+    assertEquals("global.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    System.clearProperty("ohmyrasp.log");
+    assertEquals("initial.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    assertTrue(env.isEmpty());
+    env.put("OHMYRASP_LOG", "later.jsonl");
+    env.put("OHMYRASP_LATENCY_SAMPLE", "13");
+    assertEquals("initial.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    assertEquals("13", start.get("OHMYRASP_LATENCY_SAMPLE"));
+    StartupSettings.Lookup restart = RaspRuntime.Config.captureLogEnvironment(StartupSettings.lookupOf(env));
+    assertEquals("later.jsonl", RaspRuntime.Config.resolveCurrent(null, restart).logPath);
+  }
+
+  @Test
+  void startupEnvironmentPreservesAbsenceAndBakedLogRestrictions() {
+    Map<String, String> env = new HashMap<>();
+    StartupSettings.Lookup absent = RaspRuntime.Config.captureLogEnvironment(StartupSettings.lookupOf(env));
+    env.put("OHMYRASP_LOG", "later.jsonl");
+    assertNull(RaspRuntime.Config.resolveCurrent(null, absent).logPath);
+    Properties baked = new Properties();
+    baked.setProperty("lock_config", "true");
+    baked.setProperty("standalone", "true");
+    baked.setProperty("log", "baked.jsonl");
+    env.put("OHMYRASP_LOG", "none");
+    StartupSettings.Lookup locked = RaspRuntime.Config.captureLogEnvironment(StartupSettings.lookupOf(env));
+    env.clear();
+    System.setProperty("ohmyrasp.log", "none");
+    assertEquals("baked.jsonl", RaspRuntime.Config.resolveCurrent(baked, locked).logPath);
   }
 
   @Test

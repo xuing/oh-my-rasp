@@ -119,6 +119,22 @@ final class Java8RealJvmStartTest {
     assertTrue(text.contains("/opt/café.jar"), text);
   }
 
+  @Test
+  void clearingTheLogPropertyRestoresTheStartupFileAfterAnEnvironmentReset() throws Exception {
+    Path initial = work.resolve("initial.jsonl");
+    Path override = work.resolve("override.jsonl");
+    ProcessBuilder child = new ProcessBuilder(java(), "-Dohmyrasp.control=none",
+        "-Dohmyrasp.log.sync=true", "-cp", System.getProperty("java.class.path"),
+        Java8RealJvmStartMain.class.getName(), "log-environment", override.toString());
+    if (!"1.8".equals(System.getProperty("java.specification.version"))) {
+      child.command().add(1, "--add-opens=java.base/java.util=ALL-UNNAMED");
+    }
+    child.environment().put("OHMYRASP_LOG", initial.toString());
+    assertEquals("true", result(child)[0], "the application environment must stay unchanged by the agent");
+    assertEquals(Arrays.asList("{\"event\":\"override\"}"), Files.readAllLines(override));
+    assertEquals(Arrays.asList("{\"event\":\"fallback\"}"), Files.readAllLines(initial));
+  }
+
   private String[] run(String scenario) throws Exception {
     String agentJar = System.getProperty("ohmyrasp.test.agentJar");
     assertTrue(agentJar != null && new File(agentJar).isFile(), "the line's agent JAR is not built: " + agentJar);
@@ -137,7 +153,11 @@ final class Java8RealJvmStartTest {
   }
 
   private static String[] result(List<String> command) throws Exception {
-    Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+    return result(new ProcessBuilder(command));
+  }
+
+  private static String[] result(ProcessBuilder child) throws Exception {
+    Process process = child.redirectErrorStream(true).start();
     ByteArrayOutputStream output = new ByteArrayOutputStream();
     InputStream in = process.getInputStream();
     byte[] buffer = new byte[8192];
