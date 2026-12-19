@@ -185,7 +185,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		}
 		return store.ChangePolicyAssignment(ctx, admin.ID, draft, current.Revision)
 	}
-	first, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: policy.ID, Version: new(1)})
+	first, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: new(policy.ID), Version: new(1)})
 	if err != nil {
 		t.Fatalf("assign v1: %v", err)
 	}
@@ -217,11 +217,11 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		}
 	}
 	pull(1)
-	if _, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: policy.ID, Version: new(2)}); err != nil {
+	if _, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: new(policy.ID), Version: new(2)}); err != nil {
 		t.Fatalf("assign v2: %v", err)
 	}
 	pull(2)
-	restoredAssignment, err := assign(control.AssignmentDraft{Action: control.RestoreAssignment, AssignmentID: first.ID})
+	restoredAssignment, err := assign(control.AssignmentDraft{Action: control.RestoreAssignment, AssignmentID: new(first.ID)})
 	if err != nil {
 		t.Fatalf("restore v1: %v", err)
 	}

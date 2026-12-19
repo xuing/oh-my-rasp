@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -84,6 +85,9 @@ func (s *strictServer) CreatePolicyVersion(ctx context.Context, request generate
 }
 
 func (s *strictServer) GetPolicyVersion(ctx context.Context, request generated.GetPolicyVersionRequestObject) (generated.GetPolicyVersionResponseObject, error) {
+	if request.Version < 1 || request.Version > control.MaxPolicyVersion {
+		return nil, control.InvalidField("/version", control.FieldOutOfRange, fmt.Sprintf("must be between 1 and %d", control.MaxPolicyVersion))
+	}
 	version, err := s.server.store.GetPolicyVersion(ctx, request.PolicyID, request.Version)
 	if err != nil {
 		return nil, err
@@ -246,10 +250,10 @@ func controlAssignmentDraft(scope generated.PolicyScope, action string, policyID
 	return control.AssignmentDraft{
 		Scope:         controlScope(scope),
 		Action:        control.AssignmentAction(action),
-		PolicyID:      stringFromPointer(policyID),
+		PolicyID:      policyID,
 		Version:       version,
 		CanaryPercent: percent,
-		AssignmentID:  stringFromPointer(assignmentID),
+		AssignmentID:  assignmentID,
 	}
 }
 

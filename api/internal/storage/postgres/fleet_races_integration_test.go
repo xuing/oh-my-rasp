@@ -68,7 +68,7 @@ func (f fleetFixture) agent(hostname string) control.Agent {
 
 func (f fleetFixture) assign(scope control.PolicyScope, policyID string, version int) control.PolicyAssignment {
 	f.t.Helper()
-	row, err := f.store.ChangePolicyAssignment(f.t.Context(), f.actor, control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: policyID, Version: &version}, f.revision())
+	row, err := f.store.ChangePolicyAssignment(f.t.Context(), f.actor, control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: new(policyID), Version: &version}, f.revision())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestAssignmentWritersAtOneRevisionSerializeAcrossScopes(t *testing.T) {
 	f := newFleetFixture(t)
 	revision := f.revision()
 	draft := func(scope control.PolicyScope) control.AssignmentDraft {
-		return control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: f.policy.ID, Version: new(1)}
+		return control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)}
 	}
 	holder := f.holdOrganization(t)
 	org, env := newWorker(t, f.store), newWorker(t, f.store)
@@ -181,7 +181,7 @@ func TestArchiveAndAssignAreExclusive(t *testing.T) {
 				return archiver.UpdatePolicy(t.Context(), f.actor, f.policy.ID, control.PolicyPatch{Archived: &archived})
 			}
 			assign := func() (control.PolicyAssignment, error) {
-				return assigner.ChangePolicyAssignment(t.Context(), f.actor, control.AssignmentDraft{Scope: organizationScope(), Action: control.AssignPolicy, PolicyID: f.policy.ID, Version: new(1)}, revision)
+				return assigner.ChangePolicyAssignment(t.Context(), f.actor, control.AssignmentDraft{Scope: organizationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)}, revision)
 			}
 			var archiveDone chan outcome[control.Policy]
 			var assignDone chan outcome[control.PolicyAssignment]
@@ -283,7 +283,7 @@ func TestPreviewIsOneSnapshotOfAgentsAndAssignments(t *testing.T) {
 		fmt.Sprintf(`DELETE FROM agents WHERE id = '%s'`, goes.ID))
 	previewer := newWorker(t, f.store)
 	done := pending(func() (control.AssignmentPreview, error) {
-		return previewer.PreviewPolicyAssignment(t.Context(), control.AssignmentDraft{Scope: organizationScope(), Action: control.AssignPolicy, PolicyID: f.policy.ID, Version: new(1)})
+		return previewer.PreviewPolicyAssignment(t.Context(), control.AssignmentDraft{Scope: organizationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)})
 	})
 	requireBlocked(t, f.store, "the preview", holder, previewer, done)
 	if _, err := f.store.ChangePolicyAssignment(t.Context(), f.actor, control.AssignmentDraft{Scope: otherScope, Action: control.UnassignPolicy}, revision); err != nil {

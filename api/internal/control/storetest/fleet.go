@@ -108,7 +108,7 @@ func (f fleet) assign(draft control.AssignmentDraft) control.PolicyAssignment {
 }
 
 func full(scope control.PolicyScope, policyID string, version int) control.AssignmentDraft {
-	return control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: policyID, Version: &version}
+	return control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: new(policyID), Version: &version}
 }
 
 func canary(scope control.PolicyScope, policyID string, version int, percent int) control.AssignmentDraft {
@@ -407,14 +407,14 @@ func CanaryAssignmentsFollowTheTreeRules(t *testing.T, store control.Store, acto
 	_, err = f.change(control.AssignmentDraft{Scope: applicationScope(app), Action: control.UnassignPolicy})
 	requireAssignmentConflict(t, "unassigning an unassigned scope", err)
 
-	_, err = f.change(control.AssignmentDraft{Scope: applicationScope(app), Action: control.RestoreAssignment, AssignmentID: canaryRow.ID})
+	_, err = f.change(control.AssignmentDraft{Scope: applicationScope(app), Action: control.RestoreAssignment, AssignmentID: new(canaryRow.ID)})
 	requireAssignmentConflict(t, "restoring a canary whose baseline the scope no longer falls back to", err)
 	f.assign(full(organization, base.ID, 1))
-	restored := f.assign(control.AssignmentDraft{Scope: applicationScope(app), Action: control.RestoreAssignment, AssignmentID: canaryRow.ID})
+	restored := f.assign(control.AssignmentDraft{Scope: applicationScope(app), Action: control.RestoreAssignment, AssignmentID: new(canaryRow.ID)})
 	if restored.RestoredFrom != canaryRow.ID || restored.CanaryPercent != 30 || !sameRef(restored.Target, ref(next, 1)) || !sameRef(restored.Baseline, ref(base, 1)) {
 		t.Fatalf("restore copies target, percentage and baseline: %#v", restored)
 	}
-	_, err = f.change(control.AssignmentDraft{Scope: environmentScope(env), Action: control.RestoreAssignment, AssignmentID: canaryRow.ID})
+	_, err = f.change(control.AssignmentDraft{Scope: environmentScope(env), Action: control.RestoreAssignment, AssignmentID: new(canaryRow.ID)})
 	if !errors.Is(err, control.ErrAssignmentNotInScope) {
 		t.Fatalf("restoring another scope's assignment: expected ErrAssignmentNotInScope, got %v", err)
 	}
@@ -516,7 +516,7 @@ func AssignmentHistoryListsEveryChange(t *testing.T, store control.Store, actorI
 	scope := applicationScope(app)
 	first := f.assign(full(scope, policy.ID, 1))
 	f.assign(control.AssignmentDraft{Scope: scope, Action: control.UnassignPolicy})
-	restored := f.assign(control.AssignmentDraft{Scope: scope, Action: control.RestoreAssignment, AssignmentID: first.ID})
+	restored := f.assign(control.AssignmentDraft{Scope: scope, Action: control.RestoreAssignment, AssignmentID: new(first.ID)})
 	f.assign(full(organization, policy.ID, 1))
 
 	page, err := store.ListPolicyAssignmentHistory(ctx, control.AssignmentHistoryQuery{Scope: scope, Limit: 2})

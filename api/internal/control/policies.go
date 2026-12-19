@@ -347,20 +347,23 @@ const (
 	UnassignPolicy    AssignmentAction = "unassign"
 )
 
+// MaxPolicyVersion is the highest version number a policy can have: versions
+// are stored as a PostgreSQL integer.
+const MaxPolicyVersion = 1<<31 - 1
+
 // AssignmentDraft is an assignment change before it is made. Assign names a
 // policy version and, for a canary, a percentage; restore an earlier
 // assignment of the scope; unassign nothing.
 type AssignmentDraft struct {
-	Scope    PolicyScope
-	Action   AssignmentAction
-	PolicyID string
-	// Version is nil when the change names none, so an explicit 0 is refused
-	// rather than read as absent.
-	Version *int
-	// CanaryPercent is nil for an assignment that covers every agent, so an
-	// explicit 0 is refused rather than read as a full rollout.
+	Scope  PolicyScope
+	Action AssignmentAction
+	// Every member an action may not take is nil when the change names none,
+	// so an explicit "" or 0 is refused rather than read as absent.
+	PolicyID *string
+	Version  *int
+	// CanaryPercent is nil for an assignment that covers every agent.
 	CanaryPercent *int
-	AssignmentID  string
+	AssignmentID  *string
 }
 
 // Validate checks that the draft names what its action needs and nothing
@@ -388,24 +391,24 @@ func (d AssignmentDraft) Validate() error {
 	if !ok {
 		add("/action", FieldInvalidFormat, "must be assign, restore or unassign")
 	}
-	set := map[string]bool{"/policy_id": d.PolicyID != "", "/version": d.Version != nil, "/canary_percent": d.CanaryPercent != nil, "/assignment_id": d.AssignmentID != ""}
+	set := map[string]bool{"/policy_id": d.PolicyID != nil, "/version": d.Version != nil, "/canary_percent": d.CanaryPercent != nil, "/assignment_id": d.AssignmentID != nil}
 	for _, path := range []string{"/policy_id", "/version", "/canary_percent", "/assignment_id"} {
 		if ok && set[path] && !slices.Contains(members, path) {
 			add(path, FieldNotAllowed, fmt.Sprintf("is not allowed with %s", d.Action))
 		}
 	}
 	switch {
-	case d.Action == AssignPolicy && d.PolicyID == "":
+	case d.Action == AssignPolicy && d.policyID() == "":
 		add("/policy_id", FieldRequired, "is required")
-	case d.Action == RestoreAssignment && d.AssignmentID == "":
+	case d.Action == RestoreAssignment && d.RestoredID() == "":
 		add("/assignment_id", FieldRequired, "is required")
 	}
 	switch {
 	case d.Action != AssignPolicy:
 	case d.Version == nil:
 		add("/version", FieldRequired, "is required")
-	case *d.Version < 1:
-		add("/version", FieldOutOfRange, "must be at least 1")
+	case *d.Version < 1 || *d.Version > MaxPolicyVersion:
+		add("/version", FieldOutOfRange, fmt.Sprintf("must be between 1 and %d", MaxPolicyVersion))
 	}
 	if d.CanaryPercent != nil && (*d.CanaryPercent < 1 || *d.CanaryPercent > 100) {
 		add("/canary_percent", FieldOutOfRange, "must be between 1 and 100")
@@ -438,9 +441,24 @@ func (d AssignmentDraft) TargetOf(source *PolicyAssignment) (string, int) {
 		return source.Target.PolicyID, source.Target.Version
 	}
 	if d.Version == nil {
-		return d.PolicyID, 0
+		return d.policyID(), 0
 	}
-	return d.PolicyID, *d.Version
+	return d.policyID(), *d.Version
+}
+
+func (d AssignmentDraft) policyID() string {
+	if d.PolicyID == nil {
+		return ""
+	}
+	return *d.PolicyID
+}
+
+// RestoredID is the assignment a restore names.
+func (d AssignmentDraft) RestoredID() string {
+	if d.AssignmentID == nil {
+		return ""
+	}
+	return *d.AssignmentID
 }
 
 // AssignableVersion is what a change needs to know about the version it

@@ -90,6 +90,9 @@ func TestPolicyVersionsAnswerCreatedOrExisting(t *testing.T) {
 		t.Fatalf("version 1 keeps its rules: %#v", version)
 	}
 	requireStatus(t, "missing version", client.raw(t, http.MethodGet, path+"/versions/9", token, nil, nil), http.StatusNotFound)
+	requireStatus(t, "the highest version", client.raw(t, http.MethodGet, path+"/versions/2147483647", token, nil, nil), http.StatusNotFound)
+	requireFields(t, "a version past the contract", requireStatus(t, "a version past the contract",
+		client.raw(t, http.MethodGet, path+"/versions/2147483648", token, nil, nil), http.StatusBadRequest), "/version out_of_range")
 }
 
 func TestAssignmentConflictsNameOnlyStaleness(t *testing.T) {
@@ -113,6 +116,16 @@ func TestAssignmentConflictsNameOnlyStaleness(t *testing.T) {
 	requireFields(t, "stale", stale, "/expected_revision conflict")
 	malformed := requireStatus(t, "unassign with a policy", change(map[string]any{"scope": appScope, "action": "unassign", "policy_id": policyID, "expected_revision": 1}), http.StatusBadRequest)
 	requireFields(t, "unassign with a policy", malformed, "/policy_id not_allowed")
+	for member, body := range map[string]map[string]any{
+		"/policy_id":     {"scope": appScope, "action": "unassign", "policy_id": "", "expected_revision": 1},
+		"/assignment_id": {"scope": appScope, "action": "unassign", "assignment_id": "", "expected_revision": 1},
+	} {
+		requireFields(t, "unassign with an empty "+member, requireStatus(t, "unassign with an empty "+member, change(body), http.StatusBadRequest), member+" not_allowed")
+		previewed := client.raw(t, http.MethodPost, "/api/v1/policy-assignments/preview", token, nil, body)
+		requireFields(t, "preview of an unassign with an empty "+member, requireStatus(t, "preview with an empty "+member, previewed, http.StatusBadRequest), member+" not_allowed")
+	}
+	oversized := requireStatus(t, "a version past the contract", change(map[string]any{"scope": appScope, "action": "assign", "policy_id": policyID, "version": 2147483648, "expected_revision": 1}), http.StatusBadRequest)
+	requireFields(t, "a version past the contract", oversized, "/version out_of_range")
 
 	archive := requireStatus(t, "archive assigned", client.raw(t, http.MethodPatch, "/api/v1/policies/"+policyID, token, nil, map[string]any{"archived": true}), http.StatusConflict)
 	requireFields(t, "archive assigned", archive)

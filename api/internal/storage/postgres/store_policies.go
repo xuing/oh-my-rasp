@@ -388,6 +388,9 @@ func (s *Store) digestEarlierVersions(ctx context.Context, tx *sql.Tx, policyID 
 }
 
 func (s *Store) GetPolicyVersion(ctx context.Context, policyID string, number int) (control.PolicyVersion, error) {
+	if number < 1 || number > control.MaxPolicyVersion {
+		return control.PolicyVersion{}, control.ErrNotFound
+	}
 	live, err := rowExists(ctx, s.db, `
 		SELECT 1 FROM policies p LEFT JOIN applications a ON a.id = p.application_id
 		WHERE p.id = $1 AND p.organization_id = $2 AND `+livePolicies, policyID, s.organizationID)
@@ -582,6 +585,9 @@ func (s *Store) ListPolicyAssignmentHistory(ctx context.Context, query control.A
 }
 
 func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.AssignmentDraft) (control.AssignmentPreview, error) {
+	if err := draft.Validate(); err != nil {
+		return control.AssignmentPreview{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, readSnapshot)
 	if err != nil {
 		return control.AssignmentPreview{}, err
@@ -630,6 +636,9 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 // row lock: every change is decided against the state the previous one left
 // and raises the one organization revision.
 func (s *Store) ChangePolicyAssignment(ctx context.Context, actorID string, draft control.AssignmentDraft, expectedRevision int64) (control.PolicyAssignment, error) {
+	if err := draft.Validate(); err != nil {
+		return control.PolicyAssignment{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.PolicyAssignment{}, err
@@ -697,7 +706,7 @@ func (s *Store) assignmentFacts(ctx context.Context, q queryer, draft control.As
 	}
 	facts := control.AssignmentFacts{Revision: revision, Scope: scope, Current: current}
 	if draft.Action == control.RestoreAssignment {
-		sources, err := s.queryAssignments(ctx, q, ` AND pa.id = $2`, draft.AssignmentID)
+		sources, err := s.queryAssignments(ctx, q, ` AND pa.id = $2`, draft.RestoredID())
 		if err != nil {
 			return control.AssignmentFacts{}, err
 		}

@@ -196,6 +196,9 @@ func (s *MemoryStore) ListPolicyAssignmentHistory(_ context.Context, query Assig
 }
 
 func (s *MemoryStore) PreviewPolicyAssignment(_ context.Context, draft AssignmentDraft) (AssignmentPreview, error) {
+	if err := draft.Validate(); err != nil {
+		return AssignmentPreview{}, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	facts, err := s.assignmentFacts(draft)
@@ -220,6 +223,9 @@ func (s *MemoryStore) PreviewPolicyAssignment(_ context.Context, draft Assignmen
 }
 
 func (s *MemoryStore) ChangePolicyAssignment(_ context.Context, actorID string, draft AssignmentDraft, expectedRevision int64) (PolicyAssignment, error) {
+	if err := draft.Validate(); err != nil {
+		return PolicyAssignment{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	facts, err := s.assignmentFacts(draft)
@@ -254,7 +260,7 @@ func (s *MemoryStore) assignmentFacts(draft AssignmentDraft) (AssignmentFacts, e
 	facts := AssignmentFacts{Revision: s.assignmentRevision, Scope: scope, Current: s.currentAssignments()}
 	if draft.Action == RestoreAssignment {
 		for _, row := range s.assignments {
-			if row.ID != draft.AssignmentID {
+			if row.ID != draft.RestoredID() {
 				continue
 			}
 			if view, ok := s.assignmentView(row); ok {

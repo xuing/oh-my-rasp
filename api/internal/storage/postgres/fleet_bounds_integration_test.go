@@ -3,6 +3,7 @@ package postgres
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -216,12 +217,12 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	f.store.afterQuery = func(name string, n int) { rows[name] += n }
 	read := func() map[string]int { defer clear(rows); return maps.Clone(rows) }
 	version := 1
-	preview, err := f.store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeOrganization}, Action: control.AssignPolicy, PolicyID: f.policy.ID, Version: &version})
+	preview, err := f.store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeOrganization}, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
 	if got, want := read(), map[string]int{"preview.agents": 1, "assignments.scope": 4}; err != nil || !maps.Equal(got, want) ||
 		preview.AffectedAgents != environments-len(overridden) || preview.TargetAgents != environments-len(overridden) || len(preview.OverriddenScopes) != 4 {
 		t.Fatalf("organization preview: rows %v, want %v; %+v (%v)", got, want, preview, err)
 	}
-	preview, err = f.store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: overridden[0], Action: control.AssignPolicy, PolicyID: f.policy.ID, Version: &version})
+	preview, err = f.store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: overridden[0], Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
 	if got, want := read(), map[string]int{"preview.agents": 1, "assignments.scope": 1}; err != nil || !maps.Equal(got, want) || preview.AffectedAgents != 1 {
 		t.Fatalf("environment preview reads its own chain: rows %v, want %v; %+v (%v)", got, want, preview, err)
 	}
@@ -278,5 +279,27 @@ func TestEarlierVersionsAreDigestedInBatches(t *testing.T) {
 	}
 	if want := []int{digestBatch, digestBatch, 5}; !slices.Equal(batches, want) {
 		t.Fatalf("digested in batches %v, want %v", batches, want)
+	}
+}
+
+// A version number past the integer column is refused before it reaches the
+// driver, which would fail to encode it.
+func TestVersionsPastTheColumnNeverReachTheDatabase(t *testing.T) {
+	f := newFleetFixture(t)
+	queried := 0
+	f.store.afterQuery = func(string, int) { queried++ }
+	if _, err := f.store.GetPolicyVersion(t.Context(), f.policy.ID, control.MaxPolicyVersion+1); !errors.Is(err, control.ErrNotFound) || queried != 0 {
+		t.Fatalf("a version past the column: %v after %d queries", err, queried)
+	}
+	if _, err := f.store.GetPolicyVersion(t.Context(), f.policy.ID, control.MaxPolicyVersion); !errors.Is(err, control.ErrNotFound) {
+		t.Fatalf("the highest version is looked up and missing: %v", err)
+	}
+	draft := control.AssignmentDraft{Scope: f.applicationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(control.MaxPolicyVersion + 1)}
+	var validation control.ValidationError
+	if _, err := f.store.PreviewPolicyAssignment(t.Context(), draft); !errors.As(err, &validation) {
+		t.Fatalf("preview of a version past the column: %v", err)
+	}
+	if _, err := f.store.ChangePolicyAssignment(t.Context(), f.actor, draft, f.revision()); !errors.As(err, &validation) {
+		t.Fatalf("assigning a version past the column: %v", err)
 	}
 }
