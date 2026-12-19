@@ -313,6 +313,38 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 	}
 }
 
+// preciseTelemetry answers with averages that a 32-bit float cannot hold:
+// 16777217 is the first integer above 2^24.
+type preciseTelemetry struct{ *control.MemoryStore }
+
+func (preciseTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
+	report := control.NewObservabilityReport()
+	const precise = 16777217
+	report.RuleOverhead = control.Dataset[control.RuleOverhead]{Available: true, Items: []control.RuleOverhead{{Hook: "sql", Algorithm: "a", AverageLatencyUS: precise}}}
+	report.DetectionLatency = control.Dataset[control.HookLatency]{Available: true, Items: []control.HookLatency{{Hook: "sql", AverageLatencyUS: precise, P95LatencyUS: 3_000_000_000}}}
+	report.AgentOverhead = control.Dataset[control.AgentOverhead]{Available: true, Items: []control.AgentOverhead{{AgentID: "agt", CPUOverheadPCT: precise}}}
+	report.PolicyPerformance = control.Dataset[control.PolicyPerformance]{Available: true, Items: []control.PolicyPerformance{{PolicyID: "pol", CPUOverheadPCT: precise}}}
+	return report, nil
+}
+
+func TestObservabilityAnalyticsKeepsTheStoresDoublePrecision(t *testing.T) {
+	client := analyticsClient(t, preciseTelemetry{testMemoryStore(func() time.Time { return analyticsNow })})
+	report := client.get(t, "/api/v1/analytics/observability", client.login(t))
+	for dataset, member := range map[string]string{
+		"rule_overhead": "average_latency_us", "detection_latency": "average_latency_us",
+		"agent_overhead": "cpu_overhead_pct", "policy_performance": "cpu_overhead_pct",
+	} {
+		got := asMap(t, asList(t, asMap(t, report[dataset])["items"])[0])[member]
+		if got != 16777217.0 {
+			t.Errorf("%s.%s = %v, want 16777217", dataset, member, got)
+		}
+	}
+	// A latency beyond 32 bits is a plain integer of the contract.
+	if got := asMap(t, asList(t, asMap(t, report["detection_latency"])["items"])[0])["p95_latency_us"]; got != 3e9 {
+		t.Errorf("p95_latency_us = %v, want 3000000000", got)
+	}
+}
+
 // unavailableTelemetry is a store whose telemetry storage is down.
 type unavailableTelemetry struct{ *control.MemoryStore }
 

@@ -114,7 +114,7 @@ func openAPIObservability(window control.AnalyticsWindow, report control.Observa
 	for i, item := range report.RuleOverhead.Items {
 		converted := generated.RuleOverhead{
 			Hook: item.Hook, Algorithm: item.Algorithm, Executions: item.Executions, Blocked: item.Blocked,
-			AverageLatencyUs: float32(item.AverageLatencyUS), MaxLatencyUs: item.MaxLatencyUS,
+			AverageLatencyUs: item.AverageLatencyUS, MaxLatencyUs: item.MaxLatencyUS,
 		}
 		if item.PolicyID != "" {
 			converted.PolicyId = &item.PolicyID
@@ -129,7 +129,7 @@ func openAPIObservability(window control.AnalyticsWindow, report control.Observa
 	out.DetectionLatency.Items = make([]generated.HookLatency, len(report.DetectionLatency.Items))
 	for i, item := range report.DetectionLatency.Items {
 		out.DetectionLatency.Items[i] = generated.HookLatency{
-			Hook: item.Hook, Samples: item.Samples, AverageLatencyUs: float32(item.AverageLatencyUS),
+			Hook: item.Hook, Samples: item.Samples, AverageLatencyUs: item.AverageLatencyUS,
 			P50LatencyUs: item.P50LatencyUS, P95LatencyUs: item.P95LatencyUS, MaxLatencyUs: item.MaxLatencyUS,
 		}
 	}
@@ -137,7 +137,7 @@ func openAPIObservability(window control.AnalyticsWindow, report control.Observa
 	out.AgentOverhead.Items = make([]generated.AgentOverhead, len(report.AgentOverhead.Items))
 	for i, item := range report.AgentOverhead.Items {
 		out.AgentOverhead.Items[i] = generated.AgentOverhead{
-			AgentId: item.AgentID, Samples: item.Samples, CpuOverheadPct: float32(item.CPUOverheadPCT),
+			AgentId: item.AgentID, Samples: item.Samples, CpuOverheadPct: item.CPUOverheadPCT,
 			MemoryOverheadBytes: item.MemoryOverheadBytes, HookLatencyP95Us: item.HookLatencyP95US, RuleEvalP95Us: item.RuleEvalP95US,
 		}
 	}
@@ -146,7 +146,7 @@ func openAPIObservability(window control.AnalyticsWindow, report control.Observa
 	for i, item := range report.PolicyPerformance.Items {
 		out.PolicyPerformance.Items[i] = generated.PolicyPerformance{
 			PolicyId: item.PolicyID, PolicyVersion: item.PolicyVersion, Samples: item.Samples,
-			CpuOverheadPct: float32(item.CPUOverheadPCT), HookLatencyP95Us: item.HookLatencyP95US, RuleEvalP95Us: item.RuleEvalP95US,
+			CpuOverheadPct: item.CPUOverheadPCT, HookLatencyP95Us: item.HookLatencyP95US, RuleEvalP95Us: item.RuleEvalP95US,
 		}
 	}
 	return out
