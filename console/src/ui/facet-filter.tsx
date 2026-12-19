@@ -77,6 +77,80 @@ export function FacetFilter<V extends string>({
   );
 }
 
+/**
+ * A one-value filter picked from a searchable list. With `onSearch` the server searches (a list too long to load, such as
+ * a fleet's instances); without it the loaded options are filtered here. `chosenLabel` names the value while it is not
+ * among the options, so a filter from a link still reads as a name.
+ */
+export function PickFilter({
+  label,
+  options,
+  value,
+  chosenLabel,
+  onChange,
+  onSearch,
+}: {
+  label: string;
+  options: readonly FacetOption<string>[];
+  value: string | undefined;
+  chosenLabel?: string;
+  onChange: (next: string | undefined) => void;
+  onSearch?: (term: string) => void;
+}) {
+  const { t, fmt } = useI18n();
+  const [open, setOpen] = useState(false);
+  const pick = (next: string | undefined) => {
+    setOpen(false);
+    onChange(next);
+  };
+  const summary = value === undefined ? null : (options.find((option) => option.value === value)?.label ?? chosenLabel ?? value);
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) onSearch?.("");
+      }}
+    >
+      <PopoverTrigger asChild>
+        <Button className={cn("border-dashed", value !== undefined && "border-solid border-accent/50 bg-accent-soft/40")}>
+          {label}
+          {summary ? <span className="max-w-40 truncate font-medium text-accent-text">{summary}</span> : null}
+          <ChevronDown className="text-fg-subtle" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 p-0">
+        <Command shouldFilter={onSearch === undefined}>
+          <CommandInput placeholder={label} onValueChange={onSearch} />
+          <CommandList>
+            <CommandEmpty>{t.shell.noResults}</CommandEmpty>
+            <CommandGroup>
+              {options.map((option) => (
+                <CommandItem key={option.value} value={`${option.label} ${option.value}`} onSelect={() => pick(option.value)}>
+                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  {option.count !== undefined ? <span className="text-xs text-fg-subtle tnum">{fmt.compact(option.count)}</span> : null}
+                  <Check className={cn("text-accent-text!", option.value === value ? "visible" : "invisible")} />
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            {value !== undefined ? (
+              <>
+                <CommandSeparator />
+                <CommandGroup>
+                  <CommandItem value="clear-filter" onSelect={() => pick(undefined)} className="justify-center text-fg-muted">
+                    {t.common.removeFilter(label)}
+                  </CommandItem>
+                </CommandGroup>
+              </>
+            ) : null}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /** A filter set elsewhere (a link from another page), shown with its value and a way to drop it. */
 export function FilterChip({ label, value, onRemove }: { label: string; value: string; onRemove: () => void }) {
   const { t } = useI18n();

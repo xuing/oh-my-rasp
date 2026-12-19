@@ -1,27 +1,33 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { ArchiveRestore, ArrowLeft, ArrowUp, Search, ShieldCheck, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useState } from "react";
 import {
   deleteEventsMutation,
+  getAgentOptions,
   getEventFacetsOptions,
   listEventsInfiniteOptions,
   listEventsInfiniteQueryKey,
   listEventsOptions,
+  listAgentsOptions,
+  listPoliciesOptions,
+  listPolicyAlgorithmsOptions,
   purgeEventsMutation,
   restoreEventsMutation,
 } from "@/api/gen/@tanstack/react-query.gen";
 import type { KeyCount, SecurityEvent } from "@/api/gen/types.gen";
+import { actorName } from "@/api/actor";
 import { useMe } from "@/api/me";
 import { cursorPaging } from "@/api/paging";
 import { useI18n } from "@/i18n";
 import { LoadMore } from "@/ui/load-more";
-import { timeRangeLabel, timeRanges, useAnchoredRange } from "@/lib/time-range";
+import { fromLocalInput, timeRangeLabel, timeRanges, toLocalInput, useAnchoredRange } from "@/lib/time-range";
 import { useAppScope } from "@/shell/app-scope";
 import { Button } from "@/ui/button";
 import { type Column, DataTable, useSelection } from "@/ui/data-table";
 import { ConfirmDialog } from "@/ui/dialog";
-import { FacetFilter, FilterChip } from "@/ui/facet-filter";
+import { FacetFilter, FilterChip, PickFilter } from "@/ui/facet-filter";
+import { Input } from "@/ui/input";
 import { Page, PageHeader } from "@/ui/page";
 import { SearchBox } from "@/ui/search-box";
 import { Select } from "@/ui/select";
@@ -47,7 +53,7 @@ export function ThreatsPage() {
   const { app, environmentId } = useAppScope();
   const canManage = useMe().can("events:manage");
   const range = search.range ?? "24h";
-  const { from, reanchor } = useAnchoredRange(range);
+  const { from, reanchor } = useAnchoredRange(range === "custom" ? "all" : range);
   const filters = eventFilters(search, { applicationId: app.id, environmentId }, from);
   const setSearch = (patch: Partial<ThreatsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
 
@@ -62,9 +68,11 @@ export function ThreatsPage() {
     ...getEventFacetsOptions({ query: { ...filters, type: undefined, severity: undefined, action: undefined } }),
     placeholderData: keepPreviousData,
   });
+  // The exact count the list's filters match; the facets above leave three filters out so each option can count itself.
+  const matching = useQuery({ ...getEventFacetsOptions({ query: filters }), placeholderData: keepPreviousData });
   const newest = useQuery({
     ...listEventsOptions({ query: { ...filters, limit: 1 } }),
-    refetchInterval: 15_000,
+    refetchInterval: 10_000,
     enabled: !search.bin && list.isSuccess,
   });
   const newestId = newest.data?.items[0]?.id;
@@ -73,6 +81,21 @@ export function ThreatsPage() {
     void queryClient.resetQueries({ queryKey: listEventsInfiniteQueryKey({ query: filters }) });
     reanchor();
   };
+  // An empty list has nothing to keep in place, so the first event arriving simply shows.
+  const fillEmpty = useEffectEvent(showNew);
+  useEffect(() => {
+    if (rows?.length === 0 && newestId !== undefined) fillEmpty();
+  }, [rows?.length, newestId]);
+
+  const [agentTerm, setAgentTerm] = useState("");
+  const agentQuery = useDeferredValue(agentTerm.trim());
+  const agents = useQuery({
+    ...listAgentsOptions({ query: { application_id: app.id, environment_id: environmentId, q: agentQuery || undefined, limit: 20 } }),
+    placeholderData: keepPreviousData,
+  });
+  const chosenAgent = useQuery({ ...getAgentOptions({ path: { agentID: search.agent ?? "" } }), enabled: Boolean(search.agent) });
+  const policies = useQuery(listPoliciesOptions());
+  const hooks = useQuery(listPolicyAlgorithmsOptions());
 
   const { selection, ids, clear, overflowed } = useSelection(rows, (event) => event.id, idListMax, filters);
   const [purging, setPurging] = useState<string[] | null>(null);
@@ -81,16 +104,42 @@ export function ThreatsPage() {
     toast.success(message);
     clear();
   };
-  const remove = useAction({ ...deleteEventsMutation(), onSuccess: (report) => settle(t.threats.moved(report.ids.length)) }, "toast");
   const restore = useAction({ ...restoreEventsMutation(), onSuccess: (report) => settle(t.threats.restored(report.ids.length)) }, "toast");
+  const remove = useAction(
+    {
+      ...deleteEventsMutation(),
+      onSuccess: (report) => {
+        clear();
+        toast.success(t.threats.moved(report.ids.length), { action: { label: t.threats.undo, onClick: () => restore.run({ body: { ids: report.ids } }) } });
+      },
+    },
+    "toast",
+  );
   const purge = useAction({ ...purgeEventsMutation(), onSuccess: (report) => settle(t.threats.purged(report.ids.length)) }, "inline");
 
   const type = countsOf(facets.data?.by_type);
   const severity = countsOf(facets.data?.by_severity);
   const action = countsOf(facets.data?.by_action);
 
+  const when: Column<SecurityEvent>[] = search.bin
+    ? [
+        {
+          id: "moved",
+          header: t.threats.movedAt,
+          className: "w-28 whitespace-nowrap text-fg-muted",
+          cell: (event) => (event.deleted_at ? <RelativeTime value={event.deleted_at} /> : null),
+        },
+        {
+          id: "moved-by",
+          header: t.threats.movedBy,
+          className: "w-36",
+          hideBelow: "md",
+          cell: (event) => <span className="block truncate text-fg-muted">{actorName(event.deleted_by, t.common.unknown)}</span>,
+        },
+      ]
+    : [{ id: "time", header: t.threats.time, className: "w-28 whitespace-nowrap text-fg-muted", cell: (event) => <RelativeTime value={event.occurred_at} /> }];
   const columns: Column<SecurityEvent>[] = [
-    { id: "time", header: t.threats.time, className: "w-28 whitespace-nowrap text-fg-muted", cell: (event) => <RelativeTime value={event.occurred_at} /> },
+    ...when,
     { id: "severity", header: t.threats.severity, className: "w-24", cell: (event) => <SeverityBadge severity={event.severity} /> },
     {
       id: "event",
@@ -105,6 +154,14 @@ export function ThreatsPage() {
       ),
     },
     { id: "action", header: t.threats.action, className: "w-28", hideBelow: "sm", cell: (event) => <ActionBadge action={event.action} /> },
+    {
+      id: "confidence",
+      header: t.threats.confidence,
+      className: "w-24",
+      align: "right",
+      hideBelow: "md",
+      cell: (event) => (event.confidence === undefined ? <span className="text-fg-subtle">—</span> : fmt.percent(event.confidence / 100, 0)),
+    },
     {
       id: "instance",
       header: t.threats.instance,
@@ -177,14 +234,57 @@ export function ThreatsPage() {
           selected={search.action ?? []}
           onChange={(next) => setSearch({ action: next.length ? next : undefined })}
         />
+        <PickFilter
+          label={t.threats.instance}
+          options={(agents.data?.items ?? []).map((agent) => ({ value: agent.id, label: agent.display_name }))}
+          value={search.agent}
+          chosenLabel={chosenAgent.data?.display_name}
+          onChange={(agent) => setSearch({ agent })}
+          onSearch={setAgentTerm}
+        />
+        <PickFilter
+          label={t.threats.policy}
+          options={(policies.data?.items ?? []).map((policy) => ({ value: policy.id, label: policy.name }))}
+          value={search.policy}
+          onChange={(policy) => setSearch({ policy })}
+        />
+        <PickFilter
+          label={t.threats.hook}
+          options={(hooks.data?.items ?? []).map((entry) => ({ value: entry.hook, label: entry.hook }))}
+          value={search.hook}
+          onChange={(hook) => setSearch({ hook })}
+        />
         <Select
           aria-label={t.time.range}
           className="h-8 w-auto"
           value={range}
-          options={timeRanges.map((value) => ({ value, label: timeRangeLabel(t, value) }))}
-          onValueChange={(value) => setSearch({ range: value === "24h" ? undefined : value })}
+          options={[...timeRanges.map((value) => ({ value, label: timeRangeLabel(t, value) })), { value: "custom" as const, label: t.time.custom }]}
+          onValueChange={(value) =>
+            setSearch(
+              value === "custom"
+                ? { range: value, from: from ?? undefined, to: undefined }
+                : { range: value === "24h" ? undefined : value, from: undefined, to: undefined },
+            )
+          }
         />
-        {search.hook ? <FilterChip label={t.threats.hook} value={search.hook} onRemove={() => setSearch({ hook: undefined })} /> : null}
+        {range === "custom" ? (
+          <>
+            <Input
+              type="datetime-local"
+              aria-label={t.time.from}
+              className="h-8 w-auto"
+              value={toLocalInput(search.from)}
+              onChange={(event) => setSearch({ from: fromLocalInput(event.target.value) })}
+            />
+            <Input
+              type="datetime-local"
+              aria-label={t.time.to}
+              className="h-8 w-auto"
+              value={toLocalInput(search.to)}
+              onChange={(event) => setSearch({ to: fromLocalInput(event.target.value) })}
+            />
+          </>
+        ) : null}
         {search.algorithm ? <FilterChip label={t.threats.algorithm} value={search.algorithm} onRemove={() => setSearch({ algorithm: undefined })} /> : null}
         {hasFilters(search) ? (
           <Button variant="ghost" onClick={() => setSearch(clearedFilters)}>
@@ -236,6 +336,19 @@ export function ThreatsPage() {
         />
       )}
 
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-fg-subtle">
+        {rows && matching.data ? <span className="tnum">{t.threats.loadedOf(fmt.number(rows.length), fmt.number(matching.data.total))}</span> : <span />}
+        {search.bin ? null : newest.isError ? (
+          <span role="status" className="text-warn-text">
+            {t.threats.notChecking}
+          </span>
+        ) : (
+          <span role="status" className="flex items-center gap-1.5">
+            <span aria-hidden className="size-1.5 rounded-full bg-accent motion-safe:animate-pulse" />
+            {t.threats.checking}
+          </span>
+        )}
+      </div>
       <LoadMore list={list} />
 
       <EventSheet eventId={search.event} onClose={() => void navigate({ search: (previous) => ({ ...previous, event: undefined }), replace: true })} />

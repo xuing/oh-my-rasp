@@ -29,3 +29,16 @@ export function useAnchoredRange(range: TimeRange): { from: string | undefined; 
     reanchor: () => setAnchor({ range, at: Date.now() }),
   };
 }
+
+/** An instant as a `datetime-local` input shows it: the reader's wall time, to the minute. Empty for none or nonsense. */
+export function toLocalInput(instant: string | undefined): string {
+  const date = instant ? new Date(instant) : undefined;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/** A `datetime-local` value as an instant the API takes; undefined when the input is empty or incomplete. */
+export function fromLocalInput(value: string): string | undefined {
+  const date = value ? new Date(value) : undefined;
+  return date && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
+}

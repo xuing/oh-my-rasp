@@ -38,9 +38,18 @@ test("an event moved to the recycle bin can be restored", async ({ page, seed })
   await expect(page.getByText(t.threats.moved(1))).toBeVisible();
   await expect(row).toBeHidden();
 
+  // The toast undoes it; then it goes to the bin for good.
+  await page.getByRole("button", { name: t.threats.undo }).click();
+  await expect(page.getByText(t.threats.restored(1))).toBeVisible();
+  await expect(row).toBeVisible();
+  await row.getByRole("checkbox", { name: t.common.selectRow(seed.attack.message) }).check();
+  await page.getByRole("button", { name: t.threats.moveToBin }).click();
+  await expect(row).toBeHidden();
+
   await page.getByRole("button", { name: t.threats.recycleBin }).click();
   await expect(page.getByRole("heading", { name: t.threats.recycleBin })).toBeVisible();
   const binned = page.getByRole("row").filter({ hasText: seed.attack.message });
+  await expect(page.getByRole("columnheader", { name: t.threats.movedBy })).toBeVisible();
   await binned.getByRole("checkbox", { name: t.common.selectRow(seed.attack.message) }).check();
   await page.getByRole("button", { name: t.threats.restore }).click();
   await expect(page.getByText(t.threats.restored(1))).toBeVisible();
@@ -63,4 +72,18 @@ test("a selection belongs to its filter: clearing the filter does not bring a hi
   await expect(checkbox).toBeVisible();
   await expect(checkbox).not.toBeChecked();
   await expect(page.getByRole("button", { name: t.threats.moveToBin })).toHaveCount(0);
+});
+
+test("an instance filter is picked by name, kept in the URL, and the list says how much of the match it shows", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  await page.getByRole("button", { name: t.threats.instance }).click();
+  await page.getByPlaceholder(t.threats.instance).fill(seed.agent.hostname);
+  await page.getByRole("option", { name: seed.agent.hostname }).click();
+  await expect(page).toHaveURL(new RegExp(`[?&]agent=${seed.agent.id}`));
+  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
+  await expect(page.getByText(new RegExp(`^${t.threats.loadedOf("\\d+", "\\d+")}$`))).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: new RegExp(`^${t.threats.instance}`) })).toContainText(seed.agent.hostname);
+  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
 });
