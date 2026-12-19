@@ -25,7 +25,7 @@ import { useLastShown } from "@/ui/overlay";
 export function EventSheet({ eventId, onClose }: { eventId: string | undefined; onClose: () => void }) {
   const { t } = useI18n();
   const shown = useLastShown(eventId);
-  const query = useQuery({ ...getEventOptions({ path: { eventID: shown ?? "" } }), enabled: shown !== undefined });
+  const query = useQuery({ ...getEventOptions({ path: { eventID: shown ?? "" } }), enabled: eventId !== undefined });
   const event = scoped(query.data, useAppScope());
 
   return (

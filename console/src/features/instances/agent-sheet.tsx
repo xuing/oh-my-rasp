@@ -25,7 +25,7 @@ import { useLastShown } from "@/ui/overlay";
 export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; onClose: () => void }) {
   const { t } = useI18n();
   const shown = useLastShown(agentId);
-  const query = useQuery({ ...getAgentOptions({ path: { agentID: shown ?? "" } }), enabled: shown !== undefined });
+  const query = useQuery({ ...getAgentOptions({ path: { agentID: shown ?? "" } }), enabled: agentId !== undefined });
   const agent = scoped(query.data, useAppScope());
 
   return (
