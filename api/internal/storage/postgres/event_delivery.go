@@ -25,8 +25,8 @@ import (
 // itself right after commit.
 const inlineDeliveryLease = 60 * time.Second
 
-// insertEventSQL inserts one event row, claimed by $16 until the lease
-// ($17 seconds) when $16 is not NULL, and returns its generation.
+// insertEventSQL inserts one event row, as control.IngestedEvent builds it,
+// claimed by $16 until the lease ($17 seconds) when $16 is not NULL.
 const insertEventSQL = `
 	INSERT INTO event_ingest_outbox (
 		id, type, application_id, environment_id, agent_id, policy_id, policy_version,
@@ -42,16 +42,9 @@ func eventInsertArgs(event control.SecurityEvent, attributes string, ingestedAt 
 	}
 	return []any{
 		event.ID, event.Type, event.ApplicationID, event.EnvironmentID, event.AgentID, event.PolicyID, event.PolicyVersion,
-		event.Hook, event.Algorithm, event.Severity, cmpOr(event.ReportedSeverity, event.Severity), event.Message, attributes,
+		event.Hook, event.Algorithm, event.Severity, event.ReportedSeverity, event.Message, attributes,
 		event.OccurredAt.UTC(), ingestedAt, claimedBy, inlineDeliveryLease.Seconds(),
 	}
-}
-
-func cmpOr(value string, fallback string) string {
-	if value != "" {
-		return value
-	}
-	return fallback
 }
 
 // DrainEventOutbox projects events that were stored but not yet projected

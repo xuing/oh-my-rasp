@@ -225,7 +225,11 @@ func normalizeStringList(values []string) []string {
 func (s *MemoryStore) ListAuditLogs(_ context.Context) ([]AuditLog, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	logs := append([]AuditLog(nil), s.auditLogs...)
+	logs := make([]AuditLog, len(s.auditLogs))
+	for i, log := range s.auditLogs {
+		log.Details = cloneEventAttributes(log.Details)
+		logs[i] = log
+	}
 	sort.Slice(logs, func(i, j int) bool { return logs[i].CreatedAt.After(logs[j].CreatedAt) })
 	return logs, nil
 }
@@ -237,13 +241,20 @@ func (s *MemoryStore) RecordAuditLog(_ context.Context, actorID string, action s
 	return nil
 }
 
+// audit records an entry with its details as Postgres keeps them, through
+// JSON, so the record shares nothing with the caller and reads back alike in
+// both stores.
 func (s *MemoryStore) audit(actorID string, action string, resource string, details map[string]any) {
+	recorded, err := canonicalEventAttributes(details)
+	if err != nil {
+		recorded = map[string]any{}
+	}
 	s.auditLogs = append(s.auditLogs, AuditLog{
 		ID:        newID("aud"),
 		ActorID:   actorID,
 		Action:    action,
 		Resource:  resource,
-		Details:   details,
+		Details:   recorded,
 		CreatedAt: s.now(),
 	})
 }

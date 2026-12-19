@@ -15,16 +15,17 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (control.SecurityEvent, error) {
-	if event.Type == "" {
+func (s *Store) IngestEvent(ctx context.Context, reported control.SecurityEvent) (control.SecurityEvent, error) {
+	if reported.Type == "" {
 		return control.SecurityEvent{}, fmt.Errorf("%w: event type is required", control.ErrInvalid)
 	}
 	now := s.now().UTC()
-	event.ID = control.NewID("evt")
-	if event.OccurredAt.IsZero() {
-		event.OccurredAt = now
+	event, err := control.IngestedEvent(reported, now)
+	if err != nil {
+		return control.SecurityEvent{}, err
 	}
-	attrs, err := json.Marshal(emptyMap(event.Attributes))
+	event.ID = control.NewID("evt")
+	attrs, err := json.Marshal(event.Attributes)
 	if err != nil {
 		return control.SecurityEvent{}, err
 	}
@@ -74,8 +75,8 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 // transaction using ON CONFLICT (id) DO NOTHING RETURNING id, evaluating
 // alert_rules strictly for newly inserted IDs so retries never fire duplicate
 // alerts.
-func (s *Store) IngestEventsBatch(ctx context.Context, events []control.SecurityEvent) (control.EventBatchIngestResult, error) {
-	if len(events) == 0 {
+func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.SecurityEvent) (control.EventBatchIngestResult, error) {
+	if len(reported) == 0 {
 		return control.EventBatchIngestResult{}, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -86,14 +87,14 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 
 	now := s.now().UTC()
 	claim := s.inlineDeliveryClaim()
-	prepared := make([]control.ProjectedEvent, len(events))
-	for i, event := range events {
-		event.ID = control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
-		if event.ID == "" {
-			event.ID = control.NewID("evt")
+	prepared := make([]control.ProjectedEvent, len(reported))
+	for i := range reported {
+		event, err := control.IngestedEvent(reported[i], now)
+		if err != nil {
+			return control.EventBatchIngestResult{}, err
 		}
-		if event.OccurredAt.IsZero() {
-			event.OccurredAt = now
+		if event.ID = control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID); event.ID == "" {
+			event.ID = control.NewID("evt")
 		}
 		prepared[i] = control.ProjectedEvent{SecurityEvent: event}
 	}
@@ -110,7 +111,7 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 	stored := make([]bool, len(prepared))
 	for _, i := range order {
 		event := prepared[i].SecurityEvent
-		attrs, err := json.Marshal(emptyMap(event.Attributes))
+		attrs, err := json.Marshal(event.Attributes)
 		if err != nil {
 			return control.EventBatchIngestResult{}, err
 		}
@@ -218,11 +219,11 @@ func (s *Store) EventFreshness(ctx context.Context) (map[string]time.Time, error
 	return latest, rows.Err()
 }
 
-// eventSeveritySQL and eventActionSQL read a stored row the way
-// control.EventSeverity and control.EventAction read an event, rendered from
-// the same alias tables.
+// eventSeveritySQL is the severity every reader uses, which ingest stores;
+// eventActionSQL reads a stored row the way control.EventAction reads an
+// event, rendered from the same alias table.
 var (
-	eventSeveritySQL = aliasCaseSQL("lower(btrim(e.severity))", control.EventSeverityAliases)
+	eventSeveritySQL = "e.severity"
 	eventActionSQL   = aliasCaseSQL("e.attributes->>'action'", control.EventActionAliases)
 )
 
@@ -291,7 +292,7 @@ func eventWhere(scope tenancy.Scope, filter control.EventFilter) ([]string, []an
 // browse index before anything is joined to it.
 func browseEvents(events string, order string) string {
 	return `SELECT e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
-		e.hook, e.algorithm, e.severity, COALESCE(e.reported_severity, e.severity), e.message, e.attributes::text, e.occurred_at, e.deleted_at,
+		e.hook, e.algorithm, e.severity, COALESCE(e.reported_severity, ''), e.message, e.attributes::text, e.occurred_at, e.deleted_at,
 		COALESCE(e.deleted_by, ''), COALESCE(e.deleted_by_email, ''),
 		a.id IS NOT NULL, COALESCE(a.hostname, ''), COALESCE(a.alias, '')
 	FROM (` + events + `) e

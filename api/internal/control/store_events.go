@@ -14,43 +14,26 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func (s *MemoryStore) IngestEvent(_ context.Context, event SecurityEvent) (SecurityEvent, error) {
-	if event.Type == "" {
+func (s *MemoryStore) IngestEvent(_ context.Context, reported SecurityEvent) (SecurityEvent, error) {
+	if reported.Type == "" {
 		return SecurityEvent{}, fmt.Errorf("%w: event type is required", ErrInvalid)
-	}
-	attributes, err := canonicalEventAttributes(event.Attributes)
-	if err != nil {
-		return SecurityEvent{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	event.ID = newID("evt")
-	if event.OccurredAt.IsZero() {
-		event.OccurredAt = s.now()
+	event, err := IngestedEvent(reported, s.now())
+	if err != nil {
+		return SecurityEvent{}, err
 	}
-	event.ReportedSeverity = reportedSeverityOf(event)
-	stored := event
-	stored.Attributes = attributes
-	stored.OccurredAt = storedEventTime(event.OccurredAt)
-	s.events[event.ID] = stored
+	event.ID = newID("evt")
+	s.events[event.ID] = event
 	for _, rule := range s.alertRules {
-		if MatchAlertRule(rule, stored) {
-			delivery := NewAlertDelivery(rule, stored, s.now())
+		if MatchAlertRule(rule, event) {
+			delivery := NewAlertDelivery(rule, event, s.now())
 			delivery.ID = newID("adl")
 			s.alertDeliveries[delivery.ID] = delivery
 		}
 	}
-	event.Attributes = cloneEventAttributes(attributes)
-	return event, nil
-}
-
-// reportedSeverityOf is the severity an agent reported: the one the ingest
-// edge recorded, else the one the event carries.
-func reportedSeverityOf(event SecurityEvent) string {
-	if event.ReportedSeverity != "" {
-		return event.ReportedSeverity
-	}
-	return event.Severity
+	return cloneEvent(event), nil
 }
 
 // canonicalEventAttributes reads attributes the way stored ones read back
@@ -137,35 +120,27 @@ func ScopedBatchEventID(applicationID string, environmentID string, agentID stri
 	return "evt_" + hex.EncodeToString(sum[:16])
 }
 
-func (s *MemoryStore) IngestEventsBatch(_ context.Context, events []SecurityEvent) (EventBatchIngestResult, error) {
-	canonical := make([]map[string]any, len(events))
-	for i, event := range events {
-		attributes, err := canonicalEventAttributes(event.Attributes)
+func (s *MemoryStore) IngestEventsBatch(_ context.Context, reported []SecurityEvent) (EventBatchIngestResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	events := make([]SecurityEvent, len(reported))
+	for i := range reported {
+		event, err := IngestedEvent(reported[i], now)
 		if err != nil {
 			return EventBatchIngestResult{}, err
 		}
-		canonical[i] = attributes
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var result EventBatchIngestResult
-	now := s.now().UTC()
-	for i, event := range events {
-		id := ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
-		if id == "" {
-			id = newID("evt")
+		if event.ID = ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID); event.ID == "" {
+			event.ID = newID("evt")
 		}
-		if _, exists := s.events[id]; exists {
+		events[i] = event
+	}
+	var result EventBatchIngestResult
+	for _, event := range events {
+		if _, exists := s.events[event.ID]; exists {
 			result.Deduplicated++
 			continue
 		}
-		event.ID = id
-		if event.OccurredAt.IsZero() {
-			event.OccurredAt = now
-		}
-		event.OccurredAt = storedEventTime(event.OccurredAt)
-		event.Attributes = canonical[i]
-		event.ReportedSeverity = reportedSeverityOf(event)
 		s.events[event.ID] = event
 		result.Accepted++
 		for _, rule := range s.alertRules {
@@ -177,12 +152,6 @@ func (s *MemoryStore) IngestEventsBatch(_ context.Context, events []SecurityEven
 		}
 	}
 	return result, nil
-}
-
-// storedEventTime keeps the microseconds Postgres keeps, so cursors and
-// ordering behave the same in both stores.
-func storedEventTime(at time.Time) time.Time {
-	return at.UTC().Truncate(time.Microsecond)
 }
 
 func (s *MemoryStore) ListEvents(ctx context.Context, filter EventFilter, after *EventCursor, limit int) (EventPage, error) {
@@ -219,7 +188,7 @@ func (s *MemoryStore) EventFacets(ctx context.Context, filter EventFilter) (Even
 		}
 		facets.Total++
 		facets.Types[event.Type]++
-		facets.Severities[NormalizeEventSeverity(event.Severity)]++
+		facets.Severities[event.Severity]++
 		facets.Actions[EventAction(event.Attributes)]++
 		if event.Hook != "" {
 			hooks[event.Hook]++

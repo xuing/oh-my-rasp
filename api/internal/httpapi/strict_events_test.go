@@ -392,3 +392,93 @@ func TestExportEventCaseServesRecycledButNotPurgedEvents(t *testing.T) {
 		t.Fatalf("expected a purged event to be not found, got %d", rec.Code)
 	}
 }
+
+// An event time outside what stores keep is refused at both ingest edges; a
+// list bounded by the last nanosecond of the year 9999 still pages.
+func TestEventTimesAreCheckedAtIngestAndBoundsPageToTheEnd(t *testing.T) {
+	client := newTestClient(t)
+	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
+		"environment_id": "env_default", "hostname": "times-1", "runtime": "java", "version": "1.0.0",
+	})
+	agentID := stringValue(t, agent, "id")
+	late := "9999-12-31T23:00:00-05:00"
+	batch := client.raw(t, http.MethodPost, "/api/v1/events/batch", "", defaultAppHeaders(), map[string]any{
+		"application_id": "app_default", "environment_id": "env_default", "agent_id": agentID,
+		"events": []map[string]any{
+			{"client_event_id": "late", "type": "attack", "severity": "high", "message": "too late", "occurred_at": late},
+			{"client_event_id": "ok-1", "type": "attack", "severity": "high", "message": "in range", "occurred_at": "9999-12-31T23:59:59.999999999Z"},
+			{"client_event_id": "ok-2", "type": "attack", "severity": "high", "message": "in range", "occurred_at": "2026-06-01T09:00:00Z"},
+		},
+	})
+	var body map[string]any
+	if err := json.Unmarshal(batch.Body.Bytes(), &body); err != nil || batch.Code != http.StatusAccepted {
+		t.Fatalf("batch: %d %s", batch.Code, batch.Body.String())
+	}
+	rejected := arrayValue(t, body, "rejected")
+	if body["accepted"] != float64(2) || len(rejected) != 1 || rejected[0].(map[string]any)["code"] != "invalid_occurred_at" || rejected[0].(map[string]any)["index"] != float64(0) {
+		t.Fatalf("expected the late event rejected as invalid_occurred_at, got %s", batch.Body.String())
+	}
+	single := client.raw(t, http.MethodPost, "/api/v1/events/attack", "", defaultAppHeaders(), map[string]any{
+		"application_id": "app_default", "environment_id": "env_default", "agent_id": agentID,
+		"severity": "high", "message": "too late", "occurred_at": late,
+	})
+	if single.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for a single event out of range, got %d %s", single.Code, single.Body.String())
+	}
+	expectField(t, fieldErrors(t, single), "/occurred_at", control.FieldOutOfRange)
+
+	token := client.login(t)
+	first := client.request(t, http.MethodGet, "/api/v1/events?limit=1&to=9999-12-31T23:59:59.999999999Z", token, nil)
+	next, _ := first["next_cursor"].(string)
+	if len(itemIDs(t, first)) != 1 || next == "" {
+		t.Fatalf("expected a first page with a next cursor, got %v", first)
+	}
+	second := client.request(t, http.MethodGet, "/api/v1/events?limit=1&to=9999-12-31T23:59:59.999999999Z&cursor="+next, token, nil)
+	if len(itemIDs(t, second)) != 1 || itemIDs(t, second)[0] == itemIDs(t, first)[0] {
+		t.Fatalf("expected the second page to continue, got %v after %v", second, first)
+	}
+}
+
+// A severity is read once, at ingest, with white space trimmed as Go trims
+// it: the agent gets back what it reported, and the console, filters and
+// counts all read the same severity.
+func TestEventSeverityIsReadOnceForEveryReader(t *testing.T) {
+	client := newTestClient(t)
+	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
+		"environment_id": "env_default", "hostname": "severity-1", "runtime": "java", "version": "1.0.0",
+	})
+	agentID := stringValue(t, agent, "id")
+	single := client.requestWithHeaders(t, http.MethodPost, "/api/v1/events/attack", defaultAppHeaders(), map[string]any{
+		"application_id": "app_default", "environment_id": "env_default", "agent_id": agentID,
+		"severity": "\tFATAL\t", "message": "single", "attributes": map[string]any{"reported_severity": "low"},
+	})
+	if single["severity"] != "\tFATAL\t" {
+		t.Fatalf("expected the agent to get back the severity it reported, got %q", single["severity"])
+	}
+	client.raw(t, http.MethodPost, "/api/v1/events/batch", "", defaultAppHeaders(), map[string]any{
+		"application_id": "app_default", "environment_id": "env_default", "agent_id": agentID,
+		"events": []map[string]any{{"client_event_id": "padded", "type": "attack", "severity": "\u00a0Fatal\u2003", "message": "batch"}},
+	})
+	token := client.login(t)
+	listed := client.request(t, http.MethodGet, "/api/v1/events?severity=critical", token, nil)
+	if len(itemIDs(t, listed)) != 2 {
+		t.Fatalf("expected both events listed as critical, got %v", listed)
+	}
+	for _, item := range arrayValue(t, listed, "items") {
+		event := item.(map[string]any)
+		attributes, _ := event["attributes"].(map[string]any)
+		if event["severity"] != "critical" || (attributes["reported_severity"] != "\tFATAL\t" && attributes["reported_severity"] != "\u00a0Fatal\u2003") {
+			t.Fatalf("expected critical with the reported severity beside it, got %v", event)
+		}
+	}
+	facets := client.request(t, http.MethodGet, "/api/v1/events/facets", token, nil)
+	if bySeverity := arrayValue(t, facets, "by_severity"); len(bySeverity) != 1 || bySeverity[0].(map[string]any)["key"] != "critical" || bySeverity[0].(map[string]any)["count"] != float64(2) {
+		t.Fatalf("expected the counts to read critical twice and nothing else, got %v", facets)
+	}
+	id := stringValue(t, single, "id")
+	exported := client.request(t, http.MethodPost, "/api/v1/events/"+id+"/export-case", token, map[string]any{"kind": "attack"})
+	sanitized := objectValue(t, exported, "sanitized_case")
+	if sanitized["severity"] != "critical" || objectValue(t, sanitized, "attributes")["reported_severity"] != "\tFATAL\t" {
+		t.Fatalf("expected the export to read the stored severities, got %v", sanitized)
+	}
+}

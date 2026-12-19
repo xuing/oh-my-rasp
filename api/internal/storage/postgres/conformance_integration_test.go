@@ -52,6 +52,11 @@ func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T
 	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, store, adminID)
 }
 
+func TestPostgresStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventsKeepTheTimesStoresCanHold(t, store, adminID)
+}
+
 func TestPostgresStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
 	store, adminID := openIsolatedStore(t, time.Now)
 	storetest.EventDeletersAreRecordedAsTheyWere(t, store, adminID)

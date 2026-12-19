@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"database/sql"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -141,5 +142,29 @@ func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 	event, err := store.GetEvent(ctx, "evt_recycled_before")
 	if err != nil || event.DeletedBy == nil || *event.DeletedBy != (control.EventDeleter{UserID: operator.ID, Email: "early@example.test"}) {
 		t.Fatalf("expected the deleter recorded as they were, got %#v (%v)", event.DeletedBy, err)
+	}
+}
+
+// Upgrading reads every stored severity once, as control.NormalizeEventSeverity
+// does, and keeps the value stored before as the reported one.
+func TestPostgresUpgradeReadsStoredSeveritiesAsTheNormalizerDoes(t *testing.T) {
+	ctx := t.Context()
+	inst := openInstallationBeforeEvents(t)
+	reported := []string{"critical", "FATAL", " warn ", "\u00a0High\u2003", "\tdebug\n", "notice", "weird", "", "\u200bhigh"}
+	for aliased := range control.EventSeverityAliases {
+		reported = append(reported, aliased)
+	}
+	for i, severity := range reported {
+		inst.insertEvent(t, fmt.Sprintf("evt_severity_%d", i), `severity = $2`, severity)
+	}
+	inst.upgrade(t)
+	for i, severity := range reported {
+		var stored, kept string
+		if err := inst.db.QueryRowContext(ctx, `SELECT severity, reported_severity FROM event_ingest_outbox WHERE id = $1`, fmt.Sprintf("evt_severity_%d", i)).Scan(&stored, &kept); err != nil {
+			t.Fatal(err)
+		}
+		if want := control.NormalizeEventSeverity(severity); stored != want || kept != severity {
+			t.Fatalf("%q: expected %q kept as reported and read as %q, got %q read as %q", severity, severity, want, kept, stored)
+		}
 	}
 }

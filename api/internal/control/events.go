@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 	"strings"
@@ -41,14 +42,69 @@ var EventActionAliases = map[string]string{"block": "blocked", "log": "logged"}
 
 const eventUnknown = "unknown"
 
-// NormalizeEventSeverity is the severity a reported one reads as. Ingest,
-// reads, filters and alert conditions all go through it, so an event is the
-// same severity everywhere.
+// NormalizeEventSeverity is the severity a reported one reads as. Ingest
+// stores what it returns, so reads, filters, counts, alerts and exports all
+// see one severity.
 func NormalizeEventSeverity(reported string) string {
-	if severity, ok := EventSeverityAliases[strings.ToLower(strings.Trim(reported, " "))]; ok {
+	if severity, ok := EventSeverityAliases[strings.ToLower(strings.TrimSpace(reported))]; ok {
 		return severity
 	}
 	return eventUnknown
+}
+
+var (
+	// eventTimeEarliest and eventTimeLatest bound the times an event can
+	// occur at as stores keep them: in UTC to the microsecond, after the zero
+	// time (which a report leaves for "now") and within the years RFC 3339
+	// writes.
+	eventTimeEarliest = time.Time{}.Add(time.Microsecond)
+	eventTimeLatest   = time.Date(9999, 12, 31, 23, 59, 59, 999_999_000, time.UTC)
+)
+
+// EventTimeOf is the time a store keeps for an event reported at reported:
+// now when none was reported, in UTC to the microsecond.
+func EventTimeOf(reported time.Time, now time.Time) (time.Time, error) {
+	if reported.IsZero() {
+		reported = now
+	}
+	at := reported.UTC().Truncate(time.Microsecond)
+	if at.Before(eventTimeEarliest) || at.After(eventTimeLatest) {
+		return time.Time{}, InvalidField("/occurred_at", FieldOutOfRange, "must be after 0001-01-01T00:00:00Z and before the year 10000")
+	}
+	return at, nil
+}
+
+// IngestedEvent is the event a store keeps for a reported one. It takes only
+// the members a report may set: the server's own (deletion, purge, agent
+// details) start empty. The severity is kept as reported and read once, into
+// the severity every reader uses; the time is EventTimeOf; attributes are
+// copied through JSON, as Postgres keeps them. ID is the reported one, for
+// the store to scope or replace.
+func IngestedEvent(reported SecurityEvent, now time.Time) (SecurityEvent, error) {
+	at, err := EventTimeOf(reported.OccurredAt, now)
+	if err != nil {
+		return SecurityEvent{}, err
+	}
+	attributes, err := canonicalEventAttributes(reported.Attributes)
+	if err != nil {
+		return SecurityEvent{}, err
+	}
+	return SecurityEvent{
+		ID:               reported.ID,
+		Type:             reported.Type,
+		ApplicationID:    reported.ApplicationID,
+		EnvironmentID:    reported.EnvironmentID,
+		AgentID:          reported.AgentID,
+		PolicyID:         reported.PolicyID,
+		PolicyVersion:    reported.PolicyVersion,
+		Hook:             reported.Hook,
+		Algorithm:        reported.Algorithm,
+		Severity:         NormalizeEventSeverity(reported.Severity),
+		ReportedSeverity: reported.Severity,
+		Message:          reported.Message,
+		OccurredAt:       at,
+		Attributes:       attributes,
+	}, nil
 }
 
 // EventAction is the action an event's attributes report.
@@ -186,8 +242,27 @@ func (f EventFilter) Normalize() (EventFilter, error) {
 	}
 	f.Search = strings.TrimSpace(f.Search)
 	f.From, f.To = ceilToMicrosecond(f.From), ceilToMicrosecond(f.To)
+	for _, bound := range []struct {
+		path string
+		at   time.Time
+	}{{"/from", f.From}, {"/to", f.To}} {
+		if !bound.at.IsZero() && (bound.at.Before(eventBoundEarliest) || bound.at.After(eventBoundLatest)) {
+			fields = append(fields, FieldError{Path: bound.path, Code: FieldOutOfRange, Message: "must be from the year 0 to the start of the year 10000"})
+		}
+	}
+	if len(fields) > 0 {
+		return EventFilter{}, ValidationError{Fields: fields}
+	}
 	return f, nil
 }
+
+var (
+	// eventBoundEarliest and eventBoundLatest bound a list's time bounds,
+	// once in UTC and ceiled: wide enough for any RFC 3339 time in any
+	// offset, and so for every event time.
+	eventBoundEarliest = time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)
+	eventBoundLatest   = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+)
 
 // ceilToMicrosecond is at in UTC at the next whole microsecond, at itself if
 // it is on one; a zero time stays zero.
@@ -230,7 +305,7 @@ func (f EventFilter) Matches(scope tenancy.Scope, event SecurityEvent) bool {
 	return equal(f.ApplicationID, event.ApplicationID) && equal(f.EnvironmentID, event.EnvironmentID) &&
 		equal(f.AgentID, event.AgentID) && equal(f.PolicyID, event.PolicyID) &&
 		equal(f.Hook, event.Hook) && equal(f.Algorithm, event.Algorithm) &&
-		anyOf(f.Types, event.Type) && anyOf(f.Severities, NormalizeEventSeverity(event.Severity)) &&
+		anyOf(f.Types, event.Type) && anyOf(f.Severities, event.Severity) &&
 		anyOf(f.Actions, EventAction(event.Attributes)) &&
 		(f.Search == "" || containsFold(event.Message, f.Search) || containsFold(EventRequestOf(event.Attributes).URI, f.Search)) &&
 		(f.From.IsZero() || !event.OccurredAt.Before(f.From)) && (f.To.IsZero() || event.OccurredAt.Before(f.To))
@@ -284,21 +359,13 @@ type eventCursorToken struct {
 
 const eventCursorVersion = 1
 
-var (
-	// eventCursorEarliest and eventCursorLatest bound the positions a cursor
-	// can name: the years events can be reported in, the zero time excluded.
-	eventCursorEarliest = time.Date(1, 1, 2, 0, 0, 0, 0, time.UTC).UnixMicro()
-	eventCursorLatest   = time.Date(9999, 12, 31, 23, 59, 59, 999_999_000, time.UTC).UnixMicro()
-)
-
 // Encode renders the cursor for a list selected by f, which must be
-// normalized.
+// normalized. A cursor names the position of a stored event, so its time is
+// one EventTimeOf keeps.
 func (c EventCursor) Encode(f EventFilter) string {
 	version, at, id, digest := eventCursorVersion, c.OccurredAt.UnixMicro(), c.ID, f.digest()
-	token, err := json.Marshal(eventCursorToken{Version: &version, At: &at, ID: &id, Filter: &digest})
-	if err != nil {
-		panic(err)
-	}
+	// Integers and strings always marshal.
+	token, _ := json.Marshal(eventCursorToken{Version: &version, At: &at, ID: &id, Filter: &digest})
 	return base64.RawURLEncoding.EncodeToString(token)
 }
 
@@ -320,9 +387,9 @@ func DecodeEventCursor(cursor string, f EventFilter) (EventCursor, error) {
 	var token eventCursorToken
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&token) != nil || decoder.More() ||
+	if decoder.Decode(&token) != nil || decoder.Decode(&struct{}{}) != io.EOF ||
 		token.Version == nil || *token.Version != eventCursorVersion ||
-		token.At == nil || *token.At < eventCursorEarliest || *token.At > eventCursorLatest ||
+		token.At == nil || *token.At < eventTimeEarliest.UnixMicro() || *token.At > eventTimeLatest.UnixMicro() ||
 		token.ID == nil || *token.ID == "" || !utf8.ValidString(*token.ID) || strings.ContainsRune(*token.ID, 0) ||
 		token.Filter == nil {
 		return EventCursor{}, invalid
@@ -333,11 +400,21 @@ func DecodeEventCursor(cursor string, f EventFilter) (EventCursor, error) {
 	return EventCursor{OccurredAt: time.UnixMicro(*token.At).UTC(), ID: *token.ID}, nil
 }
 
+// digest identifies a normalized filter. Its bounds count in Unix
+// microseconds, which cover every bound Normalize accepts; text and integers
+// always marshal.
 func (f EventFilter) digest() string {
-	canonical, err := json.Marshal(f)
-	if err != nil {
-		panic(err)
+	type canonicalFilter struct {
+		EventFilter
+		From, To int64
 	}
+	micros := func(at time.Time) int64 {
+		if at.IsZero() {
+			return 0
+		}
+		return at.UnixMicro()
+	}
+	canonical, _ := json.Marshal(canonicalFilter{EventFilter: f, From: micros(f.From), To: micros(f.To)})
 	sum := sha256.Sum256(canonical)
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }

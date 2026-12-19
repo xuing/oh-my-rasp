@@ -663,7 +663,7 @@ func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseEx
 		"algorithm":      sanitizer.text(event.Algorithm, "algorithm"),
 		"severity":       sanitizer.text(event.Severity, "severity"),
 		"message":        sanitizer.text(event.Message, "message"),
-		"attributes":     sanitizer.object(event.Attributes, "attributes", 0, false),
+		"attributes":     sanitizer.object(reportedAttributes(event), "attributes", 0, false),
 		"exported_at":    time.Now().UTC().Format(time.RFC3339),
 	}
 	numbers := map[string]string{}

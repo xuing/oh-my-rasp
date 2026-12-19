@@ -132,6 +132,9 @@ func TestEventCursorIsCheckedMemberByMember(t *testing.T) {
 		"no digest":       `{"v":1,"t":1780304400000000,"id":"evt_9"}`,
 		"extra member":    `{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + good + `","x":1}`,
 		"trailing data":   `{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + good + `"}{}`,
+		"closing bracket": `{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + good + `"}]`,
+		"closing brace":   `{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + good + `"}}`,
+		"time past 9999":  `{"v":1,"t":253402300800000000,"id":"evt_9","f":"` + good + `"}`,
 		"not an object":   `[1,2]`,
 		"text time":       `{"v":1,"t":"1780304400000000","id":"evt_9","f":"` + good + `"}`,
 	} {
@@ -203,5 +206,60 @@ func TestValidateEventIDsEnforcesTheBatchLimits(t *testing.T) {
 	)
 	if err := control.ValidateEventIDs([]string{"evt_a", "evt_b"}); err != nil {
 		t.Fatalf("expected a valid batch, got %v", err)
+	}
+}
+
+// A cursor names exactly the positions stored events can have: any time
+// EventTimeOf keeps, from the first microsecond after the zero time to the
+// last of the year 9999, and nothing outside them.
+func TestEventCursorAcceptsEveryPositionIngestCanStore(t *testing.T) {
+	filter, _ := control.EventFilter{}.Normalize()
+	for _, reported := range []time.Time{
+		time.Time{}.Add(time.Microsecond),
+		time.Date(1, 1, 1, 12, 0, 0, 0, time.UTC),
+		time.Unix(0, 0),
+		time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC),
+	} {
+		at, err := control.EventTimeOf(reported, time.Now())
+		if err != nil {
+			t.Fatalf("expected %s to be a time ingest keeps: %v", reported.Format(time.RFC3339Nano), err)
+		}
+		cursor := control.EventCursor{OccurredAt: at, ID: "evt_1"}
+		decoded, err := control.DecodeEventCursor(cursor.Encode(filter), filter)
+		if err != nil || !decoded.OccurredAt.Equal(at) {
+			t.Fatalf("expected the cursor of an event at %s back, got %+v (%v)", at.Format(time.RFC3339Nano), decoded, err)
+		}
+	}
+	for _, reported := range []time.Time{
+		time.Time{}.Add(time.Nanosecond),
+		time.Date(0, 12, 31, 23, 0, 0, 0, time.UTC),
+		time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -5*3600)),
+	} {
+		_, err := control.EventTimeOf(reported, time.Now())
+		expectFields(t, err, control.FieldError{Path: "/occurred_at", Code: control.FieldOutOfRange})
+	}
+	if at, err := control.EventTimeOf(time.Time{}, time.Date(2026, 6, 1, 9, 0, 0, 1_999, time.UTC)); err != nil || !at.Equal(time.Date(2026, 6, 1, 9, 0, 0, 1_000, time.UTC)) {
+		t.Fatalf("expected an unreported time to be now, to the microsecond, got %s (%v)", at, err)
+	}
+}
+
+// Bounds are checked once normalized, and a filter with any bound Normalize
+// accepts renders a cursor: the last nanosecond of the year 9999 ceils to the
+// start of the year 10000, which RFC 3339 cannot write.
+func TestEventFilterBoundsRenderCursorsAcrossTheirWholeRange(t *testing.T) {
+	filter, err := control.EventFilter{To: time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)}.Normalize()
+	if err != nil {
+		t.Fatalf("expected the bound accepted: %v", err)
+	}
+	cursor := control.EventCursor{OccurredAt: time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC), ID: "evt_1"}
+	if _, err := control.DecodeEventCursor(cursor.Encode(filter), filter); err != nil {
+		t.Fatalf("expected the cursor back: %v", err)
+	}
+	for name, f := range map[string]control.EventFilter{
+		"from": {From: time.Date(10000, 1, 1, 0, 0, 0, 1_000, time.UTC)},
+		"to":   {To: time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC)},
+	} {
+		_, err := f.Normalize()
+		expectFields(t, err, control.FieldError{Path: "/" + name, Code: control.FieldOutOfRange})
 	}
 }

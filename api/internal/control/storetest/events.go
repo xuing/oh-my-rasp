@@ -2,12 +2,10 @@ package storetest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -644,30 +642,48 @@ func EventsAreCopiedInAndOut(t *testing.T, store control.Store, actorID string) 
 		t.Fatalf("expected the deletion's time and deleter unchanged, got %#v", again)
 	}
 	changed[0] = "evt_forged"
-	logs, err := store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range logs {
-		if entry.Action == "event.recycle.delete" {
-			if encoded, _ := json.Marshal(entry.Details["ids"]); strings.Contains(string(encoded), "evt_forged") {
-				t.Fatalf("expected the audit entry to keep its own ids, got %s", encoded)
+	recycleIDs := func() []any {
+		t.Helper()
+		logs, err := store.ListAuditLogs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range logs {
+			if entry.Action == "event.recycle.delete" {
+				if ids, ok := entry.Details["ids"].([]any); ok && len(ids) == 1 && ids[0] == ingested.ID {
+					return ids
+				}
 			}
 		}
+		t.Fatalf("expected an audit entry recording the recycle of %s, got %+v", ingested.ID, logs)
+		return nil
+	}
+	recycleIDs()[0] = "evt_forged"
+	recycleIDs()
+
+	when := time.Now()
+	forged := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "server-owned",
+		DeletedAt: &when, PurgedAt: &when, DeletedBy: &control.EventDeleter{UserID: actorID, Email: "forged"}, Agent: &control.EventAgent{ID: "agt_forged"}})
+	kept, err := store.GetEvent(ctx, forged.ID)
+	if err != nil || kept.DeletedAt != nil || kept.DeletedBy != nil || kept.Agent != nil && kept.Agent.ID == "agt_forged" {
+		t.Fatalf("expected a report to set none of the server's members, got %#v (%v)", kept, err)
 	}
 }
 
 // EventsKeepTheSeverityTheAgentReported checks that the severity an agent
-// reported is kept as it came, apart from the attributes it may also send.
+// reported is kept as it came, apart from the attributes it may also send and
+// from the severity it reads as, which is read once at ingest (white space
+// trimmed as Go trims it) and is what lists and counts use. A caller cannot
+// set the reported severity itself.
 func EventsKeepTheSeverityTheAgentReported(t *testing.T, store control.Store, actorID string) {
 	t.Helper()
 	source := newEventSource(t, store, actorID)
-	forged := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "fatal", ReportedSeverity: " FATAL ", Message: "reported", Attributes: map[string]any{"reported_severity": "low"}})
+	forged := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "\tFATAL\u00a0", ReportedSeverity: "low", Message: "reported", Attributes: map[string]any{"reported_severity": "low"}})
 	plain := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "Warning", Message: "single"})
-	for id, want := range map[string]string{forged.ID: " FATAL ", plain.ID: "Warning"} {
+	for id, want := range map[string][2]string{forged.ID: {"\tFATAL\u00a0", "critical"}, plain.ID: {"Warning", "medium"}} {
 		event, err := store.GetEvent(t.Context(), id)
-		if err != nil || event.ReportedSeverity != want {
-			t.Fatalf("expected the reported severity %q, got %q (%v)", want, event.ReportedSeverity, err)
+		if err != nil || event.ReportedSeverity != want[0] || event.Severity != want[1] {
+			t.Fatalf("expected the reported severity %q read as %q, got %q read as %q (%v)", want[0], want[1], event.ReportedSeverity, event.Severity, err)
 		}
 	}
 	event, _ := store.GetEvent(t.Context(), forged.ID)
@@ -698,5 +714,27 @@ func EventDeletersAreRecordedAsTheyWere(t *testing.T, store control.Store, actor
 	got, err := store.GetEvent(ctx, event.ID)
 	if err != nil || got.DeletedBy == nil || *got.DeletedBy != (control.EventDeleter{UserID: operator.ID, Email: operator.Email}) {
 		t.Fatalf("expected the deleter recorded as %s <%s>, got %#v (%v)", operator.ID, operator.Email, got.DeletedBy, err)
+	}
+}
+
+// EventsKeepTheTimesStoresCanHold checks that both stores keep an event's time
+// in UTC to the microsecond, and refuse one outside the years they can hold.
+func EventsKeepTheTimesStoresCanHold(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	source := newEventSource(t, store, actorID)
+	at := time.Date(2026, 6, 1, 9, 0, 0, 123_456_789, time.FixedZone("", 9*3600))
+	event := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "timed", OccurredAt: at})
+	got, err := store.GetEvent(t.Context(), event.ID)
+	if want := at.UTC().Truncate(time.Microsecond); err != nil || !got.OccurredAt.Equal(want) || got.OccurredAt.Location() != time.UTC {
+		t.Fatalf("expected the time kept as %s, got %s (%v)", want.Format(time.RFC3339Nano), got.OccurredAt.Format(time.RFC3339Nano), err)
+	}
+	late := control.SecurityEvent{Type: "attack", ApplicationID: source.app.ID, EnvironmentID: source.env.ID, AgentID: source.agent.ID,
+		Severity: "low", Message: "late", OccurredAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
+	var invalid control.ValidationError
+	if _, err := store.IngestEvent(t.Context(), late); !errors.As(err, &invalid) || invalid.Fields[0].Path != "/occurred_at" {
+		t.Fatalf("expected an event in the year 10000 refused at /occurred_at, got %v", err)
+	}
+	if _, err := store.IngestEventsBatch(t.Context(), []control.SecurityEvent{late}); !errors.As(err, &invalid) {
+		t.Fatalf("expected a batch with an event in the year 10000 refused, got %v", err)
 	}
 }

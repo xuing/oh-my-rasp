@@ -122,15 +122,18 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 			rejectItem(idx, clientID, "invalid_type", "event type must be one of attack, hook, performance, crash, error")
 			continue
 		}
-		reportedSeverity := stringFromPointer(item.Severity)
-		severity := strings.ToLower(strings.TrimSpace(reportedSeverity))
-		if severity == "" {
+		severity := stringFromPointer(item.Severity)
+		if strings.TrimSpace(severity) == "" {
 			rejectItem(idx, clientID, "missing_severity", "severity is required")
 			continue
 		}
 		message := strings.TrimSpace(stringFromPointer(item.Message))
 		if message == "" {
 			rejectItem(idx, clientID, "missing_message", "message is required")
+			continue
+		}
+		if _, err := control.EventTimeOf(timeFromPointer(item.OccurredAt), time.Now()); err != nil {
+			rejectItem(idx, clientID, "invalid_occurred_at", "occurred_at must be after 0001-01-01T00:00:00Z and before the year 10000")
 			continue
 		}
 		ev := control.SecurityEvent{
@@ -145,8 +148,6 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 			Severity:      severity,
 			Message:       message,
 			OccurredAt:    timeFromPointer(item.OccurredAt),
-
-			ReportedSeverity: reportedSeverity,
 		}
 		if item.PolicyVersion != nil {
 			ev.PolicyVersion = *item.PolicyVersion
@@ -488,8 +489,6 @@ func controlSecurityEventFromOpenAPI(event generated.SecurityEventInput, eventTy
 		AgentID:       event.AgentId,
 		Severity:      event.Severity,
 		Message:       event.Message,
-
-		ReportedSeverity: event.Severity,
 	}
 	if event.PolicyId != nil {
 		output.PolicyID = *event.PolicyId
@@ -512,6 +511,8 @@ func controlSecurityEventFromOpenAPI(event generated.SecurityEventInput, eventTy
 	return output
 }
 
+// openAPIIngestedEvent answers an agent's report with the event as stored,
+// its severity as the agent reported it (the frozen agent contract).
 func openAPIIngestedEvent(event control.SecurityEvent) generated.IngestedEvent {
 	var policyID *string
 	if event.PolicyID != "" {
@@ -544,7 +545,7 @@ func openAPIIngestedEvent(event control.SecurityEvent) generated.IngestedEvent {
 		PolicyVersion: policyVersion,
 		Hook:          hook,
 		Algorithm:     algorithm,
-		Severity:      event.Severity,
+		Severity:      event.ReportedSeverity,
 		Message:       event.Message,
 		OccurredAt:    event.OccurredAt,
 		Attributes:    attributes,

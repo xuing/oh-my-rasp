@@ -169,12 +169,23 @@ func keyCounts(counts map[string]int) []generated.KeyCount {
 	return out
 }
 
+// reportedAttributes are an event's attributes as the console and exports
+// show them. reported_severity is the store's to say: whatever a producer put
+// under that name is not what the agent reported, and the stored one is shown
+// when it differs from the severity it reads as.
+func reportedAttributes(event control.SecurityEvent) map[string]any {
+	attributes := copyStringAnyMap(event.Attributes)
+	delete(attributes, "reported_severity")
+	if event.ReportedSeverity != "" && event.ReportedSeverity != event.Severity {
+		attributes["reported_severity"] = event.ReportedSeverity
+	}
+	return attributes
+}
+
 // openAPISecurityEvent is an event as the console reads it: severity and
 // action in the contract's words, typed fields derived from the attributes
 // the agent reported, and the reported severity kept when it differs.
 func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
-	reported := cmp.Or(event.ReportedSeverity, event.Severity)
-	severity := control.NormalizeEventSeverity(reported)
 	action := generated.EventAction(control.EventAction(event.Attributes))
 	out := generated.SecurityEvent{
 		Id:            event.ID,
@@ -185,7 +196,7 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		PolicyId:      presentString(event.PolicyID),
 		Hook:          presentString(event.Hook),
 		Algorithm:     presentString(event.Algorithm),
-		Severity:      generated.EventSeverity(severity),
+		Severity:      generated.EventSeverity(event.Severity),
 		Action:        &action,
 		Message:       event.Message,
 		OccurredAt:    event.OccurredAt,
@@ -194,14 +205,7 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 	if event.PolicyVersion != 0 {
 		out.PolicyVersion = &event.PolicyVersion
 	}
-	// reported_severity is the store's to say: whatever a producer put under
-	// that name in the attributes is not what the agent reported.
-	attributes := copyStringAnyMap(event.Attributes)
-	delete(attributes, "reported_severity")
-	if reported != "" && reported != severity {
-		attributes["reported_severity"] = reported
-	}
-	if len(attributes) > 0 {
+	if attributes := reportedAttributes(event); len(attributes) > 0 {
 		out.Attributes = &attributes
 	}
 	if confidence, ok := control.EventConfidence(event.Attributes); ok {

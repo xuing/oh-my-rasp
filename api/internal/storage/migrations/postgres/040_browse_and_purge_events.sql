@@ -18,6 +18,29 @@ ALTER TABLE event_ingest_outbox
 	ADD COLUMN IF NOT EXISTS generation BIGINT GENERATED ALWAYS AS IDENTITY,
 	ADD COLUMN IF NOT EXISTS projected_at TIMESTAMPTZ;
 
+-- Severity is read once, at ingest: severity holds what
+-- control.NormalizeEventSeverity returns and reported_severity what the agent
+-- sent. Events stored earlier kept one value (lowercased and trimmed by the
+-- batch edge, as sent by the single-event edge); read it as the normalizer
+-- does, trimming the white space Go's strings.TrimSpace trims.
+UPDATE event_ingest_outbox
+SET reported_severity = severity,
+	severity = CASE lower(btrim(severity, E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000'))
+		WHEN 'critical' THEN 'critical'
+		WHEN 'debug' THEN 'info'
+		WHEN 'error' THEN 'high'
+		WHEN 'fatal' THEN 'critical'
+		WHEN 'high' THEN 'high'
+		WHEN 'info' THEN 'info'
+		WHEN 'low' THEN 'low'
+		WHEN 'medium' THEN 'medium'
+		WHEN 'notice' THEN 'low'
+		WHEN 'warn' THEN 'medium'
+		WHEN 'warning' THEN 'medium'
+		ELSE 'unknown'
+	END
+WHERE reported_severity IS NULL AND purged_at IS NULL;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_event_ingest_outbox_generation ON event_ingest_outbox (generation);
 
 CREATE INDEX IF NOT EXISTS idx_event_ingest_outbox_projection
