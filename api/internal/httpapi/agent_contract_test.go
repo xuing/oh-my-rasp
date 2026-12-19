@@ -63,7 +63,20 @@ func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 		map[string]any{"type": "performance", "severity": "low", "message": "slow request"},
 	))
 
+	assertAgentGolden(t, "telemetry_accepted", client.raw(t, http.MethodPost, "/api/v1/telemetry/rule-overhead", "", app, map[string]any{
+		"application_id": "app_default", "environment_id": "env_default", "agent_id": agent.ID,
+		"samples": []map[string]any{{
+			"policy_id": "pol_default", "policy_version": 2, "rule_id": "sql_regex", "hook": "sql",
+			"executions": 1500, "blocked": 4, "total_ns": 75_000_000, "max_ns": 850_000,
+		}},
+	}))
+
 	assertAgentGolden(t, "agent_not_found", client.raw(t, http.MethodPost, "/api/v1/agents/agt_missing/heartbeat", "", app, map[string]any{"status": "online"}))
+	assertAgentGolden(t, "policy_agent_not_found", client.raw(t, http.MethodGet, "/api/v1/agents/agt_missing/policy", "", app, nil))
+	assertAgentGolden(t, "batch_agent_not_found", client.raw(t, http.MethodPost, "/api/v1/events/batch", "", app, map[string]any{
+		"application_id": "app_default", "environment_id": "env_default", "agent_id": "agt_missing",
+		"events": []map[string]any{{"client_event_id": "evt_client_1", "type": "attack", "severity": "critical", "message": "SQL injection blocked"}},
+	}))
 	badSecret := map[string]string{"X-OhMyRasp-App-ID": app["X-OhMyRasp-App-ID"], "X-OhMyRasp-App-Secret": "wrong-secret"}
 	assertAgentGolden(t, "bad_app_secret", client.raw(t, http.MethodPost, "/api/v1/agents/register", "", badSecret, map[string]any{
 		"environment_id": "env_default", "hostname": "checkout-1", "version": "1.4.0",
@@ -78,6 +91,36 @@ func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 	if got := rateLimited.Header().Get("Retry-After"); got != "30" {
 		t.Fatalf("agents back off by the Retry-After header: expected 30, got %q", got)
 	}
+}
+
+// The daemon reads policy_id and policy_version from registration and
+// heartbeat responses and treats a missing member as "no policy assigned", so
+// an agent that silently loses them stops applying its policy.
+func TestAgentContractAssignedAgentResponsesMatchGoldenFiles(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
+	client := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()))
+	token := client.login(t)
+	app := defaultAppHeaders()
+
+	policy := client.request(t, http.MethodPost, "/api/v1/policies", token, map[string]any{"name": "Checkout protection"})
+	policyPath := "/api/v1/policies/" + stringValue(t, policy, "id")
+	client.request(t, http.MethodPost, policyPath+"/versions", token, map[string]any{
+		"rules": []map[string]any{{
+			"name": "Block SQL user input", "hook": "sql", "algorithm": "sql_userinput",
+			"action": "block", "severity": "high", "expression": `algorithm == "sql_userinput"`,
+		}},
+	})
+	client.request(t, http.MethodPost, policyPath+"/rollout", token, map[string]any{"version": 1, "canary_percent": 100, "application_id": "app_default"})
+
+	register := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
+		"environment_id": "env_default", "hostname": "checkout-1", "runtime": "java", "version": "1.4.0",
+	})
+	assertAgentGolden(t, "register_assigned", register)
+	var agent struct{ ID string }
+	if err := json.Unmarshal(register.Body.Bytes(), &agent); err != nil || agent.ID == "" {
+		t.Fatalf("register returned no agent id: %v %s", err, register.Body.String())
+	}
+	assertAgentGolden(t, "heartbeat_assigned", client.raw(t, http.MethodPost, "/api/v1/agents/"+agent.ID+"/heartbeat", "", app, map[string]any{"status": "online"}))
 }
 
 var (

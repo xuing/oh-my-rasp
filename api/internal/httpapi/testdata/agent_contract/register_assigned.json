@@ -1,0 +1,15 @@
+{
+  "body": {
+    "application_id": "app_default",
+    "environment_id": "env_default",
+    "hostname": "checkout-1",
+    "id": "<agt_id>",
+    "last_seen_at": "<timestamp>",
+    "policy_id": "<pol_id>",
+    "policy_version": 1,
+    "runtime": "java",
+    "status": "online",
+    "version": "1.4.0"
+  },
+  "status": 201
+}
