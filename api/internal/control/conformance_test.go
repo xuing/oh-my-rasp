@@ -44,10 +44,29 @@ func TestMemoryStoreUsers(t *testing.T) {
 		"access is its own mode": func(t *testing.T, s control.Store, a control.Actor) {
 			storetest.UserAccessIsItsOwnMode(t, s, a, "app_default")
 		},
+		"administrators are checked": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserAdministratorsAreChecked(t, s, a, "app_default")
+		},
+		"current password is compared whole": storetest.UserCurrentPasswordIsComparedWhole,
+		"deletion clears author references": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserDeletionClearsAuthorReferences(t, s, a, "app_default")
+		},
+		"search matches name or email": storetest.UserSearchMatchesNameOrEmail,
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, admin := memoryAdmin(t)
 			check(t, store, admin)
 		})
 	}
+}
+
+func TestMemoryStoreLegacyShortCurrentPasswordStillWorks(t *testing.T) {
+	store := control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{AdminEmail: "admin@example.test", AdminPassword: "short"})
+	storetest.UserLegacyShortCurrentPasswordStillWorks(t, store, storetest.SignIn(t, store, "admin@example.test", "short"), "short")
+}
+
+func TestMemoryStoreSessionsExpireAtTheirExpiryTime(t *testing.T) {
+	clock := storetest.NewClock(time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC))
+	store := control.NewMemoryStoreWithSeed(clock.Now, control.MemorySeed{AdminEmail: "admin@example.test", AdminPassword: "admin-password"})
+	storetest.SessionsExpireAtTheirExpiryTime(t, store, storetest.SignIn(t, store, "admin@example.test", "admin-password"), clock)
 }

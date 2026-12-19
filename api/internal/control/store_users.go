@@ -75,7 +75,7 @@ func ValidatePassword(path string, password string) []FieldError {
 
 // Normalize validates the user and returns it with the email lower-cased, the
 // name trimmed, roles ordered and the access resolved: administrators always
-// see every application.
+// see every application (Access.Scope is nil for them).
 func (u NewUser) Normalize() (NewUser, error) {
 	var fields []FieldError
 	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
@@ -168,11 +168,9 @@ func normalizeUserRoles(roles []Role) ([]Role, []FieldError) {
 }
 
 // normalizeUserAccess checks the mode and sorts the ids. An administrator's
-// access is not checked: the server sets it to all whatever was sent.
+// access is set to all whatever was sent, but the ids they came with stay, so
+// the store refuses ones that name no application like it does for anyone.
 func normalizeUserAccess(access UserAccess, administrator bool) (UserAccess, []FieldError) {
-	if administrator {
-		return UserAccess{Mode: AccessAll, ApplicationIDs: []string{}}, nil
-	}
 	ids := slices.Clone(access.ApplicationIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
@@ -180,6 +178,10 @@ func normalizeUserAccess(access UserAccess, administrator bool) (UserAccess, []F
 		ids = []string{}
 	}
 	access.ApplicationIDs = ids
+	if administrator {
+		access.Mode = AccessAll
+		return access, nil
+	}
 	switch access.Mode {
 	case AccessAll:
 		if len(ids) > 0 {
@@ -235,7 +237,7 @@ func NormalizeUserQuery(input UserQuery) (UserQuery, error) {
 }
 
 func userMatchesQuery(user User, query UserQuery) bool {
-	if query.Search != "" && !strings.Contains(strings.ToLower(user.Email+" "+user.Name), query.Search) {
+	if query.Search != "" && !strings.Contains(strings.ToLower(user.Email), query.Search) && !strings.Contains(strings.ToLower(user.Name), query.Search) {
 		return false
 	}
 	if query.Role != "" && !slices.Contains(user.Roles, Role(query.Role)) {
@@ -327,6 +329,13 @@ var (
 	ErrResetSelf  = refusedUserChange("", "", "Use the change password form for your own account.")
 )
 
+// CurrentPasswordMatches compares a presented current password with its hash.
+// bcrypt reads 72 bytes at most, so a longer value would match a stored one it
+// only begins like; it never matches.
+func CurrentPasswordMatches(hash string, presented string) bool {
+	return len(presented) <= MaxPasswordBytes && verifyMemoryPassword(hash, presented)
+}
+
 // WrongCurrentPassword is the field error for a failed re-authentication. It
 // is a validation error, never a 401: the session itself is fine.
 func WrongCurrentPassword() ValidationError {
@@ -365,7 +374,7 @@ func (s *MemoryStore) requireAdminActor(actor Actor) error {
 
 func (s *MemoryStore) requireSession(actor Actor) error {
 	session, ok := s.sessions[actor.SessionToken]
-	if !ok || session.UserID != actor.UserID || s.now().After(session.ExpiresAt) {
+	if !ok || session.UserID != actor.UserID || !s.now().Before(session.ExpiresAt) {
 		return ErrUnauthorized
 	}
 	if user, ok := s.users[actor.UserID]; !ok || user.DisabledAt != nil {
@@ -388,13 +397,13 @@ func (s *MemoryStore) CreateUser(_ context.Context, actor Actor, input NewUser) 
 	if err := s.requireAdminActor(actor); err != nil {
 		return User{}, err
 	}
+	if err := s.validateScopes(input.Access); err != nil {
+		return User{}, err
+	}
 	for _, existing := range s.users {
 		if strings.EqualFold(existing.Email, input.Email) {
 			return User{}, ErrUserEmailTaken
 		}
-	}
-	if err := s.validateScopes(input.Access); err != nil {
-		return User{}, err
 	}
 	now := s.now()
 	user := User{
@@ -422,6 +431,11 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actor Actor, userID string, 
 	if err := s.requireAdminActor(actor); err != nil {
 		return User{}, err
 	}
+	if patch.Access != nil {
+		if err := s.validateScopes(*patch.Access); err != nil {
+			return User{}, err
+		}
+	}
 	current, ok := s.users[userID]
 	if !ok {
 		return User{}, ErrNotFound
@@ -429,11 +443,6 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actor Actor, userID string, 
 	updated, err := ApplyUserPatch(current, patch, actor.UserID, s.now())
 	if err != nil {
 		return User{}, err
-	}
-	if patch.Access != nil {
-		if err := s.validateScopes(*patch.Access); err != nil {
-			return User{}, err
-		}
 	}
 	if IsActiveAdmin(current) && !IsActiveAdmin(updated) && !s.hasOtherActiveAdmin(userID) {
 		field := "/roles"
@@ -468,8 +477,32 @@ func (s *MemoryStore) DeleteUser(_ context.Context, actor Actor, userID string) 
 	}
 	s.audit(actor.UserID, "user.delete", userID, map[string]any{"email": user.Email, "name": user.Name, "roles": RoleStrings(user.Roles)})
 	s.revokeSessions(userID, "")
+	s.clearAuthor(userID)
 	delete(s.users, userID)
 	return nil
+}
+
+// clearAuthor removes a deleted user from the records they authored, as the
+// foreign keys do in PostgreSQL. Audit entries keep their identity.
+func (s *MemoryStore) clearAuthor(userID string) {
+	for key, setting := range s.settings {
+		if setting.UpdatedBy == userID {
+			setting.UpdatedBy = ""
+			s.settings[key] = setting
+		}
+	}
+	for key, setting := range s.applicationSettings {
+		if setting.UpdatedBy == userID {
+			setting.UpdatedBy = ""
+			s.applicationSettings[key] = setting
+		}
+	}
+	for id, event := range s.events {
+		if event.DeletedBy == userID {
+			event.DeletedBy = ""
+			s.events[id] = event
+		}
+	}
 }
 
 func (s *MemoryStore) ResetUserPassword(_ context.Context, actor Actor, userID string, password string) error {
@@ -513,7 +546,7 @@ func (s *MemoryStore) ChangeOwnPassword(_ context.Context, actor Actor, currentP
 	}
 	// The hash is compared outside the lock, then confirmed unchanged under it,
 	// the way Postgres does.
-	if !verifyMemoryPassword(verified.PasswordHash, currentPassword) {
+	if !CurrentPasswordMatches(verified.PasswordHash, currentPassword) {
 		return WrongCurrentPassword()
 	}
 	passwordHash, err := hashMemoryPassword(newPassword)
@@ -555,10 +588,9 @@ func (s *MemoryStore) hasOtherActiveAdmin(userID string) bool {
 	return false
 }
 
+// validateScopes refuses ids that name no application, whatever the mode:
+// an administrator's access is all, but what they sent must still exist.
 func (s *MemoryStore) validateScopes(access UserAccess) error {
-	if access.Mode != AccessSelected {
-		return nil
-	}
 	for _, id := range access.ApplicationIDs {
 		if _, ok := s.applications[id]; !ok {
 			return UnknownApplications()

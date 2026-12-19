@@ -4,7 +4,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -35,6 +37,26 @@ func NewUser(t *testing.T, store control.Store, admin control.Actor, roles []con
 
 // InitialPassword is the password NewUser sets.
 const InitialPassword = "initial-password"
+
+// Clock is a settable clock for stores built with one.
+type Clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func NewClock(at time.Time) *Clock { return &Clock{now: at} }
+
+func (c *Clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *Clock) Set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = at
+}
 
 func viewerRoles() []control.Role { return []control.Role{control.RoleViewer} }
 
@@ -83,6 +105,18 @@ func requireSession(t *testing.T, store control.Store, what string, actor contro
 	if _, err := store.UserForToken(t.Context(), actor.SessionToken); err != nil {
 		t.Fatalf("%s: expected the session to stay valid: %v", what, err)
 	}
+}
+
+// signInsOf counts the sign-ins the user authored in the audit trail.
+func signInsOf(t *testing.T, store control.Store, userID string) int {
+	t.Helper()
+	count := 0
+	for _, entry := range auditEntries(t, store, "auth.login", "session") {
+		if entry.ActorID == userID {
+			count++
+		}
+	}
+	return count
 }
 
 func userByID(t *testing.T, store control.Store, id string) (control.User, bool) {
@@ -368,6 +402,9 @@ func UserDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, ad
 	ctx := t.Context()
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
 	actor := SignIn(t, store, person.Email, InitialPassword)
+	if got := signInsOf(t, store, person.ID); got != 1 {
+		t.Fatalf("expected the user's own sign-in in the audit trail, found %d", got)
+	}
 	if err := store.DeleteUser(ctx, admin, person.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -380,6 +417,9 @@ func UserDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, ad
 	}
 	if err := store.DeleteUser(ctx, admin, person.ID); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("deleting twice must be not found, got %v", err)
+	}
+	if got := signInsOf(t, store, person.ID); got != 1 {
+		t.Fatalf("the audit entries the deleted user authored must stay, found %d sign-ins", got)
 	}
 	entries := auditEntries(t, store, "user.delete", person.ID)
 	if len(entries) != 1 || entries[0].ActorID != admin.UserID || entries[0].Details["email"] != person.Email {
@@ -480,4 +520,191 @@ func UserDisablingEndsSessions(t *testing.T, store control.Store, admin control.
 		t.Fatalf("change roles: %v", err)
 	}
 	requireNoSession(t, store, "after a role change", actor)
+}
+
+// UserAdministratorsAreChecked checks that application ids are validated
+// before the administrator override sets access to all: creating an
+// administrator, promoting a user and editing an administrator refuse ids that
+// name no application, and change nothing.
+func UserAdministratorsAreChecked(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
+	t.Helper()
+	ctx := t.Context()
+	missing := SelectedApplications(applicationID, "app_does_not_exist")
+	administrator := []control.Role{control.RoleAdmin}
+	users := func() int {
+		list, err := store.ListUsers(ctx, control.UserQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+
+	before := users()
+	_, err := store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("a") + "@example.test", Name: "A", Password: InitialPassword, Roles: administrator, Access: missing})
+	RequireFields(t, "create an administrator", err, "/access/application_ids:not_found")
+	if users() != before {
+		t.Fatal("the refused creation stored a user")
+	}
+	listed, err := store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("a") + "@example.test", Name: "A", Password: InitialPassword, Roles: administrator, Access: SelectedApplications(applicationID)})
+	if err != nil || listed.AllowedApplicationIDs != nil {
+		t.Fatalf("an administrator naming a real application is created with access all: %#v, %v", listed.AllowedApplicationIDs, err)
+	}
+
+	viewer := NewUser(t, store, admin, viewerRoles(), SelectedApplications(applicationID))
+	_, err = store.UpdateUser(ctx, admin, viewer.ID, control.UserPatch{Roles: &administrator, Access: &missing})
+	RequireFields(t, "promote", err, "/access/application_ids:not_found")
+	if unchanged, _ := userByID(t, store, viewer.ID); control.IsActiveAdmin(unchanged) || !slices.Equal(unchanged.AllowedApplicationIDs, []string{applicationID}) {
+		t.Fatalf("the refused promotion changed the user: %#v", unchanged)
+	}
+
+	_, err = store.UpdateUser(ctx, admin, listed.ID, control.UserPatch{Access: &missing})
+	RequireFields(t, "edit an administrator", err, "/access/application_ids:not_found")
+}
+
+// UserCurrentPasswordIsComparedWhole checks that a current password that only
+// begins like the stored one is incorrect: bcrypt reads at most 72 bytes, and
+// the rest of a longer value must not be ignored.
+func UserCurrentPasswordIsComparedWhole(t *testing.T, store control.Store, admin control.Actor) {
+	t.Helper()
+	ctx := t.Context()
+	longest := strings.Repeat("p", control.MaxPasswordBytes)
+	person, err := store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("p") + "@example.test", Name: "P", Password: longest, Roles: viewerRoles(), Access: AllApplications})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := SignIn(t, store, person.Email, longest)
+	err = store.ChangeOwnPassword(ctx, actor, longest+"x", "brand-new-password")
+	RequireFields(t, "a current password with extra bytes", err, "/current_password:incorrect")
+	if _, _, err := store.Login(ctx, person.Email, "brand-new-password"); !errors.Is(err, control.ErrInvalidCredentials) {
+		t.Fatalf("the refused change must leave the password alone, got %v", err)
+	}
+	if err := store.ChangeOwnPassword(ctx, actor, longest, "brand-new-password"); err != nil {
+		t.Fatalf("the exact current password must work: %v", err)
+	}
+}
+
+// UserLegacyShortCurrentPasswordStillWorks checks that an account whose
+// password predates the length rules, here the one the actor is signed in
+// with, can still present it.
+func UserLegacyShortCurrentPasswordStillWorks(t *testing.T, store control.Store, actor control.Actor, current string) {
+	t.Helper()
+	if len(current) >= control.MinPasswordLength {
+		t.Fatalf("the legacy password %q is not short", current)
+	}
+	if err := store.ChangeOwnPassword(t.Context(), actor, current, "brand-new-password"); err != nil {
+		t.Fatalf("a legacy short current password must work: %v", err)
+	}
+}
+
+// UserDeletionClearsAuthorReferences checks that records a deleted user
+// authored stay and lose the author, as the foreign keys do in PostgreSQL.
+func UserDeletionClearsAuthorReferences(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
+	t.Helper()
+	ctx := t.Context()
+	author := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
+	setting, err := store.UpsertSystemSetting(ctx, author.ID, control.SystemSetting{Key: "policy.canary", Value: map[string]any{"default_percent": 10, "auto_promote": false}})
+	if err != nil || setting.UpdatedBy != author.ID {
+		t.Fatalf("the setting must name its author: %#v, %v", setting, err)
+	}
+	if _, err := store.UpsertApplicationSetting(ctx, author.ID, control.ApplicationSetting{
+		ApplicationID: applicationID, Key: "protection.allowlist", Value: map[string]any{"enabled": true, "mode": "enforce", "entries": []string{"/a/*"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	event, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: applicationID, Severity: "high", Message: "authored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report, err := store.SoftDeleteEvents(ctx, author.ID, control.EventRecycleBinRequest{IDs: []string{event.ID}}); err != nil || report.Count != 1 {
+		t.Fatalf("recycle the event: %#v, %v", report, err)
+	}
+
+	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	settings, err := store.ListSystemSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(settings, func(s control.SystemSetting) bool { return s.Key == "policy.canary" }); i < 0 || settings[i].UpdatedBy != "" {
+		t.Fatalf("the system setting must stay with its author cleared: %#v", settings)
+	}
+	applicationSettings, err := store.ListApplicationSettings(ctx, applicationID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(applicationSettings, func(s control.ApplicationSetting) bool { return s.Key == "protection.allowlist" }); i < 0 || applicationSettings[i].UpdatedBy != "" {
+		t.Fatalf("the application setting must stay with its author cleared: %#v", applicationSettings)
+	}
+	recycled, err := store.ListEvents(ctx, control.SecurityEventQuery{ID: event.ID, IncludeDeleted: true, Limit: 10})
+	if err != nil || len(recycled) != 1 || recycled[0].DeletedAt == nil || recycled[0].DeletedBy != "" {
+		t.Fatalf("the recycled event must stay deleted with its author cleared: %#v, %v", recycled, err)
+	}
+	if got := auditEntries(t, store, "user.create", author.ID); len(got) != 1 {
+		t.Fatalf("audit identities must not be touched, found %#v", got)
+	}
+}
+
+// UserSearchMatchesNameOrEmail checks that the search term is looked for in
+// the name and in the email separately: a term that only appears when the two
+// are read together matches nothing.
+func UserSearchMatchesNameOrEmail(t *testing.T, store control.Store, admin control.Actor) {
+	t.Helper()
+	tag := strings.ToLower(control.NewID("s"))
+	person, err := store.CreateUser(t.Context(), admin, control.NewUser{Email: tag + "@example.test", Name: "Bob " + tag, Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for term, want := range map[string]bool{
+		"BOB " + tag:                     true,  // the name
+		tag + "@example":                 true,  // the email
+		"example.test bob":               false, // the end of the email and the start of the name
+		"test bob":                       false,
+		tag + "@example.test bob " + tag: false,
+	} {
+		found, err := store.ListUsers(t.Context(), control.UserQuery{Search: term})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(found, func(u control.User) bool { return u.ID == person.ID }); got != want {
+			t.Errorf("search %q: found=%v, want %v", term, got, want)
+		}
+	}
+}
+
+// SessionsExpireAtTheirExpiryTime checks the boundary: a session is live
+// before its expiry time and gone at it, for reading and for every write that
+// re-validates it. clock is the store's clock.
+func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin control.Actor, clock *Clock) {
+	t.Helper()
+	ctx := t.Context()
+	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
+	second := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
+	session, _, err := store.Login(ctx, second.Email, InitialPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := control.Actor{UserID: second.ID, SessionToken: session.Token}
+	own := SignIn(t, store, person.Email, InitialPassword)
+	name := "Renamed"
+
+	clock.Set(session.ExpiresAt.Add(-time.Second))
+	if _, err := store.UserForToken(ctx, session.Token); err != nil {
+		t.Fatalf("a session just before its expiry time is live: %v", err)
+	}
+	if _, err := store.UpdateUser(ctx, actor, person.ID, control.UserPatch{Name: &name}); err != nil {
+		t.Fatalf("a write just before the expiry time must work: %v", err)
+	}
+
+	clock.Set(session.ExpiresAt)
+	if _, err := store.UserForToken(ctx, session.Token); !errors.Is(err, control.ErrUnauthorized) {
+		t.Fatalf("a session at its expiry time is gone, got %v", err)
+	}
+	if _, err := store.UpdateUser(ctx, actor, person.ID, control.UserPatch{Name: &name}); !errors.Is(err, control.ErrUnauthorized) {
+		t.Fatalf("a write at the expiry time must be refused, got %v", err)
+	}
+	if err := store.ChangeOwnPassword(ctx, own, InitialPassword, "brand-new-password"); !errors.Is(err, control.ErrUnauthorized) {
+		t.Fatalf("a password change at the expiry time must be refused, got %v", err)
+	}
 }

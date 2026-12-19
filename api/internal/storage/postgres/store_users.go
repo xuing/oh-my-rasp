@@ -26,7 +26,8 @@ func (s *Store) ListUsers(ctx context.Context, query control.UserQuery) ([]contr
 	where := []string{"u.organization_id = $1"}
 	if query.Search != "" {
 		args = append(args, query.Search)
-		where = append(where, "strpos(lower(u.email::text || ' ' || u.name), $"+strconv.Itoa(len(args))+") > 0")
+		term := strconv.Itoa(len(args))
+		where = append(where, "(strpos(lower(u.email::text), $"+term+") > 0 OR strpos(lower(u.name), $"+term+") > 0)")
 	}
 	if query.Role != "" {
 		args = append(args, query.Role)
@@ -276,7 +277,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, actor control.Actor, curr
 	if err != nil {
 		return err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(verified), []byte(currentPassword)) != nil {
+	if !control.CurrentPasswordMatches(verified, currentPassword) {
 		return control.WrongCurrentPassword()
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)

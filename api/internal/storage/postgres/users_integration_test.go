@@ -23,11 +23,18 @@ func openSeededActor(t *testing.T) (*Store, control.Actor) {
 // bootstrap administrator, signed in.
 func openScratchStore(t *testing.T) (*Store, control.Actor) {
 	t.Helper()
-	store := NewStore(openScratchDB(t), time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	return openScratchStoreWith(t, time.Now, integrationAdminPassword)
+}
+
+// openScratchStoreWith is openScratchStore with a clock and the bootstrap
+// administrator's password of the caller's choosing.
+func openScratchStoreWith(t *testing.T, now func() time.Time, adminPassword string) (*Store, control.Actor) {
+	t.Helper()
+	store := NewStore(openScratchDB(t), now).WithBootstrapAdmin("admin@ohmyrasp.local", adminPassword, "Default Admin")
 	if err := store.EnsureSeedData(t.Context()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
+	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", adminPassword)
 }
 
 func TestPostgresUsers(t *testing.T) {
@@ -47,12 +54,40 @@ func TestPostgresUsers(t *testing.T) {
 			}
 			storetest.UserAccessIsItsOwnMode(t, s, a, app.ID)
 		},
+		"administrators are checked": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserAdministratorsAreChecked(t, s, a, newApplication(t, s, a))
+		},
+		"current password is compared whole": storetest.UserCurrentPasswordIsComparedWhole,
+		"deletion clears author references": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserDeletionClearsAuthorReferences(t, s, a, newApplication(t, s, a))
+		},
+		"search matches name or email": storetest.UserSearchMatchesNameOrEmail,
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
 			check(t, store, admin)
 		})
 	}
+}
+
+func newApplication(t *testing.T, store control.Store, actor control.Actor) string {
+	t.Helper()
+	app, err := store.CreateApplication(t.Context(), actor.UserID, control.Application{Name: "Scenario " + control.NewID("app")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app.ID
+}
+
+func TestPostgresLegacyShortCurrentPasswordStillWorks(t *testing.T) {
+	store, actor := openScratchStoreWith(t, time.Now, "short")
+	storetest.UserLegacyShortCurrentPasswordStillWorks(t, store, actor, "short")
+}
+
+func TestPostgresSessionsExpireAtTheirExpiryTime(t *testing.T) {
+	clock := storetest.NewClock(time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC))
+	store, admin := openScratchStoreWith(t, clock.Now, integrationAdminPassword)
+	storetest.SessionsExpireAtTheirExpiryTime(t, store, admin, clock)
 }
 
 // An account stored as restricted with no applications, which older releases

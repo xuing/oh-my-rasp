@@ -103,7 +103,7 @@ func (s *MemoryStore) UserForToken(_ context.Context, token string) (User, error
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	session, ok := s.sessions[token]
-	if !ok || s.now().After(session.ExpiresAt) {
+	if !ok || !s.now().Before(session.ExpiresAt) {
 		return User{}, ErrUnauthorized
 	}
 	user, ok := s.users[session.UserID]

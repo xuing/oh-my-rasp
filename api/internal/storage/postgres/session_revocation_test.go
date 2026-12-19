@@ -57,7 +57,7 @@ func TestPostgresLogoutDeletesSessionFromDBAndValkeyCache(t *testing.T) {
 	}, time.Hour)
 
 	capturedLeaseDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
-		if strings.Contains(query, "DELETE FROM sessions") {
+		if strings.Contains(query, "SELECT user_id FROM sessions") {
 			return &sliceRows{
 				cols: []string{"user_id"},
 				rows: [][]driver.Value{{"usr_ops"}},
@@ -80,7 +80,7 @@ func TestPostgresLogoutDeletesSessionFromDBAndValkeyCache(t *testing.T) {
 
 	var sawDelete bool
 	for _, op := range capturedLeaseDriver.ops {
-		if op.kind == "query" && strings.Contains(op.query, "delete from sessions where token_hash = $1") {
+		if strings.Contains(op.query, "delete from sessions where token_hash = $1 and user_id = $2") {
 			sawDelete = true
 		}
 	}
