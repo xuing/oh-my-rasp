@@ -421,7 +421,7 @@ func (a *Analytics) detectionLatency(ctx context.Context, query control.Observab
 		SELECT hook, count(), avg(latency_us), toUInt64(quantile(0.50)(latency_us)), toUInt64(quantile(0.95)(latency_us)), max(latency_us)
 		FROM (
 			SELECT hook, JSONExtractUInt(attributes_json, 'latency_us') AS latency_us
-			FROM security_events`+where+` AND JSONHas(attributes_json, 'latency_us')
+			FROM security_events FINAL`+where+` AND JSONHas(attributes_json, 'latency_us')
 		)
 		GROUP BY hook ORDER BY 5 DESC, hook ASC LIMIT `+strconv.Itoa(observabilityRows), args...)
 	if err != nil {
@@ -449,7 +449,7 @@ func (a *Analytics) agentOverhead(ctx context.Context, query control.Observabili
 	rows, err := a.db.QueryContext(ctx, `
 		SELECT agent_id, count(), avg(cpu_overhead_pct), toInt64(avg(memory_overhead_bytes)),
 			max(hook_latency_p95_us), max(rule_eval_p95_us)
-		FROM performance_events`+where+` AND agent_id != ''
+		FROM performance_events FINAL`+where+` AND agent_id != ''
 		GROUP BY agent_id ORDER BY 5 DESC, agent_id ASC LIMIT `+strconv.Itoa(observabilityRows), args...)
 	if err != nil {
 		return nil, err
@@ -478,7 +478,7 @@ func (a *Analytics) maxAgentCPUOverhead(ctx context.Context, query control.Obser
 		SELECT count(), max(agent_avg_cpu)
 		FROM (
 			SELECT avg(cpu_overhead_pct) AS agent_avg_cpu
-			FROM performance_events`+where+` AND agent_id != ''
+			FROM performance_events FINAL`+where+` AND agent_id != ''
 			GROUP BY agent_id
 		)`, args...).Scan(&agentCount, &maxCPU); err != nil {
 		return nil, err
@@ -494,7 +494,7 @@ func (a *Analytics) policyPerformance(ctx context.Context, query control.Observa
 	rows, err := a.db.QueryContext(ctx, `
 		SELECT policy_id, policy_version, count(), avg(cpu_overhead_pct),
 			max(hook_latency_p95_us), max(rule_eval_p95_us)
-		FROM performance_events`+where+` AND policy_id != ''
+		FROM performance_events FINAL`+where+` AND policy_id != ''
 		GROUP BY policy_id, policy_version ORDER BY 5 DESC, policy_id ASC, policy_version ASC LIMIT `+strconv.Itoa(observabilityRows), args...)
 	if err != nil {
 		return nil, err

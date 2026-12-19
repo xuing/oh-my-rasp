@@ -134,10 +134,10 @@ func TestAnalyticsIntegrationTombstoneHidesADataRowThatArrivesAfterIt(t *testing
 			t.Fatalf("expected both late data rows stored behind their tombstones in %s, got %d", table, data)
 		}
 	}
-	if overview, err := analytics.EventOverview(ctx); err != nil {
+	if report, err := analytics.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID}); err != nil {
 		t.Fatal(err)
-	} else if live := countRows(t, ctx, db, `SELECT count() FROM security_events FINAL`); uint64(overview.EventCount) != live {
-		t.Fatalf("expected the overview to count what FINAL shows (%d), got %d", live, overview.EventCount)
+	} else if len(report.DetectionLatency.Items) != 0 {
+		t.Fatalf("expected analytics to read the late rows as FINAL shows them, hidden, got %+v", report.DetectionLatency.Items)
 	}
 
 	for _, table := range []string{"security_events", "hook_events"} {
@@ -192,12 +192,58 @@ func TestAnalyticsIntegrationProjectingAGenerationTwiceLeavesOneEvent(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.AgentOverhead) != 1 || report.AgentOverhead[0].Samples != 1 {
-		t.Fatalf("expected one performance sample for the redelivered event, got %+v", report.AgentOverhead)
+	if items := report.AgentOverhead.Items; len(items) != 1 || items[0].Samples != 1 {
+		t.Fatalf("expected one performance sample for the redelivered event, got %+v", items)
 	}
 	merge(t, ctx, db, "performance_events")
 	if data := dataRows(t, ctx, db, "performance_events", appID); data != 1 {
 		t.Fatalf("expected a merge to keep one row of the generation, got %d", data)
+	}
+}
+
+// Every analytics read of an event table sees what FINAL shows: a
+// redelivered generation counts once, and a delivery that lands after its
+// retraction counts not at all, in each dataset and in the maximum CPU.
+func TestAnalyticsIntegrationObservabilityReadsWhatFinalShows(t *testing.T) {
+	ctx, db := openAnalyticsDB(t)
+	analytics := NewAnalytics(db, time.Now)
+	appID := fmt.Sprintf("app_final_%d", time.Now().UnixNano())
+	performance := func(offset time.Duration, cpu float64) control.ProjectedEvent {
+		event := projectionFixture(appID, "performance", offset)
+		event.PolicyID, event.PolicyVersion = "pol_final", 1
+		event.Attributes = map[string]any{"cpu_overhead_pct": cpu, "hook_latency_p95_us": 90, "rule_eval_p95_us": 40}
+		return event
+	}
+	live := []control.ProjectedEvent{performance(0, 2), projectionFixture(appID, "attack", time.Second)}
+	late := []control.ProjectedEvent{performance(2*time.Second, 90), projectionFixture(appID, "attack", 3*time.Second)}
+	late[1].Attributes = map[string]any{"latency_us": 9000}
+	if err := analytics.RetractEvents(ctx, []control.EventRetraction{retractionOf(late[0]), retractionOf(late[1])}); err != nil {
+		t.Fatal(err)
+	}
+	holdMerges(t, ctx, db, "security_events", "performance_events")
+	for _, batch := range [][]control.ProjectedEvent{live, live, late} {
+		if err := analytics.ProjectEvents(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data := dataRows(t, ctx, db, "performance_events", appID); data != 3 {
+		t.Fatalf("expected two deliveries and a late row stored unmerged, got %d rows", data)
+	}
+	report, err := analytics.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := report.DetectionLatency.Items; len(items) != 1 || items[0].Samples != 1 || items[0].MaxLatencyUS != 10 {
+		t.Fatalf("expected the one live latency sample, got %+v", items)
+	}
+	if items := report.AgentOverhead.Items; len(items) != 1 || items[0].Samples != 1 || items[0].CPUOverheadPCT != 2 {
+		t.Fatalf("expected the one live performance sample per agent, got %+v", items)
+	}
+	if items := report.PolicyPerformance.Items; len(items) != 1 || items[0].Samples != 1 || items[0].CPUOverheadPCT != 2 {
+		t.Fatalf("expected the one live performance sample per policy, got %+v", items)
+	}
+	if cpu := report.MaxAgentCPUOverheadPCT; cpu == nil || *cpu != 2 {
+		t.Fatalf("expected the maximum CPU of the live sample, got %v", cpu)
 	}
 }
 
