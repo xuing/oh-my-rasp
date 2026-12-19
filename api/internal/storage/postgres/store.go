@@ -153,9 +153,10 @@ func (s *Store) WithBootstrapAdmin(email string, password string, name string) (
 
 // EnsureSeedData creates the bootstrap organization, admin, default
 // application and environment the first time the database is initialized, and
-// adds default system settings missing from it on every start. Initialization
-// is recorded in installation_state, so a bootstrap record deleted later is not
-// created again.
+// on every start keys the accounts that have no key (keyAccounts) and adds
+// default system settings missing from it. Initialization is recorded in
+// installation_state, so a bootstrap record deleted later is not created
+// again.
 func (s *Store) EnsureSeedData(ctx context.Context) error {
 	if s.db == nil {
 		return errors.New("database is required")
@@ -179,6 +180,9 @@ func (s *Store) EnsureSeedData(ctx context.Context) error {
 		if err := s.seedInstallation(ctx, tx); err != nil {
 			return err
 		}
+	}
+	if err := keyAccounts(ctx, tx); err != nil {
+		return err
 	}
 	// Defaults have no author: a NULL updated_by keeps a later release's new
 	// setting from depending on the bootstrap admin still existing.
@@ -214,10 +218,10 @@ func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO users (id, organization_id, email, name, password_hash, roles)
-		VALUES ($1, $2, $3, $4, $5, ARRAY['admin', 'security_engineer'])
-		ON CONFLICT (email) DO NOTHING
-	`, defaultAdminID, s.organizationID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
+		INSERT INTO users (id, organization_id, email, account_key, name, password_hash, roles)
+		VALUES ($1, $2, $3, $4, $5, $6, ARRAY['admin', 'security_engineer'])
+		ON CONFLICT (account_key) DO NOTHING
+	`, defaultAdminID, s.organizationID, s.bootstrapAdminEmail, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
 		return err
 	}
 	defaultAppSecret, err := generatedBootstrapSecret()
@@ -385,7 +389,7 @@ var uniqueConflicts = map[string]control.ConflictError{
 	"idx_applications_organization_name_active": control.ErrApplicationNameTaken,
 	"environments_application_id_name_key":      control.ErrEnvironmentNameTaken,
 	"policies_organization_id_name_key":         control.ErrPolicyNameTaken,
-	"users_email_key":                           control.ErrUserEmailTaken,
+	"idx_users_account_key":                     control.ErrUserEmailTaken,
 	"policy_versions_pkey":                      control.ErrPolicyVersionTaken,
 }
 

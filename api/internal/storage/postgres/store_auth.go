@@ -209,11 +209,13 @@ func (s *Store) CreateUser(ctx context.Context, actorID string, input control.Us
 		return control.User{}, err
 	}
 	defer rollback(tx)
+	// A new account's email is its key (control.NormalizeAccountEmail), and
+	// the key's index refuses a second account with it.
 	row := tx.QueryRowContext(ctx, `
-		INSERT INTO users AS u (id, organization_id, email, name, password_hash, roles, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8)
+		INSERT INTO users AS u (id, organization_id, email, account_key, name, password_hash, roles, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9)
 		RETURNING `+entitlements.UserColumns+`
-	`, user.ID, s.organizationID, user.Email, user.Name, string(passwordHash), rolesToPostgresArray(user.Roles), user.CreatedAt.UTC(), user.UpdatedAt.UTC())
+	`, user.ID, s.organizationID, user.Email, user.Email, user.Name, string(passwordHash), rolesToPostgresArray(user.Roles), user.CreatedAt.UTC(), user.UpdatedAt.UTC())
 	created, err := entitlements.ScanUser(row)
 	if err != nil {
 		return control.User{}, mapConstraintError(err)
@@ -335,25 +337,99 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 	return publicUser(updated), nil
 }
 
-// userByAccountKey finds the enabled user whose email has account key key
-// (control.AccountKey). The email column is CITEXT, which finds the row by
-// its index; the key decides, so the identity is control's and not the
-// database's case folding. Every stored email is its own key, except a
-// bootstrap administrator's from before keys were stored, which only
-// trimmed its email: the key of that email is still the one it signs in by.
+// userByAccountKey finds the enabled user whose account key is key
+// (control.AccountKey), by exact equality: the database's case folding has
+// no say in which account an email names.
 func (s *Store) userByAccountKey(ctx context.Context, key string) (control.User, error) {
-	user, err := entitlements.ScanUser(s.db.QueryRowContext(ctx, `
+	return entitlements.ScanUser(s.db.QueryRowContext(ctx, `
 		SELECT `+entitlements.UserColumns+`
 		FROM users u
-		WHERE email = $1 AND disabled_at IS NULL
+		WHERE account_key = $1 AND disabled_at IS NULL
 	`, key))
+}
+
+// keyAccounts stores the account key of every account that has none: those
+// stored before keys were (migration store_account_keys), and any a release
+// from before then has inserted since. The key is control's, which SQL does
+// not compute, so the store keys accounts when it starts, not the migration.
+// Accounts that would share a key are refused, named, and the start fails
+// with none of them keyed: which of them is the account is not the store's to
+// guess. An account whose email names no account keeps no key and cannot sign
+// in.
+func keyAccounts(ctx context.Context, tx *sql.Tx) error {
+	unkeyed, err := unkeyedAccounts(ctx, tx)
+	if err != nil || len(unkeyed) == 0 {
+		return err
+	}
+	// Writers of users wait from here until the keys commit, so the check
+	// below sees every account that holds, or is about to hold, each key.
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	if unkeyed, err = unkeyedAccounts(ctx, tx); err != nil {
+		return err
+	}
+	ids, keys := make([]string, len(unkeyed)), make([]string, len(unkeyed))
+	holders := map[string][]string{}
+	for i, account := range unkeyed {
+		ids[i], keys[i] = account.id, account.key
+		holders[account.key] = append(holders[account.key], account.id+" <"+account.email+">")
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, email, account_key FROM users WHERE account_key = ANY($1::text[]) ORDER BY id`, keys)
 	if err != nil {
-		return control.User{}, err
+		return err
 	}
-	if stored, _ := control.AccountKey(user.Email); stored != key {
-		return control.User{}, sql.ErrNoRows
+	defer rows.Close()
+	for rows.Next() {
+		var id, email, key string
+		if err := rows.Scan(&id, &email, &key); err != nil {
+			return err
+		}
+		holders[key] = append(holders[key], id+" <"+email+">")
 	}
-	return user, nil
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var shared []string
+	for _, key := range keys {
+		if len(holders[key]) > 1 {
+			shared = append(shared, fmt.Sprintf("%q is the key of %s", key, strings.Join(holders[key], ", ")))
+			delete(holders, key)
+		}
+	}
+	if len(shared) > 0 {
+		return fmt.Errorf("accounts share an account key, so no account was keyed: %s; give all but one of each another email, or delete them, and start again", strings.Join(shared, "; "))
+	}
+	_, err = tx.ExecContext(ctx, `
+		UPDATE users AS u SET account_key = k.key
+		FROM unnest($1::text[], $2::text[]) AS k(id, key)
+		WHERE u.id = k.id
+	`, ids, keys)
+	return err
+}
+
+type unkeyedAccount struct{ id, email, key string }
+
+// unkeyedAccounts lists the accounts without a key whose email names an
+// account, with the key it names.
+func unkeyedAccounts(ctx context.Context, tx *sql.Tx) ([]unkeyedAccount, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, email FROM users WHERE account_key IS NULL ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var accounts []unkeyedAccount
+	for rows.Next() {
+		var account unkeyedAccount
+		if err := rows.Scan(&account.id, &account.email); err != nil {
+			return nil, err
+		}
+		if key, ok := control.AccountKey(account.email); ok {
+			account.key = key
+			accounts = append(accounts, account)
+		}
+	}
+	return accounts, rows.Err()
 }
 
 func publicUser(user control.User) control.User {
