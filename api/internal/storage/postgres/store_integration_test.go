@@ -15,25 +15,14 @@ import (
 	vkstore "github.com/ohmyrasp/control-plane/internal/storage/valkey"
 )
 
+// The workflow runs on a schema of its own: it stamps its records with a
+// fixed past clock, and ListAuditLogs returns the newest 500, which other
+// tests' records on a shared database would push its own out of.
 func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open postgres: %v", err)
-	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping postgres: %v", err)
-	}
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
+	db := openScratchDB(t)
+	var err error
 
 	now := func() time.Time { return time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC) }
 	store := must(NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin"))

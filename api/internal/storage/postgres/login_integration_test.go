@@ -130,9 +130,14 @@ func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 // CITEXT match alone would have let it, and the key, not the database's
 // case folding, decides.
 func TestPostgresSignsInABootstrapAdministratorStoredBeforeKeys(t *testing.T) {
-	store, adminID := openSeededStore(t)
+	db := openScratchDB(t)
 	ctx := t.Context()
-	if _, err := store.db.ExecContext(ctx, `UPDATE users SET email = 'Admin@OhMyRasp.Local' WHERE id = $1`, adminID); err != nil {
+	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
+	if err := store.EnsureSeedData(ctx); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	const adminID = "usr_admin"
+	if _, err := db.ExecContext(ctx, `UPDATE users SET email = 'Admin@OhMyRasp.Local' WHERE id = $1`, adminID); err != nil {
 		t.Fatalf("store the email as an older release did: %v", err)
 	}
 	for _, email := range []string{"admin@ohmyrasp.local", "ADMIN@ohmyrasp.local", " Admin@OhMyRasp.Local\n"} {
