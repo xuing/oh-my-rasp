@@ -304,7 +304,7 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 	switch {
 	case status == "delivered":
 		delivery.Status, delivery.DeliveredAt = status, &now
-	case status == "queued" && !s.sendableLocked(delivery):
+	case !s.sendableLocked(delivery):
 		delivery.Status = "cancelled"
 	case status == "queued":
 		retryAt := now.Add(retryAfter)

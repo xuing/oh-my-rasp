@@ -377,8 +377,9 @@ func (s *Store) BeginAlertDispatch(ctx context.Context, workerID string, deliver
 }
 
 // CompleteAlertDelivery records how a send ended, under the same locks as
-// BeginAlertDispatch, so a retry is queued only if the rule's activation did
-// not end meanwhile, and is cancelled otherwise.
+// BeginAlertDispatch, so a send that did not deliver is retried or failed
+// only if the rule's activation did not end meanwhile, and is cancelled
+// otherwise.
 func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (control.AlertDelivery, error) {
 	workerID = strings.TrimSpace(workerID)
 	if workerID == "" {
@@ -399,7 +400,7 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 	}
 	delivery, err := scanAlertDeliveryWithLease(tx.QueryRowContext(ctx, `
 		UPDATE alert_deliveries d
-		SET status = CASE WHEN $4::text = 'queued' AND NOT `+sendableAlertDeliverySQL+` THEN 'cancelled' ELSE $4::text END,
+		SET status = CASE WHEN $4::text = 'delivered' THEN 'delivered' WHEN `+sendableAlertDeliverySQL+` THEN $4::text ELSE 'cancelled' END,
 			attempts = GREATEST(d.attempts, d.attempt_count) + 1,
 			attempt_count = GREATEST(d.attempts, d.attempt_count) + 1,
 			last_error = $5,

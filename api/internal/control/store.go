@@ -76,9 +76,10 @@ type Store interface {
 	// cancelled on the way.
 	BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string, sendWithin time.Duration) error
 	// CompleteAlertDelivery records how a send that began ended: delivered,
-	// failed, or queued for another attempt after retryAfter. A retry whose
-	// rule left the activation that queued it is cancelled instead, with the
-	// attempt's error kept.
+	// failed, or queued for another attempt after retryAfter. A send that did
+	// not deliver after its rule left the activation that queued it is
+	// cancelled instead, neither retried nor failed, with the attempt and its
+	// error kept.
 	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)

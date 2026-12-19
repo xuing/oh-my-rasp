@@ -4280,7 +4280,7 @@ components:
         duration_ms: {type: integer}
     AlertDeliveryStatus:
       type: string
-      description: "cancelled: the rule was disabled or deleted before the notification was sent."
+      description: "cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error."
       enum: [queued, delivered, failed, cancelled]
     AlertDeliveryPage:
       type: object

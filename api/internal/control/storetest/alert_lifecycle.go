@@ -3,10 +3,13 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -167,30 +170,94 @@ func AlertRetryWaitsOnTheStoreClock(t *testing.T, h AlertHarness) {
 	}
 }
 
-// AlertSendThatFailsAfterADisableIsNeverRetried checks the send that was in
-// flight when its rule was disabled: it records its real error, and its
-// failure queues no retry, so nothing is sent once the rule is enabled again.
-func AlertSendThatFailsAfterADisableIsNeverRetried(t *testing.T, h AlertHarness) {
+// AlertSendThatFailsAfterItsActivationEndedIsCancelled checks the send that
+// was in flight when its rule was disabled: whether the worker asks for a
+// retry or gives up, the send ends cancelled with its attempt and its real
+// error, and nothing is sent once the rule is enabled again, even when the
+// rule was enabled again before the send ended.
+func AlertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h AlertHarness) {
 	t.Helper()
+	const reason = "the https target hooks.example.test did not answer in time"
 	store := h.Store
-	f := newAlertFixture(t, h)
-	rule := f.rule(f.app.ID, "Flaky", "true")
-	f.fire("high")
-	id := f.delivery(rule.ID).ID
-	claimAs(t, store, "worker-a", time.Minute)
-	begin(t, store, "worker-a", id)
-	f.disable(rule.ID)
-	got, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "queued", "the target did not answer in time", time.Second)
-	if err != nil || got.Status != "cancelled" || got.Attempts != 1 || got.LastError != "the target did not answer in time" || got.NextAttemptAt != nil {
-		t.Fatalf("the failed send is cancelled, not retried, and keeps its error: %#v %v", got, err)
+	for _, outcome := range []string{"queued", "failed"} {
+		for _, enabledFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, enabled again before it ended: %v", outcome, enabledFirst), func(t *testing.T) {
+				f := newAlertFixture(t, h)
+				rule := f.rule(f.app.ID, "Flaky", "true")
+				f.fire("high")
+				id := f.delivery(rule.ID).ID
+				claimAs(t, store, "worker-a", time.Minute)
+				begin(t, store, "worker-a", id)
+				f.disable(rule.ID)
+				if enabledFirst {
+					f.enable(rule.ID)
+				}
+				got, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, outcome, reason, time.Second)
+				if err != nil || got.Status != "cancelled" || got.Attempts != 1 || got.LastError != reason || got.NextAttemptAt != nil {
+					t.Fatalf("the failed send is cancelled, not retried, and keeps its attempt and error: %#v %v", got, err)
+				}
+				if !enabledFirst {
+					f.enable(rule.ID)
+				}
+				h.Elapse(t, time.Hour)
+				if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
+					t.Fatalf("nothing queued before the disable is sent after enabling: %s", brief(slices.Collect(maps.Values(claimed))))
+				}
+				if got := f.delivery(rule.ID); got.Status != "cancelled" || got.Attempts != 1 || got.LastError != reason {
+					t.Fatalf("the delivery stays cancelled with its attempt and error: %#v", got)
+				}
+			})
+		}
 	}
-	f.enable(rule.ID)
-	h.Elapse(t, time.Hour)
-	if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
-		t.Fatalf("nothing queued before the disable is sent after enabling: %s", brief(slices.Collect(maps.Values(claimed))))
-	}
-	if got := f.delivery(rule.ID); got.Status != "cancelled" || got.LastError != "the target did not answer in time" {
-		t.Fatalf("the delivery stays cancelled with its error: %#v", got)
+}
+
+// AlertWorkerFailureAfterADisableEndsCancelled runs the delivery worker
+// against a webhook that answers only after the rule was disabled. A failure
+// the worker gives up on at once (HTTP 400) and one on the last attempt it
+// allows (HTTP 503) both end cancelled, with the attempt and its error.
+func AlertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h AlertHarness) {
+	t.Helper()
+	for name, answer := range map[string]int{"a permanent failure": http.StatusBadRequest, "the last allowed attempt": http.StatusServiceUnavailable} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newAlertFixture(t, h)
+			var once sync.Once
+			reached, release := make(chan struct{}), make(chan struct{})
+			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				once.Do(func() { close(reached) })
+				<-release
+				w.WriteHeader(answer)
+			}))
+			defer webhook.Close()
+			rule, err := h.Store.CreateAlertRule(ctx, h.Actor, control.AlertRule{
+				ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.fire("high")
+			worker := httpapi.NewAlertDeliveryWorker(h.Store, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true, MaxAttempts: 1})
+			done := make(chan error, 1)
+			go func() {
+				_, err := worker.ProcessOnce(ctx)
+				done <- err
+			}()
+			select {
+			case <-reached:
+			case <-time.After(10 * time.Second):
+				close(release)
+				t.Fatal("the worker never reached the webhook")
+			}
+			f.disable(rule.ID)
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			want := fmt.Sprintf("the http target %s answered HTTP %d", strings.TrimPrefix(webhook.URL, "http://"), answer)
+			if got := f.delivery(rule.ID); got.Status != "cancelled" || got.Attempts != 1 || got.LastError != want {
+				t.Fatalf("the send ends cancelled with its attempt and error %q: %#v", want, got)
+			}
+		})
 	}
 }
 

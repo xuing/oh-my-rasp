@@ -1321,7 +1321,7 @@ type AlertDelivery struct {
 	LastErrorWithheld *bool                 `json:"last_error_withheld,omitempty"`
 	Severity          VulnerabilitySeverity `json:"severity"`
 
-	// Status cancelled: the rule was disabled or deleted before the notification was sent.
+	// Status cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error.
 	Status AlertDeliveryStatus `json:"status"`
 
 	// Target Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an organization-wide rule needs access to every application). Everyone else gets scheme://host/….
@@ -1334,7 +1334,7 @@ type AlertDeliveryPage struct {
 	NextCursor *string         `json:"next_cursor,omitempty"`
 }
 
-// AlertDeliveryStatus cancelled: the rule was disabled or deleted before the notification was sent.
+// AlertDeliveryStatus cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error.
 type AlertDeliveryStatus string
 
 // AlertEventType defines model for AlertEventType.
@@ -1358,7 +1358,7 @@ type AlertRule struct {
 	LastDelivery *struct {
 		At time.Time `json:"at"`
 
-		// Status cancelled: the rule was disabled or deleted before the notification was sent.
+		// Status cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error.
 		Status AlertDeliveryStatus `json:"status"`
 	} `json:"last_delivery,omitempty"`
 	Name string `json:"name"`
