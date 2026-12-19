@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -31,6 +32,17 @@ func (s *MemoryStore) IngestEvent(_ context.Context, event SecurityEvent) (Secur
 		}
 	}
 	return event, nil
+}
+
+// ValidateReportedPolicyVersion refuses, at pointer, a policy version an
+// agent reports that no store can hold: every table that holds a policy
+// version stores it as a PostgreSQL INTEGER, 32 bits, while the agent
+// contract reads it into a Go int.
+func ValidateReportedPolicyVersion(pointer string, version int) error {
+	if version < math.MinInt32 || version > math.MaxInt32 {
+		return InvalidField(pointer, FieldOutOfRange, fmt.Sprintf("must be between %d and %d", math.MinInt32, math.MaxInt32))
+	}
+	return nil
 }
 
 // ScopedBatchEventID derives a deterministic storage ID scoped to

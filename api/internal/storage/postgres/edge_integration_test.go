@@ -272,3 +272,51 @@ func decodeFields(body []byte) (string, [][2]string) {
 	}
 	return got.Error, fields
 }
+
+// A policy version an agent reports is stored as a PostgreSQL INTEGER, so
+// one outside its 32 bits is refused before any store sees it, alike on
+// both stores, in the agent contract's own shapes: a single report answers
+// a field error, a batch rejects the item and keeps the others, and a rule
+// overhead report refuses the sample. The largest INTEGER is stored.
+func TestAgentPolicyVersionsFitTheirStorage(t *testing.T) {
+	onBothStores(t, func(t *testing.T, f edgeFixture) {
+		ids := `"application_id":"` + f.app.ID + `","environment_id":"` + f.environmentID + `","agent_id":"` + f.agentID + `"`
+		event := func(version string) string {
+			return `{` + ids + `,"severity":"high","message":"m","policy_version":` + version + `}`
+		}
+		outOfRange := map[string]any{"path": "/policy_version", "code": "out_of_range", "message": "must be between -2147483648 and 2147483647"}
+		for _, tc := range []struct {
+			name, target, body string
+			status             int
+			want               map[string]any
+		}{
+			{"a single report over INTEGER", "/api/v1/events/attack", event("2147483648"), 400,
+				map[string]any{"error": "invalid_request", "message": "policy_version must be between -2147483648 and 2147483647.", "fields": []any{outOfRange}}},
+			{"a single report under INTEGER", "/api/v1/events/error", event("-2147483649"), 400,
+				map[string]any{"error": "invalid_request", "message": "policy_version must be between -2147483648 and 2147483647.", "fields": []any{outOfRange}}},
+			{"a batch item over INTEGER", "/api/v1/events/batch",
+				`{` + ids + `,"events":[{"client_event_id":"fits","type":"attack","severity":"high","message":"m","policy_version":2147483647},{"client_event_id":"over","type":"attack","severity":"high","message":"m","policy_version":2147483648}]}`, 202,
+				map[string]any{"accepted": float64(1), "deduplicated": float64(0), "rejected": []any{map[string]any{
+					"index": float64(1), "client_event_id": "over", "code": "invalid_policy_version", "message": "policy_version must be between -2147483648 and 2147483647.",
+				}}}},
+			{"a rule overhead sample over INTEGER", "/api/v1/telemetry/rule-overhead",
+				`{` + ids + `,"samples":[{"rule_id":"r","hook":"sql","executions":1,"policy_version":4294967297}]}`, 400,
+				map[string]any{"error": "invalid_request", "message": "samples.0.policy_version must be between -2147483648 and 2147483647.", "fields": []any{
+					map[string]any{"path": "/samples/0/policy_version", "code": "out_of_range", "message": "must be between -2147483648 and 2147483647"},
+				}}},
+		} {
+			rec := f.serve(http.MethodPost, tc.target, f.agentHeaders(f.app.Secret), tc.body)
+			var got map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != tc.status || err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s: expected %d %v, got %d: %s", tc.name, tc.status, tc.want, rec.Code, rec.Body.String())
+			}
+		}
+		stored := f.serve(http.MethodPost, "/api/v1/events/hook", f.agentHeaders(f.app.Secret), event("2147483647"))
+		var ingested struct {
+			PolicyVersion int `json:"policy_version"`
+		}
+		if err := json.Unmarshal(stored.Body.Bytes(), &ingested); stored.Code != http.StatusAccepted || err != nil || ingested.PolicyVersion != 2147483647 {
+			t.Errorf("the largest INTEGER: expected it stored, got %d: %s", stored.Code, stored.Body.String())
+		}
+	})
+}

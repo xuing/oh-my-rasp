@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,6 +133,12 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 			rejectItem(idx, clientID, "missing_message", "message is required")
 			continue
 		}
+		if item.PolicyVersion != nil {
+			if err := control.ValidateReportedPolicyVersion("/policy_version", *item.PolicyVersion); err != nil {
+				rejectItem(idx, clientID, "invalid_policy_version", sentence(err.Error()))
+				continue
+			}
+		}
 		ev := control.SecurityEvent{
 			ID:            clientID,
 			Type:          eventType,
@@ -213,6 +220,9 @@ func (s *strictServer) ingestEvent(ctx context.Context, appID string, appSecret 
 	if err := s.authorizeAgentReport(ctx, appID, appSecret, input.ApplicationID, input.EnvironmentID, input.AgentID); err != nil {
 		return generated.IngestedEvent{}, err
 	}
+	if err := control.ValidateReportedPolicyVersion("/policy_version", input.PolicyVersion); err != nil {
+		return generated.IngestedEvent{}, err
+	}
 	event, err := s.server.store.IngestEvent(ctx, input)
 	if err != nil {
 		return generated.IngestedEvent{}, err
@@ -239,11 +249,16 @@ func (s *strictServer) IngestRuleOverhead(ctx context.Context, request generated
 	}
 
 	samples := make([]control.RuleOverheadSample, 0, len(body.Samples))
-	for _, sample := range body.Samples {
+	for i, sample := range body.Samples {
 		ruleID := strings.TrimSpace(sample.RuleId)
 		hook := strings.TrimSpace(sample.Hook)
 		if ruleID == "" || hook == "" || sample.Executions < 0 {
 			return nil, fmt.Errorf("%w: rule_id, hook, and non-negative executions are required", control.ErrInvalid)
+		}
+		if sample.PolicyVersion != nil {
+			if err := control.ValidateReportedPolicyVersion("/samples/"+strconv.Itoa(i)+"/policy_version", *sample.PolicyVersion); err != nil {
+				return nil, err
+			}
 		}
 		out := control.RuleOverheadSample{
 			BucketStart:   timeFromPointer(sample.BucketStart),
