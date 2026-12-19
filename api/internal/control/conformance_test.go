@@ -15,3 +15,7 @@ func TestMemoryStoreRejectsDuplicateNames(t *testing.T) {
 func TestMemoryStoreListsApplicationsWithoutSecrets(t *testing.T) {
 	storetest.ApplicationListOmitsSecrets(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
+	storetest.AgentRegistrationNeedsEnvironment(t, control.NewMemoryStore(time.Now), "usr_admin")
+}

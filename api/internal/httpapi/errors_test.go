@@ -234,6 +234,18 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	}
 }
 
+func TestAgentRegistrationRequiresAnEnvironment(t *testing.T) {
+	client := newTestClient(t)
+	missing := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", defaultAppHeaders(), map[string]any{"hostname": "worker-1", "version": "1.0.0"})
+	assertErrorBody(t, missing, http.StatusBadRequest, map[string]any{
+		"error":   "invalid_request",
+		"message": "environment_id is required.",
+		"fields":  []any{map[string]any{"path": "/environment_id", "code": "required", "message": "is required"}},
+	})
+	unknown := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", defaultAppHeaders(), map[string]any{"environment_id": "env_missing", "hostname": "worker-1", "version": "1.0.0"})
+	assertErrorBody(t, unknown, http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
+}
+
 // assertErrorBody checks the status and the complete error body, so an extra
 // member (such as the retired string "status") fails the test.
 func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, status int, want map[string]any) {

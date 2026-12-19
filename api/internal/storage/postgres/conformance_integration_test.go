@@ -15,3 +15,8 @@ func TestPostgresStoreListsApplicationsWithoutSecrets(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.ApplicationListOmitsSecrets(t, store, adminID)
 }
+
+func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.AgentRegistrationNeedsEnvironment(t, store, adminID)
+}

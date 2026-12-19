@@ -179,6 +179,9 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	if storedSecretHash != hashSecret(appSecret) {
 		return control.Agent{}, control.ErrUnauthorized
 	}
+	if err := control.ValidateAgentRegistration(input); err != nil {
+		return control.Agent{}, err
+	}
 	var envPolicyID string
 	var envPolicyVersion int
 	if err := s.db.QueryRowContext(ctx, `

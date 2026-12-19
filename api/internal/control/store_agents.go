@@ -108,12 +108,25 @@ func (s *MemoryStore) DeleteAgents(_ context.Context, actorID string, agentIDs [
 	return AgentBatchOperationReport{IDs: deleted, Count: len(deleted)}, nil
 }
 
+// ValidateAgentRegistration checks what a registration must name before a
+// store looks anything up. An environment that does not exist is not
+// invalid input; the store answers ErrNotFound for it.
+func ValidateAgentRegistration(input Agent) error {
+	if strings.TrimSpace(input.EnvironmentID) == "" {
+		return InvalidField("/environment_id", FieldRequired, "is required")
+	}
+	return nil
+}
+
 func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret string, input Agent) (Agent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	app, ok := s.applications[appID]
 	if !ok || app.Secret != appSecret {
 		return Agent{}, ErrUnauthorized
+	}
+	if err := ValidateAgentRegistration(input); err != nil {
+		return Agent{}, err
 	}
 	env, ok := s.environments[input.EnvironmentID]
 	if !ok || env.ApplicationID != appID {
