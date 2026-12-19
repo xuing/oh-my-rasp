@@ -217,6 +217,8 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 		{"email": "leaver@example.test", "password": testUserPassword},
 		{"email": "", "password": "change-me"},
 		{"email": "not an email", "password": "change-me"},
+		{"email": "admin@ohmyrasp.local\u0000", "password": "change-me"},
+		{"email": "bad\u001bemail", "password": "change-me"},
 	} {
 		before := store.logins
 		rec := client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, credentials)

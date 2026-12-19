@@ -48,6 +48,9 @@ func TestPostgresLoginAnswersEveryBadCredentialAlike(t *testing.T) {
 		{"unknown email", control.NewID("nobody") + "@example.test", "analyst-password"},
 		{"wrong password", "admin@ohmyrasp.local", "not-the-password"},
 		{"disabled user", analyst.Email, "analyst-password"},
+		{"email with a NUL", "admin@ohmyrasp.local\x00", "change-me"},
+		{"email with a control character", "bad\x1bemail", "analyst-password"},
+		{"email that is not UTF-8", "bad\xffemail", "analyst-password"},
 	} {
 		if _, _, err := store.Login(ctx, tc.email, tc.password); err != control.ErrInvalidCredentials {
 			t.Errorf("%s: expected ErrInvalidCredentials, got %v", tc.name, err)

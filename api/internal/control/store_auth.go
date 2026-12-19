@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -26,18 +28,31 @@ type OperatorStore interface {
 // response time does not reveal which emails exist.
 const DummyPasswordHash = "$2b$10$/CHaTReo9tJyit919fhz5Octbyggnip1NsNnsJ4DaP.HrFtCb52xq"
 
+// LoginEmail is the email a sign-in looks up, trimmed; ok is false when it
+// cannot name an account. Control characters (NUL included) and invalid UTF-8
+// never can, and Postgres refuses them as text, so a sign-in answers them like
+// an unknown email without looking them up.
+func LoginEmail(raw string) (email string, ok bool) {
+	email = strings.TrimSpace(raw)
+	if !utf8.ValidString(email) || strings.ContainsFunc(email, unicode.IsControl) {
+		return "", false
+	}
+	return email, true
+}
+
 func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
-	email = strings.TrimSpace(email)
 	var verified User
 	found := false
-	s.mu.RLock()
-	for _, user := range s.users {
-		if strings.EqualFold(user.Email, email) && user.DisabledAt == nil {
-			verified, found = user, true
-			break
+	if email, ok := LoginEmail(email); ok {
+		s.mu.RLock()
+		for _, user := range s.users {
+			if strings.EqualFold(user.Email, email) && user.DisabledAt == nil {
+				verified, found = user, true
+				break
+			}
 		}
+		s.mu.RUnlock()
 	}
-	s.mu.RUnlock()
 	hash := DummyPasswordHash
 	if found {
 		hash = verified.PasswordHash

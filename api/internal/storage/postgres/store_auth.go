@@ -15,10 +15,14 @@ import (
 )
 
 func (s *Store) Login(ctx context.Context, email string, password string) (control.Session, control.User, error) {
-	verified, err := s.userByEmail(ctx, email)
-	found := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return control.Session{}, control.User{}, err
+	var verified control.User
+	found := false
+	if email, ok := control.LoginEmail(email); ok {
+		user, err := s.userByEmail(ctx, email)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return control.Session{}, control.User{}, err
+		}
+		verified, found = user, err == nil
 	}
 	hash := control.DummyPasswordHash
 	if found {
@@ -337,7 +341,7 @@ func (s *Store) userByEmail(ctx context.Context, email string) (control.User, er
 		SELECT `+entitlements.UserColumns+`
 		FROM users u
 		WHERE email = $1 AND disabled_at IS NULL
-	`, strings.TrimSpace(email))
+	`, email)
 	return entitlements.ScanUser(row)
 }
 
