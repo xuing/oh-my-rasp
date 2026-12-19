@@ -1,103 +1,88 @@
-# Web 控制台
+# 控制台
 
 **语言：** [English](console.md) | 简体中文
 
-`console/` 目录包含 OhMyRasp 控制平面的 Web 前端。它是一个单页 React 应用，与 Go 控制平面 API 同源提供服务。
+`console/` 目录是 OhMyRASP 控制平面的 Web 控制台：一个与 Go 控制平面 API 同源部署的 React 单页应用。它只通过由 [api/api/openapi.yaml](../api/api/openapi.yaml) 生成的客户端访问 API，因此控制台与服务端共用同一份契约。
 
 ## 技术栈
 
-具体版本固定在 `console/package.json` 和 `console/Dockerfile` 中：
+版本固定在 `console/package.json` 和 `console/Dockerfile` 中：
 
 | 层次 | 依赖包 |
 |---|---|
-| 运行时要求 | Node.js（版本范围见 `engines.node`；Node Alpine 镜像标签见 `console/Dockerfile`） |
+| 运行环境要求 | Node.js（范围见 `engines.node`；Node Alpine 镜像标签见 `console/Dockerfile`） |
 | UI 框架 | `react`、`react-dom` |
-| 类型检查 | `typescript` 与 `@typescript/native`（别名定义在 `package.json` 中） |
+| 类型检查 | `typescript` 和 `@typescript/native`（别名定义在 `package.json` 中） |
 | 构建工具 | `vite`（`@vitejs/plugin-react`） |
-| 路由 | `@tanstack/react-router` |
+| 路由 | `@tanstack/react-router`，文件路由位于 `src/routes/` |
 | 数据获取 | `@tanstack/react-query` |
-| 样式 | `tailwindcss`、`@tailwindcss/vite`（`src/styles.css` 中的 CSS-first `@theme`） |
-| 动画与图标 | `motion`、`lucide-react` |
-| E2E 测试 | `@playwright/test` |
-| 国际化（i18n） | 内置 `useT()` / `translate()`（`en`、`zh`、`ja`），由 `scripts/i18n-coverage.ts` 校验 |
+| API 客户端 | `@hey-api/openapi-ts`：类型化 SDK、查询辅助函数和 zod 响应校验，生成在 `src/api/gen/` |
+| 表单与校验 | `react-hook-form`、`zod` |
+| 组件 | Radix 基础组件、`cmdk`、`sonner`、`lucide-react` |
+| 样式 | `tailwindcss`、`@tailwindcss/vite`（主题 token 在 `src/styles.css`） |
+| 测试 | `node --test` 单元测试；`@playwright/test` 实况测试 |
 
-## 导航、作用域与错误处理
+## 导航、作用域与访问控制
 
-- **以应用为中心的作用域**：`src/lib/app-context.ts` 在刷新间持久化当前选中的 `applicationId` 与可选的 `environmentId`，保证各视图始终限定在单个应用范围内。
-- **按路由懒加载与错误边界**：`src/router.tsx` 将每个路由拆分为独立 chunk，并用 `RootErrorBoundary` 包裹根路由，避免异常的 API 返回或渲染错误导致整个页面白屏。
-- **角色守卫**：`appLayout` 下的路由都需要会话令牌（`authToken()`）；`/access` 额外要求 `isPrivileged()`（即 `src/lib/session.ts` 中的 `admin` 或 `security_engineer`）。
-- **多语言与主题**：以英文原文为键的翻译表位于 `src/i18n/messages.ts`（含 `zh` 和 `ja`），深色/浅色 CSS 变量定义在 `src/styles.css`（`@theme` 默认深色，`:root.light` 覆盖浅色）。全部贡献规范见 [`../console/CONVENTIONS.md`](../console/CONVENTIONS.md)。
+- **应用页面**位于 `/apps/<应用 ID>/` 下。顶栏切换应用，在支持的页面上还能限定到某个环境。`/` 会打开你上次使用的应用。
+- **组织页面**（策略、告警、应用）和**管理页面**（用户、审计、系统）与之并列。侧边栏和命令菜单（Ctrl+K 或 ⌘K）只列出你的权限允许的页面；打开无权使用的页面会显示“未找到”，与 API 的回应一致。
+- **URL 保存视图**：筛选条件、标签页和打开的详情面板都是查询参数，刷新或分享链接看到的内容相同。
+- **错误提示**根据 API 返回的 `code` 用读者的语言表述，字段错误显示在对应输入框旁。若他人先修改了同一对象（`expected_revision` 返回 HTTP 409），页面会说明情况并加载最新状态。
+- **语言与主题**：English、简体中文和日本語；浅色、深色或跟随系统。两者都在用户菜单和命令菜单中。
 
-## 页面列表
+## 页面
 
-路由定义在 `console/src/router.tsx`，导航链接位于 `console/src/components/shell.tsx`：
+| 页面 | 路径 | 说明 |
+|---|---|---|
+| 概览 | `/apps/<id>/overview` | 应用遭受的攻击及其实例的健康状况，可查看整个应用或单个环境。 |
+| 威胁 | `/apps/<id>/threats` | 按时间倒序的安全事件，支持分面筛选、事件详情、案例导出，以及通过回收站删除、恢复和彻底清除。 |
+| 实例 | `/apps/<id>/instances` | 运行探针的主机及其状态、版本和生效策略；别名、忽略和删除；如何接入新实例。 |
+| 防护 | `/apps/<id>/protection` | 应用或单个环境的生效策略，支持分配、灰度发布、取消分配和从历史恢复；加固、白名单、钩子和决策模型设置，并显示各项继承自哪里。 |
+| 软件 | `/apps/<id>/software` | 实例加载的依赖，含漏洞和已知被利用的汇总以及 CSV 导出；基线检查结果。 |
+| 可观测性 | `/apps/<id>/observability` | 来自探针遥测的钩子延迟、单实例开销和策略版本性能。 |
+| 设置 | `/apps/<id>/settings` | 名称和描述、环境、应用密钥、删除应用。 |
+| 策略 | `/policies`、`/policies/<id>` | 策略及其版本；草稿编辑器可校验规则、用已记录事件测试规则并分配结果。 |
+| 告警 | `/alerts` | 面向整个组织或单个应用的 Webhook 规则，含条件和测试发送；投递记录。 |
+| 应用 | `/applications` | 你可见的应用，以及新建应用。 |
+| 用户 | `/admin/users` | 账号、角色和应用访问范围；重置密码、停用和删除。需要 `users:read`。 |
+| 审计 | `/admin/audit` | 谁修改了什么，可筛选并导出为 CSV。需要 `audit_logs:read`。 |
+| 系统 | `/admin/system` | API 公开地址、探针最低版本、当前运行版本，以及预览后删除旧数据。需要 `system:manage`。 |
+| 登录 | `/login` | 邮箱和密码，可切换语言和主题。 |
 
-| 页面 | 路径 | 路由模块 | 说明 |
-|---|---|---|---|
-| 总览（Overview） | `/` | `src/routes/overview.tsx` | 所选应用的实时安全态势：威胁趋势、实例健康汇总与攻击类型分布。 |
-| 威胁（Threats） | `/threats` | `src/routes/threats.tsx` | 攻击、hook 错误与崩溃事件时间线，支持作用域/严重程度/hook/时间筛选以及事件回收站（软删除、恢复、彻底清理）。 |
-| 应用（Applications） | `/applications` | `src/routes/applications.tsx` | 应用与环境清单、注册信息以及应用密钥轮换。 |
-| 实例（Instances） | `/instances` | `src/routes/instances.tsx` | 在线 Agent 实例列表、Agent 接入与注册、版本漂移视图以及别名/忽略/删除生命周期控制。 |
-| 策略（Policies） | `/policies` | `src/routes/policies.tsx` | 策略集创建、规则校验、基于历史事件的规则模拟、草稿编辑、版本发布、灰度放量与回滚。 |
-| 防护配置（Protection Config） | `/protection` | `src/routes/protection.tsx` | 按应用配置的白名单、加固模式、可选语义决策模型（`protection.decision_model`）、依赖漏洞阈值、数据保留控制与维护清理。 |
-| 软件与基线（Software & Posture） | `/software` | `src/routes/software.tsx` | Agent 上报的依赖清单（包路径、许可证、CVE）以及配置基线风险项。 |
-| 可观测性（Observability） | `/observability` | `src/routes/observability.tsx` | Hook 延迟分位数、单 Agent 开销以及按策略版本统计的性能报告。 |
-| 访问与审计（Access & Audit） | `/access` | `src/routes/access.tsx` | 仅限 `admin` 和 `security_engineer` 角色：用户管理、RBAC 角色、告警规则、告警投递记录、审计日志、系统设置与版本状态。 |
-| 登录（Login） | `/login` | `src/routes/login.tsx` | 会话认证，附带主题与语言切换。 |
-
-旧版 URL 路径（`/dashboard`、`/events`、`/agents`、`/dependencies`、`/safe/dependency`、`/safe/baseline`、`/algorithm`、`/safe/recycleBin`、`/maintain/whitelist`、`/algorithm/hardening`、`/algorithm/alarm`、`/platform`、`/log/audit`、`/settings/panel`、`/settings/alarm`、`/settings/systemInfo`、`/settings/poolVersion`、`/settings/version`）会通过 `src/router.tsx` 中的 `aliasRedirect` 重定向到当前路由树。
+旧版控制台的路径（`/threats`、`/instances`、`/software`、`/protection`、`/observability`、`/access`）会一次性重定向到新位置，作用于你上次使用的应用。
 
 ## 本地开发
 
-在 `console/` 目录下执行（Node.js 版本需满足 `console/package.json` 的 `engines.node`）：
+在 `console/` 目录下运行（Node.js 版本范围见 `console/package.json` 的 `engines.node`）：
 
 ```bash
 npm ci
 npm run dev
 ```
 
-按 `console/vite.config.ts` 的配置，`npm run dev` 监听 `0.0.0.0:5273`（`strictPort: true`、`allowedHosts: true`），并将 `/api`、`/healthz`、`/readyz`、`/v1/version` 和 `/metrics` 代理到 `VITE_API_TARGET`（默认 `http://localhost:18090`）。如需指向其他 API 地址：
+`npm run dev` 在 `http://127.0.0.1:5273` 提供服务，并将 `/api` 代理到 `VITE_API_TARGET`（默认 `http://127.0.0.1:18090`）。它只监听回环地址；如需对外暴露，请显式设置 `VITE_HOST=0.0.0.0`。指向其他 API 地址：
 
 ```bash
 VITE_API_TARGET=http://127.0.0.1:18090 npm run dev
 ```
 
-在本地预览生产构建产物：
+修改 `api/api/openapi.yaml` 或新增路由文件后，重新生成客户端和路由树：
 
 ```bash
-npm run preview
+npm run gen
 ```
 
-## 验证命令
-
-`console/package.json` 中的全部脚本：
+## 验证
 
 ```bash
-# 检查 zh/ja 翻译完整性与带引号的 t("...") 覆盖率
-npm run i18n:check
-
-# ESLint（src/**/*.{ts,tsx} + scripts）
-npm run lint
-
-# TypeScript 项目类型检查（不产出文件）
-npm run typecheck
-
-# i18n 检查 + tsc -b + Vite 生产构建到 dist/
-npm run build
-
-# 基于 Mock API 的 Playwright E2E 测试（在 http://127.0.0.1:5273 启动开发服务器）
-npx playwright install chromium   # 仅首次需要
-npm run test:e2e
-
-# 完整本地验证（i18n:check && lint && typecheck && test:e2e）
-npm test
-
-# 针对运行中 Compose 栈的实时 Playwright E2E 冒烟测试
-# 从 OHMYRASP_E2E_ADMIN_PASSWORD 或 ../.env 读取凭据
-npm run test:e2e:live
+npm test            # 生成代码是否最新、Prettier、ESLint 与主题类名检查、类型检查、单元测试
+npm run build       # 类型检查并生产构建到 dist/
+npm run test:live   # 针对运行中的部署运行 Playwright（见下文）
 ```
 
-`playwright.config.ts` 会排除 `live-console.spec.ts`，针对 `http://127.0.0.1:5273` 运行 Mock 浏览器流程。`playwright.live.config.ts` 则针对 `OHMYRASP_E2E_LIVE_URL`（默认 `http://127.0.0.1:18091`）运行 `e2e/live-console.spec.ts`。
+`npm run test:live` 使用 Chromium 驱动运行中部署的控制台（首次运行前执行 `npx playwright install chromium`）。目标地址为 `http://127.0.0.1:18091` 或 `OHMYRASP_E2E_LIVE_URL`，以 `OHMYRASP_E2E_ADMIN_EMAIL` / `OHMYRASP_E2E_ADMIN_PASSWORD` 登录，未设置时使用环境变量或根目录 `.env` 中的引导管理员。测试开始前，它通过生成的客户端创建一个名称带有本次运行标记的应用；结束后删除所有带该标记的对象。控制台报错、页面未捕获异常或 5xx 响应都会使测试失败；违反契约的响应也会，因为控制台会将其记录为错误。CI 在 [control.yml](../.github/workflows/control.yml) 的 `compose-smoke` 任务中运行该套件。
+
+检查无法覆盖的贡献规则见 [console/CONVENTIONS.md](../console/CONVENTIONS.md)（英文）。
 
 ## 容器与 Nginx 代理
 
@@ -113,20 +98,21 @@ npm run test:e2e:live
 ```text
 console/
   src/
-    components/  UI 基础组件、SVG 图表、框架外壳与顶栏切换器、页面辅助组件、toast
-    i18n/        useT()、translate()、zh/ja 文案表
-    lib/         API 客户端与类型、会话存储、应用作用域、查询、主题、格式化工具
-    routes/      按路由懒加载的页面组件
-    router.tsx   带登录守卫的路由树、RootErrorBoundary、旧路径别名重定向
-    main.tsx     QueryClient 与 Router 提供者
-    styles.css   Tailwind v4 @theme 深色变量与 :root.light 浅色覆盖
-  e2e/           Playwright Mock 测试（console.spec.ts）与实机测试（live-console.spec.ts）
-  scripts/       i18n-coverage.ts
+    api/         生成的客户端（gen/）、错误文案、查询失效、调用者权限
+    features/    每个页面一个目录：组件、纯逻辑模块及其单元测试
+    routes/      文件路由：查询参数 schema、权限守卫、各路径渲染的页面
+    shell/       侧边栏、顶栏、应用切换器、命令菜单、用户菜单
+    ui/          不依赖 API 的基础组件：表格、面板、对话框、表单字段、图表
+    i18n/        文案目录（en 为源，zh 和 ja 必须符合其类型）与格式化函数
+    lib/         会话、存储、主题、表单辅助、时间范围
+    styles.css   浅色与深色的 Tailwind 主题 token
+  nginx/         容器配置模板与安全头
+  scripts/       路由生成、生成代码检查、主题类名检查、单元测试解析器
 ```
 
 ## 相关文档
 
-- [Console Conventions](../console/CONVENTIONS.md)：强制的 i18n 与语义主题规范（英文）
+- [Console Conventions](../console/CONVENTIONS.md)：`console/` 中数据、表单、文案和样式的做法（英文）
 - [系统架构](architecture.zh-CN.md)：控制台如何对接 Go API 与存储层
 - [API Reference](api-reference.md)：控制台调用的 REST 接口说明（英文）
 - [快速上手](getting-started.zh-CN.md)：在本地启动完整服务栈

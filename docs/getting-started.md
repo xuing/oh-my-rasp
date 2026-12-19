@@ -358,20 +358,11 @@ Console (`console/`):
 
 ```bash
 cd console
-npm run build   # runs i18n:check, tsc -b, and vite build
-npm test        # runs i18n:check, lint, typecheck, and test:e2e
+npm test        # generated code, formatting, lint, typecheck, unit tests
+npm run build   # production build into dist/
 ```
 
-Playwright end-to-end tests require Chromium (`npx playwright install chromium` on first run):
-
-```bash
-cd console
-npx playwright install chromium
-npm run test:e2e       # mocked API tests on http://127.0.0.1:5273
-npm run test:e2e:live  # live Compose tests against http://127.0.0.1:18091
-```
-
-`test:e2e:live` reads admin credentials from `OHMYRASP_E2E_ADMIN_PASSWORD` / `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` (or the root `.env` file).
+The live browser suite runs against the Compose stack; [the console guide](console.md#verification) says how.
 
 Java agent (`java-agent/`, requires `JAVA_HOME` pointing to JDK 25 and the Gradle version from Prerequisites):
 

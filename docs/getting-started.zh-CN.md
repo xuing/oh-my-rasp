@@ -357,20 +357,11 @@ go test ./...
 
 ```bash
 cd console
-npm run build   # 运行 i18n:check、tsc -b 与 vite build
-npm test        # 运行 i18n:check、lint、typecheck 与 test:e2e
+npm test        # 生成代码、格式、lint、类型检查、单元测试
+npm run build   # 生产构建到 dist/
 ```
 
-Playwright 端到端测试需要 Chromium（首次运行执行 `npx playwright install chromium`）：
-
-```bash
-cd console
-npx playwright install chromium
-npm run test:e2e       # 针对 http://127.0.0.1:5273 的 Mock API 测试
-npm run test:e2e:live  # 针对 http://127.0.0.1:18091 的实时 Compose 测试
-```
-
-`test:e2e:live` 从 `OHMYRASP_E2E_ADMIN_PASSWORD` / `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`（或根目录 `.env` 文件）读取管理员凭据。
+实况浏览器测试针对 Compose 部署运行，用法见[控制台文档](console.zh-CN.md#验证)。
 
 Java agent（`java-agent/`，需要 `JAVA_HOME` 指向 JDK 25 且 Gradle 版本与“环境准备”一致）：
 
