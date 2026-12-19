@@ -40,7 +40,8 @@ export const queryClient: QueryClient = new QueryClient({
       retry: (failures, error) => !isClientError(error) && failures < 2,
       refetchOnWindowFocus: true,
     },
-    mutations: { retry: false },
+    // A write's answer can hold a secret or a session token: once the screen that showed it lets go, nothing keeps it.
+    mutations: { retry: false, gcTime: 0 },
   },
 });
 

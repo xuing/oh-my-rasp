@@ -28,18 +28,61 @@ const errorPlaces: ErrorPlaces = {
   "/environments/#/kind": "environments.#.kind",
 };
 
-export function CreateApplicationDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function CreateApplicationDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => unknown }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <CreateApplicationForm close={() => onOpenChange(false)} />
+      <CreateApplication close={() => onOpenChange(false)} />
     </Dialog>
   );
 }
 
-function CreateApplicationForm({ close }: { close: () => void }) {
+/** The form, then, once the application exists, its secret: the form and its unsaved-edits guard are gone by then. */
+function CreateApplication({ close }: { close: () => unknown }) {
+  const [created, setCreated] = useState<ApplicationCreated | null>(null);
+  return created ? <CreatedApplication created={created} close={close} /> : <CreateApplicationForm onCreated={setCreated} close={close} />;
+}
+
+/** The secret is shown once: leaving any way but these two buttons asks first. */
+function CreatedApplication({ created, close }: { created: ApplicationCreated; close: () => unknown }) {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const [created, setCreated] = useState<ApplicationCreated | null>(null);
+  const revealed = useDiscardGuard(true, {
+    title: t.applications.secretLeaveTitle,
+    description: t.applications.secretLeaveBody,
+    confirmLabel: t.applications.secretLeave,
+  });
+  return (
+    <>
+      <DialogContent
+        dismissible={false}
+        className="max-w-2xl"
+        title={t.applications.createdTitle(created.application.name)}
+        footer={
+          <>
+            <Button onClick={() => void revealed.leave(close)}>{t.common.close}</Button>
+            <Button
+              variant="primary"
+              onClick={() =>
+                void revealed.leave(async () => {
+                  await close();
+                  await navigate({ to: "/apps/$appId/instances", params: { appId: created.application.id } });
+                })
+              }
+            >
+              {t.applications.openApplication}
+            </Button>
+          </>
+        }
+      >
+        <SecretReveal app={created.application} secret={created.secret} />
+      </DialogContent>
+      {revealed.dialog}
+    </>
+  );
+}
+
+function CreateApplicationForm({ onCreated, close }: { onCreated: (created: ApplicationCreated) => void; close: () => unknown }) {
+  const { t } = useI18n();
   const schema = useMemo(
     () =>
       z.object({
@@ -69,7 +112,7 @@ function CreateApplicationForm({ close }: { close: () => void }) {
       ...createApplicationMutation(),
       onSuccess: (result) => {
         saved();
-        setCreated(result);
+        onCreated(result);
       },
       onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
@@ -77,46 +120,10 @@ function CreateApplicationForm({ close }: { close: () => void }) {
   );
 
   const guard = useDiscardGuard(changed.size > 0, { busy: create.isPending });
-  const revealed = useDiscardGuard(created !== null, {
-    title: t.applications.secretLeaveTitle,
-    description: t.applications.secretLeaveBody,
-    confirmLabel: t.applications.secretLeave,
-  });
   const onSubmit = submit((values) =>
     create.run({ body: { name: values.name, description: values.description || undefined, environments: values.environments } }),
   );
   const { errors } = form.formState;
-
-  if (created) {
-    return (
-      <>
-        <DialogContent
-          dismissible={false}
-          className="max-w-2xl"
-          title={t.applications.createdTitle(created.application.name)}
-          footer={
-            <>
-              <Button onClick={close}>{t.common.close}</Button>
-              <Button
-                variant="primary"
-                onClick={() =>
-                  void revealed.leave(() => {
-                    close();
-                    return navigate({ to: "/apps/$appId/instances", params: { appId: created.application.id } });
-                  })
-                }
-              >
-                {t.applications.openApplication}
-              </Button>
-            </>
-          }
-        >
-          <SecretReveal app={created.application} secret={created.secret} />
-        </DialogContent>
-        {revealed.dialog}
-      </>
-    );
-  }
 
   return (
     <>
@@ -136,58 +143,61 @@ function CreateApplicationForm({ close }: { close: () => void }) {
           </>
         }
       >
-        <form id="create-application" onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">
-          <Field label={t.applications.name} hint={t.applications.nameHint} error={errors.name?.message}>
-            {(control) => <Input {...control} {...form.register("name")} maxLength={80} />}
-          </Field>
-          <Field label={t.applications.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
-            {(control) => <Textarea {...control} {...form.register("description")} rows={2} maxLength={500} />}
-          </Field>
-          <fieldset className="grid gap-2" aria-describedby={listError(errors.environments) ? environmentsId : undefined}>
-            <legend className="mb-1.5 text-sm font-medium">{t.applications.environments}</legend>
-            {environments.fields.map((field, index) => (
-              <div key={field.id} className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-start gap-2">
-                <Field
-                  label={t.applications.environmentControl.name(index + 1)}
-                  className="[&>label]:sr-only"
-                  error={errors.environments?.[index]?.name?.message}
-                >
-                  {(control) => <Input {...control} {...form.register(`environments.${index}.name`)} spellCheck={false} autoCapitalize="none" />}
-                </Field>
-                <Field
-                  label={t.applications.environmentControl.kind(index + 1)}
-                  className="[&>label]:sr-only"
-                  error={errors.environments?.[index]?.kind?.message}
-                >
-                  {(control) => (
-                    <Select
-                      {...control}
-                      value={form.watch(`environments.${index}.kind`)}
-                      onValueChange={(kind) => form.setValue(`environments.${index}.kind`, kind)}
-                      options={environmentKinds.map((kind) => ({ value: kind, label: t.environmentKind[kind] }))}
-                    />
-                  )}
-                </Field>
-                <IconButton
-                  size="icon"
-                  label={t.applications.environmentControl.remove(index + 1)}
-                  disabled={environments.fields.length === 1}
-                  onClick={() => environments.remove(index)}
-                >
-                  <X />
-                </IconButton>
-              </div>
-            ))}
-            <p className="text-xs text-fg-subtle">{t.applications.envNameHint}</p>
-            <FieldProblem id={environmentsId} error={{ message: listError(errors.environments) }} />
-            {environments.fields.length < 10 ? (
-              <Button variant="ghost" size="sm" className="w-fit" onClick={() => environments.append({ name: "", kind: "other" })}>
-                <Plus />
-                {t.applications.addEnvironment}
-              </Button>
-            ) : null}
+        <form id="create-application" onSubmit={(event) => void onSubmit(event)} noValidate>
+          {/* Frozen while the write runs, so nothing typed meanwhile is lost when the secret replaces the form. */}
+          <fieldset disabled={create.isPending} className="grid min-w-0 gap-4">
+            <Field label={t.applications.name} hint={t.applications.nameHint} error={errors.name?.message}>
+              {(control) => <Input {...control} {...form.register("name")} maxLength={80} />}
+            </Field>
+            <Field label={t.applications.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
+              {(control) => <Textarea {...control} {...form.register("description")} rows={2} maxLength={500} />}
+            </Field>
+            <fieldset className="grid gap-2" aria-describedby={listError(errors.environments) ? environmentsId : undefined}>
+              <legend className="mb-1.5 text-sm font-medium">{t.applications.environments}</legend>
+              {environments.fields.map((field, index) => (
+                <div key={field.id} className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-start gap-2">
+                  <Field
+                    label={t.applications.environmentControl.name(index + 1)}
+                    className="[&>label]:sr-only"
+                    error={errors.environments?.[index]?.name?.message}
+                  >
+                    {(control) => <Input {...control} {...form.register(`environments.${index}.name`)} spellCheck={false} autoCapitalize="none" />}
+                  </Field>
+                  <Field
+                    label={t.applications.environmentControl.kind(index + 1)}
+                    className="[&>label]:sr-only"
+                    error={errors.environments?.[index]?.kind?.message}
+                  >
+                    {(control) => (
+                      <Select
+                        {...control}
+                        value={form.watch(`environments.${index}.kind`)}
+                        onValueChange={(kind) => form.setValue(`environments.${index}.kind`, kind)}
+                        options={environmentKinds.map((kind) => ({ value: kind, label: t.environmentKind[kind] }))}
+                      />
+                    )}
+                  </Field>
+                  <IconButton
+                    size="icon"
+                    label={t.applications.environmentControl.remove(index + 1)}
+                    disabled={environments.fields.length === 1}
+                    onClick={() => environments.remove(index)}
+                  >
+                    <X />
+                  </IconButton>
+                </div>
+              ))}
+              <p className="text-xs text-fg-subtle">{t.applications.envNameHint}</p>
+              <FieldProblem id={environmentsId} error={{ message: listError(errors.environments) }} />
+              {environments.fields.length < 10 ? (
+                <Button variant="ghost" size="sm" className="w-fit" onClick={() => environments.append({ name: "", kind: "other" })}>
+                  <Plus />
+                  {t.applications.addEnvironment}
+                </Button>
+              ) : null}
+            </fieldset>
+            <FormError form={form} />
           </fieldset>
-          <FormError form={form} />
         </form>
       </DialogContent>
       {guard.dialog}

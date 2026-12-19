@@ -30,3 +30,21 @@ test("a request the contract refuses is never sent, and fails on its fields as i
   });
   assert.equal(fetches, 0);
 });
+
+test("a write's answer is gone from the cache once nothing shows it", async () => {
+  const { queryClient } = await import("./client.ts");
+  const { MutationObserver } = await import("@tanstack/react-query");
+  const observer = new MutationObserver(queryClient, { mutationFn: async () => ({ secret: "shown once" }), meta: { invalidates: false } });
+  const unsubscribe = observer.subscribe(() => undefined);
+  await observer.mutate(undefined);
+  observer.reset();
+  unsubscribe();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(
+    queryClient
+      .getMutationCache()
+      .getAll()
+      .map((mutation) => mutation.state.data),
+    [],
+  );
+});

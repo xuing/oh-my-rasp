@@ -23,7 +23,7 @@ export function ApplicationsPage() {
   const entry = firstAppPage(me.capabilities);
   const { create } = route.useSearch();
   const navigate = route.useNavigate();
-  const setCreating = (open: boolean) => void navigate({ search: { create: open || undefined }, replace: true });
+  const setCreating = (open: boolean) => navigate({ search: { create: open || undefined }, replace: true });
 
   const columns: Column<Application>[] = [
     {
