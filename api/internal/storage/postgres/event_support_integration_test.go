@@ -101,10 +101,6 @@ func (a *analyticsStore) IngestDependency(context.Context, control.Dependency, s
 	return nil
 }
 
-func (a *analyticsStore) EventOverview(context.Context) (control.EventOverview, error) {
-	return control.EventOverview{}, nil
-}
-
 func (a *analyticsStore) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	return control.ObservabilityReport{}, nil
 }

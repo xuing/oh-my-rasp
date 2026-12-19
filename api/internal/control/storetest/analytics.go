@@ -64,8 +64,8 @@ func OverviewCounts(t *testing.T, store control.Store, actorID string) {
 	ingest(prod.ID, "error", window.To.Add(time.Hour), "low", "diagnostic", "hook_miss", "")
 	ingest(prod.ID, "attack", from.Add(-6*time.Hour-time.Second), "critical", "sql", "", "block")
 	// The recycle bin is not excluded from analytics.
-	if _, err := store.SoftDeleteEvents(ctx, actorID, control.EventRecycleBinRequest{IDs: []string{binned}}); err != nil {
-		t.Fatalf("soft delete: %v", err)
+	if _, err := store.DeleteEvents(ctx, actorID, []string{binned}); err != nil {
+		t.Fatalf("recycle: %v", err)
 	}
 
 	overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, EnvironmentID: prod.ID, Window: window})

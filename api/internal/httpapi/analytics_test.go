@@ -123,7 +123,7 @@ func TestOverviewAnalyticsComparesThePeriodWithThePreviousOne(t *testing.T) {
 	attack("2026-03-08T00:00:00Z", "high", "block")     // first instant before
 	attack("2026-03-07T23:59:59Z", "high", "block")     // too old
 	binned := ingestEvent(t, store, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "command", Severity: "medium", OccurredAt: at("2026-03-09T14:00:00Z"), Attributes: map[string]any{"action": "block"}})
-	if _, err := store.SoftDeleteEvents(t.Context(), testAdminID, control.EventRecycleBinRequest{IDs: []string{binned}}); err != nil {
+	if _, err := store.DeleteEvents(t.Context(), testAdminID, []string{binned}); err != nil {
 		t.Fatal(err)
 	}
 
