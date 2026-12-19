@@ -733,7 +733,7 @@ func TestStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
 		Expression: `algorithm == "sql_userinput"`,
 	}}
 
-	policyA, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: "Rollback Scope Policy A"})
+	policyA, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: fmt.Sprintf("Rollback Scope Policy A %d", time.Now().UnixNano())})
 	if err != nil {
 		t.Fatalf("create policy A: %v", err)
 	}
@@ -749,7 +749,7 @@ func TestStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
 		t.Fatalf("rollout policy A v2: %v", err)
 	}
 
-	policyB, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: "Rollback Scope Policy B"})
+	policyB, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: fmt.Sprintf("Rollback Scope Policy B %d", time.Now().UnixNano())})
 	if err != nil {
 		t.Fatalf("create policy B: %v", err)
 	}
