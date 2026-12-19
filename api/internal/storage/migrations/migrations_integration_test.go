@@ -170,26 +170,34 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 			('app_other', 'org_default', 'Other', 'hash', 'preview'),
 			('app_empty', 'org_default', 'Empty', 'hash', 'preview'),
 			('app_archived', 'org_default', 'Archived', 'hash', 'preview'),
+			('app_cross', 'org_default', 'Cross', 'hash', 'preview'),
+			('app_half', 'org_default', 'Half', 'hash', 'preview'),
+			('app_zero', 'org_default', 'Zero', 'hash', 'preview'),
 			('app_two', 'org_two', 'Two', 'hash', 'preview');
 		UPDATE applications SET deleted_at = now() WHERE id = 'app_gone';
 		INSERT INTO environments (id, application_id, name, kind) VALUES
 			('env_live', 'app_live', 'production', 'production'),
 			('env_dangling', 'app_live', 'staging', 'staging'),
 			('env_foreign', 'app_live', 'testing', 'staging'),
-			('env_own', 'app_other', 'production', 'production');
+			('env_own', 'app_other', 'production', 'production'),
+			('env_half', 'app_live', 'qa', 'staging');
 		INSERT INTO policies (id, organization_id, name, application_id, archived_at) VALUES
 			('pol_a', 'org_default', 'A', NULL, NULL),
 			('pol_other', 'org_default', 'Other application', 'app_other', NULL),
 			('pol_empty', 'org_default', 'Empty', NULL, NULL),
 			('pol_archived', 'org_default', 'Archived', NULL, now()),
-			('pol_two', 'org_two', 'Two', 'app_two', NULL);
+			('pol_two', 'org_two', 'Two', 'app_two', NULL),
+			('pol_cross', 'org_two', 'Shared by the other organization', NULL, NULL),
+			('pol_zero', 'org_default', 'Zero', NULL, NULL);
 		INSERT INTO policy_versions (policy_id, version, status, rules, canary_percent) VALUES
 			('pol_a', 1, 'active', '[{"name": "r"}]', 100),
 			('pol_a', 2, 'canary', '[{"name": "r2"}]', 25),
 			('pol_other', 1, 'active', '[{"name": "o"}]', 100),
 			('pol_empty', 1, 'active', '[]', 100),
 			('pol_archived', 1, 'active', '[{"name": "x"}]', 100),
-			('pol_two', 1, 'active', '[{"name": "t"}]', 100);
+			('pol_two', 1, 'active', '[{"name": "t"}]', 100),
+			('pol_cross', 1, 'active', '[{"name": "c"}]', 100),
+			('pol_zero', 0, 'active', '[{"name": "z"}]', 100);
 		UPDATE organizations SET policy_id = 'pol_a', policy_version = 1 WHERE id = 'org_default';
 		UPDATE organizations SET policy_id = 'pol_two', policy_version = 1 WHERE id = 'org_two';
 		UPDATE applications SET policy_id = 'pol_a', policy_version = 2 WHERE id IN ('app_live', 'app_gone');
@@ -199,6 +207,10 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 		UPDATE environments SET policy_id = 'pol_a', policy_version = 9 WHERE id = 'env_dangling';
 		UPDATE environments SET policy_id = 'pol_other', policy_version = 1 WHERE id = 'env_foreign';
 		UPDATE environments SET policy_id = 'pol_other', policy_version = 1 WHERE id = 'env_own';
+		UPDATE applications SET policy_id = 'pol_cross', policy_version = 1 WHERE id = 'app_cross';
+		UPDATE applications SET policy_id = 'pol_a', policy_version = NULL WHERE id = 'app_half';
+		UPDATE applications SET policy_id = 'pol_zero', policy_version = 0 WHERE id = 'app_zero';
+		UPDATE environments SET policy_id = NULL, policy_version = 7 WHERE id = 'env_half';
 	`); err != nil {
 		t.Fatalf("create pointers: %v", err)
 	}
@@ -238,38 +250,61 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 		t.Fatalf("organization revision %d, %v", revision, err)
 	}
 
-	audits := map[string]string{}
-	auditRows, err := conn.QueryContext(ctx, `SELECT details->>'scope' || ' ' || (details->>'policy_id'), action FROM audit_logs`)
+	// Every pointer that was not carried, and every carried canary, leaves one
+	// audit record saying what the pointer was and why.
+	type record struct {
+		action, resource string
+		details          map[string]any
+	}
+	skipped := func(organization, scope string, policy any, version any, note string) record {
+		return record{"policy.assignment.migration_skipped", scope, map[string]any{"organization_id": organization, "scope": scope, "policy_id": policy, "version": version, "note": note}}
+	}
+	records := []record{
+		{"policy.assignment.migrate", "<the assignment>", map[string]any{"organization_id": "org_default", "scope": "application:app_live", "policy_id": "pol_a", "version": 2,
+			"note": "A canary of 25% now covers every agent of the scope."}},
+		skipped("org_default", "application:app_gone", "pol_a", 2, "The scope was deleted, so its policy was not carried over."),
+		skipped("org_default", "environment:env_dangling", "pol_a", 9, "The assigned policy version no longer exists, so nothing was carried over."),
+		skipped("org_default", "application:app_empty", "pol_empty", 1, "The assigned policy version has no rules, so nothing was carried over."),
+		skipped("org_default", "application:app_archived", "pol_archived", 1, "The assigned policy is archived, so nothing was carried over."),
+		skipped("org_default", "environment:env_foreign", "pol_other", 1, "The assigned policy belongs to an application this scope is not part of, so nothing was carried over."),
+		skipped("org_two", "organization", "pol_two", 1, "The assigned policy belongs to an application this scope is not part of, so nothing was carried over."),
+		skipped("org_default", "application:app_cross", "pol_cross", 1, "The assigned policy belongs to another organization, so nothing was carried over."),
+		skipped("org_default", "application:app_half", "pol_a", nil, "The scope named a policy but no version of it, so nothing was carried over."),
+		skipped("org_default", "environment:env_half", nil, 7, "The scope named version 7 of no policy, so nothing was carried over."),
+		skipped("org_default", "application:app_zero", "pol_zero", 0, "The scope named version 0, which no version can have, so nothing was carried over."),
+	}
+	canonical := func(r record) string {
+		encoded, err := json.Marshal(r.details)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.action + " " + r.resource + " " + string(encoded)
+	}
+	var expected []string
+	for _, r := range records {
+		expected = append(expected, canonical(r))
+	}
+	auditRows, err := conn.QueryContext(ctx, `SELECT action, CASE WHEN resource LIKE 'pas\_%' THEN '<the assignment>' ELSE resource END, details::text FROM audit_logs`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer auditRows.Close()
+	var recorded []string
 	for auditRows.Next() {
-		var key, action string
-		if err := auditRows.Scan(&key, &action); err != nil {
+		var r record
+		var details string
+		if err := auditRows.Scan(&r.action, &r.resource, &details); err != nil {
 			t.Fatal(err)
 		}
-		audits[key] = action
-	}
-	for key, action := range map[string]string{
-		"application:app_live pol_a":            "policy.assignment.migrate",
-		"application:app_gone pol_a":            "policy.assignment.migration_skipped",
-		"environment:env_dangling pol_a":        "policy.assignment.migration_skipped",
-		"application:app_empty pol_empty":       "policy.assignment.migration_skipped",
-		"application:app_archived pol_archived": "policy.assignment.migration_skipped",
-		"environment:env_foreign pol_other":     "policy.assignment.migration_skipped",
-		"organization pol_two":                  "policy.assignment.migration_skipped",
-	} {
-		if audits[key] != action {
-			t.Fatalf("audit of %s: %q, want %q (all: %v)", key, audits[key], action, audits)
+		if err := json.Unmarshal([]byte(details), &r.details); err != nil {
+			t.Fatal(err)
 		}
+		recorded = append(recorded, canonical(r))
 	}
-	if len(audits) != 7 {
-		t.Fatalf("a full pointer needs no note, a skipped one exactly one: %v", audits)
-	}
-	var note string
-	if err := conn.QueryRowContext(ctx, `SELECT details->>'note' FROM audit_logs WHERE details->>'scope' = 'application:app_empty'`).Scan(&note); err != nil || !strings.Contains(note, "no rules") {
-		t.Fatalf("an empty version says why it was skipped: %q, %v", note, err)
+	slices.Sort(expected)
+	slices.Sort(recorded)
+	if !slices.Equal(recorded, expected) {
+		t.Fatalf("audit records:\n%s\nwant:\n%s", strings.Join(recorded, "\n"), strings.Join(expected, "\n"))
 	}
 
 	for table, column := range map[string]string{"organizations": "policy_id", "applications": "policy_version", "environments": "policy_id", "agents": "policy_id", "policy_versions": "canary_percent"} {
