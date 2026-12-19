@@ -99,7 +99,7 @@ export function PoliciesPage() {
             { value: "archived", label: t.policies.archived },
           ]}
         />
-        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} placeholder={t.policies.search} className="w-64 max-sm:w-full" />
+        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.policies.search} className="w-64 max-sm:w-full" />
       </div>
       {policies.isLoadingError ? (
         <ErrorState error={policies.error} onRetry={() => void policies.refetch()} />

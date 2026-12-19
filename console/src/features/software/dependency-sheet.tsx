@@ -37,7 +37,7 @@ function DependencyDetail({ app, dependency }: { app: Application; dependency: D
             value: dependency.package_path ? (
               <span className="flex items-start gap-1">
                 <code className="min-w-0 font-mono text-[13px] break-all">{dependency.package_path}</code>
-                <CopyButton value={dependency.package_path} className="-my-1 shrink-0" />
+                <CopyButton value={dependency.package_path} name={t.software.path} className="-my-1 shrink-0" />
               </span>
             ) : (
               <span className="text-fg-subtle">{t.software.notReported}</span>

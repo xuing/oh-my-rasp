@@ -61,7 +61,7 @@ function EventDetail({ event }: { event: SecurityEvent }) {
   const attributes = event.attributes && Object.keys(event.attributes).length > 0 ? JSON.stringify(event.attributes, null, 2) : undefined;
   const items = [
     { label: t.threats.occurredAt, value: <DateTime value={event.occurred_at} /> },
-    { label: t.threats.environment, value: environment?.name ?? <Identifier value={event.environment_id} /> },
+    { label: t.threats.environment, value: environment?.name ?? <Identifier value={event.environment_id} name={t.threats.environment} /> },
     {
       label: t.threats.instance,
       value: (
@@ -120,13 +120,13 @@ function EventDetail({ event }: { event: SecurityEvent }) {
       {request ? (
         <section className="grid gap-2">
           <h3 className="text-sm font-medium">{t.threats.request}</h3>
-          <CodeBlock value={request} />
+          <CodeBlock value={request} name={t.threats.request} />
         </section>
       ) : null}
       {attributes ? (
         <section className="grid gap-2">
           <h3 className="text-sm font-medium">{t.threats.attributes}</h3>
-          <CodeBlock value={attributes} />
+          <CodeBlock value={attributes} name={t.threats.attributes} />
         </section>
       ) : null}
     </div>

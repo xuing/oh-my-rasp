@@ -40,7 +40,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
             <D.Title className="sr-only">{t.shell.commandMenu}</D.Title>
             <D.Description className="sr-only">{t.shell.searchPlaceholder}</D.Description>
             <Command loop>
-              <CommandInput placeholder={t.shell.searchPlaceholder} />
+              <CommandInput placeholder={t.shell.searchPlaceholder} aria-label={t.shell.search} />
               <CommandList className="max-h-[60vh]">
                 <CommandEmpty>{t.shell.noResults}</CommandEmpty>
                 <CommandGroup heading={t.shell.groupPages}>

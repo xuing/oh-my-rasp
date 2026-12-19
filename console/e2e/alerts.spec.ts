@@ -10,7 +10,7 @@ test("a rule for one application is created, tested, paused and deleted", async 
   await sheet.getByLabel(t.alerts.nameLabel, { exact: true }).fill(name);
   await sheet.getByRole("combobox", { name: t.alerts.scope }).click();
   await page.getByRole("option", { name: seed.application.name, exact: true }).click();
-  await sheet.getByRole("combobox", { name: t.alerts.conditionValue }).click();
+  await sheet.getByRole("combobox", { name: t.alerts.conditionControl.value(1) }).click();
   await page.getByRole("option", { name: t.events.severity.high, exact: true }).click();
   await sheet.getByLabel(t.alerts.target, { exact: true }).fill("https://example.invalid/hook");
 

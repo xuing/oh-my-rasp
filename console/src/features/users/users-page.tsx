@@ -93,7 +93,7 @@ export function UsersPage() {
         }
       />
       <div className="flex flex-wrap items-center gap-2">
-        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} placeholder={t.users.searchPlaceholder} />
+        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.users.searchPlaceholder} />
         <Select
           aria-label={t.users.role}
           value={search.role ?? anyRole}

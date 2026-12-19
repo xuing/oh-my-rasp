@@ -63,8 +63,8 @@ function ExportCase({ event, close }: { event: SecurityEvent; close: () => void 
       {result ? (
         <div className="grid gap-4">
           <Notice tone="accent">{result.redacted_fields.length > 0 ? t.threats.redacted(result.redacted_fields.join(", ")) : t.threats.nothingRedacted}</Notice>
-          <CodeBlock value={JSON.stringify(result.sanitized_case, null, 2)} className="max-h-72" />
-          {result.toml_preview ? <CodeBlock value={result.toml_preview} className="max-h-48" /> : null}
+          <CodeBlock value={JSON.stringify(result.sanitized_case, null, 2)} name={t.threats.caseJson} className="max-h-72" />
+          {result.toml_preview ? <CodeBlock value={result.toml_preview} name={t.threats.tomlPreview} className="max-h-48" /> : null}
         </div>
       ) : (
         <div className="grid gap-4">

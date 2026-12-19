@@ -45,18 +45,21 @@ export function useSelection<T>(rows: readonly T[] | undefined, getRowId: (row: 
 type RowOpen<T> =
   { rowLink: (row: T) => LinkOptions; onRowClick?: never } | { onRowClick: (row: T) => void; rowLink?: never } | { rowLink?: never; onRowClick?: never };
 
-type DataTableProps<T> = RowOpen<T> & {
-  columns: Column<T>[];
-  rows: readonly T[] | undefined;
-  getRowId: (row: T) => string;
-  isRowActive?: (row: T) => boolean;
-  selection?: Selection;
-  loading?: boolean;
-  empty?: ReactNode;
-  /** Text read by screen readers to describe the table. */
-  label: string;
-  className?: string;
-};
+/** Selectable rows each say which row their checkbox selects. */
+type RowSelect<T> = { selection: Selection | undefined; rowName: (row: T) => string } | { selection?: never; rowName?: never };
+
+type DataTableProps<T> = RowOpen<T> &
+  RowSelect<T> & {
+    columns: Column<T>[];
+    rows: readonly T[] | undefined;
+    getRowId: (row: T) => string;
+    isRowActive?: (row: T) => boolean;
+    loading?: boolean;
+    empty?: ReactNode;
+    /** Text read by screen readers to describe the table. */
+    label: string;
+    className?: string;
+  };
 
 const hide = { sm: "max-sm:hidden", md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" } as const;
 
@@ -78,6 +81,7 @@ export function DataTable<T>({
   onRowClick,
   isRowActive,
   selection,
+  rowName,
   loading = false,
   empty,
   label,
@@ -184,7 +188,7 @@ export function DataTable<T>({
                   >
                     {selection ? (
                       <td className="py-2 pl-4">
-                        <Checkbox checked={selected} onCheckedChange={() => toggle(id)} aria-label={t.common.selectRow} />
+                        <Checkbox checked={selected} onCheckedChange={() => toggle(id)} aria-label={t.common.selectRow(rowName(row))} />
                       </td>
                     ) : null}
                     {columns.map((column) => (

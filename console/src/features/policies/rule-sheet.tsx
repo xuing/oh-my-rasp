@@ -146,7 +146,7 @@ function RuleView({ rule }: { rule: RuleInput }) {
       {rule.expression ? (
         <section className="grid gap-2">
           <h3 className="text-sm font-medium">{t.policies.expression}</h3>
-          <CodeBlock value={rule.expression} />
+          <CodeBlock value={rule.expression} name={t.policies.expression} />
         </section>
       ) : null}
       {rule.when?.length ? (

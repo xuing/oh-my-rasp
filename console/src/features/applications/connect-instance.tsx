@@ -37,7 +37,7 @@ export function ConnectInstance({ app, secret }: { app: Application; secret?: st
           )}
         </Field>
       ) : null}
-      <CodeBlock value={command} />
+      <CodeBlock value={command} name={t.connect.command} />
       {settings.isSuccess && !publicUrl ? <Notice tone="warn">{t.connect.publicUrlMissing}</Notice> : null}
     </div>
   );

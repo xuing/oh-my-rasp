@@ -116,7 +116,7 @@ export function DependenciesView() {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} placeholder={t.software.searchDependencies} />
+        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.software.searchDependencies} />
         <Segmented
           label={t.software.risk}
           value={search.risk ?? "all"}

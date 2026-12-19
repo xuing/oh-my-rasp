@@ -5,7 +5,8 @@ import { cn } from "@/lib/cn";
 import { Button } from "./button";
 import { Tooltip } from "./controls";
 
-export function CopyButton({ value, label, className }: { value: string; label?: string; className?: string }) {
+/** Copies `value`; `name` says what it is, so a screen reader can tell two copy buttons apart. */
+export function CopyButton({ value, name, className }: { value: string; name: string; className?: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -14,12 +15,12 @@ export function CopyButton({ value, label, className }: { value: string; label?:
     return () => clearTimeout(timer);
   }, [copied]);
   return (
-    <Tooltip content={copied ? t.common.copied : (label ?? t.common.copy)}>
+    <Tooltip content={copied ? t.common.copied : t.common.copy(name)}>
       <Button
         variant="ghost"
         size="icon-sm"
         className={cn("text-fg-subtle", className)}
-        aria-label={label ?? t.common.copy}
+        aria-label={t.common.copy(name)}
         onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}
       >
         {copied ? <Check className="text-accent-text" /> : <Copy />}
@@ -39,11 +40,11 @@ export function Truncate({ children, title, className }: { children: ReactNode; 
 }
 
 /** An identifier in mono, truncated in the middle-free way (end ellipsis) with copy. */
-export function Identifier({ value, className, copy = true }: { value: string; className?: string; copy?: boolean }) {
+export function Identifier({ value, name, className }: { value: string; className?: string } & ({ name: string } | { name?: undefined })) {
   return (
     <span className={cn("inline-flex max-w-full min-w-0 items-center gap-0.5", className)}>
       <Truncate className="font-mono text-xs text-fg-muted">{value}</Truncate>
-      {copy ? <CopyButton value={value} className="size-6 shrink-0 [&_svg]:size-3.5" /> : null}
+      {name === undefined ? null : <CopyButton value={value} name={name} className="size-6 shrink-0 [&_svg]:size-3.5" />}
     </span>
   );
 }
@@ -57,11 +58,11 @@ export function Kbd({ children }: { children: ReactNode }) {
 }
 
 /** A code or payload block with a copy button; wraps long lines instead of widening the page. */
-export function CodeBlock({ value, className }: { value: string; className?: string }) {
+export function CodeBlock({ value, name, className }: { value: string; name: string; className?: string }) {
   return (
     <div className={cn("group relative rounded-lg border border-border bg-surface-2", className)}>
       <pre className="max-h-96 overflow-auto p-3 pr-10 font-mono text-xs leading-5 break-all whitespace-pre-wrap text-fg">{value}</pre>
-      <CopyButton value={value} className="absolute top-1.5 right-1.5" />
+      <CopyButton value={value} name={name} className="absolute top-1.5 right-1.5" />
     </div>
   );
 }

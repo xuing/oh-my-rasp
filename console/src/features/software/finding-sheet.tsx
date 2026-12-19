@@ -56,7 +56,7 @@ function FindingDetail({ app, finding }: { app: Application; finding: BaselineFi
       {attributes ? (
         <section className="grid gap-2">
           <h3 className="text-sm font-semibold">{t.software.attributes}</h3>
-          <CodeBlock value={attributes} />
+          <CodeBlock value={attributes} name={t.software.attributes} />
         </section>
       ) : null}
     </div>

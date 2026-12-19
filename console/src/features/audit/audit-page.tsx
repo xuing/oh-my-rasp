@@ -109,12 +109,14 @@ export function AuditPage() {
         <SearchBox
           value={search.action ?? ""}
           onCommit={(action) => setSearch({ action: action || undefined })}
+          label={t.audit.actionFilter}
           placeholder={t.audit.actionPlaceholder}
           className="sm:w-60"
         />
         <SearchBox
           value={search.resource ?? ""}
           onCommit={(resource) => setSearch({ resource: resource || undefined })}
+          label={t.audit.resourceFilter}
           placeholder={t.audit.resourcePlaceholder}
           className="sm:w-60"
         />
@@ -162,17 +164,17 @@ function AuditEntry({ entry }: { entry: AuditLog }) {
               <span className="grid gap-0.5">
                 <ActorCell actor={entry.actor} />
                 {entry.actor.email && entry.actor.name ? <span className="text-xs text-fg-muted">{entry.actor.email}</span> : null}
-                {entry.actor.id ? <Identifier value={entry.actor.id} className="text-xs" /> : null}
+                {entry.actor.id ? <Identifier value={entry.actor.id} name={t.audit.actorId} className="text-xs" /> : null}
               </span>
             ),
           },
           { label: t.audit.action, value: <span className="font-mono text-[13px]">{entry.action}</span> },
-          { label: t.audit.resource, value: <Identifier value={entry.resource} /> },
+          { label: t.audit.resource, value: <Identifier value={entry.resource} name={t.audit.resource} /> },
         ]}
       />
       <section className="grid gap-2">
         <h3 className="text-sm font-medium">{t.audit.details}</h3>
-        {details ? <CodeBlock value={details} /> : <Notice>{t.audit.noDetails}</Notice>}
+        {details ? <CodeBlock value={details} name={t.audit.details} /> : <Notice>{t.audit.noDetails}</Notice>}
       </section>
     </div>
   );

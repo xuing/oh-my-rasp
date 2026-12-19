@@ -131,7 +131,7 @@ export function InstancesPage() {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} placeholder={t.instances.searchPlaceholder} />
+            <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.instances.searchPlaceholder} />
             <Segmented
               label={t.instances.status}
               value={search.status ?? "all"}
@@ -180,6 +180,7 @@ export function InstancesPage() {
               rowLink={(agent) => ({ to: ".", search: (previous) => ({ ...previous, agent: agent.id }) })}
               isRowActive={(agent) => agent.id === search.agent}
               selection={canManage ? selection : undefined}
+              rowName={(agent) => agent.display_name}
               empty={
                 <EmptyState
                   icon={filtered ? Search : Server}

@@ -79,7 +79,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             ),
           },
           { label: t.instances.lastSeen, value: <DateTime value={agent.last_seen_at} /> },
-          { label: t.instances.environment, value: environment?.name ?? <Identifier value={agent.environment_id} /> },
+          { label: t.instances.environment, value: environment?.name ?? <Identifier value={agent.environment_id} name={t.instances.environment} /> },
           { label: t.instances.hostname, value: agent.hostname },
           {
             label: t.instances.version,
@@ -95,7 +95,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
           { label: t.instances.runtime, value: [agent.runtime, state?.java_version, state?.agent_line].filter(Boolean).join(" · ") },
           ...(state?.daemon_version ? [{ label: t.instances.daemon, value: <span className="font-mono text-[13px]">{state.daemon_version}</span> }] : []),
           { label: t.instances.registered, value: <DateTime value={agent.registered_at} /> },
-          { label: "ID", value: <Identifier value={agent.id} /> },
+          { label: "ID", value: <Identifier value={agent.id} name="ID" /> },
         ]}
       />
 
@@ -121,7 +121,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
                 <span className="flex flex-wrap items-center gap-2">
                   {state?.installed_policy_id ? (
                     <span>
-                      <Identifier value={state.installed_policy_id} copy={false} />
+                      <Identifier value={state.installed_policy_id} />
                       {state.installed_policy_version ? ` · v${state.installed_policy_version}` : ""}
                     </span>
                   ) : null}

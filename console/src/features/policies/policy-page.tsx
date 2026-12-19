@@ -299,7 +299,7 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
       flush
       actions={
         <>
-          <SearchBox value={query} onCommit={setQuery} placeholder={t.policies.filterRules} className="w-52 max-sm:w-full" />
+          <SearchBox value={query} onCommit={setQuery} label={t.policies.filterRules} className="w-52 max-sm:w-full" />
           {onEdit ? (
             <Button size="sm" variant="primary" onClick={onEdit}>
               <Pencil />
@@ -501,7 +501,7 @@ function DraftEditor({
     >
       <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2.5">
         <Segmented
-          label={t.policies.versions}
+          label={t.policies.editAs}
           value={json === null ? "table" : "json"}
           onValueChange={showView}
           options={[

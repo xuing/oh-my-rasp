@@ -158,7 +158,7 @@ export function ThreatsPage() {
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} placeholder={t.threats.searchPlaceholder} />
+        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.threats.searchPlaceholder} />
         <FacetFilter
           label={t.threats.type}
           options={eventTypes.map((value) => ({ value, label: t.events.type[value], count: type.get(value) ?? 0 }))}
@@ -218,6 +218,7 @@ export function ThreatsPage() {
           rowLink={(event) => ({ to: ".", search: (previous) => ({ ...previous, event: event.id }) })}
           isRowActive={(event) => event.id === search.event}
           selection={canManage ? selection : undefined}
+          rowName={(event) => event.message || t.events.type[event.type]}
           empty={
             search.bin ? (
               <EmptyState icon={Trash2} title={t.threats.binEmptyTitle} description={t.threats.binEmptyBody} />

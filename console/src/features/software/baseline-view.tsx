@@ -89,7 +89,7 @@ export function BaselineView() {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} placeholder={t.software.searchFindings} />
+        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.software.searchFindings} />
         <Segmented
           label={t.software.status}
           value={search.status ?? "all"}

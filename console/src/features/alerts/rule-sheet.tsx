@@ -171,7 +171,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         {unreadable ? (
           <Notice tone="warn" title={t.alerts.conditionError}>
-            {rule?.raw_condition ? <CodeBlock value={rule.raw_condition} className="mt-2" /> : null}
+            {rule?.raw_condition ? <CodeBlock value={rule.raw_condition} name={t.alerts.storedCondition} className="mt-2" /> : null}
             <Button size="sm" className="mt-3" onClick={() => setReplacing(true)}>
               {t.alerts.replaceConditions}
             </Button>
@@ -351,7 +351,7 @@ function ConditionRow({
     <li className="grid gap-1">
       <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,10rem)_minmax(0,1fr)_auto] items-start gap-2">
         <Select
-          aria-label={t.alerts.conditionField[condition.field]}
+          aria-label={t.alerts.conditionControl.field(index + 1)}
           value={condition.field}
           onValueChange={onField}
           options={zAlertConditionField.options.map((field) => ({ value: field, label: t.alerts.conditionField[field] }))}
@@ -361,7 +361,7 @@ function ConditionRow({
           name={`conditions.${index}.operator`}
           render={({ field }) => (
             <Select
-              aria-label={t.alerts.operators[field.value]}
+              aria-label={t.alerts.conditionControl.operator(index + 1)}
               value={field.value}
               onValueChange={field.onChange}
               options={operatorOptions(condition).map((operator) => ({ value: operator, label: t.alerts.operators[operator] }))}
@@ -374,14 +374,14 @@ function ConditionRow({
           render={({ field }) =>
             values ? (
               <Select
-                aria-label={t.alerts.conditionValue}
+                aria-label={t.alerts.conditionControl.value(index + 1)}
                 value={field.value}
                 onValueChange={field.onChange}
                 options={values.map((value) => ({ value, label: conditionValueLabel(t, condition.field, value) }))}
               />
             ) : (
               <Input
-                aria-label={t.alerts.conditionValue}
+                aria-label={t.alerts.conditionControl.value(index + 1)}
                 aria-invalid={error ? true : undefined}
                 {...field}
                 spellCheck={false}

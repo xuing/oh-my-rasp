@@ -22,7 +22,7 @@ test("a user is added, reset, disabled, enabled and deleted", async ({ page, see
   await form.getByRole("button", { name: t.users.addUser }).click();
   await expect(page.getByText(t.users.created(name))).toBeVisible();
 
-  await page.getByRole("searchbox", { name: t.common.search }).fill(email);
+  await page.getByRole("searchbox", { name: t.users.searchPlaceholder }).fill(email);
   const row = page.getByRole("row").filter({ hasText: email });
   await expect(row).toBeVisible();
   await expect(row).toContainText(t.users.roles.security_engineer);

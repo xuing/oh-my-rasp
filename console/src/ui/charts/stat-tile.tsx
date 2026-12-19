@@ -20,11 +20,11 @@ export function StatTile({
   className?: string;
 }) {
   return (
-    <div className={cn("grid content-start gap-1 rounded-xl border bg-surface p-4 shadow-raise", className)}>
-      <p className="text-sm text-fg-muted">{label}</p>
-      <p className="text-3xl font-semibold tracking-tight text-fg">{value}</p>
-      {delta ? <p className={cn("text-xs", deltaTones[delta.tone])}>{delta.text}</p> : null}
-      {detail ? <p className="text-xs text-fg-subtle">{detail}</p> : null}
-    </div>
+    <dl className={cn("grid content-start gap-1 rounded-xl border bg-surface p-4 shadow-raise", className)}>
+      <dt className="text-sm text-fg-muted">{label}</dt>
+      <dd className="text-3xl font-semibold tracking-tight text-fg">{value}</dd>
+      {delta ? <dd className={cn("text-xs", deltaTones[delta.tone])}>{delta.text}</dd> : null}
+      {detail ? <dd className="text-xs text-fg-subtle">{detail}</dd> : null}
+    </dl>
   );
 }
