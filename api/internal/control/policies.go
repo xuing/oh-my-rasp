@@ -1010,5 +1010,21 @@ func AssignmentAuditDetails(draft AssignmentDraft, row PolicyAssignment) map[str
 // ErrPolicyArchived refuses a new version of an archived policy.
 var ErrPolicyArchived = ConflictError{Resource: "policy", Message: "This policy is archived. Restore it before changing its rules."}
 
+// ErrPolicyVersionsExhausted refuses a new version of a policy that has used
+// the highest version number a version can have.
+var ErrPolicyVersionsExhausted = ConflictError{Resource: "policy", Message: "This policy has used every version number it can have. Create a new policy with these rules."}
+
+// NextPolicyVersion is the number of the version after the highest positive
+// one the policy holds (0 when it holds none), or why there is none. Versions
+// stored before the contract required numbers from 1 may be zero or negative;
+// they are history, never the base of an allocation, and the number is checked
+// before it is made, not left to overflow the column.
+func NextPolicyVersion(highest int) (int, error) {
+	if highest >= MaxPolicyVersion {
+		return 0, ErrPolicyVersionsExhausted
+	}
+	return max(highest, 0) + 1, nil
+}
+
 // ErrPolicyInUse refuses to archive a policy that a current assignment uses.
 var ErrPolicyInUse = ConflictError{Resource: "policy", Message: "This policy is assigned. Assign another policy or unassign it everywhere it is used before archiving it."}

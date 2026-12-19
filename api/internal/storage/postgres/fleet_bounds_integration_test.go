@@ -347,3 +347,71 @@ func TestAgentKeyBackfillStaysInItsOrganization(t *testing.T) {
 		t.Fatalf("the second organization's store left %d of its agents unkeyed", got)
 	}
 }
+
+// A version stored before numbers had to start at 1 (zero, negative) is
+// history: an allocation never returns it for reuse, never builds on it, and no
+// listing shows a version the version endpoint cannot read. The highest number
+// a version can have is refused explicitly before it would overflow, while
+// resubmitting that version's rules still finds it. The rows are renumbered
+// behind the store's back, as an installation that had them would hold them.
+func TestLegacyVersionNumbersAreNeverReusedOrBuiltOn(t *testing.T) {
+	f := newFleetFixture(t)
+	ctx := t.Context()
+	renumber := func(policyID string, number int) {
+		t.Helper()
+		if _, err := f.store.db.ExecContext(ctx, `UPDATE policy_versions SET version = $2 WHERE policy_id = $1 AND version = 1`, policyID, number); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := []control.Rule{{Name: "other", Hook: "command", Action: "log", Severity: "high", Expression: "message contains other"}}
+	listed := func(policyID string) ([]int, int) {
+		t.Helper()
+		policy, err := f.store.GetPolicy(ctx, policyID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var numbers []int
+		for _, version := range policy.Versions {
+			numbers = append(numbers, version.Version)
+		}
+		return numbers, policy.LatestVersion
+	}
+
+	zero := f.newPolicy("Zero")
+	held, err := f.store.GetPolicyVersion(ctx, zero.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renumber(zero.ID, 0)
+	if numbers, latest := listed(zero.ID); len(numbers) != 0 || latest != 0 {
+		t.Fatalf("a policy holding only version 0 lists %v, latest %d", numbers, latest)
+	}
+	if version, created, err := f.store.CreatePolicyVersion(ctx, f.actor, zero.ID, held.Rules, ""); err != nil || !created || version.Version != 1 {
+		t.Fatalf("the rules of version 0 are not found there: version %d created %v (%v)", version.Version, created, err)
+	}
+
+	negative := f.newPolicy("Negative")
+	renumber(negative.ID, -3)
+	if version, created, err := f.store.CreatePolicyVersion(ctx, f.actor, negative.ID, other, ""); err != nil || !created || version.Version != 1 {
+		t.Fatalf("the version after -3 is %d (created %v): %v", version.Version, created, err)
+	}
+	if numbers, latest := listed(negative.ID); !slices.Equal(numbers, []int{1}) || latest != 1 {
+		t.Fatalf("a policy that held version -3 lists %v, latest %d", numbers, latest)
+	}
+
+	highest := f.newPolicy("Highest")
+	held, err = f.store.GetPolicyVersion(ctx, highest.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renumber(highest.ID, control.MaxPolicyVersion)
+	if _, _, err := f.store.CreatePolicyVersion(ctx, f.actor, highest.ID, other, ""); !errors.Is(err, control.ErrPolicyVersionsExhausted) {
+		t.Fatalf("a version after the highest number: %v", err)
+	}
+	if version, created, err := f.store.CreatePolicyVersion(ctx, f.actor, highest.ID, held.Rules, ""); err != nil || created || version.Version != control.MaxPolicyVersion {
+		t.Fatalf("the rules of the highest version are found there: version %d created %v (%v)", version.Version, created, err)
+	}
+	if numbers, latest := listed(highest.ID); !slices.Equal(numbers, []int{control.MaxPolicyVersion}) || latest != control.MaxPolicyVersion {
+		t.Fatalf("the highest version stays: %v, latest %d", numbers, latest)
+	}
+}

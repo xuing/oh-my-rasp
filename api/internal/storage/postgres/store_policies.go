@@ -20,7 +20,7 @@ const livePolicies = `(p.application_id IS NULL OR a.deleted_at IS NULL)`
 
 const policySummarySelect = `
 	SELECT p.id, p.name, p.description, COALESCE(p.application_id, ''), COALESCE(a.name, ''),
-		COALESCE((SELECT max(v.version) FROM policy_versions v WHERE v.policy_id = p.id), 0),
+		COALESCE((SELECT max(v.version) FROM policy_versions v WHERE v.policy_id = p.id AND v.version > 0), 0),
 		p.archived_at, p.created_at, p.updated_at
 	FROM policies p
 	LEFT JOIN applications a ON a.id = p.application_id
@@ -64,7 +64,7 @@ func (s *Store) ListPolicies(ctx context.Context, query control.PolicyQuery) ([]
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT p.id, p.name, p.description, COALESCE(p.application_id, ''), COALESCE(a.name, ''),
-			COALESCE((SELECT max(v.version) FROM policy_versions v WHERE v.policy_id = p.id), 0),
+			COALESCE((SELECT max(v.version) FROM policy_versions v WHERE v.policy_id = p.id AND v.version > 0), 0),
 			p.archived_at, p.created_at, p.updated_at, COALESCE(c.n, 0)
 		FROM policies p
 		LEFT JOIN applications a ON a.id = p.application_id
@@ -110,7 +110,7 @@ func (s *Store) policyDetail(ctx context.Context, q queryer, policyID string) (c
 		return control.Policy{}, err
 	}
 	detail := control.Policy{PolicySummary: summary, Versions: []control.PolicyVersionSummary{}}
-	rows, err := q.QueryContext(ctx, versionSummarySelect+` WHERE v.policy_id = $1 ORDER BY v.version DESC`, policyID)
+	rows, err := q.QueryContext(ctx, versionSummarySelect+` WHERE v.policy_id = $1 AND v.version > 0 ORDER BY v.version DESC`, policyID)
 	if err != nil {
 		return control.Policy{}, err
 	}
@@ -309,7 +309,7 @@ func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, actorID string,
 	}
 	var number int
 	err = tx.QueryRowContext(ctx, `
-		SELECT version FROM policy_versions WHERE policy_id = $1 AND rules_digest = $2 ORDER BY version DESC LIMIT 1
+		SELECT version FROM policy_versions WHERE policy_id = $1 AND version > 0 AND rules_digest = $2 ORDER BY version DESC LIMIT 1
 	`, policyID, digest).Scan(&number)
 	if err == nil {
 		version, err := s.policyVersion(ctx, tx, policyID, number)
@@ -322,14 +322,19 @@ func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, actorID string,
 	if err != nil {
 		return control.PolicyVersion{}, false, err
 	}
+	var highest int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(version), 0) FROM policy_versions WHERE policy_id = $1`, policyID).Scan(&highest); err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	if number, err = control.NextPolicyVersion(highest); err != nil {
+		return control.PolicyVersion{}, false, err
+	}
 	now := s.now().UTC()
-	if err := tx.QueryRowContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO policy_versions (policy_id, version, rules, rule_count, note, rules_digest, created_by, created_by_email, created_at)
-		SELECT $1::text, COALESCE(max(version), 0) + 1, $2::jsonb, jsonb_array_length($2::jsonb), $3::text, $4::text, NULLIF($5::text, ''),
-			(SELECT email::text FROM users WHERE id = $5::text), $6::timestamptz
-		FROM policy_versions WHERE policy_id = $1::text
-		RETURNING version
-	`, policyID, string(encoded), note, digest, actorID, now).Scan(&number); err != nil {
+		VALUES ($1::text, $7::int, $2::jsonb, jsonb_array_length($2::jsonb), $3::text, $4::text, NULLIF($5::text, ''),
+			(SELECT email::text FROM users WHERE id = $5::text), $6::timestamptz)
+	`, policyID, string(encoded), note, digest, actorID, now, number); err != nil {
 		return control.PolicyVersion{}, false, mapConstraintError(err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE policies SET updated_at = $2 WHERE id = $1`, policyID, now); err != nil {
@@ -352,7 +357,7 @@ const digestBatch = 32
 // row's lock a batch at a time, as rules documents run to half a megabyte.
 func (s *Store) digestEarlierVersions(ctx context.Context, tx *sql.Tx, policyID string) error {
 	for {
-		rows, err := tx.QueryContext(ctx, `SELECT version, rules::text FROM policy_versions WHERE policy_id = $1 AND rules_digest IS NULL ORDER BY version LIMIT $2`, policyID, digestBatch)
+		rows, err := tx.QueryContext(ctx, `SELECT version, rules::text FROM policy_versions WHERE policy_id = $1 AND version > 0 AND rules_digest IS NULL ORDER BY version LIMIT $2`, policyID, digestBatch)
 		if err != nil {
 			return err
 		}

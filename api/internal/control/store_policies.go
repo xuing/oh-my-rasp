@@ -144,10 +144,14 @@ func (s *MemoryStore) allocateVersion(actorID string, policy *memoryPolicy, rule
 			return s.policyVersion(policy.versions[i]), false, nil
 		}
 	}
+	number, err := NextPolicyVersion(len(policy.versions))
+	if err != nil {
+		return PolicyVersion{}, false, err
+	}
 	author := s.actor(actorID)
 	version := memoryVersion{digest: digest, PolicyVersion: PolicyVersion{
 		PolicyID:             policy.ID,
-		PolicyVersionSummary: PolicyVersionSummary{Version: len(policy.versions) + 1, RuleCount: len(stored), Note: note, CreatedBy: &author, CreatedAt: s.now()},
+		PolicyVersionSummary: PolicyVersionSummary{Version: number, RuleCount: len(stored), Note: note, CreatedBy: &author, CreatedAt: s.now()},
 		Rules:                stored,
 	}}
 	policy.versions = append(policy.versions, version)

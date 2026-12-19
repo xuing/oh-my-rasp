@@ -315,6 +315,12 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 			t.Fatalf("%s.%s survived the upgrade (%v)", table, column, err)
 		}
 	}
+	// A version numbered below 1 is history the upgrade keeps; the store never
+	// reuses or allocates over it (postgres: TestLegacyVersionNumbersAreNeverReusedOrBuiltOn).
+	var legacy int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM policy_versions WHERE policy_id = 'pol_zero' AND version = 0`).Scan(&legacy); err != nil || legacy != 1 {
+		t.Fatalf("the version numbered 0 after the upgrade: %d rows, %v", legacy, err)
+	}
 	var empty, full int
 	if err := conn.QueryRowContext(ctx, `SELECT rule_count FROM policy_versions WHERE policy_id = 'pol_empty'`).Scan(&empty); err != nil || empty != 0 {
 		t.Fatalf("rule_count of an empty version: %d, %v", empty, err)

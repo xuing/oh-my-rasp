@@ -2,6 +2,7 @@ package control
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -142,3 +143,18 @@ func TestPolicyVisibleToNarrowsAssignments(t *testing.T) {
 }
 
 func percent(value int) *int { return &value }
+
+func TestNextPolicyVersionBuildsOnPositiveVersionsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		highest int
+		want    int
+		err     error
+	}{
+		{math.MinInt32, 1, nil}, {-1, 1, nil}, {0, 1, nil}, {1, 2, nil},
+		{MaxPolicyVersion - 1, MaxPolicyVersion, nil}, {MaxPolicyVersion, 0, ErrPolicyVersionsExhausted},
+	} {
+		if got, err := NextPolicyVersion(tc.highest); got != tc.want || err != tc.err {
+			t.Errorf("after %d: %d, %v; want %d, %v", tc.highest, got, err, tc.want, tc.err)
+		}
+	}
+}
