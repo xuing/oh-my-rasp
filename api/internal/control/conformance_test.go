@@ -58,7 +58,7 @@ func TestMemoryStoreUsers(t *testing.T) {
 		"administrators are checked": func(t *testing.T, s control.Store, a control.Actor) {
 			storetest.UserAdministratorsAreChecked(t, s, a, "app_default")
 		},
-		"current password is compared whole": storetest.UserCurrentPasswordIsComparedWhole,
+		"passwords are compared whole": storetest.UserPasswordsAreComparedWhole,
 		"deletion clears author references": func(t *testing.T, s control.Store, a control.Actor) {
 			storetest.UserDeletionClearsAuthorReferences(t, s, a, "app_default")
 		},

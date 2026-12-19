@@ -562,16 +562,19 @@ func UserAdministratorsAreChecked(t *testing.T, store control.Store, admin contr
 	RequireFields(t, "edit an administrator", err, "/access/application_ids:not_found")
 }
 
-// UserCurrentPasswordIsComparedWhole checks that a current password that only
-// begins like the stored one is incorrect: bcrypt reads at most 72 bytes, and
-// the rest of a longer value must not be ignored.
-func UserCurrentPasswordIsComparedWhole(t *testing.T, store control.Store, admin control.Actor) {
+// UserPasswordsAreComparedWhole checks that a password that only begins like
+// the stored one is incorrect, at sign-in and as the current password: bcrypt
+// reads at most 72 bytes, and the rest of a longer value must not be ignored.
+func UserPasswordsAreComparedWhole(t *testing.T, store control.Store, admin control.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	longest := strings.Repeat("p", control.MaxPasswordBytes)
 	person, err := store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("p") + "@example.test", Name: "P", Password: longest, Roles: viewerRoles(), Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, _, err := store.Login(ctx, person.Email, longest+"x"); !errors.Is(err, control.ErrInvalidCredentials) {
+		t.Fatalf("a sign-in password with extra bytes: expected ErrInvalidCredentials, got %v", err)
 	}
 	actor := SignIn(t, store, person.Email, longest)
 	err = store.ChangeOwnPassword(ctx, actor, longest+"x", "brand-new-password")

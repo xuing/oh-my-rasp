@@ -94,7 +94,10 @@ func SignIn(email string, password string, check PasswordCheck, lookup func(key 
 	if check == nil {
 		check = bcryptPasswordCheck
 	}
-	if !check(hash, password) || !found {
+	// bcrypt reads 72 bytes at most, so a longer password would match an
+	// account whose password it only begins with. It is compared all the
+	// same, so its length costs no less time than a wrong password.
+	if !check(hash, password) || !found || len(password) > MaxPasswordBytes {
 		return User{}, ErrInvalidCredentials
 	}
 	return account, nil

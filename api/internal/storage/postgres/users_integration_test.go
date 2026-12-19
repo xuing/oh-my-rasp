@@ -56,7 +56,7 @@ func TestPostgresUsers(t *testing.T) {
 		"administrators are checked": func(t *testing.T, s control.Store, a control.Actor) {
 			storetest.UserAdministratorsAreChecked(t, s, a, newApplication(t, s, a))
 		},
-		"current password is compared whole": storetest.UserCurrentPasswordIsComparedWhole,
+		"passwords are compared whole": storetest.UserPasswordsAreComparedWhole,
 		"deletion clears author references": func(t *testing.T, s control.Store, a control.Actor) {
 			storetest.UserDeletionClearsAuthorReferences(t, s, a, newApplication(t, s, a))
 		},
