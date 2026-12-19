@@ -179,22 +179,27 @@ request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id"
 request_json POST /api/v1/events/hook "$tmp_dir/hook-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"servlet","algorithm":"request_trace","severity":"low","message":"Smoke Hook event","attributes":{"latency_us":1200}}' "${app_auth[@]}"
 request_json POST /api/v1/events/performance "$tmp_dir/performance-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"sql","algorithm":"overhead_sample","severity":"low","message":"Smoke performance sample","attributes":{"cpu_overhead_pct":1.2}}' "${app_auth[@]}"
 request_json POST /api/v1/events/crash "$tmp_dir/crash-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"transform","algorithm":"crash_report","severity":"high","message":"Smoke crash report","attributes":{"exception":"SmokeException"}}' "${app_auth[@]}"
-request_json GET "/api/v1/events/attack?application_id=$app_id&environment_id=$env_id&agent_id=$agent_id&policy_id=$policy_id&severity=critical&hook=sql&limit=1" "$tmp_dir/event-filtered.json" "" "${auth[@]}"
+request_json GET "/api/v1/events?type=attack&application_id=$app_id&environment_id=$env_id&agent_id=$agent_id&policy_id=$policy_id&severity=critical&hook=sql&limit=1" "$tmp_dir/event-filtered.json" "" "${auth[@]}"
 attack_event_id="$(json_get "$tmp_dir/event-filtered.json" items.0.id)"
 require_non_empty "filtered attack event" "$attack_event_id"
 request_json POST /api/v1/events/recycle-bin/delete "$tmp_dir/event-recycle-delete.json" '{"ids":["'"$attack_event_id"'"]}' "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/event-recycle-delete.json" count)" != "1" ]]; then
-  echo "event recycle delete did not affect one event" >&2
+if [[ "$(json_get "$tmp_dir/event-recycle-delete.json" ids.0)" != "$attack_event_id" ]]; then
+  echo "event recycle delete did not report the deleted event" >&2
   exit 1
 fi
-request_json GET "/api/v1/events/recycle-bin?type=attack&application_id=$app_id&limit=1" "$tmp_dir/event-recycle-bin.json" "" "${auth[@]}"
+request_json GET "/api/v1/events?deleted=true&type=attack&application_id=$app_id&limit=1" "$tmp_dir/event-recycle-bin.json" "" "${auth[@]}"
 if [[ "$(json_get "$tmp_dir/event-recycle-bin.json" items.0.id)" != "$attack_event_id" ]]; then
   echo "event recycle bin did not contain deleted event" >&2
   exit 1
 fi
 request_json POST /api/v1/events/recycle-bin/restore "$tmp_dir/event-recycle-restore.json" '{"ids":["'"$attack_event_id"'"]}' "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/event-recycle-restore.json" count)" != "1" ]]; then
-  echo "event recycle restore did not affect one event" >&2
+if [[ "$(json_get "$tmp_dir/event-recycle-restore.json" ids.0)" != "$attack_event_id" ]]; then
+  echo "event recycle restore did not report the restored event" >&2
+  exit 1
+fi
+request_json GET "/api/v1/events/facets?application_id=$app_id" "$tmp_dir/event-facets.json" "" "${auth[@]}"
+if [[ "$(json_get "$tmp_dir/event-facets.json" total)" != "4" ]]; then
+  echo "event facets did not count the four ingested events" >&2
   exit 1
 fi
 request_json POST /api/v1/dependencies "$tmp_dir/dependency.json" '{"application_id":"'"$app_id"'","agent_id":"'"$agent_id"'","name":"smoke-lib","version":"1.0.0","ecosystem":"maven","package_path":"com/example/smoke-lib/1.0.0/smoke-lib-1.0.0.jar","licenses":["Apache-2.0"],"vulnerabilities":[{"id":"CVE-2026-SMOKE","severity":"critical","cvss":9.1,"known_exploited":true,"fixed_version":"1.0.1"}]}' "${app_auth[@]}"
@@ -219,10 +224,8 @@ for route in \
   /api/v1/applications \
   /api/v1/agents \
   /api/v1/policies \
-  /api/v1/events/attack \
-  /api/v1/events/hook \
-  /api/v1/events/performance \
-  /api/v1/events/crash \
+  /api/v1/events \
+  /api/v1/events/facets \
   /api/v1/dependencies \
   /api/v1/baseline-findings \
   /api/v1/analytics/overview \
