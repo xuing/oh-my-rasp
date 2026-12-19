@@ -26,6 +26,9 @@ type AlertHarness struct {
 	// StoredDeliveries counts the deliveries the store holds for the
 	// application, those no read shows included.
 	StoredDeliveries func(t *testing.T, applicationID string) int
+	// StoreEarlierRule stores an enabled rule as an earlier version did, its
+	// condition unchecked, and returns its ID.
+	StoreEarlierRule func(t *testing.T, rule control.AlertRule) string
 }
 
 // Clock is a store clock for tests. It moves when told to, and by a
@@ -57,6 +60,7 @@ func (c *Clock) Advance(d time.Duration) {
 var AlertScenarios = map[string]func(*testing.T, AlertHarness){
 	"rules of a deleted application are absent":                 AlertRulesOfDeletedApplicationsAreAbsent,
 	"deleting a rule keeps its history":                         AlertRuleDeleteKeepsHistory,
+	"an earlier version's condition stays legacy":               AlertConditionOfAnEarlierVersionStaysLegacy,
 	"disabling a rule cancels queued deliveries":                DisablingAnAlertRuleCancelsQueuedDeliveries,
 	"deliveries filter and page":                                AlertDeliveriesFilterAndPage,
 	"organization rules are read-only to scoped callers":        AlertRulesOfTheOrganizationAreReadOnlyToScopedCallers,
@@ -291,6 +295,62 @@ func AlertRulesOfDeletedApplicationsAreAbsent(t *testing.T, h AlertHarness) {
 	if claimed := mustClaim(t, store); len(claimed) != 0 {
 		t.Fatalf("nothing of a deleted application is sent: %s", brief(claimed))
 	}
+}
+
+// AlertConditionOfAnEarlierVersionStaysLegacy checks that a condition reads
+// as the version that stored it wrote it. A rule an earlier version stored
+// reads its condition as legacy text through every read and every patch that
+// leaves the condition alone, so text that only looks like today's form never
+// fires; a condition patched by this version is this version's.
+func AlertConditionOfAnEarlierVersionStaysLegacy(t *testing.T, h AlertHarness) {
+	t.Helper()
+	ctx := t.Context()
+	f := newAlertFixture(t, h)
+	const looksCurrent = `v2:hook equals "sql"`
+	rule := func(name string, condition string) control.AlertRule {
+		return control.AlertRule{ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Condition: condition, Target: "https://hooks.example.test/notify"}
+	}
+	earlier := h.StoreEarlierRule(t, rule("earlier, looks current", looksCurrent))
+	h.StoreEarlierRule(t, rule("earlier, legacy", "hook == sql"))
+	// A rule this version creates is its own, whatever the caller says.
+	current := rule("current", looksCurrent)
+	current.LegacyCondition = true
+	if _, err := h.Store.CreateAlertRule(ctx, h.Actor, current); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, wantFired map[string]int, wantLegacy map[string]bool) {
+		t.Helper()
+		f.fireHook("sql", "high")
+		listed, err := h.Store.ListAlertRules(ctx, control.AlertRuleQuery{ApplicationID: f.app.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rule := range listed {
+			got, err := h.Store.GetAlertRule(ctx, rule.ID)
+			if err != nil || got.LegacyCondition != rule.LegacyCondition || rule.LegacyCondition != wantLegacy[rule.Name] {
+				t.Errorf("%s: %s is listed legacy=%v and read legacy=%v, want %v (%v)", when, rule.Name, rule.LegacyCondition, got.LegacyCondition, wantLegacy[rule.Name], err)
+			}
+			if fired := len(f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID})); fired != wantFired[rule.Name] {
+				t.Errorf("%s: %s fired %d times, want %d", when, rule.Name, fired, wantFired[rule.Name])
+			}
+		}
+	}
+	check("as stored", map[string]int{"earlier, looks current": 0, "earlier, legacy": 1, "current": 1},
+		map[string]bool{"earlier, looks current": true, "earlier, legacy": true, "current": false})
+
+	renamed := "earlier, renamed"
+	if _, err := h.Store.UpdateAlertRule(ctx, h.Actor, earlier, control.AlertRulePatch{Name: &renamed}); err != nil {
+		t.Fatal(err)
+	}
+	check("after a rename", map[string]int{renamed: 0, "earlier, legacy": 2, "current": 2},
+		map[string]bool{renamed: true, "earlier, legacy": true, "current": false})
+
+	condition := looksCurrent
+	if _, err := h.Store.UpdateAlertRule(ctx, h.Actor, earlier, control.AlertRulePatch{Condition: &condition}); err != nil {
+		t.Fatal(err)
+	}
+	check("after this version wrote the condition", map[string]int{renamed: 1, "earlier, legacy": 3, "current": 3},
+		map[string]bool{renamed: false, "earlier, legacy": true, "current": false})
 }
 
 // AlertRuleDeleteKeepsHistory checks that deleting a rule hides it, stops it

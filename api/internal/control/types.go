@@ -372,6 +372,10 @@ type AlertRule struct {
 	// disabled or deleted). A delivery may be sent only while the rule is in
 	// the activation that queued it.
 	Activation int64 `json:"-"`
+	// LegacyCondition marks a rule whose condition an earlier version stored:
+	// the text reads as legacy text, whatever it starts with. Only such a rule
+	// has it; this version's writes clear it.
+	LegacyCondition bool `json:"-"`
 }
 
 type AlertRuleLastDelivery struct {

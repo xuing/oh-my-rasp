@@ -7,6 +7,14 @@ ALTER TABLE alert_rules
 	ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
 	ADD COLUMN IF NOT EXISTS activation BIGINT NOT NULL DEFAULT 1;
 
+-- A condition this version stores starts with v2: and quotes its values.
+-- Earlier versions stored any text, so one of theirs may start with v2: too,
+-- and it must keep the meaning it had. Every rule stored so far, and any an
+-- earlier replica inserts during the upgrade, takes the default and reads its
+-- condition as legacy text; this version states the column on every write.
+ALTER TABLE alert_rules
+	ADD COLUMN IF NOT EXISTS legacy_condition BOOLEAN NOT NULL DEFAULT true;
+
 -- Cancelling a rule's queued deliveries is a status of its own, and a worker
 -- marks a delivery as dispatching right before it sends, which no cancellation
 -- can recall. A delivery records the activation and the owner (the rule's

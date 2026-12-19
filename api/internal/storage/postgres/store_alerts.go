@@ -30,7 +30,7 @@ func (s *Store) alertRuleReadSQL(scope tenancy.Scope, applicationID string) (str
 		deliveryFilter += fmt.Sprintf(" AND d.application_id = $%d", len(args))
 	}
 	query := `
-	SELECT r.id, COALESCE(r.application_id, ''), r.name, r.description, r.enabled, r.event_type, r.severity, r.condition, r.target,
+	SELECT r.id, COALESCE(r.application_id, ''), r.name, r.description, r.enabled, r.event_type, r.severity, r.condition, r.legacy_condition, r.target,
 		r.created_at, r.updated_at, ld.status, ld.created_at
 	FROM alert_rules r
 	LEFT JOIN applications a ON a.id = r.application_id
@@ -111,10 +111,10 @@ func (s *Store) CreateAlertRule(ctx context.Context, actorID string, input contr
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO alert_rules (
 			id, organization_id, application_id, name, description, enabled, event_type, severity,
-			condition, target, created_by, created_at, updated_at
+			condition, legacy_condition, target, created_by, created_at, updated_at
 		)
-		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13)
-	`, rule.ID, s.organizationID, rule.ApplicationID, rule.Name, rule.Description, rule.Enabled, rule.EventType, rule.Severity, rule.Condition, rule.Target, actorID, rule.CreatedAt.UTC(), rule.UpdatedAt.UTC()); err != nil {
+		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14)
+	`, rule.ID, s.organizationID, rule.ApplicationID, rule.Name, rule.Description, rule.Enabled, rule.EventType, rule.Severity, rule.Condition, rule.LegacyCondition, rule.Target, actorID, rule.CreatedAt.UTC(), rule.UpdatedAt.UTC()); err != nil {
 		return control.AlertRule{}, err
 	}
 	if err := s.audit(ctx, tx, actorID, "alert_rule.create", rule.ID, map[string]any{"name": rule.Name, "severity": rule.Severity}); err != nil {
@@ -145,10 +145,10 @@ func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE alert_rules
-		SET name = $3, description = $4, enabled = $5, event_type = $6, severity = $7, condition = $8, target = $9, updated_at = $10,
+		SET name = $3, description = $4, enabled = $5, event_type = $6, severity = $7, condition = $8, legacy_condition = $9, target = $10, updated_at = $11,
 			activation = activation + CASE WHEN enabled AND NOT $5 THEN 1 ELSE 0 END
 		WHERE id = $1 AND organization_id = $2
-	`, alertRuleID, s.organizationID, updated.Name, updated.Description, updated.Enabled, updated.EventType, updated.Severity, updated.Condition, updated.Target, updated.UpdatedAt.UTC()); err != nil {
+	`, alertRuleID, s.organizationID, updated.Name, updated.Description, updated.Enabled, updated.EventType, updated.Severity, updated.Condition, updated.LegacyCondition, updated.Target, updated.UpdatedAt.UTC()); err != nil {
 		return control.AlertRule{}, err
 	}
 	if !updated.Enabled {
@@ -488,7 +488,7 @@ func (s *Store) queueAlertDeliveries(ctx context.Context, tx *sql.Tx, rules []co
 // before the delete may run after it.
 func (s *Store) listEnabledAlertRulesForEvent(ctx context.Context, q queryer, eventType string, applicationID string) ([]control.AlertRule, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, target, created_at, updated_at, activation
+		SELECT id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, legacy_condition, target, created_at, updated_at, activation
 		FROM alert_rules
 		WHERE organization_id = $1
 			AND enabled = true
@@ -507,7 +507,7 @@ func (s *Store) listEnabledAlertRulesForEvent(ctx context.Context, q queryer, ev
 	for rows.Next() {
 		var rule control.AlertRule
 		if err := rows.Scan(&rule.ID, &rule.ApplicationID, &rule.Name, &rule.Description, &rule.Enabled, &rule.EventType, &rule.Severity,
-			&rule.Condition, &rule.Target, &rule.CreatedAt, &rule.UpdatedAt, &rule.Activation); err != nil {
+			&rule.Condition, &rule.LegacyCondition, &rule.Target, &rule.CreatedAt, &rule.UpdatedAt, &rule.Activation); err != nil {
 			return nil, err
 		}
 		rules = append(rules, rule)
@@ -522,7 +522,7 @@ func scanAlertRuleWithLastDelivery(row interface {
 	var status sql.NullString
 	var at sql.NullTime
 	err := row.Scan(&rule.ID, &rule.ApplicationID, &rule.Name, &rule.Description, &rule.Enabled, &rule.EventType, &rule.Severity,
-		&rule.Condition, &rule.Target, &rule.CreatedAt, &rule.UpdatedAt, &status, &at)
+		&rule.Condition, &rule.LegacyCondition, &rule.Target, &rule.CreatedAt, &rule.UpdatedAt, &status, &at)
 	if status.Valid && at.Valid {
 		rule.LastDelivery = &control.AlertRuleLastDelivery{Status: status.String, At: at.Time}
 	}

@@ -208,8 +208,20 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 }
 
 // A rule saved before conditions and targets were validated is described,
-// not hidden: the console shows what is wrong and the rule never fires.
+// not hidden: the console shows what is wrong and the rule never fires. That
+// holds for an earlier condition that only looks like today's form, while the
+// same text stored by this version reads as its clause.
 func TestLegacyAlertRulesCarryTheirErrors(t *testing.T) {
+	const looksCurrent = `v2:hook equals "sql"`
+	earlier := openAPIAlertRule(control.AlertRule{Condition: looksCurrent, LegacyCondition: true, Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true})
+	if earlier.ConditionError == nil || *earlier.ConditionError != "Condition 1 is not written as field, operator and value." ||
+		earlier.RawCondition == nil || *earlier.RawCondition != looksCurrent || len(earlier.Conditions) != 0 {
+		t.Fatalf("an earlier %s: %+v", looksCurrent, earlier)
+	}
+	current := openAPIAlertRule(control.AlertRule{Condition: looksCurrent, Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true})
+	if current.ConditionError != nil || len(current.Conditions) != 1 || current.Conditions[0] != (generated.AlertCondition{Field: "hook", Operator: "equals", Value: "sql"}) {
+		t.Fatalf("this version's %s: %+v", looksCurrent, current)
+	}
 	legacy := openAPIAlertRule(control.AlertRule{ID: "alr_old", Name: "Old", EventType: "attack", Severity: "high", Condition: "colour == red", Target: "security-operations"}, alertTargetAccess{canManage: true})
 	if legacy.ConditionError == nil || *legacy.ConditionError != `Condition 1 names the unknown field "colour".` ||
 		legacy.RawCondition == nil || *legacy.RawCondition != "colour == red" || legacy.Conditions == nil || len(legacy.Conditions) != 0 {

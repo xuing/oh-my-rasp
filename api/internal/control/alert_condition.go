@@ -22,8 +22,10 @@ import (
 // followed by clauses such as `hook equals "sql"`, each value a Go string
 // literal, so every value reads back exactly as it was written. Text without
 // that prefix is the legacy form (`hook == sql && severity at_least high`),
-// read as it always was: a value loses the spaces and quotes around it. No
-// readable legacy text starts with the prefix, as field names have no colon.
+// read as it always was: a value loses the spaces and quotes around it. So is
+// every condition an earlier version stored (AlertRule.LegacyCondition), even
+// one that starts with the prefix: earlier versions stored any text, and one
+// starting with the prefix never fired, since field names have no colon.
 type AlertCondition struct {
 	Field    string
 	Operator string
@@ -105,12 +107,13 @@ type conditionFault struct {
 	message string
 }
 
-// ParseAlertConditions reads a stored condition. An empty text or "true"
-// holds for every event and has no clauses. Text that cannot be read, because
-// of an unknown field, an unusable value or an invalid expression, returns an
-// AlertConditionError, and the rule never fires.
-func ParseAlertConditions(stored string) ([]AlertCondition, error) {
-	clauses, err := parseAlertClauses(stored)
+// ParseAlertConditions reads a stored condition, as legacy text when an
+// earlier version stored it. An empty text or "true" holds for every event and
+// has no clauses. Text that cannot be read, because of an unknown field, an
+// unusable value or an invalid expression, returns an AlertConditionError, and
+// the rule never fires.
+func ParseAlertConditions(stored string, legacy bool) ([]AlertCondition, error) {
+	clauses, err := parseAlertClauses(stored, legacy)
 	if err != nil {
 		return nil, err
 	}
@@ -121,13 +124,13 @@ func ParseAlertConditions(stored string) ([]AlertCondition, error) {
 	return conditions, nil
 }
 
-func parseAlertClauses(stored string) ([]alertClause, error) {
+func parseAlertClauses(stored string, legacy bool) ([]alertClause, error) {
 	stored = strings.TrimSpace(stored)
 	if stored == "" || strings.EqualFold(stored, "true") {
 		return nil, nil
 	}
 	read := readLegacyConditions
-	if rest, ok := strings.CutPrefix(stored, storedConditionsV2); ok {
+	if rest, ok := strings.CutPrefix(stored, storedConditionsV2); ok && !legacy {
 		stored, read = rest, readConditions
 	}
 	conditions, err := read(stored)

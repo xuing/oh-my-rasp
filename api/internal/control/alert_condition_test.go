@@ -28,7 +28,7 @@ func TestStoredConditionsParseIntoAPIConditionsAndBack(t *testing.T) {
 		// The versioned form keeps every character of a value.
 		{stored: `v2:hook equals " sql " && hook matches "a\\b\"" && type ends_with "\t&"`, want: []AlertCondition{{"hook", "equals", " sql "}, {"hook", "matches", `a\b"`}, {"type", "ends_with", "\t&"}}, again: `v2:hook equals " sql " && hook matches "a\\b\"" && type ends_with "\t&"`},
 	} {
-		got, err := ParseAlertConditions(tc.stored)
+		got, err := ParseAlertConditions(tc.stored, false)
 		if err != nil {
 			t.Fatalf("%q: %v", tc.stored, err)
 		}
@@ -61,7 +61,7 @@ func TestStoredConditionsThatCannotBeReadNeverFire(t *testing.T) {
 		`v2:event.hook equals "sql"`:             `Condition 1 names the unknown field "event.hook".`,
 		`v2:type equals "a" && hook matches "("`: "Condition 2 has a value that must be a valid regular expression (missing closing ))",
 	} {
-		if _, err := ParseAlertConditions(stored); err == nil || !strings.HasPrefix(err.Error(), strings.TrimSuffix(wantMessage, ".")) {
+		if _, err := ParseAlertConditions(stored, false); err == nil || !strings.HasPrefix(err.Error(), strings.TrimSuffix(wantMessage, ".")) {
 			t.Errorf("%q: expected %q, got %v", stored, wantMessage, err)
 		}
 		if MatchAlertRule(AlertRule{Enabled: true, EventType: "attack", Condition: stored}, event) {
@@ -171,7 +171,7 @@ func TestSubmittedConditionValuesRoundTripLosslessly(t *testing.T) {
 		for _, operator := range []string{AlertOpEquals, AlertOpContains, AlertOpStartsWith} {
 			condition := AlertCondition{AlertFieldHook, operator, value}
 			text, problems := CompileAlertConditions([]AlertCondition{{AlertFieldType, AlertOpEquals, "attack"}, condition})
-			parsed, err := ParseAlertConditions(text)
+			parsed, err := ParseAlertConditions(text, false)
 			if len(problems) != 0 || err != nil || len(parsed) != 2 || parsed[1] != condition {
 				t.Errorf("round trip of %q (%s): stored %q, problems %v, read back %v %v", value, operator, text, problems, parsed, err)
 			}
@@ -218,7 +218,7 @@ func TestLegacyStoredValuesReadAsBefore(t *testing.T) {
 		`hook == "a\"`:       `a\`,
 		`hook == 'a" `:       `a`,
 	} {
-		parsed, err := ParseAlertConditions(stored)
+		parsed, err := ParseAlertConditions(stored, false)
 		if err != nil || len(parsed) != 1 || parsed[0].Value != want {
 			t.Errorf("%s: expected %q, got %v %v", stored, want, parsed, err)
 		}
@@ -226,6 +226,31 @@ func TestLegacyStoredValuesReadAsBefore(t *testing.T) {
 	rule := AlertRule{Enabled: true, EventType: "attack", Condition: `hook matches "a\\b"`}
 	if !MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: `a\b`}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: `a\\b`}) {
 		t.Error(`a legacy "a\\b" hands both backslashes to the regular expression, which matches one`)
+	}
+}
+
+// Earlier versions stored any condition text, so one of theirs may start
+// with the prefix of today's form. It reads as legacy text, which it is, and
+// keeps the meaning it had: it cannot be read, and the rule never fires. The
+// same text stored by this version reads as quoted clauses. Legacy text
+// without the prefix reads the same whoever stored it.
+func TestAnEarlierConditionStartingWithThePrefixStaysLegacy(t *testing.T) {
+	const looksCurrent = `v2:hook equals "sql"`
+	sql := SecurityEvent{Type: "attack", Hook: "sql"}
+	earlier := AlertRule{Enabled: true, EventType: "attack", Condition: looksCurrent, LegacyCondition: true}
+	if _, err := ParseAlertConditions(looksCurrent, true); err == nil || MatchAlertRule(earlier, sql) {
+		t.Errorf("an earlier rule's %s cannot be read and never fires: %v, fires %v", looksCurrent, err, MatchAlertRule(earlier, sql))
+	}
+	current := earlier
+	current.LegacyCondition = false
+	if parsed, err := ParseAlertConditions(looksCurrent, false); err != nil || !reflect.DeepEqual(parsed, []AlertCondition{{"hook", "equals", "sql"}}) || !MatchAlertRule(current, sql) {
+		t.Errorf("this version's %s reads as quoted clauses and fires: %v %v", looksCurrent, parsed, err)
+	}
+	for _, legacy := range []bool{true, false} {
+		rule := AlertRule{Enabled: true, EventType: "attack", Condition: "hook == sql", LegacyCondition: legacy}
+		if parsed, err := ParseAlertConditions(rule.Condition, legacy); err != nil || !reflect.DeepEqual(parsed, []AlertCondition{{"hook", "equals", "sql"}}) || !MatchAlertRule(rule, sql) {
+			t.Errorf("legacy text reads the same whoever stored it (earlier: %v): %v %v", legacy, parsed, err)
+		}
 	}
 }
 

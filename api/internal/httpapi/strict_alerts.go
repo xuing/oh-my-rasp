@@ -262,7 +262,7 @@ func openAPIAlertRule(rule control.AlertRule, access alertTargetAccess) generate
 	if rule.ApplicationID != "" {
 		result.ApplicationId = &rule.ApplicationID
 	}
-	conditions, err := control.ParseAlertConditions(rule.Condition)
+	conditions, err := control.ParseAlertConditions(rule.Condition, rule.LegacyCondition)
 	if err != nil {
 		message := err.Error()
 		raw := rule.Condition

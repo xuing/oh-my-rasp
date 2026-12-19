@@ -324,8 +324,9 @@ var (
 )
 
 // PrepareAlertRule normalizes and checks a rule to store. The condition is
-// stored text; every problem is reported at once.
+// stored text, which this version wrote; every problem is reported at once.
 func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
+	input.LegacyCondition = false
 	input.ApplicationID = strings.TrimSpace(input.ApplicationID)
 	input.Name = strings.TrimSpace(input.Name)
 	input.EventType = strings.ToLower(strings.TrimSpace(input.EventType))
@@ -337,7 +338,7 @@ func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
 	}
 	problems := slices.Concat(
 		checkAlertName(input.Name), checkAlertDescription(input.Description), checkAlertEventType(input.EventType),
-		checkAlertSeverity(input.Severity), checkAlertCondition(input.Condition), CheckAlertTarget(input.Target),
+		checkAlertSeverity(input.Severity), checkAlertCondition(input.Condition, false), CheckAlertTarget(input.Target),
 	)
 	if len(problems) > 0 {
 		return AlertRule{}, ValidationError{Fields: problems}
@@ -365,7 +366,7 @@ func (p AlertRulePatch) Check() []FieldError {
 		problems = append(problems, checkAlertSeverity(strings.ToLower(strings.TrimSpace(*p.Severity)))...)
 	}
 	if p.Condition != nil {
-		problems = append(problems, checkAlertCondition(strings.TrimSpace(*p.Condition))...)
+		problems = append(problems, checkAlertCondition(strings.TrimSpace(*p.Condition), false)...)
 	}
 	if p.Target != nil {
 		problems = append(problems, CheckAlertTarget(strings.TrimSpace(*p.Target))...)
@@ -399,7 +400,7 @@ func ApplyAlertRulePatch(current AlertRule, patch AlertRulePatch, now time.Time)
 		current.Severity = strings.ToLower(strings.TrimSpace(*patch.Severity))
 	}
 	if patch.Condition != nil {
-		current.Condition = strings.TrimSpace(*patch.Condition)
+		current.Condition, current.LegacyCondition = strings.TrimSpace(*patch.Condition), false
 		if current.Condition == "" {
 			current.Condition = "true"
 		}
@@ -448,9 +449,9 @@ func checkAlertSeverity(severity string) []FieldError {
 	return nil
 }
 
-func checkAlertCondition(stored string) []FieldError {
+func checkAlertCondition(stored string, legacy bool) []FieldError {
 	var unreadable AlertConditionError
-	if _, err := ParseAlertConditions(stored); errors.As(err, &unreadable) {
+	if _, err := ParseAlertConditions(stored, legacy); errors.As(err, &unreadable) {
 		return []FieldError{{Path: "/conditions", Code: FieldInvalidFormat, Message: fmt.Sprintf("clause %d %s", unreadable.Clause, unreadable.Message)}}
 	}
 	return nil
@@ -511,7 +512,7 @@ func MatchAlertRule(rule AlertRule, event SecurityEvent) bool {
 	if rule.ApplicationID != "" && rule.ApplicationID != event.ApplicationID {
 		return false
 	}
-	clauses, err := parseAlertClauses(rule.Condition)
+	clauses, err := parseAlertClauses(rule.Condition, rule.LegacyCondition)
 	if err != nil {
 		return false
 	}

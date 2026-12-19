@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
@@ -52,6 +53,18 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 					t.Fatal(err)
 				}
 				return stored
+			}, StoreEarlierRule: func(t *testing.T, rule control.AlertRule) string {
+				t.Helper()
+				// An earlier version does not know legacy_condition, so its
+				// rules take the column's default.
+				id := control.NewID("alr")
+				if _, err := store.db.ExecContext(t.Context(), `
+					INSERT INTO alert_rules (id, organization_id, application_id, name, enabled, event_type, severity, condition, target)
+					VALUES ($1, $2, NULLIF($3, ''), $4, true, $5, $6, $7, $8)
+				`, id, store.organizationID, rule.ApplicationID, rule.Name, rule.EventType, rule.Severity, rule.Condition, rule.Target); err != nil {
+					t.Fatal(err)
+				}
+				return id
 			}})
 		})
 	}

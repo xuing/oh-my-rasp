@@ -55,7 +55,7 @@ func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 	if err != nil || updated.Condition != "colour == red" || updated.Target != "security-operations" {
 		t.Fatalf("a patch that leaves condition and target out keeps them: %#v %v", updated, err)
 	}
-	if _, err := control.ParseAlertConditions(updated.Condition); err == nil {
+	if _, err := control.ParseAlertConditions(updated.Condition, updated.LegacyCondition); err == nil {
 		t.Fatal("the stored condition is still unreadable")
 	}
 	badTarget := "security-operations"
@@ -177,6 +177,45 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 		"alr_live 1 true -", "alr_moved 1 true app_a",
 	}) {
 		t.Errorf("a delivery queued after the upgrade records its rule's owner and activation, and only live rules queue: %q", got)
+	}
+}
+
+// Earlier versions stored any condition text. Through the upgrade, and for a
+// rule an earlier replica inserts during it, a condition keeps the meaning it
+// had: text that only looks like today's form stays unreadable and never
+// fires, and legacy text fires as before.
+func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
+	db := scratchDBBefore(t, "soft_delete_alert_rules")
+	ctx := t.Context()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	exec(`INSERT INTO organizations (id, name) VALUES ('org_default', 'Default')`)
+	exec(`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_a', 'org_default', 'A', 'hash', 'preview')`)
+	const insertRule = `INSERT INTO alert_rules (id, organization_id, name, enabled, event_type, severity, condition, target)
+		VALUES ($1, 'org_default', $1, true, 'attack', 'high', $2, 'https://hooks.example.test/notify')`
+	exec(insertRule, "alr_legacy", "hook == sql")
+	exec(insertRule, "alr_looks_current", `v2:hook equals "sql"`)
+	exec(insertRule, "alr_true", "true")
+	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	exec(insertRule, "alr_replica", `v2:hook equals "sql"`)
+
+	store := NewStore(db, time.Now)
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_a", EnvironmentID: "env", AgentID: "agt", Hook: "sql", Severity: "high", Message: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := queryLines(t, db, `SELECT alert_rule_id FROM alert_deliveries ORDER BY alert_rule_id COLLATE "C"`); !slices.Equal(got, []string{"alr_legacy", "alr_true"}) {
+		t.Errorf("only the conditions that fired before fire after the upgrade: %q", got)
+	}
+	if got := queryLines(t, db, `SELECT id, legacy_condition FROM alert_rules ORDER BY id COLLATE "C"`); !slices.Equal(got, []string{
+		"alr_legacy true", "alr_looks_current true", "alr_replica true", "alr_true true",
+	}) {
+		t.Errorf("every rule an earlier version stored is marked legacy: %q", got)
 	}
 }
 

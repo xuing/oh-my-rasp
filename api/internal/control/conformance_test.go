@@ -36,6 +36,9 @@ func TestMemoryStoreAlertRulesAndDeliveries(t *testing.T) {
 				StoredDeliveries: func(_ *testing.T, applicationID string) int {
 					return store.StoredAlertDeliveries(applicationID)
 				},
+				StoreEarlierRule: func(_ *testing.T, rule control.AlertRule) string {
+					return store.StoreEarlierAlertRule(rule).ID
+				},
 			})
 		})
 	}
