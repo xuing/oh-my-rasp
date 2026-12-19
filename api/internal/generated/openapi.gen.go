@@ -1299,7 +1299,7 @@ type AlertConditionInput struct {
 // AlertConditionOperator Text comparisons ignore case; matches is a case-sensitive regular expression; at_least applies to severity (critical > high > medium > low > info). The stored grammar's prefix reads as starts_with. Before this version, not_contains, starts_with and ends_with on severity, type and hook matched as contains.
 type AlertConditionOperator string
 
-// AlertDelivery defines model for AlertDelivery.
+// AlertDelivery One notification of an event to the webhook of the rule it fired. Delivery is at least once: a worker that stops after sending and before recording the outcome leaves the delivery to be sent again, so a receiver should treat the delivery's id, which the webhook body carries as id, as an idempotency key and ignore a repeat.
 type AlertDelivery struct {
 	// AlertRuleId Absent once the rule is deleted
 	AlertRuleId   *string        `json:"alert_rule_id,omitempty"`
@@ -1310,7 +1310,9 @@ type AlertDelivery struct {
 	DeliveredAt   *time.Time     `json:"delivered_at,omitempty"`
 	EventId       string         `json:"event_id"`
 	EventType     AlertEventType `json:"event_type"`
-	Id            string         `json:"id"`
+
+	// Id Also the id of the webhook body, and the same on every attempt
+	Id string `json:"id"`
 
 	// LastError The reason of the latest failed attempt. Callers who may not see the full target get every URL in it replaced by scheme://host/….
 	LastError *string               `json:"last_error,omitempty"`

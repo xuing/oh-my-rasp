@@ -62,11 +62,10 @@ func main() {
 		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
-	alertOptions := httpapi.AlertDeliveryWorkerOptions{
-		Interval:       envDuration("OHMYRASP_ALERT_DELIVERY_INTERVAL", 10*time.Second),
-		RequestTimeout: envDuration("OHMYRASP_ALERT_DELIVERY_TIMEOUT", 5*time.Second),
-		BatchSize:      envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50),
-		LeaseTTL:       envDuration("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", 60*time.Second),
+	alertOptions, err := alertDeliveryOptions()
+	if err != nil {
+		logger.Error("invalid alert delivery settings", "error", err)
+		os.Exit(1)
 	}
 	server.WithAlertWebhook(alertOptions)
 	if envBool("OHMYRASP_ALERT_DELIVERY_ENABLED", true) {
@@ -293,6 +292,23 @@ func envInt(name string, fallback int) int {
 		return fallback
 	}
 	return parsed
+}
+
+// alertDeliveryOptions reads the alert delivery worker's settings. A worker
+// claims a batch under one lease and sends it one request at a time, so a
+// lease no longer than a single request would run out before the worker could
+// begin most sends.
+func alertDeliveryOptions() (httpapi.AlertDeliveryWorkerOptions, error) {
+	options := httpapi.AlertDeliveryWorkerOptions{
+		Interval:       envDuration("OHMYRASP_ALERT_DELIVERY_INTERVAL", 10*time.Second),
+		RequestTimeout: envDuration("OHMYRASP_ALERT_DELIVERY_TIMEOUT", 5*time.Second),
+		BatchSize:      envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50),
+		LeaseTTL:       envDuration("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", 60*time.Second),
+	}
+	if options.LeaseTTL > 0 && options.RequestTimeout >= options.LeaseTTL {
+		return options, fmt.Errorf("OHMYRASP_ALERT_DELIVERY_TIMEOUT (%s) must be shorter than OHMYRASP_ALERT_DELIVERY_LEASE_TTL (%s)", options.RequestTimeout, options.LeaseTTL)
+	}
+	return options, nil
 }
 
 func envDuration(name string, fallback time.Duration) time.Duration {

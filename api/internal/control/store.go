@@ -63,13 +63,23 @@ type Store interface {
 	UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, patch AlertRulePatch) (AlertRule, error)
 	DeleteAlertRule(ctx context.Context, actorID string, alertRuleID string) error
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
+	// ClaimAlertDeliveries leases up to limit due deliveries to workerID, oldest
+	// first. A due delivery whose rule left the activation that queued it, or
+	// whose application was deleted, is cancelled instead of claimed.
 	ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error)
 	// BeginAlertDispatch is the last step before a webhook is sent: it succeeds
-	// only for the current claim, under a live lease, on a delivery that is
-	// still queued and not yet dispatching, and then no cancellation can recall
-	// the send. Any other state is ErrLeaseLost and the worker must not send.
-	BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string) error
-	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error)
+	// only for the current claim, under a lease still live on the store's
+	// clock, on a delivery still queued, not yet dispatching and still
+	// sendable, and it extends the lease to last sendWithin from now. From then
+	// on no cancellation can recall the send. Any other state is ErrLeaseLost
+	// and the worker must not send; a delivery that can never be sent again is
+	// cancelled on the way.
+	BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string, sendWithin time.Duration) error
+	// CompleteAlertDelivery records how a send that began ended: delivered,
+	// failed, or queued for another attempt after retryAfter. A retry whose
+	// rule left the activation that queued it is cancelled instead, with the
+	// attempt's error kept.
+	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ResourceOwners(ctx context.Context, kind ResourceKind, ids []string) (map[string]string, error)

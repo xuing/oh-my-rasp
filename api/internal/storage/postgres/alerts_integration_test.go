@@ -5,13 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/httpapi"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
@@ -214,6 +218,177 @@ func TestPostgresDisablingARuleWaitsForAnIngestThatReadItAndCancelsWhatItQueued(
 	}
 }
 
+// A send is in flight when its rule is disabled, so the disable's cancellation
+// leaves it alone. The disable is held after that statement, uncommitted,
+// while the send's lease runs out and another worker reclaims the delivery,
+// still reading the rule as enabled. That worker's dispatch waits for the
+// disable, then sees the rule's new activation and refuses.
+func TestPostgresReclaimDuringADisableCannotSend(t *testing.T) {
+	store, adminID := openScratchStore(t)
+	ctx := t.Context()
+	f := newPostgresAlertFixture(t, store, adminID)
+	rule := f.rule("Paused mid-send", "https://hooks.example.test/paused")
+	f.ingest()
+	disabler, disablerPID := pinnedStore(t, store, time.Now)
+	reclaimer, reclaimerPID := pinnedStore(t, store, time.Now)
+	id := claimOne(t, store, "worker-a")
+	if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	hold := holdStatements(t, store.db, "AFTER UPDATE ON alert_deliveries FOR EACH STATEMENT", fmt.Sprintf("pg_backend_pid() = %d", disablerPID))
+	disabled := make(chan error, 1)
+	go func() { disabled <- f.disableOn(disabler, rule.ID) }()
+	hold.waitUntilHeld(t, disablerPID, disabled)
+	if _, err := store.db.ExecContext(ctx, `UPDATE alert_deliveries SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := claimOne(t, reclaimer, "worker-b"); got != id {
+		t.Fatalf("worker-b reclaims the delivery while the disable is uncommitted, got %s", got)
+	}
+	dispatched := make(chan error, 1)
+	go func() { dispatched <- reclaimer.BeginAlertDispatch(context.Background(), "worker-b", id, time.Minute) }()
+	waitUntilBlocked(t, store.db, reclaimerPID, disablerPID, dispatched)
+
+	hold.release(t)
+	if err := <-disabled; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-dispatched; !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("the reclaimed delivery must not be sent, got %v", err)
+	}
+	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].Status != "cancelled" {
+		t.Fatalf("the refused dispatch cancels the delivery: %+v", got)
+	}
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("worker-a's send outlived its lease, got %v", err)
+	}
+}
+
+// A disable holds the rule, before it touches any delivery, while a worker
+// begins sending one of the rule's deliveries. The dispatch waits for the rule
+// rather than taking the delivery first, so the disable then cancels the
+// delivery without a deadlock and the dispatch refuses.
+func TestPostgresDisableAndDispatchTakeTheRuleFirst(t *testing.T) {
+	store, adminID := openScratchStore(t)
+	f := newPostgresAlertFixture(t, store, adminID)
+	rule := f.rule("Contended", "https://hooks.example.test/contended")
+	f.ingest()
+	worker, workerPID := pinnedStore(t, store, time.Now)
+	disabler, disablerPID := pinnedStore(t, store, time.Now)
+	id := claimOne(t, worker, "worker-a")
+
+	hold := holdStatements(t, store.db, "AFTER UPDATE ON alert_rules FOR EACH STATEMENT", fmt.Sprintf("pg_backend_pid() = %d", disablerPID))
+	disabled, dispatched := make(chan error, 1), make(chan error, 1)
+	go func() { disabled <- f.disableOn(disabler, rule.ID) }()
+	hold.waitUntilHeld(t, disablerPID, disabled)
+	go func() { dispatched <- worker.BeginAlertDispatch(context.Background(), "worker-a", id, time.Minute) }()
+	waitUntilBlocked(t, store.db, workerPID, disablerPID, dispatched)
+
+	hold.release(t)
+	if err := <-disabled; err != nil {
+		t.Fatalf("the disable completes: %v", err)
+	}
+	if err := <-dispatched; !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("the dispatch refuses once the disable committed, got %v", err)
+	}
+	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].Status != "cancelled" {
+		t.Fatalf("the disable cancelled the delivery: %+v", got)
+	}
+}
+
+// A dispatch waits for another transaction that holds the delivery's row,
+// and the lease runs out on the database's clock during that wait. The
+// dispatch then refuses: a clock reading taken before the wait would still
+// have found the lease live.
+func TestPostgresDispatchRefusesALeaseThatRanOutWhileItWaited(t *testing.T) {
+	store, adminID := openScratchStore(t)
+	ctx := t.Context()
+	f := newPostgresAlertFixture(t, store, adminID)
+	f.rule("Waited", "https://hooks.example.test/waited")
+	f.ingest()
+	worker, workerPID := pinnedStore(t, store, time.Now)
+	id := claimOne(t, worker, "worker-a")
+
+	holder, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollback(holder)
+	var holderPID int
+	if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.ExecContext(ctx, `UPDATE alert_deliveries SET claimed_by = claimed_by WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	dispatched := make(chan error, 1)
+	go func() { dispatched <- worker.BeginAlertDispatch(context.Background(), "worker-a", id, time.Minute) }()
+	waitUntilBlocked(t, store.db, workerPID, holderPID, dispatched)
+	if _, err := holder.ExecContext(ctx, `UPDATE alert_deliveries SET lease_until = clock_timestamp() + interval '50 milliseconds' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	waitForPostgres(t, holder, "the lease to run out on the database's clock", dispatched,
+		`SELECT clock_timestamp() > lease_until FROM alert_deliveries WHERE id = $1`, id)
+	if err := holder.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-dispatched; !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a lease that ran out during the wait must not begin a send, got %v", err)
+	}
+}
+
+// Two workers whose clocks are two hours apart share one delivery. The slow
+// one claims it and is still sending; to the fast one's clock that lease
+// ran out long ago, but leases are kept on the database's clock, so the fast
+// worker finds nothing to send and the webhook is called once.
+func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
+	store, adminID := openScratchStore(t)
+	ctx := t.Context()
+	f := newPostgresAlertFixture(t, store, adminID)
+	var hits atomic.Int32
+	reached, release := make(chan struct{}), make(chan struct{})
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if hits.Add(1) == 1 {
+			close(reached)
+			<-release
+		}
+	}))
+	defer webhook.Close()
+	rule := f.rule("Skewed", webhook.URL)
+	f.ingest()
+	slow, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(-time.Hour) })
+	fast, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(time.Hour) })
+	worker := func(store *Store, id string) *httpapi.AlertDeliveryWorker {
+		return httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{WorkerID: id, LeaseTTL: time.Minute, AllowPrivateTargets: true})
+	}
+
+	slowDone := make(chan int, 1)
+	go func() {
+		n, err := worker(slow, "slow").ProcessOnce(context.Background())
+		if err != nil {
+			t.Errorf("slow worker: %v", err)
+		}
+		slowDone <- n
+	}()
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the slow worker never reached the webhook")
+	}
+	n, err := worker(fast, "fast").ProcessOnce(ctx)
+	close(release)
+	if err != nil || n != 0 || hits.Load() != 1 {
+		t.Fatalf("the fast worker sends nothing: processed %d, %v, webhook called %d times", n, err, hits.Load())
+	}
+	if n := <-slowDone; n != 1 {
+		t.Fatalf("the slow worker records its send, got %d", n)
+	}
+	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].Status != "delivered" || got[0].Attempts != 1 {
+		t.Fatalf("one delivery, sent once: %+v", got)
+	}
+}
+
 // The status and owner checks exist and were validated by the migration that
 // follows the one that added them.
 func TestAlertDeliveryChecksAreValidated(t *testing.T) {
@@ -290,8 +465,33 @@ func (f postgresAlertFixture) rule(name string, target string) control.AlertRule
 	return rule
 }
 
+func (f postgresAlertFixture) ingest() {
+	f.t.Helper()
+	if _, err := f.store.IngestEvent(f.t.Context(), f.event()); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// disableOn disables the rule through store, which may run on a connection
+// of its own.
+func (f postgresAlertFixture) disableOn(store *Store, ruleID string) error {
+	off := false
+	_, err := store.UpdateAlertRule(context.Background(), f.actor, ruleID, control.AlertRulePatch{Enabled: &off})
+	return err
+}
+
 func (f postgresAlertFixture) event() control.SecurityEvent {
 	return control.SecurityEvent{Type: "attack", ApplicationID: f.app.ID, EnvironmentID: f.env.ID, AgentID: f.agent.ID, Severity: "high", Message: "race"}
+}
+
+// claimOne claims as worker and expects exactly one delivery.
+func claimOne(t *testing.T, store *Store, worker string) string {
+	t.Helper()
+	claimed, err := store.ClaimAlertDeliveries(t.Context(), worker, 10, time.Minute)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("%s claims one delivery: %+v %v", worker, claimed, err)
+	}
+	return claimed[0].ID
 }
 
 func mustListDeliveries(t *testing.T, store *Store, query control.AlertDeliveryQuery) []control.AlertDelivery {
@@ -503,7 +703,9 @@ func waitUntilBlocked(t *testing.T, db *sql.DB, waiter int, holder int, finished
 // waitForPostgres polls until the query returns true, or fails once the
 // operation the test waits for has finished instead (it did not block) or ten
 // seconds passed.
-func waitForPostgres(t *testing.T, db *sql.DB, what string, finished <-chan error, query string, args ...any) {
+func waitForPostgres(t *testing.T, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, what string, finished <-chan error, query string, args ...any) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		var ok bool

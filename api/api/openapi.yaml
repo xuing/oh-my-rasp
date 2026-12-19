@@ -3320,9 +3320,10 @@ components:
           description: "The stored condition text, returned when condition_error is set"
     AlertDelivery:
       type: object
+      description: "One notification of an event to the webhook of the rule it fired. Delivery is at least once: a worker that stops after sending and before recording the outcome leaves the delivery to be sent again, so a receiver should treat the delivery's id, which the webhook body carries as id, as an idempotency key and ignore a repeat."
       required: [id, alert_rule_name, event_id, event_type, severity, target, status, attempts, created_at]
       properties:
-        id: {type: string}
+        id: {type: string, description: "Also the id of the webhook body, and the same on every attempt"}
         application_id: {type: string}
         alert_rule_id: {type: string, description: Absent once the rule is deleted}
         alert_rule_name: {type: string}

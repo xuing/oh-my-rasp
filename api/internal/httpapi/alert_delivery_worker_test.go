@@ -69,7 +69,6 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	worker := NewAlertDeliveryWorker(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)), AlertDeliveryWorkerOptions{
 		AllowPrivateTargets: true,
 	})
-	worker.now = func() time.Time { return now().Add(time.Minute) }
 	processed, err := worker.ProcessOnce(ctx)
 	if err != nil {
 		t.Fatalf("process alert deliveries: %v", err)
@@ -95,9 +94,9 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 func TestAlertDeliveryWorkerFailsUnsupportedTargets(t *testing.T) {
 	worker := NewAlertDeliveryWorker(control.NewMemoryStore(time.Now), discardLogger(), AlertDeliveryWorkerOptions{})
 	for _, target := range []string{"webhook://security-operations", "security-operations", "ftp://hooks.example.test/a"} {
-		status, lastError, deliveredAt, nextAttemptAt := worker.deliver(context.Background(), control.AlertDelivery{ID: "adl_1", Target: target})
-		if status != "failed" || lastError == "" || deliveredAt != nil || nextAttemptAt != nil {
-			t.Errorf("%q: expected an immediate failure with a reason, got %s %q %v %v", target, status, lastError, deliveredAt, nextAttemptAt)
+		status, lastError, retryAfter := worker.deliver(context.Background(), control.AlertDelivery{ID: "adl_1", Target: target})
+		if status != "failed" || lastError == "" || retryAfter != 0 {
+			t.Errorf("%q: expected an immediate failure with a reason, got %s %q %v", target, status, lastError, retryAfter)
 		}
 	}
 }
@@ -385,7 +384,6 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 		RetryBaseDelay:      10 * time.Second,
 		MaxRetryDelay:       5 * time.Minute,
 	})
-	worker.now = now
 
 	// Attempt 1: 400 fails immediately; 503 requeues with +10s backoff.
 	processed, err := worker.ProcessOnce(ctx)
@@ -602,13 +600,11 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		LeaseTTL:            10 * time.Second,
 		AllowPrivateTargets: true,
 	})
-	workerA.now = now
 	workerB := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{
 		WorkerID:            "worker-b",
 		LeaseTTL:            10 * time.Second,
 		AllowPrivateTargets: true,
 	})
-	workerB.now = now
 
 	var wg sync.WaitGroup
 	var processedA int
@@ -719,7 +715,6 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 		AllowPrivateTargets: true,
 		MaxAttempts:         5,
 	})
-	worker.now = now
 	processed, err := worker.ProcessOnce(ctx)
 	if err != nil || processed != 1 {
 		t.Fatalf("process once: processed=%d err=%v", processed, err)
@@ -734,47 +729,5 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("expected exactly 1 HTTP attempt, got %d", hits.Load())
-	}
-}
-
-func TestCompleteAlertDeliveryRejectsExpiredLeaseEvenBeforeReclaim(t *testing.T) {
-	current := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	store := control.NewMemoryStoreWithSeed(func() time.Time { return current }, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	})
-	ctx := context.Background()
-	if _, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
-		Name:      "Lease live check",
-		Enabled:   true,
-		EventType: "attack",
-		Severity:  "high",
-		Condition: "severity == high",
-		Target:    "https://hooks.example.com/live",
-	}); err != nil {
-		t.Fatalf("create alert rule: %v", err)
-	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
-		Type:          "attack",
-		ApplicationID: "app_default",
-		EnvironmentID: "env_default",
-		AgentID:       "agt_live",
-		Severity:      "high",
-		Message:       "live lease check",
-	}); err != nil {
-		t.Fatalf("ingest event: %v", err)
-	}
-
-	claimed, err := store.ClaimAlertDeliveries(ctx, "worker-a:clm1", 5, 10*time.Second)
-	if err != nil || len(claimed) != 1 {
-		t.Fatalf("claim deliveries: %d err=%v", len(claimed), err)
-	}
-	current = current.Add(15 * time.Second)
-	deliveredAt := current
-	if _, err := store.CompleteAlertDelivery(ctx, "worker-a:clm1", claimed[0].ID, "delivered", "", &deliveredAt, nil); err != control.ErrLeaseLost {
-		t.Fatalf("expected ErrLeaseLost on expired lease before any reclaim, got %v", err)
 	}
 }

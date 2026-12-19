@@ -1,0 +1,308 @@
+package storetest
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/httpapi"
+)
+
+// AlertDispatchRefusesWhatCancellationTook checks that a worker which claimed
+// several deliveries may send one only while it is still queued: a delivery
+// cancelled after the claim refuses the send and every completion, a delivery
+// being sent is left to finish, and a send cannot begin twice.
+func AlertDispatchRefusesWhatCancellationTook(t *testing.T, h AlertHarness) {
+	t.Helper()
+	ctx := t.Context()
+	store := h.Store
+	f := newAlertFixture(t, h)
+	first := f.rule(f.app.ID, "First", "hook == first")
+	second := f.rule(f.app.ID, "Second", "hook == second")
+	f.fireHook("first", "high")
+	f.fireHook("second", "high")
+	claimed := claimAs(t, store, "worker-a", 30*time.Second)
+	firstID, secondID := f.delivery(first.ID).ID, f.delivery(second.ID).ID
+	if len(claimed) != 2 {
+		t.Fatalf("the worker claims both deliveries, got %d", len(claimed))
+	}
+
+	begin(t, store, "worker-a", firstID)
+	if err := store.BeginAlertDispatch(ctx, "worker-a", firstID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a send cannot begin twice, got %v", err)
+	}
+	if err := store.DeleteAlertRule(ctx, h.Actor, second.ID); err != nil {
+		t.Fatalf("delete the second rule while the first is being sent: %v", err)
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-a", secondID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a cancelled delivery must not be sent, got %v", err)
+	}
+	for _, status := range []string{"delivered", "queued"} {
+		if _, err := store.CompleteAlertDelivery(ctx, "worker-a", secondID, status, "", 0); !errors.Is(err, control.ErrLeaseLost) {
+			t.Fatalf("completing a cancelled delivery as %s must lose the lease, got %v", status, err)
+		}
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-b", firstID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("another worker cannot begin a send it did not claim, got %v", err)
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-a", "adl_missing", time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a missing delivery must not be sent, got %v", err)
+	}
+
+	f.disable(first.ID)
+	if got := f.delivery(first.ID); got.Status != "queued" {
+		t.Fatalf("a delivery being sent must survive the cancellation, got %s", got.Status)
+	}
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", firstID, "delivered", "", 0); err != nil {
+		t.Fatalf("the send completes and records its outcome: %v", err)
+	}
+	if got, cancelled := f.delivery(first.ID), f.delivery(second.ID); got.Status != "delivered" || cancelled.Status != "cancelled" {
+		t.Fatalf("expected delivered and cancelled, got %s", brief([]control.AlertDelivery{got, cancelled}))
+	}
+}
+
+// AlertClaimHoldsUntilItsLeaseRunsOut checks that a claim belongs to its
+// worker until the lease runs out on the store's clock, and then to the
+// worker that claims it next: the first worker can no longer send, and a
+// send that outlives its own lease cannot record an outcome.
+func AlertClaimHoldsUntilItsLeaseRunsOut(t *testing.T, h AlertHarness) {
+	t.Helper()
+	ctx := t.Context()
+	store := h.Store
+	f := newAlertFixture(t, h)
+	rule := f.rule(f.app.ID, "Reclaimed", "true")
+	f.fire("high")
+	id := f.delivery(rule.ID).ID
+	first := claimAs(t, store, "worker-a", time.Minute)
+	if got, ok := first[id]; !ok || got.ClaimedBy != "worker-a" || got.LeaseUntil == nil {
+		t.Fatalf("worker-a holds the claim: %#v", first)
+	}
+	h.Elapse(t, 50*time.Second)
+	if got := claimAs(t, store, "worker-b", time.Minute); len(got) != 0 {
+		t.Fatalf("a live claim is not taken over: %#v", got)
+	}
+	h.Elapse(t, 20*time.Second)
+	if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("an expired lease must not begin a send, got %v", err)
+	}
+	if got := claimAs(t, store, "worker-b", time.Minute); got[id].ClaimedBy != "worker-b" {
+		t.Fatalf("the delivery is reclaimed by worker-b: %#v", got)
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("the first worker's claim is gone, got %v", err)
+	}
+	begin(t, store, "worker-b", id)
+	h.Elapse(t, 2*time.Minute)
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-b", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a send that outlived its lease cannot complete, even before anyone reclaimed it, got %v", err)
+	}
+}
+
+// AlertDispatchExtendsTheLeaseOverTheSend checks that a send's lease lasts as
+// long as the worker asked for when the send began, however little of the
+// claim was left, and that asking for less never shortens it.
+func AlertDispatchExtendsTheLeaseOverTheSend(t *testing.T, h AlertHarness) {
+	t.Helper()
+	ctx := t.Context()
+	store := h.Store
+	f := newAlertFixture(t, h)
+	short := f.rule(f.app.ID, "Short claim", "hook == short")
+	long := f.rule(f.app.ID, "Long claim", "hook == long")
+	f.fireHook("short", "high")
+	shortID := f.delivery(short.ID).ID
+	claimAs(t, store, "worker-a", 10*time.Second)
+	h.Elapse(t, 5*time.Second)
+	if err := store.BeginAlertDispatch(ctx, "worker-a", shortID, 2*time.Minute); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	h.Elapse(t, time.Minute)
+	if got := claimAs(t, store, "worker-b", time.Minute); len(got) != 0 {
+		t.Fatalf("a send in progress is not reclaimed while its extended lease holds: %#v", got)
+	}
+	if got, err := store.CompleteAlertDelivery(ctx, "worker-a", shortID, "delivered", "", 0); err != nil || got.Status != "delivered" {
+		t.Fatalf("the send records its outcome under the extended lease: %#v %v", got, err)
+	}
+
+	f.fireHook("long", "high")
+	longID := f.delivery(long.ID).ID
+	claimAs(t, store, "worker-a", 2*time.Minute)
+	if err := store.BeginAlertDispatch(ctx, "worker-a", longID, time.Second); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	h.Elapse(t, time.Minute)
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", longID, "delivered", "", 0); err != nil {
+		t.Fatalf("a short send window leaves the longer claim in place: %v", err)
+	}
+}
+
+// AlertRetryWaitsOnTheStoreClock checks that a retry becomes due when its
+// delay has passed on the store's clock, and not before.
+func AlertRetryWaitsOnTheStoreClock(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store := h.Store
+	f := newAlertFixture(t, h)
+	rule := f.rule(f.app.ID, "Retried", "true")
+	f.fire("high")
+	id := f.delivery(rule.ID).ID
+	claimAs(t, store, "worker-a", time.Minute)
+	begin(t, store, "worker-a", id)
+	got, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "queued", "the target answered HTTP 503", 5*time.Minute)
+	if err != nil || got.Status != "queued" || got.Attempts != 1 || got.NextAttemptAt == nil {
+		t.Fatalf("the failure queues a retry: %#v %v", got, err)
+	}
+	h.Elapse(t, 4*time.Minute)
+	if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
+		t.Fatalf("a retry is not due before its delay: %#v", claimed)
+	}
+	h.Elapse(t, 2*time.Minute)
+	if claimed := claimAs(t, store, "worker-b", time.Minute); claimed[id].Attempts != 1 {
+		t.Fatalf("the retry is due once its delay passed: %#v", claimed)
+	}
+}
+
+// AlertSendThatFailsAfterADisableIsNeverRetried checks the send that was in
+// flight when its rule was disabled: it records its real error, and its
+// failure queues no retry, so nothing is sent once the rule is enabled again.
+func AlertSendThatFailsAfterADisableIsNeverRetried(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store := h.Store
+	f := newAlertFixture(t, h)
+	rule := f.rule(f.app.ID, "Flaky", "true")
+	f.fire("high")
+	id := f.delivery(rule.ID).ID
+	claimAs(t, store, "worker-a", time.Minute)
+	begin(t, store, "worker-a", id)
+	f.disable(rule.ID)
+	got, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "queued", "the target did not answer in time", time.Second)
+	if err != nil || got.Status != "cancelled" || got.Attempts != 1 || got.LastError != "the target did not answer in time" || got.NextAttemptAt != nil {
+		t.Fatalf("the failed send is cancelled, not retried, and keeps its error: %#v %v", got, err)
+	}
+	f.enable(rule.ID)
+	h.Elapse(t, time.Hour)
+	if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
+		t.Fatalf("nothing queued before the disable is sent after enabling: %s", brief(slices.Collect(maps.Values(claimed))))
+	}
+	if got := f.delivery(rule.ID); got.Status != "cancelled" || got.LastError != "the target did not answer in time" {
+		t.Fatalf("the delivery stays cancelled with its error: %#v", got)
+	}
+}
+
+// AlertSendLostDuringADisableIsNotRepeatedAfterReenabling checks a worker that
+// dies while sending, as its rule is disabled: once the lease runs out and the
+// rule is enabled again, the delivery is cancelled, not sent a second time.
+func AlertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store := h.Store
+	f := newAlertFixture(t, h)
+	rule := f.rule(f.app.ID, "Interrupted", "true")
+	f.fire("high")
+	id := f.delivery(rule.ID).ID
+	claimAs(t, store, "worker-a", time.Minute)
+	begin(t, store, "worker-a", id)
+	f.disable(rule.ID)
+	h.Elapse(t, time.Hour)
+	f.enable(rule.ID)
+	if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
+		t.Fatalf("a delivery queued before the disable is not sent again: %s", brief(slices.Collect(maps.Values(claimed))))
+	}
+	if got := f.delivery(rule.ID); got.Status != "cancelled" || got.Attempts != 0 {
+		t.Fatalf("the claim cancels it instead: %#v", got)
+	}
+	if _, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("the dead worker's late completion loses its lease, got %v", err)
+	}
+}
+
+// AlertCancelledDeliveryIsNeverSent runs the delivery worker against a webhook
+// that stalls: it claims both deliveries in one claim, oldest first, and while
+// it is blocked on the first target the rule of the second is deleted, so the
+// second target receives nothing.
+func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
+	t.Helper()
+	ctx := t.Context()
+	f := newAlertFixture(t, h)
+	var firstHits, secondHits atomic.Int32
+	reached, release := make(chan struct{}), make(chan struct{})
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if firstHits.Add(1) == 1 {
+			close(reached)
+		}
+		<-release
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { secondHits.Add(1) }))
+	defer second.Close()
+	rules := map[string]control.AlertRule{}
+	for name, server := range map[string]*httptest.Server{"first": first, "second": second} {
+		rule, err := h.Store.CreateAlertRule(ctx, h.Actor, control.AlertRule{
+			ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Condition: "hook == " + name, Target: server.URL,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules[name] = rule
+	}
+	f.fireHook("first", "high")
+	f.fireHook("second", "high")
+	want := []string{f.delivery(rules["first"].ID).ID, f.delivery(rules["second"].ID).ID}
+
+	recorder := &claimRecorder{Store: h.Store}
+	worker := httpapi.NewAlertDeliveryWorker(recorder, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
+	processed := make(chan int, 1)
+	go func() {
+		n, err := worker.ProcessOnce(ctx)
+		if err != nil {
+			t.Errorf("process: %v", err)
+		}
+		processed <- n
+	}()
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the worker never reached the first webhook")
+	}
+	if err := h.Store.DeleteAlertRule(ctx, h.Actor, rules["second"].ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	close(release)
+	if n := <-processed; n != 1 {
+		t.Fatalf("the worker completes the one delivery it sent, got %d", n)
+	}
+	if len(recorder.claims) != 1 || !slices.Equal(recorder.claims[0], want) {
+		t.Fatalf("one claim holds both deliveries, oldest first: got %v, want [%v]", recorder.claims, want)
+	}
+	if hits := secondHits.Load(); hits != 0 {
+		t.Fatalf("a cancelled delivery's target received %d requests", hits)
+	}
+	if got := f.delivery(rules["first"].ID); got.Status != "delivered" {
+		t.Fatalf("the first delivery was sent: %s", brief([]control.AlertDelivery{got}))
+	}
+	if got := f.deliveries(control.AlertDeliveryQuery{ApplicationID: f.app.ID, Status: "cancelled"}); len(got) != 1 || got[0].AlertRuleName != "second" {
+		t.Fatalf("the second delivery is cancelled: %s", brief(got))
+	}
+}
+
+// claimRecorder is a store that records the deliveries of every claim, in
+// the order the claim returned them.
+type claimRecorder struct {
+	control.Store
+	claims [][]string
+}
+
+func (r *claimRecorder) ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]control.AlertDelivery, error) {
+	claimed, err := r.Store.ClaimAlertDeliveries(ctx, workerID, limit, leaseTTL)
+	ids := make([]string, len(claimed))
+	for i, delivery := range claimed {
+		ids[i] = delivery.ID
+	}
+	r.claims = append(r.claims, ids)
+	return claimed, err
+}

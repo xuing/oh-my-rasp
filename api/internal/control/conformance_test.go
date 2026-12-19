@@ -6,7 +6,6 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
-	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
 func TestMemoryStoreRejectsDuplicateNames(t *testing.T) {
@@ -27,12 +26,13 @@ func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
 
 func TestMemoryStoreAlertRulesAndDeliveries(t *testing.T) {
 	for name, check := range storetest.AlertScenarios {
-		t.Run(name, func(t *testing.T) { check(t, control.NewMemoryStore(time.Now), "usr_admin") })
+		t.Run(name, func(t *testing.T) {
+			clock := storetest.NewClock()
+			check(t, storetest.AlertHarness{
+				Store:  control.NewMemoryStore(clock.Now),
+				Actor:  "usr_admin",
+				Elapse: func(_ *testing.T, d time.Duration) { clock.Advance(d) },
+			})
+		})
 	}
-}
-
-func TestMemoryStoreNeverSendsACancelledAlertDelivery(t *testing.T) {
-	store := control.NewMemoryStore(time.Now)
-	worker := httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
-	storetest.AlertCancelledDeliveryIsNeverSent(t, store, "usr_admin", worker.ProcessOnce)
 }

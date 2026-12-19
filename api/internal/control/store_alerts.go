@@ -50,6 +50,7 @@ func (s *MemoryStore) CreateAlertRule(ctx context.Context, actorID string, input
 		return AlertRule{}, err
 	}
 	rule.ID = newID("alr")
+	rule.Activation = 1
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !tenancy.FromContext(ctx).Allows(rule.ApplicationID) {
@@ -79,6 +80,9 @@ func (s *MemoryStore) UpdateAlertRule(ctx context.Context, actorID string, alert
 	if err != nil {
 		return AlertRule{}, err
 	}
+	if current.Enabled && !updated.Enabled {
+		updated.Activation++
+	}
 	s.alertRules[alertRuleID] = updated
 	if !updated.Enabled {
 		s.cancelQueuedDeliveriesLocked(alertRuleID)
@@ -101,6 +105,7 @@ func (s *MemoryStore) DeleteAlertRule(ctx context.Context, actorID string, alert
 	}
 	now := s.now()
 	rule.DeletedAt = &now
+	rule.Activation++
 	s.alertRules[alertRuleID] = rule
 	s.cancelQueuedDeliveriesLocked(alertRuleID)
 	s.audit(actorID, "alert_rule.delete", alertRuleID, map[string]any{"name": rule.Name})
@@ -113,38 +118,30 @@ func (s *MemoryStore) DeleteAlertRule(ctx context.Context, actorID string, alert
 // to finish and record what happened.
 func (s *MemoryStore) cancelQueuedDeliveriesLocked(alertRuleID string) {
 	now := s.now().UTC()
-	for id, delivery := range s.alertDeliveries {
-		if delivery.AlertRuleID == alertRuleID {
-			s.cancelUnsentLocked(id, delivery, now)
+	for _, delivery := range s.alertDeliveries {
+		if delivery.AlertRuleID == alertRuleID && delivery.unsent(now) {
+			s.cancelLocked(delivery)
 		}
 	}
 }
 
-// cancelUnsendableDeliveriesLocked cancels queued deliveries whose rule is
-// disabled or deleted and that are not in flight: the retry of a send that
-// was in flight when the rule was disabled, and one reclaimed after its
-// worker died mid-send.
-func (s *MemoryStore) cancelUnsendableDeliveriesLocked(now time.Time) {
-	for id, delivery := range s.alertDeliveries {
-		if rule, ok := s.alertRules[delivery.AlertRuleID]; !ok || !rule.Enabled || rule.DeletedAt != nil {
-			s.cancelUnsentLocked(id, delivery, now)
-		}
-	}
-}
-
-func (s *MemoryStore) cancelUnsentLocked(id string, delivery AlertDelivery, now time.Time) {
-	if delivery.Status != "queued" || delivery.inFlight(now) {
-		return
-	}
+func (s *MemoryStore) cancelLocked(delivery AlertDelivery) {
 	delivery.Status = "cancelled"
 	delivery.ClaimedBy, delivery.LeaseUntil, delivery.NextAttemptAt, delivery.DispatchingAt = "", nil, nil, nil
-	s.alertDeliveries[id] = delivery
+	s.alertDeliveries[delivery.ID] = delivery
 }
 
-// inFlight reports whether a worker began sending the delivery under a lease
-// that still holds.
-func (d AlertDelivery) inFlight(now time.Time) bool {
-	return d.DispatchingAt != nil && d.LeaseUntil != nil && d.LeaseUntil.After(now)
+// unsent reports whether the delivery is queued and no worker is sending it
+// under a lease that still holds.
+func (d AlertDelivery) unsent(now time.Time) bool {
+	return d.Status == "queued" && !(d.DispatchingAt != nil && d.LeaseUntil != nil && d.LeaseUntil.After(now))
+}
+
+// sendableLocked reports whether the delivery may still be sent: its rule is
+// in the activation that queued it, and its application is live.
+func (s *MemoryStore) sendableLocked(delivery AlertDelivery) bool {
+	rule, ok := s.alertRules[delivery.AlertRuleID]
+	return ok && rule.Enabled && rule.DeletedAt == nil && rule.Activation == delivery.RuleActivation && s.applicationLiveLocked(delivery.ApplicationID)
 }
 
 // withLastDeliveryLocked sets the rule's newest delivery among those the
@@ -217,56 +214,61 @@ func (s *MemoryStore) ClaimAlertDeliveries(_ context.Context, workerID string, l
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now().UTC()
-	leaseUntil := now.Add(leaseTTL)
-	s.cancelUnsendableDeliveriesLocked(now)
-	candidates := make([]AlertDelivery, 0, len(s.alertDeliveries))
+	due := make([]AlertDelivery, 0, len(s.alertDeliveries))
 	for _, delivery := range s.alertDeliveries {
-		if delivery.Status != "queued" {
-			continue
+		if delivery.Status == "queued" && !after(delivery.NextAttemptAt, now) && !after(delivery.LeaseUntil, now) {
+			due = append(due, delivery)
 		}
-		if delivery.NextAttemptAt != nil && delivery.NextAttemptAt.After(now) {
-			continue
-		}
-		if delivery.LeaseUntil != nil && delivery.LeaseUntil.After(now) {
-			continue
-		}
-		candidates = append(candidates, delivery)
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
-			return candidates[i].ID < candidates[j].ID
-		}
-		return candidates[i].CreatedAt.Before(candidates[j].CreatedAt)
-	})
-	if len(candidates) > limit {
-		candidates = candidates[:limit]
+	sort.Slice(due, func(i, j int) bool { return alertDeliveryNewer(due[j], due[i]) })
+	if len(due) > limit {
+		due = due[:limit]
 	}
-	claimed := make([]AlertDelivery, 0, len(candidates))
-	for _, delivery := range candidates {
-		leaseCopy := leaseUntil
-		delivery.ClaimedBy = workerID
-		delivery.LeaseUntil = &leaseCopy
-		delivery.DispatchingAt = nil
+	claimed := make([]AlertDelivery, 0, len(due))
+	for _, delivery := range due {
+		if !s.sendableLocked(delivery) {
+			s.cancelLocked(delivery)
+			continue
+		}
+		leaseUntil := now.Add(leaseTTL)
+		delivery.ClaimedBy, delivery.LeaseUntil, delivery.DispatchingAt = workerID, &leaseUntil, nil
 		s.alertDeliveries[delivery.ID] = delivery
 		claimed = append(claimed, delivery)
 	}
 	return claimed, nil
 }
 
-func (s *MemoryStore) BeginAlertDispatch(_ context.Context, workerID string, deliveryID string) error {
+// after reports whether t is set and later than now.
+func after(t *time.Time, now time.Time) bool {
+	return t != nil && t.After(now)
+}
+
+func (s *MemoryStore) BeginAlertDispatch(_ context.Context, workerID string, deliveryID string, sendWithin time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now().UTC()
 	delivery, ok := s.alertDeliveries[deliveryID]
-	if !ok || delivery.Status != "queued" || delivery.ClaimedBy != strings.TrimSpace(workerID) || delivery.LeaseUntil == nil || !delivery.LeaseUntil.After(now) || delivery.DispatchingAt != nil {
+	if !ok {
+		return ErrLeaseLost
+	}
+	if !s.sendableLocked(delivery) {
+		if delivery.unsent(now) {
+			s.cancelLocked(delivery)
+		}
+		return ErrLeaseLost
+	}
+	if delivery.Status != "queued" || delivery.ClaimedBy != strings.TrimSpace(workerID) || !after(delivery.LeaseUntil, now) || delivery.DispatchingAt != nil {
 		return ErrLeaseLost
 	}
 	delivery.DispatchingAt = &now
+	if until := now.Add(sendWithin); until.After(*delivery.LeaseUntil) {
+		delivery.LeaseUntil = &until
+	}
 	s.alertDeliveries[deliveryID] = delivery
 	return nil
 }
 
-func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error) {
+func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error) {
 	workerID = strings.TrimSpace(workerID)
 	if workerID == "" {
 		return AlertDelivery{}, fmt.Errorf("%w: worker_id is required", ErrInvalid)
@@ -281,21 +283,22 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 		return AlertDelivery{}, ErrNotFound
 	}
 	now := s.now().UTC()
-	if delivery.Status != "queued" || delivery.ClaimedBy != workerID || delivery.LeaseUntil == nil || !delivery.LeaseUntil.After(now) {
+	if delivery.Status != "queued" || delivery.ClaimedBy != workerID || !after(delivery.LeaseUntil, now) || delivery.DispatchingAt == nil {
 		return AlertDelivery{}, ErrLeaseLost
 	}
-	delivery.Status = status
 	delivery.Attempts++
 	delivery.LastError = strings.TrimSpace(lastError)
-	delivery.DeliveredAt = deliveredAt
-	delivery.ClaimedBy = ""
-	delivery.LeaseUntil = nil
-	delivery.DispatchingAt = nil
-	if status == "queued" && nextAttemptAt != nil {
-		nextCopy := nextAttemptAt.UTC()
-		delivery.NextAttemptAt = &nextCopy
-	} else {
-		delivery.NextAttemptAt = nil
+	delivery.ClaimedBy, delivery.LeaseUntil, delivery.DispatchingAt, delivery.NextAttemptAt = "", nil, nil, nil
+	switch {
+	case status == "delivered":
+		delivery.Status, delivery.DeliveredAt = status, &now
+	case status == "queued" && !s.sendableLocked(delivery):
+		delivery.Status = "cancelled"
+	case status == "queued":
+		retryAt := now.Add(retryAfter)
+		delivery.NextAttemptAt = &retryAt
+	default:
+		delivery.Status = status
 	}
 	s.alertDeliveries[deliveryID] = delivery
 	return delivery, nil

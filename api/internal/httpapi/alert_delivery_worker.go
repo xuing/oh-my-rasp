@@ -19,6 +19,9 @@ const (
 	defaultAlertDeliveryMaxAttempts    = 5
 	defaultAlertDeliveryRetryBaseDelay = 10 * time.Second
 	defaultAlertDeliveryMaxRetryDelay  = 5 * time.Minute
+	// alertDispatchMargin is how much longer than one request a send's lease
+	// lasts, for the store to record the outcome before the lease runs out.
+	alertDispatchMargin = 5 * time.Second
 )
 
 type AlertDeliveryWorkerOptions struct {
@@ -41,7 +44,6 @@ type AlertDeliveryWorker struct {
 	*webhookSender
 	store  control.Store
 	logger *slog.Logger
-	now    func() time.Time
 	opts   AlertDeliveryWorkerOptions
 }
 
@@ -76,8 +78,9 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 			opts.LeaseTTL = minLease
 		}
 	}
-	// Guarantee serial worst-case execution (BatchSize * RequestTimeout) stays
-	// strictly below LeaseTTL so leases never expire mid-batch under slow targets.
+	// A batch is sent one delivery after another, and a delivery whose claim
+	// ran out before its turn is refused and waits for another claim, so the
+	// batch is cut to what one lease can usually cover.
 	if maxSafeBatch := int((opts.LeaseTTL - opts.RequestTimeout) / opts.RequestTimeout); maxSafeBatch < 1 {
 		opts.BatchSize = 1
 	} else if opts.BatchSize > maxSafeBatch {
@@ -96,7 +99,6 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 		webhookSender: newWebhookSender(opts),
 		store:         store,
 		logger:        logger,
-		now:           time.Now,
 		opts:          opts,
 	}
 }
@@ -126,15 +128,15 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 	for _, delivery := range deliveries {
 		// The delivery may have been cancelled or reclaimed since the claim; only
 		// the store knows, and it refuses from here on to cancel what we send.
-		if err := w.store.BeginAlertDispatch(ctx, claimToken, delivery.ID); err != nil {
+		if err := w.store.BeginAlertDispatch(ctx, claimToken, delivery.ID, w.opts.RequestTimeout+alertDispatchMargin); err != nil {
 			if errors.Is(err, control.ErrLeaseLost) {
 				w.logger.Info("alert delivery was cancelled or reclaimed before it was sent", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
 				continue
 			}
 			return processed, err
 		}
-		status, lastError, deliveredAt, nextAttemptAt := w.deliver(ctx, delivery)
-		if _, err := w.store.CompleteAlertDelivery(ctx, claimToken, delivery.ID, status, lastError, deliveredAt, nextAttemptAt); err != nil {
+		status, lastError, retryAfter := w.deliver(ctx, delivery)
+		if _, err := w.store.CompleteAlertDelivery(ctx, claimToken, delivery.ID, status, lastError, retryAfter); err != nil {
 			if errors.Is(err, control.ErrLeaseLost) {
 				w.logger.Warn("alert delivery lease lost before completion", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
 				continue
@@ -146,31 +148,31 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 	return processed, nil
 }
 
-func (w *AlertDeliveryWorker) deliver(ctx context.Context, delivery control.AlertDelivery) (string, string, *time.Time, *time.Time) {
+// deliver sends one delivery and returns its outcome for the store: the
+// status, the error to record, and for a retry how long to wait.
+func (w *AlertDeliveryWorker) deliver(ctx context.Context, delivery control.AlertDelivery) (string, string, time.Duration) {
 	target := strings.TrimSpace(delivery.Target)
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
-		return "failed", "alert target must be an http or https webhook URL", nil, nil
+		return "failed", "alert target must be an http or https webhook URL", 0
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "failed", fmt.Sprintf("unsupported alert target scheme %q", parsed.Scheme), nil, nil
+		return "failed", fmt.Sprintf("unsupported alert target scheme %q", parsed.Scheme), 0
 	}
 	if _, err := w.post(ctx, target, webhookPayload(delivery)); err != nil {
 		// Deliveries are listed to people who may not see the target, so the
 		// stored error never carries the URL the HTTP client puts in its own.
 		reason := describeWebhookError(err)
 		if isPermanentDeliveryError(err) {
-			return "failed", reason, nil, nil
+			return "failed", reason, 0
 		}
 		attempt := delivery.Attempts + 1
 		if attempt >= w.opts.MaxAttempts {
-			return "failed", reason, nil, nil
+			return "failed", reason, 0
 		}
-		nextAttempt := w.now().UTC().Add(w.retryDelay(attempt))
-		return "queued", reason, nil, &nextAttempt
+		return "queued", reason, w.retryDelay(attempt)
 	}
-	deliveredAt := w.now().UTC()
-	return "delivered", "", &deliveredAt, nil
+	return "delivered", "", 0
 }
 
 func (w *AlertDeliveryWorker) retryDelay(attempt int) time.Duration {

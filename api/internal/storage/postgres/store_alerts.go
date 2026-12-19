@@ -71,8 +71,9 @@ func (s *Store) GetAlertRule(ctx context.Context, alertRuleID string) (control.A
 	return s.readAlertRule(ctx, s.db, alertRuleID, "")
 }
 
-// readAlertRule reads one live rule the caller may see; lock is "FOR UPDATE OF r"
-// to hold the row for a write.
+// readAlertRule reads one live rule the caller may see; lock is
+// "FOR NO KEY UPDATE OF r" to hold the row for a write, which inserts that
+// reference the rule (their foreign-key check) do not wait for.
 func (s *Store) readAlertRule(ctx context.Context, q queryer, alertRuleID string, lock string) (control.AlertRule, error) {
 	sqlQuery, args := s.alertRuleReadSQL(tenancy.FromContext(ctx), "")
 	args = append(args, alertRuleID)
@@ -131,7 +132,7 @@ func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID
 		return control.AlertRule{}, err
 	}
 	defer rollback(tx)
-	current, err := s.readAlertRule(ctx, tx, alertRuleID, "FOR UPDATE OF r")
+	current, err := s.readAlertRule(ctx, tx, alertRuleID, "FOR NO KEY UPDATE OF r")
 	if err != nil {
 		return control.AlertRule{}, err
 	}
@@ -144,7 +145,8 @@ func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE alert_rules
-		SET name = $3, description = $4, enabled = $5, event_type = $6, severity = $7, condition = $8, target = $9, updated_at = $10
+		SET name = $3, description = $4, enabled = $5, event_type = $6, severity = $7, condition = $8, target = $9, updated_at = $10,
+			activation = activation + CASE WHEN enabled AND NOT $5 THEN 1 ELSE 0 END
 		WHERE id = $1 AND organization_id = $2
 	`, alertRuleID, s.organizationID, updated.Name, updated.Description, updated.Enabled, updated.EventType, updated.Severity, updated.Condition, updated.Target, updated.UpdatedAt.UTC()); err != nil {
 		return control.AlertRule{}, err
@@ -174,14 +176,14 @@ func (s *Store) DeleteAlertRule(ctx context.Context, actorID string, alertRuleID
 		return err
 	}
 	defer rollback(tx)
-	current, err := s.readAlertRule(ctx, tx, alertRuleID, "FOR UPDATE OF r")
+	current, err := s.readAlertRule(ctx, tx, alertRuleID, "FOR NO KEY UPDATE OF r")
 	if err != nil {
 		return err
 	}
 	if !tenancy.FromContext(ctx).Allows(current.ApplicationID) {
 		return control.ErrForbidden
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE alert_rules SET deleted_at = $3 WHERE id = $1 AND organization_id = $2`, alertRuleID, s.organizationID, s.now().UTC()); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE alert_rules SET deleted_at = $3, activation = activation + 1 WHERE id = $1 AND organization_id = $2`, alertRuleID, s.organizationID, s.now().UTC()); err != nil {
 		return err
 	}
 	if err := s.cancelQueuedAlertDeliveries(ctx, tx, alertRuleID); err != nil {
@@ -196,42 +198,38 @@ func (s *Store) DeleteAlertRule(ctx context.Context, actorID string, alertRuleID
 // cancelQueuedAlertDeliveries cancels the rule's deliveries that have not
 // begun to send, including one a worker has claimed, whose send is then
 // refused and whose completion loses its lease. The caller holds the rule row,
-// and ingest reads rules FOR SHARE, so no delivery is queued for the rule after
-// this commits. A delivery in flight (dispatching under a live lease) is left
-// to finish and record what happened. Rows another statement holds are waited
-// for, so a claim in progress is cancelled once it commits.
+// which ingest, dispatch and completion take FOR SHARE before they write a
+// delivery of the rule, so each of them either committed before (and this
+// sees what it wrote) or waits and then sees the rule's new activation. A
+// delivery in flight is left to finish and record what happened.
 func (s *Store) cancelQueuedAlertDeliveries(ctx context.Context, tx *sql.Tx, alertRuleID string) error {
 	_, err := tx.ExecContext(ctx, `
-		UPDATE alert_deliveries
+		UPDATE alert_deliveries d
 		SET `+cancelledAlertDeliverySQL+`
-		WHERE organization_id = $1 AND alert_rule_id = $2 AND status = 'queued'
-			AND NOT (dispatching_at IS NOT NULL AND lease_until > $3)
-	`, s.organizationID, alertRuleID, s.now().UTC())
+		WHERE d.organization_id = $1 AND d.alert_rule_id = $2 AND `+unsentAlertDeliverySQL+`
+	`, s.organizationID, alertRuleID)
 	return err
 }
 
-// cancelUnsendableAlertDeliveries cancels queued deliveries whose rule is
-// disabled or deleted and that are not in flight: the retry of a send that was
-// in flight when the rule was disabled, and one reclaimed after its worker
-// died mid-send. Claiming runs it first, so such a delivery is never sent. It
-// skips rows other statements hold rather than wait, so claimers cannot
-// deadlock; the next claim takes them.
-func (s *Store) cancelUnsendableAlertDeliveries(ctx context.Context, tx *sql.Tx, now time.Time) error {
-	_, err := tx.ExecContext(ctx, `
-		UPDATE alert_deliveries
-		SET `+cancelledAlertDeliverySQL+`
-		WHERE id IN (
-			SELECT d.id FROM alert_deliveries d
-			WHERE d.organization_id = $1 AND d.status = 'queued'
-				AND NOT (d.dispatching_at IS NOT NULL AND d.lease_until > $2)
-				AND NOT EXISTS (SELECT 1 FROM alert_rules r WHERE r.id = d.alert_rule_id AND r.enabled AND r.deleted_at IS NULL)
-			FOR UPDATE SKIP LOCKED
-		)
-	`, s.organizationID, now)
-	return err
-}
-
-const cancelledAlertDeliverySQL = `status = 'cancelled', claimed_by = NULL, lease_until = NULL, next_attempt_at = NULL, dispatching_at = NULL`
+// Conditions on a delivery d, shared by every statement that decides whether
+// it may be sent. Leases are compared with clock_timestamp(), the database's
+// clock at the moment the row is examined, so neither a worker's clock nor
+// the time it waited for a connection or a lock can stretch one.
+const (
+	// sendableAlertDeliverySQL holds while the rule that queued d is in the
+	// activation that queued it and d's application, if any, is live.
+	sendableAlertDeliverySQL = `(EXISTS (
+			SELECT 1 FROM alert_rules r
+			WHERE r.id = d.alert_rule_id AND r.enabled AND r.deleted_at IS NULL AND r.activation = d.rule_activation)
+		AND (d.application_id IS NULL OR EXISTS (SELECT 1 FROM applications a WHERE a.id = d.application_id AND a.deleted_at IS NULL)))`
+	// unsentAlertDeliverySQL holds while d is queued and no worker is sending
+	// it under a lease that still holds.
+	unsentAlertDeliverySQL    = `d.status = 'queued' AND NOT (d.dispatching_at IS NOT NULL AND d.lease_until > clock_timestamp())`
+	cancelledAlertDeliverySQL = `status = 'cancelled', claimed_by = NULL, lease_until = NULL, next_attempt_at = NULL, dispatching_at = NULL`
+	alertDeliveryLeaseColumns = `d.id, COALESCE(d.application_id, ''), d.alert_rule_id, d.alert_rule_name, d.event_id, d.event_type, d.severity,
+		d.target, d.status, GREATEST(d.attempts, d.attempt_count), d.last_error, d.created_at, d.delivered_at,
+		COALESCE(d.claimed_by, ''), d.lease_until, d.next_attempt_at`
+)
 
 func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.AlertDeliveryQuery) ([]control.AlertDelivery, error) {
 	query := first(queries)
@@ -280,9 +278,10 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.Aler
 	return deliveries, rows.Err()
 }
 
-// ClaimAlertDeliveries runs TX 1 of alert delivery: claims up to limit queued
-// deliveries whose retry timer and previous worker lease have expired using
-// FOR UPDATE SKIP LOCKED and commits the lease before HTTP I/O begins.
+// ClaimAlertDeliveries leases due deliveries in one statement and commits
+// before any HTTP I/O begins. Rows another claim holds are skipped. Due
+// deliveries that are no longer sendable are cancelled by the same statement,
+// from the same reading of their rules.
 func (s *Store) ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]control.AlertDelivery, error) {
 	workerID = strings.TrimSpace(workerID)
 	if workerID == "" {
@@ -294,94 +293,85 @@ func (s *Store) ClaimAlertDeliveries(ctx context.Context, workerID string, limit
 	if leaseTTL <= 0 {
 		leaseTTL = 60 * time.Second
 	}
-	now := s.now().UTC()
-	leaseUntil := now.Add(leaseTTL)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer rollback(tx)
-	if err := s.cancelUnsendableAlertDeliveries(ctx, tx, now); err != nil {
-		return nil, err
-	}
-	rows, err := tx.QueryContext(ctx, `
-		WITH candidates AS (
-			SELECT id
-			FROM alert_deliveries
-			WHERE organization_id = $1
-				AND status = 'queued'
-				AND (next_attempt_at IS NULL OR next_attempt_at <= $2)
-				AND (lease_until IS NULL OR lease_until <= $2)
-			ORDER BY created_at ASC, id ASC
-			LIMIT $3
-			FOR UPDATE SKIP LOCKED
+	rows, err := s.db.QueryContext(ctx, `
+		WITH due AS (
+			SELECT d.id, `+sendableAlertDeliverySQL+` AS sendable
+			FROM alert_deliveries d
+			WHERE d.organization_id = $1
+				AND d.status = 'queued'
+				AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= clock_timestamp())
+				AND (d.lease_until IS NULL OR d.lease_until <= clock_timestamp())
+			ORDER BY d.created_at, d.id
+			LIMIT $2
+			FOR UPDATE OF d SKIP LOCKED
+		), cancelled AS (
+			UPDATE alert_deliveries d SET `+cancelledAlertDeliverySQL+`
+			FROM due WHERE d.id = due.id AND NOT due.sendable
+		), claimed AS (
+			UPDATE alert_deliveries d
+			SET claimed_by = $3, lease_until = clock_timestamp() + $4::bigint * interval '1 microsecond', dispatching_at = NULL
+			FROM due WHERE d.id = due.id AND due.sendable
+			RETURNING `+alertDeliveryLeaseColumns+`
 		)
-		UPDATE alert_deliveries AS d
-		SET claimed_by = $4,
-			lease_until = $5,
-			dispatching_at = NULL
-		FROM candidates
-		WHERE d.id = candidates.id
-		RETURNING d.id, COALESCE(d.application_id, ''), d.alert_rule_id, d.alert_rule_name, d.event_id, d.event_type, d.severity,
-			d.target, d.status, GREATEST(d.attempts, d.attempt_count), d.last_error, d.created_at, d.delivered_at,
-			COALESCE(d.claimed_by, ''), d.lease_until, d.next_attempt_at
-	`, s.organizationID, now, limit, workerID, leaseUntil)
+		SELECT * FROM claimed ORDER BY 12, 1
+	`, s.organizationID, limit, workerID, leaseTTL.Microseconds())
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	deliveries := make([]control.AlertDelivery, 0, limit)
 	for rows.Next() {
 		delivery, err := scanAlertDeliveryWithLease(rows)
 		if err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
 		deliveries = append(deliveries, delivery)
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
+	return deliveries, rows.Err()
+}
+
+// BeginAlertDispatch marks a claimed delivery as sending, in a transaction
+// that first takes its rule FOR SHARE: a disable or delete holding the rule is
+// waited for, and its new activation then refuses the send. No transaction
+// spans the HTTP send.
+func (s *Store) BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string, sendWithin time.Duration) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
+	defer rollback(tx)
+	if found, err := s.lockRuleOfAlertDelivery(ctx, tx, deliveryID); err != nil || !found {
+		return errors.Join(err, control.ErrLeaseLost)
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE alert_deliveries d
+		SET dispatching_at = clock_timestamp(),
+			lease_until = GREATEST(d.lease_until, clock_timestamp() + $4::bigint * interval '1 microsecond')
+		WHERE d.id = $1 AND d.organization_id = $2 AND d.status = 'queued' AND d.claimed_by = $3
+			AND d.lease_until > clock_timestamp() AND d.dispatching_at IS NULL AND `+sendableAlertDeliverySQL+`
+	`, deliveryID, s.organizationID, strings.TrimSpace(workerID), sendWithin.Microseconds())
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected == 1 {
+		return errors.Join(err, tx.Commit())
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE alert_deliveries d SET `+cancelledAlertDeliverySQL+`
+		WHERE d.id = $1 AND d.organization_id = $2 AND `+unsentAlertDeliverySQL+` AND NOT `+sendableAlertDeliverySQL+`
+	`, deliveryID, s.organizationID); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return deliveries, nil
-}
-
-// BeginAlertDispatch marks a claimed delivery as sending in one statement, so
-// it either wins against a concurrent cancellation (which then skips the row) or
-// loses to it (and this matches nothing). No transaction spans the HTTP send.
-func (s *Store) BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string) error {
-	now := s.now().UTC()
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE alert_deliveries
-		SET dispatching_at = $4
-		WHERE id = $1
-			AND organization_id = $2
-			AND status = 'queued'
-			AND claimed_by = $3
-			AND lease_until > $4
-			AND dispatching_at IS NULL
-	`, deliveryID, s.organizationID, strings.TrimSpace(workerID), now)
-	if err != nil {
 		return err
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return control.ErrLeaseLost
-	}
-	return nil
+	return control.ErrLeaseLost
 }
 
-// CompleteAlertDelivery runs TX 2 of alert delivery: updates a claimed row to
-// delivered, failed, or queued (for retry backoff) only if still owned by workerID.
-func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (control.AlertDelivery, error) {
+// CompleteAlertDelivery records how a send ended, under the same rule lock as
+// BeginAlertDispatch, so a retry is queued only if the rule's activation did
+// not end meanwhile, and is cancelled otherwise.
+func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (control.AlertDelivery, error) {
 	workerID = strings.TrimSpace(workerID)
 	if workerID == "" {
 		return control.AlertDelivery{}, fmt.Errorf("%w: worker_id is required", control.ErrInvalid)
@@ -389,53 +379,33 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 	if status != "delivered" && status != "failed" && status != "queued" {
 		return control.AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", control.ErrInvalid)
 	}
-	var deliveredValue any
-	if deliveredAt != nil {
-		deliveredValue = deliveredAt.UTC()
-	}
-	var nextAttemptValue any
-	if status == "queued" && nextAttemptAt != nil {
-		nextAttemptValue = nextAttemptAt.UTC()
-	}
-	now := s.now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.AlertDelivery{}, err
 	}
 	defer rollback(tx)
-	row := tx.QueryRowContext(ctx, `
-		UPDATE alert_deliveries
-		SET status = $4,
-			attempts = GREATEST(attempts, attempt_count) + 1,
-			attempt_count = GREATEST(attempts, attempt_count) + 1,
+	if found, err := s.lockRuleOfAlertDelivery(ctx, tx, deliveryID); err != nil {
+		return control.AlertDelivery{}, err
+	} else if !found {
+		return control.AlertDelivery{}, control.ErrNotFound
+	}
+	delivery, err := scanAlertDeliveryWithLease(tx.QueryRowContext(ctx, `
+		UPDATE alert_deliveries d
+		SET status = CASE WHEN $4::text = 'queued' AND NOT `+sendableAlertDeliverySQL+` THEN 'cancelled' ELSE $4::text END,
+			attempts = GREATEST(d.attempts, d.attempt_count) + 1,
+			attempt_count = GREATEST(d.attempts, d.attempt_count) + 1,
 			last_error = $5,
-			delivered_at = $6,
-			next_attempt_at = $7,
+			delivered_at = CASE WHEN $4::text = 'delivered' THEN clock_timestamp() END,
+			next_attempt_at = CASE WHEN $4::text = 'queued' AND `+sendableAlertDeliverySQL+` THEN clock_timestamp() + $6::bigint * interval '1 microsecond' END,
 			claimed_by = NULL,
 			lease_until = NULL,
 			dispatching_at = NULL
-		WHERE id = $1
-			AND organization_id = $2
-			AND status = 'queued'
-			AND claimed_by = $3
-			AND lease_until > $8
-		RETURNING id, COALESCE(application_id, ''), alert_rule_id, alert_rule_name, event_id, event_type, severity,
-			target, status, GREATEST(attempts, attempt_count), last_error, created_at, delivered_at,
-			COALESCE(claimed_by, ''), lease_until, next_attempt_at
-	`, deliveryID, s.organizationID, workerID, status, strings.TrimSpace(lastError), deliveredValue, nextAttemptValue, now)
-	delivery, err := scanAlertDeliveryWithLease(row)
+		WHERE d.id = $1 AND d.organization_id = $2 AND d.status = 'queued' AND d.claimed_by = $3
+			AND d.lease_until > clock_timestamp() AND d.dispatching_at IS NOT NULL
+		RETURNING `+alertDeliveryLeaseColumns,
+		deliveryID, s.organizationID, workerID, status, strings.TrimSpace(lastError), retryAfter.Microseconds()))
 	if errors.Is(err, sql.ErrNoRows) {
-		var exists int
-		existsErr := tx.QueryRowContext(ctx, `
-			SELECT 1 FROM alert_deliveries WHERE id = $1 AND organization_id = $2
-		`, deliveryID, s.organizationID).Scan(&exists)
-		if existsErr == nil {
-			return control.AlertDelivery{}, control.ErrLeaseLost
-		}
-		if errors.Is(existsErr, sql.ErrNoRows) {
-			return control.AlertDelivery{}, control.ErrNotFound
-		}
-		return control.AlertDelivery{}, existsErr
+		return control.AlertDelivery{}, control.ErrLeaseLost
 	}
 	if err != nil {
 		return control.AlertDelivery{}, err
@@ -444,6 +414,22 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 		return control.AlertDelivery{}, err
 	}
 	return delivery, nil
+}
+
+// lockRuleOfAlertDelivery takes the rule that queued the delivery FOR SHARE,
+// before anything writes the delivery's row: rule before delivery is the order
+// disable and delete take them in. It reports whether the delivery exists.
+func (s *Store) lockRuleOfAlertDelivery(ctx context.Context, tx *sql.Tx, deliveryID string) (bool, error) {
+	var one int
+	err := tx.QueryRowContext(ctx, `
+		SELECT 1 FROM alert_rules
+		WHERE id = (SELECT alert_rule_id FROM alert_deliveries WHERE id = $1 AND organization_id = $2)
+		FOR SHARE
+	`, deliveryID, s.organizationID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // queueAlertDeliveries queues a delivery of the event for every rule it fires,

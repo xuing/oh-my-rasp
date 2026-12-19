@@ -339,7 +339,7 @@ func TestDeliveryErrorsNeverCarryTheTargetURL(t *testing.T) {
 	store := control.NewMemoryStore(func() time.Time { return time.Now() })
 	worker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{})
 	for _, target := range []string{"https://hooks.example.test/services/SECRET", "http://127.0.0.1:1/services/SECRET", "http://169.254.169.254/services/SECRET"} {
-		_, lastError, _, _ := worker.deliver(t.Context(), control.AlertDelivery{ID: "adl_1", Target: target})
+		_, lastError, _ := worker.deliver(t.Context(), control.AlertDelivery{ID: "adl_1", Target: target})
 		if lastError == "" || strings.Contains(lastError, "SECRET") || strings.Contains(lastError, "/services") {
 			t.Errorf("%s: the recorded error would leak the target: %q", target, lastError)
 		}
@@ -599,7 +599,10 @@ func TestHistoricalDeliveryErrorsAreRedactedForCallersWhoCannotSeeTheTarget(t *t
 		t.Fatalf("claim: %v %v", claimed, err)
 	}
 	const historical = `Post "https://hooks.example.test/services/T0/B0/secret?token=abc": dial tcp 192.0.2.1:443: connect: connection refused; retrying http://hooks.example.test/services/T0/B0/secret`
-	if _, err := client.store.CompleteAlertDelivery(t.Context(), "worker-a", claimed[0].ID, "failed", historical, nil, nil); err != nil {
+	if err := client.store.BeginAlertDispatch(t.Context(), "worker-a", claimed[0].ID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.store.CompleteAlertDelivery(t.Context(), "worker-a", claimed[0].ID, "failed", historical, 0); err != nil {
 		t.Fatal(err)
 	}
 	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)

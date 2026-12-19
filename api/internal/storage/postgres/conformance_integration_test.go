@@ -2,9 +2,9 @@ package postgres
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
-	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
 func TestPostgresStoreRejectsDuplicateNames(t *testing.T) {
@@ -27,17 +27,25 @@ func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	storetest.ResourceOwnersByPrimaryKey(t, store, adminID)
 }
 
+// Leases and retry delays are kept on the database's clock, so time passes
+// for them when the test moves them back; the store's own clock only orders
+// what the test creates.
 func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 	for name, check := range storetest.AlertScenarios {
 		t.Run(name, func(t *testing.T) {
 			store, adminID := openScratchStore(t)
-			check(t, store, adminID)
+			store.now = storetest.NewClock().Now
+			check(t, storetest.AlertHarness{Store: store, Actor: adminID, Elapse: func(t *testing.T, d time.Duration) {
+				t.Helper()
+				if _, err := store.db.ExecContext(t.Context(), `
+					UPDATE alert_deliveries
+					SET lease_until = lease_until - $1::bigint * interval '1 microsecond',
+						next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond',
+						dispatching_at = dispatching_at - $1::bigint * interval '1 microsecond'
+				`, d.Microseconds()); err != nil {
+					t.Fatal(err)
+				}
+			}})
 		})
 	}
-}
-
-func TestPostgresStoreNeverSendsACancelledAlertDelivery(t *testing.T) {
-	store, adminID := openScratchStore(t)
-	worker := httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
-	storetest.AlertCancelledDeliveryIsNeverSent(t, store, adminID, worker.ProcessOnce)
 }

@@ -130,3 +130,22 @@ func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))
 }
+
+func TestAlertDeliverySettingsRefuseATimeoutTheLeaseCannotCover(t *testing.T) {
+	for _, tc := range []struct {
+		timeout, lease string
+		allowed        bool
+	}{
+		{"", "", true}, {"5s", "60s", true}, {"59s", "1m", true}, {"60s", "60s", false}, {"2m", "60s", false}, {"10s", "", true}, {"90s", "", false},
+	} {
+		t.Setenv("OHMYRASP_ALERT_DELIVERY_TIMEOUT", tc.timeout)
+		t.Setenv("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", tc.lease)
+		_, err := alertDeliveryOptions()
+		if tc.allowed != (err == nil) {
+			t.Errorf("timeout %q, lease %q: allowed=%v, got %v", tc.timeout, tc.lease, tc.allowed, err)
+		}
+		if err != nil && (!strings.Contains(err.Error(), "OHMYRASP_ALERT_DELIVERY_TIMEOUT") || !strings.Contains(err.Error(), "OHMYRASP_ALERT_DELIVERY_LEASE_TTL")) {
+			t.Errorf("the refusal names both settings: %v", err)
+		}
+	}
+}
