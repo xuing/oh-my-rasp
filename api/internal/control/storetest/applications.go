@@ -101,25 +101,27 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 
 	envID := got.Environments[0].ID
 	var agents []control.Agent
-	for _, host := range []string{"online-1", "offline-1", "ignored-1"} {
+	for _, host := range []string{"online-1", "degraded-1", "offline-1", "ignored-1"} {
 		agent, err := store.RegisterAgent(ctx, created.ID, created.Secret, control.Agent{EnvironmentID: envID, Hostname: host, Version: "1.0.0"})
 		if err != nil {
 			t.Fatalf("register %s: %v", host, err)
 		}
 		agents = append(agents, agent)
 	}
-	if _, err := store.HeartbeatAgent(ctx, agents[1].ID, "offline"); err != nil {
-		t.Fatalf("heartbeat: %v", err)
+	for i, status := range map[int]string{1: "degraded", 2: "offline"} {
+		if _, err := store.HeartbeatAgent(ctx, agents[i].ID, status); err != nil {
+			t.Fatalf("heartbeat: %v", err)
+		}
 	}
-	if _, err := store.UpdateAgent(ctx, actorID, agents[2].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
+	if _, err := store.UpdateAgent(ctx, actorID, agents[3].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatalf("ignore agent: %v", err)
 	}
 	listed, ok := listedApplication(t, store, nil, created.ID)
 	if !ok {
 		t.Fatal("the application is not listed")
 	}
-	if listed.Fleet != (control.FleetCounts{Total: 2, Online: 1}) {
-		t.Fatalf("fleet counts agents that are not ignored and online ones only, got %#v", listed.Fleet)
+	if listed.Fleet != (control.FleetCounts{Total: 3, Online: 2}) {
+		t.Fatalf("fleet counts agents that are not ignored, and as online those whose connectivity is (a degraded one is), got %#v", listed.Fleet)
 	}
 	if listed.Secret != "" || len(listed.Environments) != 2 {
 		t.Fatalf("list must carry environments and no secret, got %#v", listed)

@@ -3822,7 +3822,7 @@ components:
       required: [total, online]
       properties:
         total: {type: integer}
-        online: {type: integer}
+        online: {type: integer, description: Agents whose connectivity is online}
     ApplicationName:
       type: string
       minLength: 1

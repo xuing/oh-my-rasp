@@ -82,15 +82,17 @@ func (s *Store) readApplications(ctx context.Context, q queryer, scope tenancy.S
 		where = append(where, fmt.Sprintf("a.id = $%d", len(args)))
 	}
 	args = append(args, s.now().UTC().Add(-s.offlineTTL()))
-	rows, err := q.QueryContext(ctx, fmt.Sprintf(`
-		SELECT a.id, a.name, a.description, a.secret_preview, a.secret_version, a.created_at,
-			(SELECT COUNT(*) FROM agents g WHERE g.application_id = a.id AND g.ignored_at IS NULL),
-			(SELECT COUNT(*) FROM agents g WHERE g.application_id = a.id AND g.ignored_at IS NULL
-				AND g.status = 'online' AND g.last_seen_at >= $%d)
+	online := connectivitySQL("g.status", "g.last_seen_at", fmt.Sprintf("$%d", len(args))) + " = 'online'"
+	rows, err := q.QueryContext(ctx, `
+		SELECT a.id, a.name, a.description, a.secret_preview, a.secret_version, a.created_at, f.total, f.online
 		FROM applications a
-		WHERE %s
-		ORDER BY a.name, a.id
-	`, len(args), strings.Join(where, " AND ")), args...)
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS total, count(*) FILTER (WHERE `+online+`) AS online
+			FROM agents g
+			WHERE g.application_id = a.id AND g.ignored_at IS NULL
+		) f
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY a.name, a.id`, args...)
 	if err != nil {
 		return nil, err
 	}

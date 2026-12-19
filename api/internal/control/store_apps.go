@@ -49,7 +49,7 @@ func (s *MemoryStore) applicationViewLocked(app Application) Application {
 			continue
 		}
 		app.Fleet.Total++
-		if EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL) == "online" {
+		if AgentConnectivity(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL) == AgentOnline {
 			app.Fleet.Online++
 		}
 	}
