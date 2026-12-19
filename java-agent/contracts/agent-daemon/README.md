@@ -13,7 +13,7 @@ The directory is under `java-agent/` because the Gradle container the project us
 | `control/*.json` | `daemon/src/contract_tests.rs`: the real `Controller`, driven through the desired states | The same test (equality, and a reload by the daemon); `ControlContractTest` in `agents/java21` and `Java8ControlContractTest` in `backport-tests` |
 | `control/expected.properties` | By hand | The three control tests: what each control document means |
 | `control/hand-edited/*.json`, `control/hand-edited/expected.properties` | By hand | `ControlContractTest` and `Java8ControlContractTest` (the agents apply the mode the manifest says); `daemon/src/contract_tests.rs` (the daemon keeps the document and rewrites the canonical mode) |
-| `control/limits.properties` | By hand | The size limit of a control document: `daemon/src/control.rs`, and the control tests of both agent engines, compare their own constant with it |
+| `control/limits.properties` | By hand | The size limit of a control document, which `daemon/src/control.rs` and the control tests of both agent engines compare their own constant with; and the room the control plane keeps for what the daemon writes around a policy, which `daemon/src/contract_tests.rs` measures and `api/internal/control` is tested against |
 | `control/rejected/*.json` | By hand | `ControlContractTest` and `Java8ControlContractTest`: each must leave the agent's state unchanged |
 
 Each event file is one line. The control documents are the daemon's pretty-printed output.

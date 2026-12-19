@@ -355,6 +355,105 @@ fn the_daemons_control_size_limit_is_the_contract_value() {
     );
 }
 
+/// The registered algorithms (`java-agent/rules/registry.json`): every one a host can switch.
+fn registered_algorithms() -> Vec<String> {
+    let text = fs::read_to_string(contracts().join("../../rules/registry.json")).unwrap();
+    let registry: Value = serde_json::from_str(&text).unwrap();
+    registry["rules"]
+        .as_array()
+        .expect("registry rules")
+        .iter()
+        .map(|rule| {
+            rule["canonical_id"]
+                .as_str()
+                .expect("canonical_id")
+                .to_string()
+        })
+        .collect()
+}
+
+/// What the daemon's control file holds around the cloud policy on the fullest host the
+/// control plane budgets for: bytes of the file less the policy's cost as a JSON string (its
+/// length, plus one for each quote and backslash in it). The host:
+///
+/// - `mode` and the host's `outside_request`, a revision of 20 digits, a timestamp with a
+///   9-digit fraction;
+/// - a switch for every registered algorithm;
+/// - [`MAX_CUSTOM_RULES`](crate::declarative::MAX_CUSTOM_RULES) custom rules, each as large as
+///   the hand-written ones the daemon's tests keep;
+/// - the decision-model projection with every semantic hook enabled and no URI lists.
+///
+/// The members the daemon leaves to the host and does not bound (longer custom rules, URI
+/// lists, other switch names) are not in it: the daemon measures the file it writes and refuses
+/// one that does not fit, whatever this says.
+fn fullest_envelope_bytes() -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("control.json");
+    let algorithms: serde_json::Map<String, Value> = registered_algorithms()
+        .into_iter()
+        .map(|name| (name, false.into()))
+        .collect();
+    let custom_rules: Vec<Value> = (0..crate::declarative::MAX_CUSTOM_RULES)
+        .map(|n| {
+            serde_json::json!({
+                "id": format!("custom-{n:03}"),
+                "hook": "sql",
+                "pattern": "(?i)union\\s+select",
+                "action": "log",
+                "description": "a rule an operator wrote by hand and keeps on this host",
+            })
+        })
+        .collect();
+    let seed = serde_json::json!({
+        "mode": "block",
+        "outside_request": "log",
+        "algorithms": algorithms,
+        "custom_rules": custom_rules,
+        "decision_model": {
+            "enabled": true,
+            "block_threshold": 0.9,
+            "log_threshold": 0.5,
+            "timeout_ms": 800,
+            "fail_mode": "open",
+            "trigger_mode": "suspicious_miss",
+            "require_suspicious": true,
+            "enabled_hooks": crate::decision::SEMANTIC_HOOKS,
+        },
+        // The write below bumps it to u64::MAX.
+        "revision": u64::MAX - 1,
+        "updated_at": "2026-01-01T00:00:00Z",
+    });
+    crate::util::atomic_write_file(&path, &serde_json::to_vec_pretty(&seed).unwrap(), 0o600)
+        .unwrap();
+    let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
+    // A policy of quotes and backslashes only: the cost of each byte is known.
+    let policy = "\"\\".repeat(1000);
+    ctrl.set_policy(Some(policy.clone())).unwrap();
+    let state = ctrl.snapshot();
+    assert_eq!(state.revision, u64::MAX);
+    let cost = policy.len() + policy.bytes().filter(|b| matches!(b, b'"' | b'\\')).count();
+    // The timestamp is as long as `updated_at` ever is: 20 bytes and a fraction of up to 9
+    // digits, which the formatter writes without trailing zeros.
+    let timestamp_slack = "2026-01-01T00:00:00.123456789Z".len() - state.updated_at.len();
+    fs::read_to_string(&path).unwrap().len() - cost + timestamp_slack
+}
+
+/// The API keeps `control_envelope_bytes` clear of the control file's limit when it accepts a
+/// policy version (`api/internal/control` `ControlFileEnvelopeBytes` reads the same file). It is
+/// the envelope of the fullest host, rounded up to a KiB, so that the daemon growing what it
+/// writes around the policy fails here until the contract says so, and the contract cannot
+/// claim more room than the daemon uses.
+#[test]
+fn the_contracts_control_envelope_is_what_the_daemon_writes_around_a_policy() {
+    let envelope = fullest_envelope_bytes();
+    assert_eq!(
+        limits()["control_envelope_bytes"],
+        envelope.div_ceil(1024).saturating_mul(1024).to_string(),
+        "control/limits.properties control_envelope_bytes against the {envelope} bytes the \
+         fullest host's control file holds around a policy"
+    );
+}
+
 /// `control/hand-edited/*.json`: documents an operator edited by hand to a spelling of the mode
 /// the agents accept. The daemon must read each one as the manifest says (not reinitialise it)
 /// and write the canonical word the next time it writes the file.
