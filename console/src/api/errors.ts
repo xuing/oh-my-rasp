@@ -98,7 +98,5 @@ export function errorMessage(error: unknown, t: Catalog, overrides?: ErrorOverri
 export function fieldErrorMap(error: unknown, t: Catalog): Record<string, string> {
   if (!(error instanceof ApiError)) return {};
   const messages: Record<string, string> = t.errors.field;
-  return Object.fromEntries(
-    error.fields.map((field) => [field.path.replace(/^\//, "").replaceAll("/", "."), messages[field.code] ?? t.errors.field.invalid]),
-  );
+  return Object.fromEntries(error.fields.map((field) => [field.path.replace(/^\//, "").replaceAll("/", "."), messages[field.code] ?? t.errors.field.invalid]));
 }

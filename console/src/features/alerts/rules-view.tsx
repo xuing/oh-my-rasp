@@ -52,7 +52,10 @@ export function RulesView() {
             {rule.name}
             {rule.condition_error || rule.target_error ? (
               <Tooltip content={rule.condition_error ? t.alerts.conditionError : t.alerts.targetError}>
-                <AlertTriangle className="size-3.5 shrink-0 text-warn-text" aria-label={rule.condition_error ? t.alerts.conditionError : t.alerts.targetError} />
+                <AlertTriangle
+                  className="size-3.5 shrink-0 text-warn-text"
+                  aria-label={rule.condition_error ? t.alerts.conditionError : t.alerts.targetError}
+                />
               </Tooltip>
             ) : null}
           </span>
@@ -62,9 +65,21 @@ export function RulesView() {
         </span>
       ),
     },
-    { id: "scope", header: t.alerts.scope, className: "w-40", hideBelow: "md", cell: (rule) => <span className="truncate">{scopeLabel(t, applications, rule)}</span> },
+    {
+      id: "scope",
+      header: t.alerts.scope,
+      className: "w-40",
+      hideBelow: "md",
+      cell: (rule) => <span className="truncate">{scopeLabel(t, applications, rule)}</span>,
+    },
     { id: "label", header: t.alerts.label, className: "w-28", hideBelow: "lg", cell: (rule) => <SeverityBadge severity={rule.severity} /> },
-    { id: "target", header: t.alerts.target, className: "w-56", hideBelow: "lg", cell: (rule) => <span className="block truncate font-mono text-[13px] text-fg-muted">{targetHost(rule.target)}</span> },
+    {
+      id: "target",
+      header: t.alerts.target,
+      className: "w-56",
+      hideBelow: "lg",
+      cell: (rule) => <span className="block truncate font-mono text-[13px] text-fg-muted">{targetHost(rule.target)}</span>,
+    },
     {
       id: "last",
       header: t.alerts.lastDelivery,

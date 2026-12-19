@@ -37,8 +37,7 @@ export function InstancesPage() {
   const { app, environmentId } = useAppScope();
   const canManage = useMe().can("agents:manage");
   const offset = search.offset ?? 0;
-  const setSearch = (patch: Partial<InstancesSearch>) =>
-    void navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
+  const setSearch = (patch: Partial<InstancesSearch>) => void navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
 
   const query = useQuery({
     ...listAgentsOptions({
@@ -179,7 +178,9 @@ export function InstancesPage() {
                   title={filtered ? t.instances.filteredTitle : t.instances.emptyTitle}
                   action={
                     filtered ? (
-                      <Button onClick={() => setSearch({ q: undefined, status: undefined, version: undefined, policy: undefined })}>{t.common.clearFilters}</Button>
+                      <Button onClick={() => setSearch({ q: undefined, status: undefined, version: undefined, policy: undefined })}>
+                        {t.common.clearFilters}
+                      </Button>
                     ) : undefined
                   }
                 />

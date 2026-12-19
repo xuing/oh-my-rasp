@@ -6,7 +6,19 @@ export type Delta = { text: string; tone: "better" | "worse" | "neutral" };
 const deltaTones = { better: "text-accent-text", worse: "text-critical-text", neutral: "text-fg-subtle" };
 
 /** One headline number: a label, the value in proportional figures, and an optional change or detail line. */
-export function StatTile({ label, value, delta, detail, className }: { label: string; value: ReactNode; delta?: Delta; detail?: ReactNode; className?: string }) {
+export function StatTile({
+  label,
+  value,
+  delta,
+  detail,
+  className,
+}: {
+  label: string;
+  value: ReactNode;
+  delta?: Delta;
+  detail?: ReactNode;
+  className?: string;
+}) {
   return (
     <div className={cn("grid content-start gap-1 rounded-xl border bg-surface p-4 shadow-raise", className)}>
       <p className="text-sm text-fg-muted">{label}</p>

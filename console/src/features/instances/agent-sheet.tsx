@@ -84,7 +84,9 @@ function AgentDetail({ agent }: { agent: Agent }) {
             value: (
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[13px]">{agent.version}</span>
-                {agent.version_status !== "current" ? <Badge tone={agent.version_status === "outdated" ? "warn" : "outline"}>{t.agents.versionStatus[agent.version_status]}</Badge> : null}
+                {agent.version_status !== "current" ? (
+                  <Badge tone={agent.version_status === "outdated" ? "warn" : "outline"}>{t.agents.versionStatus[agent.version_status]}</Badge>
+                ) : null}
               </span>
             ),
           },
@@ -167,7 +169,12 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => voi
         <Pencil />
         <span className="max-sm:sr-only">{t.instances.rename}</span>
       </Button>
-      <Button size="sm" variant="ghost" pending={update.isPending && update.variables?.body.ignored !== undefined} onClick={() => update.mutate({ path, body: { ignored: !agent.ignored_at } })}>
+      <Button
+        size="sm"
+        variant="ghost"
+        pending={update.isPending && update.variables?.body.ignored !== undefined}
+        onClick={() => update.mutate({ path, body: { ignored: !agent.ignored_at } })}
+      >
         {agent.ignored_at ? <Eye /> : <EyeOff />}
         <span className="max-sm:sr-only">{agent.ignored_at ? t.instances.unignore : t.instances.ignore}</span>
       </Button>

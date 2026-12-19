@@ -46,7 +46,19 @@ export const en = {
     saved: "Saved",
   },
   errors: {
-    field: { required: "Required.", invalid_type: "This is the wrong kind of value.", invalid_format: "This is not in the expected format.", too_short: "Too short.", too_long: "Too long.", out_of_range: "Outside the allowed range.", not_found: "This no longer exists.", not_allowed: "Not allowed here.", conflict: "Already in use.", incorrect: "Incorrect.", invalid: "Not a valid value." },
+    field: {
+      required: "Required.",
+      invalid_type: "This is the wrong kind of value.",
+      invalid_format: "This is not in the expected format.",
+      too_short: "Too short.",
+      too_long: "Too long.",
+      out_of_range: "Outside the allowed range.",
+      not_found: "This no longer exists.",
+      not_allowed: "Not allowed here.",
+      conflict: "Already in use.",
+      incorrect: "Incorrect.",
+      invalid: "Not a valid value.",
+    },
     unexpected: "Something went wrong. Try again.",
     network: "Cannot reach the server. Check your connection and try again.",
     server: "The server had a problem. Try again in a moment.",
@@ -292,7 +304,8 @@ export const en = {
     rotatedTitle: "New secret",
     rotateStale: "Someone rotated the secret after this page loaded. Reload and check before rotating again.",
     danger: "Delete application",
-    dangerBody: "Deletes the application and its environments. Its policies are archived, its alert rules deleted, and its instances are rejected from their next request. Events and inventory stay until cleanup.",
+    dangerBody:
+      "Deletes the application and its environments. Its policies are archived, its alert rules deleted, and its instances are rejected from their next request. Events and inventory stay until cleanup.",
     deleteTitle: (name: string) => `Delete ${name}?`,
     deleted: (name: string) => `Deleted ${name}.`,
   },
@@ -531,7 +544,8 @@ export const en = {
     unprotected: (instances: string) => `${instances} will run no policy.`,
     overridden: "Not reached: these scopes have an assignment of their own.",
     stale: "Assignments changed while this dialog was open. The preview now shows the latest state; review it and assign again.",
-    canaryConflict: "This rollout conflicts with the current assignments. A canary needs a full assignment to fall back to and no other canary above or below it.",
+    canaryConflict:
+      "This rollout conflicts with the current assignments. A canary needs a full assignment to fall back to and no other canary above or below it.",
     assignAction: "Assign",
     assignedToast: (name: string, version: number, scope: string) => `${name} v${version} assigned to ${scope}`,
     noAssignable: "No policy can be assigned here yet.",
@@ -635,7 +649,11 @@ export const en = {
     confirmTitle: "Delete this data?",
     confirmBody: "This cannot be undone.",
     previewChanged: "The choices changed since the preview. Preview again before deleting.",
-    analytics: { queued: "Analytics copies are queued for deletion.", skipped: "Analytics were not touched.", unavailable: "Analytics storage is unavailable, so its copies were not deleted." },
+    analytics: {
+      queued: "Analytics copies are queued for deletion.",
+      skipped: "Analytics were not touched.",
+      unavailable: "Analytics storage is unavailable, so its copies were not deleted.",
+    },
     deletedToast: "Old data deleted",
   },
   alerts: {

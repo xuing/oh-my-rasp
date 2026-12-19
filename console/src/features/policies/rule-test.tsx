@@ -116,7 +116,9 @@ export function RuleTest({ rule }: { rule: RuleInput }) {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t.policies.eventType}>
-            {(control) => <Select {...control} value={type} onValueChange={setType} options={eventTypes.map((value) => ({ value, label: t.events.type[value] }))} />}
+            {(control) => (
+              <Select {...control} value={type} onValueChange={setType} options={eventTypes.map((value) => ({ value, label: t.events.type[value] }))} />
+            )}
           </Field>
           <Field label={t.policies.algorithm}>
             {(control) => <Input {...control} value={algorithm} onChange={(event) => setAlgorithm(event.target.value)} spellCheck={false} />}
@@ -126,7 +128,14 @@ export function RuleTest({ rule }: { rule: RuleInput }) {
           </Field>
           <Field label={t.policies.attributes} className="sm:col-span-2" error={attributes === null ? t.policies.attributesInvalid : undefined}>
             {(control) => (
-              <Textarea {...control} value={attributesText} onChange={(event) => setAttributesText(event.target.value)} rows={4} spellCheck={false} className="font-mono text-[13px]" />
+              <Textarea
+                {...control}
+                value={attributesText}
+                onChange={(event) => setAttributesText(event.target.value)}
+                rows={4}
+                spellCheck={false}
+                className="font-mono text-[13px]"
+              />
             )}
           </Field>
         </div>

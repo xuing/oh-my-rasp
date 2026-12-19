@@ -65,7 +65,12 @@ export function AuditPage() {
     { id: "time", header: t.audit.time, className: "w-36", cell: (entry) => <RelativeTime value={entry.created_at} className="text-fg-muted" /> },
     { id: "actor", header: t.audit.actor, className: "w-56", cell: (entry) => <ActorCell actor={entry.actor} /> },
     { id: "action", header: t.audit.action, className: "w-56", cell: (entry) => <span className="truncate font-mono text-[13px]">{entry.action}</span> },
-    { id: "resource", header: t.audit.resource, hideBelow: "md", cell: (entry) => <span className="block truncate font-mono text-[13px] text-fg-muted">{entry.resource}</span> },
+    {
+      id: "resource",
+      header: t.audit.resource,
+      hideBelow: "md",
+      cell: (entry) => <span className="block truncate font-mono text-[13px] text-fg-muted">{entry.resource}</span>,
+    },
   ];
 
   return (
@@ -90,8 +95,18 @@ export function AuditPage() {
             className="w-52"
           />
         ) : null}
-        <SearchBox value={search.action ?? ""} onCommit={(action) => setSearch({ action: action || undefined })} placeholder={t.audit.actionPlaceholder} className="sm:w-60" />
-        <SearchBox value={search.resource ?? ""} onCommit={(resource) => setSearch({ resource: resource || undefined })} placeholder={t.audit.resourcePlaceholder} className="sm:w-60" />
+        <SearchBox
+          value={search.action ?? ""}
+          onCommit={(action) => setSearch({ action: action || undefined })}
+          placeholder={t.audit.actionPlaceholder}
+          className="sm:w-60"
+        />
+        <SearchBox
+          value={search.resource ?? ""}
+          onCommit={(resource) => setSearch({ resource: resource || undefined })}
+          placeholder={t.audit.resourcePlaceholder}
+          className="sm:w-60"
+        />
         <Select
           aria-label={t.time.range}
           value={range}

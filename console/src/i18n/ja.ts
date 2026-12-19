@@ -48,7 +48,19 @@ export const ja: Catalog = {
     saved: "保存しました",
   },
   errors: {
-    field: { required: "必須です。", invalid_type: "値の種類が正しくありません。", invalid_format: "形式が正しくありません。", too_short: "短すぎます。", too_long: "長すぎます。", out_of_range: "許容範囲外です。", not_found: "存在しません。", not_allowed: "ここでは使えません。", conflict: "すでに使われています。", incorrect: "正しくありません。", invalid: "無効な値です。" },
+    field: {
+      required: "必須です。",
+      invalid_type: "値の種類が正しくありません。",
+      invalid_format: "形式が正しくありません。",
+      too_short: "短すぎます。",
+      too_long: "長すぎます。",
+      out_of_range: "許容範囲外です。",
+      not_found: "存在しません。",
+      not_allowed: "ここでは使えません。",
+      conflict: "すでに使われています。",
+      incorrect: "正しくありません。",
+      invalid: "無効な値です。",
+    },
     unexpected: "問題が発生しました。もう一度お試しください。",
     network: "サーバーに接続できません。接続を確認して、もう一度お試しください。",
     server: "サーバーで問題が発生しました。しばらくしてからもう一度お試しください。",
@@ -294,7 +306,8 @@ export const ja: Catalog = {
     rotatedTitle: "新しいシークレット",
     rotateStale: "このページの読み込み後に、別の人がシークレットをローテーションしました。再読み込みして確認してください。",
     danger: "アプリケーションを削除",
-    dangerBody: "アプリケーションとその環境を削除します。ポリシーはアーカイブされ、アラートルールは削除され、インスタンスは次のリクエストから拒否されます。イベントと資産情報はクリーンアップまで残ります。",
+    dangerBody:
+      "アプリケーションとその環境を削除します。ポリシーはアーカイブされ、アラートルールは削除され、インスタンスは次のリクエストから拒否されます。イベントと資産情報はクリーンアップまで残ります。",
     deleteTitle: (name) => `${name} を削除しますか？`,
     deleted: (name) => `${name} を削除しました。`,
   },
@@ -637,7 +650,11 @@ export const ja: Catalog = {
     confirmTitle: "このデータを削除しますか？",
     confirmBody: "元に戻せません。",
     previewChanged: "プレビュー後に選択が変わりました。削除する前にもう一度プレビューしてください。",
-    analytics: { queued: "分析ストレージのコピーは削除待ちになりました。", skipped: "分析ストレージには触れていません。", unavailable: "分析ストレージが使えないため、そのコピーは削除されていません。" },
+    analytics: {
+      queued: "分析ストレージのコピーは削除待ちになりました。",
+      skipped: "分析ストレージには触れていません。",
+      unavailable: "分析ストレージが使えないため、そのコピーは削除されていません。",
+    },
     deletedToast: "古いデータを削除しました",
   },
   alerts: {

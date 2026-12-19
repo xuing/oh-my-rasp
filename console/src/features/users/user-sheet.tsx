@@ -84,16 +84,30 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
     form.reset(form.getValues());
     onClose();
   };
-  const create = useAction({ ...createUserMutation(), onSuccess: (saved) => finish(t.users.created(saved.name)), onError: (error) => applyFieldErrors(form, error, t) });
-  const update = useAction({ ...updateUserMutation(), onSuccess: (saved) => finish(t.users.saved(saved.name)), onError: (error) => applyFieldErrors(form, error, t) });
-  const status = useAction({ ...updateUserMutation(), onSuccess: (saved) => finish(saved.disabled_at ? t.users.disabledToast(saved.name) : t.users.enabledToast(saved.name)) });
+  const create = useAction({
+    ...createUserMutation(),
+    onSuccess: (saved) => finish(t.users.created(saved.name)),
+    onError: (error) => applyFieldErrors(form, error, t),
+  });
+  const update = useAction({
+    ...updateUserMutation(),
+    onSuccess: (saved) => finish(t.users.saved(saved.name)),
+    onError: (error) => applyFieldErrors(form, error, t),
+  });
+  const status = useAction({
+    ...updateUserMutation(),
+    onSuccess: (saved) => finish(saved.disabled_at ? t.users.disabledToast(saved.name) : t.users.enabledToast(saved.name)),
+  });
   const remove = useAction({ ...deleteUserMutation(), onSuccess: () => user && finish(t.users.deletedToast(user.name)) });
   const saving = create.isPending || update.isPending;
   const failed = create.error ?? update.error;
   const guard = useDiscardGuard(isDirty && !saving);
 
   const submit = form.handleSubmit((values) => {
-    const access = values.role === "admin" ? { mode: "all" as const, application_ids: [] } : { mode: values.mode, application_ids: values.mode === "all" ? [] : values.application_ids };
+    const access =
+      values.role === "admin"
+        ? { mode: "all" as const, application_ids: [] }
+        : { mode: values.mode, application_ids: values.mode === "all" ? [] : values.application_ids };
     if (!user) {
       create.run({ body: { name: values.name, email: values.email, password: values.password, roles: [values.role], access } });
       return;
@@ -214,7 +228,15 @@ function RolePicker({ control }: { control: Control<FormValues> }) {
               key={role}
               className="flex cursor-pointer items-start gap-3 rounded-md border p-3 has-checked:border-accent has-checked:bg-accent-soft has-disabled:cursor-default has-disabled:opacity-60"
             >
-              <input type="radio" name={name} value={role} checked={field.value === role} onChange={() => field.onChange(role)} onBlur={field.onBlur} className="mt-0.5 accent-accent" />
+              <input
+                type="radio"
+                name={name}
+                value={role}
+                checked={field.value === role}
+                onChange={() => field.onChange(role)}
+                onBlur={field.onBlur}
+                className="mt-0.5 accent-accent"
+              />
               <span className="grid gap-0.5">
                 <span className="text-sm font-medium">{t.users.roles[role]}</span>
                 <span className="text-xs text-fg-muted">{t.users.roleHints[role]}</span>

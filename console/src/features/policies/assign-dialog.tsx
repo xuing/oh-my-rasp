@@ -54,7 +54,13 @@ function AssignForm({ scope, current, onOpenChange }: { scope: PolicyScopeView; 
   const { kind, application_id, environment_id } = scope;
   const draft: PolicyAssignmentDraft | undefined =
     chosen && version !== undefined && (rollout === "full" || percentValid)
-      ? { scope: { kind, application_id, environment_id }, action: "assign", policy_id: chosen.id, version, canary_percent: rollout === "canary" ? percent : undefined }
+      ? {
+          scope: { kind, application_id, environment_id },
+          action: "assign",
+          policy_id: chosen.id,
+          version,
+          canary_percent: rollout === "canary" ? percent : undefined,
+        }
       : undefined;
   const state = useAssignmentChange(draft, (assignment) => {
     const target = assignment.target;

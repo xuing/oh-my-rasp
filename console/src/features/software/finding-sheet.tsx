@@ -31,7 +31,12 @@ function FindingDetail({ app, finding }: { app: Application; finding: BaselineFi
           {
             label: t.software.instance,
             value: (
-              <Link to="/apps/$appId/instances" params={{ appId: app.id }} search={{ agent: finding.agent_id }} className="hover:text-accent-text hover:underline">
+              <Link
+                to="/apps/$appId/instances"
+                params={{ appId: app.id }}
+                search={{ agent: finding.agent_id }}
+                className="hover:text-accent-text hover:underline"
+              >
                 {finding.agent?.display_name ?? finding.agent_id}
               </Link>
             ),

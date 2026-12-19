@@ -38,4 +38,12 @@ export function findingFilters(search: SoftwareSearch, scope: Scope): NonNullabl
 
 export const hasDependencyFilters = (search: SoftwareSearch) => Boolean(search.q?.trim() || search.ecosystem || search.risk || search.min_severity);
 export const hasFindingFilters = (search: SoftwareSearch) => Boolean(search.q?.trim() || search.severity || search.status);
-export const clearedFilters = { q: undefined, ecosystem: undefined, risk: undefined, min_severity: undefined, severity: undefined, status: undefined, offset: undefined } as const;
+export const clearedFilters = {
+  q: undefined,
+  ecosystem: undefined,
+  risk: undefined,
+  min_severity: undefined,
+  severity: undefined,
+  status: undefined,
+  offset: undefined,
+} as const;

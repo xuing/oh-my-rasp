@@ -25,15 +25,15 @@ export function AppShell() {
   const [commandOpen, setCommandOpen] = useState(false);
   const pathname = useLocation({ select: (location) => location.pathname });
   useLeaveWhenSignedOut();
-  useModKey("k", useCallback(() => setCommandOpen((open) => !open), []));
+  useModKey(
+    "k",
+    useCallback(() => setCommandOpen((open) => !open), []),
+  );
   useEffect(() => setNavOpen(false), [pathname]);
 
   return (
     <div className="min-h-dvh bg-bg lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
-      <a
-        href="#main"
-        className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm shadow-pop focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
-      >
+      <a href="#main" className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm shadow-pop focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
         {t.shell.skipToContent}
       </a>
       <aside className="sticky top-0 hidden h-dvh border-r bg-surface lg:block">

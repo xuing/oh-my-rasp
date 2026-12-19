@@ -73,10 +73,18 @@ export function BaselineView() {
         </span>
       ),
     },
-    { id: "observed", header: t.software.observed, className: "w-28", align: "right", hideBelow: "md", cell: (finding) => <RelativeTime value={finding.observed_at} className="text-fg-muted" /> },
+    {
+      id: "observed",
+      header: t.software.observed,
+      className: "w-28",
+      align: "right",
+      hideBelow: "md",
+      cell: (finding) => <RelativeTime value={finding.observed_at} className="text-fg-muted" />,
+    },
   ];
 
-  if (list.isSuccess && list.data.total === 0 && !filtered) return <EmptyState icon={ShieldCheck} title={t.software.baselineEmptyTitle} description={t.software.baselineEmptyBody} />;
+  if (list.isSuccess && list.data.total === 0 && !filtered)
+    return <EmptyState icon={ShieldCheck} title={t.software.baselineEmptyTitle} description={t.software.baselineEmptyBody} />;
 
   return (
     <>
@@ -92,7 +100,10 @@ export function BaselineView() {
           aria-label={t.software.minSeverity}
           value={search.severity ?? anyValue}
           onValueChange={(value) => setSearch({ severity: value === anyValue ? undefined : value })}
-          options={[{ value: anyValue, label: t.software.anySeverity }, ...zBaselineSeverity.options.map((severity) => ({ value: severity, label: t.events.severity[severity] }))]}
+          options={[
+            { value: anyValue, label: t.software.anySeverity },
+            ...zBaselineSeverity.options.map((severity) => ({ value: severity, label: t.events.severity[severity] })),
+          ]}
           className="w-40"
         />
       </div>
@@ -107,7 +118,13 @@ export function BaselineView() {
           loading={list.isPending}
           onRowClick={(finding) => void navigate({ search: (previous) => ({ ...previous, finding: finding.id }) })}
           isRowActive={(finding) => finding.id === search.finding}
-          empty={<EmptyState icon={Search} title={t.software.filteredTitle} action={<Button onClick={() => setSearch(clearedFilters)}>{t.common.clearFilters}</Button>} />}
+          empty={
+            <EmptyState
+              icon={Search}
+              title={t.software.filteredTitle}
+              action={<Button onClick={() => setSearch(clearedFilters)}>{t.common.clearFilters}</Button>}
+            />
+          }
         />
       )}
       <Pager offset={offset} limit={limit} total={list.data?.total ?? 0} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />

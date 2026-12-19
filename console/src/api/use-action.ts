@@ -6,9 +6,7 @@ import { useCallback, useRef } from "react";
  * is a ref, so a second Enter or click in the same tick cannot slip past the
  * re-render that disables the button.
  */
-export function useAction<TData, TError, TVariables, TContext = unknown>(
-  options: UseMutationOptions<TData, TError, TVariables, TContext>,
-) {
+export function useAction<TData, TError, TVariables, TContext = unknown>(options: UseMutationOptions<TData, TError, TVariables, TContext>) {
   const mutation = useMutation(options);
   const inFlight = useRef(false);
   const { mutate } = mutation;

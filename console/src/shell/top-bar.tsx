@@ -24,9 +24,7 @@ function EnvironmentScope() {
       className="h-8 w-auto max-w-56 min-w-36"
       value={env ?? allEnvironments}
       options={options}
-      onValueChange={(value) =>
-        void navigate({ to: ".", search: (previous) => ({ ...previous, env: value === allEnvironments ? undefined : value }) })
-      }
+      onValueChange={(value) => void navigate({ to: ".", search: (previous) => ({ ...previous, env: value === allEnvironments ? undefined : value }) })}
     />
   );
 }

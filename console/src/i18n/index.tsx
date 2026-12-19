@@ -60,10 +60,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setLocaleState(next);
   }, []);
 
-  const value = useMemo<I18n>(
-    () => ({ locale, setLocale, t: catalogs[locale], fmt: formatters(locale) }),
-    [locale, setLocale],
-  );
+  const value = useMemo<I18n>(() => ({ locale, setLocale, t: catalogs[locale], fmt: formatters(locale) }), [locale, setLocale]);
   return <I18nContext value={value}>{children}</I18nContext>;
 }
 

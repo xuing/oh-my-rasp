@@ -97,7 +97,11 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
             >
               {target.policy_name} <span className="font-normal text-fg-muted">v{target.version}</span>
             </Link>
-            {own ? <Badge tone="accent">{t.protection.assignedHere}</Badge> : <Badge tone="outline">{t.protection.inheritedFrom(scopeName(t, effective.scope))}</Badge>}
+            {own ? (
+              <Badge tone="accent">{t.protection.assignedHere}</Badge>
+            ) : (
+              <Badge tone="outline">{t.protection.inheritedFrom(scopeName(t, effective.scope))}</Badge>
+            )}
           </p>
           <p className="text-sm text-fg-muted">{rolloutText(t, effective)}</p>
         </div>
@@ -138,7 +142,9 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
 function AssignmentHistory({ scope, onRestore }: { scope: PolicyScope; onRestore?: (row: PolicyAssignment) => void }) {
   const { t, fmt } = useI18n();
   const history = useQuery(
-    listPolicyAssignmentHistoryOptions({ query: { scope_kind: scope.kind, application_id: scope.application_id, environment_id: scope.environment_id, limit: 20 } }),
+    listPolicyAssignmentHistoryOptions({
+      query: { scope_kind: scope.kind, application_id: scope.application_id, environment_id: scope.environment_id, limit: 20 },
+    }),
   );
   if (history.isPending) return <Skeleton className="mt-4 h-24" />;
   if (history.isError) return <ErrorState error={history.error} onRetry={() => void history.refetch()} className="py-2" />;

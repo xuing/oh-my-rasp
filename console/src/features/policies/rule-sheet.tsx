@@ -45,9 +45,11 @@ const formSchema = (t: Catalog) =>
     })
     .superRefine((rule, context) => {
       if (!rule.expression && rule.when.length === 0) context.addIssue({ code: "custom", path: ["expression"], message: t.errors.field.required });
-      if (rule.type === "declarative" && rule.action === "ignore") context.addIssue({ code: "custom", path: ["action"], message: t.policies.declarativeNoIgnore });
+      if (rule.type === "declarative" && rule.action === "ignore")
+        context.addIssue({ code: "custom", path: ["action"], message: t.policies.declarativeNoIgnore });
       rule.when.forEach((predicate, index) => {
-        if (namedFields.has(predicate.base) && !predicate.name) context.addIssue({ code: "custom", path: ["when", index, "name"], message: t.errors.field.required });
+        if (namedFields.has(predicate.base) && !predicate.name)
+          context.addIssue({ code: "custom", path: ["when", index, "name"], message: t.errors.field.required });
       });
     });
 
@@ -82,7 +84,13 @@ function fromForm(form: RuleForm, id: string | undefined): RuleInput {
     ...(form.severity !== hookDefault ? { severity: form.severity } : {}),
     ...(form.description.trim() ? { description: form.description.trim() } : {}),
     ...(declarative && form.when.length
-      ? { when: form.when.map((predicate) => ({ field: namedFields.has(predicate.base) ? predicate.base + predicate.name : predicate.base === "other" ? predicate.name : predicate.base, op: predicate.op, value: predicate.value })) }
+      ? {
+          when: form.when.map((predicate) => ({
+            field: namedFields.has(predicate.base) ? predicate.base + predicate.name : predicate.base === "other" ? predicate.name : predicate.base,
+            op: predicate.op,
+            value: predicate.value,
+          })),
+        }
       : {}),
     tags: form.tags
       .split(",")
@@ -98,7 +106,12 @@ export function RuleSheet({ mode, onClose, onApply }: { mode: RuleSheetMode | nu
   const { t } = useI18n();
   const title = mode?.kind === "new" ? t.policies.newRule : mode?.kind === "edit" ? t.policies.editRule : t.policies.viewRule;
   return (
-    <Sheet open={mode !== null} onOpenChange={(open) => !open && onClose()} title={mode?.kind === "view" ? mode.rule.name : title} description={mode?.kind === "view" ? title : undefined}>
+    <Sheet
+      open={mode !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={mode?.kind === "view" ? mode.rule.name : title}
+      description={mode?.kind === "view" ? title : undefined}
+    >
       {mode === null ? null : mode.kind === "view" ? (
         <RuleView rule={mode.rule} />
       ) : (
@@ -162,7 +175,15 @@ function PredicateText({ field, op, value }: { field: string; op: string; value:
   );
 }
 
-function RuleEditor({ mode, onCancel, onApply }: { mode: Extract<RuleSheetMode, { kind: "edit" | "new" }>; onCancel: () => void; onApply: (rule: RuleInput) => void }) {
+function RuleEditor({
+  mode,
+  onCancel,
+  onApply,
+}: {
+  mode: Extract<RuleSheetMode, { kind: "edit" | "new" }>;
+  onCancel: () => void;
+  onApply: (rule: RuleInput) => void;
+}) {
   const { t } = useI18n();
   const canTest = useMe().can("policies:evaluate");
   const catalog = useQuery(listPolicyAlgorithmsOptions());
@@ -192,174 +213,210 @@ function RuleEditor({ mode, onCancel, onApply }: { mode: Extract<RuleSheetMode, 
 
   return (
     <div className="grid">
-    <form id="rule-form" onSubmit={(event) => void submit(event)} noValidate className="grid gap-5 p-5">
-      {errors.root ? <Notice tone="danger">{errors.root.message}</Notice> : null}
-      <Field label={t.policies.name} error={errors.name?.message}>
-        {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
-      </Field>
-      <Field label={t.policies.type}>
-        {() => (
-          <Controller
-            control={form.control}
-            name="type"
-            render={({ field }) => (
-              <Segmented
-                label={t.policies.type}
-                value={field.value}
-                onValueChange={(next) => {
-                  field.onChange(next);
-                  if (next === "declarative" && form.getValues("action") === "ignore") form.setValue("action", "log");
-                }}
-                options={[
-                  { value: "builtin", label: t.policies.ruleType.builtin },
-                  { value: "declarative", label: t.policies.ruleType.declarative },
-                ]}
-              />
-            )}
-          />
-        )}
-      </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t.policies.hook} error={errors.hook?.message}>
-          {(control) => (
-            <Controller
-              control={form.control}
-              name="hook"
-              render={({ field }) => (
-                <Select
-                  {...control}
-                  value={field.value}
-                  placeholder={t.common.choose}
-                  onValueChange={(next) => {
-                    field.onChange(next);
-                    form.setValue("algorithm", "");
-                  }}
-                  options={hookOptions.map((hook) => ({ value: hook, label: hook }))}
-                />
-              )}
-            />
-          )}
+      <form id="rule-form" onSubmit={(event) => void submit(event)} noValidate className="grid gap-5 p-5">
+        {errors.root ? <Notice tone="danger">{errors.root.message}</Notice> : null}
+        <Field label={t.policies.name} error={errors.name?.message}>
+          {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
         </Field>
-        <Field label={t.policies.algorithm} error={errors.algorithm?.message}>
-          {(control) => (
-            <Controller
-              control={form.control}
-              name="algorithm"
-              render={({ field }) => (
-                <Select
-                  {...control}
-                  value={field.value || "*"}
-                  disabled={!values.hook}
-                  onValueChange={(next) => field.onChange(next === "*" ? "" : next)}
-                  options={[{ value: "*", label: t.policies.anyAlgorithm }, ...algorithmOptions.map((algorithm) => ({ value: algorithm, label: algorithm }))]}
-                />
-              )}
-            />
-          )}
-        </Field>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t.policies.action} error={errors.action?.message}>
+        <Field label={t.policies.type}>
           {() => (
             <Controller
               control={form.control}
-              name="action"
+              name="type"
               render={({ field }) => (
                 <Segmented
-                  label={t.policies.action}
+                  label={t.policies.type}
                   value={field.value}
-                  onValueChange={field.onChange}
-                  options={ruleActions.map((action) => ({ value: action, label: t.policies.ruleAction[action], disabled: declarative && action === "ignore" }))}
+                  onValueChange={(next) => {
+                    field.onChange(next);
+                    if (next === "declarative" && form.getValues("action") === "ignore") form.setValue("action", "log");
+                  }}
+                  options={[
+                    { value: "builtin", label: t.policies.ruleType.builtin },
+                    { value: "declarative", label: t.policies.ruleType.declarative },
+                  ]}
                 />
               )}
             />
           )}
         </Field>
-        <Field label={t.policies.severity} error={errors.severity?.message}>
-          {(control) => (
-            <Controller
-              control={form.control}
-              name="severity"
-              render={({ field }) => (
-                <Select
-                  {...control}
-                  value={field.value}
-                  onValueChange={field.onChange}
-                  options={[{ value: hookDefault, label: t.policies.hookDefault }, ...ruleSeverities.map((severity) => ({ value: severity, label: t.events.severity[severity] }))]}
-                />
-              )}
-            />
-          )}
-        </Field>
-      </div>
-      <Field label={t.policies.expression} hint={declarative ? t.policies.expressionHintDeclarative : t.policies.expressionHint} error={errors.expression?.message}>
-        {(control) => <Textarea {...control} {...form.register("expression")} rows={3} spellCheck={false} className="font-mono text-[13px]" />}
-      </Field>
-      {declarative ? (
-        <fieldset className="grid gap-2">
-          <legend className="text-sm font-medium">{t.policies.conditions}</legend>
-          <p className="text-xs text-fg-muted">{t.policies.conditionsHint(maxPredicates)}</p>
-          {when.fields.map((predicate, index) => {
-            const base = values.when[index]?.base ?? "arg";
-            const rowErrors = whenErrors?.[index];
-            return (
-              <div key={predicate.id} className="grid items-start gap-2 rounded-lg border bg-surface-2 p-2 sm:grid-cols-[11rem_1fr_9rem_1fr_auto]">
-                <Controller
-                  control={form.control}
-                  name={`when.${index}.base`}
-                  render={({ field }) => (
-                    <Select
-                      aria-label={t.policies.field}
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      options={[...predicateFields, "other" as const].map((candidate) => ({ value: candidate, label: t.policies.predicateField[candidate] }))}
-                    />
-                  )}
-                />
-                {namedFields.has(base) || base === "other" ? (
-                  <Input aria-label={t.policies.fieldName} aria-invalid={rowErrors?.name ? true : undefined} placeholder={t.policies.fieldName} {...form.register(`when.${index}.name`)} />
-                ) : (
-                  <span aria-hidden />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t.policies.hook} error={errors.hook?.message}>
+            {(control) => (
+              <Controller
+                control={form.control}
+                name="hook"
+                render={({ field }) => (
+                  <Select
+                    {...control}
+                    value={field.value}
+                    placeholder={t.common.choose}
+                    onValueChange={(next) => {
+                      field.onChange(next);
+                      form.setValue("algorithm", "");
+                    }}
+                    options={hookOptions.map((hook) => ({ value: hook, label: hook }))}
+                  />
                 )}
-                <Controller
-                  control={form.control}
-                  name={`when.${index}.op`}
-                  render={({ field }) => (
-                    <Select aria-label={t.policies.operator} value={field.value} onValueChange={field.onChange} options={predicateOps.map((op) => ({ value: op, label: t.policies.predicateOp[op] }))} />
+              />
+            )}
+          </Field>
+          <Field label={t.policies.algorithm} error={errors.algorithm?.message}>
+            {(control) => (
+              <Controller
+                control={form.control}
+                name="algorithm"
+                render={({ field }) => (
+                  <Select
+                    {...control}
+                    value={field.value || "*"}
+                    disabled={!values.hook}
+                    onValueChange={(next) => field.onChange(next === "*" ? "" : next)}
+                    options={[{ value: "*", label: t.policies.anyAlgorithm }, ...algorithmOptions.map((algorithm) => ({ value: algorithm, label: algorithm }))]}
+                  />
+                )}
+              />
+            )}
+          </Field>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t.policies.action} error={errors.action?.message}>
+            {() => (
+              <Controller
+                control={form.control}
+                name="action"
+                render={({ field }) => (
+                  <Segmented
+                    label={t.policies.action}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    options={ruleActions.map((action) => ({
+                      value: action,
+                      label: t.policies.ruleAction[action],
+                      disabled: declarative && action === "ignore",
+                    }))}
+                  />
+                )}
+              />
+            )}
+          </Field>
+          <Field label={t.policies.severity} error={errors.severity?.message}>
+            {(control) => (
+              <Controller
+                control={form.control}
+                name="severity"
+                render={({ field }) => (
+                  <Select
+                    {...control}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    options={[
+                      { value: hookDefault, label: t.policies.hookDefault },
+                      ...ruleSeverities.map((severity) => ({ value: severity, label: t.events.severity[severity] })),
+                    ]}
+                  />
+                )}
+              />
+            )}
+          </Field>
+        </div>
+        <Field
+          label={t.policies.expression}
+          hint={declarative ? t.policies.expressionHintDeclarative : t.policies.expressionHint}
+          error={errors.expression?.message}
+        >
+          {(control) => <Textarea {...control} {...form.register("expression")} rows={3} spellCheck={false} className="font-mono text-[13px]" />}
+        </Field>
+        {declarative ? (
+          <fieldset className="grid gap-2">
+            <legend className="text-sm font-medium">{t.policies.conditions}</legend>
+            <p className="text-xs text-fg-muted">{t.policies.conditionsHint(maxPredicates)}</p>
+            {when.fields.map((predicate, index) => {
+              const base = values.when[index]?.base ?? "arg";
+              const rowErrors = whenErrors?.[index];
+              return (
+                <div key={predicate.id} className="grid items-start gap-2 rounded-lg border bg-surface-2 p-2 sm:grid-cols-[11rem_1fr_9rem_1fr_auto]">
+                  <Controller
+                    control={form.control}
+                    name={`when.${index}.base`}
+                    render={({ field }) => (
+                      <Select
+                        aria-label={t.policies.field}
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        options={[...predicateFields, "other" as const].map((candidate) => ({ value: candidate, label: t.policies.predicateField[candidate] }))}
+                      />
+                    )}
+                  />
+                  {namedFields.has(base) || base === "other" ? (
+                    <Input
+                      aria-label={t.policies.fieldName}
+                      aria-invalid={rowErrors?.name ? true : undefined}
+                      placeholder={t.policies.fieldName}
+                      {...form.register(`when.${index}.name`)}
+                    />
+                  ) : (
+                    <span aria-hidden />
                   )}
-                />
-                <Input aria-label={t.policies.value} aria-invalid={rowErrors?.value ? true : undefined} placeholder={t.policies.value} spellCheck={false} {...form.register(`when.${index}.value`)} />
-                <Button type="button" variant="ghost" size="icon-sm" aria-label={t.policies.removeCondition} onClick={() => when.remove(index)}>
-                  <X />
-                </Button>
-                {rowErrors?.value?.message || rowErrors?.name?.message ? (
-                  <p className="text-xs text-danger-text sm:col-span-5">{rowErrors.value?.message ?? rowErrors.name?.message}</p>
-                ) : null}
-              </div>
-            );
-          })}
-          <div>
-            <Button type="button" size="sm" disabled={when.fields.length >= maxPredicates} onClick={() => when.append({ base: "arg", name: "", op: "contains", value: "" })}>
-              <Plus />
-              {t.policies.addCondition}
-            </Button>
-          </div>
-        </fieldset>
-      ) : null}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t.policies.tags} hint={t.policies.tagsHint}>
-          {(control) => <Input {...control} {...form.register("tags")} autoComplete="off" />}
+                  <Controller
+                    control={form.control}
+                    name={`when.${index}.op`}
+                    render={({ field }) => (
+                      <Select
+                        aria-label={t.policies.operator}
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        options={predicateOps.map((op) => ({ value: op, label: t.policies.predicateOp[op] }))}
+                      />
+                    )}
+                  />
+                  <Input
+                    aria-label={t.policies.value}
+                    aria-invalid={rowErrors?.value ? true : undefined}
+                    placeholder={t.policies.value}
+                    spellCheck={false}
+                    {...form.register(`when.${index}.value`)}
+                  />
+                  <Button type="button" variant="ghost" size="icon-sm" aria-label={t.policies.removeCondition} onClick={() => when.remove(index)}>
+                    <X />
+                  </Button>
+                  {rowErrors?.value?.message || rowErrors?.name?.message ? (
+                    <p className="text-xs text-danger-text sm:col-span-5">{rowErrors.value?.message ?? rowErrors.name?.message}</p>
+                  ) : null}
+                </div>
+              );
+            })}
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={when.fields.length >= maxPredicates}
+                onClick={() => when.append({ base: "arg", name: "", op: "contains", value: "" })}
+              >
+                <Plus />
+                {t.policies.addCondition}
+              </Button>
+            </div>
+          </fieldset>
+        ) : null}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t.policies.tags} hint={t.policies.tagsHint}>
+            {(control) => <Input {...control} {...form.register("tags")} autoComplete="off" />}
+          </Field>
+          <Field label={t.policies.outsideRequest} hint={t.policies.outsideRequestHint}>
+            {(control) => (
+              <Controller
+                control={form.control}
+                name="outside_request"
+                render={({ field }) => <Switch {...control} checked={field.value} onCheckedChange={field.onChange} />}
+              />
+            )}
+          </Field>
+        </div>
+        <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
+          {(control) => <Textarea {...control} {...form.register("description")} rows={2} />}
         </Field>
-        <Field label={t.policies.outsideRequest} hint={t.policies.outsideRequestHint}>
-          {(control) => (
-            <Controller control={form.control} name="outside_request" render={({ field }) => <Switch {...control} checked={field.value} onCheckedChange={field.onChange} />} />
-          )}
-        </Field>
-      </div>
-      <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
-        {(control) => <Textarea {...control} {...form.register("description")} rows={2} />}
-      </Field>
-    </form>
+      </form>
       {canTest && values.hook ? (
         <div className="border-t px-5 py-5">
           <RuleTest rule={fromForm(values, original?.id)} />

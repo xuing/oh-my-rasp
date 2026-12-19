@@ -57,7 +57,9 @@ export function ChangePreview({ state }: { state: ReturnType<typeof useAssignmen
   return (
     <>
       {stale ? <Notice tone="warn">{t.policies.stale}</Notice> : null}
-      {change.isError && !isStale(change.error) ? <Notice tone="danger">{errorMessage(change.error, t, { conflict: t.policies.canaryConflict })}</Notice> : null}
+      {change.isError && !isStale(change.error) ? (
+        <Notice tone="danger">{errorMessage(change.error, t, { conflict: t.policies.canaryConflict })}</Notice>
+      ) : null}
       <section aria-live="polite" className="grid gap-2 rounded-lg border bg-surface-2 p-3 text-sm">
         {preview.isError ? (
           <p className="text-danger-text">{errorMessage(preview.error, t, { conflict: t.policies.canaryConflict })}</p>
@@ -120,7 +122,9 @@ export function ChangeConfirmDialog({
   onOpenChange: (open: boolean) => void;
   onDone: (assignment: PolicyAssignment) => void;
 }) {
-  return draft ? <ChangeConfirm draft={draft} title={title} description={description} confirmLabel={confirmLabel} onOpenChange={onOpenChange} onDone={onDone} /> : null;
+  return draft ? (
+    <ChangeConfirm draft={draft} title={title} description={description} confirmLabel={confirmLabel} onOpenChange={onOpenChange} onDone={onDone} />
+  ) : null;
 }
 
 function ChangeConfirm({

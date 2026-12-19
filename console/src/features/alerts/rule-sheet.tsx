@@ -98,7 +98,10 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const manage = can("alert_rules:manage");
   const everyApp = user.access.mode === "all";
   const schema = useMemo(() => schemaFor(t), [t]);
-  const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: toForm(rule, everyApp ? organization : (applications[0]?.id ?? organization)) });
+  const form = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: toForm(rule, everyApp ? organization : (applications[0]?.id ?? organization)),
+  });
   const { errors, isDirty } = form.formState;
   const conditions = useFieldArray({ control: form.control, name: "conditions" });
   const [target, scope] = useWatch({ control: form.control, name: ["target", "scope"] });
@@ -112,8 +115,16 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
     form.reset(form.getValues());
     onClose();
   };
-  const create = useAction({ ...createAlertRuleMutation(), onSuccess: (saved) => done(t.alerts.created(saved.name)), onError: (error) => applyFieldErrors(form, error, t) });
-  const update = useAction({ ...updateAlertRuleMutation(), onSuccess: (saved) => done(t.alerts.saved(saved.name)), onError: (error) => applyFieldErrors(form, error, t) });
+  const create = useAction({
+    ...createAlertRuleMutation(),
+    onSuccess: (saved) => done(t.alerts.created(saved.name)),
+    onError: (error) => applyFieldErrors(form, error, t),
+  });
+  const update = useAction({
+    ...updateAlertRuleMutation(),
+    onSuccess: (saved) => done(t.alerts.saved(saved.name)),
+    onError: (error) => applyFieldErrors(form, error, t),
+  });
   const remove = useAction({ ...deleteAlertRuleMutation() });
   const test = useAction({ ...testAlertTargetMutation() });
   const saving = create.isPending || update.isPending;
@@ -179,7 +190,12 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
                 control={form.control}
                 name="event_type"
                 render={({ field }) => (
-                  <Select {...props} value={field.value} onValueChange={field.onChange} options={eventTypes.map((type) => ({ value: type, label: eventTypeLabel(t, type) }))} />
+                  <Select
+                    {...props}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    options={eventTypes.map((type) => ({ value: type, label: eventTypeLabel(t, type) }))}
+                  />
                 )}
               />
             )}
@@ -190,11 +206,24 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
           <p className="text-xs text-fg-subtle">{conditions.fields.length ? t.alerts.conditionsHint : t.alerts.everyEvent}</p>
           <ul className="grid gap-2">
             {conditions.fields.map((item, index) => (
-              <ConditionRow key={item.id} index={index} control={form.control} error={errors.conditions?.[index]?.value?.message} onRemove={() => conditions.remove(index)} onField={(field) => conditions.update(index, withField(form.getValues(`conditions.${index}`), field))} />
+              <ConditionRow
+                key={item.id}
+                index={index}
+                control={form.control}
+                error={errors.conditions?.[index]?.value?.message}
+                onRemove={() => conditions.remove(index)}
+                onField={(field) => conditions.update(index, withField(form.getValues(`conditions.${index}`), field))}
+              />
             ))}
           </ul>
           {errors.conditions?.message ? <p className="text-xs text-danger-text">{errors.conditions.message}</p> : null}
-          <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => conditions.append(blankCondition("hook"))} disabled={conditions.fields.length >= 16}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="justify-self-start"
+            onClick={() => conditions.append(blankCondition("hook"))}
+            disabled={conditions.fields.length >= 16}
+          >
             <Plus />
             {t.alerts.addCondition}
           </Button>
@@ -205,7 +234,13 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
               control={form.control}
               name="severity"
               render={({ field }) => (
-                <Select {...props} value={field.value} onValueChange={field.onChange} options={zVulnerabilitySeverity.options.map((severity) => ({ value: severity, label: t.events.severity[severity] }))} className="sm:w-48" />
+                <Select
+                  {...props}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  options={zVulnerabilitySeverity.options.map((severity) => ({ value: severity, label: t.events.severity[severity] }))}
+                  className="sm:w-48"
+                />
               )}
             />
           )}
@@ -313,7 +348,12 @@ function ConditionRow({
           control={control}
           name={`conditions.${index}.operator`}
           render={({ field }) => (
-            <Select aria-label={t.alerts.operators[field.value]} value={field.value} onValueChange={field.onChange} options={operatorOptions(condition).map((operator) => ({ value: operator, label: t.alerts.operators[operator] }))} />
+            <Select
+              aria-label={t.alerts.operators[field.value]}
+              value={field.value}
+              onValueChange={field.onChange}
+              options={operatorOptions(condition).map((operator) => ({ value: operator, label: t.alerts.operators[operator] }))}
+            />
           )}
         />
         <Controller
@@ -321,9 +361,20 @@ function ConditionRow({
           name={`conditions.${index}.value`}
           render={({ field }) =>
             values ? (
-              <Select aria-label={t.alerts.conditionValue} value={field.value} onValueChange={field.onChange} options={values.map((value) => ({ value, label: conditionValueLabel(t, condition.field, value) }))} />
+              <Select
+                aria-label={t.alerts.conditionValue}
+                value={field.value}
+                onValueChange={field.onChange}
+                options={values.map((value) => ({ value, label: conditionValueLabel(t, condition.field, value) }))}
+              />
             ) : (
-              <Input aria-label={t.alerts.conditionValue} aria-invalid={error ? true : undefined} {...field} spellCheck={false} className="font-mono text-[13px]" />
+              <Input
+                aria-label={t.alerts.conditionValue}
+                aria-invalid={error ? true : undefined}
+                {...field}
+                spellCheck={false}
+                className="font-mono text-[13px]"
+              />
             )
           }
         />

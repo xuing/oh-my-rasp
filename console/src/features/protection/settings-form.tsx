@@ -95,7 +95,8 @@ function schemaFor(t: Catalog) {
     })
     .superRefine((value, context) => {
       if (value.log_threshold > value.block_threshold) context.addIssue({ code: "custom", path: ["log_threshold"], message: range });
-      if (value.endpoint && !value.endpoint.startsWith("https://")) context.addIssue({ code: "custom", path: ["endpoint"], message: t.errors.field.invalid_format });
+      if (value.endpoint && !value.endpoint.startsWith("https://"))
+        context.addIssue({ code: "custom", path: ["endpoint"], message: t.errors.field.invalid_format });
     });
   return z.object({
     mode: own(zHardeningMode),
@@ -207,70 +208,100 @@ export function SettingsForm({
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
       <fieldset disabled={readOnly} className="grid min-w-0 gap-4">
-      {stale ? (
-        <Notice
-          tone="warn"
-          action={
-            <Button size="sm" onClick={() => load(settings)}>
-              {t.protection.reload}
-            </Button>
-          }
-        >
-          {t.protection.stale}
-        </Notice>
-      ) : null}
-      <Panel title={t.protection.hardening} description={t.protection.hardeningHint}>
-        <div className="grid divide-y">
-          <OwnSetting scope={scope} name="mode" source={sources.mode} label={t.protection.mode} hint={t.protection.modeHint}>
-            {({ value, onChange }) => (
-              <Segmented label={t.protection.mode} value={value} onValueChange={onChange} options={zHardeningMode.options.map((mode) => ({ value: mode, label: t.protection.modes[mode] }))} />
-            )}
-          </OwnSetting>
-          <OwnSetting scope={scope} name="block_reflection_abuse" source={sources.block_reflection_abuse} label={t.protection.reflection}>
-            {({ value, onChange, control }) => <Switch {...control} checked={value} onCheckedChange={onChange} />}
-          </OwnSetting>
-          <OwnSetting scope={scope} name="block_process_execution" source={sources.block_process_execution} label={t.protection.process}>
-            {({ value, onChange, control }) => <Switch {...control} checked={value} onCheckedChange={onChange} />}
-          </OwnSetting>
-          <OwnSetting scope={scope} name="outside_request" source={sources.outside_request} label={t.protection.outsideRequest} hint={t.protection.outsideRequestHint}>
-            {({ value, onChange }) => (
-              <Segmented
-                label={t.protection.outsideRequest}
-                value={value}
-                onValueChange={onChange}
-                options={zOutsideRequestAction.options.map((action) => ({ value: action, label: t.protection.outside[action] }))}
-              />
-            )}
-          </OwnSetting>
-        </div>
-      </Panel>
-      <Panel title={t.protection.allowlist} description={t.protection.allowlistHint}>
-        <div className="grid divide-y">
-          <OwnSetting scope={scope} name="allowlist_enabled" source={sources.allowlist_enabled} label={t.protection.allowlistEnabled}>
-            {({ value, onChange, control }) => <Switch {...control} checked={value} onCheckedChange={onChange} />}
-          </OwnSetting>
-          <OwnSetting scope={scope} name="allowlist_entries" source={sources.allowlist_entries} label={t.protection.entries} hint={t.protection.entriesHint} stacked>
-            {({ value, onChange, control }) => (
-              <Textarea {...control} value={value} onChange={(event) => onChange(event.target.value)} rows={5} spellCheck={false} className="font-mono text-[13px]" />
-            )}
-          </OwnSetting>
-        </div>
-      </Panel>
-      <DecisionPanel scope={scope} setting={base.decision_model} sourceNames={sourceNames} onHere={(here) => form.setValue("decision.here", here, { shouldDirty: true })} />
-      {isDirty || save.isPending ? (
-        <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface px-4 py-3 shadow-pop">
-          <span className="text-sm font-medium">{t.protection.unsaved}</span>
-          <span className="flex flex-wrap items-center gap-2">
-            {save.isError && !isStale(save.error) ? <span className="text-sm text-danger-text">{errorMessage(save.error, t)}</span> : null}
-            <Button variant="ghost" disabled={save.isPending} onClick={() => guard.confirm(() => form.reset(original))}>
-              {t.common.discard}
-            </Button>
-            <Button type="submit" variant="primary" pending={save.isPending} disabled={stale}>
-              {t.common.saveChanges}
-            </Button>
-          </span>
-        </div>
-      ) : null}
+        {stale ? (
+          <Notice
+            tone="warn"
+            action={
+              <Button size="sm" onClick={() => load(settings)}>
+                {t.protection.reload}
+              </Button>
+            }
+          >
+            {t.protection.stale}
+          </Notice>
+        ) : null}
+        <Panel title={t.protection.hardening} description={t.protection.hardeningHint}>
+          <div className="grid divide-y">
+            <OwnSetting scope={scope} name="mode" source={sources.mode} label={t.protection.mode} hint={t.protection.modeHint}>
+              {({ value, onChange }) => (
+                <Segmented
+                  label={t.protection.mode}
+                  value={value}
+                  onValueChange={onChange}
+                  options={zHardeningMode.options.map((mode) => ({ value: mode, label: t.protection.modes[mode] }))}
+                />
+              )}
+            </OwnSetting>
+            <OwnSetting scope={scope} name="block_reflection_abuse" source={sources.block_reflection_abuse} label={t.protection.reflection}>
+              {({ value, onChange, control }) => <Switch {...control} checked={value} onCheckedChange={onChange} />}
+            </OwnSetting>
+            <OwnSetting scope={scope} name="block_process_execution" source={sources.block_process_execution} label={t.protection.process}>
+              {({ value, onChange, control }) => <Switch {...control} checked={value} onCheckedChange={onChange} />}
+            </OwnSetting>
+            <OwnSetting
+              scope={scope}
+              name="outside_request"
+              source={sources.outside_request}
+              label={t.protection.outsideRequest}
+              hint={t.protection.outsideRequestHint}
+            >
+              {({ value, onChange }) => (
+                <Segmented
+                  label={t.protection.outsideRequest}
+                  value={value}
+                  onValueChange={onChange}
+                  options={zOutsideRequestAction.options.map((action) => ({ value: action, label: t.protection.outside[action] }))}
+                />
+              )}
+            </OwnSetting>
+          </div>
+        </Panel>
+        <Panel title={t.protection.allowlist} description={t.protection.allowlistHint}>
+          <div className="grid divide-y">
+            <OwnSetting scope={scope} name="allowlist_enabled" source={sources.allowlist_enabled} label={t.protection.allowlistEnabled}>
+              {({ value, onChange, control }) => <Switch {...control} checked={value} onCheckedChange={onChange} />}
+            </OwnSetting>
+            <OwnSetting
+              scope={scope}
+              name="allowlist_entries"
+              source={sources.allowlist_entries}
+              label={t.protection.entries}
+              hint={t.protection.entriesHint}
+              stacked
+            >
+              {({ value, onChange, control }) => (
+                <Textarea
+                  {...control}
+                  value={value}
+                  onChange={(event) => onChange(event.target.value)}
+                  rows={5}
+                  spellCheck={false}
+                  className="font-mono text-[13px]"
+                />
+              )}
+            </OwnSetting>
+          </div>
+        </Panel>
+        <DecisionPanel
+          scope={scope}
+          setting={base.decision_model}
+          sourceNames={sourceNames}
+          onHere={(here) => form.setValue("decision.here", here, { shouldDirty: true })}
+        />
+        {isDirty || save.isPending ? (
+          <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface px-4 py-3 shadow-pop">
+            <span className="text-sm font-medium">{t.protection.unsaved}</span>
+            <span className="flex flex-wrap items-center gap-2">
+              {save.isError && !isStale(save.error) ? <span className="text-sm text-danger-text">{errorMessage(save.error, t)}</span> : null}
+              <Button variant="ghost" disabled={save.isPending} onClick={() => guard.confirm(() => form.reset(original))}>
+                {t.common.discard}
+              </Button>
+              <Button type="submit" variant="primary" pending={save.isPending} disabled={stale}>
+                {t.common.saveChanges}
+              </Button>
+            </span>
+          </div>
+        ) : null}
       </fieldset>
       {guard.dialog}
     </form>
@@ -306,7 +337,11 @@ function OwnSetting<N extends OwnField>({
   const tag = own.here ? (
     <span className="flex items-center gap-1.5">
       <Badge tone="accent">{t.protection.sourceHere}</Badge>
-      <button type="button" onClick={() => field.onChange({ ...own, here: false })} className="text-xs text-fg-muted underline-offset-2 hover:text-fg hover:underline">
+      <button
+        type="button"
+        onClick={() => field.onChange({ ...own, here: false })}
+        className="text-xs text-fg-muted underline-offset-2 hover:text-fg hover:underline"
+      >
         {scope.inheritLabel}
       </button>
     </span>
@@ -408,31 +443,71 @@ function DecisionPanel({
                 <Controller
                   control={control}
                   name="decision.value.provider"
-                  render={({ field }) => <Select {...props} value={field.value} onValueChange={field.onChange} options={provider.options.map((option) => ({ value: option, label: t.protection.providers[option] }))} />}
+                  render={({ field }) => (
+                    <Select
+                      {...props}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={provider.options.map((option) => ({ value: option, label: t.protection.providers[option] }))}
+                    />
+                  )}
                 />
               )}
             </Field>
             <Field label={t.protection.model} error={problem("model")}>
-              {(props) => <Controller control={control} name="decision.value.model" render={({ field }) => <Input {...props} {...field} spellCheck={false} />} />}
+              {(props) => (
+                <Controller control={control} name="decision.value.model" render={({ field }) => <Input {...props} {...field} spellCheck={false} />} />
+              )}
             </Field>
             <Field label={t.protection.endpoint} hint={t.protection.endpointHint} error={problem("endpoint")} className="sm:col-span-2">
-              {(props) => <Controller control={control} name="decision.value.endpoint" render={({ field }) => <Input {...props} {...field} type="url" spellCheck={false} />} />}
+              {(props) => (
+                <Controller
+                  control={control}
+                  name="decision.value.endpoint"
+                  render={({ field }) => <Input {...props} {...field} type="url" spellCheck={false} />}
+                />
+              )}
             </Field>
             <Field label={t.protection.blockThreshold} hint={t.protection.thresholdHint} error={problem("block_threshold")}>
-              {(props) => <Controller control={control} name="decision.value.block_threshold" render={({ field }) => <Input {...props} {...field} inputMode="decimal" className="tnum" />} />}
+              {(props) => (
+                <Controller
+                  control={control}
+                  name="decision.value.block_threshold"
+                  render={({ field }) => <Input {...props} {...field} inputMode="decimal" className="tnum" />}
+                />
+              )}
             </Field>
             <Field label={t.protection.logThreshold} error={problem("log_threshold")}>
-              {(props) => <Controller control={control} name="decision.value.log_threshold" render={({ field }) => <Input {...props} {...field} inputMode="decimal" className="tnum" />} />}
+              {(props) => (
+                <Controller
+                  control={control}
+                  name="decision.value.log_threshold"
+                  render={({ field }) => <Input {...props} {...field} inputMode="decimal" className="tnum" />}
+                />
+              )}
             </Field>
             <Field label={t.protection.timeout} error={problem("timeout_ms")}>
-              {(props) => <Controller control={control} name="decision.value.timeout_ms" render={({ field }) => <Input {...props} {...field} inputMode="numeric" className="tnum" />} />}
+              {(props) => (
+                <Controller
+                  control={control}
+                  name="decision.value.timeout_ms"
+                  render={({ field }) => <Input {...props} {...field} inputMode="numeric" className="tnum" />}
+                />
+              )}
             </Field>
             <Field label={t.protection.failMode}>
               {(props) => (
                 <Controller
                   control={control}
                   name="decision.value.fail_mode"
-                  render={({ field }) => <Select {...props} value={field.value} onValueChange={field.onChange} options={failMode.options.map((mode) => ({ value: mode, label: t.protection.fail[mode] }))} />}
+                  render={({ field }) => (
+                    <Select
+                      {...props}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={failMode.options.map((mode) => ({ value: mode, label: t.protection.fail[mode] }))}
+                    />
+                  )}
                 />
               )}
             </Field>
@@ -441,7 +516,14 @@ function DecisionPanel({
                 <Controller
                   control={control}
                   name="decision.value.trigger_mode"
-                  render={({ field }) => <Select {...props} value={field.value} onValueChange={field.onChange} options={triggerMode.options.map((mode) => ({ value: mode, label: t.protection.triggers[mode] }))} />}
+                  render={({ field }) => (
+                    <Select
+                      {...props}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={triggerMode.options.map((mode) => ({ value: mode, label: t.protection.triggers[mode] }))}
+                    />
+                  )}
                 />
               )}
             </Field>
@@ -479,10 +561,22 @@ function DecisionPanel({
           </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t.protection.uriAllowlist} hint={t.protection.listHint} error={problem("uri_allowlist")}>
-              {(props) => <Controller control={control} name="decision.value.uri_allowlist" render={({ field }) => <Textarea {...props} {...field} rows={4} spellCheck={false} className="font-mono text-[13px]" />} />}
+              {(props) => (
+                <Controller
+                  control={control}
+                  name="decision.value.uri_allowlist"
+                  render={({ field }) => <Textarea {...props} {...field} rows={4} spellCheck={false} className="font-mono text-[13px]" />}
+                />
+              )}
             </Field>
             <Field label={t.protection.uriExcludelist} hint={t.protection.listHint} error={problem("uri_excludelist")}>
-              {(props) => <Controller control={control} name="decision.value.uri_excludelist" render={({ field }) => <Textarea {...props} {...field} rows={4} spellCheck={false} className="font-mono text-[13px]" />} />}
+              {(props) => (
+                <Controller
+                  control={control}
+                  name="decision.value.uri_excludelist"
+                  render={({ field }) => <Textarea {...props} {...field} rows={4} spellCheck={false} className="font-mono text-[13px]" />}
+                />
+              )}
             </Field>
           </div>
         </div>

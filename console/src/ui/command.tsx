@@ -12,10 +12,7 @@ export function CommandInput({ className, ...props }: ComponentProps<typeof C.In
   return (
     <div className="flex items-center gap-2 border-b px-3">
       <Search className="size-4 shrink-0 text-fg-subtle" aria-hidden />
-      <C.Input
-        className={cn("h-10 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-fg-subtle", className)}
-        {...props}
-      />
+      <C.Input className={cn("h-10 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-fg-subtle", className)} {...props} />
     </div>
   );
 }

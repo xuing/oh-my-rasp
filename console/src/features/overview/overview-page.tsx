@@ -64,21 +64,33 @@ export function OverviewPage() {
               <BarList
                 label={t.overview.bySeverity}
                 empty={t.overview.noAttacks}
-                rows={eventSeverities.map((severity) => ({ key: severity, label: <SeverityBadge severity={severity} />, value: query.data.attacks_by_severity[severity] }))}
+                rows={eventSeverities.map((severity) => ({
+                  key: severity,
+                  label: <SeverityBadge severity={severity} />,
+                  value: query.data.attacks_by_severity[severity],
+                }))}
               />
             </Panel>
             <Panel title={t.overview.byHook}>
               <BarList
                 label={t.overview.byHook}
                 empty={t.overview.noAttacks}
-                rows={query.data.attacks_by_hook.map(({ key, count }) => ({ key, value: count, label: <ThreatsLink filter={{ hook: key }}>{key}</ThreatsLink> }))}
+                rows={query.data.attacks_by_hook.map(({ key, count }) => ({
+                  key,
+                  value: count,
+                  label: <ThreatsLink filter={{ hook: key }}>{key}</ThreatsLink>,
+                }))}
               />
             </Panel>
             <Panel title={t.overview.byAlgorithm}>
               <BarList
                 label={t.overview.byAlgorithm}
                 empty={t.overview.noAttacks}
-                rows={query.data.attacks_by_algorithm.map(({ key, count }) => ({ key, value: count, label: <ThreatsLink filter={{ algorithm: key }}>{key}</ThreatsLink> }))}
+                rows={query.data.attacks_by_algorithm.map(({ key, count }) => ({
+                  key,
+                  value: count,
+                  label: <ThreatsLink filter={{ algorithm: key }}>{key}</ThreatsLink>,
+                }))}
               />
             </Panel>
           </div>
@@ -179,7 +191,12 @@ function FleetHealth({ overview }: { overview: Overview }) {
   const { t, fmt } = useI18n();
   const { app } = useAppScope();
   const { fleet } = overview;
-  const problems: { key: string; label: string; count: number; search: { status?: "offline"; version?: AgentVersionStatus[]; policy?: AgentPolicyStatus[] } }[] = [
+  const problems: {
+    key: string;
+    label: string;
+    count: number;
+    search: { status?: "offline"; version?: AgentVersionStatus[]; policy?: AgentPolicyStatus[] };
+  }[] = [
     { key: "offline", label: t.overview.offline, count: fleet.offline, search: { status: "offline" } },
     { key: "outdated", label: t.overview.outdated, count: fleet.outdated, search: { version: ["outdated"] } },
     { key: "drift", label: t.overview.drift, count: fleet.drift, search: { policy: ["drift", "refused"] } },

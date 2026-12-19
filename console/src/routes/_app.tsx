@@ -10,8 +10,7 @@ export const Route = createFileRoute("/_app")({
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
   },
-  loader: ({ context: { queryClient } }) =>
-    Promise.all([queryClient.ensureQueryData(meQuery()), queryClient.ensureQueryData(applicationsQuery())]),
+  loader: ({ context: { queryClient } }) => Promise.all([queryClient.ensureQueryData(meQuery()), queryClient.ensureQueryData(applicationsQuery())]),
   component: AppShell,
   notFoundComponent: NotFound,
 });

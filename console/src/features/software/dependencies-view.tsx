@@ -62,8 +62,20 @@ export function DependenciesView() {
         </span>
       ),
     },
-    { id: "version", header: t.software.version, className: "w-36", hideBelow: "md", cell: (dependency) => <span className="truncate font-mono text-[13px]">{dependency.version}</span> },
-    { id: "ecosystem", header: t.software.ecosystem, className: "w-28", hideBelow: "lg", cell: (dependency) => <Badge tone="outline">{dependency.ecosystem}</Badge> },
+    {
+      id: "version",
+      header: t.software.version,
+      className: "w-36",
+      hideBelow: "md",
+      cell: (dependency) => <span className="truncate font-mono text-[13px]">{dependency.version}</span>,
+    },
+    {
+      id: "ecosystem",
+      header: t.software.ecosystem,
+      className: "w-28",
+      hideBelow: "lg",
+      cell: (dependency) => <Badge tone="outline">{dependency.ecosystem}</Badge>,
+    },
     { id: "vulnerabilities", header: t.software.vulnerabilities, className: "w-64", cell: (dependency) => <VulnerabilitySummary dependency={dependency} /> },
     {
       id: "seen",
@@ -75,7 +87,8 @@ export function DependenciesView() {
     },
   ];
 
-  if (nothingReported && !filtered) return <EmptyState icon={Package} title={t.software.dependenciesEmptyTitle} description={t.software.dependenciesEmptyBody} />;
+  if (nothingReported && !filtered)
+    return <EmptyState icon={Package} title={t.software.dependenciesEmptyTitle} description={t.software.dependenciesEmptyBody} />;
 
   return (
     <>
@@ -113,7 +126,10 @@ export function DependenciesView() {
           aria-label={t.software.minSeverity}
           value={search.min_severity ?? anyValue}
           onValueChange={(value) => setSearch({ min_severity: value === anyValue ? undefined : value })}
-          options={[{ value: anyValue, label: t.software.anySeverity }, ...severities.map((severity) => ({ value: severity, label: t.software.atLeast(t.events.severity[severity]) }))]}
+          options={[
+            { value: anyValue, label: t.software.anySeverity },
+            ...severities.map((severity) => ({ value: severity, label: t.software.atLeast(t.events.severity[severity]) })),
+          ]}
           className="w-44"
         />
         <Select

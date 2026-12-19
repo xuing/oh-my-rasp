@@ -37,7 +37,12 @@ export function CleanupPanel() {
   const { t, fmt } = useI18n();
   const queryClient = useQueryClient();
   const applications = useApplications();
-  const [choice, setChoice] = useState<CleanupChoice>(() => ({ before: daysBefore(new Date(), 90), scope: "organization", applicationId: undefined, classes: cleanupClasses }));
+  const [choice, setChoice] = useState<CleanupChoice>(() => ({
+    before: daysBefore(new Date(), 90),
+    scope: "organization",
+    applicationId: undefined,
+    classes: cleanupClasses,
+  }));
   const [result, setResult] = useState<{ key: string; report: CleanupReport } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const run = useMutation(cleanupOperationalDataMutation());
@@ -59,7 +64,16 @@ export function CleanupPanel() {
       <div className="grid gap-5">
         <div className="grid gap-4 sm:grid-cols-[auto_1fr]">
           <Field label={t.system.cutoff}>
-            {(props) => <Input {...props} type="date" value={choice.before} max={daysBefore(new Date(), 0)} onChange={(event) => change({ before: event.target.value })} className="sm:w-44" />}
+            {(props) => (
+              <Input
+                {...props}
+                type="date"
+                value={choice.before}
+                max={daysBefore(new Date(), 0)}
+                onChange={(event) => change({ before: event.target.value })}
+                className="sm:w-44"
+              />
+            )}
           </Field>
           <div className="grid gap-1.5">
             <span className="text-sm font-medium">{t.system.scope}</span>

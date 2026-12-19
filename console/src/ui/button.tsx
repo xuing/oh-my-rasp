@@ -53,13 +53,7 @@ export function Button({
     );
   }
   return (
-    <button
-      type={type}
-      className={classes}
-      disabled={disabled || pending}
-      aria-busy={pending || undefined}
-      {...props}
-    >
+    <button type={type} className={classes} disabled={disabled || pending} aria-busy={pending || undefined} {...props}>
       {pending ? <Spinner /> : null}
       {children}
     </button>

@@ -41,8 +41,19 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
 
   const columns: Column<Environment>[] = [
     { id: "name", header: t.applications.envName, cell: (environment) => <span className="font-medium">{environment.name}</span> },
-    { id: "kind", header: t.applications.envKind, className: "w-40", cell: (environment) => <Badge tone="outline">{t.environmentKind[environment.kind]}</Badge> },
-    { id: "created", header: t.applications.created, className: "w-36 text-fg-muted", hideBelow: "sm", cell: (environment) => <RelativeTime value={environment.created_at} /> },
+    {
+      id: "kind",
+      header: t.applications.envKind,
+      className: "w-40",
+      cell: (environment) => <Badge tone="outline">{t.environmentKind[environment.kind]}</Badge>,
+    },
+    {
+      id: "created",
+      header: t.applications.created,
+      className: "w-36 text-fg-muted",
+      hideBelow: "sm",
+      cell: (environment) => <RelativeTime value={environment.created_at} />,
+    },
     ...(canManage
       ? [
           {
@@ -88,7 +99,13 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
         ) : null
       }
     >
-      <DataTable label={t.applications.environments} columns={columns} rows={app.environments} getRowId={(environment) => environment.id} className="rounded-none border-0" />
+      <DataTable
+        label={t.applications.environments}
+        columns={columns}
+        rows={app.environments}
+        getRowId={(environment) => environment.id}
+        className="rounded-none border-0"
+      />
       <EnvironmentDialog app={app} environment={editing} onClose={() => setEditing(null)} />
       <ConfirmDialog
         open={deleting !== null}
@@ -115,8 +132,16 @@ function EnvironmentDialog({ app, environment, onClose }: { app: Application; en
     void invalidateOperations(queryClient, applicationQueries);
     onClose();
   };
-  const create = useAction({ ...createEnvironmentMutation(), onSuccess: () => done(t.appSettings.envCreated), onError: (error) => applyFieldErrors(form, error, t) });
-  const update = useAction({ ...updateEnvironmentMutation(), onSuccess: () => done(t.appSettings.envSaved), onError: (error) => applyFieldErrors(form, error, t) });
+  const create = useAction({
+    ...createEnvironmentMutation(),
+    onSuccess: () => done(t.appSettings.envCreated),
+    onError: (error) => applyFieldErrors(form, error, t),
+  });
+  const update = useAction({
+    ...updateEnvironmentMutation(),
+    onSuccess: () => done(t.appSettings.envSaved),
+    onError: (error) => applyFieldErrors(form, error, t),
+  });
   const action = existing ? update : create;
 
   const submit = form.handleSubmit((next) => {

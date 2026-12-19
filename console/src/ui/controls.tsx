@@ -30,9 +30,7 @@ export function Checkbox({ className, ...props }: ComponentProps<typeof C.Root>)
       )}
       {...props}
     >
-      <C.Indicator>
-        {props.checked === "indeterminate" ? <Minus className="size-3" /> : <Check className="size-3" />}
-      </C.Indicator>
+      <C.Indicator>{props.checked === "indeterminate" ? <Minus className="size-3" /> : <Check className="size-3" />}</C.Indicator>
     </C.Root>
   );
 }

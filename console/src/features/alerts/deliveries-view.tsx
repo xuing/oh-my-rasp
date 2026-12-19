@@ -41,7 +41,9 @@ export function DeliveriesView() {
       header: t.alerts.rule,
       cell: (delivery) => (
         <span className="grid min-w-0 gap-0.5">
-          <span className="truncate font-medium text-fg">{delivery.alert_rule_id ? delivery.alert_rule_name : <span className="text-fg-muted">{t.alerts.deletedRule}</span>}</span>
+          <span className="truncate font-medium text-fg">
+            {delivery.alert_rule_id ? delivery.alert_rule_name : <span className="text-fg-muted">{t.alerts.deletedRule}</span>}
+          </span>
           <span className="truncate font-mono text-xs text-fg-subtle">{targetHost(delivery.target)}</span>
         </span>
       ),
@@ -91,7 +93,13 @@ export function DeliveriesView() {
         </span>
       ),
     },
-    { id: "queued", header: t.alerts.queuedAt, className: "w-28", align: "right", cell: (delivery) => <RelativeTime value={delivery.created_at} className="text-fg-muted" /> },
+    {
+      id: "queued",
+      header: t.alerts.queuedAt,
+      className: "w-28",
+      align: "right",
+      cell: (delivery) => <RelativeTime value={delivery.created_at} className="text-fg-muted" />,
+    },
   ];
 
   return (
@@ -101,7 +109,10 @@ export function DeliveriesView() {
           label={t.alerts.status}
           value={search.status ?? "all"}
           onValueChange={(status) => setSearch({ status: status === "all" ? undefined : status })}
-          options={[{ value: "all", label: t.common.all }, ...zAlertDeliveryStatus.options.map((status) => ({ value: status, label: t.alerts.statuses[status] }))]}
+          options={[
+            { value: "all", label: t.common.all },
+            ...zAlertDeliveryStatus.options.map((status) => ({ value: status, label: t.alerts.statuses[status] })),
+          ]}
         />
         <Select
           aria-label={t.alerts.scope}

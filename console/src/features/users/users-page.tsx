@@ -55,16 +55,26 @@ export function UsersPage() {
         user.access.mode === "all" ? (
           <span className="text-fg-muted">{t.users.accessModes.all}</span>
         ) : (
-          <span className="text-fg-muted tnum">{t.users.applicationCount(user.access.application_ids.length, fmt.number(user.access.application_ids.length))}</span>
+          <span className="text-fg-muted tnum">
+            {t.users.applicationCount(user.access.application_ids.length, fmt.number(user.access.application_ids.length))}
+          </span>
         ),
     },
     {
       id: "status",
       header: t.users.status,
       className: "w-28",
-      cell: (user) => (user.disabled_at ? <Badge tone="warn">{t.users.statuses.disabled}</Badge> : <span className="text-fg-muted">{t.users.statuses.active}</span>),
+      cell: (user) =>
+        user.disabled_at ? <Badge tone="warn">{t.users.statuses.disabled}</Badge> : <span className="text-fg-muted">{t.users.statuses.active}</span>,
     },
-    { id: "created", header: t.users.added, className: "w-28", align: "right", hideBelow: "lg", cell: (user) => <RelativeTime value={user.created_at} className="text-fg-muted" /> },
+    {
+      id: "created",
+      header: t.users.added,
+      className: "w-28",
+      align: "right",
+      hideBelow: "lg",
+      cell: (user) => <RelativeTime value={user.created_at} className="text-fg-muted" />,
+    },
   ];
 
   return (

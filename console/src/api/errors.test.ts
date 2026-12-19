@@ -33,15 +33,24 @@ test("a call site's sentence replaces the generic one for its code only", () => 
 });
 
 test("invalid requests count the fields that need attention", () => {
-  const two = toApiError(400, envelope("invalid_request", "", [{ path: "/a", code: "required", message: "" }, { path: "/b", code: "too_long", message: "" }]));
+  const two = toApiError(
+    400,
+    envelope("invalid_request", "", [
+      { path: "/a", code: "required", message: "" },
+      { path: "/b", code: "too_long", message: "" },
+    ]),
+  );
   assert.equal(errorMessage(two, en), en.errors.invalidFields(2));
 });
 
 test("field errors map JSON pointers to form names and codes to localized sentences", () => {
-  const error = toApiError(400, envelope("invalid_request", "", [
-    { path: "/rules/0/hook", code: "not_allowed", message: "" },
-    { path: "/name", code: "brand_new_code", message: "" },
-  ]));
+  const error = toApiError(
+    400,
+    envelope("invalid_request", "", [
+      { path: "/rules/0/hook", code: "not_allowed", message: "" },
+      { path: "/name", code: "brand_new_code", message: "" },
+    ]),
+  );
   assert.deepEqual(fieldErrorMap(error, zh), { "rules.0.hook": zh.errors.field.not_allowed, name: zh.errors.field.invalid });
 });
 

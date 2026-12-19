@@ -31,7 +31,12 @@ export const appPages = [
 
 export type AppPagePath = (typeof appPages)[number]["to"];
 
-type OrgPage = { to: "/policies" | "/alerts" | "/applications" | "/admin/users" | "/admin/audit" | "/admin/system"; label: Label; icon: LucideIcon; capability?: Capability };
+type OrgPage = {
+  to: "/policies" | "/alerts" | "/applications" | "/admin/users" | "/admin/audit" | "/admin/system";
+  label: Label;
+  icon: LucideIcon;
+  capability?: Capability;
+};
 
 export const organizationPages: readonly OrgPage[] = [
   { to: "/policies", label: (t) => t.nav.policies, icon: FileCode2 },

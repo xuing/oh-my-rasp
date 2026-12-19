@@ -67,7 +67,11 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                 {apps.length > 1 ? (
                   <CommandGroup heading={t.shell.groupApplications}>
                     {apps.map((candidate) => (
-                      <CommandItem key={candidate.id} value={`${t.shell.switchApplication} ${candidate.name} ${candidate.id}`} onSelect={run(() => switchApp(candidate))}>
+                      <CommandItem
+                        key={candidate.id}
+                        value={`${t.shell.switchApplication} ${candidate.name} ${candidate.id}`}
+                        onSelect={run(() => switchApp(candidate))}
+                      >
                         <AppMonogram name={candidate.name} className="size-5" />
                         <span className="flex-1 truncate">{candidate.name}</span>
                         {candidate.id === app?.id ? <Check className="text-accent-text!" /> : null}

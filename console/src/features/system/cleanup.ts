@@ -27,7 +27,8 @@ export function cleanupRequest(choice: CleanupChoice, dryRun: boolean): CleanupR
 /** Deleting is offered only for exactly the request that was previewed: the key is that request. */
 export const previewKey = (choice: CleanupChoice) => JSON.stringify(cleanupRequest(choice, true));
 
-export const complete = (choice: CleanupChoice) => choice.before !== "" && choice.classes.length > 0 && (choice.scope === "organization" || Boolean(choice.applicationId));
+export const complete = (choice: CleanupChoice) =>
+  choice.before !== "" && choice.classes.length > 0 && (choice.scope === "organization" || Boolean(choice.applicationId));
 
 export const totalRows = (counts: CleanupCounts) =>
   counts.events + counts.dependencies + counts.baseline_findings + counts.alert_deliveries + counts.cascaded_alert_deliveries;

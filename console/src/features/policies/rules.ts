@@ -9,7 +9,16 @@ export const maxRules = 500;
  * Declarative predicate fields the agents understand. `request.header.` and `request.param.` take a name after the
  * dot, so the editor offers them as prefixes with a name input.
  */
-export const predicateFields = ["arg", "stack", "request.uri", "request.method", "request.query", "request.header.", "request.param.", "request.correlated"] as const;
+export const predicateFields = [
+  "arg",
+  "stack",
+  "request.uri",
+  "request.method",
+  "request.query",
+  "request.header.",
+  "request.param.",
+  "request.correlated",
+] as const;
 export const predicateOps = ["contains", "not_contains", "==", "!=", "starts_with", "ends_with", "matches"] as const;
 
 /** A rule in the editor. `key` gives new rules (no id yet) a stable identity in lists; it never reaches the server. */

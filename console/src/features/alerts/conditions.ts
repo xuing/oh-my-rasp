@@ -1,7 +1,15 @@
 import type { AlertCondition, AlertConditionField, AlertConditionOperator, AlertEventType } from "@/api/gen/types.gen";
 import { zAlertEventType, zVulnerabilitySeverity } from "@/api/gen/zod.gen";
 
-const textOperators = ["equals", "not_equals", "contains", "not_contains", "starts_with", "ends_with", "matches"] as const satisfies readonly AlertConditionOperator[];
+const textOperators = [
+  "equals",
+  "not_equals",
+  "contains",
+  "not_contains",
+  "starts_with",
+  "ends_with",
+  "matches",
+] as const satisfies readonly AlertConditionOperator[];
 
 /** What each field can be compared with: severities are ordered, types are a closed set, hooks and algorithms are text. */
 export const operatorsFor: Record<AlertConditionField, readonly AlertConditionOperator[]> = {

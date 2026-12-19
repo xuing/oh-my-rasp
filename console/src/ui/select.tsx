@@ -18,16 +18,7 @@ type SelectProps<V extends string> = Partial<ControlProps> & {
 };
 
 /** A styled single-choice select. Options are typed, so `onValueChange` never receives a stray string. */
-export function Select<V extends string>({
-  value,
-  onValueChange,
-  options,
-  placeholder,
-  disabled,
-  className,
-  id,
-  ...aria
-}: SelectProps<V>) {
+export function Select<V extends string>({ value, onValueChange, options, placeholder, disabled, className, id, ...aria }: SelectProps<V>) {
   const parse = (next: string) => {
     const match = options.find((option) => option.value === next);
     if (match) onValueChange(match.value);
@@ -53,11 +44,7 @@ export function Select<V extends string>({
         </S.Icon>
       </S.Trigger>
       <S.Portal>
-        <S.Content
-          position="popper"
-          sideOffset={6}
-          className={cn(popoverSurface, "max-h-80 w-(--radix-select-trigger-width) min-w-44")}
-        >
+        <S.Content position="popper" sideOffset={6} className={cn(popoverSurface, "max-h-80 w-(--radix-select-trigger-width) min-w-44")}>
           <S.Viewport>
             {options.map((option) => (
               <S.Item

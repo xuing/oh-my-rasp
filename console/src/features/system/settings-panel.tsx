@@ -49,7 +49,10 @@ type FormValues = z.infer<ReturnType<typeof schemaFor>>;
 type Key = keyof FormValues;
 const keys: readonly Key[] = ["public_url", "agent_minimum_version"];
 
-const toForm = (settings: SystemSettings): FormValues => ({ public_url: settings.public_url ?? "", agent_minimum_version: settings.agent_minimum_version ?? "" });
+const toForm = (settings: SystemSettings): FormValues => ({
+  public_url: settings.public_url ?? "",
+  agent_minimum_version: settings.agent_minimum_version ?? "",
+});
 
 export function SettingsPanel({ settings }: { settings: SystemSettings }) {
   const { t, fmt } = useI18n();
@@ -86,10 +89,28 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
     <Panel title={t.system.settings} description={settings.updated_at && by ? t.system.lastSaved(fmt.dateTime(settings.updated_at), by) : undefined}>
       <form onSubmit={(event) => void submit(event)} noValidate className="grid gap-5">
         <Field label={t.system.publicUrl} hint={t.system.publicUrlHint} error={errors.public_url?.message}>
-          {(props) => <Input {...props} {...form.register("public_url")} type="url" inputMode="url" spellCheck={false} placeholder={t.system.notSet} className="font-mono text-[13px]" />}
+          {(props) => (
+            <Input
+              {...props}
+              {...form.register("public_url")}
+              type="url"
+              inputMode="url"
+              spellCheck={false}
+              placeholder={t.system.notSet}
+              className="font-mono text-[13px]"
+            />
+          )}
         </Field>
         <Field label={t.system.minimumVersion} hint={t.system.minimumVersionHint} error={errors.agent_minimum_version?.message}>
-          {(props) => <Input {...props} {...form.register("agent_minimum_version")} spellCheck={false} placeholder={t.system.notSet} className="font-mono text-[13px] sm:w-48" />}
+          {(props) => (
+            <Input
+              {...props}
+              {...form.register("agent_minimum_version")}
+              spellCheck={false}
+              placeholder={t.system.notSet}
+              className="font-mono text-[13px] sm:w-48"
+            />
+          )}
         </Field>
         <div className="flex flex-wrap items-center justify-end gap-2">
           {failed ? <span className="mr-auto text-sm text-danger-text">{errorMessage(save.error, t)}</span> : null}

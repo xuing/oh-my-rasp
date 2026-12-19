@@ -18,10 +18,7 @@ export default defineConfig(
       "react-hooks/exhaustive-deps": "error",
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
-      "no-restricted-imports": [
-        "error",
-        { paths: [{ name: "sonner", message: "Import toast from @/ui/toaster, which owns the toaster's look." }] },
-      ],
+      "no-restricted-imports": ["error", { paths: [{ name: "sonner", message: "Import toast from @/ui/toaster, which owns the toaster's look." }] }],
     },
   },
   {

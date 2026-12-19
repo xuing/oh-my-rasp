@@ -59,7 +59,12 @@ function DependencyDetail({ app, dependency }: { app: Application; dependency: D
           {
             label: t.software.reportedBy,
             value: dependency.agent_id ? (
-              <Link to="/apps/$appId/instances" params={{ appId: app.id }} search={{ agent: dependency.agent_id }} className="font-mono text-[13px] hover:text-accent-text hover:underline">
+              <Link
+                to="/apps/$appId/instances"
+                params={{ appId: app.id }}
+                search={{ agent: dependency.agent_id }}
+                className="font-mono text-[13px] hover:text-accent-text hover:underline"
+              >
                 {dependency.agent_id}
               </Link>
             ) : (
@@ -104,9 +109,15 @@ function DependencyDetail({ app, dependency }: { app: Application; dependency: D
                       {vulnerability.known_exploited ? <KevBadge /> : null}
                     </span>
                   </td>
-                  <td className="py-2 pr-3 text-right tnum">{vulnerability.cvss !== undefined ? fmt.number(vulnerability.cvss, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "—"}</td>
+                  <td className="py-2 pr-3 text-right tnum">
+                    {vulnerability.cvss !== undefined ? fmt.number(vulnerability.cvss, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "—"}
+                  </td>
                   <td className="py-2">
-                    {vulnerability.fixed_version ? <code className="font-mono text-[13px]">{vulnerability.fixed_version}</code> : <span className="text-fg-subtle">{t.software.noFix}</span>}
+                    {vulnerability.fixed_version ? (
+                      <code className="font-mono text-[13px]">{vulnerability.fixed_version}</code>
+                    ) : (
+                      <span className="text-fg-subtle">{t.software.noFix}</span>
+                    )}
                   </td>
                 </tr>
               ))}

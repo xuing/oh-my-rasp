@@ -65,7 +65,11 @@ export function ColumnChart<T>({
 
   const current = active === null ? undefined : rows[active];
   const readout = current
-    ? [xTitle(current), ...series.map((each) => `${each.label} ${fmt.number(each.value(current))}`), `${t.charts.total} ${fmt.number(totals[active ?? 0] ?? 0)}`].join(", ")
+    ? [
+        xTitle(current),
+        ...series.map((each) => `${each.label} ${fmt.number(each.value(current))}`),
+        `${t.charts.total} ${fmt.number(totals[active ?? 0] ?? 0)}`,
+      ].join(", ")
     : "";
 
   return (
@@ -155,7 +159,17 @@ export function ColumnChart<T>({
 }
 
 /** The same numbers as the chart, for reading exact values and for assistive technology. */
-export function ColumnTable<T>({ rows, series, xTitle, label }: { rows: readonly T[]; series: readonly ColumnSeries<T>[]; xTitle: (row: T) => string; label: string }) {
+export function ColumnTable<T>({
+  rows,
+  series,
+  xTitle,
+  label,
+}: {
+  rows: readonly T[];
+  series: readonly ColumnSeries<T>[];
+  xTitle: (row: T) => string;
+  label: string;
+}) {
   const { t, fmt } = useI18n();
   return (
     <div className="max-h-72 overflow-auto rounded-md border">

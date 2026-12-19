@@ -46,7 +46,12 @@ export function SaveVersionDialog({
       onSaved(version.version);
     },
   });
-  const summary = [diff.added && t.policies.added(diff.added), diff.removed && t.policies.removed(diff.removed), diff.changed && t.policies.changed(diff.changed), diff.reordered && t.policies.reordered]
+  const summary = [
+    diff.added && t.policies.added(diff.added),
+    diff.removed && t.policies.removed(diff.removed),
+    diff.changed && t.policies.changed(diff.changed),
+    diff.reordered && t.policies.reordered,
+  ]
     .filter(Boolean)
     .join(" · ");
   const tooLong = note.trim().length > noteLimit;
@@ -74,7 +79,9 @@ export function SaveVersionDialog({
       >
         <div className="grid gap-4">
           <Field label={t.policies.note} error={tooLong ? t.validation.atMost(noteLimit) : undefined}>
-            {(control) => <Input {...control} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t.policies.notePlaceholder} autoComplete="off" />}
+            {(control) => (
+              <Input {...control} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t.policies.notePlaceholder} autoComplete="off" />
+            )}
           </Field>
           <p className="text-sm text-fg-muted">{t.policies.saveBody}</p>
           {save.isError ? <Notice tone="danger">{errorMessage(save.error, t)}</Notice> : null}

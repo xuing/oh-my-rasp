@@ -3,15 +3,9 @@
   "compilerOptions": {
     "composite": false,
     "tsBuildInfoFile": null,
-    "lib": [
-      "ES2023"
-    ],
-    "types": [
-      "node"
-    ]
+    "lib": ["ES2023"],
+    "types": ["node"]
   },
-  "include": [
-    "src/**/*.test.ts"
-  ],
+  "include": ["src/**/*.test.ts"],
   "exclude": []
 }

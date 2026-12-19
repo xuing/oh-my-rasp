@@ -3,12 +3,7 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { AlertTriangle, Archive, ArchiveRestore, Copy, MoreHorizontal, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "@/ui/toaster";
-import {
-  getPolicyOptions,
-  getPolicyVersionOptions,
-  restorePolicyDefaultsMutation,
-  updatePolicyMutation,
-} from "@/api/gen/@tanstack/react-query.gen";
+import { getPolicyOptions, getPolicyVersionOptions, restorePolicyDefaultsMutation, updatePolicyMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { validatePolicyRules } from "@/api/gen/sdk.gen";
 import type { Policy, PolicyVersion, RuleInput } from "@/api/gen/types.gen";
 import { actorName } from "@/api/actor";
@@ -201,7 +196,17 @@ function PolicyDetail({ policy }: { policy: Policy }) {
   );
 }
 
-function VersionRail({ policy, selected, onSelect, disabled }: { policy: Policy; selected: number | undefined; onSelect: (version: number) => void; disabled: boolean }) {
+function VersionRail({
+  policy,
+  selected,
+  onSelect,
+  disabled,
+}: {
+  policy: Policy;
+  selected: number | undefined;
+  onSelect: (version: number) => void;
+  disabled: boolean;
+}) {
   const { t, fmt } = useI18n();
   const latest = policy.versions[0]?.version;
   return (
@@ -250,17 +255,34 @@ function ruleColumns(t: ReturnType<typeof useI18n>["t"]): Column<RuleInput>[] {
         </span>
       ),
     },
-    { id: "hook", header: t.policies.hook, className: "w-28", hideBelow: "sm", cell: (rule) => <code className="truncate font-mono text-[13px]">{rule.hook}</code> },
+    {
+      id: "hook",
+      header: t.policies.hook,
+      className: "w-28",
+      hideBelow: "sm",
+      cell: (rule) => <code className="truncate font-mono text-[13px]">{rule.hook}</code>,
+    },
     {
       id: "algorithm",
       header: t.policies.algorithm,
       className: "w-44",
       hideBelow: "lg",
-      cell: (rule) => (rule.algorithm ? <code className="block truncate font-mono text-[13px]">{rule.algorithm}</code> : <span className="text-fg-subtle">{t.policies.anyAlgorithm}</span>),
+      cell: (rule) =>
+        rule.algorithm ? (
+          <code className="block truncate font-mono text-[13px]">{rule.algorithm}</code>
+        ) : (
+          <span className="text-fg-subtle">{t.policies.anyAlgorithm}</span>
+        ),
     },
     { id: "action", header: t.policies.action, className: "w-24", cell: (rule) => <RuleActionBadge action={rule.action} /> },
     { id: "severity", header: t.policies.severity, className: "w-28", hideBelow: "md", cell: (rule) => <RuleSeverity severity={rule.severity} /> },
-    { id: "type", header: t.policies.type, className: "w-28", hideBelow: "xl", cell: (rule) => <span className="text-fg-muted">{t.policies.ruleType[rule.type ?? "builtin"]}</span> },
+    {
+      id: "type",
+      header: t.policies.type,
+      className: "w-28",
+      hideBelow: "xl",
+      cell: (rule) => <span className="text-fg-muted">{t.policies.ruleType[rule.type ?? "builtin"]}</span>,
+    },
   ];
 }
 
@@ -308,7 +330,12 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
 function ChangeSummary({ diff }: { diff: RuleDiff }) {
   const { t } = useI18n();
   if (!hasChanges(diff)) return <span className="text-fg-subtle">{t.policies.noChanges}</span>;
-  const parts = [diff.added && t.policies.added(diff.added), diff.removed && t.policies.removed(diff.removed), diff.changed && t.policies.changed(diff.changed), diff.reordered && t.policies.reordered];
+  const parts = [
+    diff.added && t.policies.added(diff.added),
+    diff.removed && t.policies.removed(diff.removed),
+    diff.changed && t.policies.changed(diff.changed),
+    diff.reordered && t.policies.reordered,
+  ];
   return <span>{parts.filter(Boolean).join(" · ")}</span>;
 }
 
@@ -450,7 +477,11 @@ function DraftEditor({
           ) : null}
         </p>
       </div>
-      {validation.isError ? <Notice tone="danger" className="m-4">{t.errors.unexpected}</Notice> : null}
+      {validation.isError ? (
+        <Notice tone="danger" className="m-4">
+          {t.errors.unexpected}
+        </Notice>
+      ) : null}
       {view === "table" ? (
         <DataTable
           label={t.policies.draftOf(base.version)}
@@ -483,14 +514,7 @@ function DraftEditor({
           setSheet(null);
         }}
       />
-      <SaveVersionDialog
-        open={saving}
-        onOpenChange={setSaving}
-        policy={policy}
-        rules={inputs}
-        diff={diff}
-        onSaved={(saved) => onDone(saved)}
-      />
+      <SaveVersionDialog open={saving} onOpenChange={setSaving} policy={policy} rules={inputs} diff={diff} onSaved={(saved) => onDone(saved)} />
       {guard.dialog}
     </Panel>
   );

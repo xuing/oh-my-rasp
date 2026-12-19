@@ -15,10 +15,7 @@ export type Session = z.infer<typeof storedSession>;
  * expired: the server rejected the token mid-session; the page stays mounted
  * (unsaved input survives) and a dialog asks the same user to sign in again.
  */
-export type SessionState =
-  | { kind: "anonymous" }
-  | { kind: "active"; session: Session }
-  | { kind: "expired"; userId: string };
+export type SessionState = { kind: "anonymous" } | { kind: "active"; session: Session } | { kind: "expired"; userId: string };
 
 type Listener = (next: SessionState, previous: SessionState) => void;
 

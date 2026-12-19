@@ -57,7 +57,8 @@ export function PoliciesPage() {
       id: "latest",
       header: t.policies.latest,
       className: "w-24",
-      cell: (policy) => (policy.latest_version === undefined ? <span className="text-fg-subtle">—</span> : <span className="tnum">v{policy.latest_version}</span>),
+      cell: (policy) =>
+        policy.latest_version === undefined ? <span className="text-fg-subtle">—</span> : <span className="tnum">v{policy.latest_version}</span>,
     },
     {
       id: "assignments",
@@ -67,7 +68,14 @@ export function PoliciesPage() {
       hideBelow: "sm",
       cell: (policy) => <span className={policy.assignment_count ? "tnum" : "text-fg-subtle tnum"}>{fmt.number(policy.assignment_count)}</span>,
     },
-    { id: "updated", header: t.policies.updated, align: "right", className: "w-32", hideBelow: "lg", cell: (policy) => <RelativeTime value={policy.updated_at} /> },
+    {
+      id: "updated",
+      header: t.policies.updated,
+      align: "right",
+      className: "w-32",
+      hideBelow: "lg",
+      cell: (policy) => <RelativeTime value={policy.updated_at} />,
+    },
   ];
 
   return (
@@ -156,7 +164,12 @@ function OrganizationDefault() {
         <ErrorState error={assignments.error} onRetry={() => void assignments.refetch()} className="py-2" />
       ) : target && current ? (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <Link to="/policies/$policyId" params={{ policyId: target.policy_id }} search={{ version: target.version }} className="font-medium hover:text-accent-text hover:underline">
+          <Link
+            to="/policies/$policyId"
+            params={{ policyId: target.policy_id }}
+            search={{ version: target.version }}
+            className="font-medium hover:text-accent-text hover:underline"
+          >
             {target.policy_name} <span className="font-normal text-fg-muted">v{target.version}</span>
           </Link>
           <span className="text-fg-muted">{rolloutText(t, current)}</span>

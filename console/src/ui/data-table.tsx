@@ -44,18 +44,7 @@ function interactiveTarget(event: MouseEvent) {
  * table only renders them, keeps long values inside their cell, and drops
  * low-priority columns on small screens so the page never scrolls sideways.
  */
-export function DataTable<T>({
-  columns,
-  rows,
-  getRowId,
-  onRowClick,
-  isRowActive,
-  selection,
-  loading = false,
-  empty,
-  label,
-  className,
-}: DataTableProps<T>) {
+export function DataTable<T>({ columns, rows, getRowId, onRowClick, isRowActive, selection, loading = false, empty, label, className }: DataTableProps<T>) {
   const { t } = useI18n();
   const ids = rows?.map(getRowId) ?? [];
   const selectedCount = selection ? ids.filter((id) => selection.selected.has(id)).length : 0;

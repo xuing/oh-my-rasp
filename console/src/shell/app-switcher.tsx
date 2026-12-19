@@ -13,10 +13,7 @@ export function AppMonogram({ name, className }: { name: string; className?: str
   return (
     <span
       aria-hidden
-      className={cn(
-        "grid size-6 shrink-0 place-items-center rounded-md bg-surface-3 text-xs font-semibold text-fg-muted uppercase",
-        className,
-      )}
+      className={cn("grid size-6 shrink-0 place-items-center rounded-md bg-surface-3 text-xs font-semibold text-fg-muted uppercase", className)}
     >
       {name.trim().charAt(0) || "·"}
     </span>
@@ -54,9 +51,7 @@ export function AppSwitcher() {
           <span className="grid min-w-0 flex-1">
             <span className="truncate text-sm font-medium text-fg">{current?.name ?? t.shell.allApplications}</span>
             {current ? (
-              <span className="truncate text-xs text-fg-subtle">
-                {t.shell.fleetOnline(fmt.number(current.fleet.online), fmt.number(current.fleet.total))}
-              </span>
+              <span className="truncate text-xs text-fg-subtle">{t.shell.fleetOnline(fmt.number(current.fleet.online), fmt.number(current.fleet.total))}</span>
             ) : null}
           </span>
           <ChevronsUpDown className="size-4 shrink-0 text-fg-subtle" />
@@ -86,10 +81,7 @@ export function AppSwitcher() {
                 {t.shell.allApplications}
               </CommandItem>
               {can("applications:manage") ? (
-                <CommandItem
-                  value="new-application"
-                  onSelect={close(() => void navigate({ to: "/applications", search: { create: true } }))}
-                >
+                <CommandItem value="new-application" onSelect={close(() => void navigate({ to: "/applications", search: { create: true } }))}>
                   <Plus />
                   {t.shell.newApplication}
                 </CommandItem>
