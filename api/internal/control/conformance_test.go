@@ -55,8 +55,8 @@ func TestMemoryStoreUsers(t *testing.T) {
 			storetest.UserAdministratorsAreChecked(t, s, a, "app_default")
 		},
 		"passwords are compared whole": storetest.UserPasswordsAreComparedWhole,
-		"deletion clears author references": func(t *testing.T, s control.Store, a control.Actor) {
-			storetest.UserDeletionClearsAuthorReferences(t, s, a, "app_default")
+		"deletion keeps authored records": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserDeletionKeepsAuthoredRecords(t, s, a, "app_default")
 		},
 		"search matches name or email":    storetest.UserSearchMatchesNameOrEmail,
 		"results cannot change the store": storetest.UserResultsCannotChangeTheStore,

@@ -57,8 +57,8 @@ func TestPostgresUsers(t *testing.T) {
 			storetest.UserAdministratorsAreChecked(t, s, a, newApplication(t, s, a))
 		},
 		"passwords are compared whole": storetest.UserPasswordsAreComparedWhole,
-		"deletion clears author references": func(t *testing.T, s control.Store, a control.Actor) {
-			storetest.UserDeletionClearsAuthorReferences(t, s, a, newApplication(t, s, a))
+		"deletion keeps authored records": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserDeletionKeepsAuthoredRecords(t, s, a, newApplication(t, s, a))
 		},
 		"search matches name or email":    storetest.UserSearchMatchesNameOrEmail,
 		"results cannot change the store": storetest.UserResultsCannotChangeTheStore,
@@ -360,16 +360,15 @@ func TestPostgresUserChangesEvictCachedSessions(t *testing.T) {
 	}
 }
 
-// Deleting a user cascades to their sessions and clears the events they
-// recycled; each foreign key to users needs a usable index on its column to do
-// that without scanning the table. The index must be valid and ready (a failed
-// build leaves one that is neither), and a partial one must cover the lookup:
-// only rows with a recycler can be cleared.
+// Deleting a user cascades to their sessions; each foreign key to users needs
+// a usable index on its column to do that without scanning the table. The
+// index must be valid and ready (a failed build leaves one that is neither),
+// and a partial one must cover the lookup. Records that name a user who acted
+// (recycled events) keep the identity they recorded and hold no foreign key.
 func TestPostgresUserReferencesAreIndexed(t *testing.T) {
 	store, _ := openScratchStore(t)
 	for _, want := range []struct{ table, column, predicate string }{
 		{"sessions", "user_id", ""},
-		{"event_ingest_outbox", "deleted_by", "(deleted_by IS NOT NULL)"},
 	} {
 		rows, err := store.db.QueryContext(t.Context(), `
 			SELECT i.indisvalid, i.indisready, COALESCE(pg_get_expr(i.indpred, i.indrelid), '')

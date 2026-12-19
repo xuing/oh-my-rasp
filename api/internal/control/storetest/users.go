@@ -600,9 +600,10 @@ func UserLegacyShortCurrentPasswordStillWorks(t *testing.T, store control.Store,
 	}
 }
 
-// UserDeletionClearsAuthorReferences checks that records a deleted user
-// authored stay and lose the author, as the foreign keys do in PostgreSQL.
-func UserDeletionClearsAuthorReferences(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
+// UserDeletionKeepsAuthoredRecords checks that records a deleted user
+// authored stay: settings lose the author, as their foreign keys do in
+// PostgreSQL, and a recycled event keeps the deleter it recorded.
+func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
 	t.Helper()
 	ctx := t.Context()
 	author := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
@@ -620,12 +621,10 @@ func UserDeletionClearsAuthorReferences(t *testing.T, store control.Store, admin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report, err := store.SoftDeleteEvents(ctx, author.ID, control.EventRecycleBinRequest{IDs: []string{event.ID}}); err != nil || report.Count != 1 {
-		t.Fatalf("recycle the event: %#v, %v", report, err)
+	if changed, err := store.DeleteEvents(ctx, author.ID, []string{event.ID}); err != nil || len(changed) != 1 {
+		t.Fatalf("recycle the event: %v, %v", changed, err)
 	}
-	if recycled, err := store.ListEvents(ctx, control.SecurityEventQuery{ID: event.ID, IncludeDeleted: true, Limit: 10}); err != nil || len(recycled) != 1 || recycled[0].DeletedBy != author.ID {
-		t.Fatalf("the recycled event must name who recycled it: %#v, %v", recycled, err)
-	}
+	deleter := control.EventDeleter{UserID: author.ID, Email: author.Email}
 
 	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
 		t.Fatal(err)
@@ -645,9 +644,9 @@ func UserDeletionClearsAuthorReferences(t *testing.T, store control.Store, admin
 	if i := slices.IndexFunc(applicationSettings, func(s control.ApplicationSetting) bool { return s.Key == "protection.allowlist" }); i < 0 || applicationSettings[i].UpdatedBy != "" {
 		t.Fatalf("the application setting must stay with its author cleared: %#v", applicationSettings)
 	}
-	recycled, err := store.ListEvents(ctx, control.SecurityEventQuery{ID: event.ID, IncludeDeleted: true, Limit: 10})
-	if err != nil || len(recycled) != 1 || recycled[0].DeletedAt == nil || recycled[0].DeletedBy != "" {
-		t.Fatalf("the recycled event must stay deleted with its author cleared: %#v, %v", recycled, err)
+	recycled, err := store.GetEvent(ctx, event.ID)
+	if err != nil || recycled.DeletedAt == nil || recycled.DeletedBy == nil || *recycled.DeletedBy != deleter {
+		t.Fatalf("the recycled event must stay deleted by %v as recorded: %#v, %v", deleter, recycled.DeletedBy, err)
 	}
 	if got := auditEntries(t, store, "user.create", author.ID); len(got) != 1 {
 		t.Fatalf("audit identities must not be touched, found %#v", got)

@@ -474,8 +474,9 @@ func (s *MemoryStore) DeleteUser(_ context.Context, actor Actor, userID string) 
 	return nil
 }
 
-// clearAuthor removes a deleted user from the records they authored, as the
-// foreign keys do in PostgreSQL. Audit entries keep their identity.
+// clearAuthor removes a deleted user from the settings they last changed, as
+// the foreign keys do in PostgreSQL. Audit entries and recycled events keep
+// the identity they recorded.
 func (s *MemoryStore) clearAuthor(userID string) {
 	for key, setting := range s.settings {
 		if setting.UpdatedBy == userID {
@@ -487,12 +488,6 @@ func (s *MemoryStore) clearAuthor(userID string) {
 		if setting.UpdatedBy == userID {
 			setting.UpdatedBy = ""
 			s.applicationSettings[key] = setting
-		}
-	}
-	for id, event := range s.events {
-		if event.DeletedBy == userID {
-			event.DeletedBy = ""
-			s.events[id] = event
 		}
 	}
 }
