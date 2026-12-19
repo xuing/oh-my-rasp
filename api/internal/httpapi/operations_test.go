@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -606,6 +607,69 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 				t.Fatalf("expected %d access.denied entries for %s, got %d", wantDenied, tc.operation, denied)
 			}
 		})
+	}
+}
+
+// Every scope kind the contract declares is authorized by a rule of its
+// own: a caller scoped to one application may assign a policy to that
+// application or one of its environments, and to no other, nor to the
+// organization. A kind added to the contract fails this test until it is
+// given its rule and its cases here; until then it authorizes nothing,
+// even for a caller with every application.
+func TestEveryScopeKindHasItsOwnAuthorization(t *testing.T) {
+	f := newScopeFixture(t)
+	const notItsEnvironment = refusedWrite + 1
+	cases := map[generated.ScopeKind][]struct {
+		scope map[string]any
+		want  int
+	}{
+		generated.ScopeKindOrganization: {
+			{map[string]any{}, refusedWrite},
+		},
+		generated.ScopeKindApplication: {
+			{map[string]any{"application_id": f.app}, refusedWrite},
+			{map[string]any{"application_id": "app_default"}, inScope},
+		},
+		generated.ScopeKindEnvironment: {
+			{map[string]any{"application_id": f.app, "environment_id": f.env}, refusedWrite},
+			{map[string]any{"application_id": "app_default", "environment_id": f.env}, notItsEnvironment},
+			{map[string]any{"application_id": "app_default", "environment_id": "env_default"}, inScope},
+		},
+	}
+	declared := spec.Components.Schemas["ScopeKind"].Value.Enum
+	if len(declared) != len(cases) {
+		t.Errorf("the contract declares the scope kinds %v, this test knows %d", declared, len(cases))
+	}
+	for _, value := range declared {
+		kind := generated.ScopeKind(value.(string))
+		if len(cases[kind]) == 0 {
+			t.Errorf("scope kind %q has no authorization cases: give it its own rule in assignmentScope, and its cases here", kind)
+		}
+		for _, tc := range cases[kind] {
+			scope := maps.Clone(tc.scope)
+			scope["kind"] = string(kind)
+			rec := f.client.raw(t, http.MethodPost, "/api/v1/policy-assignments", f.token, nil, map[string]any{"action": "assign", "expected_revision": 0, "scope": scope})
+			switch tc.want {
+			case inScope:
+				if rec.Code != http.StatusNotImplemented {
+					t.Errorf("%v: expected the assignment to pass authorization, got %d: %s", scope, rec.Code, rec.Body.String())
+				}
+			case refusedWrite:
+				assertErrorBody(t, rec, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
+			case notItsEnvironment:
+				assertErrorBody(t, rec, http.StatusBadRequest, map[string]any{
+					"error":   "invalid_request",
+					"message": "scope.environment_id does not name an environment of this application.",
+					"fields":  []any{map[string]any{"path": "/scope/environment_id", "code": "not_found", "message": "does not name an environment of this application"}},
+				})
+			}
+		}
+	}
+	everyApplication := &access{store: f.client.store}
+	err := everyApplication.assignmentScope(t.Context(), generated.PolicyScope{Kind: "tenant", ApplicationId: new("app_default"), EnvironmentId: new("env_default")})
+	var invalid control.ValidationError
+	if err == nil || errors.As(err, &invalid) {
+		t.Errorf("expected a scope kind without a rule to authorize nothing, got %v", err)
 	}
 }
 

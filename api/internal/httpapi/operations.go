@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -478,11 +479,16 @@ func (a *access) assignmentScope(ctx context.Context, target generated.PolicySco
 			return control.InvalidField("/scope/application_id", control.FieldRequired, "is required")
 		}
 		return a.environmentReference(ctx, appID, "", "/scope/application_id", "/scope/environment_id")
-	default:
+	case generated.ScopeKindEnvironment:
 		if envID == "" {
 			return control.InvalidField("/scope/environment_id", control.FieldRequired, "is required")
 		}
 		return a.environmentReference(ctx, appID, envID, "/scope/application_id", "/scope/environment_id")
+	default:
+		// The edge refuses a kind the contract does not declare, so only a
+		// kind added to the contract without a rule here reaches this; it
+		// authorizes nothing until it has one.
+		return fmt.Errorf("authorize: scope kind %q has no rule", target.Kind)
 	}
 }
 
