@@ -2699,7 +2699,7 @@ components:
         last_login_at:
           type: string
           format: date-time
-          description: "When the user last signed in. Absent for a user who never has."
+          description: "When the user last signed in. Absent when no sign-in is recorded for the user."
     UserCreate:
       type: object
       required: [email, name, password, roles, access]

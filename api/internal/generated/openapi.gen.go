@@ -2703,7 +2703,7 @@ type User struct {
 	Email      string     `json:"email"`
 	Id         string     `json:"id"`
 
-	// LastLoginAt When the user last signed in. Absent for a user who never has.
+	// LastLoginAt When the user last signed in. Absent when no sign-in is recorded for the user.
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 	Name        string     `json:"name"`
 	Roles       []Role     `json:"roles"`
