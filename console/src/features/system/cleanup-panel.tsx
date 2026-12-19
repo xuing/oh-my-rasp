@@ -124,7 +124,7 @@ export function CleanupPanel() {
         open={confirming}
         onOpenChange={setConfirming}
         title={t.system.confirmTitle}
-        description={current?.dry_run ? `${t.system.confirmBody} ${t.system.wouldDelete}: ${fmt.number(totalRows(current.counts))}` : t.system.confirmBody}
+        description={current?.dry_run ? t.system.confirmRows(totalRows(current.counts), fmt.number(totalRows(current.counts))) : t.system.confirmBody}
         confirmLabel={t.system.applyDelete}
         confirmPhrase={confirmationPhrase}
         onConfirm={apply}

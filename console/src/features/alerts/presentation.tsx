@@ -23,9 +23,8 @@ export function ConditionSummary({ rule }: { rule: AlertRule }) {
   return (
     <span className="truncate">
       {rule.conditions
-        .map(
-          (condition) =>
-            `${t.alerts.conditionField[condition.field]} ${t.alerts.operators[condition.operator]} ${conditionValueLabel(t, condition.field, condition.value)}`,
+        .map((condition) =>
+          t.alerts.conditionText[condition.operator](t.alerts.conditionField[condition.field], conditionValueLabel(t, condition.field, condition.value)),
         )
         .join(" · ")}
     </span>

@@ -86,9 +86,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                     return (
                       <CommandItem key={option.value} value={`${t.shell.theme} ${option.label}`} onSelect={run(() => setPreference(option.value))}>
                         <Icon />
-                        <span className="flex-1">
-                          {t.shell.theme}: {option.label}
-                        </span>
+                        <span className="flex-1">{t.shell.themeOption(option.label)}</span>
                         {preference === option.value ? <Check className="text-accent-text!" /> : null}
                       </CommandItem>
                     );
@@ -96,9 +94,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                   {locales.map((code) => (
                     <CommandItem key={code} value={`${t.shell.language} ${localeNames[code]} ${code}`} onSelect={run(() => setLocale(code))}>
                       <Languages />
-                      <span className="flex-1">
-                        {t.shell.language}: {localeNames[code]}
-                      </span>
+                      <span className="flex-1">{t.shell.languageOption(localeNames[code])}</span>
                       {locale === code ? <Check className="text-accent-text!" /> : null}
                     </CommandItem>
                   ))}

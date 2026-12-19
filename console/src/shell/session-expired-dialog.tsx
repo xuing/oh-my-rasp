@@ -35,7 +35,7 @@ function SignInAgain() {
     <DialogContent
       dismissible={false}
       title={t.auth.expiredTitle}
-      description={`${t.auth.expiredBody} ${t.shell.signedInAs(email)}`}
+      description={t.auth.expiredBody(email)}
       footer={
         <>
           <Button variant="ghost" onClick={endSession}>

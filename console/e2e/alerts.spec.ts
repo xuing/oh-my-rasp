@@ -29,7 +29,7 @@ test("a rule for one application is created, tested, paused and deleted", async 
 
   const row = page.getByRole("row").filter({ hasText: name });
   await expect(row).toContainText(seed.application.name);
-  await expect(row).toContainText(`${t.alerts.conditionField.severity} ${t.alerts.operators.at_least} ${t.events.severity.high}`);
+  await expect(row).toContainText(t.alerts.conditionText.at_least(t.alerts.conditionField.severity, t.events.severity.high));
 
   const enabled = row.getByRole("switch", { name: `${t.alerts.enabled}: ${name}` });
   await expect(enabled).toBeChecked();

@@ -395,7 +395,7 @@ function DecisionPanel({
   const wasHere = scope.original.decision.here;
   const inherited =
     setting.configured && setting.source !== "default"
-      ? `${t.protection.decisionFrom(sourceNames[setting.source])} ${value?.enabled ? `${t.protection.providers[value.provider]} · ${value.model}` : t.protection.decisionOff}`
+      ? t.protection.decisionInherited(sourceNames[setting.source], value?.enabled ? `${t.protection.providers[value.provider]} · ${value.model}` : null)
       : t.protection.decisionUnset;
 
   return (

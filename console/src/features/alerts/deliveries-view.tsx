@@ -81,9 +81,7 @@ export function DeliveriesView() {
         <span className="grid min-w-0 gap-0.5">
           <span className="flex items-center gap-2">
             <DeliveryStatus status={delivery.status} />
-            <span className="text-xs text-fg-muted tnum">
-              {t.alerts.attempts} {fmt.number(delivery.attempts)}
-            </span>
+            <span className="text-xs text-fg-muted tnum">{t.alerts.attempts(delivery.attempts, fmt.number(delivery.attempts))}</span>
           </span>
           {delivery.last_error ? (
             <span title={delivery.last_error} className="truncate text-xs text-danger-text">
