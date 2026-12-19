@@ -73,7 +73,8 @@ export function ThreatsPage() {
     placeholderData: keepPreviousData,
   });
   // The exact count the list's filters match; the facets above leave three filters out so each option can count itself.
-  const matching = useQuery({ ...getEventFacetsOptions({ query: filters }), placeholderData: keepPreviousData });
+  // No placeholder: the count shows only once it is this filter's, never the previous filter's beside these rows.
+  const matching = useQuery(getEventFacetsOptions({ query: filters }));
   const newest = useQuery({
     ...listEventsOptions({ query: { ...filters, limit: 1 } }),
     refetchInterval: 10_000,

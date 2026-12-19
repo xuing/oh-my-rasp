@@ -187,3 +187,23 @@ test("a caller who may read events but not instances or policies gets no picker 
   await expect(linked).toHaveCount(0);
   expect(refused).toEqual([]);
 });
+
+test("the count of matching events is never one filter's total beside another filter's rows", async ({ page, seed }) => {
+  let hold = false;
+  const held: (() => void)[] = [];
+  await page.route(/\/api\/v1\/events\/facets\?/, async (route) => {
+    if (hold && new URL(route.request().url()).searchParams.has("q")) await new Promise<void>((resolve) => held.push(resolve));
+    await route.continue().catch(() => undefined);
+  });
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  const count = page.getByText(new RegExp(`^${t.threats.loadedOf("\\d+", "\\d+")}$`));
+  await expect(count).toBeVisible();
+
+  hold = true;
+  await page.getByRole("searchbox", { name: t.threats.searchPlaceholder }).fill(seed.attack.message);
+  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  await expect(count).toHaveCount(0);
+  held.splice(0).forEach((release) => release());
+  await expect(count).toBeVisible();
+});
