@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -305,15 +306,20 @@ func SecretRotation(t *testing.T, store control.Store, actorID string) {
 		err    error
 	}
 	results := make(chan outcome, racers)
+	// All racers are in place before any rotates, so they overlap as far as
+	// the store lets them.
+	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for range racers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			<-start
 			secret, err := store.RotateApplicationSecret(ctx, actorID, app.ID, 2)
 			results <- outcome{secret, err}
 		}()
 	}
+	close(start)
 	wg.Wait()
 	close(results)
 	var winners []control.ApplicationSecret
@@ -456,11 +462,14 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 }
 
 // RegistrationRacesEnvironmentDeletion checks that registrations and the
-// deletion of their environment end as some serial order of them would: the
-// deletion goes first (it succeeds and every registration finds the
-// environment gone) or it is refused for the agents registered before it
-// (their number is one the registrations reached), and the environment then
-// holds exactly the agents whose registrations reported success.
+// deletion of their environment end as a serial order of them would. Three
+// registrations into an environment without agents have exactly two outcomes:
+// the deletion goes first and succeeds, every registration finds the
+// environment gone and no agent exists; or the deletion goes after at least one
+// registration, is refused naming the agents it saw (1 to 3), the environment
+// stays, and every registration succeeded and left its agent. The two serial
+// orders run with explicit sequencing, then the same checks hold while all of
+// them race.
 func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, actorID string) {
 	t.Helper()
 	ctx := t.Context()
@@ -469,59 +478,57 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 		t.Fatalf("create application: %v", err)
 	}
 	const registrations = 3
-	for round := range 8 {
-		env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "race", Kind: "test"})
+	type registration struct {
+		agent control.Agent
+		err   error
+	}
+	newEnvironment := func(t *testing.T, label string) control.Environment {
+		env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: label, Kind: "test"})
 		if err != nil {
-			t.Fatalf("round %d: create environment: %v", round, err)
+			t.Fatalf("%s: create environment: %v", label, err)
 		}
-		type registration struct {
-			agent control.Agent
-			err   error
-		}
-		results := make(chan registration, registrations)
-		// Everyone starts together, and the deletion is released ahead of the
-		// registrations in every other round, so both serial orders occur.
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		register := func() {
-			defer wg.Done()
-			<-start
-			agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "racer", Version: "1.0.0"})
-			results <- registration{agent, err}
-		}
-		var deleteErr error
-		deleteEnvironment := func() {
-			defer wg.Done()
-			<-start
-			deleteErr = store.DeleteEnvironment(ctx, actorID, app.ID, env.ID)
-		}
-		if round%2 == 0 {
+		return env
+	}
+	// Goroutines that wait for start, so they begin together once it closes.
+	registerAll := func(env control.Environment, start <-chan struct{}, wg *sync.WaitGroup) []registration {
+		results := make([]registration, registrations)
+		for i := range results {
 			wg.Add(1)
-			go deleteEnvironment()
+			go func() {
+				defer wg.Done()
+				<-start
+				agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "racer", Version: "1.0.0"})
+				results[i] = registration{agent, err}
+			}()
 		}
-		for range registrations {
-			wg.Add(1)
-			go register()
+		return results
+	}
+	environmentExists := func(t *testing.T, env control.Environment) bool {
+		read, err := store.GetApplication(ctx, app.ID)
+		if err != nil {
+			t.Fatalf("get application: %v", err)
 		}
-		if round%2 == 1 {
-			wg.Add(1)
-			go deleteEnvironment()
-		}
-		close(start)
-		wg.Wait()
-		close(results)
+		return slices.ContainsFunc(read.Environments, func(listed control.Environment) bool { return listed.ID == env.ID })
+	}
+	// check holds every outcome to the two serial ones and returns the
+	// number of agents a refusal named (0 when the deletion succeeded).
+	check := func(t *testing.T, what string, env control.Environment, results []registration, deleteErr error) int {
+		t.Helper()
 		var registered []string
-		for result := range results {
+		gone := 0
+		for _, result := range results {
 			switch {
 			case result.err == nil:
 				registered = append(registered, result.agent.ID)
-			case !errors.Is(result.err, control.ErrNotFound):
-				t.Fatalf("round %d: a registration must succeed or find the environment gone, got %v", round, result.err)
+			case errors.Is(result.err, control.ErrNotFound):
+				gone++
+			default:
+				t.Fatalf("%s: a registration must succeed or find the environment gone, got %v", what, result.err)
 			}
 		}
 		agents, err := store.ListAgents(ctx, control.AgentQuery{EnvironmentID: env.ID})
 		if err != nil {
-			t.Fatalf("round %d: list agents: %v", round, err)
+			t.Fatalf("%s: list agents: %v", what, err)
 		}
 		stored := make([]string, 0, len(agents))
 		for _, agent := range agents {
@@ -531,36 +538,81 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 		slices.Sort(stored)
 		switch {
 		case deleteErr == nil:
-			if len(registered) != 0 || len(stored) != 0 {
-				t.Fatalf("round %d: the deletion succeeded, yet registrations %v succeeded and agents %v remain", round, registered, stored)
+			if gone != registrations || len(stored) != 0 || environmentExists(t, env) {
+				t.Fatalf("%s: the deletion succeeded, so every registration must find the environment gone and none may remain; %d found it gone, agents %v remain, environment exists: %v",
+					what, gone, stored, environmentExists(t, env))
 			}
+			return 0
 		case errors.Is(deleteErr, control.ErrConflict):
-			var conflict control.ConflictError
-			if !errors.As(deleteErr, &conflict) || conflict.Field != "" || len(registered) == 0 {
-				t.Fatalf("round %d: the deletion was refused as %#v with %d successful registrations", round, deleteErr, len(registered))
+			if gone != 0 || !slices.Equal(registered, stored) || len(registered) != registrations || !environmentExists(t, env) {
+				t.Fatalf("%s: the deletion was refused, so the environment stays and all %d registrations succeed; %d found it gone, registrations %v succeeded, the environment holds %v, exists: %v",
+					what, registrations, gone, registered, stored, environmentExists(t, env))
 			}
-			if !slices.Equal(registered, stored) {
-				t.Fatalf("round %d: registrations %v succeeded but the environment holds %v", round, registered, stored)
+			for n := 1; n <= registrations; n++ {
+				if deleteErr == control.ErrEnvironmentInUse(n) {
+					return n
+				}
 			}
-			// The deletion saw the agents registered before it: at least one,
-			// at most all of them.
-			reached := false
-			for n := 1; n <= len(registered); n++ {
-				reached = reached || conflict == control.ErrEnvironmentInUse(n)
-			}
-			if !reached {
-				t.Fatalf("round %d: the refusal %#v names a count no serial order reaches (%d registered)", round, conflict, len(registered))
-			}
-			if _, err := store.DeleteAgents(ctx, actorID, stored); err != nil {
-				t.Fatalf("round %d: clear agents: %v", round, err)
-			}
-			if err := store.DeleteEnvironment(ctx, actorID, app.ID, env.ID); err != nil {
-				t.Fatalf("round %d: delete the emptied environment: %v", round, err)
-			}
+			t.Fatalf("%s: the refusal %#v names a count no serial order reaches", what, deleteErr)
 		default:
-			t.Fatalf("round %d: unexpected deletion error %v", round, deleteErr)
+			t.Fatalf("%s: unexpected deletion error %v", what, deleteErr)
 		}
+		return 0
 	}
+
+	t.Run("deletion first", func(t *testing.T) {
+		env := newEnvironment(t, "deletion-first")
+		deleteErr := store.DeleteEnvironment(ctx, actorID, app.ID, env.ID)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		results := registerAll(env, start, &wg)
+		close(start)
+		wg.Wait()
+		if deleteErr != nil {
+			t.Fatalf("an environment without agents must be deleted, got %v", deleteErr)
+		}
+		check(t, "deletion first", env, results, deleteErr)
+	})
+	t.Run("registrations first", func(t *testing.T) {
+		env := newEnvironment(t, "registrations-first")
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		results := registerAll(env, start, &wg)
+		close(start)
+		wg.Wait()
+		deleteErr := store.DeleteEnvironment(ctx, actorID, app.ID, env.ID)
+		if named := check(t, "registrations first", env, results, deleteErr); named != registrations {
+			t.Fatalf("the deletion after %d registrations must be refused naming %d agents, got %v", registrations, registrations, deleteErr)
+		}
+	})
+	t.Run("all at once", func(t *testing.T) {
+		outcomes := map[int]int{}
+		for round := range 16 {
+			env := newEnvironment(t, fmt.Sprintf("together-%d", round))
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			var deleteErr error
+			deleteEnvironment := func() {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					deleteErr = store.DeleteEnvironment(ctx, actorID, app.ID, env.ID)
+				}()
+			}
+			if round%2 == 0 {
+				deleteEnvironment()
+			}
+			results := registerAll(env, start, &wg)
+			if round%2 == 1 {
+				deleteEnvironment()
+			}
+			close(start)
+			wg.Wait()
+			outcomes[check(t, fmt.Sprintf("round %d", round), env, results, deleteErr)]++
+		}
+		t.Logf("deletion outcomes by agents named (0 = succeeded): %v", outcomes)
+	})
 }
 
 // DeletedApplicationKeepsInventory checks that a deleted application's
