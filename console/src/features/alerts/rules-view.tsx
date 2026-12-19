@@ -79,7 +79,7 @@ export function RulesView() {
       header: t.alerts.target,
       className: "w-56",
       hideBelow: "lg",
-      cell: (rule) => <span className="block truncate font-mono text-[13px] text-fg-muted">{targetHost(rule.target)}</span>,
+      cell: (rule) => <span className="block truncate font-mono text-[13px] text-fg-muted">{targetHost(t, rule.target)}</span>,
     },
     {
       id: "last",

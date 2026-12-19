@@ -135,6 +135,9 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   );
   const remove = useAction({ ...deleteAlertRuleMutation() }, "inline");
   const test = useAction({ ...testAlertTargetMutation(), meta: { invalidates: false } }, "inline");
+  // A test's outcome speaks for the target and scope it was sent with; after either changes it is no longer shown.
+  const tested = { target: target.trim(), application_id: scope === organization ? undefined : scope };
+  const testedNow = test.variables !== undefined && JSON.stringify(test.variables.body) === JSON.stringify(tested);
   const saving = create.isPending || update.isPending;
   const guard = useDiscardGuard(changed.size > 0 || replacing, { busy: saving });
 
@@ -262,24 +265,20 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
           {(props) => (
             <div className="flex gap-2">
               <Input {...props} {...form.register("target")} type="url" inputMode="url" spellCheck={false} className="min-w-0 flex-1 font-mono text-[13px]" />
-              <Button
-                onClick={() => test.run({ body: { target: target.trim(), application_id: scope === organization ? undefined : scope } })}
-                disabled={!isHttpUrl(target.trim())}
-                pending={test.isPending}
-              >
+              <Button onClick={() => test.run({ body: tested })} disabled={!isHttpUrl(target.trim())} pending={test.isPending}>
                 <Send />
                 {t.alerts.sendTest}
               </Button>
             </div>
           )}
         </Field>
-        {test.data ? (
+        {test.data && testedNow ? (
           <Notice tone={test.data.delivered ? "accent" : "danger"}>
             {test.data.delivered
               ? t.alerts.testDelivered(String(test.data.status_code ?? "—"), `${fmt.number(test.data.duration_ms)} ms`)
               : t.alerts.testFailed(test.data.error ?? (test.data.status_code ? `HTTP ${test.data.status_code}` : "—"))}
           </Notice>
-        ) : test.isError ? (
+        ) : test.isError && testedNow ? (
           <Notice tone="danger">{errorMessage(test.error, t)}</Notice>
         ) : null}
         <Controller

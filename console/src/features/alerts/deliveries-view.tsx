@@ -44,7 +44,7 @@ export function DeliveriesView() {
           <span className="truncate font-medium text-fg">
             {delivery.alert_rule_id ? delivery.alert_rule_name : <span className="text-fg-muted">{t.alerts.deletedRule}</span>}
           </span>
-          <span className="truncate font-mono text-xs text-fg-subtle">{targetHost(delivery.target)}</span>
+          <span className="truncate font-mono text-xs text-fg-subtle">{targetHost(t, delivery.target)}</span>
         </span>
       ),
     },

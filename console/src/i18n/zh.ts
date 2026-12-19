@@ -696,6 +696,7 @@ export const zh: Catalog = {
     labelHint: "随每条通知发送的严重程度。",
     target: "Webhook 地址",
     targetHint: "每次匹配时接收 JSON POST 的 http(s) 地址。",
+    targetUnreadable: "目标不是可读的 http(s) 地址",
     sendTest: "发送测试",
     testDelivered: (status, duration) => `已送达：HTTP ${status}，耗时 ${duration}`,
     testFailed: (error) => `未送达：${error}`,

@@ -17,6 +17,11 @@ test("a rule for one application is created, tested, paused and deleted", async 
   await sheet.getByRole("button", { name: t.alerts.sendTest }).click();
   // Nothing answers at an .invalid address, so the test send reports that it was not delivered, and why.
   await expect(sheet.getByText(t.alerts.testFailed("").trim())).toBeVisible();
+  // The outcome speaks for the target it was sent to: another target hides it, the tested one shows it again.
+  await sheet.getByLabel(t.alerts.target, { exact: true }).fill("https://example.invalid/other");
+  await expect(sheet.getByText(t.alerts.testFailed("").trim())).toHaveCount(0);
+  await sheet.getByLabel(t.alerts.target, { exact: true }).fill("https://example.invalid/hook");
+  await expect(sheet.getByText(t.alerts.testFailed("").trim())).toBeVisible();
 
   await sheet.getByRole("button", { name: t.alerts.newRule }).click();
   await expect(page.getByText(t.alerts.created(name))).toBeVisible();

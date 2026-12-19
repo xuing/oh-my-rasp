@@ -38,12 +38,16 @@ export function conditionValueLabel(t: Catalog, field: AlertRule["conditions"][n
   return value;
 }
 
-/** Only scheme and host: enough to recognise a target without printing a token kept in its path. */
-export function targetHost(target: string) {
+/**
+ * Only scheme and host: enough to recognise a target without printing a token kept in its path. Text that is not an
+ * http(s) URL with a host is never printed, since nothing says which part of it is secret.
+ */
+export function targetHost(t: Catalog, target: string) {
   try {
     const url = new URL(target);
-    return `${url.protocol}//${url.host}`;
+    if ((url.protocol === "http:" || url.protocol === "https:") && url.host) return `${url.protocol}//${url.host}`;
   } catch {
-    return target;
+    // Falls through to the placeholder.
   }
+  return t.alerts.targetUnreadable;
 }

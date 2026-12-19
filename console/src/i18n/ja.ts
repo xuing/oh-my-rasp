@@ -702,6 +702,7 @@ export const ja: Catalog = {
     labelHint: "各通知とともに送る深刻度。",
     target: "Webhook URL",
     targetHint: "一致するたびに JSON の POST を受け取る http(s) の URL。",
+    targetUnreadable: "宛先を http(s) の URL として読めません",
     sendTest: "テスト送信",
     testDelivered: (status, duration) => `配信済み: HTTP ${status}（${duration}）`,
     testFailed: (error) => `配信できませんでした: ${error}`,

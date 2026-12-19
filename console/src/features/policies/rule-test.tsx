@@ -34,7 +34,9 @@ function parseAttributes(text: string): Record<string, unknown> | undefined | nu
 export function RuleTest({ rule }: { rule: RuleInput }) {
   const { t } = useI18n();
   const [source, setSource] = useState<Source>("recorded");
-  const [eventId, setEventId] = useState<string>();
+  // A recorded event is picked from the rule's hook; changing the hook leaves nothing picked.
+  const [picked, setPicked] = useState<{ hook: string; id: string }>();
+  const eventId = picked?.hook === rule.hook ? picked.id : undefined;
   const [type, setType] = useState<EventType>("attack");
   const [algorithm, setAlgorithm] = useState(rule.algorithm ?? "");
   const [message, setMessage] = useState("");
@@ -95,7 +97,7 @@ export function RuleTest({ rule }: { rule: RuleInput }) {
                   type="button"
                   role="radio"
                   aria-checked={eventId === event.id}
-                  onClick={() => setEventId(event.id)}
+                  onClick={() => setPicked({ hook: rule.hook, id: event.id })}
                   className={cn(
                     "grid grid-cols-[auto_1fr_auto] items-center gap-3 rounded-md border px-3 py-2 text-left text-sm transition-colors",
                     "hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none",

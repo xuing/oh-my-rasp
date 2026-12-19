@@ -701,6 +701,7 @@ export const en = {
     labelHint: "The severity sent with each notification.",
     target: "Webhook URL",
     targetHint: "An http(s) URL that receives a JSON POST for each match.",
+    targetUnreadable: "Target not readable as an http(s) URL",
     sendTest: "Send test",
     testDelivered: (status: string, duration: string) => `Delivered: HTTP ${status} in ${duration}`,
     testFailed: (error: string) => `Not delivered: ${error}`,
