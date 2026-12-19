@@ -33,12 +33,8 @@ var contractFormats = []openapi3.SchemaValidationOption{
 		}
 		return new(openapi_types.Email).UnmarshalJSON(quoted)
 	})),
-	openapi3.WithStringFormatValidator("uri", openapi3.NewCallbackValidator(func(value string) error {
-		if parsed, err := url.Parse(value); err != nil || !parsed.IsAbs() {
-			return errors.New("not an absolute URL")
-		}
-		return nil
-	})),
+	// The contract names only http(s) URLs uri (TestEveryURIIsAnHTTPURL).
+	openapi3.WithStringFormatValidator("uri", openapi3.NewCallbackValidator(control.ValidateHTTPURL)),
 }
 
 // validateRequest checks a canonical console request against the contract
@@ -229,7 +225,7 @@ func describeFormat(format string, value any) (string, string) {
 	case "email":
 		return control.FieldInvalidFormat, "must be an email address"
 	case "uri":
-		return control.FieldInvalidFormat, "must be an absolute URL"
+		return control.FieldInvalidFormat, "must be an http or https URL with a host and no user name or password"
 	}
 	return control.FieldInvalidFormat, "is not in the expected format"
 }

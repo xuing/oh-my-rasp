@@ -41,6 +41,8 @@ func TestValidateDecisionModelSettingDefaultsAndBounds(t *testing.T) {
 		{"bad endpoint scheme", map[string]any{"provider": "jev", "endpoint": "ftp://example.invalid"}},
 		{"plaintext http cloud endpoint", map[string]any{"provider": "generic_http", "endpoint": "http://scorer.example/eval"}},
 		{"embedded userinfo cloud endpoint", map[string]any{"provider": "generic_http", "endpoint": "https://user:pass@scorer.example/eval"}},
+		{"empty userinfo cloud endpoint", map[string]any{"provider": "generic_http", "endpoint": "https://@scorer.example/eval"}},
+		{"hostless cloud endpoint", map[string]any{"provider": "generic_http", "endpoint": "https://:443/eval"}},
 		{"query credentials cloud endpoint", map[string]any{"provider": "generic_http", "endpoint": "https://scorer.example/eval?api_key=secret123"}},
 		{"fragment cloud endpoint", map[string]any{"provider": "generic_http", "endpoint": "https://scorer.example/eval#frag"}},
 		{"dot-local cloud endpoint", map[string]any{"provider": "generic_http", "endpoint": "https://scorer.local/eval"}},

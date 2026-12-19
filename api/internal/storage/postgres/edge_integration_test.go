@@ -220,6 +220,9 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"format, email", http.MethodPost, "/api/v1/users", `{` + strings.Replace(user, "edge@example.test", "not-an-email", 1) + `,"access":{"mode":"all","application_ids":[]}}`, [][2]string{{"/email", "invalid_format"}}},
 			{"format, date-time", http.MethodGet, "/api/v1/events?from=yesterday", "", [][2]string{{"/from", "invalid_format"}}},
 			{"enum, of an item of an array parameter", http.MethodGet, "/api/v1/events?severity=urgent", "", [][2]string{{"/severity/0", "invalid"}}},
+			{"format, a URL with a user name and password", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, "https://example.test/hook", "https://user:password@example.test/hook", 1) + `}`, [][2]string{{"/target", "invalid_format"}}},
+			{"format, a URL without a host", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, "https://example.test/hook", "https:///hook", 1) + `}`, [][2]string{{"/target", "invalid_format"}}},
+			{"format, a public URL with a user name", http.MethodPatch, "/api/v1/system-settings", `{"public_url":"https://operator@console.example.test"}`, [][2]string{{"/public_url", "invalid_format"}}},
 			{"uniqueItems", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":["agt_a","agt_a"]}`, [][2]string{{"/ids", "invalid"}}},
 
 			{"apps: an explicit null name is not an omitted one", http.MethodPatch, "/api/v1/applications/" + f.app.ID, `{"name":null}`, [][2]string{{"/name", "invalid_type"}}},

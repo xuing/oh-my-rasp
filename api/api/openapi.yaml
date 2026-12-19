@@ -4224,7 +4224,7 @@ components:
       format: uri
       maxLength: 2048
       pattern: "^https?://"
-      description: "Webhook URL (http or https, no user name or password)"
+      description: "Webhook URL (http or https, naming a host, no user name or password)"
     AlertRuleCreate:
       type: object
       required: [name, enabled, event_type, severity, conditions, target]
@@ -4321,7 +4321,7 @@ components:
           format: uri
           maxLength: 2048
           pattern: "^https?://"
-          description: "http or https, no user name or password"
+          description: "http or https, naming a host, no user name or password"
         agent_minimum_version:
           type: string
           maxLength: 40

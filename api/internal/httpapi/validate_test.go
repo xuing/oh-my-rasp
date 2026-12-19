@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -40,6 +41,7 @@ func TestEveryKeywordAnswersWithItsFieldCode(t *testing.T) {
 	field := func(path, code, message string) control.FieldError {
 		return control.FieldError{Path: path, Code: code, Message: message}
 	}
+	const urlMessage = "must be an http or https URL with a host and no user name or password"
 	for _, tc := range []struct {
 		document string
 		want     []control.FieldError
@@ -64,7 +66,12 @@ func TestEveryKeywordAnswersWithItsFieldCode(t *testing.T) {
 		{`{"name":"AB"}`, []control.FieldError{field("/name", control.FieldInvalidFormat, "is not in the expected format")}},
 		{`{"name":"ab","when":"yesterday"}`, []control.FieldError{field("/when", control.FieldInvalidFormat, "must be an RFC 3339 date-time")}},
 		{`{"name":"ab","mail":"a@b.test\n"}`, []control.FieldError{field("/mail", control.FieldInvalidFormat, "must be an email address")}},
-		{`{"name":"ab","url":"/relative"}`, []control.FieldError{field("/url", control.FieldInvalidFormat, "must be an absolute URL")}},
+		{`{"name":"ab","url":"/relative"}`, []control.FieldError{field("/url", control.FieldInvalidFormat, urlMessage)}},
+		{`{"name":"ab","url":"https://"}`, []control.FieldError{field("/url", control.FieldInvalidFormat, urlMessage)}},
+		{`{"name":"ab","url":"https://:443/hook"}`, []control.FieldError{field("/url", control.FieldInvalidFormat, urlMessage)}},
+		{`{"name":"ab","url":"https://user:password@example.test/hook"}`, []control.FieldError{field("/url", control.FieldInvalidFormat, urlMessage)}},
+		{`{"name":"ab","url":"https://@example.test/hook"}`, []control.FieldError{field("/url", control.FieldInvalidFormat, urlMessage)}},
+		{`{"name":"ab","url":"ftp://example.test/hook"}`, []control.FieldError{field("/url", control.FieldInvalidFormat, urlMessage)}},
 		{`{"name":"ab","kind":"c"}`, []control.FieldError{field("/kind", control.FieldInvalid, `must be one of "a", "b"`)}},
 		{`{"name":"ab","tags":["a","a"]}`, []control.FieldError{field("/tags", control.FieldInvalid, "must not repeat an item")}},
 		{`{"name":"ab","count":3}`, []control.FieldError{field("/count", control.FieldInvalid, "must be a multiple of 2")}},
@@ -94,5 +101,51 @@ func TestAnEngineFaultIsNotAFieldError(t *testing.T) {
 	var fields []control.FieldError
 	if err := describeSchemaViolations(fault, "", &fields); err != fault || len(fields) != 0 {
 		t.Fatalf("expected the fault returned and no field, got %v and %v", err, fields)
+	}
+}
+
+// The uri format is checked as an http(s) URL (control.ValidateHTTPURL), so
+// every schema the contract formats as uri must be one: its pattern says so.
+func TestEveryURIIsAnHTTPURL(t *testing.T) {
+	seen := map[*openapi3.Schema]bool{}
+	uris := 0
+	var visit func(where string, schema *openapi3.Schema)
+	visit = func(where string, schema *openapi3.Schema) {
+		if schema == nil || seen[schema] {
+			return
+		}
+		seen[schema] = true
+		if schema.Format == "uri" {
+			uris++
+			if schema.Pattern != "^https?://" {
+				t.Errorf("%s is a uri without the pattern ^https?://", where)
+			}
+		}
+		for _, child := range slices.Concat(schema.AllOf, schema.AnyOf, schema.OneOf, []*openapi3.SchemaRef{schema.Not, schema.Items, schema.AdditionalProperties.Schema}) {
+			if child != nil {
+				visit(where, child.Value)
+			}
+		}
+		for name, property := range schema.Properties {
+			visit(where+"."+name, property.Value)
+		}
+	}
+	for name, schema := range spec.Components.Schemas {
+		visit(name, schema.Value)
+	}
+	for path, item := range spec.Paths.Map() {
+		for method, operation := range item.Operations() {
+			for _, parameter := range slices.Concat(item.Parameters, operation.Parameters) {
+				visit(method+" "+path+" "+parameter.Value.Name, parameter.Value.Schema.Value)
+			}
+			if operation.RequestBody != nil {
+				for _, media := range operation.RequestBody.Value.Content {
+					visit(method+" "+path+" body", media.Schema.Value)
+				}
+			}
+		}
+	}
+	if uris == 0 {
+		t.Fatal("expected the contract to format some URL as uri")
 	}
 }

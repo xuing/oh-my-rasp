@@ -451,12 +451,12 @@ func validateDecisionModelSettingValue(value map[string]any) error {
 		endpoint = defaultEndpoint
 	}
 	if endpoint != "" {
-		parsed, parseErr := url.Parse(endpoint)
-		if parseErr != nil || parsed.Scheme != "https" || strings.TrimSpace(parsed.Hostname()) == "" {
-			return fmt.Errorf("%w: protection.decision_model cloud endpoint must be a valid https:// URL", ErrInvalid)
+		if err := ValidateHTTPURL(endpoint); err != nil {
+			return fmt.Errorf("%w: protection.decision_model cloud endpoint %s", ErrInvalid, err)
 		}
-		if parsed.User != nil {
-			return fmt.Errorf("%w: protection.decision_model cloud endpoint cannot contain embedded credentials", ErrInvalid)
+		parsed, _ := url.Parse(endpoint)
+		if parsed.Scheme != "https" {
+			return fmt.Errorf("%w: protection.decision_model cloud endpoint must be an https URL", ErrInvalid)
 		}
 		if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.RawFragment != "" || strings.ContainsAny(endpoint, "?#") {
 			return fmt.Errorf("%w: protection.decision_model cloud endpoint cannot contain query parameters or fragments", ErrInvalid)
