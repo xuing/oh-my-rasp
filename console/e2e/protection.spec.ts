@@ -1,4 +1,4 @@
-import { createEnvironment, createPolicyAssignment, previewPolicyAssignment } from "../src/api/gen/sdk.gen";
+import { createApplication, createEnvironment, createPolicyAssignment, previewPolicyAssignment } from "../src/api/gen/sdk.gen";
 import { expect, t, test } from "./fixtures";
 
 test("the effective policy is the seeded one, assigned to the application", async ({ page, seed }) => {
@@ -18,8 +18,13 @@ test("an environment without its own assignment inherits the application's polic
   await expect(page.getByRole("link", { name: seed.policy.name })).toBeVisible();
 });
 
-test("a changed setting is saved, survives a reload, and is restored", async ({ page, seed }) => {
-  await page.goto(`/apps/${seed.application.id}/protection`);
+test("a changed setting is saved, survives a reload, and is restored", async ({ page, seed, api: client }) => {
+  const { data: created } = await createApplication({
+    client,
+    throwOnError: true,
+    body: { name: `${seed.tag} flipped`, environments: [{ name: "production", kind: "production" }] },
+  });
+  await page.goto(`/apps/${created.application.id}/protection`);
   const reflection = page.getByRole("switch", { name: t.protection.reflection });
   await expect(reflection).toBeVisible();
   const original = await reflection.isChecked();

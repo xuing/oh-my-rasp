@@ -143,61 +143,58 @@ function CreateApplicationForm({ onCreated, close }: { onCreated: (created: Appl
           </>
         }
       >
-        <form id="create-application" onSubmit={(event) => void onSubmit(event)} noValidate>
-          {/* Frozen while the write runs, so nothing typed meanwhile is lost when the secret replaces the form. */}
-          <fieldset disabled={create.isPending} className="grid min-w-0 gap-4">
-            <Field label={t.applications.name} hint={t.applications.nameHint} error={errors.name?.message}>
-              {(control) => <Input {...control} {...form.register("name")} maxLength={80} />}
-            </Field>
-            <Field label={t.applications.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
-              {(control) => <Textarea {...control} {...form.register("description")} rows={2} maxLength={500} />}
-            </Field>
-            <fieldset className="grid gap-2" aria-describedby={listError(errors.environments) ? environmentsId : undefined}>
-              <legend className="mb-1.5 text-sm font-medium">{t.applications.environments}</legend>
-              {environments.fields.map((field, index) => (
-                <div key={field.id} className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-start gap-2">
-                  <Field
-                    label={t.applications.environmentControl.name(index + 1)}
-                    className="[&>label]:sr-only"
-                    error={errors.environments?.[index]?.name?.message}
-                  >
-                    {(control) => <Input {...control} {...form.register(`environments.${index}.name`)} spellCheck={false} autoCapitalize="none" />}
-                  </Field>
-                  <Field
-                    label={t.applications.environmentControl.kind(index + 1)}
-                    className="[&>label]:sr-only"
-                    error={errors.environments?.[index]?.kind?.message}
-                  >
-                    {(control) => (
-                      <Select
-                        {...control}
-                        value={form.watch(`environments.${index}.kind`)}
-                        onValueChange={(kind) => form.setValue(`environments.${index}.kind`, kind)}
-                        options={environmentKinds.map((kind) => ({ value: kind, label: t.environmentKind[kind] }))}
-                      />
-                    )}
-                  </Field>
-                  <IconButton
-                    size="icon"
-                    label={t.applications.environmentControl.remove(index + 1)}
-                    disabled={environments.fields.length === 1}
-                    onClick={() => environments.remove(index)}
-                  >
-                    <X />
-                  </IconButton>
-                </div>
-              ))}
-              <p className="text-xs text-fg-subtle">{t.applications.envNameHint}</p>
-              <FieldProblem id={environmentsId} error={{ message: listError(errors.environments) }} />
-              {environments.fields.length < 10 ? (
-                <Button variant="ghost" size="sm" className="w-fit" onClick={() => environments.append({ name: "", kind: "other" })}>
-                  <Plus />
-                  {t.applications.addEnvironment}
-                </Button>
-              ) : null}
-            </fieldset>
-            <FormError form={form} />
+        <form id="create-application" onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">
+          <Field label={t.applications.name} hint={t.applications.nameHint} error={errors.name?.message}>
+            {(control) => <Input {...control} {...form.register("name")} maxLength={80} />}
+          </Field>
+          <Field label={t.applications.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
+            {(control) => <Textarea {...control} {...form.register("description")} rows={2} maxLength={500} />}
+          </Field>
+          <fieldset className="grid gap-2" aria-describedby={listError(errors.environments) ? environmentsId : undefined}>
+            <legend className="mb-1.5 text-sm font-medium">{t.applications.environments}</legend>
+            {environments.fields.map((field, index) => (
+              <div key={field.id} className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-start gap-2">
+                <Field
+                  label={t.applications.environmentControl.name(index + 1)}
+                  className="[&>label]:sr-only"
+                  error={errors.environments?.[index]?.name?.message}
+                >
+                  {(control) => <Input {...control} {...form.register(`environments.${index}.name`)} spellCheck={false} autoCapitalize="none" />}
+                </Field>
+                <Field
+                  label={t.applications.environmentControl.kind(index + 1)}
+                  className="[&>label]:sr-only"
+                  error={errors.environments?.[index]?.kind?.message}
+                >
+                  {(control) => (
+                    <Select
+                      {...control}
+                      value={form.watch(`environments.${index}.kind`)}
+                      onValueChange={(kind) => form.setValue(`environments.${index}.kind`, kind)}
+                      options={environmentKinds.map((kind) => ({ value: kind, label: t.environmentKind[kind] }))}
+                    />
+                  )}
+                </Field>
+                <IconButton
+                  size="icon"
+                  label={t.applications.environmentControl.remove(index + 1)}
+                  disabled={environments.fields.length === 1}
+                  onClick={() => environments.remove(index)}
+                >
+                  <X />
+                </IconButton>
+              </div>
+            ))}
+            <p className="text-xs text-fg-subtle">{t.applications.envNameHint}</p>
+            <FieldProblem id={environmentsId} error={{ message: listError(errors.environments) }} />
+            {environments.fields.length < 10 ? (
+              <Button variant="ghost" size="sm" className="w-fit" onClick={() => environments.append({ name: "", kind: "other" })}>
+                <Plus />
+                {t.applications.addEnvironment}
+              </Button>
+            ) : null}
           </fieldset>
+          <FormError form={form} />
         </form>
       </DialogContent>
       {guard.dialog}

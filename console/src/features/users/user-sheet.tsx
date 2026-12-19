@@ -123,6 +123,9 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
   );
   const remove = useAction({ ...deleteUserMutation(), onSuccess: () => user && finish(t.users.deletedToast(user.name)) }, "inline");
   const saving = create.isPending || update.isPending;
+  // One write at a time, with nothing editable meanwhile: a save's answer closes the sheet, which would take an edit made
+  // while it was out with it, and a second write would race the first.
+  const busy = saving || status.isPending || remove.isPending;
   const guard = useDiscardGuard(changed.size > 0, { busy: saving });
 
   const onSubmit = submit((values, edits) => {
@@ -146,7 +149,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
 
   return (
     <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex min-h-full flex-col">
-      <fieldset disabled={!manage} className="grid min-w-0 gap-5 p-5">
+      <fieldset disabled={!manage || busy} className="grid min-w-0 gap-5 p-5">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         {self ? <Notice>{t.users.selfLocked}</Notice> : null}
         <Field label={t.users.nameLabel} error={errors.name?.message}>
@@ -178,22 +181,27 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
         <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-2 border-t bg-surface px-5 py-3">
           {user && !self ? (
             <span className="flex flex-wrap gap-1">
-              <Button variant="ghost" onClick={() => setDialog("reset")}>
+              <Button variant="ghost" disabled={busy} onClick={() => setDialog("reset")}>
                 <KeyRound />
                 {t.users.resetPassword}
               </Button>
               {user.disabled_at ? (
-                <Button variant="ghost" pending={status.isPending} onClick={() => status.run({ path: { userID: user.id }, body: { disabled: false } })}>
+                <Button
+                  variant="ghost"
+                  pending={status.isPending}
+                  disabled={busy}
+                  onClick={() => status.run({ path: { userID: user.id }, body: { disabled: false } })}
+                >
                   <UserCheck />
                   {t.users.enable}
                 </Button>
               ) : (
-                <Button variant="ghost" onClick={() => setDialog("disable")}>
+                <Button variant="ghost" disabled={busy} onClick={() => setDialog("disable")}>
                   <UserX />
                   {t.users.disable}
                 </Button>
               )}
-              <Button variant="ghost" className="text-danger-text" onClick={() => setDialog("delete")}>
+              <Button variant="ghost" className="text-danger-text" disabled={busy} onClick={() => setDialog("delete")}>
                 <Trash2 />
                 {t.users.deleteUser}
               </Button>
@@ -202,10 +210,10 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
           <FormError form={form} inline />
           {status.isError ? <span className="text-sm text-danger-text">{errorMessage(status.error, t, lastAdmin(t))}</span> : null}
           <span className="ml-auto flex gap-2">
-            <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>
+            <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={busy}>
               {t.common.cancel}
             </Button>
-            <Button type="submit" variant="primary" pending={saving} disabled={Boolean(user) && changed.size === 0}>
+            <Button type="submit" variant="primary" pending={saving} disabled={busy || (Boolean(user) && changed.size === 0)}>
               {user ? t.common.saveChanges : t.users.addUser}
             </Button>
           </span>

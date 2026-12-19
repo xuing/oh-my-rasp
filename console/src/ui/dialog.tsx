@@ -88,7 +88,10 @@ type ContentProps = {
   className?: string;
   /** False keeps the dialog open on Escape and outside clicks, and hides the close button. */
   dismissible?: boolean;
-  /** A write is running: the dialog stays open, so its outcome is seen, until it settles. */
+  /**
+   * A write is running: the dialog stays open, so its outcome is seen, until it settles, and its body is disabled, so
+   * nothing is typed into a form whose answer is about to replace or close it.
+   */
   busy?: boolean;
 };
 
@@ -133,7 +136,11 @@ export function DialogContent({ title, description, children, footer, className,
             </D.Close>
           ) : null}
         </div>
-        {children ? <div className="min-h-0 overflow-y-auto px-5 pt-4 pb-1">{children}</div> : null}
+        {children ? (
+          <fieldset disabled={busy} className="min-h-0 min-w-0 overflow-y-auto px-5 pt-4 pb-1">
+            {children}
+          </fieldset>
+        ) : null}
         {footer ? <div className="flex flex-wrap justify-end gap-2 px-5 pt-4 pb-5">{footer}</div> : <div className="h-5" />}
       </D.Content>
     </D.Portal>

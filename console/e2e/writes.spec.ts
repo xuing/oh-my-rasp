@@ -1,4 +1,5 @@
-import { createAlertRule, createPolicy, createUser } from "../src/api/gen/sdk.gen";
+import type { Page } from "@playwright/test";
+import { createAlertRule, createApplication, createPolicy, createUser } from "../src/api/gen/sdk.gen";
 import { expect, t, test } from "./fixtures";
 
 test.describe("as a person of its own", () => {
@@ -32,12 +33,18 @@ test.describe("as a person of its own", () => {
   });
 });
 
-test("a double click on Save sends one write", async ({ page, seed }) => {
+test("a double click on Save sends one write", async ({ page, seed, api: client }) => {
+  const { data: created } = await createApplication({
+    client,
+    throwOnError: true,
+    body: { name: `${seed.tag} clicked twice`, environments: [{ name: "production", kind: "production" }] },
+  });
+  const appID = created.application.id;
   const writes: string[] = [];
   page.on("request", (request) => {
-    if (request.method() === "PATCH" && new URL(request.url()).pathname === `/api/v1/applications/${seed.application.id}`) writes.push(request.url());
+    if (request.method() === "PATCH" && new URL(request.url()).pathname === `/api/v1/applications/${appID}`) writes.push(request.url());
   });
-  await page.goto(`/apps/${seed.application.id}/settings`);
+  await page.goto(`/apps/${appID}/settings`);
   await page.getByLabel(t.applications.descriptionLabel).fill(`${seed.tag} clicked twice`);
   await page.getByRole("button", { name: t.common.saveChanges }).dblclick();
   await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
@@ -108,4 +115,89 @@ test("leaving while a copied policy is still being read creates nothing", async 
   await expect(dialog).toBeHidden();
   await page.waitForTimeout(1_000);
   expect(creates).toEqual([]);
+});
+
+/** Holds every `method` request to `path` until released, so a test can act while that write is out. */
+async function holdWrite(page: Page, method: string, path: string) {
+  let release: (() => void) | undefined;
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().method() === method) await new Promise<void>((resolve) => (release = resolve));
+      await route.continue();
+    },
+  );
+  return { held: () => expect.poll(() => release !== undefined).toBe(true), release: () => release?.() };
+}
+
+test.describe("while a save that reloads or closes its form is out, nothing in that form can be edited", () => {
+  test("protection settings", async ({ page, seed, api: client }) => {
+    const { data: created } = await createApplication({
+      client,
+      throwOnError: true,
+      body: { name: `${seed.tag} protection held`, environments: [{ name: "production", kind: "production" }] },
+    });
+    const appID = created.application.id;
+    const write = await holdWrite(page, "PATCH", `/api/v1/applications/${appID}/settings`);
+    await page.goto(`/apps/${appID}/protection`);
+    await page.getByRole("switch", { name: t.protection.reflection }).click();
+    await page.getByRole("button", { name: t.common.saveChanges }).click();
+    await write.held();
+    await expect(page.getByRole("switch", { name: t.protection.process })).toBeDisabled();
+    write.release();
+    await expect(page.getByText(t.protection.saved)).toBeVisible();
+    await expect(page.getByRole("switch", { name: t.protection.process })).toBeEnabled();
+    await expect(page.getByText(t.protection.unsaved)).toBeHidden();
+  });
+
+  test("a user", async ({ page, seed, api: client }) => {
+    const name = `${seed.tag} held user`;
+    const { data: user } = await createUser({
+      client,
+      throwOnError: true,
+      body: {
+        name,
+        email: `${seed.tag}-held@example.com`,
+        password: `${seed.tag}-held-password`,
+        roles: ["viewer"],
+        access: { mode: "all", application_ids: [] },
+      },
+    });
+    const write = await holdWrite(page, "PATCH", `/api/v1/users/${user.id}`);
+    await page.goto(`/admin/users?user=${user.id}`);
+    const sheet = page.getByRole("dialog", { name });
+    await sheet.getByLabel(t.users.nameLabel).fill(`${name} renamed`);
+    await sheet.getByRole("button", { name: t.common.saveChanges }).click();
+    await write.held();
+    await expect(sheet.getByLabel(t.users.nameLabel)).toBeDisabled();
+    await expect(sheet.getByRole("button", { name: t.users.deleteUser })).toBeDisabled();
+    write.release();
+    await expect(page.getByText(t.users.saved(`${name} renamed`))).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("an alert rule", async ({ page, seed, api: client }) => {
+    const { data: rule } = await createAlertRule({
+      client,
+      throwOnError: true,
+      body: {
+        name: `${seed.tag} held rule`,
+        application_id: seed.application.id,
+        enabled: true,
+        event_type: "attack",
+        severity: "high",
+        conditions: [{ field: "severity", operator: "at_least", value: "high" }],
+        target: "https://example.invalid/hook",
+      },
+    });
+    const write = await holdWrite(page, "PATCH", `/api/v1/alert-rules/${rule.id}`);
+    await page.goto(`/alerts?rule=${rule.id}`);
+    const sheet = page.getByRole("dialog", { name: rule.name });
+    await sheet.getByLabel(t.alerts.descriptionLabel).fill("Saved while held");
+    await sheet.getByRole("button", { name: t.common.saveChanges }).click();
+    await write.held();
+    await expect(sheet.getByLabel(t.alerts.descriptionLabel)).toBeDisabled();
+    write.release();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
 });

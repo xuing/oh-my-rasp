@@ -15,6 +15,7 @@ How things are done in `console/`. `npm test` enforces what it can (generated co
 - `react-hook-form` with `zodResolver`. Schemas take the catalog for their messages and mirror the server's limits (`nameSchema`, `textSchema`, `passwordSchema`).
 - A form that edits what the server holds uses `useEditForm` (`src/lib/form.ts`). When the server changes, fields the operator has not edited take the new value and edited ones keep the edit. Send only `changed`, the fields edited against the snapshot the draft is based on, so two people editing different fields do not overwrite each other, and call `saved()` in the write's `onSuccess`. react-hook-form's `dirtyFields` misses a removed list item, so nothing reads it.
 - A form with unsaved changes uses `useDiscardGuard`: it asks before Cancel, in-app navigation and reload. So does a secret the server returns once, from the write that produces it until the operator closes it, with wording that says the secret is lost (`secret-panel.tsx`).
+- A form whose save closes or reloads it is disabled while the save is out, competing actions included, so its answer never takes an edit made meanwhile with it. `DialogContent` does this for its body when `busy`; a sheet or page form puts its controls in a `fieldset` disabled by the pending write. A form that reconciles through `useEditForm`'s `saved()` keeps a later edit and stays editable.
 - Buttons that write use `useAction`, which ignores a second click while the first request runs.
 
 ## Layout

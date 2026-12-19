@@ -151,6 +151,9 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const tested = { target: target.trim(), application_id: scope === organization ? undefined : scope };
   const testedNow = test.variables !== undefined && JSON.stringify(test.variables.body) === JSON.stringify(tested);
   const saving = create.isPending || update.isPending;
+  // One write at a time, with nothing editable meanwhile: a save's answer closes the sheet, which would take an edit made
+  // while it was out with it.
+  const busy = saving || remove.isPending;
   const guard = useDiscardGuard(changed.size > 0 || replacing, { busy: saving });
 
   const onSubmit = submit((values, edits) => {
@@ -178,7 +181,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
 
   return (
     <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex min-h-full flex-col">
-      <fieldset disabled={!manage} className="grid min-w-0 gap-5 p-5">
+      <fieldset disabled={!manage || busy} className="grid min-w-0 gap-5 p-5">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         {unreadable ? (
           <Notice tone="warn" title={t.alerts.conditionError}>
@@ -317,17 +320,17 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
       {manage ? (
         <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-2 border-t bg-surface px-5 py-3">
           {rule ? (
-            <Button variant="ghost" className="text-danger-text" onClick={() => setDeleting(true)}>
+            <Button variant="ghost" className="text-danger-text" disabled={busy} onClick={() => setDeleting(true)}>
               <Trash2 />
               {t.alerts.deleteRule}
             </Button>
           ) : null}
           <FormError form={form} inline />
           <span className="ml-auto flex gap-2">
-            <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>
+            <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={busy}>
               {t.common.cancel}
             </Button>
-            <Button type="submit" variant="primary" pending={saving} disabled={Boolean(rule) && changed.size === 0 && !replacing}>
+            <Button type="submit" variant="primary" pending={saving} disabled={busy || (Boolean(rule) && changed.size === 0 && !replacing)}>
               {rule ? t.common.saveChanges : t.alerts.newRule}
             </Button>
           </span>

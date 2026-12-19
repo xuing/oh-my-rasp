@@ -202,7 +202,8 @@ export function SettingsForm({
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
-      <fieldset disabled={readOnly} className="grid min-w-0 gap-4">
+      {/* Frozen while a save is out: its answer reloads the form, which would take an edit made meanwhile with it. */}
+      <fieldset disabled={readOnly || save.isPending} className="grid min-w-0 gap-4">
         {stale ? (
           <Notice
             tone="warn"
