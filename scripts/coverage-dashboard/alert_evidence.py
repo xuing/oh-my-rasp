@@ -1,4 +1,5 @@
 """Validate alert observations without projecting filenames, URLs or JVM arguments."""
+from collections import Counter
 import hashlib
 import json
 
@@ -8,6 +9,12 @@ from handoff_outcomes import ARMS, RUN, SHA
 # Keys are internal evidence types. Rule IDs are canonical so the same
 # explanation appears under the application and its linked rule.
 ALERTS = {
+    "form-html": ("struts", "fileUpload_multipart_html", "一次表单测试多次记录同一文件名",
+        "单独复测多文件表单时，{names} 个 HTML 文件名各记录了 {repeats} 次，与原告警一致。"
+        "检查文件数量上限的测试没有告警。两项测试开关防护都通过，告警次数不代表上传次数。"),
+    "servlet-schema": ("tomcat9", "xxe_protocol", "校验应用配置时引用本地 XML 结构文件",
+        "单独校验有效的 web.xml 时，解析器引用 Tomcat 自带的 DTD 文件，复现了同一条告警。"
+        "同时段另一个进程的 {comparison} 项测试单独运行时没有告警。两组测试开关防护都通过。"),
     "deployment-tests": ("tomcat9", "writeFile_script", "自动部署测试写入 WAR 包",
         "写入位置都在 {classes} 个测试类各自的临时目录中，涉及 {destinations} 个文件路径。"
         "每条记录的时间都落在对应测试的 JVM 运行期间。重复写入同一路径会产生多条告警。"),
@@ -38,6 +45,91 @@ def count(value):
     return value
 
 
+def control_fields(events, uploads, *, isolated=False):
+    """Compare values privately. Report counts only."""
+    fields = Counter()
+    starts = 0
+    for line in events.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if isolated and event.get("event", "").endswith("-agent-start"):
+            require(event["startup_mode"] == "block" and event["mode"] == "premain"
+                    and event["upload_hook" if uploads else "xxe_hook"] == "installed")
+            starts += 1
+        if event.get("event") != "ohmyrasp-detection":
+            require("action" not in event)
+            continue
+        require(event["action"] == "log")
+        if uploads:
+            require(event["algorithm"] == "fileUpload_multipart_html" and event["hook"] == "MultipartUpload.filename")
+            value = event["details"]["filename"]
+            require(isinstance(value, str) and value.lower().endswith((".htm", ".html")))
+        else:
+            require(event["algorithm"] == "java8_xxe_external_entity_protocol"
+                    and event["hook"] == "XMLEntityManager.setupCurrentEntity"
+                    and event["details"]["decision_basis"] == "local_entity")
+            value = event["details"]["entity"]
+            require(value == "[dtd] file:/work/src/output/classes/javax/servlet/resources/XMLSchema.dtd")
+        fields[hashlib.sha256(value.encode()).hexdigest()] += 1
+    require(not isolated or starts == 1)
+    return fields
+
+
+def control_metrics(folder, row, raw, build, meta, events):
+    """Require the same observations on a separate positive run and none on its comparison."""
+    kind, run = row["kind"], row["run"]
+    app = ALERTS[kind][0]
+    require(row["scope"] == "components" and SHA.fullmatch(row["receipt"]))
+    content = raw(folder / ("verified-" + row["receipt"] + ".json"))
+    require(hashlib.sha256(content).hexdigest() == row["receipt"])
+    receipt = json.loads(content)
+    require(receipt["app"] == app and receipt["run"] == run and receipt["build"] == build
+            and receipt["stream"] == row["stream"] == hashlib.sha256(events).hexdigest()
+            and receipt["phases"] == {a: meta["phases"][app + "/" + a]["files_sha256"] for a in ARMS})
+    plan = raw(folder / "plan.json")
+    require(hashlib.sha256(plan).hexdigest() == receipt["plan"])
+    plan = json.loads(plan)
+    require(plan["build"] == build and plan["run"] == run and plan["workload"] == meta["apps_sha256"])
+    uploads = kind == "form-html"
+    fields = control_fields(events, uploads)
+    require(receipt["observed"] == fields and sum(fields.values()) == count(row["alerts"]) > 0)
+    seen = set()
+    controls = (("testMultipleAccept", "testUnacceptedNumberOfFiles") if uploads
+                else ("TestXmlValidationUsingContext", "TestWithoutClustering"))
+    for group, name, tests in (("primary", controls[0], 1), ("comparison", controls[1], 1 if uploads else 6)):
+        for arm in ARMS:
+            trial = receipt[group][arm]
+            expected = fields if group == "primary" and arm == "block" else {}
+            require(count(trial["passed"]) == tests and count(trial["starts"]) == int(arm == "block")
+                    and count(trial["events"]) == sum(expected.values()) and trial["inputs"] == expected
+                    and SHA.fullmatch(trial["record"]) and SHA.fullmatch(trial["recording"])
+                    and trial["recording"] not in seen)
+            seen.add(trial["recording"])
+            source = folder / name / arm
+            data = raw(source / "receipt.json")
+            require(hashlib.sha256(data).hexdigest() == trial["record"])
+            record = json.loads(data)
+            require(record["arm"] == arm and record["plan"] == receipt["plan"] and record["exit"] == 0
+                    and record["files"]["run.jfr"] == trial["recording"]
+                    and hashlib.sha256(raw(source / "run.jfr")).hexdigest() == trial["recording"])
+            if uploads:
+                require(record["method"] == name)
+            else:
+                require(record["cls"] == "org.apache.catalina.startup." + name)
+            if arm == "block":
+                stream = raw(source / "events.jsonl")
+                require(hashlib.sha256(stream).hexdigest() == record["files"]["events.jsonl"]
+                        and control_fields(stream, uploads, isolated=True) == expected)
+            else:
+                require("events.jsonl" not in record["files"])
+    if uploads:
+        require(len(fields) > 1 and len(set(fields.values())) == 1 and min(fields.values()) > 1)
+        return dict(names=len(fields), repeats=min(fields.values()))
+    require(sum(fields.values()) == 1)
+    return dict(comparison=receipt["comparison"]["block"]["passed"])
+
+
 def verified_metrics(row, archive, raw, build):
     """Check the selected JVM receipts and only expose aggregate measurements."""
     kind, run, scope = row["kind"], row["run"], row["scope"]
@@ -59,7 +151,11 @@ def verified_metrics(row, archive, raw, build):
     checks = archive / "candidates" / ("sha256-" + build) / "checks"
     metrics = dict(alerts=count(row["alerts"]))
     require(metrics["alerts"] > 0)
-    if kind == "deployment-tests":
+    if kind in ("form-html", "servlet-schema"):
+        location = "struts-upload-observations" if kind == "form-html" else "tomcat-xml-observations"
+        events = raw(directory / app / "block" / "events.jsonl")
+        metrics.update(control_metrics(checks / location / run, row, raw, build, meta, events))
+    elif kind == "deployment-tests":
         require(scope == "components" and SHA.fullmatch(row["receipt"]))
         folder = checks / "request-tests/tomcat9/groups/lifecycle"
         content = raw(folder / ("recordings-" + row["receipt"] + ".json"))
