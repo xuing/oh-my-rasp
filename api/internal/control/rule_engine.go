@@ -141,7 +141,8 @@ func CloneRules(rules []Rule) []Rule {
 
 // NormalizeRules returns rules as a version stores them: surrounding
 // whitespace trimmed and empty lists made canonical. Ids are kept as given;
-// blank ones are minted only after the comparison with existing versions.
+// MintRuleIDs then derives the blank ones from the content, before the digest
+// a version is found by, so the same rules submitted again find it.
 func NormalizeRules(rules []Rule) []Rule {
 	normalized := make([]Rule, len(rules))
 	for i, rule := range rules {
