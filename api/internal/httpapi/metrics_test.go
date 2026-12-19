@@ -197,14 +197,6 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 		t.Fatalf("expected agentA=offline agentB=online, got %#v", statusByID)
 	}
 
-	overview, err := store.Overview(ctx)
-	if err != nil {
-		t.Fatalf("overview: %v", err)
-	}
-	if overview.AgentCount != 2 || overview.OnlineAgents != 1 {
-		t.Fatalf("expected AgentCount=2 OnlineAgents=1, got %+v", overview)
-	}
-
 	body := newMetricsRecorder().render(ctx, store, clock)
 	for _, want := range []string{
 		"ohmyrasp_agents_total 2",
@@ -229,7 +221,7 @@ func (s *fleetCPUMetricsStore) Observability(ctx context.Context, query control.
 		return report, err
 	}
 	// Simulate top-100 hook-latency truncation omitting the highest-CPU agent.
-	report.AgentOverhead = []control.AgentOverhead{{AgentID: "agt_low_cpu", Samples: 10, CPUOverheadPCT: 1.5}}
+	report.AgentOverhead.Items = []control.AgentOverhead{{AgentID: "agt_low_cpu", Samples: 10, CPUOverheadPCT: 1.5}}
 	maxCPU := s.fleetMaxCPU
 	report.MaxAgentCPUOverheadPCT = &maxCPU
 	return report, nil

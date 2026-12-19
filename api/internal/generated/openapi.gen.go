@@ -1296,7 +1296,7 @@ type AgentList struct {
 // AgentOverhead defines model for AgentOverhead.
 type AgentOverhead struct {
 	AgentId             string  `json:"agent_id"`
-	CpuOverheadPct      float32 `json:"cpu_overhead_pct"`
+	CpuOverheadPct      float64 `json:"cpu_overhead_pct"`
 	HookLatencyP95Us    int     `json:"hook_latency_p95_us"`
 	MemoryOverheadBytes int64   `json:"memory_overhead_bytes"`
 	RuleEvalP95Us       int     `json:"rule_eval_p95_us"`
@@ -2076,7 +2076,7 @@ type HealthResponse struct {
 
 // HookLatency defines model for HookLatency.
 type HookLatency struct {
-	AverageLatencyUs float32 `json:"average_latency_us"`
+	AverageLatencyUs float64 `json:"average_latency_us"`
 	Hook             string  `json:"hook"`
 	MaxLatencyUs     int     `json:"max_latency_us"`
 	P50LatencyUs     int     `json:"p50_latency_us"`
@@ -2369,7 +2369,7 @@ type PolicyPatch struct {
 
 // PolicyPerformance defines model for PolicyPerformance.
 type PolicyPerformance struct {
-	CpuOverheadPct   float32 `json:"cpu_overhead_pct"`
+	CpuOverheadPct   float64 `json:"cpu_overhead_pct"`
 	HookLatencyP95Us int     `json:"hook_latency_p95_us"`
 	PolicyId         string  `json:"policy_id"`
 	PolicyVersion    int     `json:"policy_version"`
@@ -2537,7 +2537,7 @@ type RuleListInput struct {
 // RuleOverhead Per detection algorithm. Shipped daemons do not attribute samples to a policy, so the policy members are often absent.
 type RuleOverhead struct {
 	Algorithm        string  `json:"algorithm"`
-	AverageLatencyUs float32 `json:"average_latency_us"`
+	AverageLatencyUs float64 `json:"average_latency_us"`
 	Blocked          int     `json:"blocked"`
 	Executions       int     `json:"executions"`
 	Hook             string  `json:"hook"`

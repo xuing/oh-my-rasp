@@ -3548,7 +3548,7 @@ components:
         policy_version: {type: integer}
         executions: {type: integer}
         blocked: {type: integer}
-        average_latency_us: {type: number}
+        average_latency_us: {type: number, format: double}
         max_latency_us: {type: integer}
     HookLatency:
       type: object
@@ -3556,7 +3556,7 @@ components:
       properties:
         hook: {type: string}
         samples: {type: integer}
-        average_latency_us: {type: number}
+        average_latency_us: {type: number, format: double}
         p50_latency_us: {type: integer}
         p95_latency_us: {type: integer}
         max_latency_us: {type: integer}
@@ -3566,7 +3566,7 @@ components:
       properties:
         agent_id: {type: string}
         samples: {type: integer}
-        cpu_overhead_pct: {type: number}
+        cpu_overhead_pct: {type: number, format: double}
         memory_overhead_bytes: {type: integer, format: int64}
         hook_latency_p95_us: {type: integer}
         rule_eval_p95_us: {type: integer}
@@ -3577,7 +3577,7 @@ components:
         policy_id: {type: string}
         policy_version: {type: integer}
         samples: {type: integer}
-        cpu_overhead_pct: {type: number}
+        cpu_overhead_pct: {type: number, format: double}
         hook_latency_p95_us: {type: integer}
         rule_eval_p95_us: {type: integer}
     AgentEnrollment:

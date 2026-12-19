@@ -402,12 +402,12 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if findings.Total != 0 || len(findings.Items) != 0 {
 		t.Fatalf("expected failed baseline query to be empty, got %#v", findings)
 	}
-	overview, err := store.Overview(ctx)
+	totals, err := store.EventTotals(ctx, nil)
 	if err != nil {
-		t.Fatalf("overview: %v", err)
+		t.Fatalf("event totals: %v", err)
 	}
-	if overview.ApplicationCount < 1 || overview.AgentCount < 1 || overview.EventsByType["attack"] < 1 {
-		t.Fatalf("unexpected overview: %#v", overview)
+	if totals.ApplicationCount < 1 || totals.ByType["attack"] < 1 {
+		t.Fatalf("unexpected event totals: %#v", totals)
 	}
 	audit, err := workflowAuditLogs(ctx, db, now())
 	if err != nil {

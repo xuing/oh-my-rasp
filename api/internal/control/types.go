@@ -474,56 +474,11 @@ type AlertDeliveryQuery struct {
 	ApplicationID string `json:"application_id,omitempty"`
 }
 
-type Overview struct {
-	ApplicationCount   int            `json:"application_count"`
-	AgentCount         int            `json:"agent_count"`
-	OnlineAgents       int            `json:"online_agents"`
-	EventCount         int            `json:"event_count"`
-	EventsByType       map[string]int `json:"events_by_type"`
-	EventsBySeverity   map[string]int `json:"events_by_severity"`
-	AttackTrend        []TrendPoint   `json:"attack_trend"`
-	AttacksByHook      map[string]int `json:"attacks_by_hook"`
-	AttacksByAlgorithm map[string]int `json:"attacks_by_algorithm"`
-	AttacksByUserAgent map[string]int `json:"attacks_by_user_agent"`
-	CrashCount         int            `json:"crash_count"`
-}
-
-type OverviewQuery struct {
-	tenancy.Scope `json:"-"`
-	ApplicationID string `json:"application_id,omitempty"`
-	EnvironmentID string `json:"environment_id,omitempty"`
-}
-
-type EventOverview struct {
-	EventCount       int            `json:"event_count"`
-	EventsByType     map[string]int `json:"events_by_type"`
-	EventsBySeverity map[string]int `json:"events_by_severity"`
-}
-
-type TrendPoint struct {
-	BucketStart time.Time `json:"bucket_start"`
-	Count       int       `json:"count"`
-}
-
 type RateLimitDecision struct {
 	Allowed    bool          `json:"allowed"`
 	Limit      int64         `json:"limit"`
 	Remaining  int64         `json:"remaining"`
 	RetryAfter time.Duration `json:"retry_after"`
-}
-
-type ObservabilityQuery struct {
-	tenancy.Scope `json:"-"`
-	ApplicationID string `json:"application_id,omitempty"`
-	PolicyID      string `json:"policy_id,omitempty"`
-}
-
-type ObservabilityReport struct {
-	RuleOverhead           []RuleOverhead      `json:"rule_overhead"`
-	HookLatency            []HookLatency       `json:"hook_latency"`
-	AgentOverhead          []AgentOverhead     `json:"agent_overhead"`
-	PolicyPerformance      []PolicyPerformance `json:"policy_performance"`
-	MaxAgentCPUOverheadPCT *float64            `json:"-"`
 }
 
 type EventBatchIngestResult struct {
@@ -543,45 +498,6 @@ type RuleOverheadSample struct {
 	Blocked       uint64    `json:"blocked"`
 	TotalNS       uint64    `json:"total_ns"`
 	MaxNS         uint64    `json:"max_ns"`
-}
-
-type RuleOverhead struct {
-	PolicyID         string  `json:"policy_id"`
-	PolicyVersion    int     `json:"policy_version"`
-	RuleID           string  `json:"rule_id"`
-	Hook             string  `json:"hook"`
-	Executions       int     `json:"executions"`
-	Blocked          int     `json:"blocked"`
-	AverageLatencyUS float64 `json:"average_latency_us"`
-	P95LatencyUS     int     `json:"p95_latency_us"`
-	MaxLatencyUS     int     `json:"max_latency_us"`
-}
-
-type HookLatency struct {
-	Hook             string  `json:"hook"`
-	Calls            int     `json:"calls"`
-	AverageLatencyUS float64 `json:"average_latency_us"`
-	P50LatencyUS     int     `json:"p50_latency_us"`
-	P95LatencyUS     int     `json:"p95_latency_us"`
-	MaxLatencyUS     int     `json:"max_latency_us"`
-}
-
-type AgentOverhead struct {
-	AgentID             string  `json:"agent_id"`
-	Samples             int     `json:"samples"`
-	CPUOverheadPCT      float64 `json:"cpu_overhead_pct"`
-	MemoryOverheadBytes int64   `json:"memory_overhead_bytes"`
-	HookLatencyP95US    int     `json:"hook_latency_p95_us"`
-	RuleEvalP95US       int     `json:"rule_eval_p95_us"`
-}
-
-type PolicyPerformance struct {
-	PolicyID         string  `json:"policy_id"`
-	PolicyVersion    int     `json:"policy_version"`
-	Samples          int     `json:"samples"`
-	CPUOverheadPCT   float64 `json:"cpu_overhead_pct"`
-	HookLatencyP95US int     `json:"hook_latency_p95_us"`
-	RuleEvalP95US    int     `json:"rule_eval_p95_us"`
 }
 
 type RuleValidation struct {

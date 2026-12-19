@@ -59,7 +59,6 @@ type EventAnalytics interface {
 	// not one the store can use.
 	RetractEvents(ctx context.Context, retractions []control.EventRetraction) error
 	IngestDependency(ctx context.Context, dep control.Dependency, environmentID string) error
-	EventOverview(ctx context.Context) (control.EventOverview, error)
 	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
 }
 

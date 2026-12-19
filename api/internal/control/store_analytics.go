@@ -4,84 +4,79 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func (s *MemoryStore) RecordRuleOverhead(_ context.Context, _ []RuleOverheadSample) error {
-	// MemoryStore has no ClickHouse analytics backend; rule-overhead telemetry is a clean no-op.
+// analyticsState is what the memory store keeps for analytics beyond its events.
+type analyticsState struct {
+	ruleOverhead []RuleOverheadSample
+}
+
+func (s *MemoryStore) RecordRuleOverhead(_ context.Context, samples []RuleOverheadSample) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defaultBucket := s.now().UTC().Truncate(time.Minute)
+	for _, sample := range samples {
+		if sample.BucketStart.IsZero() {
+			sample.BucketStart = defaultBucket
+		}
+		sample.BucketStart = sample.BucketStart.UTC()
+		s.ruleOverhead = append(s.ruleOverhead, sample)
+	}
 	return nil
 }
 
-func (s *MemoryStore) Overview(_ context.Context, queries ...OverviewQuery) (Overview, error) {
-	query := first(queries)
+// Overview counts every event that is not purged, the recycle bin included.
+func (s *MemoryStore) Overview(_ context.Context, query OverviewQuery) (Overview, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	overview := Overview{
-		EventsByType:       map[string]int{},
-		EventsBySeverity:   map[string]int{},
-		AttacksByHook:      map[string]int{},
-		AttacksByAlgorithm: map[string]int{},
-		AttacksByUserAgent: map[string]int{},
-	}
-	for _, app := range s.applications {
-		if !query.Scope.Matches(app.ID, query.ApplicationID) {
-			continue
-		}
-		overview.ApplicationCount++
-	}
-	now := s.now().UTC()
-	for _, agent := range s.agents {
-		if !query.matches(agent.ApplicationID, agent.EnvironmentID) {
-			continue
-		}
-		overview.AgentCount++
-		if EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL) == "online" {
-			overview.OnlineAgents++
-		}
-	}
-	attackBuckets := map[time.Time]int{}
+	tally := NewOverviewTally(query.Window)
 	for _, event := range s.events {
-		if event.DeletedAt != nil {
+		if !query.Scope.Matches(event.ApplicationID, query.ApplicationID) ||
+			(query.EnvironmentID != "" && query.EnvironmentID != event.EnvironmentID) {
 			continue
 		}
-		if !query.matches(event.ApplicationID, event.EnvironmentID) {
-			continue
-		}
-		overview.EventCount++
-		overview.EventsByType[event.Type]++
-		overview.EventsBySeverity[event.Severity]++
+		at := event.OccurredAt.UTC()
 		switch event.Type {
 		case "attack":
-			bucket := dayBucket(event.OccurredAt)
-			attackBuckets[bucket]++
-			incrementIfPresent(overview.AttacksByHook, event.Hook)
-			incrementIfPresent(overview.AttacksByAlgorithm, event.Algorithm)
-			overview.AttacksByUserAgent[userAgentFromAttributes(event.Attributes)]++
-		case "crash":
-			overview.CrashCount++
+			tally.AddAttack(at, AttackAction(event.Attributes), 1)
+			if query.Window.Contains(at) {
+				tally.AddSeverity(event.Severity, 1)
+				tally.AddHook(event.Hook, 1)
+				tally.AddAlgorithm(event.Algorithm, 1)
+			}
+		case "error":
+			if query.Window.Contains(at) {
+				tally.AddErrors(1)
+			}
 		}
 	}
-	overview.AttackTrend = trendPointsFromBuckets(attackBuckets)
-	return overview, nil
+	return tally.Overview(), nil
 }
 
-func dayBucket(value time.Time) time.Time {
-	value = value.UTC()
-	return time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, time.UTC)
-}
-
-func trendPointsFromBuckets(buckets map[time.Time]int) []TrendPoint {
-	points := make([]TrendPoint, 0, len(buckets))
-	for bucket, count := range buckets {
-		points = append(points, TrendPoint{BucketStart: bucket, Count: count})
+func (s *MemoryStore) EventTotals(_ context.Context, scope tenancy.Scope) (EventTotals, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	totals := EventTotals{ByType: map[string]int{}, BySeverity: map[string]int{}}
+	for _, app := range s.applications {
+		if scope.Allows(app.ID) {
+			totals.ApplicationCount++
+		}
 	}
-	sort.Slice(points, func(i, j int) bool {
-		return points[i].BucketStart.Before(points[j].BucketStart)
-	})
-	return points
+	for _, event := range s.events {
+		if scope.Allows(event.ApplicationID) {
+			totals.ByType[event.Type]++
+			totals.BySeverity[event.Severity]++
+		}
+	}
+	return totals, nil
 }
 
 func incrementIfPresent(target map[string]int, value string) {
@@ -92,74 +87,51 @@ func incrementIfPresent(target map[string]int, value string) {
 	target[value]++
 }
 
-func NormalizeOverviewQuery(query OverviewQuery) OverviewQuery {
-	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
-	query.EnvironmentID = strings.TrimSpace(query.EnvironmentID)
-	return query
-}
-
-func (q OverviewQuery) matches(app, environment string) bool {
-	return q.Scope.Matches(app, q.ApplicationID) && (q.EnvironmentID == "" || q.EnvironmentID == environment)
-}
-
-func userAgentFromAttributes(attributes map[string]any) string {
-	for _, key := range []string{"user_agent", "userAgent", "User-Agent", "user-agent"} {
-		if value := stringAttribute(attributes, key); value != "" {
-			return value
-		}
-	}
-	for _, key := range []string{"request", "headers"} {
-		if nested, ok := attributes[key].(map[string]any); ok {
-			if value := userAgentFromAttributes(nested); value != "" && value != "unknown" {
-				return value
-			}
-		}
-	}
-	return "unknown"
-}
-
+// stringAttribute reads an attribute as the text the stores classify. It does
+// not trim: AttackActionClass strips padding once, the way the SQL side does.
 func stringAttribute(attributes map[string]any, key string) string {
-	if attributes == nil {
-		return ""
-	}
 	value, ok := attributes[key]
 	if !ok {
 		return ""
 	}
 	switch typed := value.(type) {
 	case string:
-		return strings.TrimSpace(typed)
+		return typed
 	case fmt.Stringer:
-		return strings.TrimSpace(typed.String())
+		return typed.String()
 	default:
-		return strings.TrimSpace(fmt.Sprint(typed))
+		return fmt.Sprint(typed)
 	}
 }
 
+// observabilityRows is how many rows each dataset keeps, most costly first.
+const observabilityRows = 100
+
+// Observability reports every dataset as available: the memory store is its
+// own telemetry storage.
 func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery) (ObservabilityReport, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	report := ObservabilityReport{
-		RuleOverhead:      []RuleOverhead{},
-		HookLatency:       []HookLatency{},
-		AgentOverhead:     []AgentOverhead{},
-		PolicyPerformance: []PolicyPerformance{},
-	}
+	report := NewObservabilityReport()
+	report.RuleOverhead = Dataset[RuleOverhead]{Available: true, Items: s.ruleOverheadItems(query)}
+	report.DetectionLatency.Available = true
+	report.AgentOverhead.Available = true
+	report.PolicyPerformance.Available = true
+
 	hooks := map[string]*latencyAccumulator{}
 	agents := map[string]*performanceAccumulator{}
 	policies := map[string]*performanceAccumulator{}
 	for _, event := range s.events {
-		if event.DeletedAt != nil || !observabilityEventMatches(event, query) {
+		if !query.matches(event.ApplicationID, event.EnvironmentID, event.OccurredAt) {
 			continue
 		}
-		if event.Hook != "" {
-			latency := intAttribute(event.Attributes, "latency_us")
+		if _, ok := event.Attributes["latency_us"]; ok {
 			acc := hooks[event.Hook]
 			if acc == nil {
 				acc = &latencyAccumulator{}
 				hooks[event.Hook] = acc
 			}
-			acc.add(latency)
+			acc.add(intAttribute(event.Attributes, "latency_us"))
 		}
 		if event.Type != "performance" {
 			continue
@@ -183,12 +155,12 @@ func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery)
 		}
 	}
 	for hook, acc := range hooks {
-		report.HookLatency = append(report.HookLatency, HookLatency{
+		report.DetectionLatency.Items = append(report.DetectionLatency.Items, HookLatency{
 			Hook:             hook,
-			Calls:            acc.count,
+			Samples:          acc.count,
 			AverageLatencyUS: acc.average(),
-			P50LatencyUS:     acc.p50(),
-			P95LatencyUS:     acc.p95(),
+			P50LatencyUS:     acc.quantile(0.50),
+			P95LatencyUS:     acc.quantile(0.95),
 			MaxLatencyUS:     acc.max,
 		})
 	}
@@ -200,36 +172,142 @@ func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery)
 			maxAgentCPU = avgCPU
 			hasAgentCPU = true
 		}
-		report.AgentOverhead = append(report.AgentOverhead, AgentOverhead{
+		report.AgentOverhead.Items = append(report.AgentOverhead.Items, AgentOverhead{
 			AgentID:             agentID,
 			Samples:             acc.samples,
 			CPUOverheadPCT:      avgCPU,
 			MemoryOverheadBytes: acc.averageMemory(),
-			HookLatencyP95US:    acc.hookLatency.p95(),
-			RuleEvalP95US:       acc.ruleEval.p95(),
+			HookLatencyP95US:    acc.hookLatency.max,
+			RuleEvalP95US:       acc.ruleEval.max,
 		})
 	}
 	if hasAgentCPU {
 		report.MaxAgentCPUOverheadPCT = &maxAgentCPU
 	}
 	for _, acc := range policies {
-		report.PolicyPerformance = append(report.PolicyPerformance, PolicyPerformance{
+		report.PolicyPerformance.Items = append(report.PolicyPerformance.Items, PolicyPerformance{
 			PolicyID:         acc.policyID,
 			PolicyVersion:    acc.policyVersion,
 			Samples:          acc.samples,
 			CPUOverheadPCT:   acc.averageCPU(),
-			HookLatencyP95US: acc.hookLatency.p95(),
-			RuleEvalP95US:    acc.ruleEval.p95(),
+			HookLatencyP95US: acc.hookLatency.max,
+			RuleEvalP95US:    acc.ruleEval.max,
 		})
 	}
-	sort.Slice(report.HookLatency, func(i, j int) bool { return report.HookLatency[i].P95LatencyUS > report.HookLatency[j].P95LatencyUS })
-	sort.Slice(report.AgentOverhead, func(i, j int) bool {
-		return report.AgentOverhead[i].HookLatencyP95US > report.AgentOverhead[j].HookLatencyP95US
+	latency := report.DetectionLatency.Items
+	sort.Slice(latency, func(i, j int) bool {
+		if latency[i].P95LatencyUS != latency[j].P95LatencyUS {
+			return latency[i].P95LatencyUS > latency[j].P95LatencyUS
+		}
+		return latency[i].Hook < latency[j].Hook
 	})
-	sort.Slice(report.PolicyPerformance, func(i, j int) bool {
-		return report.PolicyPerformance[i].HookLatencyP95US > report.PolicyPerformance[j].HookLatencyP95US
+	agentRows := report.AgentOverhead.Items
+	sort.Slice(agentRows, func(i, j int) bool {
+		if agentRows[i].HookLatencyP95US != agentRows[j].HookLatencyP95US {
+			return agentRows[i].HookLatencyP95US > agentRows[j].HookLatencyP95US
+		}
+		return agentRows[i].AgentID < agentRows[j].AgentID
 	})
+	policyRows := report.PolicyPerformance.Items
+	sort.Slice(policyRows, func(i, j int) bool {
+		if policyRows[i].HookLatencyP95US != policyRows[j].HookLatencyP95US {
+			return policyRows[i].HookLatencyP95US > policyRows[j].HookLatencyP95US
+		}
+		if policyRows[i].PolicyID != policyRows[j].PolicyID {
+			return policyRows[i].PolicyID < policyRows[j].PolicyID
+		}
+		return policyRows[i].PolicyVersion < policyRows[j].PolicyVersion
+	})
+	report.DetectionLatency.Items = truncateRows(latency)
+	report.AgentOverhead.Items = truncateRows(agentRows)
+	report.PolicyPerformance.Items = truncateRows(policyRows)
 	return report, nil
+}
+
+func truncateRows[T any](rows []T) []T {
+	if len(rows) > observabilityRows {
+		return rows[:observabilityRows]
+	}
+	return rows
+}
+
+// ruleOverheadItems sums the samples of the query per algorithm, hook and
+// policy attribution, as the ClickHouse rollups do.
+func (s *MemoryStore) ruleOverheadItems(query ObservabilityQuery) []RuleOverhead {
+	type key struct {
+		policyID, ruleID, hook string
+		policyVersion          uint32
+	}
+	type sum struct{ executions, blocked, totalNS, maxNS uint64 }
+	sums := map[key]*sum{}
+	for _, sample := range s.ruleOverhead {
+		if !query.matches(sample.ApplicationID, sample.EnvironmentID, sample.BucketStart) {
+			continue
+		}
+		k := key{sample.PolicyID, sample.RuleID, sample.Hook, sample.PolicyVersion}
+		total := sums[k]
+		if total == nil {
+			total = &sum{}
+			sums[k] = total
+		}
+		total.executions += sample.Executions
+		total.blocked += sample.Blocked
+		total.totalNS += sample.TotalNS
+		total.maxNS = max(total.maxNS, sample.MaxNS)
+	}
+	items := make([]RuleOverhead, 0, len(sums))
+	for k, total := range sums {
+		item := RuleOverhead{
+			Hook:          k.hook,
+			Algorithm:     k.ruleID,
+			PolicyID:      k.policyID,
+			PolicyVersion: int(k.policyVersion),
+			Executions:    int(total.executions),
+			Blocked:       int(total.blocked),
+			MaxLatencyUS:  int(total.maxNS / 1000),
+		}
+		if total.executions > 0 {
+			item.AverageLatencyUS = float64(total.totalNS) / float64(total.executions) / 1000
+		}
+		if policy, ok := s.policies[k.policyID]; ok && k.policyID != "" && (policy.ApplicationID == "" || query.Scope.Allows(policy.ApplicationID)) {
+			item.PolicyName = policy.Name
+		}
+		items = append(items, item)
+	}
+	sortRuleOverhead(items)
+	return truncateRows(items)
+}
+
+// sortRuleOverhead puts the costliest rule first.
+func sortRuleOverhead(items []RuleOverhead) {
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		switch {
+		case a.AverageLatencyUS != b.AverageLatencyUS:
+			return a.AverageLatencyUS > b.AverageLatencyUS
+		case a.MaxLatencyUS != b.MaxLatencyUS:
+			return a.MaxLatencyUS > b.MaxLatencyUS
+		case a.Algorithm != b.Algorithm:
+			return a.Algorithm < b.Algorithm
+		case a.Hook != b.Hook:
+			return a.Hook < b.Hook
+		case a.PolicyID != b.PolicyID:
+			return a.PolicyID < b.PolicyID
+		}
+		return a.PolicyVersion < b.PolicyVersion
+	})
+}
+
+// matches reports whether a record of the given application, environment and
+// time belongs to the query's window [From, To). Records keep whole
+// milliseconds, as the ClickHouse tables do, and are compared with the window's
+// bounds as given.
+func (q ObservabilityQuery) matches(applicationID, environmentID string, at time.Time) bool {
+	if !q.Scope.Matches(applicationID, q.ApplicationID) || (q.EnvironmentID != "" && q.EnvironmentID != environmentID) {
+		return false
+	}
+	at = at.Truncate(time.Millisecond)
+	return (q.From.IsZero() || !at.Before(q.From)) && (q.To.IsZero() || at.Before(q.To))
 }
 
 type latencyAccumulator struct {
@@ -258,22 +336,26 @@ func (a *latencyAccumulator) average() float64 {
 	return float64(a.total) / float64(a.count)
 }
 
-func (a *latencyAccumulator) p95() int {
-	return a.quantile(0.95)
-}
-
-func (a *latencyAccumulator) p50() int {
-	return a.quantile(0.50)
-}
-
-func (a *latencyAccumulator) quantile(q float64) int {
-	if len(a.values) == 0 {
+// quantile follows ClickHouse's quantile(), which is exact up to 8192 samples:
+// it interpolates linearly between the two samples around position
+// level*(n-1) and the caller truncates to an integer. Keeping the arithmetic
+// identical keeps the stores' answers identical; the explicit conversions stop
+// the compiler from fusing the multiplications on platforms that could.
+func (a *latencyAccumulator) quantile(level float64) int {
+	n := len(a.values)
+	if n == 0 {
 		return 0
 	}
-	values := append([]int(nil), a.values...)
-	sort.Ints(values)
-	index := int(float64(len(values)-1) * q)
-	return values[index]
+	values := slices.Clone(a.values)
+	slices.Sort(values)
+	position := math.Max(0, math.Min(float64(n-1), level*float64(n-1)))
+	left := int(position)
+	if left+1 == n {
+		return values[left]
+	}
+	leftWeight := float64(left+1) - position
+	rightWeight := position - float64(left)
+	return int(float64(float64(values[left])*leftWeight) + float64(float64(values[left+1])*rightWeight))
 }
 
 type performanceAccumulator struct {
@@ -308,27 +390,10 @@ func (a *performanceAccumulator) averageMemory() int64 {
 	return a.memoryTotal / int64(a.samples)
 }
 
-func observabilityEventMatches(event SecurityEvent, query ObservabilityQuery) bool {
-	if !query.Scope.Matches(event.ApplicationID, query.ApplicationID) {
-		return false
-	}
-	if query.PolicyID != "" && event.PolicyID != query.PolicyID {
-		return false
-	}
-	return true
-}
-
+// intAttribute reads a latency as a whole number, saturating where int is
+// narrower than the value, as ClickHouse's rows are when they are read.
 func intAttribute(attributes map[string]any, key string) int {
-	value := int64Attribute(attributes, key)
-	// Observability metrics are portable 32-bit values. Keeping the explicit
-	// bounds here avoids architecture-dependent narrowing from int64 to int.
-	if value > 2147483647 {
-		return 2147483647
-	}
-	if value < -2147483648 {
-		return -2147483648
-	}
-	return int(value)
+	return int(max(min(int64Attribute(attributes, key), math.MaxInt), math.MinInt))
 }
 
 func int64Attribute(attributes map[string]any, key string) int64 {
