@@ -119,7 +119,11 @@ function LatencyTable({ items }: { items: HookLatency[] | undefined }) {
   const rows = items?.toSorted((a, b) => b.p95_latency_us - a.p95_latency_us);
   const max = largest(rows ?? [], (row) => row.p95_latency_us);
   const columns: Column<HookLatency>[] = [
-    { id: "hook", header: t.observability.hook, cell: (row) => <span className={mono}>{row.hook}</span> },
+    {
+      id: "hook",
+      header: t.observability.hook,
+      cell: (row) => (row.hook ? <span className={mono}>{row.hook}</span> : <span className="text-fg-muted">{t.observability.noHook}</span>),
+    },
     {
       id: "samples",
       header: t.observability.samples,

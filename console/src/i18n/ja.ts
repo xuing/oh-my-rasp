@@ -357,6 +357,7 @@ export const ja: Catalog = {
     policyPerformance: "ポリシーバージョン別のオーバーヘッド",
     performanceHint: "エージェントが送るパフォーマンスサンプルから。",
     hook: "フック",
+    noHook: "フック未報告",
     algorithm: "アルゴリズム",
     instance: "インスタンス",
     policy: "ポリシー",

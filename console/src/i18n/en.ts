@@ -355,6 +355,7 @@ export const en = {
     policyPerformance: "Overhead by policy version",
     performanceHint: "From performance samples sent by agents.",
     hook: "Hook",
+    noHook: "No hook reported",
     algorithm: "Algorithm",
     instance: "Instance",
     policy: "Policy",

@@ -356,6 +356,7 @@ export const zh: Catalog = {
     policyPerformance: "按策略版本的开销",
     performanceHint: "来自探针发送的性能采样。",
     hook: "钩子",
+    noHook: "未报告钩子",
     algorithm: "算法",
     instance: "实例",
     policy: "策略",
