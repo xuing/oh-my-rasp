@@ -8,16 +8,18 @@ import (
 )
 
 // resourceOwnerQueries read the owning application of resources by primary
-// key, limited to the store's organization ($2).
+// key, limited to the store's organization ($2). Environments, agents and
+// alert rules of a deleted application are gone, as in the memory store;
+// its events stay resolvable in the recycle bin.
 var resourceOwnerQueries = map[control.ResourceKind]string{
 	control.ResourceEnvironment: `
 		SELECT e.id, e.application_id
 		FROM environments e JOIN applications a ON a.id = e.application_id
-		WHERE e.id = ANY($1::text[]) AND a.organization_id = $2`,
+		WHERE e.id = ANY($1::text[]) AND a.organization_id = $2 AND a.deleted_at IS NULL`,
 	control.ResourceAgent: `
 		SELECT g.id, g.application_id
 		FROM agents g JOIN applications a ON a.id = g.application_id
-		WHERE g.id = ANY($1::text[]) AND a.organization_id = $2`,
+		WHERE g.id = ANY($1::text[]) AND a.organization_id = $2 AND a.deleted_at IS NULL`,
 	control.ResourceEvent: `
 		SELECT e.id, e.application_id
 		FROM event_ingest_outbox e JOIN applications a ON a.id = e.application_id
@@ -27,9 +29,10 @@ var resourceOwnerQueries = map[control.ResourceKind]string{
 		FROM policies
 		WHERE id = ANY($1::text[]) AND organization_id = $2`,
 	control.ResourceAlertRule: `
-		SELECT id, COALESCE(application_id, '')
-		FROM alert_rules
-		WHERE id = ANY($1::text[]) AND organization_id = $2`,
+		SELECT r.id, COALESCE(r.application_id, '')
+		FROM alert_rules r LEFT JOIN applications a ON a.id = r.application_id
+		WHERE r.id = ANY($1::text[]) AND r.organization_id = $2
+			AND (r.application_id IS NULL OR a.deleted_at IS NULL)`,
 }
 
 // ResourceOwners implements control.Store.

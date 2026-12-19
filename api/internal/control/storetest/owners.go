@@ -75,4 +75,28 @@ func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, actorID strin
 	if _, err := store.ResourceOwners(ctx, control.ResourceKind("user"), []string{actorID}); err == nil {
 		t.Fatal("an unknown resource kind must be an error, not an empty answer")
 	}
+
+	// A deleted application's environments, agents and alert rules are gone;
+	// its events stay resolvable in the recycle bin.
+	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
+		t.Fatalf("delete application: %v", err)
+	}
+	for _, tc := range []struct {
+		kind control.ResourceKind
+		ids  []string
+		want map[string]string
+	}{
+		{control.ResourceEnvironment, []string{env.ID}, map[string]string{}},
+		{control.ResourceAgent, []string{agent.ID}, map[string]string{}},
+		{control.ResourceAlertRule, []string{appRule.ID, orgRule.ID}, map[string]string{orgRule.ID: ""}},
+		{control.ResourceEvent, []string{event.ID}, map[string]string{event.ID: app.ID}},
+	} {
+		got, err := store.ResourceOwners(ctx, tc.kind, tc.ids)
+		if err != nil {
+			t.Fatalf("%s %v after delete: %v", tc.kind, tc.ids, err)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s %v after delete: expected %v, got %v", tc.kind, tc.ids, tc.want, got)
+		}
+	}
 }
