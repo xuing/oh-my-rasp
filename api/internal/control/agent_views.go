@@ -274,18 +274,23 @@ func connectivityRank(connectivity string) int {
 	return 1
 }
 
-// AgentSearchTerm is a search as stores match it: trimmed, and lower-cased
-// by Go's Unicode rules.
+// AgentSearchTerm is a search as stores match it: trimmed and case-folded.
 func AgentSearchTerm(search string) string {
-	return strings.ToLower(strings.TrimSpace(search))
+	return foldCase(strings.TrimSpace(search))
 }
 
 // AgentSearchKey is the text a search term must occur in: the agent's
-// hostname, alias and id, lower-cased by Go's Unicode rules and joined by
-// newlines. Stores write it with the agent, so the database matches the
-// same text Go would, whatever its locale.
+// hostname, alias and id, case-folded and joined by newlines. Stores write it
+// with the agent, so the database matches the same text Go would, whatever
+// its locale.
 func AgentSearchKey(agent Agent) string {
-	return strings.ToLower(agent.Hostname + "\n" + agent.Alias + "\n" + agent.ID)
+	return foldCase(agent.Hostname + "\n" + agent.Alias + "\n" + agent.ID)
+}
+
+// foldCase folds by Go's Unicode rules through the upper case, so letters
+// with more than one lower case form, as the final sigma, match each other.
+func foldCase(text string) string {
+	return strings.ToLower(strings.ToUpper(text))
 }
 
 // AgentSortKey orders agent views by display name: the display name

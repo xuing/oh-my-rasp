@@ -33,6 +33,7 @@ func AgentSearchAndOrderFollowGo(t *testing.T, store control.Store, actorID stri
 		"%":           {"cache-3"},
 		"0% c":        {"cache-3"},
 		"σισυφοσ":     {"ΣΙΣΥΦΟΣ-4"},
+		"σισυφος":     {"ΣΙΣΥΦΟΣ-4"},
 		"WEB":         {"web-1", "web_1"},
 		"no such one": {},
 	} {
