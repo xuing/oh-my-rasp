@@ -56,7 +56,6 @@ const (
 	MinPasswordLength = 8
 	// MaxPasswordBytes is bcrypt's limit: it ignores, and Go refuses, more.
 	MaxPasswordBytes = 72
-	maxEmailLength   = 254
 	maxUserNameRunes = 120
 	maxSearchLength  = 200
 )
@@ -73,20 +72,13 @@ func ValidatePassword(path string, password string) []FieldError {
 	return nil
 }
 
-// Normalize validates the user and returns it with the email lower-cased, the
-// name trimmed, roles ordered and the access resolved: administrators always
-// see every application (Access.Scope is nil for them).
+// Normalize validates the user and returns it with the email as its account
+// key (NormalizeAccountEmail), the name trimmed, roles ordered and the access
+// resolved: administrators always see every application (Access.Scope is nil
+// for them).
 func (u NewUser) Normalize() (NewUser, error) {
-	var fields []FieldError
-	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
-	switch {
-	case u.Email == "":
-		fields = append(fields, FieldError{Path: "/email", Code: FieldRequired, Message: "is required"})
-	case len(u.Email) > maxEmailLength:
-		fields = append(fields, FieldError{Path: "/email", Code: FieldTooLong, Message: "must be at most 254 characters"})
-	case !strings.Contains(u.Email, "@") || !plainText(u.Email):
-		fields = append(fields, FieldError{Path: "/email", Code: FieldInvalidFormat, Message: "must be an email address"})
-	}
+	email, fields := normalizeAccountEmail(u.Email)
+	u.Email = email
 	name, nameFields := normalizeUserName(u.Name)
 	u.Name, fields = name, append(fields, nameFields...)
 	fields = append(fields, ValidatePassword("/password", u.Password)...)
@@ -333,7 +325,7 @@ var (
 // bcrypt reads 72 bytes at most, so a longer value would match a stored one it
 // only begins like; it never matches.
 func CurrentPasswordMatches(hash string, presented string) bool {
-	return len(presented) <= MaxPasswordBytes && verifyMemoryPassword(hash, presented)
+	return len(presented) <= MaxPasswordBytes && bcryptPasswordCheck(hash, presented)
 }
 
 // WrongCurrentPassword is the field error for a failed re-authentication. It
@@ -401,7 +393,7 @@ func (s *MemoryStore) CreateUser(_ context.Context, actor Actor, input NewUser) 
 		return User{}, err
 	}
 	for _, existing := range s.users {
-		if strings.EqualFold(existing.Email, input.Email) {
+		if existing.Email == input.Email {
 			return User{}, ErrUserEmailTaken
 		}
 	}
