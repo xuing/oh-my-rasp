@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,31 +28,6 @@ type AlertHarness struct {
 	// StoreEarlierRule stores an enabled rule as an earlier version did, its
 	// condition unchecked, and returns its ID.
 	StoreEarlierRule func(t *testing.T, rule control.AlertRule) string
-}
-
-// Clock is a store clock for tests. It moves when told to, and by a
-// microsecond at every reading, so what a test creates one after another is
-// ordered by creation time.
-type Clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func NewClock() *Clock {
-	return &Clock{now: time.Now().UTC().Truncate(time.Microsecond)}
-}
-
-func (c *Clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(time.Microsecond)
-	return c.now
-}
-
-func (c *Clock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
 }
 
 // AlertScenarios are the alert rule and delivery scenarios every store passes.

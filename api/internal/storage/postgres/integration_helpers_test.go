@@ -123,18 +123,3 @@ func inOrganization(t *testing.T, store *Store, organizationID string) *Store {
 	other.organizationID = organizationID
 	return &other
 }
-
-// openScratchStore is openSeededStore on a schema of its own: the test sees
-// only what it creates and leaves nothing behind for other tests to read.
-func openScratchStore(t *testing.T) (*Store, string) {
-	t.Helper()
-	store := NewStore(openScratchDB(t), time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
-	if err := store.EnsureSeedData(t.Context()); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	session, _, err := store.Login(t.Context(), "admin@ohmyrasp.local", integrationAdminPassword)
-	if err != nil {
-		t.Fatalf("login admin: %v", err)
-	}
-	return store, session.UserID
-}

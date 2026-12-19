@@ -39,17 +39,28 @@ func NewUser(t *testing.T, store control.Store, admin control.Actor, roles []con
 // InitialPassword is the password NewUser sets.
 const InitialPassword = "initial-password"
 
-// Clock is a settable clock for stores built with one.
+// Clock is a store clock for tests that moves when told to. A still clock
+// reads the same time until then; a ticking one also moves by a microsecond
+// at every reading, the precision Postgres keeps, so what a test creates one
+// after another is ordered by creation time.
 type Clock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu   sync.Mutex
+	now  time.Time
+	tick time.Duration
 }
 
+// NewClock is a still clock at at.
 func NewClock(at time.Time) *Clock { return &Clock{now: at} }
+
+// NewTickingClock is a ticking clock that starts at the current time.
+func NewTickingClock() *Clock {
+	return &Clock{now: time.Now().UTC().Truncate(time.Microsecond), tick: time.Microsecond}
+}
 
 func (c *Clock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.now = c.now.Add(c.tick)
 	return c.now
 }
 
@@ -57,6 +68,12 @@ func (c *Clock) Set(at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = at
+}
+
+func (c *Clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
 }
 
 func viewerRoles() []control.Role { return []control.Role{control.RoleViewer} }

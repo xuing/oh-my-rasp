@@ -359,7 +359,7 @@ func TestMemoryStoreLastSeenNeverGoesBack(t *testing.T) {
 func TestMemoryStoreAlertRulesAndDeliveries(t *testing.T) {
 	for name, check := range storetest.AlertScenarios {
 		t.Run(name, func(t *testing.T) {
-			clock := storetest.NewClock()
+			clock := storetest.NewTickingClock()
 			store := control.NewMemoryStore(clock.Now)
 			check(t, storetest.AlertHarness{
 				Store:  store,

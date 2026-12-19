@@ -378,9 +378,9 @@ func TestPostgresStatusConstraintMeansWhatGoMeans(t *testing.T) {
 func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 	for name, check := range storetest.AlertScenarios {
 		t.Run(name, func(t *testing.T) {
-			store, adminID := openScratchStore(t)
-			store.now = storetest.NewClock().Now
-			check(t, storetest.AlertHarness{Store: store, Actor: adminID, Elapse: func(t *testing.T, d time.Duration) {
+			store, admin := openScratchStore(t)
+			store.now = storetest.NewTickingClock().Now
+			check(t, storetest.AlertHarness{Store: store, Actor: admin.UserID, Elapse: func(t *testing.T, d time.Duration) {
 				t.Helper()
 				if _, err := store.db.ExecContext(t.Context(), `
 					UPDATE alert_deliveries
