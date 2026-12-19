@@ -1,7 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { Search, Server, Trash2 } from "lucide-react";
-import { useState } from "react";
 import { deleteAgentsMutation, listAgentsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { Agent } from "@/api/gen/types.gen";
 import { zAgentPolicyStatus, zAgentVersionStatus } from "@/api/gen/zod.gen";
@@ -11,7 +10,7 @@ import { useAppScope } from "@/shell/app-scope";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/controls";
-import { type Column, DataTable, useSelection } from "@/ui/data-table";
+import { type Column, DataTable, useSelection, useSelectionConfirm } from "@/ui/data-table";
 import { ConfirmDialog } from "@/ui/dialog";
 import { FacetFilter } from "@/ui/facet-filter";
 import { Page, PageHeader, Panel } from "@/ui/page";
@@ -26,7 +25,6 @@ import { ConnectInstance } from "../applications/connect-instance";
 import { AgentSheet } from "./agent-sheet";
 import { AgentStatus, EffectivePolicyCell, VersionStatusBadge } from "./presentation";
 import { hasFilters, type InstancesSearch } from "./search";
-import { useLastShown } from "@/ui/overlay";
 
 const route = getRouteApi("/_app/apps/$appId/instances");
 const limit = 50;
@@ -58,8 +56,6 @@ export function InstancesPage() {
   });
 
   const { selection, ids, clear, overflowed } = useSelection(query.data?.items, (agent) => agent.id, idListMax, filters);
-  const [removing, setRemoving] = useState<string[] | null>(null);
-  const removingShown = useLastShown(removing);
   const remove = useAction(
     {
       ...deleteAgentsMutation(),
@@ -70,6 +66,7 @@ export function InstancesPage() {
     },
     "inline",
   );
+  const removing = useSelectionConfirm(ids, remove.isPending);
 
   const environmentName = (id: string) => app.environments.find((environment) => environment.id === id)?.name ?? id;
   const columns: Column<Agent>[] = [
@@ -169,7 +166,7 @@ export function InstancesPage() {
             {canManage && ids.length > 0 ? (
               <div className="ml-auto flex items-center gap-2">
                 <span className="text-sm text-fg-muted">{overflowed ? t.common.selectedAtMost(ids.length) : t.common.selected(ids.length)}</span>
-                <Button size="sm" variant="danger" onClick={() => setRemoving(ids)}>
+                <Button size="sm" variant="danger" onClick={removing.open}>
                   <Trash2 />
                   {t.instances.delete}
                 </Button>
@@ -212,12 +209,12 @@ export function InstancesPage() {
       )}
       <AgentSheet agentId={search.agent} onClose={() => navigate({ search: (previous) => ({ ...previous, agent: undefined }), replace: true })} />
       <ConfirmDialog
-        open={removing !== null}
-        onOpenChange={(open) => !open && setRemoving(null)}
-        title={t.instances.deleteTitle(removingShown?.length ?? 0)}
+        open={removing.ids !== null}
+        onOpenChange={(open) => !open && removing.close()}
+        title={t.instances.deleteTitle(removing.shown.length)}
         description={t.instances.deleteBody}
         confirmLabel={t.instances.delete}
-        onConfirm={() => remove.runAsync({ body: { ids: removing ?? [] } })}
+        onConfirm={() => (removing.ids ? remove.runAsync({ body: { ids: [...removing.ids] } }) : Promise.resolve())}
       />
     </Page>
   );

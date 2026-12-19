@@ -6,6 +6,7 @@ import { type MouseEvent, type ReactNode, useState } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { Checkbox } from "./controls";
+import { useLastShown } from "./overlay";
 import { Skeleton } from "./states";
 
 export type Column<T> = {
@@ -25,19 +26,36 @@ type Selection = { selected: ReadonlySet<string>; onChange: (next: Set<string>) 
 
 /**
  * Row selection for a DataTable, belonging to one query: a filter, page or scope change (a new `query`) starts it
- * empty, so nothing comes back selected when a filter is cleared. A row the query stops returning drops out, so a bulk
- * action reaches only what the operator sees, and at most `max` rows, what one request accepts.
+ * empty, so nothing comes back selected when a filter is cleared. A row the query stops returning leaves it for good,
+ * so it does not come back selected if a later refresh returns it, and a bulk action reaches only what the operator
+ * sees selected, at most `max` rows, what one request accepts.
  */
 export function useSelection<T>(rows: readonly T[] | undefined, getRowId: (row: T) => string, max: number, query: unknown) {
   const key = JSON.stringify(query) ?? "";
   const [state, setState] = useState<{ key: string; chosen: ReadonlySet<string>; overflowed: boolean }>(() => ({ key, chosen: new Set(), overflowed: false }));
-  const current = state.key === key ? state : { key, chosen: new Set<string>(), overflowed: false };
+  const fresh = state.key === key ? state : { key, chosen: new Set<string>(), overflowed: false };
+  const present = rows === undefined ? fresh.chosen : new Set(rows.map(getRowId).filter((id) => fresh.chosen.has(id)));
+  const current = present.size === fresh.chosen.size ? fresh : { ...fresh, chosen: present };
   if (current !== state) setState(current);
-  const selected: ReadonlySet<string> = new Set((rows ?? []).map(getRowId).filter((id) => current.chosen.has(id)));
+  const selected: ReadonlySet<string> = rows === undefined ? new Set() : current.chosen;
   const onChange = (next: Set<string>) => setState({ key, chosen: new Set([...next].slice(0, max)), overflowed: next.size > max });
   const clear = () => onChange(new Set());
   return { selection: { selected, onChange }, ids: [...selected], clear, overflowed: current.overflowed };
 }
+
+/**
+ * A confirmation of an action on the selection, holding the ids it opened for. It stays open only while the selection is
+ * still exactly those rows, or while its own action runs: a filter change, Back, or a refresh that drops a selected row
+ * cancels it, so it never acts on rows the operator no longer sees selected. `shown` keeps the last ids while it closes.
+ */
+export function useSelectionConfirm(ids: readonly string[], running: boolean) {
+  const [held, setHeld] = useState<readonly string[] | null>(null);
+  const current = held === null || running || sameMembers(held, ids) ? held : null;
+  if (current !== held) setHeld(current);
+  return { ids: current, shown: useLastShown(current) ?? [], open: () => setHeld(ids), close: () => setHeld(null) };
+}
+
+const sameMembers = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
 
 /**
  * How a row opens: a URL (a page, or a sheet kept in the search params) or, for state the URL does not hold, a

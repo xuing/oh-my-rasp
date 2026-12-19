@@ -1,4 +1,6 @@
-import { expect, t, test } from "./fixtures";
+import type { AgentList } from "../src/api/gen/types.gen";
+import { zListAgentsResponse } from "../src/api/gen/zod.gen";
+import { contract, expect, refetchInBackground, t, test } from "./fixtures";
 
 test("the seeded host is listed online with its version and policy", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/instances`);
@@ -62,4 +64,39 @@ test("an environment the application does not have is not found, never the whole
   await page.goto(`/apps/${seed.application.id}/instances?env=${seed.tag}-missing`);
   await expect(page.getByText(t.notFound.title)).toBeVisible();
   await expect(page.getByRole("table")).toHaveCount(0);
+});
+
+test("a removal confirmed for selected instances is withdrawn when a refresh drops one, and the row does not come back selected", async ({ page, seed }) => {
+  // The list answers with the seeded instance and a copy of it under another id, until the copy is dropped.
+  const ghostName = `${seed.tag} ghost`;
+  let withGhost = true;
+  await page.route(/\/api\/v1\/agents\?/, async (route) => {
+    const response = await route.fetch();
+    const list = (await response.json()) as AgentList;
+    const [first] = list.items;
+    const items = withGhost && first ? [...list.items, { ...first, id: `${first.id}-ghost`, display_name: ghostName }] : list.items;
+    await route.fulfill({ response, json: contract(zListAgentsResponse, { items, total: items.length }) });
+  });
+  const removals: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/agents/batch-delete") removals.push(request.url());
+  });
+  await page.clock.install();
+  await page.goto(`/apps/${seed.application.id}/instances`);
+  const ghost = page.getByRole("row").filter({ hasText: ghostName });
+  await ghost.getByRole("checkbox").check();
+  await page.getByRole("button", { name: t.instances.delete, exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: t.instances.deleteTitle(1) });
+  await expect(confirm).toBeVisible();
+
+  withGhost = false;
+  await refetchInBackground(page);
+  await expect(ghost).toHaveCount(0);
+  await expect(confirm).toBeHidden();
+  expect(removals).toEqual([]);
+
+  withGhost = true;
+  await refetchInBackground(page);
+  await expect(ghost.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByRole("button", { name: t.instances.delete, exact: true })).toHaveCount(0);
 });

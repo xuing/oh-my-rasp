@@ -24,7 +24,7 @@ import { LoadMore } from "@/ui/load-more";
 import { fromLocalInput, timeRangeLabel, timeRanges, toLocalInput, useAnchoredRange } from "@/lib/time-range";
 import { useAppScope } from "@/shell/app-scope";
 import { Button } from "@/ui/button";
-import { type Column, DataTable, useSelection } from "@/ui/data-table";
+import { type Column, DataTable, useSelection, useSelectionConfirm } from "@/ui/data-table";
 import { ConfirmDialog } from "@/ui/dialog";
 import { FacetFilter, FilterChip, PickFilter } from "@/ui/facet-filter";
 import { Input } from "@/ui/input";
@@ -39,7 +39,6 @@ import { idListMax } from "@/api/limits";
 import { ActionBadge, detectionSite, eventActions, eventSeverities, eventTypes, SeverityBadge } from "../events/presentation";
 import { EventSheet } from "./event-sheet";
 import { clearedFilters, eventFilters, hasFilters, type ThreatsSearch } from "./search";
-import { useLastShown } from "@/ui/overlay";
 
 const route = getRouteApi("/_app/apps/$appId/threats");
 
@@ -98,8 +97,6 @@ export function ThreatsPage() {
   const hooks = useQuery(listPolicyAlgorithmsOptions());
 
   const { selection, ids, clear, overflowed } = useSelection(rows, (event) => event.id, idListMax, filters);
-  const [purging, setPurging] = useState<string[] | null>(null);
-  const purgingShown = useLastShown(purging);
   const settle = (message: string) => {
     toast.success(message);
     clear();
@@ -116,6 +113,7 @@ export function ThreatsPage() {
     "toast",
   );
   const purge = useAction({ ...purgeEventsMutation(), onSuccess: (report) => settle(t.threats.purged(report.ids.length)) }, "inline");
+  const purging = useSelectionConfirm(ids, purge.isPending);
 
   const type = countsOf(facets.data?.by_type);
   const severity = countsOf(facets.data?.by_severity);
@@ -180,7 +178,7 @@ export function ThreatsPage() {
             <ArchiveRestore />
             {t.threats.restore}
           </Button>
-          <Button size="sm" variant="danger" onClick={() => setPurging(ids)}>
+          <Button size="sm" variant="danger" onClick={purging.open}>
             <Trash2 />
             {t.threats.purge}
           </Button>
@@ -353,12 +351,12 @@ export function ThreatsPage() {
 
       <EventSheet eventId={search.event} onClose={() => void navigate({ search: (previous) => ({ ...previous, event: undefined }), replace: true })} />
       <ConfirmDialog
-        open={purging !== null}
-        onOpenChange={(open) => !open && setPurging(null)}
-        title={t.threats.purgeTitle(purgingShown?.length ?? 0)}
+        open={purging.ids !== null}
+        onOpenChange={(open) => !open && purging.close()}
+        title={t.threats.purgeTitle(purging.shown.length)}
         description={t.threats.purgeBody}
         confirmLabel={t.threats.purge}
-        onConfirm={() => purge.runAsync({ body: { ids: purging ?? [] } })}
+        onConfirm={() => (purging.ids ? purge.runAsync({ body: { ids: [...purging.ids] } }) : Promise.resolve())}
       />
     </Page>
   );
