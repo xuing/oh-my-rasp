@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -306,7 +306,7 @@ func openAPIAlertDelivery(delivery control.AlertDelivery, access alertTargetAcce
 		result.AlertRuleId = &delivery.AlertRuleID
 	}
 	if delivery.LastError != "" {
-		if access.mayRead(delivery.LastError, delivery.RuleApplicationID) {
+		if access.mayReadError(delivery) {
 			result.LastError = &delivery.LastError
 		} else {
 			withheld := true
@@ -344,17 +344,21 @@ func (a alertTargetAccess) target(target string, ruleApplicationID string) strin
 	return redactWebhookTarget(target)
 }
 
-// mayRead reports whether the caller may read a delivery's error. Errors name
-// the target by scheme and host only, but one recorded by an earlier version
-// can hold the whole target URL, so a caller who may not see the target reads
-// no error that holds anything like a URL, plain or percent-encoded.
-func (a alertTargetAccess) mayRead(lastError string, ruleApplicationID string) bool {
-	if a.full(ruleApplicationID) {
-		return true
-	}
-	lower := strings.ToLower(lastError)
-	return !strings.Contains(lower, "://") && !strings.Contains(lower, "%3a%2f%2f")
+// mayReadError reports whether the caller may read a delivery's error. This
+// version's worker names the target by scheme and host only. An error an
+// earlier version recorded can hold the whole target URL, in any spelling, so
+// a caller who may not see the target reads one only if it is a fixed text of
+// historicalPlainDeliveryError.
+func (a alertTargetAccess) mayReadError(delivery control.AlertDelivery) bool {
+	return a.full(delivery.RuleApplicationID) || delivery.LastErrorSanitized || historicalPlainDeliveryError.MatchString(delivery.LastError)
 }
+
+// historicalPlainDeliveryError matches the only errors released workers
+// (fce58a15 to 47750d5e) recorded that hold nothing of the target: the fixed
+// texts of an HTTP status, a refused redirect and an unusable target. Every
+// other error they recorded quotes the target's URL, host, address or scheme,
+// so none of those can match.
+var historicalPlainDeliveryError = regexp.MustCompile(`^(?:webhook returned HTTP \d{1,3}|webhook redirect blocked \(HTTP 3\d\d\)|alert target must be an http or https webhook URL)$`)
 
 func redactWebhookTarget(target string) string {
 	parsed, err := url.Parse(target)

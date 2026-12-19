@@ -422,6 +422,10 @@ type AlertDelivery struct {
 	RuleApplicationID string `json:"-"`
 	// RuleActivation is the rule's activation when it queued the delivery.
 	RuleActivation int64 `json:"-"`
+	// LastErrorSanitized is set when the delivery worker of this version
+	// worded LastError, naming the target by scheme and host only. An error
+	// recorded by an earlier version, unset here, can hold the whole URL.
+	LastErrorSanitized bool `json:"-"`
 }
 
 // AlertDeliveryQuery lists deliveries newest first. After, when set, resumes

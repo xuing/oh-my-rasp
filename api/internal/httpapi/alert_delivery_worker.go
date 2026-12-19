@@ -185,18 +185,21 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 }
 
 // deliver sends one delivery and returns its outcome for the store: the
-// status, the error to record, and for a retry how long to wait.
+// status, the error to record, and for a retry how long to wait. The error is
+// recorded as sanitized and shown to readers who may not see the target, so
+// it is only ever a fixed text or a webhookError's reason.
 func (w *AlertDeliveryWorker) deliver(ctx context.Context, delivery control.AlertDelivery) (string, string, time.Duration) {
 	target := strings.TrimSpace(delivery.Target)
 	parsed, err := url.Parse(target)
-	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 		return "failed", "alert target must be an http or https webhook URL", 0
 	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "failed", fmt.Sprintf("unsupported alert target scheme %q", parsed.Scheme), 0
-	}
 	if _, err := w.post(ctx, target, webhookPayload(delivery)); err != nil {
-		reason := err.Error()
+		reason := "the request failed"
+		var failure *webhookError
+		if errors.As(err, &failure) {
+			reason = failure.reason
+		}
 		if isPermanentDeliveryError(err) {
 			return "failed", reason, 0
 		}

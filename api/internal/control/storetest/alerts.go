@@ -65,6 +65,7 @@ var AlertScenarios = map[string]func(*testing.T, AlertHarness){
 	"the last delivery shows only what the caller sees":         AlertLastDeliveryShowsOnlyWhatTheCallerMaySee,
 	"an ingest after its application's delete queues nothing":   AlertIngestAfterItsApplicationWasDeletedQueuesNothing,
 	"a send claimed before its application's delete is refused": AlertSendClaimedBeforeItsApplicationWasDeletedIsRefused,
+	"a completion records the worker's error as sanitized":      AlertCompletionRecordsTheWorkersErrorAsSanitized,
 	"cleaning one application keeps another's deliveries":       AlertCleanupOfOneApplicationKeepsAnothersDeliveries,
 
 	"dispatch refuses what cancellation took":                        AlertDispatchRefusesWhatCancellationTook,

@@ -3345,8 +3345,8 @@ components:
         status:
           $ref: "#/components/schemas/AlertDeliveryStatus"
         attempts: {type: integer}
-        last_error: {type: string, description: "The reason of the latest failed attempt, which names the target by scheme and host only. One recorded by an earlier version can hold the whole target URL; callers who may not see the full target then get no last_error and last_error_withheld instead."}
-        last_error_withheld: {type: boolean, description: "True when the delivery has an error that is left out because it may hold the target's URL, which the caller may not see"}
+        last_error: {type: string, description: "The reason of the latest failed attempt, which names the target by scheme and host only, and never the address a blocked target resolved to. One recorded by an earlier version can hold the whole target URL; callers who may not see the full target then get no last_error and last_error_withheld instead, unless it is one of that version's plain texts, such as webhook returned HTTP 500."}
+        last_error_withheld: {type: boolean, description: "True when the delivery has an error, recorded by an earlier version, that is left out because it may hold the target's URL, which the caller may not see"}
         created_at: {type: string, format: date-time}
         delivered_at: {type: string, format: date-time}
     ObservabilityReport:

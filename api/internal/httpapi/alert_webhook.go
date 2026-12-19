@@ -51,10 +51,12 @@ func isPermanentDeliveryError(err error) bool {
 	return errors.As(err, &failure) && failure.permanent
 }
 
-// blockedAddressError is the dialer refusing an address webhooks may not reach.
-type blockedAddressError struct{ addr netip.Addr }
+// blockedAddressError is the dialer refusing an address webhooks may not
+// reach. It does not say which: the address a host resolved to inside the
+// network is not for readers who may not see the target.
+type blockedAddressError struct{}
 
-func (e *blockedAddressError) Error() string { return "blocked address " + e.addr.String() }
+func (e *blockedAddressError) Error() string { return "blocked address" }
 
 // redirectError is a redirect answer, which webhooks do not follow.
 type redirectError struct{ status int }
@@ -118,7 +120,7 @@ func (w *webhookSender) post(ctx context.Context, target string, payload map[str
 	origin := "the " + parsed.Scheme + " target " + parsed.Host
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return 0, err
+		return 0, &webhookError{reason: "the notification could not be encoded", permanent: true}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
@@ -161,7 +163,7 @@ func requestFailure(origin string, err error) *webhookError {
 	case errors.As(err, &redirect):
 		return &webhookError{reason: fmt.Sprintf("%s answered with a redirect (HTTP %d), which is not followed", origin, redirect.status), permanent: true}
 	case errors.As(err, &blocked):
-		return &webhookError{reason: origin + " is at blocked address " + blocked.addr.String(), permanent: true}
+		return &webhookError{reason: origin + " is at a blocked address", permanent: true}
 	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout():
 		return &webhookError{reason: origin + " did not answer in time"}
 	case errors.As(err, &dnsErr):
@@ -224,7 +226,7 @@ func (w *webhookSender) safeDialContext(dialer *net.Dialer) func(ctx context.Con
 		}
 		if parsed, err := netip.ParseAddr(host); err == nil {
 			if isBlockedWebhookIP(parsed) {
-				return nil, &blockedAddressError{addr: parsed.Unmap()}
+				return nil, &blockedAddressError{}
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort(parsed.Unmap().String(), port))
 		}
@@ -243,7 +245,7 @@ func (w *webhookSender) safeDialContext(dialer *net.Dialer) func(ctx context.Con
 			}
 			addr = addr.Unmap()
 			if isBlockedWebhookIP(addr) {
-				return nil, &blockedAddressError{addr: addr}
+				return nil, &blockedAddressError{}
 			}
 			allowed = append(allowed, addr)
 		}

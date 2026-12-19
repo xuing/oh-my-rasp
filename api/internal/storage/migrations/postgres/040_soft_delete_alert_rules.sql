@@ -24,6 +24,14 @@ ALTER TABLE alert_deliveries
 ALTER TABLE alert_deliveries
 	ALTER COLUMN rule_activation DROP DEFAULT,
 	ALTER COLUMN ownership_known DROP DEFAULT;
+
+-- The delivery worker now words its errors for readers who may not see the
+-- target and records them in sanitized_last_error, emptying last_error. What
+-- last_error holds, every error recorded so far and any an earlier replica
+-- records during the upgrade, can hold the whole target URL and stays
+-- untrusted.
+ALTER TABLE alert_deliveries
+	ADD COLUMN IF NOT EXISTS sanitized_last_error TEXT NOT NULL DEFAULT '';
 ALTER TABLE alert_deliveries DROP CONSTRAINT IF EXISTS alert_deliveries_status_check;
 ALTER TABLE alert_deliveries
 	ADD CONSTRAINT alert_deliveries_status_check

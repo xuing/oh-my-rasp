@@ -80,7 +80,8 @@ type Store interface {
 	// failed, or queued for another attempt after retryAfter. A send that did
 	// not deliver after its rule left the activation that queued it is
 	// cancelled instead, neither retried nor failed, with the attempt and its
-	// error kept.
+	// error kept. lastError is the worker's own wording, shown to readers who
+	// may not see the target, and is recorded as sanitized.
 	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)

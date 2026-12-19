@@ -1314,10 +1314,10 @@ type AlertDelivery struct {
 	// Id Also the id of the webhook body, and the same on every attempt
 	Id string `json:"id"`
 
-	// LastError The reason of the latest failed attempt, which names the target by scheme and host only. One recorded by an earlier version can hold the whole target URL; callers who may not see the full target then get no last_error and last_error_withheld instead.
+	// LastError The reason of the latest failed attempt, which names the target by scheme and host only, and never the address a blocked target resolved to. One recorded by an earlier version can hold the whole target URL; callers who may not see the full target then get no last_error and last_error_withheld instead, unless it is one of that version's plain texts, such as webhook returned HTTP 500.
 	LastError *string `json:"last_error,omitempty"`
 
-	// LastErrorWithheld True when the delivery has an error that is left out because it may hold the target's URL, which the caller may not see
+	// LastErrorWithheld True when the delivery has an error, recorded by an earlier version, that is left out because it may hold the target's URL, which the caller may not see
 	LastErrorWithheld *bool                 `json:"last_error_withheld,omitempty"`
 	Severity          VulnerabilitySeverity `json:"severity"`
 

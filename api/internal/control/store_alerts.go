@@ -301,7 +301,7 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 		return AlertDelivery{}, ErrLeaseLost
 	}
 	delivery.Attempts++
-	delivery.LastError = strings.TrimSpace(lastError)
+	delivery.LastError, delivery.LastErrorSanitized = strings.TrimSpace(lastError), true
 	delivery.ClaimedBy, delivery.LeaseUntil, delivery.DispatchingAt, delivery.NextAttemptAt = "", nil, nil, nil
 	switch {
 	case status == "delivered":

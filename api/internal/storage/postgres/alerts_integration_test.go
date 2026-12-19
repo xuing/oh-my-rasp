@@ -153,6 +153,18 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 	}
 
 	store := NewStore(db, time.Now)
+	var recordedErrors int
+	for _, delivery := range mustListDeliveries(t, store, control.AlertDeliveryQuery{}) {
+		if delivery.LastError != "" {
+			recordedErrors++
+			if delivery.LastErrorSanitized {
+				t.Errorf("an error recorded before the upgrade can hold the target and reads as unsanitized: %s %q", delivery.ID, delivery.LastError)
+			}
+		}
+	}
+	if recordedErrors != 2*len(rules) {
+		t.Errorf("each rule's failed and held deliveries keep their errors: %d of %d", recordedErrors, 2*len(rules))
+	}
 	for _, delivery := range mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: "alr_moved"}) {
 		if delivery.RuleApplicationID != "" || delivery.Target != "https://hooks.example.test/org-SECRET" {
 			t.Errorf("history of a rule moved before the upgrade stays organization-wide: %s owner %q target %q", delivery.ID, delivery.RuleApplicationID, delivery.Target)
@@ -558,6 +570,49 @@ func TestAlertDeliveryChecksAreValidated(t *testing.T) {
 		if tc.allowed != (err == nil) {
 			t.Errorf("status %q, owner %q known=%v: allowed=%v, got %v", tc.status, tc.owner, tc.known, tc.allowed, err)
 		}
+	}
+}
+
+// An error in last_error was recorded by an earlier version, before the
+// upgrade or by a replica not yet upgraded, and can hold the whole target URL,
+// so it reads as unsanitized; this version's completion records its own error
+// in sanitized_last_error and empties last_error, so the next read trusts it.
+func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
+	store, adminID := openScratchStore(t)
+	f := newPostgresAlertFixture(t, store, adminID)
+	rule := f.rule("Upgraded", "https://hooks.example.test/SECRET")
+	f.ingest()
+	read := func() control.AlertDelivery {
+		t.Helper()
+		deliveries := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID})
+		if len(deliveries) != 1 {
+			t.Fatalf("one delivery: %+v", deliveries)
+		}
+		return deliveries[0]
+	}
+	id := read().ID
+	const earlier = `Post "https://hooks.example.test/SECRET": EOF`
+	if _, err := store.db.ExecContext(t.Context(), `UPDATE alert_deliveries SET attempts = 1, attempt_count = 1, last_error = $2 WHERE id = $1`, id, earlier); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got.LastError != earlier || got.LastErrorSanitized {
+		t.Fatalf("an error recorded earlier reads as unsanitized: %q sanitized=%v", got.LastError, got.LastErrorSanitized)
+	}
+	const worded = "the https target hooks.example.test answered HTTP 500"
+	if claimed := claimOne(t, store, "worker-a"); claimed != id {
+		t.Fatalf("claimed %s, want %s", claimed, id)
+	}
+	if err := store.BeginAlertDispatch(t.Context(), "worker-a", id, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "failed", worded, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got.LastError != worded || !got.LastErrorSanitized {
+		t.Fatalf("this version's error reads as sanitized: %q sanitized=%v", got.LastError, got.LastErrorSanitized)
+	}
+	if got := queryLines(t, store.db, `SELECT last_error = '', sanitized_last_error FROM alert_deliveries WHERE id = $1`, id); !slices.Equal(got, []string{"true " + worded}) {
+		t.Fatalf("the earlier error is gone from last_error: %q", got)
 	}
 }
 

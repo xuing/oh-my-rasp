@@ -235,7 +235,7 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 		t.Fatalf("list deliveries: %v", err)
 	}
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
-	if delivery.Status != "failed" || delivery.Attempts != 1 || !strings.Contains(delivery.LastError, "169.254.169.254") {
+	if delivery.Status != "failed" || delivery.Attempts != 1 || delivery.LastError != "the https target hooks.internal.example is at a blocked address" {
 		t.Fatalf("expected immediate permanent DNS SSRF failure, got %#v", delivery)
 	}
 

@@ -230,8 +230,13 @@ const (
 	// it under a lease that still holds.
 	unsentAlertDeliverySQL    = `d.status = 'queued' AND NOT (d.dispatching_at IS NOT NULL AND d.lease_until > clock_timestamp())`
 	cancelledAlertDeliverySQL = `status = 'cancelled', claimed_by = NULL, lease_until = NULL, next_attempt_at = NULL, dispatching_at = NULL`
+	// alertDeliveryErrorColumns are a delivery's error and whether the worker
+	// of this version worded it: that worker writes sanitized_last_error and
+	// empties last_error, so last_error holds only what an earlier version,
+	// or an earlier replica during an upgrade, recorded.
+	alertDeliveryErrorColumns = `CASE WHEN d.last_error <> '' THEN d.last_error ELSE d.sanitized_last_error END, d.last_error = ''`
 	alertDeliveryLeaseColumns = `d.id, COALESCE(d.application_id, ''), d.alert_rule_id, d.alert_rule_name, d.event_id, d.event_type, d.severity,
-		d.target, d.status, GREATEST(d.attempts, d.attempt_count), d.last_error, d.created_at, d.delivered_at,
+		d.target, d.status, GREATEST(d.attempts, d.attempt_count), ` + alertDeliveryErrorColumns + `, d.created_at, d.delivered_at,
 		COALESCE(d.claimed_by, ''), d.lease_until, d.next_attempt_at`
 )
 
@@ -240,7 +245,7 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.Aler
 	sqlQuery := `
 		SELECT d.id, COALESCE(d.application_id, ''), CASE WHEN r.deleted_at IS NULL THEN d.alert_rule_id ELSE '' END,
 			d.alert_rule_name, d.event_id, d.event_type, d.severity, d.target, d.status,
-			GREATEST(d.attempts, d.attempt_count), d.last_error, d.created_at, d.delivered_at,
+			GREATEST(d.attempts, d.attempt_count), ` + alertDeliveryErrorColumns + `, d.created_at, d.delivered_at,
 			COALESCE(d.rule_application_id, '')
 		FROM alert_deliveries d
 		JOIN alert_rules r ON r.id = d.alert_rule_id
@@ -317,7 +322,7 @@ func (s *Store) ClaimAlertDeliveries(ctx context.Context, workerID string, limit
 			FROM due WHERE d.id = due.id AND due.sendable
 			RETURNING `+alertDeliveryLeaseColumns+`
 		)
-		SELECT * FROM claimed ORDER BY 12, 1
+		SELECT * FROM claimed ORDER BY created_at, id
 	`, s.organizationID, limit, workerID, leaseTTL.Microseconds())
 	if err != nil {
 		return nil, err
@@ -406,7 +411,8 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 		SET status = CASE WHEN $4::text = 'delivered' THEN 'delivered' WHEN `+sendableAlertDeliverySQL+` THEN $4::text ELSE 'cancelled' END,
 			attempts = GREATEST(d.attempts, d.attempt_count) + 1,
 			attempt_count = GREATEST(d.attempts, d.attempt_count) + 1,
-			last_error = $5,
+			last_error = '',
+			sanitized_last_error = $5,
 			delivered_at = CASE WHEN $4::text = 'delivered' THEN clock_timestamp() END,
 			next_attempt_at = CASE WHEN $4::text = 'queued' AND `+sendableAlertDeliverySQL+` THEN clock_timestamp() + $6::bigint * interval '1 microsecond' END,
 			claimed_by = NULL,
@@ -540,6 +546,7 @@ func scanAlertDelivery(row interface {
 		&delivery.Status,
 		&delivery.Attempts,
 		&delivery.LastError,
+		&delivery.LastErrorSanitized,
 		&delivery.CreatedAt,
 		&deliveredAt,
 		&delivery.RuleApplicationID,
@@ -569,6 +576,7 @@ func scanAlertDeliveryWithLease(row interface {
 		&delivery.Status,
 		&delivery.Attempts,
 		&delivery.LastError,
+		&delivery.LastErrorSanitized,
 		&delivery.CreatedAt,
 		&deliveredAt,
 		&delivery.ClaimedBy,

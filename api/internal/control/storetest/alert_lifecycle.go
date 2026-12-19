@@ -211,6 +211,30 @@ func AlertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h AlertH
 	}
 }
 
+// AlertCompletionRecordsTheWorkersErrorAsSanitized checks that an error
+// recorded with a completion reads back as the worker's own wording, which
+// readers who may not see the target are shown, whatever the outcome.
+func AlertCompletionRecordsTheWorkersErrorAsSanitized(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store := h.Store
+	f := newAlertFixture(t, h)
+	rule := f.rule(f.app.ID, "Worded", "true")
+	f.fire("high")
+	id := f.delivery(rule.ID).ID
+	for i, outcome := range []string{"queued", "failed"} {
+		reason := fmt.Sprintf("the https target hooks.example.test answered HTTP 50%d", i)
+		claimAs(t, store, "worker-a", time.Minute)
+		begin(t, store, "worker-a", id)
+		completed, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, outcome, reason, 0)
+		if err != nil || completed.LastError != reason || !completed.LastErrorSanitized {
+			t.Fatalf("%s: the completion returns its error as sanitized: %#v %v", outcome, completed, err)
+		}
+		if listed := f.delivery(rule.ID); listed.Status != outcome || listed.LastError != reason || !listed.LastErrorSanitized {
+			t.Fatalf("%s: the delivery lists its error as sanitized: %#v", outcome, listed)
+		}
+	}
+}
+
 // AlertWorkerFailureAfterADisableEndsCancelled runs the delivery worker
 // against a webhook that answers only after the rule was disabled. A failure
 // the worker gives up on at once (HTTP 400) and one on the last attempt it
