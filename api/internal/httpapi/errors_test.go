@@ -200,36 +200,40 @@ func TestConsoleErrorResponsesUseTheSharedEnvelope(t *testing.T) {
 }
 
 // Every failed sign-in gets the same answer, including an empty or malformed
-// email: the store compares a dummy hash for those, so neither the answer
-// nor its timing tells which emails exist.
+// email, after exactly one password comparison, against the dummy hash when
+// no enabled account has the email, so neither the answer nor the work tells
+// which emails exist.
 func TestLoginFailuresAreIndistinguishable(t *testing.T) {
-	store := testMemoryStore(time.Now)
+	checks := &storetest.PasswordChecks{}
+	store := testMemoryStore(time.Now).WithPasswordCheck(checks.Check)
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 	leaver, _ := client.createUser(t, "leaver@example.test", []control.Role{control.RoleViewer}, nil)
 	disabled := time.Now()
 	if _, err := store.UpdateUser(t.Context(), testAdminID, leaver.ID, control.User{Name: leaver.Name, Roles: leaver.Roles, DisabledAt: &disabled}); err != nil {
 		t.Fatal(err)
 	}
+	checks.Take()
 	want := map[string]any{"error": "invalid_credentials", "message": "Email or password is incorrect."}
-	for _, credentials := range []map[string]any{
-		{"email": "nobody@example.test", "password": "change-me"},
-		{"email": "admin@ohmyrasp.local", "password": "not-the-password"},
-		{"email": "leaver@example.test", "password": testUserPassword},
-		{"email": "", "password": "change-me"},
-		{"email": "not an email", "password": "change-me"},
-		{"email": "admin@ohmyrasp.local\u0000", "password": "change-me"},
-		{"email": "admin@ohmyrasp.local\u001b", "password": "change-me"},
-		{"email": "admin@ohmyrasp.local\ufffd", "password": "change-me"},
+	for _, tc := range []struct {
+		body  string
+		dummy bool
+	}{
+		{`{"email":"nobody@example.test","password":"change-me"}`, true},
+		{`{"email":"admin@ohmyrasp.local","password":"not-the-password"}`, false},
+		{`{"email":"leaver@example.test","password":"` + testUserPassword + `"}`, true},
+		{`{"email":"","password":"change-me"}`, true},
+		{`{"email":"not an email","password":"change-me"}`, true},
+		{`{"email":"admin@ohmyrasp.local\u0000","password":"change-me"}`, true},
+		{`{"email":"admin@ohmyrasp.local\u001b","password":"change-me"}`, true},
+		{`{"email":"admin@ohmyrasp.local\ufffd","password":"change-me"}`, true},
+		// Invalid UTF-8 reaches the store as U+FFFD, which names no account.
+		{"{\"email\":\"admin@ohmyrasp.local\xff\",\"password\":\"change-me\"}", true},
 	} {
-		storetest.RequirePasswordCompared(t, fmt.Sprintf("sign-in with %#v", credentials), func() {
-			assertErrorBody(t, client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, credentials), http.StatusUnauthorized, want)
-		})
+		assertErrorBody(t, client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, tc.body), http.StatusUnauthorized, want)
+		if hashes := checks.Take(); len(hashes) != 1 || (hashes[0] == control.DummyPasswordHash) != tc.dummy {
+			t.Errorf("sign-in with %q: expected one comparison (against the dummy hash: %v), got %d", tc.body, tc.dummy, len(hashes))
+		}
 	}
-	// Invalid UTF-8 reaches the store as U+FFFD, which names no account.
-	storetest.RequirePasswordCompared(t, "sign-in with invalid UTF-8", func() {
-		rec := client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, "{\"email\":\"admin@ohmyrasp.local\xff\",\"password\":\"change-me\"}")
-		assertErrorBody(t, rec, http.StatusUnauthorized, want)
-	})
 }
 
 func TestAgentRegistrationRequiresAnEnvironment(t *testing.T) {

@@ -67,6 +67,28 @@ func TestBuildStoreRejectsUnknownStoreMode(t *testing.T) {
 	}
 }
 
+// Both stores create the first administrator only with an email an account
+// can hold: one holding a control character, a trailing line break
+// included, or U+FFFD, or no @, stops the server at startup, naming the
+// setting, before any store is built.
+func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
+	t.Setenv("OHMYRASP_POSTGRES_DSN", "postgres://never-dialed.invalid/ohmyrasp")
+	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
+	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
+	for _, mode := range []string{"memory", "postgres"} {
+		for _, email := range []string{"admin@example.test\n", "admin\x1b@example.test", "admin@example.test\ufffd", "admin.example.test"} {
+			t.Setenv("OHMYRASP_STORE", mode)
+			t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", email)
+			_, _, cleanup, err := buildStore(context.Background(), testLogger())
+			cleanup()
+			if err == nil || !strings.Contains(err.Error(), "OHMYRASP_BOOTSTRAP_ADMIN_EMAIL must be an email address") {
+				t.Errorf("%s store with bootstrap email %q: expected a startup error naming the setting, got %v", mode, email, err)
+			}
+		}
+	}
+}
+
 // scratchPostgresDSN returns a DSN whose search_path is a fresh schema of the
 // integration database, dropped when the test ends.
 func scratchPostgresDSN(t *testing.T) string {

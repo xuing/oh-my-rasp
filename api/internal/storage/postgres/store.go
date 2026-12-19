@@ -40,6 +40,7 @@ type Store struct {
 	analytics           EventAnalytics
 	sessionCache        SessionCache
 	agentPolicyCache    AgentPolicyCache
+	checkPassword       control.PasswordCheck
 }
 
 type queryer interface {

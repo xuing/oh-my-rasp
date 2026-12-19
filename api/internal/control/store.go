@@ -89,6 +89,7 @@ type MemoryStore struct {
 	alertRules          map[string]AlertRule
 	alertDeliveries     map[string]AlertDelivery
 	auditLogs           []AuditLog
+	checkPassword       PasswordCheck
 }
 
 type MemorySeed struct {

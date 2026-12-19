@@ -14,22 +14,21 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+func (s *Store) WithPasswordCheck(check control.PasswordCheck) *Store {
+	s.checkPassword = check
+	return s
+}
+
 func (s *Store) Login(ctx context.Context, email string, password string) (control.Session, control.User, error) {
-	var verified control.User
-	found := false
-	if email, ok := control.LoginEmail(email); ok {
+	verified, err := control.SignIn(email, password, s.checkPassword, func(email string) (control.User, bool, error) {
 		user, err := s.userByEmail(ctx, email)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return control.Session{}, control.User{}, err
+		if errors.Is(err, sql.ErrNoRows) {
+			return control.User{}, false, nil
 		}
-		verified, found = user, err == nil
-	}
-	hash := control.DummyPasswordHash
-	if found {
-		hash = verified.PasswordHash
-	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || !found {
-		return control.Session{}, control.User{}, control.ErrInvalidCredentials
+		return user, err == nil, err
+	})
+	if err != nil {
+		return control.Session{}, control.User{}, err
 	}
 	return s.issueSession(ctx, verified)
 }

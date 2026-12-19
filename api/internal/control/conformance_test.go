@@ -25,7 +25,8 @@ func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
 }
 
 func TestMemoryStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
-	storetest.MalformedSignInEmails(t, control.NewMemoryStore(time.Now), "usr_admin")
+	checks := &storetest.PasswordChecks{}
+	storetest.MalformedSignInEmails(t, control.NewMemoryStore(time.Now).WithPasswordCheck(checks.Check), checks, "usr_admin")
 }
 
 func TestMemoryStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {

@@ -48,25 +48,59 @@ func AccountEmail(email string) bool {
 	return !strings.ContainsFunc(email, func(r rune) bool { return unicode.IsControl(r) || r == utf8.RuneError })
 }
 
-func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
-	var verified User
+// PasswordCheck reports whether password matches a bcrypt hash. A store
+// takes one so a test can see which hashes a sign-in compares; nil is bcrypt.
+type PasswordCheck func(hash string, password string) bool
+
+// SignIn is the sign-in check of every store. It looks the account up only
+// when the email can name one (LoginEmail), and compares exactly one
+// password either way, the account's hash or DummyPasswordHash, so neither
+// the answer nor the work it takes tells which emails exist. lookup finds
+// the enabled account with the email; found is false when none has it.
+func SignIn(email string, password string, check PasswordCheck, lookup func(email string) (account User, found bool, err error)) (User, error) {
+	var account User
 	found := false
 	if email, ok := LoginEmail(email); ok {
-		s.mu.RLock()
-		for _, user := range s.users {
-			if strings.EqualFold(user.Email, email) && user.DisabledAt == nil {
-				verified, found = user, true
-				break
-			}
+		var err error
+		if account, found, err = lookup(email); err != nil {
+			return User{}, err
 		}
-		s.mu.RUnlock()
 	}
 	hash := DummyPasswordHash
 	if found {
-		hash = verified.PasswordHash
+		hash = account.PasswordHash
 	}
-	if !verifyMemoryPassword(hash, password) || !found {
-		return Session{}, User{}, ErrInvalidCredentials
+	if check == nil {
+		check = bcryptPasswordCheck
+	}
+	if !check(hash, password) || !found {
+		return User{}, ErrInvalidCredentials
+	}
+	return account, nil
+}
+
+func bcryptPasswordCheck(hash string, password string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+}
+
+func (s *MemoryStore) WithPasswordCheck(check PasswordCheck) *MemoryStore {
+	s.checkPassword = check
+	return s
+}
+
+func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
+	verified, err := SignIn(email, password, s.checkPassword, func(email string) (User, bool, error) {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		for _, user := range s.users {
+			if strings.EqualFold(user.Email, email) && user.DisabledAt == nil {
+				return user, true, nil
+			}
+		}
+		return User{}, false, nil
+	})
+	if err != nil {
+		return Session{}, User{}, err
 	}
 	return s.issueSession(verified)
 }
@@ -210,19 +244,32 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actorID string, userID strin
 	return publicUser(user), nil
 }
 
+// NormalizeAccountEmail is the email an account is stored with, the
+// bootstrap administrator's included. It is checked as given, so trimming
+// cannot hide a control character, a trailing line break included, or
+// U+FFFD (AccountEmail); then it is trimmed and lowercased, and must hold an @.
+func NormalizeAccountEmail(raw string) (string, error) {
+	if !AccountEmail(raw) {
+		return "", InvalidField("/email", FieldInvalidFormat, "must not contain control characters or U+FFFD")
+	}
+	email := strings.ToLower(strings.TrimSpace(raw))
+	if !strings.Contains(email, "@") {
+		return "", fmt.Errorf("%w: user email is required", ErrInvalid)
+	}
+	return email, nil
+}
+
 func PrepareUser(input User, password string, now time.Time) (User, string, error) {
-	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
+	email, err := NormalizeAccountEmail(input.Email)
+	if err != nil {
+		return User{}, "", err
+	}
+	input.Email = email
 	password = strings.TrimSpace(password)
-	if !strings.Contains(input.Email, "@") {
-		return User{}, "", fmt.Errorf("%w: user email is required", ErrInvalid)
-	}
-	if !AccountEmail(input.Email) {
-		return User{}, "", InvalidField("/email", FieldInvalidFormat, "must not contain control characters or U+FFFD")
-	}
 	if len(password) < 8 {
 		return User{}, "", fmt.Errorf("%w: user password must be at least 8 characters", ErrInvalid)
 	}
-	input, err := PrepareUserUpdate(input, now)
+	input, err = PrepareUserUpdate(input, now)
 	if err != nil {
 		return User{}, "", err
 	}
@@ -330,10 +377,6 @@ func hashMemoryPassword(password string) (string, error) {
 		return "", err
 	}
 	return string(hash), nil
-}
-
-func verifyMemoryPassword(passwordHash string, password string) bool {
-	return bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) == nil
 }
 
 func RoleStrings(roles []Role) []string {
