@@ -123,10 +123,6 @@ func TestMemoryStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T) 
 	storetest.RegistrationRacesEnvironmentDeletion(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
-func TestMemoryStoreDefaultsAgentRuntime(t *testing.T) {
-	storetest.AgentRegistrationDefaults(t, control.NewMemoryStore(time.Now), "usr_admin")
-}
-
 func TestMemoryStoreCreatesApplicationsAtomically(t *testing.T) {
 	storetest.ApplicationCreationIsAtomic(t, control.NewMemoryStore(time.Now), "usr_admin")
 }

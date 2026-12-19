@@ -1010,8 +1010,11 @@ func AgentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.
 	policy := f.policy("Defaults", "")
 	f.assign(full(applicationScope(app), policy.ID, 1))
 	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "defaults", Version: "1.4.0"})
-	if err != nil || agent.Runtime != "java" {
-		t.Fatalf("an agent that names no runtime runs java: %#v, %v", agent, err)
+	if err != nil || agent.Runtime != control.DefaultAgentRuntime || agent.Status != "online" {
+		t.Fatalf("an agent that names no runtime runs java and starts online: %#v, %v", agent, err)
+	}
+	if stored, err := store.GetAgent(ctx, agent.ID); err != nil || stored.Runtime != control.DefaultAgentRuntime {
+		t.Fatalf("the stored agent carries the default runtime: %#v, %v", stored, err)
 	}
 	if _, err := store.HeartbeatAgent(ctx, agent.ID, "online", &control.AgentRuntimeState{}); err != nil {
 		t.Fatalf("heartbeat with an empty report: %v", err)

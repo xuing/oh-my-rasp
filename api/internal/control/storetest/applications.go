@@ -704,25 +704,3 @@ func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, actorID
 		t.Fatalf("a cleanup must remove the inventory, the next preview counts %v (%v)", report.Counts, err)
 	}
 }
-
-// AgentRegistrationDefaults checks that a registration without a runtime
-// stores the default one.
-func AgentRegistrationDefaults(t *testing.T, store control.Store, actorID string) {
-	t.Helper()
-	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Defaults " + control.NewID("app"), Environments: []control.Environment{{Name: "production", Kind: "production"}}})
-	if err != nil {
-		t.Fatalf("create application: %v", err)
-	}
-	registered, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: app.Environments[0].ID, Hostname: "defaults-1", Version: "1.0.0"})
-	if err != nil {
-		t.Fatalf("register agent: %v", err)
-	}
-	if registered.Runtime != "java" || registered.Status != "online" {
-		t.Fatalf("expected the java runtime and an online status, got %#v", registered)
-	}
-	agents, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID})
-	if err != nil || len(agents.Items) != 1 || agents.Items[0].Runtime != "java" {
-		t.Fatalf("the stored agent must carry the default runtime, got %#v (%v)", agents, err)
-	}
-}
