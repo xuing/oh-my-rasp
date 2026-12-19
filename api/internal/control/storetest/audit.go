@@ -40,6 +40,8 @@ func (a auditSource) record(t *testing.T, actorID string, resource string) contr
 	return page.Items[0]
 }
 
+func at(t time.Time) *time.Time { return &t }
+
 func resources(entries []control.AuditLog) []string {
 	out := make([]string, len(entries))
 	for i, entry := range entries {
@@ -96,18 +98,23 @@ func AuditListFilters(t *testing.T, store control.Store, actorID string) {
 		filter control.AuditFilter
 		want   []string
 	}{
-		"actor":              {control.AuditFilter{Resource: source.resource, ActorID: ada.ID}, []string{source.resource + "alpha-4", third.Resource, first.Resource}},
-		"action is exact":    {control.AuditFilter{Action: source.action}, []string{third.Resource, second.Resource, first.Resource}},
-		"action prefix":      {control.AuditFilter{Action: "test.entry", Resource: source.resource}, nil},
-		"resource prefix":    {control.AuditFilter{Action: source.action, Resource: source.resource + "alpha"}, []string{second.Resource, first.Resource}},
-		"resource beyond":    {control.AuditFilter{Resource: source.resource + "alpha-11"}, nil},
-		"actor and action":   {control.AuditFilter{ActorID: grace.ID, Action: source.action}, []string{second.Resource}},
-		"from is inclusive":  {control.AuditFilter{Action: source.action, From: second.CreatedAt}, []string{third.Resource, second.Resource}},
-		"to is exclusive":    {control.AuditFilter{Action: source.action, To: third.CreatedAt}, []string{second.Resource, first.Resource}},
-		"a window":           {control.AuditFilter{Action: source.action, From: second.CreatedAt, To: third.CreatedAt}, []string{second.Resource}},
-		"an empty window":    {control.AuditFilter{Action: source.action, From: second.CreatedAt, To: second.CreatedAt}, nil},
-		"an unknown actor":   {control.AuditFilter{Resource: source.resource, ActorID: "usr_nobody"}, nil},
-		"a window not found": {control.AuditFilter{Action: source.action, From: third.CreatedAt.Add(time.Hour)}, nil},
+		"actor":             {control.AuditFilter{Resource: source.resource, ActorID: ada.ID}, []string{source.resource + "alpha-4", third.Resource, first.Resource}},
+		"action is exact":   {control.AuditFilter{Action: source.action}, []string{third.Resource, second.Resource, first.Resource}},
+		"action prefix":     {control.AuditFilter{Action: "test.entry", Resource: source.resource}, nil},
+		"resource prefix":   {control.AuditFilter{Action: source.action, Resource: source.resource + "alpha"}, []string{second.Resource, first.Resource}},
+		"resource beyond":   {control.AuditFilter{Resource: source.resource + "alpha-11"}, nil},
+		"actor and action":  {control.AuditFilter{ActorID: grace.ID, Action: source.action}, []string{second.Resource}},
+		"from is inclusive": {control.AuditFilter{Action: source.action, From: at(second.CreatedAt)}, []string{third.Resource, second.Resource}},
+		"to is exclusive":   {control.AuditFilter{Action: source.action, To: at(third.CreatedAt)}, []string{second.Resource, first.Resource}},
+		"a window":          {control.AuditFilter{Action: source.action, From: at(second.CreatedAt), To: at(third.CreatedAt)}, []string{second.Resource}},
+		"an empty window":   {control.AuditFilter{Action: source.action, From: at(second.CreatedAt), To: at(second.CreatedAt)}, nil},
+		"an unknown actor":  {control.AuditFilter{Resource: source.resource, ActorID: "usr_nobody"}, nil},
+		// A bound that is present is a bound, whatever time it names: the first
+		// instant of year 1 is Go's zero time, which must not read as absent.
+		"to the first instant":   {control.AuditFilter{Action: source.action, To: at(time.Time{})}, nil},
+		"from the first instant": {control.AuditFilter{Action: source.action, From: at(time.Time{})}, []string{third.Resource, second.Resource, first.Resource}},
+		"to the epoch":           {control.AuditFilter{Action: source.action, To: at(time.Unix(0, 0))}, nil},
+		"a window not found":     {control.AuditFilter{Action: source.action, From: at(third.CreatedAt.Add(time.Hour))}, nil},
 	} {
 		if tc.want == nil {
 			tc.want = []string{}

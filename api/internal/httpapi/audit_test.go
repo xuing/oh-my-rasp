@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -111,19 +112,120 @@ func TestAuditLogsRefuseWhatTheContractDoesNotAllow(t *testing.T) {
 		field string
 		code  string
 	}{
-		"to before from":         {"from=2026-05-31T12:00:00Z&to=2026-05-31T11:00:00Z", "/to", "out_of_range"},
-		"a time that is no time": {"from=yesterday", "/from", "invalid_format"},
-		"a limit of zero":        {"limit=0", "/limit", "out_of_range"},
-		"a limit over the cap":   {"limit=201", "/limit", "out_of_range"},
-		"a long action":          {"action=" + strings.Repeat("a", 101), "/action", "too_long"},
-		"a long resource":        {"resource=" + strings.Repeat("a", 201), "/resource", "too_long"},
-		"a made-up cursor":       {"cursor=bogus", "/cursor", "invalid_format"},
-		"another list's cursor":  {"action=x&cursor=" + url.QueryEscape(cursor), "/cursor", "not_allowed"},
+		"to before from": {"from=2026-05-31T12:00:00Z&to=2026-05-31T11:00:00Z", "/to", "out_of_range"},
+		// Both round up to the same microsecond, which must not hide that
+		// the window is reversed.
+		"to before from by less than a microsecond": {"from=2026-01-01T00:00:00.000000900Z&to=2026-01-01T00:00:00.000000100Z", "/to", "out_of_range"},
+		"a time that is no time":                    {"from=yesterday", "/from", "invalid_format"},
+		"a limit of zero":                           {"limit=0", "/limit", "out_of_range"},
+		"a limit over the cap":                      {"limit=201", "/limit", "out_of_range"},
+		"a long action":                             {"action=" + strings.Repeat("a", 101), "/action", "too_long"},
+		"a long resource":                           {"resource=" + strings.Repeat("a", 201), "/resource", "too_long"},
+		"a made-up cursor":                          {"cursor=bogus", "/cursor", "invalid_format"},
+		"another list's cursor":                     {"action=x&cursor=" + url.QueryEscape(cursor), "/cursor", "not_allowed"},
 	} {
 		rec := client.raw(t, http.MethodGet, "/api/v1/audit-logs?"+tc.query, token, nil, nil)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"path":"`+tc.field+`"`) || !strings.Contains(rec.Body.String(), `"code":"`+tc.code+`"`) {
 			t.Errorf("%s: expected 400 with %s %s, got %d %s", name, tc.field, tc.code, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// A cursor continues the list it came from: replayed with any filter changed,
+// added or dropped it is refused, including a bound at the Unix epoch, which
+// must not be mistaken for no bound.
+func TestAuditCursorsContinueOnlyTheListTheyCameFrom(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	recordAudit(t, client.store, testAdminID, "cursor.test", "one", "two", "three")
+	base := map[string]string{
+		"actor_id": testAdminID,
+		"action":   "cursor.test",
+		"resource": "t",
+		"from":     "2020-01-01T00:00:00Z",
+		"to":       "2099-01-01T00:00:00Z",
+	}
+	query := func(params map[string]string) string {
+		values := url.Values{"limit": {"1"}}
+		for name, value := range params {
+			values.Set(name, value)
+		}
+		return values.Encode()
+	}
+	cursorFor := func(params map[string]string) string {
+		t.Helper()
+		page := client.request(t, http.MethodGet, "/api/v1/audit-logs?"+query(params), token, nil)
+		return stringValue(t, page, "next_cursor")
+	}
+	replay := func(params map[string]string, cursor string) *httptest.ResponseRecorder {
+		with := maps.Clone(params)
+		with["cursor"] = cursor
+		return client.raw(t, http.MethodGet, "/api/v1/audit-logs?"+query(with), token, nil, nil)
+	}
+	cursor := cursorFor(base)
+	if rec := replay(base, cursor); rec.Code != http.StatusOK {
+		t.Fatalf("expected the cursor to continue its own list, got %d %s", rec.Code, rec.Body.String())
+	}
+	for _, change := range []struct{ name, value string }{
+		{"actor_id", "usr_other"}, {"action", "cursor.other"}, {"resource", "u"},
+		{"from", "2020-01-01T00:00:01Z"}, {"to", "2099-01-01T00:00:01Z"},
+	} {
+		changed := maps.Clone(base)
+		changed[change.name] = change.value
+		assertCursorRefused(t, replay(changed, cursor), "changing "+change.name)
+		dropped := maps.Clone(base)
+		delete(dropped, change.name)
+		assertCursorRefused(t, replay(dropped, cursor), "dropping "+change.name)
+		// And the other way round: a cursor from the list without the filter.
+		without := cursorFor(dropped)
+		assertCursorRefused(t, replay(base, without), "adding "+change.name)
+	}
+	// An epoch or first-instant bound is a bound, not the absence of one.
+	unbounded := map[string]string{"action": "cursor.test"}
+	cursor = cursorFor(unbounded)
+	for name, value := range map[string]string{
+		"from": "1970-01-01T00:00:00Z", "to": "1970-01-01T00:00:00Z",
+		"from first instant": "0001-01-01T00:00:00Z", "to first instant": "0001-01-01T00:00:00Z",
+	} {
+		params := maps.Clone(unbounded)
+		params[strings.SplitN(name, " ", 2)[0]] = value
+		assertCursorRefused(t, replay(params, cursor), "adding the bound "+name)
+	}
+}
+
+func assertCursorRefused(t *testing.T, rec *httptest.ResponseRecorder, what string) {
+	t.Helper()
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"path":"/cursor"`) || !strings.Contains(rec.Body.String(), `"code":"not_allowed"`) {
+		t.Errorf("%s: expected the cursor to be refused as another list's, got %d %s", what, rec.Code, rec.Body.String())
+	}
+}
+
+// A bound that is present is a bound whatever time it names: the Unix epoch
+// and the first instant of year 1 exclude what is after them (a `to`) or
+// keep everything (a `from`), and neither is read as no bound.
+func TestAuditBoundsAtTheEdgesOfTimeAreStillBounds(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	recordAudit(t, client.store, testAdminID, "bounds.test", "one")
+	count := func(query string) int {
+		t.Helper()
+		return len(arrayValue(t, client.request(t, http.MethodGet, "/api/v1/audit-logs?action=bounds.test&"+query, token, nil), "items"))
+	}
+	for query, want := range map[string]int{
+		"":                          1,
+		"to=1970-01-01T00:00:00Z":   0,
+		"to=0001-01-01T00:00:00Z":   0,
+		"from=1970-01-01T00:00:00Z": 1,
+		"from=0001-01-01T00:00:00Z": 1,
+		"from=0001-01-01T00:00:00Z&to=0001-01-01T00:00:00Z": 0,
+	} {
+		if got := count(query); got != want {
+			t.Errorf("?%s: expected %d entries, got %d", query, want, got)
+		}
+	}
+	// The export applies the same bounds.
+	if rows := readCSV(t, client.raw(t, http.MethodGet, "/api/v1/audit-logs/export?action=bounds.test&to=0001-01-01T00:00:00Z", token, nil, nil)); len(rows) != 1 {
+		t.Errorf("expected an export up to the first instant to hold only its header, got %d rows", len(rows))
 	}
 }
 

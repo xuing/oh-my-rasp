@@ -65,11 +65,11 @@ func auditWhere(filter control.AuditFilter, after *control.AuditCursor) ([]strin
 	if filter.Resource != "" {
 		conditions = append(conditions, "starts_with(resource, "+arg(filter.Resource)+")")
 	}
-	if !filter.From.IsZero() {
-		conditions = append(conditions, "created_at >= "+arg(filter.From))
+	if filter.From != nil {
+		conditions = append(conditions, "created_at >= "+arg(*filter.From))
 	}
-	if !filter.To.IsZero() {
-		conditions = append(conditions, "created_at < "+arg(filter.To))
+	if filter.To != nil {
+		conditions = append(conditions, "created_at < "+arg(*filter.To))
 	}
 	if after != nil {
 		conditions = append(conditions, fmt.Sprintf(`(created_at, id COLLATE "C") < (%s, %s)`, arg(after.CreatedAt), arg(after.ID)))

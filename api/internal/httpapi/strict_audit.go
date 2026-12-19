@@ -20,8 +20,8 @@ func auditFilter(actorID, action, resource *string, from, to *time.Time) (contro
 		ActorID:  stringFromPointer(actorID),
 		Action:   stringFromPointer(action),
 		Resource: stringFromPointer(resource),
-		From:     timeFromPointer(from),
-		To:       timeFromPointer(to),
+		From:     from,
+		To:       to,
 	}.Normalize()
 }
 

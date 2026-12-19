@@ -61,7 +61,8 @@ const (
 	maxAuditCursorLength   = 512
 )
 
-// AuditFilter selects audit entries. Zero members select everything.
+// AuditFilter selects audit entries. Empty text and nil bounds select
+// everything; a bound that is present is a bound whatever time it names.
 type AuditFilter struct {
 	// ActorID is the id the entries were recorded for, exactly.
 	ActorID string
@@ -70,8 +71,8 @@ type AuditFilter struct {
 	// Resource is a resource id or the start of ids and names.
 	Resource string
 	// From is inclusive and To exclusive.
-	From time.Time
-	To   time.Time
+	From *time.Time
+	To   *time.Time
 }
 
 var (
@@ -86,7 +87,9 @@ var (
 // form (bounds in UTC ceiled to the microsecond audit entries keep), so equal
 // filters select, compare and bind cursors alike. Both bounds are ceiled: over
 // microsecond timestamps, [from, to) holds the same entries whether a bound is
-// written with its sub-microsecond remainder or rounded up past it.
+// written with its sub-microsecond remainder or rounded up past it. The window
+// is checked as supplied, before any rounding, so a window reversed by less
+// than a microsecond is still reversed.
 func (f AuditFilter) Normalize() (AuditFilter, error) {
 	var fields []FieldError
 	for _, text := range []struct {
@@ -101,16 +104,17 @@ func (f AuditFilter) Normalize() (AuditFilter, error) {
 			fields = append(fields, FieldError{Path: text.path, Code: FieldTooLong, Message: fmt.Sprintf("must be at most %d characters", text.max)})
 		}
 	}
+	supplied := f
 	f.From, f.To = ceilToMicrosecond(f.From), ceilToMicrosecond(f.To)
 	for _, bound := range []struct {
 		path string
-		at   time.Time
+		at   *time.Time
 	}{{"/from", f.From}, {"/to", f.To}} {
-		if !bound.at.IsZero() && (bound.at.Before(auditBoundEarliest) || bound.at.After(auditBoundLatest)) {
+		if bound.at != nil && (bound.at.Before(auditBoundEarliest) || bound.at.After(auditBoundLatest)) {
 			fields = append(fields, FieldError{Path: bound.path, Code: FieldOutOfRange, Message: "must be from the year 0 to the start of the year 10000"})
 		}
 	}
-	if len(fields) == 0 && !f.From.IsZero() && !f.To.IsZero() && f.To.Before(f.From) {
+	if len(fields) == 0 && supplied.From != nil && supplied.To != nil && supplied.To.Before(*supplied.From) {
 		fields = append(fields, FieldError{Path: "/to", Code: FieldOutOfRange, Message: "must not be before from"})
 	}
 	if len(fields) > 0 {
@@ -119,17 +123,18 @@ func (f AuditFilter) Normalize() (AuditFilter, error) {
 	return f, nil
 }
 
-// ceilToMicrosecond is at in UTC at the next whole microsecond, at itself if
-// it is on one; a zero time stays zero.
-func ceilToMicrosecond(at time.Time) time.Time {
-	if at.IsZero() {
-		return at
+// ceilToMicrosecond is the bound in UTC at the next whole microsecond, at
+// itself if it is on one; an absent bound stays absent. It returns a new
+// value and leaves the caller's alone.
+func ceilToMicrosecond(bound *time.Time) *time.Time {
+	if bound == nil {
+		return nil
 	}
-	at = at.UTC()
+	at := bound.UTC()
 	if floor := at.Truncate(time.Microsecond); !floor.Equal(at) {
-		return floor.Add(time.Microsecond)
+		at = floor.Add(time.Microsecond)
 	}
-	return at
+	return &at
 }
 
 // Matches reports whether f, normalized, selects entry.
@@ -137,8 +142,8 @@ func (f AuditFilter) Matches(entry AuditLog) bool {
 	return (f.ActorID == "" || entry.Actor.ID == f.ActorID) &&
 		(f.Action == "" || entry.Action == f.Action) &&
 		strings.HasPrefix(entry.Resource, f.Resource) &&
-		(f.From.IsZero() || !entry.CreatedAt.Before(f.From)) &&
-		(f.To.IsZero() || entry.CreatedAt.Before(f.To))
+		(f.From == nil || !entry.CreatedAt.Before(*f.From)) &&
+		(f.To == nil || entry.CreatedAt.Before(*f.To))
 }
 
 // AuditPageSize is the page size a list request asks for, defaulted.
@@ -231,18 +236,20 @@ func DecodeAuditCursor(cursor string, f AuditFilter) (AuditCursor, error) {
 }
 
 // digest identifies a normalized filter. Its bounds count in Unix
-// microseconds, which cover every bound Normalize accepts; text and integers
-// always marshal.
+// microseconds, which cover every bound Normalize accepts, and an absent
+// bound is null, so the Unix epoch is not mistaken for no bound; text and
+// integers always marshal.
 func (f AuditFilter) digest() string {
-	micros := func(at time.Time) int64 {
-		if at.IsZero() {
-			return 0
+	micros := func(at *time.Time) *int64 {
+		if at == nil {
+			return nil
 		}
-		return at.UnixMicro()
+		count := at.UnixMicro()
+		return &count
 	}
 	canonical, _ := json.Marshal(struct {
 		ActorID, Action, Resource string
-		From, To                  int64
+		From, To                  *int64
 	}{f.ActorID, f.Action, f.Resource, micros(f.From), micros(f.To)})
 	sum := sha256.Sum256(canonical)
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
