@@ -20,7 +20,7 @@ import { Panel } from "@/ui/page";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
-import { errorPlaces, type Own, type ScopeLevel, type SettingsState, toPatch, toState } from "./settings-model";
+import { errorPlaces, type Own, type ScopeLevel, type SettingsChange, type SettingsState, toPatch, toState } from "./settings-model";
 import { applyFieldErrors } from "@/lib/form";
 import { FormError } from "@/ui/form-error";
 
@@ -35,7 +35,7 @@ type DecisionText = Omit<DecisionModelInput, "block_threshold" | "log_threshold"
   uri_excludelist: string;
 };
 type FormValues = Omit<SettingsState<DecisionText>, "allowlist_entries"> & { allowlist_entries: Own<string> };
-type FormOutput = SettingsState<DecisionModelInput>;
+type FormOutput = SettingsChange;
 type OwnField = Exclude<keyof FormValues, "decision">;
 
 const joinLines = (lines: readonly string[]) => lines.join("\n");
@@ -52,7 +52,7 @@ function toValues(state: SettingsState<DecisionModelInput>): FormValues {
     allowlist_entries: { ...state.allowlist_entries, value: joinLines(state.allowlist_entries.value) },
     decision: {
       here: state.decision.here,
-      value: decision && {
+      value: {
         ...decision,
         block_threshold: String(decision.block_threshold),
         log_threshold: String(decision.log_threshold),
@@ -105,8 +105,8 @@ function schemaFor(t: Catalog) {
     outside_request: own(zOutsideRequestAction),
     allowlist_enabled: own(z.boolean()),
     allowlist_entries: own(lines(zAllowlistEntry)),
-    decision: z.object({ here: z.boolean(), value: z.custom<DecisionText | undefined>() }).transform(({ here, value }, context) => {
-      if (!here) return { here, value: undefined };
+    decision: z.object({ here: z.boolean(), value: z.custom<DecisionText>() }).transform(({ here, value }, context): FormOutput["decision"] => {
+      if (!here) return { here };
       const parsed = decision.safeParse(value);
       if (parsed.success) return { here, value: parsed.data };
       for (const issue of parsed.error.issues) context.addIssue({ code: "custom", message: issue.message, path: ["value", ...issue.path] });
@@ -392,7 +392,6 @@ function DecisionPanel({
   const enabledId = useId();
   const suspiciousId = useId();
   const here = useWatch({ control, name: "decision.here" });
-  const value = useWatch({ control, name: "decision.value" });
   const { errors } = useFormState({ control, name: "decision" });
   const problem = (member: keyof DecisionText) => (get(errors, `decision.value.${member}`) as { message?: string } | undefined)?.message;
   // For the controls that are not a labelled <Field>: the switches and the hook checkboxes.
@@ -402,7 +401,13 @@ function DecisionPanel({
   const wasHere = scope.original.decision.here;
   const inherited =
     setting.configured && setting.source !== "default"
-      ? t.protection.decisionInherited(sourceNames[setting.source], value?.enabled ? `${t.protection.providers[value.provider]} · ${value.model}` : null)
+      ? t.protection.decisionInherited(
+          sourceNames[setting.source],
+          // A stored model may name a provider this console does not know; it is shown as stored.
+          setting.value.enabled
+            ? `${(t.protection.providers as Record<string, string>)[setting.value.provider] ?? setting.value.provider} · ${setting.value.model}`
+            : null,
+        )
       : t.protection.decisionUnset;
 
   return (
@@ -414,11 +419,11 @@ function DecisionPanel({
           <Button size="sm" variant="ghost" onClick={() => onHere(false)}>
             {scope.inheritLabel}
           </Button>
-        ) : value ? (
+        ) : (
           <Button size="sm" onClick={() => onHere(true)}>
             {t.protection.configureHere}
           </Button>
-        ) : null
+        )
       }
     >
       {!here ? (

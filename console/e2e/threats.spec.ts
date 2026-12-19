@@ -87,3 +87,52 @@ test("an instance filter is picked by name, kept in the URL, and the list says h
   await expect(page.getByRole("button", { name: new RegExp(`^${t.threats.instance}`) })).toContainText(seed.agent.hostname);
   await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
 });
+
+test("a case export shows what the importer will refuse and which inputs were kept as observed, before download", async ({ page, seed }) => {
+  await page.route(/\/api\/v1\/events\/[^/]+\/export-case$/, async (route) => {
+    const { kind } = route.request().postDataJSON() as { kind: string };
+    await route.fulfill({
+      json: {
+        event_id: "evt_routed",
+        kind,
+        hook: "sql",
+        algorithm: "tautology",
+        rule_family: "sqli",
+        case_name: "sql_tautology",
+        sanitized_case: { attributes: { query: "select 1 -- Authorization: Bearer abc.def.ghi" } },
+        redacted_fields: ["/attributes/user_agent"],
+        verbatim_fields: ["/attributes/query"],
+        verbatim_findings: [{ path: "/sanitized_case/attributes/query", pattern: "bearer_or_basic_credential" }],
+      },
+    });
+  });
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  await page.getByRole("row").filter({ hasText: seed.attack.message }).getByRole("link").click();
+  await page.getByRole("dialog").getByRole("button", { name: t.threats.exportCase }).click();
+  const dialog = page.getByRole("dialog", { name: t.threats.exportTitle });
+  await dialog.getByRole("button", { name: t.threats.exportRun }).click();
+
+  await expect(dialog.getByText(t.threats.findingsTitle)).toBeVisible();
+  await expect(dialog.getByText(t.threats.finding(t.threats.credentialPatterns.bearer_or_basic_credential))).toBeVisible();
+  await expect(dialog.getByText(t.threats.verbatimTitle)).toBeVisible();
+  await expect(dialog.getByText("/attributes/user_agent")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: t.threats.download })).toBeEnabled();
+});
+
+test("a case name the importer cannot file is refused beside the field, before anything is sent", async ({ page, seed }) => {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/export-case")) sent.push(request.url());
+  });
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  await page.getByRole("row").filter({ hasText: seed.attack.message }).getByRole("link").click();
+  await page.getByRole("dialog").getByRole("button", { name: t.threats.exportCase }).click();
+  const dialog = page.getByRole("dialog", { name: t.threats.exportTitle });
+  const name = dialog.getByRole("textbox", { name: t.threats.caseName });
+  await name.fill("-Not A Slug-");
+  await dialog.getByRole("button", { name: t.threats.exportRun }).click();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  expect(sent).toEqual([]);
+  await name.fill("not_a_slug_now");
+  await expect(name).not.toHaveAttribute("aria-invalid", "true");
+});

@@ -88,6 +88,10 @@ export function DeliveriesView() {
             <span title={delivery.last_error} className="truncate text-xs text-danger-text">
               {delivery.last_error}
             </span>
+          ) : delivery.last_error_withheld ? (
+            <span className="text-xs text-fg-muted">{t.alerts.errorWithheld}</span>
+          ) : delivery.status === "cancelled" ? (
+            <span className="text-xs text-fg-muted">{t.alerts.cancelledReason}</span>
           ) : null}
         </span>
       ),

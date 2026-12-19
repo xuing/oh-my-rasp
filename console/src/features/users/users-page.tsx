@@ -70,6 +70,15 @@ export function UsersPage() {
         user.disabled_at ? <Badge tone="warn">{t.users.statuses.disabled}</Badge> : <span className="text-fg-muted">{t.users.statuses.active}</span>,
     },
     {
+      id: "lastSignIn",
+      header: t.users.lastSignIn,
+      className: "w-32",
+      align: "right",
+      hideBelow: "md",
+      cell: (user) =>
+        user.last_login_at ? <RelativeTime value={user.last_login_at} className="text-fg-muted" /> : <span className="text-fg-subtle">{t.users.noSignIn}</span>,
+    },
+    {
       id: "created",
       header: t.users.added,
       className: "w-28",

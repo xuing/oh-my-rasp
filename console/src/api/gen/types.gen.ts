@@ -9,7 +9,7 @@ export type ClientOptions = {
  */
 export type Error = {
     /**
-     * Machine-readable code: invalid_request, invalid_json, invalid_credentials, unauthorized, forbidden, not_found, agent_not_found, conflict, rate_limited, login_locked, batch_too_large, internal_error, unavailable, rate_limiter_unavailable, not_implemented (the operation is declared but this server does not serve it yet).
+     * Machine-readable code: invalid_request, invalid_json, invalid_credentials, unauthorized, forbidden, not_found, agent_not_found, conflict, rate_limited, login_locked, batch_too_large, internal_error, unavailable, rate_limiter_unavailable, not_implemented (the operation is declared but this server does not serve it yet), method_not_allowed (a path no operation serves with that method), unsupported_media_type.
      */
     error: string;
     /**
@@ -17,9 +17,13 @@ export type Error = {
      */
     message: string;
     /**
-     * Present when the error concerns specific request members.
+     * Present when the error concerns specific request members: each member once, sorted by path. It lists at most 100 members, and at most 16 KiB of path text.
      */
     fields?: Array<FieldError>;
+    /**
+     * Present, and true, when more members are invalid than fields lists.
+     */
+    fields_truncated?: boolean;
 };
 
 export type FieldError = {
@@ -28,9 +32,9 @@ export type FieldError = {
      */
     path: string;
     /**
-     * Machine-readable reason, one of a closed list: required, invalid_type, invalid_format (pattern, enum, URL, date), too_short, too_long, out_of_range, not_found (a referenced id does not exist or is not visible), not_allowed (valid in general, refused here), conflict, incorrect (a wrong current password), invalid (anything else).
+     * Machine-readable reason: required; invalid_type (a value of another JSON type, null included, whether or not the member lists allowed values); invalid_format (a pattern, or a format: date-time, email, URL); too_short and too_long (a length or count under or over its bound); out_of_range (a number outside its bounds); not_found (a referenced id does not exist or is not visible); not_allowed (valid in general, refused here); conflict; incorrect (a wrong current password); invalid (anything else, a value outside the member's allowed values among them).
      */
-    code: string;
+    code: 'required' | 'invalid_type' | 'invalid_format' | 'too_short' | 'too_long' | 'out_of_range' | 'not_found' | 'not_allowed' | 'conflict' | 'incorrect' | 'invalid';
     /**
      * Reads after the member name, such as "must be a number".
      */
@@ -46,6 +50,9 @@ export type ReadyResponse = {
 };
 
 export type LoginRequest = {
+    /**
+     * Surrounding white space is ignored, and case is not significant. No length limit applies here, so every account email (at most 254 characters) signs in however it is padded; a longer email names no account and is refused like an unknown one.
+     */
     email: string;
     password: string;
 };
@@ -74,6 +81,10 @@ export type User = {
     created_at: string;
     updated_at: string;
     disabled_at?: string;
+    /**
+     * When the user last signed in. Absent when no sign-in is recorded for the user.
+     */
+    last_login_at?: string;
 };
 
 export type UserCreate = {
@@ -93,9 +104,9 @@ export type Application = {
     name: string;
     description: string;
     /**
-     * Last characters of the secret, for recognising it
+     * The last 8 characters of the secret, present only when the secret has at least 16, so at least half stays hidden
      */
-    secret_preview: string;
+    secret_preview?: string;
     created_at: string;
     environments: Array<Environment>;
     fleet: FleetCounts;
@@ -139,7 +150,7 @@ export type Agent = {
     effective_policy?: EffectivePolicy;
     runtime_state?: AgentRuntimeState;
     /**
-     * Status string from the daemon's last heartbeat, as sent
+     * Status string from the daemon's last heartbeat, as sent; `online` when it sent an empty one
      */
     reported_status?: string;
 };
@@ -168,6 +179,9 @@ export type AgentRegistration = {
 };
 
 export type AgentHeartbeat = {
+    /**
+     * online, offline, degraded or disabled, in any ASCII letter case and with surrounding ASCII whitespace, kept as sent. An empty string reports online and is recorded as `online`.
+     */
     status: string;
     runtime_state?: AgentRuntimeState;
 };
@@ -210,6 +224,9 @@ export type Rule = {
 };
 
 export type RuleListInput = {
+    /**
+     * Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
+     */
     rules: Array<RuleInput>;
 };
 
@@ -285,14 +302,26 @@ export type SecurityEvent = {
 
 export type EventCaseExportRequest = {
     kind: 'benign' | 'attack';
+    /**
+     * The case's name in the regression corpus, in the importer's slug alphabet so that it files the case under this name. Omitted, the name is derived from the event id.
+     */
     case_name?: string;
     include_toml?: boolean;
 };
 
+/**
+ * A regression case for scripts/import_feedback.py. A case reproduces its decision only with the detector's inputs as observed, so its attributes are exactly the event's detector inputs, included as observed and not redacted: they can hold credentials, addresses or personal data and must be reviewed before the case is shared. Every other attribute is left out. The message is written from the kind, hook and rule family, and the case name is the request's or derived from the event id, so no other text of the event is included.
+ */
 export type EventCaseExportResponse = {
     event_id: string;
     kind: 'benign' | 'attack';
+    /**
+     * The event's hook when it is an identifier
+     */
     hook: string;
+    /**
+     * The event's algorithm when it is an identifier
+     */
     algorithm: string;
     rule_family: string;
     case_name: string;
@@ -300,7 +329,29 @@ export type EventCaseExportResponse = {
         [key: string]: unknown;
     };
     toml_preview?: string;
+    /**
+     * JSON Pointers into sanitized_case of what the case leaves out of the event, each attribute that is not a detector input and a hook or algorithm that is not an identifier. A pointer names the event's own key; this list and verbatim_fields are a receipt for the reviewer and not part of the case.
+     */
     redacted_fields: Array<string>;
+    /**
+     * JSON Pointers into sanitized_case of the detector inputs, included as observed. Review them before sharing the case.
+     */
+    verbatim_fields: Array<string>;
+    /**
+     * Each string of this response that one of the importer's credential patterns matches. The importer scans every string of the record it is given (the case alone, or this whole response) and refuses the record when one matches.
+     */
+    verbatim_findings: Array<EventCaseFinding>;
+};
+
+export type EventCaseFinding = {
+    /**
+     * JSON Pointer into this response of the string that matches
+     */
+    path: string;
+    /**
+     * The importer's name for the pattern that matches
+     */
+    pattern: 'pem_private_key' | 'jwt_token' | 'aws_access_key' | 'bearer_or_basic_credential' | 'url_userinfo' | 'raw_cookie_assignment' | 'raw_password_literal';
 };
 
 export type SecurityEventInput = {
@@ -509,6 +560,9 @@ export type Overview = {
     fleet: FleetHealth;
 };
 
+/**
+ * One recorded action. The actor is as it was when the action happened; renaming or deleting the user later changes nothing here.
+ */
 export type AuditLog = {
     id: string;
     actor: Actor;
@@ -573,7 +627,7 @@ export type AlertRule = {
      */
     condition_error?: string;
     /**
-     * Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials.
+     * Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes this rule's application (an organization-wide rule therefore needs access to every application). Everyone else gets scheme://host/….
      */
     target: string;
     /**
@@ -592,7 +646,13 @@ export type AlertRule = {
     raw_condition?: string;
 };
 
+/**
+ * One notification of an event to the webhook of the rule it fired. Delivery is at least once: a worker that stops after sending and before recording the outcome leaves the delivery to be sent again, so a receiver should treat the delivery's id, which the webhook body carries as id, as an idempotency key and ignore a repeat.
+ */
 export type AlertDelivery = {
+    /**
+     * Also the id of the webhook body, and the same on every attempt
+     */
     id: string;
     application_id?: string;
     /**
@@ -604,12 +664,19 @@ export type AlertDelivery = {
     event_type: AlertEventType;
     severity: VulnerabilitySeverity;
     /**
-     * Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials.
+     * Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an organization-wide rule needs access to every application). Everyone else gets scheme://host/….
      */
     target: string;
     status: AlertDeliveryStatus;
     attempts: number;
+    /**
+     * The reason of the latest failed attempt, which names the target by scheme and host only, and never the address a blocked target resolved to. One recorded by an earlier version can hold the whole target URL; callers who may not see the full target then get no last_error and last_error_withheld instead, unless it is one of that version's plain texts, such as webhook returned HTTP 500.
+     */
     last_error?: string;
+    /**
+     * True when the delivery has an error, recorded by an earlier version, that is left out because it may hold the target's URL, which the caller may not see
+     */
+    last_error_withheld?: boolean;
     created_at: string;
     delivered_at?: string;
 };
@@ -717,6 +784,10 @@ export type AgentEnrollment = {
 };
 
 export type AgentPolicyDocument = {
+    /**
+     * The policy the version belongs to; absent when nothing is assigned. The daemon records it as the installed policy.
+     */
+    policy_id?: string;
     version: number;
     status: string;
     rules: Array<Rule>;
@@ -778,7 +849,7 @@ export type ReportedBaselineFinding = {
 };
 
 /**
- * Who did something. Users that were deleted keep the email captured at the time.
+ * Who did something, as recorded when it was done: the id, and the name and email the user had then. Renaming or deleting the user changes nothing here.
  */
 export type Actor = {
     kind: 'user' | 'agent' | 'system';
@@ -974,11 +1045,11 @@ export type DecisionModel = {
 };
 
 /**
- * `configured: false` means each host daemon uses its own configuration.
+ * `configured: false` means each host daemon uses its own configuration; `value` then holds the server defaults to start from. Otherwise `value` is the effective model.
  */
 export type DecisionModelSetting = {
     configured: boolean;
-    value?: DecisionModel;
+    value: DecisionModel;
     source: SettingSource;
     /**
      * Hooks the decision model can adjudicate
@@ -1176,6 +1247,9 @@ export type PolicyCreate = {
      * Omit for an organization-wide policy
      */
     application_id?: string;
+    /**
+     * Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
+     */
     rules?: Array<RuleInput>;
     note?: string;
 };
@@ -1187,6 +1261,9 @@ export type PolicyPatch = {
 };
 
 export type PolicyVersionCreate = {
+    /**
+     * Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
+     */
     rules: Array<RuleInput>;
     note?: string;
 };
@@ -1290,7 +1367,7 @@ export type AlertCondition = {
 };
 
 /**
- * Webhook URL (http or https, no user name or password)
+ * Webhook URL (http or https, naming a host, no user name or password)
  */
 export type AlertTarget = string;
 
@@ -1336,7 +1413,10 @@ export type AlertTargetTestResult = {
     duration_ms: number;
 };
 
-export type AlertDeliveryStatus = 'queued' | 'delivered' | 'failed';
+/**
+ * cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error.
+ */
+export type AlertDeliveryStatus = 'queued' | 'delivered' | 'failed' | 'cancelled';
 
 export type AlertDeliveryPage = {
     items: Array<AlertDelivery>;
@@ -1348,6 +1428,9 @@ export type AuditLogPage = {
     next_cursor?: string;
 };
 
+/**
+ * A member is absent while it is not set. `updated_at` and `updated_by` say who last changed any of them, and are absent until someone has.
+ */
 export type SystemSettings = {
     /**
      * Address agents use to reach the API; the console's agent setup shows it
@@ -1366,9 +1449,12 @@ export type SystemSettings = {
  */
 export type SystemSettingsPatch = {
     /**
-     * http or https, no user name or password
+     * An absolute http or https URL naming a host, with no user name, password, query or fragment
      */
     public_url?: string;
+    /**
+     * A semantic version (semver.org 2.0.0) such as 1.4.0 or 2.0.0-rc.1, the grammar agents report: only such versions are compared
+     */
     agent_minimum_version?: string;
     clear?: Array<'public_url' | 'agent_minimum_version'>;
 };
@@ -1495,11 +1581,16 @@ export type VulnerabilityView = {
     fixed_version?: string;
 };
 
+/**
+ * An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed.
+ */
+export type ResourceId = string;
+
 export type AlertConditionInput = {
     field: AlertConditionField;
     operator: AlertConditionOperator;
     /**
-     * May not contain &&
+     * May not contain &&. Every other character, quotes, backslashes, tabs and surrounding spaces included, is kept and matched as written.
      */
     value: string;
 };
@@ -1549,12 +1640,29 @@ export type EventId = string;
 
 export type AlertRuleId = string;
 
-export type ApplicationIdQuery = string;
+export type AuditLogId = string;
+
+/**
+ * Entries recorded for this actor id, whether or not that user still exists
+ */
+export type AuditActorId = string;
+
+/**
+ * The exact action name, such as policy.assign
+ */
+export type AuditAction = string;
+
+/**
+ * A resource id, or the start of ids and names (a prefix such as `pol_`)
+ */
+export type AuditResource = string;
+
+export type ApplicationIdQuery = ResourceId;
 
 /**
  * Requires application_id
  */
-export type EnvironmentIdQuery = string;
+export type EnvironmentIdQuery = ResourceId;
 
 /**
  * Inclusive lower bound
@@ -1694,6 +1802,10 @@ export type LoginErrors = {
      */
     401: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -1808,6 +1920,10 @@ export type ListUsersData = {
 
 export type ListUsersErrors = {
     /**
+     * The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`).
+     */
+    400: Error;
+    /**
      * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
      */
     401: Error;
@@ -1860,6 +1976,10 @@ export type CreateUserErrors = {
      * The request conflicts with existing state, such as a name already in use (`conflict`).
      */
     409: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -1942,6 +2062,10 @@ export type CreateApplicationErrors = {
      * The request conflicts with existing state, such as a name already in use (`conflict`).
      */
     409: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -2080,6 +2204,10 @@ export type UpdateApplicationErrors = {
      */
     409: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -2130,6 +2258,10 @@ export type CreateEnvironmentErrors = {
      * The request conflicts with existing state, such as a name already in use (`conflict`).
      */
     409: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -2224,6 +2356,10 @@ export type UpdateApplicationSettingsErrors = {
      * The request conflicts with existing state, such as a name already in use (`conflict`).
      */
     409: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -2321,6 +2457,10 @@ export type UpdateEnvironmentSettingsErrors = {
      */
     409: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -2372,6 +2512,10 @@ export type RotateApplicationSecretErrors = {
      */
     409: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -2396,11 +2540,11 @@ export type ListAgentsData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         status?: AgentStatus;
         version_status?: Array<AgentVersionStatus>;
         policy_status?: Array<AgentPolicyStatus>;
@@ -2473,6 +2617,10 @@ export type DeleteAgentsErrors = {
      * The caller may not perform this operation on this resource (`forbidden`).
      */
     403: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -2607,6 +2755,10 @@ export type UpdateAgentErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -2651,6 +2803,10 @@ export type RegisterAgentErrors = {
      * A referenced resource does not exist (`not_found`, `agent_not_found`).
      */
     404: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -2699,6 +2855,10 @@ export type HeartbeatAgentErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -2706,6 +2866,10 @@ export type HeartbeatAgentErrors = {
      * The server failed to process the request (`internal_error`).
      */
     500: Error;
+    /**
+     * A dependency the operation needs is unavailable (`unavailable`, `rate_limiter_unavailable`).
+     */
+    503: Error;
 };
 
 export type HeartbeatAgentError = HeartbeatAgentErrors[keyof HeartbeatAgentErrors];
@@ -2734,6 +2898,10 @@ export type GetAgentPolicyData = {
 
 export type GetAgentPolicyErrors = {
     /**
+     * The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`).
+     */
+    400: Error;
+    /**
      * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
      */
     401: Error;
@@ -2749,13 +2917,17 @@ export type GetAgentPolicyErrors = {
      * The server failed to process the request (`internal_error`).
      */
     500: Error;
+    /**
+     * A dependency the operation needs is unavailable (`unavailable`, `rate_limiter_unavailable`).
+     */
+    503: Error;
 };
 
 export type GetAgentPolicyError = GetAgentPolicyErrors[keyof GetAgentPolicyErrors];
 
 export type GetAgentPolicyResponses = {
     /**
-     * Active or canary policy for the Agent.
+     * The policy version the Agent's effective assignment selects, or `status: empty` with version 0 when nothing is assigned.
      */
     200: AgentPolicyDocument;
 };
@@ -2829,6 +3001,10 @@ export type CreatePolicyErrors = {
      * The request conflicts with existing state, such as a name already in use (`conflict`).
      */
     409: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -2927,7 +3103,7 @@ export type RestorePolicyDefaultsError = RestorePolicyDefaultsErrors[keyof Resto
 
 export type RestorePolicyDefaultsResponses = {
     /**
-     * Latest version already holds the defaults
+     * An existing version already holds the defaults
      */
     200: PolicyVersion;
     /**
@@ -2969,6 +3145,10 @@ export type CreatePolicyVersionErrors = {
      */
     409: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -2982,7 +3162,7 @@ export type CreatePolicyVersionError = CreatePolicyVersionErrors[keyof CreatePol
 
 export type CreatePolicyVersionResponses = {
     /**
-     * Identical to the latest version; nothing created
+     * Identical to an existing version; nothing created
      */
     200: PolicyVersion;
     /**
@@ -3013,6 +3193,10 @@ export type ValidatePolicyRulesErrors = {
      * The caller may not perform this operation on this resource (`forbidden`).
      */
     403: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -3059,6 +3243,10 @@ export type TestPolicyRuleErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3103,6 +3291,10 @@ export type IngestEventBatchErrors = {
      * A referenced resource does not exist (`not_found`, `agent_not_found`).
      */
     404: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -3149,6 +3341,10 @@ export type IngestRuleOverheadErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3193,6 +3389,10 @@ export type IngestAttackEventErrors = {
      * A referenced resource does not exist (`not_found`, `agent_not_found`).
      */
     404: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -3239,6 +3439,10 @@ export type IngestHookEventErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3283,6 +3487,10 @@ export type IngestPerformanceEventErrors = {
      * A referenced resource does not exist (`not_found`, `agent_not_found`).
      */
     404: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -3329,6 +3537,10 @@ export type IngestCrashEventErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3374,6 +3586,10 @@ export type IngestErrorEventErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3414,6 +3630,10 @@ export type DeleteEventsErrors = {
      * The caller may not perform this operation on this resource (`forbidden`).
      */
     403: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -3456,6 +3676,10 @@ export type RestoreEventsErrors = {
      */
     403: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3497,6 +3721,10 @@ export type PurgeEventsErrors = {
      */
     403: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3521,11 +3749,11 @@ export type ListDependenciesData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         /**
          * Matches package name
          */
@@ -3603,6 +3831,10 @@ export type IngestDependencyErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3627,11 +3859,11 @@ export type ExportDependenciesData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         q?: string;
         ecosystem?: string;
         min_severity?: VulnerabilitySeverity;
@@ -3683,11 +3915,11 @@ export type GetDependencySummaryData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         q?: string;
         ecosystem?: string;
         min_severity?: VulnerabilitySeverity;
@@ -3739,11 +3971,11 @@ export type ListBaselineFindingsData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         severity?: BaselineSeverity;
         status?: BaselineStatus;
         /**
@@ -3819,6 +4051,10 @@ export type IngestBaselineFindingErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -3843,11 +4079,11 @@ export type GetOverviewAnalyticsData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         /**
          * Inclusive lower bound
          */
@@ -3903,11 +4139,11 @@ export type GetObservabilityAnalyticsData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         /**
          * Inclusive lower bound
          */
@@ -4016,6 +4252,10 @@ export type UpdateSystemSettingsErrors = {
      */
     403: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -4094,6 +4334,10 @@ export type CleanupOperationalDataErrors = {
      */
     403: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -4118,12 +4362,16 @@ export type ListAlertRulesData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
     };
     url: '/api/v1/alert-rules';
 };
 
 export type ListAlertRulesErrors = {
+    /**
+     * The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`).
+     */
+    400: Error;
     /**
      * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
      */
@@ -4178,6 +4426,10 @@ export type CreateAlertRuleErrors = {
      */
     403: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -4202,8 +4454,8 @@ export type ListAlertDeliveriesData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
-        rule_id?: string;
+        application_id?: ResourceId;
+        rule_id?: ResourceId;
         status?: AlertDeliveryStatus;
         limit?: number;
         cursor?: string;
@@ -4253,10 +4505,16 @@ export type ListAuditLogsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Entries recorded for this actor id, whether or not that user still exists
+         */
         actor_id?: string;
+        /**
+         * The exact action name, such as policy.assign
+         */
         action?: string;
         /**
-         * Resource id or type prefix
+         * A resource id, or the start of ids and names (a prefix such as `pol_`)
          */
         resource?: string;
         /**
@@ -4307,6 +4565,49 @@ export type ListAuditLogsResponses = {
 
 export type ListAuditLogsResponse = ListAuditLogsResponses[keyof ListAuditLogsResponses];
 
+export type GetAuditLogData = {
+    body?: never;
+    path: {
+        auditLogID: string;
+    };
+    query?: never;
+    url: '/api/v1/audit-logs/{auditLogID}';
+};
+
+export type GetAuditLogErrors = {
+    /**
+     * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
+     */
+    401: Error;
+    /**
+     * The caller may not perform this operation on this resource (`forbidden`).
+     */
+    403: Error;
+    /**
+     * A referenced resource does not exist (`not_found`, `agent_not_found`).
+     */
+    404: Error;
+    /**
+     * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
+     */
+    429: Error;
+    /**
+     * The server failed to process the request (`internal_error`).
+     */
+    500: Error;
+};
+
+export type GetAuditLogError = GetAuditLogErrors[keyof GetAuditLogErrors];
+
+export type GetAuditLogResponses = {
+    /**
+     * Entry
+     */
+    200: AuditLog;
+};
+
+export type GetAuditLogResponse = GetAuditLogResponses[keyof GetAuditLogResponses];
+
 export type ChangeOwnPasswordData = {
     body: OwnPasswordChange;
     path?: never;
@@ -4327,6 +4628,10 @@ export type ChangeOwnPasswordErrors = {
      * The caller may not perform this operation on this resource (`forbidden`).
      */
     403: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -4426,6 +4731,10 @@ export type UpdateUserErrors = {
      */
     409: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -4476,6 +4785,10 @@ export type ResetUserPasswordErrors = {
      * The request conflicts with existing state, such as a name already in use (`conflict`).
      */
     409: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -4577,6 +4890,10 @@ export type UpdateEnvironmentErrors = {
      */
     409: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -4671,6 +4988,10 @@ export type UpdatePolicyErrors = {
      */
     409: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -4743,12 +5064,16 @@ export type ListPolicyAssignmentsData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
     };
     url: '/api/v1/policy-assignments';
 };
 
 export type ListPolicyAssignmentsErrors = {
+    /**
+     * The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`).
+     */
+    400: Error;
     /**
      * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
      */
@@ -4811,6 +5136,10 @@ export type CreatePolicyAssignmentErrors = {
      */
     409: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -4836,11 +5165,11 @@ export type ListPolicyAssignmentHistoryData = {
     path?: never;
     query: {
         scope_kind: ScopeKind;
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         limit?: number;
         cursor?: string;
     };
@@ -4889,18 +5218,18 @@ export type ListEventsData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         type?: Array<EventType>;
         severity?: Array<EventSeverity>;
         action?: Array<EventAction>;
         hook?: string;
         algorithm?: string;
-        agent_id?: string;
-        policy_id?: string;
+        agent_id?: ResourceId;
+        policy_id?: ResourceId;
         /**
          * Matches message or request URI
          */
@@ -4965,18 +5294,18 @@ export type GetEventFacetsData = {
     body?: never;
     path?: never;
     query?: {
-        application_id?: string;
+        application_id?: ResourceId;
         /**
          * Requires application_id
          */
-        environment_id?: string;
+        environment_id?: ResourceId;
         type?: Array<EventType>;
         severity?: Array<EventSeverity>;
         action?: Array<EventAction>;
         hook?: string;
         algorithm?: string;
-        agent_id?: string;
-        policy_id?: string;
+        agent_id?: ResourceId;
+        policy_id?: ResourceId;
         q?: string;
         /**
          * Inclusive lower bound
@@ -5099,6 +5428,10 @@ export type ExportEventCaseErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -5139,6 +5472,10 @@ export type TestAlertTargetErrors = {
      * The caller may not perform this operation on this resource (`forbidden`).
      */
     403: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -5273,6 +5610,10 @@ export type UpdateAlertRuleErrors = {
      */
     404: Error;
     /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
+    /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
     429: Error;
@@ -5297,10 +5638,16 @@ export type ExportAuditLogsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Entries recorded for this actor id, whether or not that user still exists
+         */
         actor_id?: string;
+        /**
+         * The exact action name, such as policy.assign
+         */
         action?: string;
         /**
-         * Resource id or type prefix
+         * A resource id, or the start of ids and names (a prefix such as `pol_`)
          */
         resource?: string;
         /**
@@ -5373,6 +5720,10 @@ export type PreviewPolicyAssignmentErrors = {
      * A referenced resource does not exist (`not_found`, `agent_not_found`).
      */
     404: Error;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */

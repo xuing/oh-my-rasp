@@ -48,7 +48,11 @@ export function SecretPanel({ app, canManage }: { app: Application; canManage: b
     >
       <p className="flex items-center gap-3 text-sm">
         <KeyRound className="size-4 text-fg-subtle" />
-        <code className="font-mono">{t.appSettings.secretPreview(app.secret_preview)}</code>
+        {app.secret_preview === undefined ? (
+          <span className="text-fg-muted">{t.appSettings.secretUnshown}</span>
+        ) : (
+          <code className="font-mono">{t.appSettings.secretPreview(app.secret_preview)}</code>
+        )}
         <span className="text-fg-subtle">{t.appSettings.secretVersion(fmt.number(app.secret_version))}</span>
       </p>
       <ConfirmDialog

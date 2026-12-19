@@ -4,7 +4,19 @@ import * as z from 'zod';
 
 export const zFieldError = z.object({
     path: z.string(),
-    code: z.string(),
+    code: z.enum([
+        'required',
+        'invalid_type',
+        'invalid_format',
+        'too_short',
+        'too_long',
+        'out_of_range',
+        'not_found',
+        'not_allowed',
+        'conflict',
+        'incorrect',
+        'invalid'
+    ]),
     message: z.string()
 });
 
@@ -14,7 +26,8 @@ export const zFieldError = z.object({
 export const zError = z.object({
     error: z.string(),
     message: z.string(),
-    fields: z.array(zFieldError).optional()
+    fields: z.array(zFieldError).optional(),
+    fields_truncated: z.boolean().optional()
 });
 
 export const zHealthResponse = z.object({
@@ -26,7 +39,7 @@ export const zReadyResponse = z.object({
 });
 
 export const zLoginRequest = z.object({
-    email: z.string().min(1).max(254),
+    email: z.string().min(1),
     password: z.string().min(1).max(72)
 });
 
@@ -133,10 +146,26 @@ export const zRuleTestResult = z.object({
 
 export const zEventCaseExportRequest = z.object({
     kind: z.enum(['benign', 'attack']),
-    case_name: z.string().optional(),
+    case_name: z.string().max(80).regex(/^[a-z0-9_](?:[a-z0-9_-]{0,78}[a-z0-9_])?$/).optional(),
     include_toml: z.boolean().optional()
 });
 
+export const zEventCaseFinding = z.object({
+    path: z.string(),
+    pattern: z.enum([
+        'pem_private_key',
+        'jwt_token',
+        'aws_access_key',
+        'bearer_or_basic_credential',
+        'url_userinfo',
+        'raw_cookie_assignment',
+        'raw_password_literal'
+    ])
+});
+
+/**
+ * A regression case for scripts/import_feedback.py. A case reproduces its decision only with the detector's inputs as observed, so its attributes are exactly the event's detector inputs, included as observed and not redacted: they can hold credentials, addresses or personal data and must be reviewed before the case is shared. Every other attribute is left out. The message is written from the kind, hook and rule family, and the case name is the request's or derived from the event id, so no other text of the event is included.
+ */
 export const zEventCaseExportResponse = z.object({
     event_id: z.string(),
     kind: z.enum(['benign', 'attack']),
@@ -146,7 +175,9 @@ export const zEventCaseExportResponse = z.object({
     case_name: z.string(),
     sanitized_case: z.record(z.string(), z.unknown()),
     toml_preview: z.string().optional(),
-    redacted_fields: z.array(z.string())
+    redacted_fields: z.array(z.string()),
+    verbatim_fields: z.array(z.string()),
+    verbatim_findings: z.array(zEventCaseFinding)
 });
 
 export const zSecurityEventInput = z.object({
@@ -345,6 +376,7 @@ export const zAgentEnrollment = z.object({
 });
 
 export const zAgentPolicyDocument = z.object({
+    policy_id: z.string().optional(),
     version: z.int(),
     status: z.string(),
     rules: z.array(zRule),
@@ -419,7 +451,7 @@ export const zReportedBaselineFinding = z.object({
 });
 
 /**
- * Who did something. Users that were deleted keep the email captured at the time.
+ * Who did something, as recorded when it was done: the id, and the name and email the user had then. Renaming or deleting the user changes nothing here.
  */
 export const zActor = z.object({
     kind: z.enum([
@@ -432,6 +464,9 @@ export const zActor = z.object({
     email: z.string().optional()
 });
 
+/**
+ * One recorded action. The actor is as it was when the action happened; renaming or deleting the user later changes nothing here.
+ */
 export const zAuditLog = z.object({
     id: z.string(),
     actor: zActor,
@@ -544,7 +579,8 @@ export const zUser = z.object({
     access: zUserAccess,
     created_at: z.iso.datetime({ offset: true }),
     updated_at: z.iso.datetime({ offset: true }),
-    disabled_at: z.iso.datetime({ offset: true }).optional()
+    disabled_at: z.iso.datetime({ offset: true }).optional(),
+    last_login_at: z.iso.datetime({ offset: true }).optional()
 });
 
 export const zLoginResponse = z.object({
@@ -621,11 +657,11 @@ export const zApplication = z.object({
     id: z.string(),
     name: z.string(),
     description: z.string(),
-    secret_preview: z.string(),
+    secret_preview: z.string().optional(),
     created_at: z.iso.datetime({ offset: true }),
     environments: z.array(zEnvironment),
     fleet: zFleetCounts,
-    secret_version: z.int().gte(1)
+    secret_version: z.coerce.bigint().gte(BigInt(1)).max(BigInt('9223372036854775807'), { error: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
 export const zApplicationList = z.object({
@@ -660,7 +696,7 @@ export const zApplicationPatch = z.object({
 export const zApplicationSecret = z.object({
     secret: z.string(),
     secret_preview: z.string(),
-    secret_version: z.int()
+    secret_version: z.coerce.bigint().min(BigInt('-9223372036854775808'), { error: 'Invalid value: Expected int64 to be >= -9223372036854775808' }).max(BigInt('9223372036854775807'), { error: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
 export const zApplicationCreated = z.object({
@@ -742,11 +778,11 @@ export const zDecisionModel = z.object({
 });
 
 /**
- * `configured: false` means each host daemon uses its own configuration.
+ * `configured: false` means each host daemon uses its own configuration; `value` then holds the server defaults to start from. Otherwise `value` is the effective model.
  */
 export const zDecisionModelSetting = z.object({
     configured: z.boolean(),
-    value: zDecisionModel.optional(),
+    value: zDecisionModel,
     source: zSettingSource,
     allowed_hooks: z.array(z.string())
 });
@@ -1140,7 +1176,7 @@ export const zAlertCondition = z.object({
 });
 
 /**
- * Webhook URL (http or https, no user name or password)
+ * Webhook URL (http or https, naming a host, no user name or password)
  */
 export const zAlertTarget = z.url().max(2048).regex(/^https?:\/\//);
 
@@ -1156,10 +1192,14 @@ export const zAlertTargetTestResult = z.object({
     duration_ms: z.int()
 });
 
+/**
+ * cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error.
+ */
 export const zAlertDeliveryStatus = z.enum([
     'queued',
     'delivered',
-    'failed'
+    'failed',
+    'cancelled'
 ]);
 
 export const zAlertRule = z.object({
@@ -1187,6 +1227,9 @@ export const zAlertRuleList = z.object({
     items: z.array(zAlertRule)
 });
 
+/**
+ * One notification of an event to the webhook of the rule it fired. Delivery is at least once: a worker that stops after sending and before recording the outcome leaves the delivery to be sent again, so a receiver should treat the delivery's id, which the webhook body carries as id, as an idempotency key and ignore a repeat.
+ */
 export const zAlertDelivery = z.object({
     id: z.string(),
     application_id: z.string().optional(),
@@ -1199,6 +1242,7 @@ export const zAlertDelivery = z.object({
     status: zAlertDeliveryStatus,
     attempts: z.int(),
     last_error: z.string().optional(),
+    last_error_withheld: z.boolean().optional(),
     created_at: z.iso.datetime({ offset: true }),
     delivered_at: z.iso.datetime({ offset: true }).optional()
 });
@@ -1213,6 +1257,9 @@ export const zAuditLogPage = z.object({
     next_cursor: z.string().optional()
 });
 
+/**
+ * A member is absent while it is not set. `updated_at` and `updated_by` say who last changed any of them, and are absent until someone has.
+ */
 export const zSystemSettings = z.object({
     public_url: z.string().optional(),
     agent_minimum_version: z.string().optional(),
@@ -1225,8 +1272,8 @@ export const zSystemSettings = z.object({
  */
 export const zSystemSettingsPatch = z.object({
     public_url: z.url().max(2048).regex(/^https?:\/\//).optional(),
-    agent_minimum_version: z.string().max(40).regex(/^v?\d+(\.\d+){0,2}([-+][0-9A-Za-z.-]+)?$/).optional(),
-    clear: z.array(z.enum(['public_url', 'agent_minimum_version'])).optional()
+    agent_minimum_version: z.string().max(40).regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/).optional(),
+    clear: z.array(z.enum(['public_url', 'agent_minimum_version'])).min(1).optional()
 });
 
 /**
@@ -1367,10 +1414,15 @@ export const zDependencyList = z.object({
     total: z.int()
 });
 
+/**
+ * An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed.
+ */
+export const zResourceId = z.string().regex(/^\S*$/);
+
 export const zAlertConditionInput = z.object({
     field: zAlertConditionField,
     operator: zAlertConditionOperator,
-    value: z.string().min(1).max(200).regex(/^(?!.*&&)/)
+    value: z.string().min(1).max(200).regex(/^(?:[^&]|&[^&])*&?$/)
 });
 
 export const zAlertRuleCreate = z.object({
@@ -1442,7 +1494,7 @@ export const zPolicyAssignmentDraft = z.object({
         'unassign'
     ]),
     policy_id: z.string().optional(),
-    version: z.int().gte(1).optional(),
+    version: z.int().gte(1).lte(2147483647).optional(),
     canary_percent: z.int().gte(1).lte(100).optional(),
     assignment_id: z.string().optional()
 });
@@ -1452,7 +1504,7 @@ export const zPolicyAssignmentChange = zPolicyAssignmentDraft.and(z.object({
 }));
 
 export const zSecretRotation = z.object({
-    expected_secret_version: z.int().gte(1)
+    expected_secret_version: z.coerce.bigint().gte(BigInt(1)).max(BigInt('9223372036854775807'), { error: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
 
 export const zAppId = z.string();
@@ -1461,7 +1513,7 @@ export const zAgentId = z.string();
 
 export const zPolicyId = z.string();
 
-export const zPolicyVersionNumber = z.int().gte(1);
+export const zPolicyVersionNumber = z.int().gte(1).lte(2147483647);
 
 export const zEnvId = z.string();
 
@@ -1471,12 +1523,29 @@ export const zEventId = z.string();
 
 export const zAlertRuleId = z.string();
 
-export const zApplicationIdQuery = z.string();
+export const zAuditLogId = z.string();
+
+/**
+ * Entries recorded for this actor id, whether or not that user still exists
+ */
+export const zAuditActorId = z.string().max(200);
+
+/**
+ * The exact action name, such as policy.assign
+ */
+export const zAuditAction = z.string().max(100);
+
+/**
+ * A resource id, or the start of ids and names (a prefix such as `pol_`)
+ */
+export const zAuditResource = z.string().max(200);
+
+export const zApplicationIdQuery = zResourceId;
 
 /**
  * Requires application_id
  */
-export const zEnvironmentIdQuery = z.string();
+export const zEnvironmentIdQuery = zResourceId;
 
 /**
  * Inclusive lower bound
@@ -1658,8 +1727,8 @@ export const zRotateApplicationSecretPath = z.object({
 export const zRotateApplicationSecretResponse = zApplicationSecret;
 
 export const zListAgentsQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     status: zAgentStatus.optional(),
     version_status: z.array(zAgentVersionStatus).max(5).optional(),
     policy_status: z.array(zAgentPolicyStatus).max(5).optional(),
@@ -1748,7 +1817,7 @@ export const zGetAgentPolicyPath = z.object({
 });
 
 /**
- * Active or canary policy for the Agent.
+ * The policy version the Agent's effective assignment selects, or `status: empty` with version 0 when nothing is assigned.
  */
 export const zGetAgentPolicyResponse = zAgentPolicyDocument;
 
@@ -1778,7 +1847,7 @@ export const zRestorePolicyDefaultsPath = z.object({
 });
 
 /**
- * Latest version already holds the defaults
+ * An existing version already holds the defaults
  */
 export const zRestorePolicyDefaultsResponse = zPolicyVersion;
 
@@ -1789,7 +1858,7 @@ export const zCreatePolicyVersionPath = z.object({
 });
 
 /**
- * Identical to the latest version; nothing created
+ * Identical to an existing version; nothing created
  */
 export const zCreatePolicyVersionResponse = zPolicyVersion;
 
@@ -1913,8 +1982,8 @@ export const zPurgeEventsBody = zIdList;
 export const zPurgeEventsResponse = zIdListReport;
 
 export const zListDependenciesQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     q: z.string().max(200).optional(),
     ecosystem: z.string().max(50).optional(),
     min_severity: zVulnerabilitySeverity.optional(),
@@ -1942,8 +2011,8 @@ export const zIngestDependencyHeaders = z.object({
 export const zIngestDependencyResponse = zReportedDependency;
 
 export const zExportDependenciesQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     q: z.string().max(200).optional(),
     ecosystem: z.string().max(50).optional(),
     min_severity: zVulnerabilitySeverity.optional(),
@@ -1957,8 +2026,8 @@ export const zExportDependenciesQuery = z.object({
 export const zExportDependenciesResponse = z.string();
 
 export const zGetDependencySummaryQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     q: z.string().max(200).optional(),
     ecosystem: z.string().max(50).optional(),
     min_severity: zVulnerabilitySeverity.optional(),
@@ -1972,8 +2041,8 @@ export const zGetDependencySummaryQuery = z.object({
 export const zGetDependencySummaryResponse = zDependencySummary;
 
 export const zListBaselineFindingsQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     severity: zBaselineSeverity.optional(),
     status: zBaselineStatus.optional(),
     q: z.string().max(200).optional(),
@@ -1999,8 +2068,8 @@ export const zIngestBaselineFindingHeaders = z.object({
 export const zIngestBaselineFindingResponse = zReportedBaselineFinding;
 
 export const zGetOverviewAnalyticsQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),
     bucket: zTimeBucket.optional()
@@ -2012,8 +2081,8 @@ export const zGetOverviewAnalyticsQuery = z.object({
 export const zGetOverviewAnalyticsResponse = zOverview;
 
 export const zGetObservabilityAnalyticsQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional()
 });
@@ -2048,7 +2117,7 @@ export const zCleanupOperationalDataBody = zCleanupRequest;
 export const zCleanupOperationalDataResponse = zCleanupReport;
 
 export const zListAlertRulesQuery = z.object({
-    application_id: z.string().optional()
+    application_id: zResourceId.optional()
 });
 
 /**
@@ -2064,8 +2133,8 @@ export const zCreateAlertRuleBody = zAlertRuleCreate;
 export const zCreateAlertRuleResponse = zAlertRule;
 
 export const zListAlertDeliveriesQuery = z.object({
-    application_id: z.string().optional(),
-    rule_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    rule_id: zResourceId.optional(),
     status: zAlertDeliveryStatus.optional(),
     limit: z.int().gte(1).lte(200).optional().default(50),
     cursor: z.string().max(512).optional()
@@ -2077,7 +2146,7 @@ export const zListAlertDeliveriesQuery = z.object({
 export const zListAlertDeliveriesResponse = zAlertDeliveryPage;
 
 export const zListAuditLogsQuery = z.object({
-    actor_id: z.string().optional(),
+    actor_id: z.string().max(200).optional(),
     action: z.string().max(100).optional(),
     resource: z.string().max(200).optional(),
     from: z.iso.datetime({ offset: true }).optional(),
@@ -2090,6 +2159,15 @@ export const zListAuditLogsQuery = z.object({
  * Audit entries, newest first
  */
 export const zListAuditLogsResponse = zAuditLogPage;
+
+export const zGetAuditLogPath = z.object({
+    auditLogID: z.string()
+});
+
+/**
+ * Entry
+ */
+export const zGetAuditLogResponse = zAuditLog;
 
 export const zChangeOwnPasswordBody = zOwnPasswordChange;
 
@@ -2173,7 +2251,7 @@ export const zUpdatePolicyResponse = zPolicy;
 
 export const zGetPolicyVersionPath = z.object({
     policyID: z.string(),
-    version: z.int().gte(1)
+    version: z.int().gte(1).lte(2147483647)
 });
 
 /**
@@ -2182,7 +2260,7 @@ export const zGetPolicyVersionPath = z.object({
 export const zGetPolicyVersionResponse = zPolicyVersion;
 
 export const zListPolicyAssignmentsQuery = z.object({
-    application_id: z.string().optional()
+    application_id: zResourceId.optional()
 });
 
 /**
@@ -2199,8 +2277,8 @@ export const zCreatePolicyAssignmentResponse = zPolicyAssignment;
 
 export const zListPolicyAssignmentHistoryQuery = z.object({
     scope_kind: zScopeKind,
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     limit: z.int().gte(1).lte(200).optional().default(50),
     cursor: z.string().max(512).optional()
 });
@@ -2211,15 +2289,15 @@ export const zListPolicyAssignmentHistoryQuery = z.object({
 export const zListPolicyAssignmentHistoryResponse = zPolicyAssignmentPage;
 
 export const zListEventsQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     type: z.array(zEventType).max(5).optional(),
     severity: z.array(zEventSeverity).max(6).optional(),
     action: z.array(zEventAction).max(3).optional(),
     hook: z.string().max(200).optional(),
     algorithm: z.string().max(200).optional(),
-    agent_id: z.string().optional(),
-    policy_id: z.string().optional(),
+    agent_id: zResourceId.optional(),
+    policy_id: zResourceId.optional(),
     q: z.string().max(200).optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),
@@ -2234,15 +2312,15 @@ export const zListEventsQuery = z.object({
 export const zListEventsResponse = zEventPage;
 
 export const zGetEventFacetsQuery = z.object({
-    application_id: z.string().optional(),
-    environment_id: z.string().optional(),
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
     type: z.array(zEventType).max(5).optional(),
     severity: z.array(zEventSeverity).max(6).optional(),
     action: z.array(zEventAction).max(3).optional(),
     hook: z.string().max(200).optional(),
     algorithm: z.string().max(200).optional(),
-    agent_id: z.string().optional(),
-    policy_id: z.string().optional(),
+    agent_id: zResourceId.optional(),
+    policy_id: zResourceId.optional(),
     q: z.string().max(200).optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),
@@ -2311,7 +2389,7 @@ export const zUpdateAlertRulePath = z.object({
 export const zUpdateAlertRuleResponse = zAlertRule;
 
 export const zExportAuditLogsQuery = z.object({
-    actor_id: z.string().optional(),
+    actor_id: z.string().max(200).optional(),
     action: z.string().max(100).optional(),
     resource: z.string().max(200).optional(),
     from: z.iso.datetime({ offset: true }).optional(),

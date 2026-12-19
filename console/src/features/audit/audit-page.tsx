@@ -1,12 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { Download, History } from "lucide-react";
+import { Download, History, SearchX } from "lucide-react";
 import { actorName } from "@/api/actor";
-import { listAuditLogsInfiniteOptions, listUsersOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { getAuditLogOptions, listAuditLogsInfiniteOptions, listUsersOptions } from "@/api/gen/@tanstack/react-query.gen";
 import { exportAuditLogs } from "@/api/gen/sdk.gen";
 import type { Actor, AuditLog } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
 import { cursorPaging } from "@/api/paging";
+import { ApiError } from "@/api/errors";
 import { useI18n } from "@/i18n";
 import { LoadMore } from "@/ui/load-more";
 import { downloadText } from "@/lib/download";
@@ -18,7 +19,8 @@ import { DescriptionList, Page, PageHeader } from "@/ui/page";
 import { SearchBox } from "@/ui/search-box";
 import { Select } from "@/ui/select";
 import { Sheet } from "@/ui/sheet";
-import { EmptyState, ErrorState, Notice } from "@/ui/states";
+import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
+import { toast } from "@/ui/toaster";
 import { CodeBlock, Identifier } from "@/ui/text";
 import { DateTime, RelativeTime } from "@/ui/time";
 import { useAction } from "@/api/use-action";
@@ -54,14 +56,18 @@ export function AuditPage() {
   });
   const users = useQuery({ ...listUsersOptions(), enabled: can("users:read") });
   const rows = list.data?.pages.flatMap((page) => page.items);
-  const selected = rows?.find((entry) => entry.id === search.entry);
-  const selectedShown = useLastShown(selected);
   const filtered = Boolean(search.actor || search.action || search.resource || from);
   const exporter = useAction(
     {
       meta: { invalidates: false },
-      mutationFn: async (_: void) => (await exportAuditLogs({ query: filters, parseAs: "text", throwOnError: true })).data,
-      onSuccess: (csv) => downloadText(`audit-log-${new Date().toISOString().slice(0, 10)}.csv`, csv, "text/csv"),
+      mutationFn: async (_: void) => {
+        const { data, response } = await exportAuditLogs({ query: filters, parseAs: "text", throwOnError: true });
+        return { csv: data, truncated: response.headers.get("X-Truncated") === "true" };
+      },
+      onSuccess: ({ csv, truncated }) => {
+        downloadText(`audit-log-${new Date().toISOString().slice(0, 10)}.csv`, csv, "text/csv");
+        if (truncated) toast.warning(t.audit.exportTruncated);
+      },
     },
     "toast",
   );
@@ -143,10 +149,35 @@ export function AuditPage() {
         />
       )}
       <LoadMore list={list} />
-      <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSearch({ entry: undefined })} title={selectedShown?.action ?? ""}>
-        {selectedShown ? <AuditEntry entry={selectedShown} /> : null}
-      </Sheet>
+      <AuditSheet entryId={search.entry} loaded={rows} onClose={() => setSearch({ entry: undefined })} />
     </Page>
+  );
+}
+
+/** The entry named in the URL: from the loaded pages when it is there, else fetched, so a link opens it from any page of the log. */
+function AuditSheet({ entryId, loaded, onClose }: { entryId: string | undefined; loaded: AuditLog[] | undefined; onClose: () => void }) {
+  const { t } = useI18n();
+  const shown = useLastShown(entryId);
+  const listed = loaded?.find((entry) => entry.id === shown);
+  const query = useQuery({ ...getAuditLogOptions({ path: { auditLogID: shown ?? "" } }), enabled: entryId !== undefined && listed === undefined });
+  const entry = listed ?? query.data;
+  const gone = query.error instanceof ApiError && query.error.code === "not_found";
+
+  return (
+    <Sheet open={entryId !== undefined} onOpenChange={(open) => !open && onClose()} title={entry?.action ?? t.audit.entry}>
+      {entry ? (
+        <AuditEntry entry={entry} />
+      ) : gone ? (
+        <EmptyState icon={SearchX} title={t.errors.notFound} className="m-5" />
+      ) : query.isLoadingError ? (
+        <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
+      ) : (
+        <div className="grid gap-3 p-5">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-32" />
+        </div>
+      )}
+    </Sheet>
   );
 }
 

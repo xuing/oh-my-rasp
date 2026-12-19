@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { z } from "zod";
 import { actorName } from "@/api/actor";
 import { updateSystemSettingsMutation } from "@/api/gen/@tanstack/react-query.gen";
+import { zSystemSettingsPatch } from "@/api/gen/zod.gen";
 import type { SystemSettings, SystemSettingsPatch } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
@@ -23,14 +24,10 @@ const errorPlaces: ErrorPlaces = {
   "/agent_minimum_version": "agent_minimum_version",
 };
 
-const versionPattern = /^v?\d+(\.\d+){0,2}([-+][0-9A-Za-z.-]+)?$/;
-
-const isHttpUrl = (value: string) => {
-  try {
-    return ["http:", "https:"].includes(new URL(value).protocol);
-  } catch {
-    return false;
-  }
+// The contract's grammar for each field, so the form accepts exactly what the server does.
+const accepted = {
+  public_url: zSystemSettingsPatch.shape.public_url.unwrap(),
+  agent_minimum_version: zSystemSettingsPatch.shape.agent_minimum_version.unwrap(),
 };
 
 /** An empty field clears the setting; anything else must be what the server accepts. */
@@ -40,12 +37,12 @@ function schemaFor(t: Catalog) {
       .string()
       .trim()
       .max(2048, t.validation.atMost(2048))
-      .refine((value) => value === "" || isHttpUrl(value), t.errors.field.invalid_format),
+      .refine((value) => value === "" || accepted.public_url.safeParse(value).success, t.errors.field.invalid_format),
     agent_minimum_version: z
       .string()
       .trim()
       .max(40, t.validation.atMost(40))
-      .refine((value) => value === "" || versionPattern.test(value), t.errors.field.invalid_format),
+      .refine((value) => value === "" || accepted.agent_minimum_version.safeParse(value).success, t.errors.field.invalid_format),
   });
 }
 

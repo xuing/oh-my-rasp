@@ -24,7 +24,12 @@ export type SettingsState<Decision> = {
   outside_request: Own<OutsideRequestAction>;
   allowlist_enabled: Own<boolean>;
   allowlist_entries: Own<string[]>;
-  decision: { here: boolean; value: Decision | undefined };
+  decision: Own<Decision>;
+};
+
+/** What the form saves: a decision model this scope inherits carries no value of its own. */
+export type SettingsChange = Omit<SettingsState<DecisionModelInput>, "decision"> & {
+  decision: { here: true; value: DecisionModelInput } | { here: false };
 };
 
 const hardeningFields = ["mode", "block_reflection_abuse", "block_process_execution", "outside_request"] as const;
@@ -57,7 +62,7 @@ export function toState(settings: ScopeSettings, level: ScopeLevel): SettingsSta
     outside_request: own(hardening.effective.outside_request, hardening.sources.outside_request),
     allowlist_enabled: own(allowlist.effective.enabled, allowlist.sources.enabled),
     allowlist_entries: own([...allowlist.effective.entries], allowlist.sources.entries),
-    decision: { here: decision.source === level, value: decision.value ? decisionInput(decision.value) : undefined },
+    decision: own(decisionInput(decision.value), decision.source),
   };
 }
 
@@ -67,7 +72,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * The smallest patch that turns the stored settings into the form: fields this scope now sets and did not, or sets
  * to a new value, are sent; fields it set and now inherits are cleared. Null when nothing would change.
  */
-export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: SettingsState<DecisionModelInput>): ScopeSettingsPatch | null {
+export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: SettingsChange): ScopeSettingsPatch | null {
   const before = toState(settings, level);
   const changed = <T>(next: Own<T>, previous: Own<T>) => next.here && (!previous.here || !same(next.value, previous.value));
   const cleared = <T>(next: Own<T>, previous: Own<T>) => !next.here && previous.here;
@@ -89,7 +94,7 @@ export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: Setti
   if (Object.keys(allowlist).length) patch.allowlist = allowlist;
 
   const decision = state.decision;
-  if (decision.here && decision.value && (!before.decision.here || !same(decision.value, before.decision.value))) patch.decision_model = decision.value;
+  if (decision.here && (!before.decision.here || !same(decision.value, before.decision.value))) patch.decision_model = decision.value;
   if (!decision.here && before.decision.here) clear.push("decision_model");
 
   if (clear.length) patch.clear = clear;

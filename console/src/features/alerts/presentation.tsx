@@ -8,7 +8,7 @@ export const eventTypeLabel = (t: Catalog, type: AlertEventType) => (type === "d
 export const scopeLabel = (t: Catalog, applications: readonly Application[], rule: Pick<AlertRule, "application_id">) =>
   rule.application_id ? (applications.find((app) => app.id === rule.application_id)?.name ?? rule.application_id) : t.alerts.organizationWide;
 
-const deliveryTones: Record<AlertDeliveryStatus, BadgeTone> = { queued: "neutral", delivered: "accent", failed: "danger" };
+const deliveryTones: Record<AlertDeliveryStatus, BadgeTone> = { queued: "neutral", delivered: "accent", failed: "danger", cancelled: "outline" };
 
 export function DeliveryStatus({ status }: { status: AlertDeliveryStatus }) {
   const { t } = useI18n();
