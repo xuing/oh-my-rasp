@@ -1,0 +1,91 @@
+import { createClient, createConfig } from "../src/api/gen/client";
+import { login } from "../src/api/gen/sdk.gen";
+import { baseURL } from "./env";
+import { expect, t, test } from "./fixtures";
+
+test("a user is added, reset, disabled, enabled and deleted", async ({ page, seed }) => {
+  const name = `${seed.tag} operator`;
+  const email = `${seed.tag}-operator@example.com`;
+  const password = `${seed.tag}-first-password`;
+  const reset = `${seed.tag}-second-password`;
+  const anonymous = createClient(createConfig({ baseUrl: baseURL }));
+  await page.goto("/admin/users");
+  await expect(page.getByRole("heading", { level: 1, name: t.nav.users, exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: t.users.addUser }).click();
+  const form = page.getByRole("dialog", { name: t.users.addUser });
+  await form.getByLabel(t.users.nameLabel, { exact: true }).fill(name);
+  await form.getByLabel(t.users.emailLabel, { exact: true }).fill(email);
+  await form.getByLabel(t.users.initialPassword, { exact: true }).fill(password);
+  await form.getByRole("radio", { name: t.users.roles.security_engineer }).check();
+  await form.getByRole("checkbox", { name: seed.application.name, exact: true }).check();
+  await form.getByRole("button", { name: t.users.addUser }).click();
+  await expect(page.getByText(t.users.created(name))).toBeVisible();
+
+  await page.getByRole("searchbox", { name: t.common.search }).fill(email);
+  const row = page.getByRole("row").filter({ hasText: email });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(t.users.roles.security_engineer);
+  await expect(row).toContainText(t.users.applicationCount(1, "1"));
+  await expect(row).toContainText(t.users.statuses.active);
+
+  const open = async () => {
+    await row.getByRole("link").click();
+    return page.getByRole("dialog", { name });
+  };
+
+  let sheet = await open();
+  await expect(sheet.getByRole("radio", { name: t.users.roles.security_engineer })).toBeChecked();
+  await expect(sheet.getByRole("checkbox", { name: seed.application.name, exact: true })).toBeChecked();
+  await sheet.getByRole("button", { name: t.users.resetPassword }).click();
+  const resetting = page.getByRole("dialog", { name: t.users.resetTitle(name) });
+  await resetting.getByLabel(t.users.newPassword, { exact: true }).fill(reset);
+  await resetting.getByRole("button", { name: t.users.resetPassword }).click();
+  await expect(page.getByText(t.users.resetDone(name))).toBeVisible();
+  await expect(resetting).toBeHidden();
+  const stale = await login({ client: anonymous, body: { email, password } });
+  expect(stale.response?.status).toBe(401);
+  await login({ client: anonymous, body: { email, password: reset }, throwOnError: true });
+
+  await sheet.getByRole("button", { name: t.users.disable, exact: true }).click();
+  await page
+    .getByRole("dialog", { name: t.users.disableTitle(name) })
+    .getByRole("button", { name: t.users.disable, exact: true })
+    .click();
+  await expect(page.getByText(t.users.disabledToast(name))).toBeVisible();
+  await expect(row).toContainText(t.users.statuses.disabled);
+
+  sheet = await open();
+  await sheet.getByRole("button", { name: t.users.enable, exact: true }).click();
+  await expect(page.getByText(t.users.enabledToast(name))).toBeVisible();
+  await expect(row).toContainText(t.users.statuses.active);
+
+  sheet = await open();
+  await sheet.getByRole("button", { name: t.users.deleteUser }).click();
+  await page
+    .getByRole("dialog", { name: t.users.deleteTitle(name) })
+    .getByRole("button", { name: t.users.deleteUser })
+    .click();
+  await expect(page.getByText(t.users.deletedToast(name))).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
+test("your own row says You, and your role and access cannot be changed", async ({ page }) => {
+  await page.goto("/admin/users");
+  const row = page.getByRole("row").filter({ has: page.getByText(t.users.you, { exact: true }) });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(t.users.roles.admin);
+  await expect(row).toContainText(t.users.accessModes.all);
+
+  await row.getByRole("link").click();
+  const sheet = page.getByRole("dialog").filter({ hasText: t.users.selfLocked });
+  await expect(sheet.getByText(t.users.selfLocked)).toBeVisible();
+  await expect(sheet.getByRole("radio", { name: t.users.roles.admin })).toBeChecked();
+  for (const role of [t.users.roles.admin, t.users.roles.security_engineer, t.users.roles.viewer]) {
+    await expect(sheet.getByRole("radio", { name: role })).toBeDisabled();
+  }
+  await expect(sheet.getByText(t.users.adminsSeeAll)).toBeVisible();
+  for (const action of [t.users.resetPassword, t.users.disable, t.users.deleteUser]) {
+    await expect(sheet.getByRole("button", { name: action, exact: true })).toHaveCount(0);
+  }
+});

@@ -29,6 +29,3 @@ export function adminCredentials() {
   if (!password) throw new Error("Set OHMYRASP_E2E_ADMIN_PASSWORD or OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD (environment or ../.env) to run the live suite.");
   return { email, password };
 }
-
-/** Prefix of every object the suite creates, so teardown removes exactly those and nothing seeded by people. */
-export const runTag = `e2e-${process.env.OHMYRASP_E2E_RUN ?? Date.now().toString(36)}`;

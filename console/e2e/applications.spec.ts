@@ -1,0 +1,78 @@
+import type { Response } from "@playwright/test";
+import { expect, t, test } from "./fixtures";
+
+const isRequest = (method: string, suffix: string) => (response: Response) =>
+  response.request().method() === method && new URL(response.url()).pathname.endsWith(suffix);
+
+test("the seeded application is listed with its environments and fleet", async ({ page, seed }) => {
+  await page.goto("/applications");
+  await expect(page.getByRole("heading", { level: 1, name: t.nav.applications, exact: true })).toBeVisible();
+  const row = page.getByRole("row").filter({ hasText: seed.application.name });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(seed.environment.name);
+  await expect(row).toContainText("1 / 1");
+});
+
+test("an application is created, renamed, given an environment, rotated and deleted", async ({ page, seed }) => {
+  const name = `${seed.tag} orders`;
+  const renamed = `${seed.tag} orders v2`;
+  await page.goto("/applications");
+
+  // Create: the secret is shown once, and only in the dialog that creates the application.
+  await page.getByRole("button", { name: t.applications.create }).click();
+  const form = page.getByRole("dialog", { name: t.applications.create });
+  await form.getByLabel(t.applications.name, { exact: true }).fill(name);
+  await form.getByLabel(t.applications.descriptionLabel).fill("Created by the live suite");
+  const created = page.waitForResponse(isRequest("POST", "/api/v1/applications"));
+  await form.getByRole("button", { name: t.common.create, exact: true }).click();
+  const { secret } = (await (await created).json()) as { secret: string };
+  const ready = page.getByRole("dialog", { name: t.applications.createdTitle(name) });
+  await expect(ready.getByText(t.applications.secretOnce)).toBeVisible();
+  await expect(ready.getByText(secret, { exact: true })).toBeVisible();
+  await ready.getByRole("button", { name: t.common.close, exact: true }).click();
+  await expect(ready).toBeHidden();
+  await expect(page.getByText(secret)).toHaveCount(0);
+
+  // Settings: rename.
+  await page.getByRole("row").filter({ hasText: name }).getByRole("link").click();
+  const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
+  await sidebar.getByRole("link", { name: t.nav.appSettings, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: t.nav.appSettings, exact: true })).toBeVisible();
+  await page.getByLabel(t.applications.name, { exact: true }).fill(renamed);
+  await page.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: t.shell.switchApplication })).toContainText(renamed);
+
+  // Settings: add an environment.
+  await page.getByRole("button", { name: t.applications.addEnvironment }).click();
+  const environment = page.getByRole("dialog", { name: t.applications.addEnvironment });
+  await environment.getByLabel(t.applications.envName, { exact: true }).fill("qa");
+  await environment.getByRole("combobox", { name: t.applications.envKind }).click();
+  await page.getByRole("option", { name: t.environmentKind.test, exact: true }).click();
+  await environment.getByRole("button", { name: t.common.create, exact: true }).click();
+  await expect(page.getByText(t.appSettings.envCreated)).toBeVisible();
+  const added = page.getByRole("table", { name: t.applications.environments }).getByRole("row").filter({ hasText: "qa" });
+  await expect(added).toContainText(t.environmentKind.test);
+
+  // Settings: rotate the secret after confirming.
+  await page.getByRole("button", { name: t.appSettings.rotate }).click();
+  const rotation = page.waitForResponse(isRequest("POST", "/secret/rotate"));
+  await page.getByRole("dialog", { name: t.appSettings.rotateTitle }).getByRole("button", { name: t.appSettings.rotate }).click();
+  const next = (await (await rotation).json()) as { secret: string; secret_preview: string };
+  const rotated = page.getByRole("dialog", { name: t.appSettings.rotatedTitle });
+  await expect(rotated.getByText(next.secret, { exact: true })).toBeVisible();
+  await rotated.getByRole("button", { name: t.common.close, exact: true }).click();
+  await expect(page.getByText(t.appSettings.secretPreview(next.secret_preview))).toBeVisible();
+  await expect(page.getByText(next.secret)).toHaveCount(0);
+
+  // Settings: delete after typing the name.
+  await page.getByRole("button", { name: t.appSettings.danger }).click();
+  const deletion = page.getByRole("dialog", { name: t.appSettings.deleteTitle(renamed) });
+  const confirm = deletion.getByRole("button", { name: t.appSettings.danger });
+  await expect(confirm).toBeDisabled();
+  await deletion.getByLabel(t.common.typeToConfirm(renamed)).fill(renamed);
+  await confirm.click();
+  await expect(page.getByText(t.appSettings.deleted(renamed))).toBeVisible();
+  await expect(page).toHaveURL(/\/applications$/);
+  await expect(page.getByRole("row").filter({ hasText: renamed })).toHaveCount(0);
+});

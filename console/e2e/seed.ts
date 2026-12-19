@@ -18,7 +18,7 @@ import {
   updatePolicy,
 } from "../src/api/gen/sdk.gen";
 import type { Client } from "./api";
-import { runTag } from "./env";
+import { randomBytes } from "node:crypto";
 
 /** What the global setup creates and the tests read: one application with an instance, events, inventory and a policy. */
 export type Seed = {
@@ -28,17 +28,19 @@ export type Seed = {
   agent: { id: string; hostname: string };
   policy: { id: string; name: string };
   attack: { message: string };
-  dependency: { name: string; vulnerability: string };
+  dependency: { name: string; vulnerability: string; fixedVersion: string };
   finding: { title: string };
 };
 
 export async function seed(client: Client): Promise<Seed> {
+  // Random per run, so the names teardown matches cannot belong to anything a person created.
+  const tag = `e2e-${randomBytes(4).toString("hex")}`;
   const options = { client, throwOnError: true } as const;
-  const { data: created } = await createApplication({ ...options, body: { name: `${runTag} shop`, description: "Created by the live suite" } });
+  const { data: created } = await createApplication({ ...options, body: { name: `${tag} shop`, description: "Created by the live suite" } });
   const application = created.application;
   const { data: environment } = await createEnvironment({ ...options, path: { appID: application.id }, body: { name: "staging", kind: "staging" } });
   const agentHeaders = { "X-OhMyRasp-App-ID": application.id, "X-OhMyRasp-App-Secret": created.secret };
-  const hostname = `${runTag}-host-1`;
+  const hostname = `${tag}-host-1`;
   const { data: agent } = await registerAgent({
     ...options,
     headers: agentHeaders,
@@ -49,7 +51,7 @@ export async function seed(client: Client): Promise<Seed> {
   const { data: policy } = await createPolicy({
     ...options,
     body: {
-      name: `${runTag} policy`,
+      name: `${tag} policy`,
       description: "Created by the live suite",
       application_id: application.id,
       rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
@@ -61,7 +63,7 @@ export async function seed(client: Client): Promise<Seed> {
   await createPolicyAssignment({ ...options, body: { ...draft, expected_revision: preview.revision } });
 
   const event = { application_id: application.id, environment_id: environment.id, agent_id: agent.id, policy_id: policy.id, policy_version: 1 };
-  const attack = { message: `${runTag} SQL tautology blocked` };
+  const attack = { message: `${tag} SQL tautology blocked` };
   await ingestAttackEvent({
     ...options,
     headers: agentHeaders,
@@ -77,10 +79,10 @@ export async function seed(client: Client): Promise<Seed> {
   await ingestHookEvent({
     ...options,
     headers: agentHeaders,
-    body: { ...event, hook: "servlet", algorithm: "request_trace", severity: "low", message: `${runTag} hook sample`, attributes: { latency_us: 1200 } },
+    body: { ...event, hook: "servlet", algorithm: "request_trace", severity: "low", message: `${tag} hook sample`, attributes: { latency_us: 1200 } },
   });
 
-  const dependency = { name: `${runTag}-commons-text`, vulnerability: "CVE-2022-42889" };
+  const dependency = { name: `${tag}-commons-text`, vulnerability: "CVE-2022-42889", fixedVersion: "1.10.0" };
   await ingestDependency({
     ...options,
     headers: agentHeaders,
@@ -92,10 +94,10 @@ export async function seed(client: Client): Promise<Seed> {
       ecosystem: "maven",
       package_path: `org/apache/commons/${dependency.name}/1.9/${dependency.name}-1.9.jar`,
       licenses: ["Apache-2.0"],
-      vulnerabilities: [{ id: dependency.vulnerability, severity: "critical", cvss: 9.8, known_exploited: true, fixed_version: "1.10.0" }],
+      vulnerabilities: [{ id: dependency.vulnerability, severity: "critical", cvss: 9.8, known_exploited: true, fixed_version: dependency.fixedVersion }],
     },
   });
-  const finding = { title: `${runTag} security manager disabled` };
+  const finding = { title: `${tag} security manager disabled` };
   await ingestBaselineFinding({
     ...options,
     headers: agentHeaders,
@@ -113,7 +115,7 @@ export async function seed(client: Client): Promise<Seed> {
   });
 
   return {
-    tag: runTag,
+    tag,
     application: { id: application.id, name: application.name },
     environment: { id: environment.id, name: environment.name },
     agent: { id: agent.id, hostname },
@@ -127,16 +129,17 @@ export async function seed(client: Client): Promise<Seed> {
 /** Removes what carries the run's tag: its applications (with their instances, events and rules), policies and users. */
 export async function teardown(client: Client, tag: string) {
   const options = { client, throwOnError: true } as const;
+  const named = (name: string) => name.startsWith(`${tag} `) || name.startsWith(`${tag}-`);
   const { data: applications } = await listApplications(options);
-  for (const app of applications.items.filter((candidate) => candidate.name.startsWith(tag))) {
+  for (const app of applications.items.filter((candidate) => named(candidate.name))) {
     await deleteApplication({ ...options, path: { appID: app.id } });
   }
   const { data: policies } = await listPolicies({ ...options, query: { archived: false } });
-  for (const policy of policies.items.filter((candidate) => candidate.name.startsWith(tag))) {
+  for (const policy of policies.items.filter((candidate) => named(candidate.name))) {
     await updatePolicy({ ...options, path: { policyID: policy.id }, body: { archived: true } });
   }
   const { data: users } = await listUsers({ ...options, query: { q: tag } });
-  for (const user of users.items.filter((candidate) => candidate.email.startsWith(tag))) {
+  for (const user of users.items.filter((candidate) => candidate.email.startsWith(`${tag}-`))) {
     await deleteUser({ ...options, path: { userID: user.id } });
   }
 }
