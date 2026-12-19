@@ -213,8 +213,9 @@ func (s *Store) cancelQueuedAlertDeliveries(ctx context.Context, tx *sql.Tx, ale
 
 // Conditions on a delivery d, shared by every statement that decides whether
 // it may be sent. Leases are compared with clock_timestamp(), the database's
-// clock at the moment the row is examined, so neither a worker's clock nor
-// the time it waited for a connection or a lock can stretch one.
+// clock at the moment the row is examined, so a worker's clock cannot stretch
+// one, and a statement that waited for a lock examines the row after the wait
+// (see lockAlertDelivery).
 const (
 	// sendableAlertDeliverySQL holds while the rule that queued d is in the
 	// activation that queued it and d's application, if any, is live.
@@ -331,16 +332,17 @@ func (s *Store) ClaimAlertDeliveries(ctx context.Context, workerID string, limit
 }
 
 // BeginAlertDispatch marks a claimed delivery as sending, in a transaction
-// that first takes its rule FOR SHARE: a disable or delete holding the rule is
-// waited for, and its new activation then refuses the send. No transaction
-// spans the HTTP send.
+// that first takes its rule FOR SHARE and then the delivery: a disable or
+// delete holding the rule is waited for, and its new activation then refuses
+// the send, as does a lease that ran out during any wait. No transaction spans
+// the HTTP send.
 func (s *Store) BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string, sendWithin time.Duration) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer rollback(tx)
-	if found, err := s.lockRuleOfAlertDelivery(ctx, tx, deliveryID); err != nil {
+	if found, err := s.lockAlertDelivery(ctx, tx, deliveryID); err != nil {
 		return err
 	} else if !found {
 		return control.ErrLeaseLost
@@ -374,7 +376,7 @@ func (s *Store) BeginAlertDispatch(ctx context.Context, workerID string, deliver
 	return control.ErrLeaseLost
 }
 
-// CompleteAlertDelivery records how a send ended, under the same rule lock as
+// CompleteAlertDelivery records how a send ended, under the same locks as
 // BeginAlertDispatch, so a retry is queued only if the rule's activation did
 // not end meanwhile, and is cancelled otherwise.
 func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (control.AlertDelivery, error) {
@@ -390,7 +392,7 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 		return control.AlertDelivery{}, err
 	}
 	defer rollback(tx)
-	if found, err := s.lockRuleOfAlertDelivery(ctx, tx, deliveryID); err != nil {
+	if found, err := s.lockAlertDelivery(ctx, tx, deliveryID); err != nil {
 		return control.AlertDelivery{}, err
 	} else if !found {
 		return control.AlertDelivery{}, control.ErrNotFound
@@ -422,16 +424,23 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 	return delivery, nil
 }
 
-// lockRuleOfAlertDelivery takes the rule that queued the delivery FOR SHARE,
-// before anything writes the delivery's row: rule before delivery is the order
-// disable and delete take them in. It reports whether the delivery exists.
-func (s *Store) lockRuleOfAlertDelivery(ctx context.Context, tx *sql.Tx, deliveryID string) (bool, error) {
+// lockAlertDelivery takes the rule that queued the delivery FOR SHARE and then
+// the delivery's row: rule before delivery is the order disable and delete
+// take them in. It reports whether the delivery exists. The caller decides
+// what happens to the delivery in a statement of its own, which reads the row,
+// the rule and the database's clock after both waits: a statement that waits
+// for a row's lock acts on what it read before the wait, unless the
+// transaction it waited for changed the row and committed.
+func (s *Store) lockAlertDelivery(ctx context.Context, tx *sql.Tx, deliveryID string) (bool, error) {
 	var one int
 	err := tx.QueryRowContext(ctx, `
 		SELECT 1 FROM alert_rules
 		WHERE id = (SELECT alert_rule_id FROM alert_deliveries WHERE id = $1 AND organization_id = $2)
 		FOR SHARE
 	`, deliveryID, s.organizationID).Scan(&one)
+	if err == nil {
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM alert_deliveries WHERE id = $1 AND organization_id = $2 FOR NO KEY UPDATE`, deliveryID, s.organizationID).Scan(&one)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
