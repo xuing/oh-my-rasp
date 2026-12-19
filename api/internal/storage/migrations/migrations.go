@@ -133,6 +133,23 @@ func Apply(ctx context.Context, db *sql.DB, dialect Dialect) error {
 	}
 }
 
+// ApplyPostgresUpTo applies the pending PostgreSQL migrations up to and
+// including version, the way Apply applies all of them: for tests and tools
+// that need a database as an older release left it.
+func ApplyPostgresUpTo(ctx context.Context, db *sql.DB, version int) error {
+	all, err := List(Postgres)
+	if err != nil {
+		return err
+	}
+	upTo := slices.IndexFunc(all, func(m Migration) bool { return m.Version > version })
+	if upTo < 0 {
+		upTo = len(all)
+	}
+	return withPostgresAdvisoryLock(ctx, db, func(conn *sql.Conn) error {
+		return applyPostgresMigrations(ctx, conn, all[:upTo])
+	})
+}
+
 // ApplyAll coordinates PostgreSQL and ClickHouse migrations under a single
 // PostgreSQL session advisory lock whenever postgresDB is non-nil, serializing
 // concurrent initContainers across both databases.

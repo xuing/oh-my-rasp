@@ -290,3 +290,62 @@ func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
 		t.Fatalf("the migration copied %d rows; the row committed while it ran is missing", copied)
 	}
 }
+
+// ApplyPostgresUpTo leaves a database as an older release left it: the
+// migrations up to the version applied and recorded, none after; Apply then
+// resumes from there.
+func TestApplyPostgresUpToStopsAtItsVersion(t *testing.T) {
+	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
+	conn := scratchConn(t)
+	var schema string
+	if err := conn.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	separator := "?"
+	if strings.Contains(dsn, "?") {
+		separator = "&"
+	}
+	db, err := sql.Open("pgx", dsn+separator+"search_path="+schema+",public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	all, err := List(Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := func() []int {
+		t.Helper()
+		applied, err := appliedVersions(t.Context(), db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var versions []int
+		for version := range applied {
+			versions = append(versions, version)
+		}
+		slices.Sort(versions)
+		return versions
+	}
+	versions := func(list []Migration) []int {
+		var out []int
+		for _, m := range list {
+			out = append(out, m.Version)
+		}
+		return out
+	}
+
+	stop := all[len(all)/2].Version
+	if err := ApplyPostgresUpTo(t.Context(), db, stop); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := recorded(), versions(all[:len(all)/2+1]); !slices.Equal(got, want) {
+		t.Fatalf("after ApplyPostgresUpTo(%d): versions %v, expected %v", stop, got, want)
+	}
+	if err := Apply(t.Context(), db, Postgres); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := recorded(), versions(all); !slices.Equal(got, want) {
+		t.Fatalf("after Apply: versions %v, expected %v", got, want)
+	}
+}
