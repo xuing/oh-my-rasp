@@ -161,7 +161,7 @@ func TestOverviewAnalyticsRefusesWindowsItCannotServe(t *testing.T) {
 		{"more than 744 hourly buckets", "from=2026-02-01T00:00:00Z&to=2026-03-10T00:00:00Z", "/from", "out_of_range"},
 		{"more than 366 daily buckets", "bucket=day&from=2025-01-01T00:00:00Z&to=2026-03-10T00:00:00Z", "/from", "out_of_range"},
 		{"to not after from", "from=2026-03-10T00:00:00Z&to=2026-03-10T00:00:00Z", "/to", "out_of_range"},
-		{"unknown bucket", "bucket=week", "/bucket", "invalid_format"},
+		{"unknown bucket", "bucket=week", "/bucket", "invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := client.raw(t, http.MethodGet, "/api/v1/analytics/overview?"+tc.query, token, nil, nil)
