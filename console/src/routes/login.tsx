@@ -51,8 +51,15 @@ export function useSignIn(setError: (name: "password", error: ErrorOption, optio
   return { ...signIn, formError: signIn.isError && !rejected(signIn.error) ? errorMessage(signIn.error, t) : undefined };
 }
 
-/** The password field's error: what the server said about the credentials, or that the field is empty. */
-export const passwordError = (t: Catalog, error: FieldError | undefined) => error && (error.type === "server" ? error.message : t.auth.passwordRequired);
+/** The longest password the contract accepts; a longer one is refused before it is sent. */
+const passwordMax = zLoginRequest.shape.password.maxLength;
+
+/** The password field's error: what the server said about the credentials, that it is too long, or that it is empty. */
+export function passwordError(t: Catalog, error: FieldError | undefined) {
+  if (!error) return undefined;
+  if (error.type === "server") return error.message;
+  return error.type === "too_big" && passwordMax !== null ? t.validation.atMost(passwordMax) : t.auth.passwordRequired;
+}
 
 function LoginPage() {
   const { t } = useI18n();

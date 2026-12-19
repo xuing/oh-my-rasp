@@ -24,6 +24,20 @@ test.describe("signed out", () => {
     await expect(page).toHaveURL(new RegExp(`/apps/${seed.application.id}/threats`));
     await expect(page.getByRole("heading", { name: t.nav.threats })).toBeVisible();
   });
+
+  test("an empty password and one longer than the contract allows are each refused for what they are, before sending", async ({ page }) => {
+    const signIns: string[] = [];
+    page.on("request", (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/auth/login" && signIns.push(request.url()));
+    await page.goto("/login");
+    await page.getByLabel(t.auth.email).fill("someone@example.com");
+    const password = page.getByLabel(t.auth.password);
+    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await expect(password).toHaveAccessibleDescription(t.auth.passwordRequired);
+    await password.fill("x".repeat(73));
+    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await expect(password).toHaveAccessibleDescription(t.validation.atMost(72));
+    expect(signIns).toEqual([]);
+  });
 });
 
 test.describe("signed in through the form", () => {
