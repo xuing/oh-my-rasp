@@ -2,11 +2,12 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { z } from "zod";
-import { getObservabilityAnalyticsOptions, listAgentsOptions, listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { getObservabilityAnalyticsQueryKey, listAgentsOptions, listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { getObservabilityAnalytics } from "@/api/gen/sdk.gen";
 import type { AgentOverhead, HookLatency, PolicyPerformance, RuleOverhead } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { timeRangeLabel, useAnchoredRange } from "@/lib/time-range";
+import { timeRangeLabel, windowStart } from "@/lib/time-range";
 import { useAppScope } from "@/shell/app-scope";
 import { MeterCell } from "@/ui/charts/meter-cell";
 import { type Column, DataTable } from "@/ui/data-table";
@@ -27,9 +28,12 @@ export function ObservabilityPage() {
   const navigate = route.useNavigate();
   const { app, environmentId } = useAppScope();
   const range = chosen ?? "24h";
-  const { from } = useAnchoredRange(range);
+  const scope = { query: { application_id: app.id, environment_id: environmentId } };
+  // The key names the range, not an instant: the window starts when each fetch runs, so the minute refresh keeps
+  // covering the latest period instead of growing from when the page was opened.
   const query = useQuery({
-    ...getObservabilityAnalyticsOptions({ query: { application_id: app.id, environment_id: environmentId, from } }),
+    queryKey: [...getObservabilityAnalyticsQueryKey(scope), range] as const,
+    queryFn: async ({ signal }) => (await getObservabilityAnalytics({ query: { ...scope.query, from: windowStart(range) }, signal, throwOnError: true })).data,
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });

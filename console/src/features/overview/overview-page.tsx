@@ -2,12 +2,13 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { ArrowRight, CircleCheck } from "lucide-react";
 import { z } from "zod";
-import { getOverviewAnalyticsOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { getOverviewAnalyticsQueryKey } from "@/api/gen/@tanstack/react-query.gen";
+import { getOverviewAnalytics } from "@/api/gen/sdk.gen";
 import type { AttackCounts, AttackTrendPoint, Overview, TimeBucket } from "@/api/gen/types.gen";
 import type { AgentPolicyStatus, AgentVersionStatus } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { timeRangeLabel, useAnchoredRange } from "@/lib/time-range";
+import { timeRangeLabel, windowStart } from "@/lib/time-range";
 import { useAppScope } from "@/shell/app-scope";
 import { Button } from "@/ui/button";
 import { BarList } from "@/ui/charts/bar-list";
@@ -31,9 +32,12 @@ export function OverviewPage() {
   const navigate = route.useNavigate();
   const { app, environmentId } = useAppScope();
   const range = chosen ?? "24h";
-  const { from } = useAnchoredRange(range);
+  const scope = { query: { application_id: app.id, environment_id: environmentId, bucket: buckets[range] } };
+  // The key names the range, not an instant: the window starts when each fetch runs, so the minute refresh keeps
+  // covering the latest period instead of growing from when the page was opened.
   const query = useQuery({
-    ...getOverviewAnalyticsOptions({ query: { application_id: app.id, environment_id: environmentId, from, bucket: buckets[range] } }),
+    queryKey: [...getOverviewAnalyticsQueryKey(scope), range] as const,
+    queryFn: async ({ signal }) => (await getOverviewAnalytics({ query: { ...scope.query, from: windowStart(range) }, signal, throwOnError: true })).data,
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });

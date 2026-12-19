@@ -32,3 +32,19 @@ test("choosing an environment narrows the view to it", async ({ page, seed }) =>
   await expect(page).not.toHaveURL(/[?&]env=/);
   await expect(page.getByText(t.overview.ofAttacks("1"))).toBeVisible();
 });
+
+test("a refresh an hour later still covers the last 24 hours", async ({ page, seed }) => {
+  await page.clock.install();
+  const starts: number[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/analytics/overview")) starts.push(Date.parse(url.searchParams.get("from") ?? ""));
+  });
+  await page.goto(`/apps/${seed.application.id}/overview`);
+  await expect(page.getByText(t.overview.ofAttacks("1"))).toBeVisible();
+  await expect.poll(() => starts.length).toBeGreaterThan(0);
+  const first = starts.at(-1) ?? Number.NaN;
+
+  await page.clock.fastForward("01:00:00");
+  await expect.poll(() => (starts.at(-1) ?? first) - first).toBeGreaterThanOrEqual(3_600_000);
+});

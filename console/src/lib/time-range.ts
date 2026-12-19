@@ -11,16 +11,21 @@ export const timeRangeSchema = z.enum(timeRanges as [TimeRange, ...TimeRange[]])
 export const timeRangeLabel = (t: Catalog, range: TimeRange) =>
   ({ "1h": t.time.last1h, "24h": t.time.last24h, "7d": t.time.last7d, "30d": t.time.last30d, all: t.time.all })[range];
 
+/** The start of the last `range` as of `now`; undefined for all time. */
+export function windowStart(range: TimeRange, now = Date.now()): string | undefined {
+  const length = lengths[range];
+  return length === undefined ? undefined : new Date(now - length).toISOString();
+}
+
 /**
- * The start of a relative window, fixed when the range is chosen. A start that moved with the clock would change
+ * The start of a relative window for a paged list, fixed when the range is chosen. A start that moved with the clock would change
  * the query on every render and shift cursor pages under the reader; `reanchor` moves it on purpose.
  */
 export function useAnchoredRange(range: TimeRange): { from: string | undefined; reanchor: () => void } {
   const [anchor, setAnchor] = useState(() => ({ range, at: Date.now() }));
   if (anchor.range !== range) setAnchor({ range, at: Date.now() });
-  const length = lengths[range];
   return {
-    from: length === undefined ? undefined : new Date(anchor.at - length).toISOString(),
+    from: windowStart(range, anchor.at),
     reanchor: () => setAnchor({ range, at: Date.now() }),
   };
 }
