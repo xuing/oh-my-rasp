@@ -272,11 +272,15 @@ func TestPostgresRebuildProjectsExactlyTheUnpurgedEventsAfterAnInconsistentResto
 	// lease that has not run out: the claim must not hold the rebuild back.
 	stranded := e.fixture.ingest(t, e.plain, "claimed by a replica that no longer exists")
 	types[stranded] = "hook"
-	if claimed, err := e.store.ClaimEventOutbox(ctx, "replica-gone:claim", 10, time.Hour); err != nil || len(claimed) != 1 {
+	if claimed, err := e.store.claimEventOutbox(ctx, "replica-gone:claim", 10, time.Hour); err != nil || len(claimed) != 1 {
 		t.Fatalf("claim: %v (%v)", claimed, err)
 	}
 	if e.drain(t) != 0 {
 		t.Fatal("expected the claimed event to be left alone before the rebuild")
+	}
+	// Its writes to the old ClickHouse failed alone often enough to quarantine it.
+	if _, err := e.plain.db.ExecContext(ctx, `UPDATE event_ingest_outbox SET projection_attempts = $2 WHERE id = $1`, stranded, analyticsQuarantineAttempts); err != nil {
+		t.Fatal(err)
 	}
 	e.assertProjectionIsExactly(t, withoutKey(e.unpurged(t), stranded), types)
 
@@ -329,13 +333,16 @@ func TestPostgresRebuildProjectsExactlyTheUnpurgedEventsAfterAnInconsistentResto
 	if want := len(e.unpurged(t)); unprojected != want || claimed != 0 {
 		t.Fatalf("expected all %d unpurged events unprojected and unclaimed, got %d unprojected and %d claimed", want, unprojected, claimed)
 	}
+	if backlog, err := e.plain.EventAnalyticsBacklog(ctx); err != nil || backlog.QuarantinedProjections != 0 {
+		t.Fatalf("expected attempts against the old ClickHouse forgotten, got %+v (%v)", backlog, err)
+	}
 
 	if drained := e.drain(t); drained != len(e.unpurged(t)) {
 		t.Fatalf("expected the worker to project all %d unpurged events, projected %d", len(e.unpurged(t)), drained)
 	}
 	e.assertProjectionIsExactly(t, e.unpurged(t), types)
-	if pending, err := e.plain.UndeliveredEventOutboxCount(ctx); err != nil || pending != 0 {
-		t.Fatalf("expected nothing left to project, got %d (%v)", pending, err)
+	if backlog, err := e.plain.EventAnalyticsBacklog(ctx); err != nil || backlog.Unprojected != 0 || backlog.QuarantinedProjections != 0 {
+		t.Fatalf("expected nothing left to project, got %+v (%v)", backlog, err)
 	}
 
 	// The generation the ghost held now belongs to a new event, and
