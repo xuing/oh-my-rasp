@@ -95,7 +95,7 @@ func (s *MemoryStore) CreateUser(_ context.Context, actorID string, input User, 
 	defer s.mu.Unlock()
 	for _, existing := range s.users {
 		if strings.EqualFold(existing.Email, user.Email) {
-			return User{}, fmt.Errorf("%w: user email already exists", ErrInvalid)
+			return User{}, ErrUserEmailTaken
 		}
 	}
 	if err := s.validateScopes(user.AllowedApplicationIDs); err != nil {

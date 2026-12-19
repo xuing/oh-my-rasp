@@ -192,6 +192,28 @@ func TestConsoleErrorResponsesUseTheSharedEnvelope(t *testing.T) {
 	}
 }
 
+func TestDuplicatesAnswerConflictNamingTheMember(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	client.request(t, http.MethodPost, "/api/v1/applications", token, map[string]any{"name": "Billing"})
+	duplicateApp := client.raw(t, http.MethodPost, "/api/v1/applications", token, nil, map[string]any{"name": " Billing "})
+	assertErrorBody(t, duplicateApp, http.StatusConflict, map[string]any{
+		"error":   "conflict",
+		"message": "An application with this name already exists.",
+		"fields":  []any{map[string]any{"path": "/name", "code": "conflict", "message": "is already in use"}},
+	})
+
+	user := map[string]any{"email": "reviewer@example.test", "name": "Reviewer", "password": "reviewer-password", "roles": []string{"viewer"}}
+	client.request(t, http.MethodPost, "/api/v1/users", token, user)
+	user["email"] = "Reviewer@Example.test"
+	duplicateUser := client.raw(t, http.MethodPost, "/api/v1/users", token, nil, user)
+	assertErrorBody(t, duplicateUser, http.StatusConflict, map[string]any{
+		"error":   "conflict",
+		"message": "A user with this email already exists.",
+		"fields":  []any{map[string]any{"path": "/email", "code": "conflict", "message": "is already in use"}},
+	})
+}
+
 // assertErrorBody checks the status and the complete error body, so an extra
 // member (such as the retired string "status") fails the test.
 func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, status int, want map[string]any) {

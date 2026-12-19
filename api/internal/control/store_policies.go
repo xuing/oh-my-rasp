@@ -19,7 +19,8 @@ func (s *MemoryStore) ListPolicies(_ context.Context) ([]PolicySet, error) {
 }
 
 func (s *MemoryStore) CreatePolicy(_ context.Context, actorID string, input PolicySet) (PolicySet, error) {
-	if strings.TrimSpace(input.Name) == "" {
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" {
 		return PolicySet{}, fmt.Errorf("%w: policy name is required", ErrInvalid)
 	}
 	s.mu.Lock()
@@ -27,6 +28,11 @@ func (s *MemoryStore) CreatePolicy(_ context.Context, actorID string, input Poli
 	if input.ApplicationID != "" {
 		if _, ok := s.applications[input.ApplicationID]; !ok {
 			return PolicySet{}, ErrNotFound
+		}
+	}
+	for _, existing := range s.policies {
+		if existing.Name == input.Name {
+			return PolicySet{}, ErrPolicyNameTaken
 		}
 	}
 	input.ID = newID("pol")

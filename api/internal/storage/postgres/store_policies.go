@@ -108,7 +108,7 @@ func (s *Store) AddPolicyVersion(ctx context.Context, actorID string, policyID s
 		INSERT INTO policy_versions (policy_id, version, status, rules, canary_percent, created_by, created_at)
 		VALUES ($1, $2, 'draft', $3::jsonb, 0, $4, $5)
 	`, policyID, version, string(rulesJSON), nullIfEmpty(actorID), s.now().UTC()); err != nil {
-		return control.PolicySet{}, err
+		return control.PolicySet{}, mapConstraintError(err)
 	}
 	if err := s.audit(ctx, tx, actorID, "policy.version.create", policyID, map[string]any{"version": version}); err != nil {
 		return control.PolicySet{}, err
@@ -204,7 +204,7 @@ func (s *Store) RestoreDefaultPolicy(ctx context.Context, actorID string, policy
 		INSERT INTO policy_versions (policy_id, version, status, rules, canary_percent, created_by, created_at)
 		VALUES ($1, $2, 'draft', $3::jsonb, 0, $4, $5)
 	`, policyID, version, string(rulesJSON), nullIfEmpty(actorID), s.now().UTC()); err != nil {
-		return control.PolicySet{}, err
+		return control.PolicySet{}, mapConstraintError(err)
 	}
 	if err := s.audit(ctx, tx, actorID, "policy.restore_default", policyID, map[string]any{"version": version, "rule_count": len(rules)}); err != nil {
 		return control.PolicySet{}, err

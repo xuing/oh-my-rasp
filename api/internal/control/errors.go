@@ -86,3 +86,13 @@ type ConflictError struct {
 func (e ConflictError) Error() string { return e.Message }
 
 func (e ConflictError) Is(target error) bool { return target == ErrConflict }
+
+// Uniqueness conflicts both stores report, so a duplicate reads the same
+// whichever store served it.
+var (
+	ErrApplicationNameTaken = ConflictError{Resource: "application", Field: "/name", Message: "An application with this name already exists."}
+	ErrEnvironmentNameTaken = ConflictError{Resource: "environment", Field: "/name", Message: "This application already has an environment with this name."}
+	ErrPolicyNameTaken      = ConflictError{Resource: "policy", Field: "/name", Message: "A policy with this name already exists."}
+	ErrUserEmailTaken       = ConflictError{Resource: "user", Field: "/email", Message: "A user with this email already exists."}
+	ErrPolicyVersionTaken   = ConflictError{Resource: "policy_version", Message: "Another change created a version of this policy at the same time. Try again."}
+)

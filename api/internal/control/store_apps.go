@@ -12,6 +12,9 @@ func (s *MemoryStore) ListApplications(_ context.Context) ([]Application, error)
 	defer s.mu.RUnlock()
 	apps := make([]Application, 0, len(s.applications))
 	for _, app := range s.applications {
+		// The secret is shown once, on create and rotate; the Postgres store
+		// keeps only its hash.
+		app.Secret = ""
 		apps = append(apps, app)
 	}
 	sort.Slice(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
@@ -19,11 +22,17 @@ func (s *MemoryStore) ListApplications(_ context.Context) ([]Application, error)
 }
 
 func (s *MemoryStore) CreateApplication(_ context.Context, actorID string, input Application) (Application, error) {
-	if strings.TrimSpace(input.Name) == "" {
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" {
 		return Application{}, fmt.Errorf("%w: application name is required", ErrInvalid)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, existing := range s.applications {
+		if existing.Name == input.Name {
+			return Application{}, ErrApplicationNameTaken
+		}
+	}
 	input.ID = newID("app")
 	input.Secret = newSecret()
 	input.CreatedAt = s.now()
@@ -99,7 +108,8 @@ func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID
 }
 
 func (s *MemoryStore) CreateEnvironment(_ context.Context, actorID string, appID string, input Environment) (Environment, error) {
-	if strings.TrimSpace(input.Name) == "" {
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" {
 		return Environment{}, fmt.Errorf("%w: environment name is required", ErrInvalid)
 	}
 	s.mu.Lock()
@@ -107,6 +117,11 @@ func (s *MemoryStore) CreateEnvironment(_ context.Context, actorID string, appID
 	app, ok := s.applications[appID]
 	if !ok {
 		return Environment{}, ErrNotFound
+	}
+	for _, existing := range s.environments {
+		if existing.ApplicationID == appID && existing.Name == input.Name {
+			return Environment{}, ErrEnvironmentNameTaken
+		}
 	}
 	input.ID = newID("env")
 	input.ApplicationID = appID

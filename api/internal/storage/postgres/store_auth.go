@@ -168,15 +168,11 @@ func (s *Store) CreateUser(ctx context.Context, actorID string, input control.Us
 	row := tx.QueryRowContext(ctx, `
 		INSERT INTO users AS u (id, organization_id, email, name, password_hash, roles, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8)
-		ON CONFLICT (email) DO NOTHING
 		RETURNING `+entitlements.UserColumns+`
 	`, user.ID, s.organizationID, user.Email, user.Name, string(passwordHash), rolesToPostgresArray(user.Roles), user.CreatedAt.UTC(), user.UpdatedAt.UTC())
 	created, err := entitlements.ScanUser(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.User{}, fmt.Errorf("%w: user email already exists", control.ErrInvalid)
-	}
 	if err != nil {
-		return control.User{}, err
+		return control.User{}, mapConstraintError(err)
 	}
 	if input.AllowedApplicationIDs != nil {
 		if err := entitlements.Replace(ctx, tx, s.organizationID, &created, input.AllowedApplicationIDs); err != nil {

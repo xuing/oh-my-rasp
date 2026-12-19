@@ -1,0 +1,17 @@
+package postgres
+
+import (
+	"testing"
+
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+)
+
+func TestPostgresStoreRejectsDuplicateNames(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.UniqueNames(t, store, adminID)
+}
+
+func TestPostgresStoreListsApplicationsWithoutSecrets(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ApplicationListOmitsSecrets(t, store, adminID)
+}

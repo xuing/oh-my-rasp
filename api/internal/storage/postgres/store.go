@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -345,13 +346,40 @@ func nullIfEmpty(value string) any {
 	return value
 }
 
+const (
+	uniqueViolation     = "23505"
+	foreignKeyViolation = "23503"
+	checkViolation      = "23514"
+)
+
+// uniqueConflicts names the conflict each unique constraint reports, matching
+// what the memory store says for the same duplicate.
+var uniqueConflicts = map[string]control.ConflictError{
+	"idx_applications_organization_name_active": control.ErrApplicationNameTaken,
+	"environments_application_id_name_key":      control.ErrEnvironmentNameTaken,
+	"policies_organization_id_name_key":         control.ErrPolicyNameTaken,
+	"users_email_key":                           control.ErrUserEmailTaken,
+	"policy_versions_pkey":                      control.ErrPolicyVersionTaken,
+}
+
+// mapConstraintError turns an integrity violation into the domain error the
+// API reports. Driver text never leaves this function; other errors pass
+// through unchanged.
 func mapConstraintError(err error) error {
-	if err == nil {
-		return nil
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return err
 	}
-	message := err.Error()
-	if strings.Contains(message, "duplicate key") || strings.Contains(message, "violates foreign key") || strings.Contains(message, "violates check constraint") {
-		return fmt.Errorf("%w: %s", control.ErrInvalid, message)
+	switch pgErr.Code {
+	case uniqueViolation:
+		if conflict, ok := uniqueConflicts[pgErr.ConstraintName]; ok {
+			return conflict
+		}
+		return control.ConflictError{Resource: pgErr.TableName, Message: "This record already exists."}
+	case foreignKeyViolation:
+		return fmt.Errorf("%w: the request refers to a record that does not exist", control.ErrInvalid)
+	case checkViolation:
+		return fmt.Errorf("%w: the request contains a value that is not allowed", control.ErrInvalid)
 	}
 	return err
 }
