@@ -37,6 +37,21 @@ var (
 	}
 )
 
+// The contract requires an array for an empty selection. A decoder that
+// accepted null would let a helper that sent it pass every request test, so
+// the serialized request is checked on its own.
+func TestRequestHelpersSerializeAnEmptySelectionAsAnArray(t *testing.T) {
+	for name, access := range map[string]map[string]any{"all": accessAll, "selected": accessSelected()} {
+		body, err := json.Marshal(newUserBody("empty@example.test", access))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), `"application_ids":[]`) {
+			t.Errorf("%s: an empty selection must serialize as [], got %s", name, body)
+		}
+	}
+}
+
 func TestListUsersReportsRolesAccessAndDisabledState(t *testing.T) {
 	c := newTestClient(t)
 	token := c.login(t)
@@ -107,8 +122,8 @@ func TestListUsersReportsTheLastSignIn(t *testing.T) {
 		}
 		return items[0].(map[string]any)
 	}
-	if user := listed(); user["last_login_at"] != nil {
-		t.Fatalf("a user who never signed in has no last_login_at: %#v", user)
+	if user := listed(); hasKey(user, "last_login_at") {
+		t.Fatalf("a user who never signed in omits last_login_at, not even as null: %#v", user)
 	}
 	if rec := c.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, map[string]any{"email": "newcomer@example.test", "password": "a-good-password"}); rec.Code != http.StatusOK {
 		t.Fatalf("sign in: %d", rec.Code)
@@ -118,6 +133,11 @@ func TestListUsersReportsTheLastSignIn(t *testing.T) {
 	} else if _, err := time.Parse(time.RFC3339, signedIn); err != nil {
 		t.Fatalf("a user who signed in lists last_login_at as a date-time: %v", err)
 	}
+}
+
+func hasKey(object map[string]any, key string) bool {
+	_, present := object[key]
+	return present
 }
 
 func toStrings(value any) []string {

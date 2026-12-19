@@ -361,19 +361,47 @@ func TestPostgresUserChangesEvictCachedSessions(t *testing.T) {
 }
 
 // Deleting a user cascades to their sessions and clears the events they
-// recycled; each foreign key to users needs an index to do that without
-// scanning the table.
+// recycled; each foreign key to users needs a usable index on its column to do
+// that without scanning the table. The index must be valid and ready (a failed
+// build leaves one that is neither), and a partial one must cover the lookup:
+// only rows with a recycler can be cleared.
 func TestPostgresUserReferencesAreIndexed(t *testing.T) {
 	store, _ := openScratchStore(t)
-	for _, table := range []string{"sessions", "event_ingest_outbox"} {
-		unindexed := countRows(t, store, `
-			SELECT count(*) FROM pg_constraint c
-			WHERE c.contype = 'f' AND c.conrelid = $1::regclass AND c.confrelid = 'users'::regclass
-				AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1])
-		`, table)
-		references := countRows(t, store, `SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND conrelid = $1::regclass AND confrelid = 'users'::regclass`, table)
-		if references == 0 || unindexed != 0 {
-			t.Errorf("%s: %d of %d foreign keys to users lack an index", table, unindexed, references)
+	for _, want := range []struct{ table, column, predicate string }{
+		{"sessions", "user_id", ""},
+		{"event_ingest_outbox", "deleted_by", "(deleted_by IS NOT NULL)"},
+	} {
+		rows, err := store.db.QueryContext(t.Context(), `
+			SELECT i.indisvalid, i.indisready, COALESCE(pg_get_expr(i.indpred, i.indrelid), '')
+			FROM pg_constraint c
+			JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+			JOIN pg_index i ON i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1]
+			WHERE c.contype = 'f' AND c.conrelid = $1::regclass AND c.confrelid = 'users'::regclass AND a.attname = $2
+		`, want.table, want.column)
+		if err != nil {
+			t.Fatal(err)
+		}
+		indexes, covering := 0, 0
+		for rows.Next() {
+			var valid, ready bool
+			var predicate string
+			if err := rows.Scan(&valid, &ready, &predicate); err != nil {
+				t.Fatal(err)
+			}
+			indexes++
+			if !valid || !ready {
+				t.Errorf("%s.%s: an index on the column is not usable (valid %v, ready %v)", want.table, want.column, valid, ready)
+			}
+			if predicate == want.predicate {
+				covering++
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		if indexes == 0 || covering == 0 {
+			t.Errorf("%s.%s: the foreign key to users has no index with predicate %q (%d indexes on the column)", want.table, want.column, want.predicate, indexes)
 		}
 	}
 }

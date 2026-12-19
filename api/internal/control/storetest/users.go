@@ -607,10 +607,11 @@ func UserDeletionClearsAuthorReferences(t *testing.T, store control.Store, admin
 	if err != nil || setting.UpdatedBy != author.ID {
 		t.Fatalf("the setting must name its author: %#v, %v", setting, err)
 	}
-	if _, err := store.UpsertApplicationSetting(ctx, author.ID, control.ApplicationSetting{
+	saved, err := store.UpsertApplicationSetting(ctx, author.ID, control.ApplicationSetting{
 		ApplicationID: applicationID, Key: "protection.allowlist", Value: map[string]any{"enabled": true, "mode": "enforce", "entries": []string{"/a/*"}},
-	}); err != nil {
-		t.Fatal(err)
+	})
+	if err != nil || saved.UpdatedBy != author.ID {
+		t.Fatalf("the application setting must name its author: %#v, %v", saved, err)
 	}
 	event, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: applicationID, Severity: "high", Message: "authored"})
 	if err != nil {
@@ -618,6 +619,9 @@ func UserDeletionClearsAuthorReferences(t *testing.T, store control.Store, admin
 	}
 	if report, err := store.SoftDeleteEvents(ctx, author.ID, control.EventRecycleBinRequest{IDs: []string{event.ID}}); err != nil || report.Count != 1 {
 		t.Fatalf("recycle the event: %#v, %v", report, err)
+	}
+	if recycled, err := store.ListEvents(ctx, control.SecurityEventQuery{ID: event.ID, IncludeDeleted: true, Limit: 10}); err != nil || len(recycled) != 1 || recycled[0].DeletedBy != author.ID {
+		t.Fatalf("the recycled event must name who recycled it: %#v, %v", recycled, err)
 	}
 
 	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
