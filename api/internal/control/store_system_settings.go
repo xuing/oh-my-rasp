@@ -26,13 +26,10 @@ func (s *MemoryStore) UpdateSystemSettings(_ context.Context, actorID string, ch
 	if len(details) == 0 {
 		return cloneSystemSettings(s.systemSettings), nil
 	}
-	actor := UserActor(actorID, "", "")
-	if user, ok := s.users[actorID]; ok {
-		actor = UserActor(user.ID, user.Email, user.Name)
-	}
+	actor := s.recordedActor(actorID)
 	next.UpdatedAt, next.UpdatedBy = s.now().UTC().Truncate(time.Microsecond), &actor
 	s.systemSettings = next
-	s.audit(actorID, "system_settings.update", "system-settings", details)
+	s.auditAs(actor, "system_settings.update", "system-settings", details)
 	return cloneSystemSettings(next), nil
 }
 

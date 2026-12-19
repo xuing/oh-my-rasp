@@ -197,3 +197,49 @@ func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin
 		t.Fatalf("expected the change recorded as %+v after the user was renamed and deleted, got %+v (%v)", want, got.UpdatedBy, err)
 	}
 }
+
+// SystemSettingsNameOneActorPerChange checks that a change names its actor
+// once: the answer, a later read and the audit entry say the same, for a
+// person, for a person whose account is gone, and for the system, which has no
+// id (an empty actor is the system in every store, alike in the row and in
+// the log).
+func SystemSettingsNameOneActorPerChange(t *testing.T, store control.Store, adminID string, deleteUser func(t *testing.T, userID string)) {
+	t.Helper()
+	ctx := t.Context()
+	ada, err := store.CreateUser(ctx, adminID, control.User{Name: "Ada", Email: control.NewID("ada") + "@example.test", Roles: []control.Role{control.RoleAdmin}}, "settings-password-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		actorID string
+		want    control.RecordedActor
+		before  func()
+	}{
+		{"a person", ada.ID, control.RecordedActor{Kind: control.ActorUser, ID: ada.ID, Email: ada.Email, Name: "Ada"}, func() {}},
+		{"the system", "", control.RecordedActor{Kind: control.ActorSystem}, func() {}},
+		{"a deleted account", ada.ID, control.RecordedActor{Kind: control.ActorUser, ID: ada.ID}, func() { deleteUser(t, ada.ID) }},
+		{"an unknown account", "usr_nobody", control.RecordedActor{Kind: control.ActorUser, ID: "usr_nobody"}, func() {}},
+	} {
+		name := tc.name
+		tc.before()
+		url := "https://" + strings.ReplaceAll(name, " ", "-") + ".example.test"
+		answered, err := store.UpdateSystemSettings(ctx, tc.actorID, control.SystemSettingsChange{PublicURL: set(url)})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		read, err := store.GetSystemSettings(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		page, err := store.ListAuditLogs(ctx, control.AuditFilter{Action: "system_settings.update", Resource: "system-settings"}, nil, 1)
+		if err != nil || len(page.Items) != 1 {
+			t.Fatalf("%s: expected the change's audit entry, got %v (%v)", name, page.Items, err)
+		}
+		for who, got := range map[string]*control.RecordedActor{"the answer": answered.UpdatedBy, "a read": read.UpdatedBy, "the audit entry": &page.Items[0].Actor} {
+			if got == nil || *got != tc.want {
+				t.Errorf("%s: expected %s to name %+v, got %+v", name, who, tc.want, got)
+			}
+		}
+	}
+}

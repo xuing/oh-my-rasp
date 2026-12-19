@@ -85,6 +85,73 @@ func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
 	storetest.SystemSettingsRecordWhoChangedThem(t, store, adminID, deleteUserRow(store))
 }
 
+func TestPostgresStoreSystemSettingsNameOneActorPerChange(t *testing.T) {
+	store, adminID := openScratchSeededStore(t, time.Now)
+	storetest.SystemSettingsNameOneActorPerChange(t, store, adminID, deleteUserRow(store))
+}
+
+// A change names its actor once. If the account is renamed after the change
+// has read it and before its audit entry is written, the settings row and the
+// entry still say the same name. The test holds the audit table as another
+// session would, observes the change wait to write its entry in Postgres, and
+// renames the account then.
+func TestPostgresStoreSystemSettingsAndTheirAuditEntryNameTheSameActor(t *testing.T) {
+	store, adminID := openScratchSeededStore(t, time.Now)
+	ctx := t.Context()
+	ada, err := store.CreateUser(ctx, adminID, control.User{Name: "Ada", Email: "ada@example.test", Roles: []control.Role{control.RoleAdmin}}, "settings-password-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback()
+	if _, err := holder.ExecContext(ctx, `LOCK TABLE audit_logs IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	url := "https://ada.example.test"
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.UpdateSystemSettings(ctx, ada.ID, control.SystemSettingsChange{PublicURL: control.SettingChange{Set: &url}})
+		done <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := store.db.QueryRowContext(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO audit_logs%' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the change never waited to write its audit entry")
+		}
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE users SET name = 'Grace' WHERE id = $1`, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	settings, err := store.GetSystemSettings(ctx)
+	if err != nil || settings.UpdatedBy == nil {
+		t.Fatalf("read: %+v (%v)", settings, err)
+	}
+	page, err := store.ListAuditLogs(ctx, control.AuditFilter{Action: "system_settings.update", ActorID: ada.ID}, nil, 1)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("expected the change's audit entry, got %v (%v)", page.Items, err)
+	}
+	if *settings.UpdatedBy != page.Items[0].Actor || settings.UpdatedBy.Name != "Ada" {
+		t.Fatalf("expected the row and the entry to name the same actor as the change read it, got %+v and %+v", *settings.UpdatedBy, page.Items[0].Actor)
+	}
+}
+
 // Two administrators changing different settings both keep their change. The
 // second change waits for the first one's row lock before it reads the
 // settings, so what it writes starts from what the first one wrote. The test

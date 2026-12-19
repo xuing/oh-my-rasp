@@ -69,8 +69,10 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, actorID string, change
 	if len(details) == 0 {
 		return current, nil
 	}
-	var email, name sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT email::text, name FROM users WHERE id = $1`, actorID).Scan(&email, &name); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	// One identity for the whole change: the row and the audit entry both
+	// carry it, whatever happens to the account in between.
+	actor, err := s.recordedActor(ctx, tx, actorID)
+	if err != nil {
 		return control.SystemSettings{}, err
 	}
 	updatedAt := s.auditTime()
@@ -79,16 +81,15 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, actorID string, change
 		SET public_url = NULLIF($2, ''), agent_minimum_version = NULLIF($3, ''),
 			updated_by = NULLIF($4, ''), updated_by_email = NULLIF($5, ''), updated_by_name = NULLIF($6, ''), updated_at = $7
 		WHERE organization_id = $1
-	`, s.organizationID, next.PublicURL, next.AgentMinimumVersion, actorID, email.String, name.String, updatedAt); err != nil {
+	`, s.organizationID, next.PublicURL, next.AgentMinimumVersion, actor.ID, actor.Email, actor.Name, updatedAt); err != nil {
 		return control.SystemSettings{}, err
 	}
-	if err := s.audit(ctx, tx, actorID, "system_settings.update", "system-settings", details); err != nil {
+	if err := s.auditAs(ctx, tx, actor, "system_settings.update", "system-settings", details); err != nil {
 		return control.SystemSettings{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return control.SystemSettings{}, err
 	}
-	actor := control.UserActor(actorID, email.String, name.String)
 	next.UpdatedAt, next.UpdatedBy = updatedAt, &actor
 	return next, nil
 }

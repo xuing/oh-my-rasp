@@ -132,3 +132,8 @@ func TestMemoryStoreAuditReadsAllocateInProportionToTheirLimit(t *testing.T) {
 		t.Fatalf("expected the newest thousand ending at fill-000000999, got %d ending at %q", count, last)
 	}
 }
+
+func TestMemoryStoreSystemSettingsNameOneActorPerChange(t *testing.T) {
+	store := control.NewMemoryStore(time.Now)
+	storetest.SystemSettingsNameOneActorPerChange(t, store, "usr_admin", func(_ *testing.T, userID string) { store.DeleteUserForTest(userID) })
+}

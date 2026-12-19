@@ -13,25 +13,43 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// audit records what actorID did, naming the actor as the account is now:
-// the entry keeps that email and name whatever happens to the account, and
-// links to nothing. An empty actor is the system. The user is read by the
-// insert itself, so the entry names the account the statement saw.
+// recordedActor is the actor with the id as they are now: the account's email
+// and name, or only the id for an account that is gone. An empty id is the
+// system.
+func (s *Store) recordedActor(ctx context.Context, q queryer, actorID string) (control.RecordedActor, error) {
+	if actorID == "" {
+		return control.RecordedActor{Kind: control.ActorSystem}, nil
+	}
+	var email, name sql.NullString
+	if err := q.QueryRowContext(ctx, `SELECT email::text, name FROM users WHERE id = $1`, actorID).Scan(&email, &name); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return control.RecordedActor{}, err
+	}
+	return control.UserActor(actorID, email.String, name.String), nil
+}
+
+// audit records what actorID did, naming the actor as the account is now: the
+// entry keeps that email and name whatever happens to the account, and links
+// to nothing.
 func (s *Store) audit(ctx context.Context, q queryer, actorID string, action string, resource string, details map[string]any) error {
+	actor, err := s.recordedActor(ctx, q, actorID)
+	if err != nil {
+		return err
+	}
+	return s.auditAs(ctx, q, actor, action, resource, details)
+}
+
+// auditAs records what actor did, for a change that has already named its
+// actor elsewhere, so that both say the same whatever happens to the account
+// between the two writes.
+func (s *Store) auditAs(ctx context.Context, q queryer, actor control.RecordedActor, action string, resource string, details map[string]any) error {
 	body, err := json.Marshal(emptyMap(details))
 	if err != nil {
 		return err
 	}
-	kind := control.ActorUser
-	if actorID == "" {
-		kind = control.ActorSystem
-	}
 	_, err = q.ExecContext(ctx, `
 		INSERT INTO audit_logs (id, actor_kind, actor_id, actor_email, actor_name, action, resource, details, created_at)
-		SELECT $1, $2, NULLIF($3::text, ''), u.email::text, u.name, $4, $5, $6::jsonb, $7
-		FROM (SELECT 1) AS recorded
-		LEFT JOIN users u ON u.id = $3::text
-	`, control.NewID("aud"), string(kind), actorID, action, resource, string(body), s.auditTime())
+		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6, $7, $8::jsonb, $9)
+	`, control.NewID("aud"), string(actor.Kind), actor.ID, actor.Email, actor.Name, action, resource, string(body), s.auditTime())
 	return err
 }
 

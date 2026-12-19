@@ -15,17 +15,29 @@ type auditStore struct {
 	auditLogs []AuditLog
 }
 
-// audit records what actorID did, naming the actor as the account is now:
-// the log keeps that name and email whatever happens to the account. An empty
-// actor is the system. The caller holds the write lock.
-func (s *MemoryStore) audit(actorID string, action string, resource string, details map[string]any) {
-	actor := RecordedActor{Kind: ActorSystem}
-	if actorID != "" {
-		actor = UserActor(actorID, "", "")
-		if user, ok := s.users[actorID]; ok {
-			actor = UserActor(user.ID, user.Email, user.Name)
-		}
+// recordedActor is the actor with the id as they are now: the account's email
+// and name, or only the id for an account that is gone. An empty id is the
+// system. The caller holds the lock.
+func (s *MemoryStore) recordedActor(actorID string) RecordedActor {
+	if actorID == "" {
+		return RecordedActor{Kind: ActorSystem}
 	}
+	if user, ok := s.users[actorID]; ok {
+		return UserActor(user.ID, user.Email, user.Name)
+	}
+	return UserActor(actorID, "", "")
+}
+
+// audit records what actorID did, naming the actor as the account is now: the
+// log keeps that name and email whatever happens to the account. The caller
+// holds the write lock.
+func (s *MemoryStore) audit(actorID string, action string, resource string, details map[string]any) {
+	s.auditAs(s.recordedActor(actorID), action, resource, details)
+}
+
+// auditAs records what actor did, for a change that has already named its
+// actor elsewhere, so that both say the same.
+func (s *MemoryStore) auditAs(actor RecordedActor, action string, resource string, details map[string]any) {
 	s.auditLogs = append(s.auditLogs, AuditLog{
 		ID:        newID("aud"),
 		Actor:     actor,
