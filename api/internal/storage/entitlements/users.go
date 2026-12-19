@@ -54,6 +54,39 @@ func Replace(ctx context.Context, tx *sql.Tx, org string, userID string, access 
 	return nil
 }
 
+// LockApplications takes a share lock on the live applications of the
+// organization that ids name, in id order, and reports whether every id names
+// one. Writers that reference applications call it after the organization lock
+// and before any user lock, so a writer that locks an application and then
+// needs a user row (a settings update, through updated_by) never meets one
+// that holds the user and waits for the application.
+func LockApplications(ctx context.Context, tx *sql.Tx, org string, ids []string) (bool, error) {
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 {
+		return true, nil
+	}
+	if !control.StorableApplicationIDs(ids) {
+		return false, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id FROM applications
+		WHERE id = ANY($1::text[]) AND organization_id = $2 AND deleted_at IS NULL
+		ORDER BY id
+		FOR SHARE
+	`, ids, org)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := 0
+	for rows.Next() {
+		found++
+	}
+	return found == len(ids), rows.Err()
+}
+
 func ScanUser(row interface{ Scan(...any) error }) (control.User, error) {
 	var user control.User
 	var roles, scope string

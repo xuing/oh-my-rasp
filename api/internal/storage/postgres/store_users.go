@@ -13,9 +13,9 @@ import (
 )
 
 // Every change to who may administer the organization takes the locks in one
-// order: the organization row, then user rows. Self-service credential changes
-// and sign-in take only the user row, so they queue behind a change that
-// already holds it.
+// order: the organization row, the applications it references (in id order),
+// then user rows. Self-service credential changes, sign-in and logout take
+// only one user row, so they queue behind a change that already holds it.
 
 func (s *Store) ListUsers(ctx context.Context, query control.UserQuery) ([]control.User, error) {
 	query, err := control.NormalizeUserQuery(query)
@@ -73,7 +73,7 @@ func (s *Store) CreateUser(ctx context.Context, actor control.Actor, input contr
 		return control.User{}, err
 	}
 	defer rollback(tx)
-	if err := s.lockAdminActor(ctx, tx, actor, ""); err != nil {
+	if err := s.lockAdminActor(ctx, tx, actor, "", input.Access.ApplicationIDs); err != nil {
 		return control.User{}, err
 	}
 	now := s.now().UTC()
@@ -110,7 +110,11 @@ func (s *Store) UpdateUser(ctx context.Context, actor control.Actor, userID stri
 		return control.User{}, err
 	}
 	defer rollback(tx)
-	if err := s.lockAdminActor(ctx, tx, actor, userID); err != nil {
+	var referenced []string
+	if patch.Access != nil {
+		referenced = patch.Access.ApplicationIDs
+	}
+	if err := s.lockAdminActor(ctx, tx, actor, userID, referenced); err != nil {
 		return control.User{}, err
 	}
 	current, err := s.lockUser(ctx, tx, userID)
@@ -176,7 +180,7 @@ func (s *Store) DeleteUser(ctx context.Context, actor control.Actor, userID stri
 		return err
 	}
 	defer rollback(tx)
-	if err := s.lockAdminActor(ctx, tx, actor, userID); err != nil {
+	if err := s.lockAdminActor(ctx, tx, actor, userID, nil); err != nil {
 		return err
 	}
 	if userID == actor.UserID {
@@ -226,7 +230,7 @@ func (s *Store) ResetUserPassword(ctx context.Context, actor control.Actor, user
 		return err
 	}
 	defer rollback(tx)
-	if err := s.lockAdminActor(ctx, tx, actor, userID); err != nil {
+	if err := s.lockAdminActor(ctx, tx, actor, userID, nil); err != nil {
 		return err
 	}
 	if userID == actor.UserID {
@@ -325,39 +329,55 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, actor control.Actor, curr
 	return nil
 }
 
-// lockAdminActor takes the organization lock and, under it, re-validates the
-// request's origin: the presented session is live and its user, as they are
-// now, is an enabled administrator. The user row stays locked so a
-// credential change of the actor waits for this transaction. Every change that
-// removes an administrator holds the organization lock, so the checks cannot
-// go stale before commit. target is the user the change is about, "" when it
-// is about none.
-func (s *Store) lockAdminActor(ctx context.Context, tx *sql.Tx, actor control.Actor, target string) error {
+// lockAdminActor takes the organization lock, the locks on the applications
+// the change references, then the actor's user row, and under them
+// re-validates the request's origin: the presented session is live and its
+// user, as they are now, is an enabled administrator. The session is read in a
+// statement of its own after the row is locked, so it sees what the
+// transaction that held the row committed (a snapshot taken before the wait
+// would not). Every writer revokes sessions under the user's row lock, so the
+// session cannot be revoked before commit. Every change that removes an
+// administrator holds the organization lock, so the role check cannot go stale
+// either. target is the user the change is about, "" when it is about none.
+func (s *Store) lockAdminActor(ctx context.Context, tx *sql.Tx, actor control.Actor, target string, applicationIDs []string) error {
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, s.organizationID); err != nil {
 		return err
 	}
-	// A change to the actor's own record locks the row exclusively from the
-	// start: upgrading a share lock later can deadlock with a waiting writer.
+	live, err := entitlements.LockApplications(ctx, tx, s.organizationID, applicationIDs)
+	if err != nil {
+		return err
+	}
+	// Taking the row exclusively for a change to the actor's own record is a
+	// simplification: the organization lock already keeps two administrator
+	// changes apart, and PostgreSQL upgrades a lone holder's share lock itself.
 	mode := "SHARE"
 	if target == actor.UserID {
 		mode = "UPDATE"
 	}
-	var rolesJSON string
-	err := tx.QueryRowContext(ctx, `
-		SELECT to_json(u.roles)::text
-		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.expires_at > $3
-			AND u.disabled_at IS NULL AND u.organization_id = $4
-		FOR `+mode+` OF u
-	`, hashSecret(actor.SessionToken), actor.UserID, s.now().UTC(), s.organizationID).Scan(&rolesJSON)
+	var administrator bool
+	err = tx.QueryRowContext(ctx, `
+		SELECT 'admin' = ANY(roles) FROM users
+		WHERE id = $1 AND organization_id = $2 AND disabled_at IS NULL
+		FOR `+mode, actor.UserID, s.organizationID).Scan(&administrator)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.ErrUnauthorized
 	}
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(rolesJSON, `"`+string(control.RoleAdmin)+`"`) {
+	hasSession, err := rowExists(ctx, tx, `
+		SELECT 1 FROM sessions WHERE token_hash = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > $3
+	`, hashSecret(actor.SessionToken), actor.UserID, s.now().UTC())
+	if err != nil {
+		return err
+	}
+	switch {
+	case !hasSession:
+		return control.ErrUnauthorized
+	case !administrator:
 		return control.ErrForbidden
+	case !live:
+		return control.UnknownApplications()
 	}
 	return nil
 }

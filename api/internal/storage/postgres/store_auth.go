@@ -99,18 +99,31 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 		return err
 	}
 	defer rollback(tx)
+	// Like every other write to a user's sessions, the delete happens under
+	// that user's row lock, so it cannot land between another request's
+	// session check and its change. The row is found first without a lock; the
+	// delete names both, so a session that moved on meanwhile deletes nothing.
 	var userID string
-	err = tx.QueryRowContext(ctx, `
-		DELETE FROM sessions
-		WHERE token_hash = $1
-		RETURNING user_id
-	`, tokenHash).Scan(&userID)
+	err = tx.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE token_hash = $1`, tokenHash).Scan(&userID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if userID != "" {
-		if err := s.audit(ctx, tx, userID, "auth.logout", "session", nil); err != nil {
+		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
 			return err
+		}
+		result, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = $1 AND user_id = $2`, tokenHash, userID)
+		if err != nil {
+			return err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if deleted > 0 {
+			if err := s.audit(ctx, tx, userID, "auth.logout", "session", nil); err != nil {
+				return err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

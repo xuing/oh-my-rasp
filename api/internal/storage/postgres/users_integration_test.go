@@ -100,47 +100,18 @@ func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.
 
 // Every privilege-changing mutation queues on the organization row.
 func TestPostgresPrivilegeChangesWaitForTheOrganizationLock(t *testing.T) {
-	changes := map[string]func(store *Store, admin control.Actor, target control.User) error{
-		"create": func(store *Store, admin control.Actor, _ control.User) error {
-			_, err := store.CreateUser(t.Context(), admin, control.NewUser{Email: control.NewID("l") + "@example.test", Name: "L", Password: storetest.InitialPassword, Roles: []control.Role{control.RoleViewer}, Access: storetest.AllApplications})
-			return err
-		},
-		"update": func(store *Store, admin control.Actor, target control.User) error {
-			name := "Locked out"
-			_, err := store.UpdateUser(t.Context(), admin, target.ID, control.UserPatch{Name: &name})
-			return err
-		},
-		"reset": func(store *Store, admin control.Actor, target control.User) error {
-			return store.ResetUserPassword(t.Context(), admin, target.ID, "another-password")
-		},
-		"delete": func(store *Store, admin control.Actor, target control.User) error {
-			return store.DeleteUser(t.Context(), admin, target.ID)
-		},
-	}
-	for name, change := range changes {
+	for name, change := range userChanges {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
-			ctx := t.Context()
 			target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-			tx, err := store.db.BeginTx(ctx, nil)
-			if err != nil {
+			first := beginHolder(t, store)
+			first.exec(t, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, store.organizationID)
+			request := start(func() error { return change(store, admin, target) })
+			waitForBlocked(t, store, first.pid, request)
+			if err := first.Commit(); err != nil {
 				t.Fatal(err)
 			}
-			defer rollback(tx)
-			if _, err := tx.ExecContext(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, store.organizationID); err != nil {
-				t.Fatal(err)
-			}
-			done := make(chan error, 1)
-			go func() { done <- change(store, admin, target) }()
-			select {
-			case err := <-done:
-				t.Fatalf("the change did not wait for the organization lock: %v", err)
-			case <-time.After(300 * time.Millisecond):
-			}
-			if err := tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
-			if err := <-done; err != nil {
+			if err := request.wait(t); err != nil {
 				t.Fatalf("the change must complete once the lock is free: %v", err)
 			}
 		})
@@ -210,31 +181,21 @@ func TestPostgresRequestFromARevokedSessionChangesNothing(t *testing.T) {
 	stale := storetest.SignIn(t, store, other.Email, storetest.InitialPassword)
 	target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
 
-	tx, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollback(tx)
-	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, store.organizationID); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
+	first := beginHolder(t, store)
+	first.exec(t, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, store.organizationID)
+	request := start(func() error {
 		name := "Too late"
 		_, err := store.UpdateUser(ctx, stale, target.ID, control.UserPatch{Name: &name})
-		done <- err
-	}()
+		return err
+	})
+	waitForBlocked(t, store, first.pid, request)
 	// While the request waits, the administrator is demoted and signed out.
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET roles = '{viewer}' WHERE id = $1`, other.ID); err != nil {
+	first.exec(t, `UPDATE users SET roles = '{viewer}' WHERE id = $1`, other.ID)
+	first.exec(t, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1`, other.ID)
+	if err := first.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1`, other.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; !errors.Is(err, control.ErrUnauthorized) {
+	if err := request.wait(t); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a request authenticated before the revocation must be refused, got %v", err)
 	}
 	if got, _ := store.ListUsers(ctx, control.UserQuery{Search: target.Email}); len(got) != 1 || got[0].Name != target.Name {
@@ -263,28 +224,17 @@ func TestPostgresOwnPasswordChangeRechecksUnderTheUserLock(t *testing.T) {
 			if err := store.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1`, person.ID).Scan(&before); err != nil {
 				t.Fatal(err)
 			}
-			tx, err := store.db.BeginTx(ctx, nil)
-			if err != nil {
+			first := beginHolder(t, store)
+			first.exec(t, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, person.ID)
+			change := start(func() error {
+				return store.ChangeOwnPassword(ctx, actor, storetest.InitialPassword, "brand-new-password")
+			})
+			waitForBlocked(t, store, first.pid, change)
+			first.exec(t, tc.interfere, person.ID)
+			if err := first.Commit(); err != nil {
 				t.Fatal(err)
 			}
-			defer rollback(tx)
-			if _, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, person.ID); err != nil {
-				t.Fatal(err)
-			}
-			done := make(chan error, 1)
-			go func() { done <- store.ChangeOwnPassword(ctx, actor, storetest.InitialPassword, "brand-new-password") }()
-			select {
-			case err := <-done:
-				t.Fatalf("the change did not wait for the user lock: %v", err)
-			case <-time.After(300 * time.Millisecond):
-			}
-			if _, err := tx.ExecContext(ctx, tc.interfere, person.ID); err != nil {
-				t.Fatal(err)
-			}
-			if err := tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
-			if err := <-done; !tc.want(err) {
+			if err := change.wait(t); !tc.want(err) {
 				t.Fatalf("unexpected result %v", err)
 			}
 			var after string
@@ -297,56 +247,86 @@ func TestPostgresOwnPasswordChangeRechecksUnderTheUserLock(t *testing.T) {
 	}
 }
 
-// Mixed credential changes, revocations, sign-ins and privilege changes on the
-// same accounts finish without a deadlock or an unexpected error.
+// Credential changes, revocations, sign-ins, logouts and privilege changes on
+// the same accounts, started together, finish without a deadlock. Every
+// operation has valid input and a session of its own, so each reaches its
+// locks; the outcomes are those of some serial order.
 func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	person := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-	actor := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var failures []error
-	note := func(err error) {
-		if err == nil || errors.Is(err, control.ErrUnauthorized) || errors.Is(err, control.ErrInvalid) || errors.Is(err, control.ErrInvalidCredentials) || errors.Is(err, control.ErrConflict) {
-			return
-		}
-		mu.Lock()
-		failures = append(failures, err)
-		mu.Unlock()
-	}
-	passwords := []string{"first-password", "second-password"}
-	for i := range 12 {
-		wg.Go(func() { note(store.ChangeOwnPassword(ctx, actor, passwords[i%2], passwords[(i+1)%2])) })
-		wg.Go(func() { note(store.ResetUserPassword(ctx, admin, person.ID, passwords[i%2])) })
-		wg.Go(func() {
-			disabled := i%2 == 0
-			_, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Disabled: &disabled})
-			note(err)
-		})
-		wg.Go(func() { _, _, err := store.Login(ctx, person.Email, passwords[i%2]); note(err) })
-	}
-	// An administrator editing their own record while changing their own
-	// password: the first locks the actor row, the second the same row.
 	boss := storetest.NewUser(t, store, admin, []control.Role{control.RoleAdmin}, storetest.AllApplications)
 	bossActor := storetest.SignIn(t, store, boss.Email, storetest.InitialPassword)
-	for range 12 {
-		wg.Go(func() {
+	isInvalid := func(err error) bool { return errors.Is(err, control.ErrInvalid) }
+	isUnauthorized := func(err error) bool { return errors.Is(err, control.ErrUnauthorized) }
+	isRefusedSignIn := func(err error) bool { return errors.Is(err, control.ErrInvalidCredentials) }
+	for round := range 15 {
+		person := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
+		own := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
+		leaving := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
+		bossLeaving := storetest.SignIn(t, store, boss.Email, storetest.InitialPassword)
+		yes := true
+
+		// allowed lists what, besides success, a serial order permits.
+		type outcome struct {
+			err     error
+			allowed []func(error) bool
+		}
+		var mu sync.Mutex
+		outcomes := map[string]outcome{}
+		var wg sync.WaitGroup
+		begin := make(chan struct{})
+		run := func(name string, operation func() error, allowed ...func(error) bool) {
+			wg.Go(func() {
+				<-begin
+				err := operation()
+				mu.Lock()
+				outcomes[name] = outcome{err, allowed}
+				mu.Unlock()
+			})
+		}
+		run("change own password", func() error {
+			return store.ChangeOwnPassword(ctx, own, storetest.InitialPassword, "changed-password")
+		}, isUnauthorized, isInvalid)
+		run("reset", func() error { return store.ResetUserPassword(ctx, admin, person.ID, "reset-password") })
+		run("disable", func() error {
+			_, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Disabled: &yes})
+			return err
+		})
+		run("sign in", func() error { _, _, err := store.Login(ctx, person.Email, storetest.InitialPassword); return err }, isRefusedSignIn)
+		run("logout", func() error { return store.Logout(ctx, leaving.SessionToken) })
+		// An administrator editing their own record, changing their own
+		// password and signing another session out: all on the same row.
+		run("rename self", func() error {
 			name := "Boss " + control.NewID("n")
 			_, err := store.UpdateUser(ctx, bossActor, boss.ID, control.UserPatch{Name: &name})
-			note(err)
+			return err
 		})
-		wg.Go(func() {
-			note(store.ChangeOwnPassword(ctx, bossActor, storetest.InitialPassword, storetest.InitialPassword))
+		run("change own password as administrator", func() error {
+			return store.ChangeOwnPassword(ctx, bossActor, storetest.InitialPassword, storetest.InitialPassword)
 		})
-	}
-	wg.Wait()
-	if len(failures) > 0 {
-		t.Fatalf("unexpected errors: %v", failures)
+		run("logout as administrator", func() error { return store.Logout(ctx, bossLeaving.SessionToken) })
+		close(begin)
+		wg.Wait()
+
+		for name, got := range outcomes {
+			if got.err == nil || slices.ContainsFunc(got.allowed, func(ok func(error) bool) bool { return ok(got.err) }) {
+				continue
+			}
+			t.Fatalf("round %d: %s ended with %v, which no serial order produces", round, name, got.err)
+		}
+		for _, name := range []string{"reset", "disable", "logout", "rename self", "change own password as administrator", "logout as administrator"} {
+			if err := outcomes[name].err; err != nil {
+				t.Fatalf("round %d: %s must always complete, got %v", round, name, err)
+			}
+		}
+		if _, err := store.UserForToken(ctx, own.SessionToken); !errors.Is(err, control.ErrUnauthorized) {
+			t.Fatalf("round %d: the disabled user's session must be gone, got %v", round, err)
+		}
 	}
 }
 
-// Deleting a user who authored records elsewhere works and keeps the records.
+// Deleting a user who authored records elsewhere works and keeps the records,
+// with the author cleared.
 func TestPostgresDeletingAnAuthorKeepsTheirRecords(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
@@ -355,12 +335,24 @@ func TestPostgresDeletingAnAuthorKeepsTheirRecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
+	// The author is recorded on the version, not on the policy.
+	if _, err := store.AddPolicyVersion(ctx, author.ID, policy.ID, []control.Rule{{
+		Name: "SQL", Hook: "sql", Algorithm: "sql_userinput", Action: "block", Severity: "high", Expression: `algorithm == "sql_userinput"`,
+	}}); err != nil {
+		t.Fatalf("add policy version: %v", err)
+	}
+	if countRows(t, store, `SELECT count(*) FROM policy_versions WHERE policy_id = $1 AND created_by = $2`, policy.ID, author.ID) != 1 {
+		t.Fatal("the version must name its author before the deletion")
+	}
 	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
 		t.Fatalf("delete the author: %v", err)
 	}
 	policies, err := store.ListPolicies(ctx)
-	if err != nil || !slices.ContainsFunc(policies, func(p control.PolicySet) bool { return p.ID == policy.ID }) {
-		t.Fatalf("the policy must outlive its author: %v", err)
+	if err != nil || !slices.ContainsFunc(policies, func(p control.PolicySet) bool { return p.ID == policy.ID && len(p.Versions) == 1 }) {
+		t.Fatalf("the policy and its version must outlive their author: %v", err)
+	}
+	if countRows(t, store, `SELECT count(*) FROM policy_versions WHERE policy_id = $1 AND created_by IS NULL`, policy.ID) != 1 {
+		t.Fatal("the version must stay with its author cleared")
 	}
 }
 
