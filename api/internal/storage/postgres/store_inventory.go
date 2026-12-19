@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -71,37 +72,46 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 	// A package is one row per application and environment. A row recorded
 	// before environments were tracked has none; the first environment to
 	// report the package takes it over.
-	values := []any{agentID, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt.UTC()}
-	update := `
-		UPDATE application_dependencies SET
-			environment_id = $9,
-			agent_id = COALESCE($1, agent_id),
-			package_path = $2,
-			licenses = $3::jsonb,
-			vulnerabilities = $4::jsonb,
-			severity_rank = $5,
-			max_cvss = $6,
-			known_exploited = $7,
-			last_observed_at = $8
-		WHERE application_id = $10 AND name = $11 AND version = $12 AND ecosystem = $13
-			AND COALESCE(environment_id, '') = $14
-		RETURNING id`
 	environment := nullIfEmpty(dep.EnvironmentID)
 	found := false
 	for _, current := range []string{dep.EnvironmentID, ""} {
-		err := tx.QueryRowContext(ctx, update, append(values, environment, dep.ApplicationID, dep.Name, dep.Version, dep.Ecosystem, current)...).Scan(&dep.ID)
+		var observed time.Time
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, last_observed_at FROM application_dependencies
+			WHERE application_id = $1 AND name = $2 AND version = $3 AND ecosystem = $4 AND COALESCE(environment_id, '') = $5
+			FOR UPDATE`, dep.ApplicationID, dep.Name, dep.Version, dep.Ecosystem, current).Scan(&dep.ID, &observed)
 		if err == nil {
+			// A report overtaken by a newer observation changes nothing; at
+			// the same instant the later arrival wins.
+			if observed.After(dep.ObservedAt) {
+				return scanDependency(tx.QueryRowContext(ctx, `SELECT `+dependencyColumns+` FROM application_dependencies d WHERE d.id = $1`, dep.ID))
+			}
 			found = true
 			break
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return control.Dependency{}, mapConstraintError(err)
+			return control.Dependency{}, err
 		}
 		if dep.EnvironmentID == "" {
 			break
 		}
 	}
-	if !found {
+	if found {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE application_dependencies SET
+				environment_id = $2,
+				agent_id = COALESCE($3, agent_id),
+				package_path = $4,
+				licenses = $5::jsonb,
+				vulnerabilities = $6::jsonb,
+				severity_rank = $7,
+				max_cvss = $8,
+				known_exploited = $9,
+				last_observed_at = $10
+			WHERE id = $1`, dep.ID, environment, agentID, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt.UTC()); err != nil {
+			return control.Dependency{}, mapConstraintError(err)
+		}
+	} else {
 		dep.ID = control.NewID("dep")
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO application_dependencies (
@@ -151,8 +161,10 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 		return control.BaselineFinding{}, err
 	}
 	defer rollback(tx)
-	// Re-reporting a finding updates its row and keeps its id.
-	if err := tx.QueryRowContext(ctx, `
+	// Re-reporting a finding updates its row and keeps its id, unless a newer
+	// observation is already stored; at the same instant the later arrival
+	// wins. The stored row is what the caller gets back.
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO baseline_findings (
 			id, application_id, environment_id, agent_id, check_id, title, category,
 			severity, status, resource, remediation, attributes, observed_at, ingested_at
@@ -168,10 +180,17 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 			attributes = EXCLUDED.attributes,
 			observed_at = EXCLUDED.observed_at,
 			ingested_at = EXCLUDED.ingested_at
-		RETURNING id
-	`, finding.ID, finding.ApplicationID, finding.EnvironmentID, finding.AgentID, finding.CheckID, finding.Title, finding.Category, finding.Severity, finding.Status, finding.Resource, finding.Remediation, string(attributes), finding.ObservedAt.UTC(), s.now().UTC()).Scan(&finding.ID); err != nil {
+		WHERE baseline_findings.observed_at <= EXCLUDED.observed_at
+	`, finding.ID, finding.ApplicationID, finding.EnvironmentID, finding.AgentID, finding.CheckID, finding.Title, finding.Category, finding.Severity, finding.Status, finding.Resource, finding.Remediation, string(attributes), finding.ObservedAt.UTC(), s.now().UTC()); err != nil {
 		return control.BaselineFinding{}, mapConstraintError(err)
 	}
+	stored, err := scanBaselineFinding(tx.QueryRowContext(ctx, `SELECT `+baselineColumns+` FROM `+baselineFrom+`
+		WHERE f.application_id = $1 AND f.environment_id = $2 AND f.agent_id = $3 AND f.check_id = $4 AND f.resource = $5`,
+		finding.ApplicationID, finding.EnvironmentID, finding.AgentID, finding.CheckID, finding.Resource))
+	if err != nil {
+		return control.BaselineFinding{}, err
+	}
+	finding = stored
 	if err := s.audit(ctx, tx, auditActorForAgent(finding.AgentID), "baseline.ingest", finding.ID, map[string]any{
 		"application_id": finding.ApplicationID,
 		"environment_id": finding.EnvironmentID,
@@ -356,10 +375,8 @@ func (s *Store) ListBaselineFindings(ctx context.Context, query control.Baseline
 		}
 		listArgs := append(args[:len(args):len(args)], query.Limit, query.Offset)
 		rows, err := q.QueryContext(ctx, fmt.Sprintf(`
-			SELECT f.id, f.application_id, f.environment_id, f.agent_id, COALESCE(a.hostname, ''), COALESCE(a.alias, ''),
-				f.check_id, f.title, f.category, f.severity, f.status, f.resource, f.remediation, f.attributes::text, f.observed_at
-			FROM baseline_findings f
-			LEFT JOIN agents a ON a.id = f.agent_id%s
+			SELECT `+baselineColumns+`
+			FROM `+baselineFrom+`%s
 			ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
 				CASE f.status WHEN 'failed' THEN 0 WHEN 'warning' THEN 1 WHEN 'passed' THEN 2 ELSE 3 END,
 				f.check_id COLLATE "C", f.resource COLLATE "C", f.agent_id COLLATE "C"
@@ -380,7 +397,19 @@ func (s *Store) ListBaselineFindings(ctx context.Context, query control.Baseline
 	return page, err
 }
 
-func scanDependency(rows *sql.Rows) (control.Dependency, error) {
+// baselineColumns and baselineFrom read findings with the name of the agent
+// that reported them. The join checks the agent belongs to the finding's
+// application and environment, so a mismatched row never borrows another
+// scope's agent name.
+const baselineColumns = `f.id, f.application_id, f.environment_id, f.agent_id, COALESCE(a.hostname, ''), COALESCE(a.alias, ''),
+	f.check_id, f.title, f.category, f.severity, f.status, f.resource, f.remediation, f.attributes::text, f.observed_at`
+
+const baselineFrom = `baseline_findings f
+	LEFT JOIN agents a ON a.id = f.agent_id AND a.application_id = f.application_id AND a.environment_id = f.environment_id`
+
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanDependency(rows rowScanner) (control.Dependency, error) {
 	var dep control.Dependency
 	var licensesJSON, vulnerabilitiesJSON string
 	if err := rows.Scan(&dep.ID, &dep.ApplicationID, &dep.EnvironmentID, &dep.AgentID, &dep.Name, &dep.Version, &dep.Ecosystem,
@@ -397,7 +426,7 @@ func scanDependency(rows *sql.Rows) (control.Dependency, error) {
 	return dep, nil
 }
 
-func scanBaselineFinding(rows *sql.Rows) (control.BaselineFinding, error) {
+func scanBaselineFinding(rows rowScanner) (control.BaselineFinding, error) {
 	var finding control.BaselineFinding
 	var attributes string
 	if err := rows.Scan(&finding.ID, &finding.ApplicationID, &finding.EnvironmentID, &finding.AgentID, &finding.AgentHostname, &finding.AgentAlias,

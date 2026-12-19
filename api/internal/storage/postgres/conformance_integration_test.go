@@ -35,3 +35,43 @@ func TestPostgresStoreBaselineFindings(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.BaselineFindings(t, store, adminID)
 }
+
+func TestPostgresStoreDependencyObservationOrder(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.DependencyObservationOrder(t, store, adminID)
+}
+
+func TestPostgresStoreBaselineObservationOrder(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.BaselineObservationOrder(t, store, adminID)
+}
+
+func TestPostgresStoreBaselineAgentNamesStayWithinTheirScope(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.BaselineAgentNamesStayWithinTheirScope(t, store, adminID)
+}
+
+func TestPostgresStoreInventoryAfterAgentDeletion(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.InventoryAfterAgentDeletion(t, store, adminID)
+}
+
+func TestPostgresStoreInventoryResultsAreIndependentCopies(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.InventoryResultsAreIndependentCopies(t, store, adminID)
+}
+
+func TestPostgresStoreDependencyKeepsEveryReportedVulnerability(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.DependencyKeepsEveryReportedVulnerability(t, store, adminID)
+}
+
+func TestPostgresStoreDependencyRiskAggregates(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.DependencyRiskAggregates(t, store, adminID)
+}
+
+func TestPostgresStoreBaselineSearchMatchesEachField(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.BaselineSearchMatchesEachField(t, store, adminID)
+}

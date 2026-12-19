@@ -115,10 +115,10 @@ func compareVulnerabilities(a, b DependencyVulnerability) int {
 	return strings.Compare(a.ID, b.ID)
 }
 
-// NormalizeDependency trims and lowercases what reporters send and settles
-// the vulnerabilities: a CVSS score outside 0 to 10 means "no score", scores
-// keep one decimal (the wire carries them as 32-bit floats), and a
-// vulnerability reported twice becomes one.
+// NormalizeDependency trims and lowercases what reporters send and sorts the
+// vulnerabilities. Every reported vulnerability is kept as reported, repeated
+// ids included, since the copies can carry different remediation; only a CVSS
+// score outside 0 to 10 means "no score".
 func NormalizeDependency(dep Dependency) Dependency {
 	dep.ApplicationID = strings.TrimSpace(dep.ApplicationID)
 	dep.EnvironmentID = strings.TrimSpace(dep.EnvironmentID)
@@ -134,10 +134,7 @@ func NormalizeDependency(dep Dependency) Dependency {
 }
 
 func normalizeDependencyVulnerabilities(vulnerabilities []DependencyVulnerability) []DependencyVulnerability {
-	if len(vulnerabilities) == 0 {
-		return nil
-	}
-	result := make([]DependencyVulnerability, 0, len(vulnerabilities))
+	var result []DependencyVulnerability
 	for _, vulnerability := range vulnerabilities {
 		vulnerability.ID = strings.TrimSpace(vulnerability.ID)
 		vulnerability.Severity = strings.ToLower(strings.TrimSpace(vulnerability.Severity))
@@ -148,24 +145,10 @@ func normalizeDependencyVulnerabilities(vulnerabilities []DependencyVulnerabilit
 		if vulnerability.CVSS < 0 || vulnerability.CVSS > 10 || math.IsNaN(vulnerability.CVSS) {
 			vulnerability.CVSS = 0
 		}
-		vulnerability.CVSS = math.Round(vulnerability.CVSS*10) / 10
 		result = append(result, vulnerability)
 	}
 	slices.SortStableFunc(result, compareVulnerabilities)
-	seen := map[string]int{}
-	unique := result[:0]
-	for _, vulnerability := range result {
-		if at, duplicate := seen[vulnerability.ID]; duplicate && vulnerability.ID != "" {
-			unique[at].KnownExploited = unique[at].KnownExploited || vulnerability.KnownExploited
-			continue
-		}
-		seen[vulnerability.ID] = len(unique)
-		unique = append(unique, vulnerability)
-	}
-	if len(unique) == 0 {
-		return nil
-	}
-	return unique
+	return result
 }
 
 // ValidateDependency refuses a report with nothing to identify the package.
@@ -211,54 +194,60 @@ func ValidateBaselineFinding(finding BaselineFinding) error {
 	return nil
 }
 
-// NormalizeDependencyQuery trims the filters, applies the default page and
-// reports the filters the contract forbids. Both stores call it, so every
-// caller gets the same answer.
+// NormalizeDependencyQuery validates the filters as the caller sent them, then
+// trims them and applies the default page. The contract's enums are case
+// sensitive and its length limits count what was sent, so checking after
+// normalizing would accept values the contract forbids. Both stores call it,
+// so every caller gets the same answer.
 func NormalizeDependencyQuery(query DependencyQuery) (DependencyQuery, error) {
-	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
-	query.EnvironmentID = strings.TrimSpace(query.EnvironmentID)
-	query.Q = strings.TrimSpace(query.Q)
-	query.Ecosystem = strings.ToLower(strings.TrimSpace(query.Ecosystem))
-	query.MinSeverity = strings.ToLower(strings.TrimSpace(query.MinSeverity))
 	var fields []FieldError
-	if utf8.RuneCountInString(query.Q) > inventoryMaxQuery {
-		fields = append(fields, FieldError{Path: "/q", Code: FieldTooLong, Message: "must be at most 200 characters"})
-	}
-	if utf8.RuneCountInString(query.Ecosystem) > inventoryMaxEcosystem {
-		fields = append(fields, FieldError{Path: "/ecosystem", Code: FieldTooLong, Message: "must be at most 50 characters"})
-	}
-	if query.MinSeverity != "" && !slices.Contains(vulnerabilitySeverities, query.MinSeverity) {
-		fields = append(fields, FieldError{Path: "/min_severity", Code: FieldInvalidFormat, Message: "must be critical, high, medium or low"})
-	}
+	fields = checkLength(fields, "/q", query.Q, inventoryMaxQuery)
+	fields = checkLength(fields, "/ecosystem", query.Ecosystem, inventoryMaxEcosystem)
+	fields = checkEnum(fields, "/min_severity", query.MinSeverity, vulnerabilitySeverities)
 	query.Limit, query.Offset, fields = normalizePaging(query.Limit, query.Offset, fields)
 	if len(fields) > 0 {
 		return DependencyQuery{}, ValidationError{Fields: fields}
 	}
+	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
+	query.EnvironmentID = strings.TrimSpace(query.EnvironmentID)
+	query.Q = strings.TrimSpace(query.Q)
+	query.Ecosystem = strings.ToLower(strings.TrimSpace(query.Ecosystem))
 	return query, nil
 }
 
 // NormalizeBaselineFindingQuery is NormalizeDependencyQuery for findings.
 func NormalizeBaselineFindingQuery(query BaselineFindingQuery) (BaselineFindingQuery, error) {
-	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
-	query.EnvironmentID = strings.TrimSpace(query.EnvironmentID)
-	query.Severity = strings.ToLower(strings.TrimSpace(query.Severity))
-	query.Status = strings.ToLower(strings.TrimSpace(query.Status))
-	query.Q = strings.TrimSpace(query.Q)
 	var fields []FieldError
-	if utf8.RuneCountInString(query.Q) > inventoryMaxQuery {
-		fields = append(fields, FieldError{Path: "/q", Code: FieldTooLong, Message: "must be at most 200 characters"})
-	}
-	if query.Severity != "" && !slices.Contains(baselineSeverities, query.Severity) {
-		fields = append(fields, FieldError{Path: "/severity", Code: FieldInvalidFormat, Message: "must be critical, high, medium, low or info"})
-	}
-	if query.Status != "" && !slices.Contains(baselineStatuses, query.Status) {
-		fields = append(fields, FieldError{Path: "/status", Code: FieldInvalidFormat, Message: "must be failed, warning, passed or suppressed"})
-	}
+	fields = checkLength(fields, "/q", query.Q, inventoryMaxQuery)
+	fields = checkEnum(fields, "/severity", query.Severity, baselineSeverities)
+	fields = checkEnum(fields, "/status", query.Status, baselineStatuses)
 	query.Limit, query.Offset, fields = normalizePaging(query.Limit, query.Offset, fields)
 	if len(fields) > 0 {
 		return BaselineFindingQuery{}, ValidationError{Fields: fields}
 	}
+	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
+	query.EnvironmentID = strings.TrimSpace(query.EnvironmentID)
+	query.Q = strings.TrimSpace(query.Q)
 	return query, nil
+}
+
+func checkLength(fields []FieldError, path, value string, limit int) []FieldError {
+	if utf8.RuneCountInString(value) > limit {
+		return append(fields, FieldError{Path: path, Code: FieldTooLong, Message: fmt.Sprintf("must be at most %d characters", limit)})
+	}
+	return fields
+}
+
+func checkEnum(fields []FieldError, path, value string, allowed []string) []FieldError {
+	if value == "" || slices.Contains(allowed, value) {
+		return fields
+	}
+	return append(fields, FieldError{Path: path, Code: FieldInvalidFormat, Message: "must be " + joinWithOr(allowed)})
+}
+
+func joinWithOr(words []string) string {
+	last := len(words) - 1
+	return strings.Join(words[:last], ", ") + " or " + words[last]
 }
 
 func normalizePaging(limit, offset int, fields []FieldError) (int, int, []FieldError) {
@@ -378,12 +367,17 @@ func (s *MemoryStore) IngestDependency(_ context.Context, dep Dependency) (Depen
 		dep.ID = newID("dep")
 	} else {
 		previous := s.dependencies[id]
+		// A report that was overtaken by a newer observation changes nothing;
+		// at the same instant the later arrival wins.
+		if previous.ObservedAt.After(dep.ObservedAt) {
+			return cloneDependency(previous), nil
+		}
 		dep.ID = id
 		if dep.AgentID == "" {
 			dep.AgentID = previous.AgentID
 		}
 	}
-	s.dependencies[dep.ID] = dep
+	s.dependencies[dep.ID] = cloneDependency(dep)
 	s.audit(actorIDForAgent(dep.AgentID), "dependency.ingest", dep.ID, map[string]any{
 		"application_id": dep.ApplicationID,
 		"environment_id": dep.EnvironmentID,
@@ -411,11 +405,15 @@ func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineF
 	for _, existing := range s.baselineFindings {
 		if existing.ApplicationID == finding.ApplicationID && existing.EnvironmentID == finding.EnvironmentID && existing.AgentID == finding.AgentID &&
 			existing.CheckID == finding.CheckID && existing.Resource == finding.Resource {
+			// As for dependencies, an overtaken report changes nothing.
+			if existing.ObservedAt.After(finding.ObservedAt) {
+				return cloneBaselineFinding(existing), nil
+			}
 			finding.ID = existing.ID
 			break
 		}
 	}
-	s.baselineFindings[finding.ID] = finding
+	s.baselineFindings[finding.ID] = cloneBaselineFinding(finding)
 	s.audit(actorIDForAgent(finding.AgentID), "baseline.ingest", finding.ID, map[string]any{
 		"application_id": finding.ApplicationID,
 		"environment_id": finding.EnvironmentID,
@@ -425,6 +423,55 @@ func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineF
 		"status":         finding.Status,
 	})
 	return finding, nil
+}
+
+// cloneDependency copies what a stored or returned dependency holds by
+// reference, so no caller can change the stored state through a result.
+func cloneDependency(dep Dependency) Dependency {
+	dep.Licenses = slices.Clone(dep.Licenses)
+	dep.Vulnerabilities = slices.Clone(dep.Vulnerabilities)
+	return dep
+}
+
+func cloneBaselineFinding(finding BaselineFinding) BaselineFinding {
+	finding.Attributes = cloneJSONValue(finding.Attributes).(map[string]any)
+	return finding
+}
+
+// cloneJSONValue deep-copies a decoded JSON value; attributes nest.
+func cloneJSONValue(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		copied := make(map[string]any, len(value))
+		for key, member := range value {
+			copied[key] = cloneJSONValue(member)
+		}
+		return copied
+	case []any:
+		copied := make([]any, len(value))
+		for i, member := range value {
+			copied[i] = cloneJSONValue(member)
+		}
+		return copied
+	}
+	return value
+}
+
+// forgetAgentInventory mirrors what deleting an agent does in Postgres: its
+// dependencies stay without an agent and its baseline findings go. The
+// caller holds the lock.
+func (s *MemoryStore) forgetAgentInventory(agentID string) {
+	for id, dep := range s.dependencies {
+		if dep.AgentID == agentID {
+			dep.AgentID = ""
+			s.dependencies[id] = dep
+		}
+	}
+	for id, finding := range s.baselineFindings {
+		if finding.AgentID == agentID {
+			delete(s.baselineFindings, id)
+		}
+	}
 }
 
 // matchingDependencies returns the dependencies a normalized query selects,
@@ -451,7 +498,9 @@ func (s *MemoryStore) ListDependencies(ctx context.Context, query DependencyQuer
 	matching := s.matchingDependencies(ctx, query)
 	page := DependencyPage{Total: len(matching), Items: []Dependency{}}
 	if query.Offset < len(matching) {
-		page.Items = matching[query.Offset:min(query.Offset+query.Limit, len(matching))]
+		for _, dep := range matching[query.Offset:min(query.Offset+query.Limit, len(matching))] {
+			page.Items = append(page.Items, cloneDependency(dep))
+		}
 	}
 	return page, nil
 }
@@ -462,7 +511,7 @@ func (s *MemoryStore) StreamDependencies(ctx context.Context, query DependencyQu
 		return err
 	}
 	for _, dep := range s.matchingDependencies(ctx, query) {
-		if err := visit(dep); err != nil {
+		if err := visit(cloneDependency(dep)); err != nil {
 			return err
 		}
 	}
@@ -541,10 +590,12 @@ func (s *MemoryStore) ListBaselineFindings(ctx context.Context, query BaselineFi
 				!strings.Contains(strings.ToLower(finding.Resource), needle):
 			continue
 		}
-		if agent, ok := s.agents[finding.AgentID]; ok {
+		// The same ownership the SQL join checks: another application's or
+		// environment's agent never lends its name.
+		if agent, ok := s.agents[finding.AgentID]; ok && agent.ApplicationID == finding.ApplicationID && agent.EnvironmentID == finding.EnvironmentID {
 			finding.AgentHostname, finding.AgentAlias = agent.Hostname, agent.Alias
 		}
-		matching = append(matching, finding)
+		matching = append(matching, cloneBaselineFinding(finding))
 	}
 	s.mu.RUnlock()
 	slices.SortFunc(matching, func(a, b BaselineFinding) int {

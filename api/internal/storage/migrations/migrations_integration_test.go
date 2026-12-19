@@ -207,7 +207,7 @@ func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testin
 		`INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at) VALUES ('agt_1', 'app_1', 'env_1', 'host', 'java', '1', 'online', now())`,
 		`INSERT INTO dependency_inventory (id, application_id, agent_id, name, version, ecosystem, package_path, licenses, vulnerabilities, first_observed_at, last_observed_at)
 			VALUES ('dep_risky', 'app_1', 'agt_1', 'log4j-core', '2.14', 'maven', 'a/b.jar', '["Apache-2.0"]',
-			'[{"id":"CVE-LOW","severity":"low","cvss":3.1},{"id":"CVE-KEV","severity":"critical","cvss":9.800000190734863,"known_exploited":true},{"id":"X","severity":""}]',
+			'[{"id":"CVE-LOW","severity":"low","cvss":3.1},{"id":"CVE-KEV","severity":"critical","cvss":9.84,"known_exploited":true},{"id":"X","severity":""}]',
 			'` + first + `', '` + last + `')`,
 		`INSERT INTO dependency_inventory (id, application_id, agent_id, name, version, ecosystem, vulnerabilities, first_observed_at, last_observed_at)
 			VALUES ('dep_odd', 'app_1', NULL, 'odd', '1', 'npm', '[{"id":"GHSA","severity":"bogus"}]', '` + first + `', '` + last + `')`,
@@ -236,7 +236,7 @@ func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testin
 		first, last string
 	}
 	want := map[string]converted{
-		"dep_risky": {agent: sql.NullString{String: "agt_1", Valid: true}, rank: 5, cvss: 9.8, exploited: true, path: "a/b.jar", first: first, last: last},
+		"dep_risky": {agent: sql.NullString{String: "agt_1", Valid: true}, rank: 5, cvss: 9.84, exploited: true, path: "a/b.jar", first: first, last: last},
 		"dep_odd":   {rank: 1, first: first, last: last},
 		"dep_clean": {first: first, last: last},
 	}

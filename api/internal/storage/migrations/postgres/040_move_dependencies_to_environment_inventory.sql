@@ -62,7 +62,7 @@ CROSS JOIN LATERAL (
 			ELSE 1
 		END), 0)::smallint AS severity_rank,
 		COALESCE(MAX(CASE WHEN COALESCE((v->>'cvss')::double precision, 0) BETWEEN 0 AND 10
-			THEN round((COALESCE((v->>'cvss')::double precision, 0) * 10)::numeric) / 10 ELSE 0 END), 0)::double precision AS max_cvss,
+			THEN COALESCE((v->>'cvss')::double precision, 0) ELSE 0 END), 0)::double precision AS max_cvss,
 		COALESCE(BOOL_OR(COALESCE((v->>'known_exploited')::boolean, FALSE)), FALSE) AS known_exploited
 	FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.vulnerabilities) = 'array' THEN d.vulnerabilities ELSE '[]'::jsonb END) AS v
 ) risk;

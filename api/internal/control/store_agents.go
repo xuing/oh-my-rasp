@@ -99,6 +99,7 @@ func (s *MemoryStore) DeleteAgents(_ context.Context, actorID string, agentIDs [
 			continue
 		}
 		delete(s.agents, id)
+		s.forgetAgentInventory(id)
 		deleted = append(deleted, id)
 	}
 	if len(deleted) == 0 {
