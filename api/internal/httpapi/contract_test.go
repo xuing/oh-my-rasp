@@ -16,6 +16,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 // validateRequest checks request schemas with the schema engine of OpenAPI
@@ -188,7 +189,7 @@ func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
 			if declared := item.GetOperation(method).RequestBody != nil; declared != (contract.body != nil) {
 				t.Errorf("%s: the spec declares a body (%v), the contract reads one (%v)", contract.operation, declared, contract.body != nil)
 			}
-			if op := operations[contract.operation]; op.principal != principalAgent && contract.operation != "GetMetrics" {
+			if op := operations[contract.operation]; op.principal != principalAgent {
 				routes = append(routes, contract)
 			}
 		}
@@ -436,7 +437,9 @@ func largestBody(schema *openapi3.Schema, depth int) bodyBound {
 // with its own id and name and a description long enough that their
 // encoding is just under 512 KiB. The rule validator accepts them, and the
 // edge passes them to the handler written compactly, as the console sends
-// them, and indented with HTML escaped, as another client may.
+// them, and indented with HTML escaped, as another client may: the handler
+// receives every rule, in order, with its id, name and description, and
+// the note, and answers as it does on this branch.
 func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 	const encodedRulesLimit = 512 << 10
 	catalogue := control.DefaultPolicyRules()
@@ -458,7 +461,8 @@ func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 	if validation := control.ValidateRules(ruleSet); !validation.Valid {
 		t.Fatalf("expected the rule validator to accept the rules, got %v", validation.Errors[:min(3, len(validation.Errors))])
 	}
-	version := map[string]any{"rules": ruleSet, "note": strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))}
+	versionNote := strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))
+	version := map[string]any{"rules": ruleSet, "note": versionNote}
 	var compact, indented bytes.Buffer
 	compactEncoder := json.NewEncoder(&compact)
 	compactEncoder.SetEscapeHTML(false)
@@ -467,13 +471,35 @@ func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 	if compactEncoder.Encode(version) != nil || indentedEncoder.Encode(version) != nil {
 		t.Fatal("encode the policy version")
 	}
-	client := newTestClient(t)
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
 	token := client.login(t)
+	sameRules := func(operation string, bound []generated.RuleInput) {
+		t.Helper()
+		if len(bound) != len(ruleSet) {
+			t.Fatalf("%s: expected the handler to receive %d rules, got %d", operation, len(ruleSet), len(bound))
+		}
+		for i, rule := range bound {
+			if rule.Id == nil || *rule.Id != ruleSet[i].ID || rule.Name != ruleSet[i].Name || rule.Description == nil || *rule.Description != ruleSet[i].Description {
+				t.Fatalf("%s: rule %d reached the handler as %s, expected %s %q", operation, i, mustJSON(t, rule), ruleSet[i].ID, ruleSet[i].Name)
+			}
+		}
+	}
 	for _, body := range []*bytes.Buffer{&compact, &indented} {
 		t.Logf("a policy version of %d bytes with rules of %d, of a budget of %d", body.Len(), encoded, rules.bytes)
 		for _, target := range []string{"/api/v1/policies/pol_largest/versions", "/api/v1/policies/validate"} {
 			rec := client.rawBody(t, http.MethodPost, target, token, nil, body.String())
 			assertErrorBody(t, rec, http.StatusNotImplemented, map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."})
 		}
+		created := dispatched.take("CreatePolicyVersion")
+		validated := dispatched.take("ValidatePolicyRules")
+		if len(created) != 1 || len(validated) != 1 {
+			t.Fatalf("expected each policy version to reach both handlers once, reached %d and %d times", len(created), len(validated))
+		}
+		version := created[0].(generated.CreatePolicyVersionRequestObject)
+		if note := version.Body.Note; version.PolicyID != "pol_largest" || note == nil || *note != versionNote {
+			t.Fatalf("expected the handler to receive policy pol_largest with its note, got %q", version.PolicyID)
+		}
+		sameRules("CreatePolicyVersion", version.Body.Rules)
+		sameRules("ValidatePolicyRules", validated[0].(generated.ValidatePolicyRulesRequestObject).Body.Rules)
 	}
 }

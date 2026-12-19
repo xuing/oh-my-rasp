@@ -72,13 +72,16 @@ func TestOperationsWithoutABodyNeverReadOne(t *testing.T) {
 
 // Every body an operation declares is bounded by its operation's budget,
 // all 41 of them: a body over its bytes is refused before it is read,
-// whether its length is declared or it is chunked, and one at its bytes is
-// read; a document with one value too many, or nested one level too deep,
-// is refused once, without the rest of it parsed.
+// whether its length is declared or it is chunked, and the smallest request
+// its contract allows, padded to its bytes, reaches its handler either way;
+// a document with one value too many, or nested one level too deep, is
+// refused once, without the rest of it parsed.
 func TestEveryDeclaredBodyIsBounded(t *testing.T) {
-	client := newTestClient(t)
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
 	token := client.login(t)
 	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "bounded")
+	dispatched.take("Login")
+	dispatched.take("RegisterAgent")
 	refusal := func(message string) map[string]any {
 		return map[string]any{"error": "batch_too_large", "message": message}
 	}
@@ -95,9 +98,16 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 			bodies++
 			op := operations[contract.operation]
 			target, headers := strings.Replace(pattern, "{agentID}", agentID, 1), defaultAppHeaders()
+			// An environment's scope is found from the environment, so its
+			// operations name one that exists.
+			existing := map[string]string{"appID": "app_default", "envID": "env_default"}
 			for _, parameter := range contract.parameters {
 				if parameter.Value.In == openapi3.ParameterInPath {
-					target = strings.Replace(target, "{"+parameter.Value.Name+"}", strings.Trim(string(mustJSON(t, minimalValue(t, parameter.Value.Schema.Value))), `"`), 1)
+					text := strings.Trim(string(mustJSON(t, minimalValue(t, parameter.Value.Schema.Value))), `"`)
+					if id, ok := existing[parameter.Value.Name]; ok && strings.Contains(pattern, "{envID}") {
+						text = id
+					}
+					target = strings.Replace(target, "{"+parameter.Value.Name+"}", text, 1)
 				}
 			}
 			if op.principal != principalAgent {
@@ -107,6 +117,7 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 			padded := func(document string, size int64) []byte {
 				return append([]byte(document), bytes.Repeat([]byte(" "), int(size)-len(document))...)
 			}
+			smallest := string(mustJSON(t, minimalValue(t, contract.body)))
 			for _, tc := range []struct {
 				name    string
 				body    []byte
@@ -115,7 +126,8 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 			}{
 				{"over its bytes, declared", padded(`{}`, budget.bytes+1), false, refusal("Request body exceeds the maximum size.")},
 				{"over its bytes, chunked", padded(`{}`, budget.bytes+1), true, refusal("Request body exceeds the maximum size.")},
-				{"at its bytes, chunked", padded(`{}`, budget.bytes), true, nil},
+				{"the smallest request at its bytes, declared", padded(smallest, budget.bytes), false, nil},
+				{"the smallest request at its bytes, chunked", padded(smallest, budget.bytes), true, nil},
 				{"one value too many", []byte(`{"x":[` + strings.Repeat("0,", budget.values-2) + `0]}`), false, refusal("Request body holds more JSON values than this operation takes.")},
 				{"one level too deep", []byte(`{"x":` + strings.Repeat("[", budget.depth) + `0` + strings.Repeat("]", budget.depth) + `}`), false, refusal("Request body nests deeper than this operation takes.")},
 			} {
@@ -129,13 +141,14 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 				}
 				rec := httptest.NewRecorder()
 				client.handler.ServeHTTP(rec, request)
+				reached := len(dispatched.take(contract.operation))
 				if tc.want != nil {
 					var got map[string]any
-					if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusBadRequest || err != nil || !reflect.DeepEqual(got, tc.want) {
-						t.Errorf("%s %s: expected 400 %v, got %d: %s", contract.operation, tc.name, tc.want, rec.Code, rec.Body.String())
+					if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusBadRequest || err != nil || !reflect.DeepEqual(got, tc.want) || reached != 0 {
+						t.Errorf("%s %s: expected 400 %v before its handler, got %d after reaching it %d times: %s", contract.operation, tc.name, tc.want, rec.Code, reached, rec.Body.String())
 					}
-				} else if strings.Contains(rec.Body.String(), "batch_too_large") {
-					t.Errorf("%s %s: expected the body read, got %d: %s", contract.operation, tc.name, rec.Code, rec.Body.String())
+				} else if reached != 1 {
+					t.Errorf("%s %s: expected its handler reached once, %d times, answering %d: %s", contract.operation, tc.name, reached, rec.Code, rec.Body.String())
 				}
 			}
 		}
@@ -146,17 +159,23 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 }
 
 // A body sent chunked over a real connection, its length unknown until it
-// ends, is read within its budget and refused past it.
+// ends, is read within its budget and refused past it: a sign-in, the
+// smallest class, and an event batch, the largest.
 func TestAChunkedBodyIsBoundedOnTheWire(t *testing.T) {
 	client := newTestClient(t)
+	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "chunked")
 	server := httptest.NewServer(client.handler)
 	defer server.Close()
-	signIn := func(body io.Reader) (*http.Response, map[string]any) {
-		request, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/login", body)
+	send := func(path string, headers map[string]string, document string, size int) (*http.Response, map[string]any) {
+		body := io.MultiReader(strings.NewReader(document), strings.NewReader(strings.Repeat(" ", size-len(document))))
+		request, err := http.NewRequest(http.MethodPost, server.URL+path, body)
 		if err != nil {
 			t.Fatal(err)
 		}
 		request.Header.Set("Content-Type", "application/json")
+		for key, value := range headers {
+			request.Header.Set(key, value)
+		}
 		request.TransferEncoding = []string{"chunked"}
 		response, err := server.Client().Do(request)
 		if err != nil {
@@ -167,13 +186,23 @@ func TestAChunkedBodyIsBoundedOnTheWire(t *testing.T) {
 		_ = json.NewDecoder(response.Body).Decode(&answer)
 		return response, answer
 	}
-	credentials := `{"email":"admin@ohmyrasp.local","password":"change-me"}`
-	if response, answer := signIn(io.MultiReader(strings.NewReader(credentials), strings.NewReader(strings.Repeat(" ", int(smallForm.bytes)-len(credentials))))); response.StatusCode != http.StatusOK {
-		t.Fatalf("expected a chunked sign-in at its budget to succeed, got %d: %v", response.StatusCode, answer)
-	}
-	response, answer := signIn(io.MultiReader(strings.NewReader(credentials), strings.NewReader(strings.Repeat(" ", int(smallForm.bytes)-len(credentials)+1))))
-	if want := map[string]any{"error": "batch_too_large", "message": "Request body exceeds the maximum size."}; response.StatusCode != http.StatusBadRequest || !reflect.DeepEqual(answer, want) {
-		t.Fatalf("expected a chunked sign-in over its budget refused with %v, got %d: %v", want, response.StatusCode, answer)
+	tooLarge := map[string]any{"error": "batch_too_large", "message": "Request body exceeds the maximum size."}
+	for _, tc := range []struct {
+		name, path string
+		headers    map[string]string
+		document   string
+		budget     int
+		accepted   int
+	}{
+		{"sign-in", "/api/v1/auth/login", nil, `{"email":"admin@ohmyrasp.local","password":"change-me"}`, 8 << 10, http.StatusOK},
+		{"event batch", "/api/v1/events/batch", defaultAppHeaders(), `{"application_id":"app_default","environment_id":"env_default","agent_id":"` + agentID + `","events":[{"type":"attack","hook":"sql","severity":"high","message":"chunked"}]}`, 2 << 20, http.StatusAccepted},
+	} {
+		if response, answer := send(tc.path, tc.headers, tc.document, tc.budget); response.StatusCode != tc.accepted {
+			t.Errorf("%s chunked at its budget of %d bytes: expected %d, got %d: %v", tc.name, tc.budget, tc.accepted, response.StatusCode, answer)
+		}
+		if response, answer := send(tc.path, tc.headers, tc.document, tc.budget+1); response.StatusCode != http.StatusBadRequest || !reflect.DeepEqual(answer, tooLarge) {
+			t.Errorf("%s chunked one byte over its budget: expected 400 %v, got %d: %v", tc.name, tooLarge, response.StatusCode, answer)
+		}
 	}
 }
 
