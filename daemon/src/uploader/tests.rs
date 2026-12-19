@@ -3266,4 +3266,5 @@ async fn rule_overhead_clamps_i64_continues_after_chunk_reject_preserves_bucket_
     }
 }
 
+mod budget;
 mod provenance;
