@@ -16,8 +16,6 @@
 -- the agents' fallbacks (false, monitor). alerts.delivery and
 -- dependency.vulnerability_policy were never read by an agent and are not kept.
 
-LOCK TABLE application_settings IN ACCESS EXCLUSIVE MODE;
-
 -- updated_by is the id of the user who wrote the row and updated_by_email the
 -- email they had then. Neither is a foreign key: deleting or renaming a user
 -- must not rewrite who changed what, and a foreign key would make a settings
@@ -45,6 +43,16 @@ CREATE UNIQUE INDEX idx_protection_settings_application
 CREATE UNIQUE INDEX idx_protection_settings_environment
 	ON protection_settings (environment_id)
 	WHERE environment_id IS NOT NULL;
+
+-- Old API replicas may still be writing. The lock waits for the writers in
+-- flight, so their committed rows are in the copy, and holds off new ones
+-- until the legacy table is gone, which makes them fail instead of committing
+-- into a table that was already copied away. It is taken only now: creating
+-- the new table's foreign keys above needs locks on applications and
+-- environments, and an old replica creating an application holds the former
+-- while it goes on to seed this table. Holding this table first would make the
+-- two wait for each other.
+LOCK TABLE application_settings IN ACCESS EXCLUSIVE MODE;
 
 -- A word as the agents read it: characters up to U+0020 around it trimmed,
 -- letters lowercased; NULL for a value that is not a string.
