@@ -72,6 +72,75 @@ func TestRequestSchemasNeedNoJSONSchema2020(t *testing.T) {
 	}
 }
 
+// The edge bounds the work of validating a console request by the sizes its
+// contract declares (sizeLimits), so every collection a console request can
+// carry declares one: every array its maxItems, every object that takes
+// members it does not name its maxProperties. Then the schema engine's
+// failures number at most those sizes times the members they hold. Agent
+// requests are not validated against the contract (their contract is
+// frozen); their budget bounds them alone.
+func TestEveryConsoleRequestCollectionDeclaresItsSize(t *testing.T) {
+	seen := map[*openapi3.Schema]bool{}
+	var visit func(where string, schema *openapi3.Schema)
+	visit = func(where string, schema *openapi3.Schema) {
+		if schema == nil || seen[schema] {
+			return
+		}
+		seen[schema] = true
+		if len(schema.OneOf) > 0 || len(schema.AnyOf) > 0 || schema.Not != nil {
+			t.Errorf("%s uses oneOf, anyOf or not, whose sizes the edge does not hold a body to", where)
+		}
+		if schema.Type.Is(openapi3.TypeArray) && schema.MaxItems == nil {
+			t.Errorf("%s is an array without maxItems", where)
+		}
+		// A list of distinct values of an enum holds them all at most.
+		if items := schema.Items; schema.UniqueItems && items != nil && len(items.Value.Enum) > 0 && schema.MaxItems != nil && *schema.MaxItems != uint64(len(items.Value.Enum)) {
+			t.Errorf("%s lists distinct values of an enum of %d with maxItems %d", where, len(items.Value.Enum), *schema.MaxItems)
+		}
+		if takesAnyMember(schema) && schema.MaxProps == nil {
+			t.Errorf("%s takes members it does not name without maxProperties", where)
+		}
+		for _, part := range schema.AllOf {
+			visit(where, part.Value)
+		}
+		if schema.Items != nil {
+			visit(where+"[]", schema.Items.Value)
+		}
+		if schema.AdditionalProperties.Schema != nil {
+			visit(where+".*", schema.AdditionalProperties.Schema.Value)
+		}
+		for _, name := range slices.Sorted(maps.Keys(schema.Properties)) {
+			visit(where+"."+name, schema.Properties[name].Value)
+		}
+	}
+	for pattern, item := range spec.Paths.Map() {
+		for method := range item.Operations() {
+			contract, err := contractFor(method, pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if operations[contract.operation].principal == principalAgent {
+				continue
+			}
+			for _, parameter := range contract.parameters {
+				visit(contract.operation+" "+parameter.Value.Name, parameter.Value.Schema.Value)
+			}
+			visit(contract.operation+" body", contract.body)
+		}
+	}
+	// The decision model takes each semantic hook once.
+	if hooks := spec.Components.Schemas["DecisionModelInput"].Value.Properties["enabled_hooks"].Value; *hooks.MaxItems != uint64(len(control.SemanticDecisionHooks)) {
+		t.Errorf("DecisionModelInput.enabled_hooks takes %d hooks, the domain knows %d", *hooks.MaxItems, len(control.SemanticDecisionHooks))
+	}
+}
+
+// takesAnyMember reports whether schema is an object that takes members it
+// does not name and binds them: additionalProperties true or a schema.
+func takesAnyMember(schema *openapi3.Schema) bool {
+	additional := schema.AdditionalProperties
+	return additional.Schema != nil || additional.Has != nil && *additional.Has
+}
+
 // Every console and public operation has a contract the edge reads, and the
 // smallest request that contract allows passes the edge, the generated
 // binder and authorization, and reaches the operation's handler once, so no

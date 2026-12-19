@@ -46,7 +46,6 @@ var contractFormats = []openapi3.SchemaValidationOption{
 // that is not a verdict on the request, such as a pattern the engine cannot
 // compile, is returned as it is, a server fault.
 func validateRequest(r *http.Request, contract routeContract, query url.Values, report *fieldReport) error {
-	report.nextCheck()
 	input := &openapi3filter.RequestValidationInput{
 		Request:     r,
 		PathParams:  pathParameters(r),
@@ -98,10 +97,10 @@ func describeParameterViolation(parameter *openapi3.Parameter, err error, report
 	var malformed *openapi3filter.ParseError
 	switch {
 	case errors.Is(refused.Err, openapi3filter.ErrInvalidRequired):
-		report.add(pointerText(pointer), control.FieldRequired, "is required")
+		report.add(checkContract, pointerText(pointer), control.FieldRequired, "is required")
 		return nil
 	case errors.Is(refused.Err, openapi3filter.ErrInvalidEmptyValue), errors.As(refused.Err, &malformed):
-		report.add(pointerText(pointer), control.FieldInvalidType, "must be "+typeName(parameter.Schema.Value))
+		report.add(checkContract, pointerText(pointer), control.FieldInvalidType, "must be "+typeName(parameter.Schema.Value))
 		return nil
 	}
 	return describeSchemaViolations(refused.Err, pointer, report)
@@ -141,7 +140,7 @@ func describeSchemaViolation(violation *openapi3.SchemaError, base string, repor
 	at := schemaPointer{base: base, parts: violation.JSONPointer()}
 	schema := violation.Schema
 	refuse := func(code string, format string, args ...any) {
-		report.add(at, code, fmt.Sprintf(format, args...))
+		report.add(checkContract, at, code, fmt.Sprintf(format, args...))
 	}
 	switch violation.SchemaField {
 	case "required":
@@ -153,7 +152,7 @@ func describeSchemaViolation(violation *openapi3.SchemaError, base string, repor
 		object, _ := violation.Value.(map[string]any)
 		for name := range object {
 			if _, named := schema.Properties[name]; !named {
-				report.add(schemaPointer{base: base, parts: append(slices.Clip(at.parts), name)}, control.FieldNotAllowed, "is not allowed")
+				report.add(checkContract, schemaPointer{base: base, parts: append(slices.Clip(at.parts), name)}, control.FieldNotAllowed, "is not allowed")
 			}
 		}
 		return

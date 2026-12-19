@@ -205,7 +205,7 @@ func declaredQuery(r *http.Request, parameters openapi3.Parameters, report *fiel
 		}
 		value, err := url.QueryUnescape(rawValue)
 		if err != nil || strings.Contains(rawValue, ";") {
-			report.add(pointerText(parameterPointer(name)), control.FieldInvalidFormat, "must be correctly percent-encoded")
+			report.add(checkDocument, pointerText(parameterPointer(name)), control.FieldInvalidFormat, "must be correctly percent-encoded")
 			continue
 		}
 		query[name] = append(query[name], value)
@@ -214,10 +214,10 @@ func declaredQuery(r *http.Request, parameters openapi3.Parameters, report *fiel
 		parameter := declared[name]
 		exploded := parameter.Schema.Value.Type.Is(openapi3.TypeArray) && (parameter.Explode == nil || *parameter.Explode)
 		if len(values) > 1 && !exploded {
-			report.add(pointerText(parameterPointer(name)), control.FieldInvalid, "must be given once")
+			report.add(checkDocument, pointerText(parameterPointer(name)), control.FieldInvalid, "must be given once")
 		}
 		if !allStorable(values) {
-			report.add(pointerText(parameterPointer(name)), control.FieldInvalidFormat, unstorableTextMessage)
+			report.add(checkDocument, pointerText(parameterPointer(name)), control.FieldInvalidFormat, unstorableTextMessage)
 		}
 	}
 	return query
@@ -228,23 +228,22 @@ func parameterPointer(name string) string {
 }
 
 // fieldReport gathers the members a request breaks its contract at: one
-// failure per member, whichever check finds it first, in the order the
-// edge checks (stored text, then the contract's parameters and body). When
-// one check finds a member broken several ways, the most basic is kept:
-// missing, then the wrong type, too long or short, out of range, the wrong
-// format, otherwise invalid, then not allowed. It lists at most
+// failure per member, from the earliest check (in check's order) that finds
+// it. When one check finds a member broken several ways, the most basic is
+// kept: missing, then the wrong type, too long or short, out of range, the
+// wrong format, otherwise invalid, then not allowed. It lists at most
 // maxReportedFields members and maxReportedPointerBytes of pointer text,
 // and says so when a failing member is not listed. That a member failed
 // is kept apart from the list, so a request whose failures are none of them
 // listed is refused all the same.
 type fieldReport struct {
 	fields []control.FieldError
-	stage  []int
+	// checks holds the check that found each listed member.
+	checks []check
 	// at finds a listed member by its pointer, sizes counts the listed
 	// pointers of each length.
 	at           map[string]int
 	sizes        map[int]int
-	current      int
 	pointerBytes int
 	failed       bool
 	truncated    bool
@@ -256,14 +255,30 @@ func newFieldReport() *fieldReport {
 	return &fieldReport{at: map[string]int{}, sizes: map[int]int{}}
 }
 
-// nextCheck starts the next check: a member it finds is kept only if no
-// earlier check found that member.
-func (r *fieldReport) nextCheck() { r.current++ }
+// check is one of the edge's checks of a request. A member several checks
+// find broken is reported by the one first in this order, whichever of them
+// ran first: the size check runs as a body is parsed, between failures of
+// its text.
+type check int
 
-// add reports that the member at failed with code. Its pointer is written
-// out only when it may be listed or may name a listed member: a document
-// within its budget can fail at every value under one long member name.
-func (r *fieldReport) add(at pointer, code string, message string) {
+const (
+	// checkDocument reads what the request says: text no store can hold,
+	// a member given twice, a query parameter misread or given twice.
+	checkDocument check = iota
+	// checkSize holds each collection and string to the size its contract
+	// declares (sizeLimits).
+	checkSize
+	// checkNumber finds numbers no bound type holds (canonicalNumbers).
+	checkNumber
+	// checkContract is the rest of the contract (validateRequest).
+	checkContract
+)
+
+// add reports that the member at failed check with code. Its pointer is
+// written out only when it may be listed or may name a listed member: a
+// document within its budget can fail at every value under one long
+// member name.
+func (r *fieldReport) add(by check, at pointer, code string, message string) {
 	r.failed = true
 	size := at.size()
 	full := len(r.fields) == maxReportedFields || r.pointerBytes+size > maxReportedPointerBytes
@@ -273,7 +288,10 @@ func (r *fieldReport) add(at pointer, code string, message string) {
 	}
 	r.written = at.appendTo(r.written[:0])
 	if i, listed := r.at[string(r.written)]; listed {
-		if r.stage[i] == r.current && codePrecedence(code) < codePrecedence(r.fields[i].Code) {
+		switch {
+		case by < r.checks[i]:
+			r.fields[i].Code, r.fields[i].Message, r.checks[i] = code, message, by
+		case by == r.checks[i] && codePrecedence(code) < codePrecedence(r.fields[i].Code):
 			r.fields[i].Code, r.fields[i].Message = code, message
 		}
 		return
@@ -286,8 +304,33 @@ func (r *fieldReport) add(at pointer, code string, message string) {
 	r.at[pointer] = len(r.fields)
 	r.sizes[size]++
 	r.fields = append(r.fields, control.FieldError{Path: pointer, Code: code, Message: message})
-	r.stage = append(r.stage, r.current)
+	r.checks = append(r.checks, by)
 	r.pointerBytes += size
+}
+
+// reportMark is how much a report listed, and whether it said it lists
+// only some, at one point of a check.
+type reportMark struct {
+	listed    int
+	truncated bool
+}
+
+func (r *fieldReport) mark() reportMark {
+	return reportMark{listed: len(r.fields), truncated: r.truncated}
+}
+
+// withdraw forgets the members listed since mark: a collection refused
+// whole is one failure, not one per value inside it. A document is checked
+// in order, so they are all inside it.
+func (r *fieldReport) withdraw(since reportMark) {
+	for _, field := range r.fields[since.listed:] {
+		delete(r.at, field.Path)
+		if r.sizes[len(field.Path)]--; r.sizes[len(field.Path)] == 0 {
+			delete(r.sizes, len(field.Path))
+		}
+		r.pointerBytes -= len(field.Path)
+	}
+	r.fields, r.checks, r.truncated = r.fields[:since.listed], r.checks[:since.listed], since.truncated
 }
 
 // err is the refusal the report makes, nil when nothing failed. Its members
@@ -498,13 +541,16 @@ func canonicalBody(w http.ResponseWriter, r *http.Request, contract routeContrac
 		r.Body, r.ContentLength = http.NoBody, 0
 		return r, nil
 	}
-	value, err := parseDocument(raw, budget, report)
+	var schema *openapi3.Schema
+	if validate {
+		schema = contract.body
+	}
+	value, err := parseDocument(raw, budget, schema, report)
 	if err != nil {
 		return r, err
 	}
 	body := &document{value: value}
 	if validate {
-		report.nextCheck()
 		body.value = canonicalNumbers(value, contract.body, report)
 	} else {
 		body.raw = bytes.NewReader(raw)
@@ -580,7 +626,7 @@ func (n *numberWalk) visit(value any, schema *openapi3.Schema) any {
 }
 
 func (n *numberWalk) refuse(code string, message string) {
-	n.report.add(n.path, code, message)
+	n.report.add(checkNumber, n.path, code, message)
 }
 
 // exactInteger is the exact integer text of the JSON number text when it is
@@ -649,13 +695,14 @@ func declaresJSON(contentType string) bool {
 // parseDocument reads raw as exactly one JSON document within budget, its
 // numbers kept as json.Number. Text no store can hold (raw bytes that are
 // not UTF-8, half a UTF-16 surrogate pair, NUL) and a member name an object
-// gives twice are reported at their pointers. Anything that is not one JSON
-// document is a bodyError, and a document over budget an overBudget, found
-// before the rest is parsed.
-func parseDocument(raw []byte, budget bodyBudget, report *fieldReport) (any, error) {
+// gives twice are reported at their pointers; so, under schema, is a
+// collection or string past the size its contract declares (sizeLimits).
+// Anything that is not one JSON document is a bodyError, and a document
+// over budget an overBudget, found before the rest is parsed.
+func parseDocument(raw []byte, budget bodyBudget, schema *openapi3.Schema, report *fieldReport) (any, error) {
 	p := &documentParser{raw: raw, decoder: json.NewDecoder(bytes.NewReader(raw)), budget: budget, report: report}
 	p.decoder.UseNumber()
-	value, err := p.value()
+	value, err := p.value(sizeLimitsOf(schema))
 	if err != nil {
 		return nil, err
 	}
@@ -663,6 +710,75 @@ func parseDocument(raw []byte, budget bodyBudget, report *fieldReport) (any, err
 		return nil, errSecondDocument
 	}
 	return value, nil
+}
+
+// sizeLimits are the schemas a value of a console body must match, allOf
+// parts included: each size they declare bounds the value, and its members'
+// and items' schemas are found in them. The parser holds a value to them
+// before the schema engine sees it, so the engine's work on a body is
+// bounded by the sizes the contract declares
+// (TestEveryConsoleRequestCollectionDeclaresItsSize), not by how much a
+// body within its budget can hold. A value no schema describes has none.
+type sizeLimits []*openapi3.Schema
+
+func sizeLimitsOf(schema *openapi3.Schema) sizeLimits {
+	return sizeLimits(nil).with(schema)
+}
+
+func (l sizeLimits) with(schema *openapi3.Schema) sizeLimits {
+	if schema == nil {
+		return l
+	}
+	l = append(l, schema)
+	for _, part := range schema.AllOf {
+		l = l.with(part.Value)
+	}
+	return l
+}
+
+func (l sizeLimits) member(name string) sizeLimits {
+	var member sizeLimits
+	for _, schema := range l {
+		if property := schema.Properties[name]; property != nil {
+			member = member.with(property.Value)
+		} else if additional := schema.AdditionalProperties.Schema; additional != nil {
+			member = member.with(additional.Value)
+		}
+	}
+	return member
+}
+
+func (l sizeLimits) items() sizeLimits {
+	var items sizeLimits
+	for _, schema := range l {
+		if schema.Items != nil {
+			items = items.with(schema.Items.Value)
+		}
+	}
+	return items
+}
+
+func (l sizeLimits) maxLength() (uint64, bool) {
+	return l.least(func(schema *openapi3.Schema) *uint64 { return schema.MaxLength })
+}
+
+func (l sizeLimits) maxItems() (uint64, bool) {
+	return l.least(func(schema *openapi3.Schema) *uint64 { return schema.MaxItems })
+}
+
+func (l sizeLimits) maxProperties() (uint64, bool) {
+	return l.least(func(schema *openapi3.Schema) *uint64 { return schema.MaxProps })
+}
+
+// least is the smallest of the sizes the schemas declare, and whether any
+// declares one.
+func (l sizeLimits) least(size func(*openapi3.Schema) *uint64) (limit uint64, declared bool) {
+	for _, schema := range l {
+		if bound := size(schema); bound != nil && (!declared || *bound < limit) {
+			limit, declared = *bound, true
+		}
+	}
+	return limit, declared
 }
 
 type documentParser struct {
@@ -675,13 +791,22 @@ type documentParser struct {
 	report *fieldReport
 }
 
-func (p *documentParser) value() (any, error) {
+// count counts a value at depth (the document's own members are at depth
+// 1) against the budget.
+func (p *documentParser) count(depth int) error {
 	p.values++
 	if p.values > p.budget.values {
-		return nil, errTooManyValues
+		return errTooManyValues
 	}
-	if len(p.path) > p.budget.depth {
-		return nil, errTooDeep
+	if depth > p.budget.depth {
+		return errTooDeep
+	}
+	return nil
+}
+
+func (p *documentParser) value(limits sizeLimits) (any, error) {
+	if err := p.count(len(p.path)); err != nil {
+		return nil, err
 	}
 	start := p.decoder.InputOffset()
 	token, err := p.decoder.Token()
@@ -691,20 +816,26 @@ func (p *documentParser) value() (any, error) {
 	switch token := token.(type) {
 	case string:
 		p.checkText(token, p.raw[start:p.decoder.InputOffset()])
+		if limit, declared := limits.maxLength(); declared && uint64(utf8.RuneCountInString(token)) > limit {
+			p.refuse(checkSize, control.FieldTooLong, "must be at most "+count(limit, "character"))
+			return nil, nil
+		}
 		return token, nil
 	case json.Delim:
 		switch token {
 		case '{':
-			return p.object()
+			return p.object(limits)
 		case '[':
-			return p.array()
+			return p.array(limits)
 		}
 		return nil, errNotJSON
 	}
 	return token, nil
 }
 
-func (p *documentParser) object() (any, error) {
+func (p *documentParser) object(limits sizeLimits) (any, error) {
+	limit, declared := limits.maxProperties()
+	inside := p.report.mark()
 	object := map[string]any{}
 	for p.decoder.More() {
 		start := p.decoder.InputOffset()
@@ -713,12 +844,16 @@ func (p *documentParser) object() (any, error) {
 			return nil, errNotJSON
 		}
 		name, _ := token.(string)
+		_, given := object[name]
+		if declared && !given && uint64(len(object)) == limit {
+			return nil, p.refuseWhole(inside, "must have at most "+count(limit, "member"), true)
+		}
 		p.path = append(p.path, pathStep{name: name, index: -1})
 		p.checkText(name, p.raw[start:p.decoder.InputOffset()])
-		if _, given := object[name]; given {
-			p.refuse(control.FieldInvalid, "is given more than once")
+		if given {
+			p.refuse(checkDocument, control.FieldInvalid, "is given more than once")
 		}
-		value, err := p.value()
+		value, err := p.value(limits.member(name))
 		if err != nil {
 			return nil, err
 		}
@@ -731,11 +866,17 @@ func (p *documentParser) object() (any, error) {
 	return object, nil
 }
 
-func (p *documentParser) array() (any, error) {
+func (p *documentParser) array(limits sizeLimits) (any, error) {
+	limit, declared := limits.maxItems()
+	items := limits.items()
+	inside := p.report.mark()
 	array := []any{}
 	for p.decoder.More() {
+		if declared && uint64(len(array)) == limit {
+			return nil, p.refuseWhole(inside, "must have at most "+count(limit, "item"), false)
+		}
 		p.path = append(p.path, pathStep{index: len(array)})
-		value, err := p.value()
+		value, err := p.value(items)
 		if err != nil {
 			return nil, err
 		}
@@ -748,18 +889,74 @@ func (p *documentParser) array() (any, error) {
 	return array, nil
 }
 
+// refuseWhole refuses the collection being parsed as longer than its
+// contract allows: one failure at its pointer, in place of those found
+// inside it since inside. The rest of it is read, as JSON within budget,
+// and nothing more of it is checked or kept, nor is the collection: the
+// document holds null there, so the schema engine checks nothing inside
+// it either. named says the collection is an object whose next member's
+// name has been read.
+func (p *documentParser) refuseWhole(inside reportMark, message string, named bool) error {
+	p.report.withdraw(inside)
+	p.refuse(checkSize, control.FieldTooLong, message)
+	depth := len(p.path) + 1
+	for first := true; first || p.decoder.More(); first = false {
+		if named && !first {
+			if _, err := p.decoder.Token(); err != nil {
+				return errNotJSON
+			}
+		}
+		if err := p.skip(depth); err != nil {
+			return err
+		}
+	}
+	if _, err := p.decoder.Token(); err != nil {
+		return errNotJSON
+	}
+	return nil
+}
+
+// skip reads one value at depth as JSON within budget and keeps nothing.
+func (p *documentParser) skip(depth int) error {
+	if err := p.count(depth); err != nil {
+		return err
+	}
+	token, err := p.decoder.Token()
+	if err != nil {
+		return errNotJSON
+	}
+	delimiter, opens := token.(json.Delim)
+	if !opens {
+		return nil
+	}
+	for p.decoder.More() {
+		if delimiter == '{' {
+			if _, err := p.decoder.Token(); err != nil {
+				return errNotJSON
+			}
+		}
+		if err := p.skip(depth + 1); err != nil {
+			return err
+		}
+	}
+	if _, err := p.decoder.Token(); err != nil {
+		return errNotJSON
+	}
+	return nil
+}
+
 // checkText refuses a string or member name no store can hold. The decoder
 // reads raw bytes that are not UTF-8, and half a surrogate pair, as U+FFFD,
 // which the request did not say, so those are found in the raw token.
 func (p *documentParser) checkText(text string, token []byte) {
 	if !control.StorableText(text) || !utf8.Valid(token) || escapesHalfASurrogatePair(token) {
-		p.refuse(control.FieldInvalidFormat, unstorableTextMessage)
+		p.refuse(checkDocument, control.FieldInvalidFormat, unstorableTextMessage)
 	}
 }
 
-// refuse reports the value being parsed.
-func (p *documentParser) refuse(code string, message string) {
-	p.report.add(p.path, code, message)
+// refuse reports the value being parsed as failing check.
+func (p *documentParser) refuse(by check, code string, message string) {
+	p.report.add(by, p.path, code, message)
 }
 
 // escapesHalfASurrogatePair reports whether token, the raw text of a JSON

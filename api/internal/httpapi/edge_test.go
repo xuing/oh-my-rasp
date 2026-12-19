@@ -533,6 +533,54 @@ func TestARefusalSaysWhenItListsOnlySomeMembers(t *testing.T) {
 	}
 }
 
+// A collection or string past the size its contract declares is one
+// failure, too_long at its pointer, however much inside it fails too: the
+// edge stops checking it there, so validating a body costs at most what
+// the contract's declared sizes allow. The review's body, 65,534 empty
+// rules where 500 are allowed, each missing three members, is refused with
+// that one failure.
+func TestACollectionPastItsDeclaredSizeIsOneFailure(t *testing.T) {
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	token := client.login(t)
+	emptyRules := `{"rules":[` + strings.Repeat(`{},`, 65533) + `{}]}`
+	nulIDs := make([]string, 501)
+	for i := range nulIDs {
+		nulIDs[i] = fmt.Sprintf("agt_%d\u0000", i)
+	}
+	attributes := map[string]any{}
+	for i := range 33 {
+		attributes[fmt.Sprintf("a%d", i)] = "\u0000"
+	}
+	ruleTest := map[string]any{"rule": map[string]any{"name": "r", "hook": "sql", "expression": "x"}, "event": map[string]any{"type": "attack", "hook": "sql", "attributes": attributes}}
+	for _, tc := range []struct {
+		name, target, body, operation string
+		want                          map[string]any
+	}{
+		{"65,534 empty rules", "/api/v1/policies/validate", emptyRules, "ValidatePolicyRules",
+			map[string]any{"path": "/rules", "code": "too_long", "message": "must have at most 500 items"}},
+		{"501 ids, each holding a NUL", "/api/v1/agents/batch-delete", string(mustJSON(t, map[string]any{"ids": nulIDs})), "DeleteAgents",
+			map[string]any{"path": "/ids", "code": "too_long", "message": "must have at most 500 items"}},
+		{"33 attributes, each holding a NUL", "/api/v1/policies/test", string(mustJSON(t, ruleTest)), "TestPolicyRule",
+			map[string]any{"path": "/event/attributes", "code": "too_long", "message": "must have at most 32 members"}},
+		{"a name of 81 characters, not in its pattern", "/api/v1/applications", `{"name":" ` + strings.Repeat("a", 80) + `"}`, "CreateApplication",
+			map[string]any{"path": "/name", "code": "too_long", "message": "must be at most 80 characters"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := client.rawBody(t, http.MethodPost, tc.target, token, nil, tc.body)
+			var answer struct {
+				Fields    []map[string]any `json:"fields"`
+				Truncated bool             `json:"fields_truncated"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &answer); rec.Code != http.StatusBadRequest || err != nil || len(answer.Fields) != 1 || !reflect.DeepEqual(answer.Fields[0], tc.want) || answer.Truncated {
+				t.Fatalf("expected 400 with only %v, got %d: %.400s", tc.want, rec.Code, rec.Body.String())
+			}
+			if requests := dispatched.take(tc.operation); len(requests) != 0 {
+				t.Fatalf("expected the handler not reached, it received %d requests", len(requests))
+			}
+		})
+	}
+}
+
 // pointers is format filled with 0 to n-1.
 func pointers(format string, n int) []string {
 	listed := make([]string, n)

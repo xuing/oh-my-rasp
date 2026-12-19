@@ -95,7 +95,7 @@ func TestEveryKeywordAnswersWithItsFieldCode(t *testing.T) {
 		}},
 	} {
 		report := newFieldReport()
-		document, err := parseDocument([]byte(tc.document), rules, report)
+		document, err := parseDocument([]byte(tc.document), rules, nil, report)
 		if err != nil {
 			t.Fatal(err)
 		}
