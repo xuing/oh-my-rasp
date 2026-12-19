@@ -260,6 +260,34 @@ func (a *Analytics) EventOverview(ctx context.Context) (control.EventOverview, e
 	return overview, nil
 }
 
+// EventTombstoneRetention is how long a tombstone keeps hiding its
+// generation before maintenance may sweep it. A tombstone is what hides a
+// delivery that lands after its event was retracted, so it must outlive every
+// write of that generation still on its way: a delivery holds its claim for a
+// lease of a minute, and ClickHouse answers an insert within seconds, or
+// after async_insert_busy_timeout_ms when it coalesces. Seven days covers
+// those many times over. The residual is a writer stalled longer than this
+// between reading an event and its insert landing (a process paused for a
+// week): its row would be visible again, and nothing in Postgres repairs it.
+const EventTombstoneRetention = 7 * 24 * time.Hour
+
+// sweepRetractedGenerations removes the rows of every generation in table
+// whose tombstone is older than EventTombstoneRetention, within the cleanup's
+// cutoff and scope: the tombstone and any data row that arrived after the
+// retraction and has not merged with it yet, which would otherwise be visible
+// once its tombstone is gone. Event rows leave analytics only this way and
+// through retractions; nothing deletes them by date, which would remove
+// tombstones that still guard late deliveries and newer generations that
+// replay an old event.
+func (a *Analytics) sweepRetractedGenerations(ctx context.Context, table string, request control.MaintenanceCleanupRequest) error {
+	where, args := clickHouseCleanupWhere("occurred_at", request)
+	args = append(args, int64(EventTombstoneRetention/time.Second))
+	_, err := a.db.ExecContext(ctx, fmt.Sprintf(
+		`ALTER TABLE %[1]s DELETE WHERE generation IN (SELECT generation FROM %[1]s %[2]s AND is_deleted = 1 AND ingested_at < now64(3) - toIntervalSecond(?))`,
+		table, where), args...)
+	return err
+}
+
 func (a *Analytics) CleanupOperationalData(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
 	request, err := control.NormalizeMaintenanceCleanupRequest(request)
 	if err != nil {
@@ -297,18 +325,13 @@ func (a *Analytics) CleanupOperationalData(ctx context.Context, request control.
 			report.Counts["clickhouse_rollups"] += rollups
 		}
 		if !request.DryRun {
-			for _, table := range []struct {
-				name       string
-				timeColumn string
-			}{
-				{"security_events", "occurred_at"},
-				{"hook_events", "occurred_at"},
-				{"performance_events", "occurred_at"},
-				{"crash_events", "occurred_at"},
-				{"rule_overhead_rollups_v2", "bucket_start"},
-				{"rule_overhead_rollups", "bucket_start"},
-			} {
-				if err := a.deleteCleanupRows(ctx, table.name, table.timeColumn, request); err != nil {
+			for _, table := range eventTables {
+				if err := a.sweepRetractedGenerations(ctx, table.name, request); err != nil {
+					return control.MaintenanceCleanupReport{}, err
+				}
+			}
+			for _, table := range []string{"rule_overhead_rollups_v2", "rule_overhead_rollups"} {
+				if err := a.deleteCleanupRows(ctx, table, "bucket_start", request); err != nil {
 					return control.MaintenanceCleanupReport{}, err
 				}
 			}

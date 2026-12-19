@@ -266,18 +266,42 @@ func (s *MemoryStore) RestoreEvents(_ context.Context, actorID string, eventIDs 
 	})
 }
 
-// PurgeEvents keeps each purged event as a payload-less tombstone. This store
-// has no analytics copy to delete, so the payload goes at once.
+// PurgeEvents keeps each purged event as a payload-less tombstone.
 func (s *MemoryStore) PurgeEvents(_ context.Context, actorID string, eventIDs []string) ([]string, error) {
 	return s.changeEvents(actorID, "event.recycle.purge", eventIDs, func(event *SecurityEvent, _ User, now time.Time) bool {
 		if event.DeletedAt == nil || event.PurgedAt != nil {
 			return false
 		}
-		event.PurgedAt = &now
-		event.Message, event.Hook, event.Algorithm, event.Severity, event.ReportedSeverity = "", "", "", "", ""
-		event.PolicyID, event.PolicyVersion, event.Attributes = "", 0, nil
+		purgeEvent(event, now)
 		return true
 	})
+}
+
+// purgeEvent clears what an event reported and keeps its row, whose id keeps
+// deduplicating replayed batches. This store has no analytics, so a purged
+// event owes analytics a retraction for good, as one does in Postgres while no
+// replica has analytics: the row is never removed (EventAnalyticsBacklog).
+func purgeEvent(event *SecurityEvent, now time.Time) {
+	if event.DeletedAt == nil {
+		event.DeletedAt = &now
+	}
+	event.PurgedAt = &now
+	event.Message, event.Hook, event.Algorithm, event.Severity, event.ReportedSeverity = "", "", "", "", ""
+	event.PolicyID, event.PolicyVersion, event.Attributes = "", 0, nil
+}
+
+// EventAnalyticsBacklog counts every purged event as owing its retraction,
+// since this store has no analytics to acknowledge one.
+func (s *MemoryStore) EventAnalyticsBacklog(context.Context) (EventAnalyticsBacklog, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var backlog EventAnalyticsBacklog
+	for _, event := range s.events {
+		if event.PurgedAt != nil {
+			backlog.OutstandingRetractions++
+		}
+	}
+	return backlog, nil
 }
 
 // changeEvents applies change to the events of a batch and audits the ids it

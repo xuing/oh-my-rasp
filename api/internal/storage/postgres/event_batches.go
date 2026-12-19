@@ -34,7 +34,7 @@ func (s *Store) PurgeEvents(ctx context.Context, actorID string, eventIDs []stri
 	purged, err := s.changeEvents(ctx, actorID, "event.recycle.purge", eventIDs, func(ctx context.Context, tx *sql.Tx, _ control.User, now time.Time) ([]string, error) {
 		var err error
 		var purged []string
-		purged, held, err = s.markEventsPurged(ctx, tx, eventIDs, now)
+		purged, held, err = s.markEventsPurged(ctx, tx, eventIDs, now, true)
 		return purged, err
 	})
 	if err == nil && held.claim != "" && len(held.retractions) > 0 {

@@ -184,18 +184,6 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 	return result, nil
 }
 
-// UndeliveredEventOutboxCount returns the number of events analytics has not
-// acknowledged yet, exposed as a /metrics backlog gauge.
-func (s *Store) UndeliveredEventOutboxCount(ctx context.Context) (int, error) {
-	var count int
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM event_ingest_outbox WHERE projected_at IS NULL AND purged_at IS NULL
-	`).Scan(&count); err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
 // EventFreshness returns the newest non-deleted event timestamp per event type
 // via a single aggregate query instead of scanning full event payloads.
 func (s *Store) EventFreshness(ctx context.Context) (map[string]time.Time, error) {

@@ -22,7 +22,7 @@ func TestPostgresPurgeHidesTheEventInAnalyticsInEveryInterleaving(t *testing.T) 
 	}{
 		{"the purge and its retraction finish before a claimed delivery sends", func(t *testing.T, r *eventReplicas, id string) {
 			worker := r.withAnalytics()
-			claimed, err := worker.ClaimEventOutbox(ctx, "worker-a:claim", 10, time.Minute)
+			claimed, err := worker.claimEventOutbox(ctx, "worker-a:claim", 10, time.Minute)
 			if err != nil || len(claimed) != 1 {
 				t.Fatalf("claim: %v (%v)", claimed, err)
 			}
@@ -102,8 +102,8 @@ func TestPostgresPurgeHidesTheEventInAnalyticsInEveryInterleaving(t *testing.T) 
 				t.Fatalf("expected reads of analytics to show nothing of the purged event, got generations %v", r.analytics.liveGenerations(id))
 			}
 			assertTombstones(t, r.plain.db, []string{id})
-			if pending, err := r.plain.UndeliveredEventOutboxCount(ctx); err != nil || pending != 0 {
-				t.Fatalf("expected nothing left to project, got %d (%v)", pending, err)
+			if backlog, err := r.plain.EventAnalyticsBacklog(ctx); err != nil || backlog.Unprojected != 0 {
+				t.Fatalf("expected nothing left to project, got %d (%v)", backlog.Unprojected, err)
 			}
 		})
 	}
@@ -135,8 +135,8 @@ func TestPostgresRedeliveryAfterALostAcknowledgementCountsOnce(t *testing.T) {
 	if live := r.analytics.liveGenerations(id); !slices.Equal(live, []int64{r.generation(t, id)}) {
 		t.Fatalf("expected reads to see the event once, got generations %v", live)
 	}
-	if pending, err := r.plain.UndeliveredEventOutboxCount(ctx); err != nil || pending != 0 {
-		t.Fatalf("expected the event settled, %d pending (%v)", pending, err)
+	if backlog, err := r.plain.EventAnalyticsBacklog(ctx); err != nil || backlog.Unprojected != 0 {
+		t.Fatalf("expected the event settled, %d pending (%v)", backlog.Unprojected, err)
 	}
 }
 
@@ -328,17 +328,17 @@ func TestPostgresRetractionRetriesUntilAcknowledged(t *testing.T) {
 		t.Fatalf("expected the purge to commit while analytics is down: %v", err)
 	}
 	pending := r.retractions(t)
-	if len(pending) != 1 || pending[0].attempts != 1 || pending[0].claimedBy.Valid || pending[0].dueAt.Before(failedAt.Add(eventRetractionRetryStep)) {
-		t.Fatalf("expected a released retraction due %s after the failure at %s, got %+v", eventRetractionRetryStep, failedAt, pending)
+	if len(pending) != 1 || pending[0].attempts != 1 || pending[0].claimedBy.Valid || pending[0].dueAt.Before(failedAt.Add(analyticsRetryStep)) {
+		t.Fatalf("expected a released retraction due %s after the failure at %s, got %+v", analyticsRetryStep, failedAt, pending)
 	}
 	if finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "second", 10, time.Minute); err != nil || finished != 0 {
 		t.Fatalf("expected the retry to wait, finished %d (%v)", finished, err)
 	}
-	r.advance(t, eventRetractionRetryStep)
+	r.advance(t, analyticsRetryStep)
 	if _, err := r.withAnalytics().ProcessEventRetractions(ctx, "second", 10, time.Minute); !errors.Is(err, errAnalyticsDown) {
 		t.Fatalf("expected the second attempt to fail, got %v", err)
 	}
-	if pending := r.retractions(t); len(pending) != 1 || pending[0].attempts != 2 || !pending[0].dueAt.After(r.databaseNow(t).Add(eventRetractionRetryStep)) {
+	if pending := r.retractions(t); len(pending) != 1 || pending[0].attempts != 2 || !pending[0].dueAt.After(r.databaseNow(t).Add(analyticsRetryStep)) {
 		t.Fatalf("expected the delay to grow to two steps, got %+v", pending)
 	}
 	r.analytics.set(func(a *analyticsStore) { a.retractErr = nil })
@@ -472,12 +472,13 @@ func TestPostgresCleanupKeepsTombstonesWithARetractionOwed(t *testing.T) {
 
 // Cleanup that reaches an event while a purge of it is still uncommitted waits
 // for the purge and then sees the retraction it committed: the tombstone stays.
+// The other events it selected it purges, each owing its own retraction.
 func TestPostgresCleanupWaitingBehindAPurgeKeepsItsTombstone(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	ids := r.recycled(t, 3)
 	purging := beginEventLockHolder(t, r.plain.db)
-	if purged, _, err := r.plain.markEventsPurged(ctx, purging.tx, ids[1:2], time.Now()); err != nil || len(purged) != 1 {
+	if purged, _, err := r.plain.markEventsPurged(ctx, purging.tx, ids[1:2], time.Now(), true); err != nil || len(purged) != 1 {
 		t.Fatalf("purge: %v (%v)", purged, err)
 	}
 	cleaner := r.named(t, "cleaner", false)
@@ -491,10 +492,16 @@ func TestPostgresCleanupWaitingBehindAPurgeKeepsItsTombstone(t *testing.T) {
 	if err := cleanup.wait(t); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
-	if !r.eventExists(t, ids[1]) || r.eventExists(t, ids[0]) || r.eventExists(t, ids[2]) {
-		t.Fatalf("expected only the tombstone the purge committed to stay: %v", []bool{r.eventExists(t, ids[0]), r.eventExists(t, ids[1]), r.eventExists(t, ids[2])})
+	owed := map[string]bool{}
+	for _, pending := range r.retractions(t) {
+		owed[pending.eventID] = true
+	}
+	for _, id := range ids {
+		if _, purged := r.eventRow(t, id); !purged || !owed[id] {
+			t.Fatalf("expected %s kept as a tombstone that owes its retraction: purged=%v owed=%v", id, purged, owed[id])
+		}
 	}
 	if report.Counts["events"] != 2 {
-		t.Fatalf("expected the report to count the two events removed, got %d", report.Counts["events"])
+		t.Fatalf("expected the report to count the two events cleanup purged, got %d", report.Counts["events"])
 	}
 }

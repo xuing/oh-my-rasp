@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -66,7 +65,7 @@ func (s *Store) DrainEventOutboxWithLease(ctx context.Context, workerID string, 
 		workerID = control.NewID("outbox")
 	}
 	claim := workerID + ":" + control.NewID("claim")
-	events, err := s.ClaimEventOutbox(ctx, claim, limit, leaseTTL)
+	events, err := s.claimEventOutbox(ctx, claim, limit, leaseTTL)
 	if err != nil || len(events) == 0 {
 		return 0, err
 	}
@@ -90,32 +89,62 @@ func (s *Store) deliverInline(ctx context.Context, claim string, events []contro
 	if claim == "" || len(events) == 0 {
 		return
 	}
-	_, _ = s.deliverClaimed(ctx, claim, events)
+	claimed := make([]claimedEvent, len(events))
+	for i, event := range events {
+		claimed[i] = claimedEvent{ProjectedEvent: event}
+	}
+	_, _ = s.deliverClaimed(ctx, claim, claimed)
+}
+
+// claimedEvent is an event a delivery holds, with the number of times its
+// projection failed alone.
+type claimedEvent struct {
+	control.ProjectedEvent
+	attempts int
 }
 
 // deliverClaimed projects events and marks them projected, returning how
-// many. Events that do not arrive keep their claim, so they are tried again
-// once the lease runs out.
-func (s *Store) deliverClaimed(ctx context.Context, claim string, events []control.ProjectedEvent) (int, error) {
-	if err := s.analytics.ProjectEvents(ctx, events); err != nil {
-		return 0, err
-	}
+// many, in the parts writeInParts makes. Events that do not arrive keep their
+// claim, so they are tried again once the lease runs out, or later when their
+// own write failed.
+func (s *Store) deliverClaimed(ctx context.Context, claim string, events []claimedEvent) (int, error) {
+	return writeInParts(events, analyticsWrite[claimedEvent]{
+		occurredAt:   func(e claimedEvent) time.Time { return e.OccurredAt },
+		failedBefore: func(e claimedEvent) bool { return e.attempts > 0 },
+		write: func(part []claimedEvent) error {
+			projected := make([]control.ProjectedEvent, len(part))
+			for i, e := range part {
+				projected[i] = e.ProjectedEvent
+			}
+			return s.analytics.ProjectEvents(ctx, projected)
+		},
+		settle: func(part []claimedEvent) error { return s.CompleteEventOutboxDelivery(ctx, claim, claimedIDs(part)) },
+		fail: func(e claimedEvent) error {
+			_, err := s.db.ExecContext(ctx, `
+				UPDATE event_ingest_outbox
+				SET projection_attempts = projection_attempts + 1,
+					lease_until = GREATEST(lease_until, clock_timestamp() + LEAST(make_interval(secs => $3::float8) * (projection_attempts + 1), make_interval(secs => $4::float8)))
+				WHERE id = $1 AND claimed_by = $2 AND projected_at IS NULL
+			`, e.ID, claim, analyticsRetryStep.Seconds(), analyticsMaxRetryDelay.Seconds())
+			return err
+		},
+	})
+}
+
+func claimedIDs(events []claimedEvent) []string {
 	ids := make([]string, len(events))
 	for i, event := range events {
 		ids[i] = event.ID
 	}
-	if err := s.CompleteEventOutboxDelivery(ctx, claim, ids); err != nil {
-		return 0, err
-	}
-	return len(events), nil
+	return ids
 }
 
-// ClaimEventOutbox claims up to limit unprojected, unpurged rows whose lease
+// claimEventOutbox claims up to limit unprojected, unpurged rows whose lease
 // is empty or over, using FOR UPDATE SKIP LOCKED, and commits the claim before
 // any analytics I/O. The lease ends leaseTTL after the database's clock now;
 // claim is the token the caller completes under and must be unique to this
 // claim.
-func (s *Store) ClaimEventOutbox(ctx context.Context, claim string, limit int, leaseTTL time.Duration) ([]control.ProjectedEvent, error) {
+func (s *Store) claimEventOutbox(ctx context.Context, claim string, limit int, leaseTTL time.Duration) ([]claimedEvent, error) {
 	claim = strings.TrimSpace(claim)
 	if claim == "" {
 		return nil, fmt.Errorf("%w: worker_id is required", control.ErrInvalid)
@@ -143,16 +172,23 @@ func (s *Store) ClaimEventOutbox(ctx context.Context, claim string, limit int, l
 		FROM candidates
 		WHERE e.id = candidates.id
 		RETURNING e.generation, e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
-			e.hook, e.algorithm, e.severity, e.message, e.attributes::text, e.occurred_at
+			e.hook, e.algorithm, e.severity, e.message, e.attributes::text, e.occurred_at, e.projection_attempts
 	`, limit, claim, leaseTTL.Seconds())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	events := make([]control.ProjectedEvent, 0, limit)
+	events := make([]claimedEvent, 0, limit)
 	for rows.Next() {
-		event, err := scanOutboxEvent(rows)
-		if err != nil {
+		var event claimedEvent
+		var attributes string
+		if err := rows.Scan(
+			&event.Generation, &event.ID, &event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
+			&event.Hook, &event.Algorithm, &event.Severity, &event.Message, &attributes, &event.OccurredAt, &event.attempts,
+		); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(attributes), &event.Attributes); err != nil {
 			return nil, err
 		}
 		events = append(events, event)
@@ -197,17 +233,4 @@ func (s *Store) CompleteEventOutboxDelivery(ctx context.Context, claim string, e
 		return control.ErrLeaseLost
 	}
 	return nil
-}
-
-// scanOutboxEvent reads an event as analytics receives it.
-func scanOutboxEvent(rows *sql.Rows) (control.ProjectedEvent, error) {
-	var event control.ProjectedEvent
-	var attributes string
-	if err := rows.Scan(
-		&event.Generation, &event.ID, &event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
-		&event.Hook, &event.Algorithm, &event.Severity, &event.Message, &attributes, &event.OccurredAt,
-	); err != nil {
-		return control.ProjectedEvent{}, err
-	}
-	return event, json.Unmarshal([]byte(attributes), &event.Attributes)
 }

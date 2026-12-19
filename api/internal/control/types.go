@@ -245,6 +245,17 @@ type EventRetraction struct {
 	OccurredAt    time.Time
 }
 
+// EventAnalyticsBacklog is the analytics work a store still owes: events not
+// projected yet, purged events whose retraction analytics has not
+// acknowledged, and of each the rows quarantined after their writes failed
+// alone again and again.
+type EventAnalyticsBacklog struct {
+	Unprojected            int
+	QuarantinedProjections int
+	OutstandingRetractions int
+	QuarantinedRetractions int
+}
+
 const DefaultAgentOfflineTTL = 90 * time.Second
 
 type Dependency struct {

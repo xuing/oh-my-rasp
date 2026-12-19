@@ -85,10 +85,10 @@ func TestDrainEventOutboxIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ingest event: %v", err)
 	}
-	if count, err := store.UndeliveredEventOutboxCount(ctx); err != nil {
+	if backlog, err := store.EventAnalyticsBacklog(ctx); err != nil {
 		t.Fatalf("undelivered count: %v", err)
-	} else if count < 1 {
-		t.Fatalf("expected at least one undelivered event, got %d", count)
+	} else if backlog.Unprojected < 1 {
+		t.Fatalf("expected at least one undelivered event, got %d", backlog.Unprojected)
 	}
 
 	// Now wire analytics and drain: the event must be replayed and stamped.
@@ -110,9 +110,9 @@ func TestDrainEventOutboxIntegration(t *testing.T) {
 	if !found {
 		t.Fatalf("expected event %s to be replayed to analytics, got %#v", event.ID, capture.events)
 	}
-	if remaining, err := store.UndeliveredEventOutboxCount(ctx); err != nil {
+	if backlog, err := store.EventAnalyticsBacklog(ctx); err != nil {
 		t.Fatalf("undelivered count after drain: %v", err)
-	} else if remaining != 0 {
-		t.Fatalf("expected no undelivered events after drain, got %d", remaining)
+	} else if backlog.Unprojected != 0 {
+		t.Fatalf("expected no undelivered events after drain, got %d", backlog.Unprojected)
 	}
 }

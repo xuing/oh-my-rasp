@@ -11,12 +11,15 @@
 -- generation analytics has acknowledged; every row starts unprojected, which
 -- re-projects existing events into the generation-keyed tables. The earlier
 -- delivered_to_clickhouse_at marker is left to replicas that still write it.
+-- projection_attempts counts the projections of the row that failed alone
+-- (see analytics_writes.go).
 ALTER TABLE event_ingest_outbox
 	ADD COLUMN IF NOT EXISTS purged_at TIMESTAMPTZ,
 	ADD COLUMN IF NOT EXISTS deleted_by_email TEXT,
 	ADD COLUMN IF NOT EXISTS reported_severity TEXT,
 	ADD COLUMN IF NOT EXISTS generation BIGINT GENERATED ALWAYS AS IDENTITY,
-	ADD COLUMN IF NOT EXISTS projected_at TIMESTAMPTZ;
+	ADD COLUMN IF NOT EXISTS projected_at TIMESTAMPTZ,
+	ADD COLUMN IF NOT EXISTS projection_attempts INTEGER NOT NULL DEFAULT 0;
 
 -- Severity is read once, at ingest: severity holds what
 -- control.NormalizeEventSeverity returns and reported_severity what the agent
