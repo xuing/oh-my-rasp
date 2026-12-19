@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -289,89 +290,72 @@ func TestEventBatchesReportTheIdsTheyChanged(t *testing.T) {
 	}
 }
 
-// The daemon's dotted request.* and detail.* attributes, sensitive query
-// parameters and IP addresses are redacted, and the TOML preview shows the
-// same sanitized values as the JSON case. The detection payload keeps the
-// address it targeted.
-func TestExportEventCaseRedactsRequestDetailAndAddresses(t *testing.T) {
+// An event as the daemon reports it exports its request and detail members,
+// the detector inputs, as observed, and leaves out the rest; the TOML preview
+// shows the same members.
+func TestExportEventCaseKeepsTheDaemonsInputsAndLeavesOutTheRest(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
-	id := client.seedEvent(t, control.SecurityEvent{
-		Hook: "sql", Algorithm: "sql_userinput", Severity: "high", Message: "tautology",
-		Attributes: map[string]any{
-			"request.method":    "POST",
-			"request.uri":       "/login?user=bob&access_token=tok-uri-1&page=2",
-			"request.query":     "q=1%27+OR+1%3D1&api_key=key-query-2&from=198.51.100.77",
-			"request.headers":   map[string]any{"X-Forwarded-For": "198.51.100.23", "Accept": "text/html"},
-			"detail.payload":    "1' OR '1'='1",
-			"detail.password":   "pw-detail-3",
-			"detail.target":     "169.254.169.254",
-			"client_ip":         "203.0.113.7",
-			"peer":              "192.0.2.10:51234",
-			"remoteAddr":        "edge-gateway-7",
-			"upstreamIPAddress": "lb-3",
-			"note":              "line one\nline \"two\"",
-		},
-	})
-	rec := client.raw(t, http.MethodPost, "/api/v1/events/"+id+"/export-case", token, nil, map[string]any{"kind": "attack", "include_toml": true})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("export: %d %s", rec.Code, rec.Body.String())
+	inputs := map[string]any{
+		"request.method":  "POST",
+		"request.uri":     "/login?user=bob&access_token=tok-uri-1&page=2",
+		"request.query":   "q=1%27+OR+1%3D1&api_key=key-query-2&from=198.51.100.77",
+		"detail.payload":  "1' OR '1'='1",
+		"detail.password": "pw-detail-3",
+		"detail.target":   "169.254.169.254",
 	}
-	for _, secret := range []string{"tok-uri-1", "key-query-2", "pw-detail-3", "203.0.113.7", "192.0.2.10", "198.51.100.23", "198.51.100.77", "169.254.169.254", "edge-gateway-7", "lb-3"} {
-		if strings.Contains(rec.Body.String(), secret) {
-			t.Fatalf("export leaked %q: %s", secret, rec.Body.String())
-		}
-	}
-	var out struct {
-		SanitizedCase  map[string]any `json:"sanitized_case"`
-		RedactedFields []string       `json:"redacted_fields"`
-		TomlPreview    string         `json:"toml_preview"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	attributes := out.SanitizedCase["attributes"].(map[string]any)
-	wantAttributes := map[string]any{
-		"request.method":    "POST",
-		"request.uri":       "/login?user=bob&access_token=<REDACTED>&page=2",
-		"request.query":     "q=1%27+OR+1%3D1&api_key=<REDACTED>&from=<public-4>",
-		"request.headers":   map[string]any{"X-Forwarded-For": "<public-3>", "Accept": "text/html"},
-		"detail.payload":    "1' OR '1'='1",
-		"detail.password":   "<REDACTED>",
-		"detail.target":     "<link-local>",
-		"client_ip":         "<public-1>",
-		"peer":              "<public-2>:51234",
-		"remoteAddr":        "<REDACTED>",
-		"upstreamIPAddress": "<REDACTED>",
+	attributes := map[string]any{
+		"request.headers":   map[string]any{"X-Forwarded-For": "198.51.100.23", "Accept": "text/html"},
+		"action":            "block",
+		"confidence":        float64(95),
+		"client_ip":         "203.0.113.7",
+		"peer":              "192.0.2.10:51234",
+		"remoteAddr":        "edge-gateway-7",
+		"upstreamIPAddress": "lb-3",
 		"note":              "line one\nline \"two\"",
 	}
-	got, _ := json.Marshal(attributes)
-	want, _ := json.Marshal(wantAttributes)
-	if string(got) != string(want) {
-		t.Fatalf("sanitized attributes\n got: %s\nwant: %s", got, want)
+	maps.Copy(attributes, inputs)
+	id := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Algorithm: "sql_userinput", Severity: "high", Message: "tautology", Attributes: attributes})
+	out := exportCase(t, client, token, id, map[string]any{"kind": "attack", "include_toml": true})
+	for _, secret := range []string{"203.0.113.7", "192.0.2.10", "198.51.100.23", "edge-gateway-7", "lb-3", "line one"} {
+		encoded, _ := json.Marshal(out)
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("export leaked %q: %s", secret, encoded)
+		}
 	}
-	wantFields := []string{
-		"attributes.client_ip", "attributes.detail.password", "attributes.detail.target", "attributes.peer", "attributes.remoteAddr",
-		"attributes.request.headers.X-Forwarded-For", "attributes.request.query", "attributes.request.uri",
-		"attributes.upstreamIPAddress",
+	if got := objectValue(t, objectValue(t, out, "sanitized_case"), "attributes"); !reflect.DeepEqual(got, inputs) {
+		t.Fatalf("sanitized attributes\n got: %v\nwant: %v", got, inputs)
 	}
-	if !slices.Equal(out.RedactedFields, wantFields) {
-		t.Fatalf("expected redacted fields %v, got %v", wantFields, out.RedactedFields)
+	wantVerbatim := []string{
+		"/attributes/detail.password", "/attributes/detail.payload", "/attributes/detail.target",
+		"/attributes/request.method", "/attributes/request.query", "/attributes/request.uri",
 	}
+	if got := stringList(t, out, "verbatim_fields"); !slices.Equal(got, wantVerbatim) {
+		t.Fatalf("expected verbatim fields %v, got %v", wantVerbatim, got)
+	}
+	wantRedacted := []string{
+		"/attributes/action", "/attributes/client_ip", "/attributes/confidence", "/attributes/note", "/attributes/peer",
+		"/attributes/remoteAddr", "/attributes/request.headers", "/attributes/upstreamIPAddress",
+	}
+	if got := stringList(t, out, "redacted_fields"); !slices.Equal(got, wantRedacted) {
+		t.Fatalf("expected redacted fields %v, got %v", wantRedacted, got)
+	}
+	preview := strings.Split(stringValue(t, out, "toml_preview"), "\n")
 	for _, line := range []string{
 		"[case.request]",
 		`method = "POST"`,
-		`uri = "/login?user=bob&access_token=<REDACTED>&page=2"`,
-		`query = "q=1%27+OR+1%3D1&api_key=<REDACTED>&from=<public-4>"`,
+		`uri = "/login?user=bob&access_token=tok-uri-1&page=2"`,
+		`query = "q=1%27+OR+1%3D1&api_key=key-query-2&from=198.51.100.77"`,
 		"[case.detail]",
-		`password = "<REDACTED>"`,
+		`password = "pw-detail-3"`,
 		`payload = "1' OR '1'='1"`,
-		`target = "<link-local>"`,
+		`target = "169.254.169.254"`,
 		`rule_family = "sql_userinput"`,
 		`expect = "match"`,
+		`note = "attack case for rule sql_userinput on hook sql"`,
 	} {
-		if !slices.Contains(strings.Split(out.TomlPreview, "\n"), line) {
-			t.Fatalf("expected TOML line %s in:\n%s", line, out.TomlPreview)
+		if !slices.Contains(preview, line) {
+			t.Fatalf("expected TOML line %s in:\n%s", line, strings.Join(preview, "\n"))
 		}
 	}
 }
@@ -478,7 +462,7 @@ func TestEventSeverityIsReadOnceForEveryReader(t *testing.T) {
 	id := stringValue(t, single, "id")
 	exported := client.request(t, http.MethodPost, "/api/v1/events/"+id+"/export-case", token, map[string]any{"kind": "attack"})
 	sanitized := objectValue(t, exported, "sanitized_case")
-	if sanitized["severity"] != "critical" || objectValue(t, sanitized, "attributes")["reported_severity"] != "\tFATAL\t" {
-		t.Fatalf("expected the export to read the stored severities, got %v", sanitized)
+	if sanitized["severity"] != "critical" || !slices.Equal(stringList(t, exported, "redacted_fields"), []string{"/attributes/reported_severity"}) {
+		t.Fatalf("expected the export to read the stored severity and leave the reported one out, got %v", exported)
 	}
 }

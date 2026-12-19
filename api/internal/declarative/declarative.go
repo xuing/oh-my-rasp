@@ -3,6 +3,7 @@ package declarative
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -133,6 +134,43 @@ func MatchAttributes(field, operator, value string, regex *regexp.Regexp, messag
 	}
 }
 
+// inputAttributes is the field catalog rules evaluate: each field with a fixed
+// source and the event attributes that carry its value, in the order a rule
+// reads them. Headers and parameters are read by the name the rule gives, so
+// they have no entry.
+var inputAttributes = map[string][]string{
+	"arg":                {"arg", "payload", "command", "query", "path", "url", "expression", "class", "input_value"},
+	"stack":              {"stack", "stack_trace", "stacktrace", "frames"},
+	"request.uri":        {"request.uri", "uri", "request_uri", "path"},
+	"request.method":     {"request.method", "method", "request_method"},
+	"request.query":      {"request.query", "query", "request_query"},
+	"request.correlated": {"request.correlated", "requestControlled", "request_correlated"},
+}
+
+var fieldAliases = map[string]string{
+	"argument": "arg", "payload": "arg", "stacktrace": "stack", "uri": "request.uri", "method": "request.method", "query": "request.query",
+}
+
+// DetailPrefix names a detection's details, the inputs its hook's detector
+// reported: the daemon flattens the agent's details map into detail.<key>
+// attributes, and agent rules read each one by that name.
+const DetailPrefix = "detail."
+
+// IsInputAttribute reports an event attribute that holds a detector input as
+// rules see it: a detail the hook's detector reported, or an attribute the
+// catalog reads for a field.
+func IsInputAttribute(key string) bool {
+	if strings.HasPrefix(key, DetailPrefix) && len(key) > len(DetailPrefix) {
+		return true
+	}
+	for _, keys := range inputAttributes {
+		if slices.Contains(keys, key) {
+			return true
+		}
+	}
+	return false
+}
+
 func extractValues(field, message string, attrs map[string]any) []string {
 	var out []string
 	addAttr := func(keys ...string) {
@@ -154,22 +192,17 @@ func extractValues(field, message string, attrs map[string]any) []string {
 			}
 		}
 	}
-	switch {
-	case field == "arg" || field == "argument" || field == "payload":
-		addAttr("arg", "payload", "command", "query", "path", "url", "expression", "class", "input_value")
-		if len(out) == 0 && message != "" {
+	if alias, ok := fieldAliases[field]; ok {
+		field = alias
+	}
+	if keys, ok := inputAttributes[field]; ok {
+		addAttr(keys...)
+		if field == "arg" && len(out) == 0 && message != "" {
 			out = append(out, message)
 		}
-	case field == "stack" || field == "stacktrace":
-		addAttr("stack", "stack_trace", "stacktrace", "frames")
-	case field == "request.uri" || field == "uri":
-		addAttr("request.uri", "uri", "request_uri", "path")
-	case field == "request.method" || field == "method":
-		addAttr("request.method", "method", "request_method")
-	case field == "request.query" || field == "query":
-		addAttr("request.query", "query", "request_query")
-	case field == "request.correlated":
-		addAttr("request.correlated", "requestControlled", "request_correlated")
+		return out
+	}
+	switch {
 	case strings.HasPrefix(field, "request.header."):
 		name := strings.TrimPrefix(field, "request.header.")
 		addAttr(field, "header."+name, name)

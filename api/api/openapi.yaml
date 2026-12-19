@@ -2977,25 +2977,55 @@ components:
         kind:
           type: string
           enum: [benign, attack]
-        case_name: {type: string}
+        case_name:
+          type: string
+          maxLength: 80
+          pattern: '^[a-z0-9_](?:[a-z0-9_-]{0,78}[a-z0-9_])?$'
+          description: The case's name in the regression corpus, in the importer's slug alphabet so that it files the case under this name. Omitted, the name is derived from the event id.
         include_toml: {type: boolean}
     EventCaseExportResponse:
       type: object
-      required: [event_id, kind, hook, algorithm, rule_family, case_name, sanitized_case, redacted_fields]
+      description: >-
+        A regression case for scripts/import_feedback.py. A case reproduces its decision only with the
+        detector's inputs as observed, so its attributes are exactly the event's detector inputs, included
+        as observed and not redacted: they can hold credentials, addresses or personal data and must be
+        reviewed before the case is shared. Every other attribute is left out. The message is written from
+        the kind, hook and rule family, and the case name is the request's or derived from the event id, so
+        no other text of the event is included.
+      required: [event_id, kind, hook, algorithm, rule_family, case_name, sanitized_case, redacted_fields, verbatim_fields, verbatim_findings]
       properties:
         event_id: {type: string}
         kind:
           type: string
           enum: [benign, attack]
-        hook: {type: string}
-        algorithm: {type: string}
+        hook: {type: string, description: The event's hook when it is an identifier, else empty and listed in redacted_fields}
+        algorithm: {type: string, description: The event's algorithm when it is an identifier, else empty and listed in redacted_fields}
         rule_family: {type: string}
         case_name: {type: string}
         sanitized_case: {type: object, additionalProperties: true}
         toml_preview: {type: string}
         redacted_fields:
           type: array
+          description: JSON Pointers into sanitized_case of what the case leaves out of the event, each attribute that is not a detector input and a hook or algorithm that is not an identifier. A pointer names the event's own key; this list and verbatim_fields are a receipt for the reviewer and not part of the case.
           items: {type: string}
+        verbatim_fields:
+          type: array
+          description: JSON Pointers into sanitized_case of the detector inputs, included as observed. Review them before sharing the case.
+          items: {type: string}
+        verbatim_findings:
+          type: array
+          description: Each string of this response that one of the importer's credential patterns matches. The importer scans every string of the record it is given (the case alone, or this whole response) and refuses the record when one matches.
+          items:
+            $ref: "#/components/schemas/EventCaseFinding"
+    EventCaseFinding:
+      type: object
+      required: [path, pattern]
+      properties:
+        path: {type: string, description: JSON Pointer into this response of the string that matches}
+        pattern:
+          type: string
+          description: The importer's name for the pattern that matches
+          enum: [pem_private_key, jwt_token, aws_access_key, bearer_or_basic_credential, url_userinfo, raw_cookie_assignment, raw_password_literal]
     SecurityEventInput:
       type: object
       required: [application_id, environment_id, agent_id, severity, message]
