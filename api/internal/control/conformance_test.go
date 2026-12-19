@@ -35,3 +35,7 @@ func TestMemoryStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 func TestMemoryStoreLayersScopeSettings(t *testing.T) {
 	storetest.ScopeSettingsLayering(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreSerializesConcurrentSettingsWrites(t *testing.T) {
+	storetest.ConcurrentSettingsWrites(t, control.NewMemoryStore(time.Now), "usr_admin")
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -189,5 +190,58 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 		if _, err := store.ScopeSettings(ctx, scope); !errors.Is(err, control.ErrNotFound) {
 			t.Fatalf("expected the deleted application's settings to be gone, got %v", err)
 		}
+	}
+}
+
+// ConcurrentSettingsWrites starts writers that all loaded the same revision:
+// exactly one succeeds, the others are refused as stale, and the stored
+// settings are the winner's.
+func ConcurrentSettingsWrites(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Concurrent settings " + control.NewID("set")})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+	scope := control.SettingsScope{ApplicationID: app.ID}
+	const writers = 8
+	type result struct {
+		entry string
+		err   error
+	}
+	results := make(chan result, writers)
+	start := make(chan struct{})
+	for i := range writers {
+		go func() {
+			entry := "/writer/" + strconv.Itoa(i)
+			<-start
+			_, err := store.UpdateScopeSettings(ctx, actorID, scope, control.SettingsPatch{
+				ExpectedRevision: "0", Allowlist: &control.AllowlistFields{Entries: &[]string{entry}},
+			})
+			results <- result{entry, err}
+		}()
+	}
+	close(start)
+	var winners []string
+	for range writers {
+		r := <-results
+		var conflict control.ConflictError
+		switch {
+		case r.err == nil:
+			winners = append(winners, r.entry)
+		case errors.As(r.err, &conflict) && conflict.Field == "/expected_revision":
+		default:
+			t.Fatalf("expected success or a stale revision, got %v", r.err)
+		}
+	}
+	if len(winners) != 1 {
+		t.Fatalf("expected exactly one writer to succeed, got %v", winners)
+	}
+	settings, err := store.ScopeSettings(ctx, scope)
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	if settings.Revision != "1" || !slices.Equal(settings.Effective.Allowlist.Entries, winners) {
+		t.Fatalf("expected the winner's entries at revision 1, got %q %v", settings.Revision, settings.Effective.Allowlist.Entries)
 	}
 }

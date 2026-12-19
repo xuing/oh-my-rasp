@@ -40,3 +40,8 @@ func TestPostgresStoreLayersScopeSettings(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.ScopeSettingsLayering(t, store, adminID)
 }
+
+func TestPostgresStoreSerializesConcurrentSettingsWrites(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ConcurrentSettingsWrites(t, store, adminID)
+}
