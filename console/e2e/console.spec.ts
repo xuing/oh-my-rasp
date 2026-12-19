@@ -739,6 +739,30 @@ test("viewer exports sanitized feedback from the event drawer", async ({page}) =
   expect(requests.find(r => r.path === "/events/event_1/export-case")?.body).toMatchObject({kind:"benign", case_name:"sample"});
 });
 
+test("rule editing waits for the initial policy so loading cannot erase a draft", async ({ page }) => {
+  await setupConsole(page);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/policies", async route => {
+    await pending;
+    await route.fallback();
+  });
+  const request = page.waitForRequest("**/api/v1/policies");
+  const editor = page.locator('[data-section="algorithm"]');
+  const type = editor.getByLabel("Rule type");
+  try {
+    await page.goto("/policies");
+    await request;
+    await expect(editor).toBeVisible();
+    await expect(type).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(editor.getByRole("combobox", { name: "Policy", exact: true })).toHaveValue("policy_default");
+  await type.selectOption("declarative");
+  await expect(editor.getByRole("button", { name: "request.uri", exact: true })).toBeVisible();
+});
+
 test("declarative rule editor simulates operator-provided attributes", async ({page}) => {
   const {requests} = await setupConsole(page);
   await page.goto("/policies");
