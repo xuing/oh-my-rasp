@@ -214,6 +214,26 @@ func TestDuplicatesAnswerConflictNamingTheMember(t *testing.T) {
 	})
 }
 
+func TestLoginFailuresAreIndistinguishable(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	created := client.request(t, http.MethodPost, "/api/v1/users", token, map[string]any{
+		"email": "leaver@example.test", "name": "Leaver", "password": "leaver-password", "roles": []string{"viewer"},
+	})
+	client.request(t, http.MethodPut, "/api/v1/users/"+created["id"].(string), token, map[string]any{
+		"name": "Leaver", "roles": []string{"viewer"}, "disabled": true,
+	})
+	want := map[string]any{"error": "invalid_credentials", "message": "Email or password is incorrect."}
+	for _, credentials := range []map[string]any{
+		{"email": "nobody@example.test", "password": "change-me"},
+		{"email": "admin@ohmyrasp.local", "password": "not-the-password"},
+		{"email": "leaver@example.test", "password": "leaver-password"},
+	} {
+		rec := client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, credentials)
+		assertErrorBody(t, rec, http.StatusUnauthorized, want)
+	}
+}
+
 // assertErrorBody checks the status and the complete error body, so an extra
 // member (such as the retired string "status") fails the test.
 func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, status int, want map[string]any) {

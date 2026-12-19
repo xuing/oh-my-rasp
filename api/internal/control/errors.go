@@ -10,10 +10,13 @@ var (
 	ErrNotFound      = errors.New("not found")
 	ErrAgentNotFound = fmt.Errorf("%w: agent not found", ErrNotFound)
 	ErrUnauthorized  = errors.New("unauthorized")
-	ErrForbidden     = errors.New("forbidden")
-	ErrInvalid       = errors.New("invalid")
-	ErrConflict      = errors.New("conflict")
-	ErrUnavailable   = errors.New("unavailable")
+	// ErrInvalidCredentials answers every failed sign-in alike (unknown
+	// email, wrong password, disabled user) so the answer reveals none of them.
+	ErrInvalidCredentials = fmt.Errorf("%w: email or password is incorrect", ErrUnauthorized)
+	ErrForbidden          = errors.New("forbidden")
+	ErrInvalid            = errors.New("invalid")
+	ErrConflict           = errors.New("conflict")
+	ErrUnavailable        = errors.New("unavailable")
 	// ErrLeaseLost reaches only the background workers that hold leases; no
 	// request path returns it.
 	ErrLeaseLost = errors.New("lease lost")

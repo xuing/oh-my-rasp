@@ -15,33 +15,74 @@ import (
 )
 
 func (s *Store) Login(ctx context.Context, email string, password string) (control.Session, control.User, error) {
-	user, err := s.userByEmail(ctx, email)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return control.Session{}, control.User{}, control.ErrUnauthorized
-		}
+	verified, err := s.userByEmail(ctx, email)
+	found := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return control.Session{}, control.User{}, err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
-		return control.Session{}, control.User{}, control.ErrUnauthorized
+	hash := control.DummyPasswordHash
+	if found {
+		hash = verified.PasswordHash
 	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || !found {
+		return control.Session{}, control.User{}, control.ErrInvalidCredentials
+	}
+	return s.issueSession(ctx, verified)
+}
+
+// issueSession mints a session for a user whose password was checked against
+// verified.PasswordHash. The insert re-checks that hash and the disabled state
+// under a share lock on the user row, so a password change or disable that
+// commits after the check wins; one that commits after the insert finds the
+// session and revokes it.
+func (s *Store) issueSession(ctx context.Context, verified control.User) (control.Session, control.User, error) {
 	token := "ses_" + control.NewSecret() + control.NewSecret()
 	session := control.Session{
 		Token:     token,
-		UserID:    user.ID,
+		UserID:    verified.ID,
 		ExpiresAt: s.now().Add(s.sessionTTL).UTC(),
 	}
-	if _, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	defer rollback(tx)
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO sessions (token_hash, user_id, expires_at)
-		VALUES ($1, $2, $3)
-	`, hashSecret(token), session.UserID, session.ExpiresAt); err != nil {
+		SELECT $1, u.id, $3
+		FROM users u
+		WHERE u.id = $2 AND u.password_hash = $4 AND u.disabled_at IS NULL
+		FOR SHARE
+	`, hashSecret(token), verified.ID, session.ExpiresAt, verified.PasswordHash)
+	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
-	if err := s.audit(ctx, s.db, user.ID, "auth.login", "session", map[string]any{"email": strings.ToLower(email)}); err != nil {
+	issued, err := result.RowsAffected()
+	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
+	if issued == 0 {
+		return control.Session{}, control.User{}, control.ErrInvalidCredentials
+	}
+	// Read the user again under the share lock: roles changed since the
+	// password check must not reach the session cache.
+	user, err := entitlements.ScanUser(tx.QueryRowContext(ctx, `
+		SELECT `+entitlements.UserColumns+`
+		FROM users u
+		WHERE u.id = $1
+	`, verified.ID))
+	if err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	if err := s.audit(ctx, tx, user.ID, "auth.login", "session", map[string]any{"email": user.Email}); err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	user = publicUser(user)
 	if s.sessionCache != nil {
-		_ = s.sessionCache.SetSessionUser(ctx, hashSecret(token), publicUser(user), session.ExpiresAt.Sub(s.now()))
+		_ = s.sessionCache.SetSessionUser(ctx, hashSecret(token), user, session.ExpiresAt.Sub(s.now()))
 	}
 	return session, user, nil
 }

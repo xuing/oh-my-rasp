@@ -23,6 +23,7 @@ var errorClasses = []struct {
 	code     string
 	fallback string
 }{
+	{control.ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials", "Email or password is incorrect."},
 	{control.ErrUnauthorized, http.StatusUnauthorized, "unauthorized", "Authentication is required."},
 	{control.ErrForbidden, http.StatusForbidden, "forbidden", "You do not have permission to do this."},
 	{control.ErrAgentNotFound, http.StatusNotFound, "agent_not_found", "Agent not found."},

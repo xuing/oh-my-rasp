@@ -21,22 +21,51 @@ type OperatorStore interface {
 	HasRestrictedOperators(context.Context) (bool, error)
 }
 
+// DummyPasswordHash is compared when no enabled user has the email, so an
+// unknown email costs the same bcrypt work as a wrong password and the
+// response time does not reveal which emails exist.
+const DummyPasswordHash = "$2b$10$/CHaTReo9tJyit919fhz5Octbyggnip1NsNnsJ4DaP.HrFtCb52xq"
+
 func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	email = strings.TrimSpace(email)
+	var verified User
+	found := false
+	s.mu.RLock()
 	for _, user := range s.users {
-		if strings.EqualFold(user.Email, email) && verifyMemoryPassword(user.PasswordHash, password) && user.DisabledAt == nil {
-			session := Session{
-				Token:     newID("ses"),
-				UserID:    user.ID,
-				ExpiresAt: s.now().Add(12 * time.Hour),
-			}
-			s.sessions[session.Token] = session
-			s.audit(user.ID, "auth.login", "session", map[string]any{"email": email})
-			return session, publicUser(user), nil
+		if strings.EqualFold(user.Email, email) && user.DisabledAt == nil {
+			verified, found = user, true
+			break
 		}
 	}
-	return Session{}, User{}, ErrUnauthorized
+	s.mu.RUnlock()
+	hash := DummyPasswordHash
+	if found {
+		hash = verified.PasswordHash
+	}
+	if !verifyMemoryPassword(hash, password) || !found {
+		return Session{}, User{}, ErrInvalidCredentials
+	}
+	return s.issueSession(verified)
+}
+
+// issueSession mints a session for a user whose password was checked against
+// verified.PasswordHash outside the lock. A password change or disable that
+// landed since then wins.
+func (s *MemoryStore) issueSession(verified User) (Session, User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.users[verified.ID]
+	if !ok || current.PasswordHash != verified.PasswordHash || current.DisabledAt != nil {
+		return Session{}, User{}, ErrInvalidCredentials
+	}
+	session := Session{
+		Token:     newID("ses"),
+		UserID:    current.ID,
+		ExpiresAt: s.now().Add(12 * time.Hour),
+	}
+	s.sessions[session.Token] = session
+	s.audit(current.ID, "auth.login", "session", map[string]any{"email": current.Email})
+	return session, publicUser(current), nil
 }
 
 func (s *MemoryStore) Logout(_ context.Context, token string) error {
