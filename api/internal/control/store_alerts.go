@@ -149,11 +149,11 @@ func (d AlertDelivery) inFlight(now time.Time) bool {
 
 // withLastDeliveryLocked sets the rule's newest delivery among those the
 // caller may see: its scope, the application filter of the request and live
-// applications (the memory store removes a deleted application's deliveries).
+// applications.
 func (s *MemoryStore) withLastDeliveryLocked(rule AlertRule, scope tenancy.Scope, applicationID string) AlertRule {
 	var newest *AlertDelivery
 	for _, delivery := range s.alertDeliveries {
-		if delivery.AlertRuleID == rule.ID && scope.Matches(delivery.ApplicationID, applicationID) && (newest == nil || alertDeliveryNewer(delivery, *newest)) {
+		if delivery.AlertRuleID == rule.ID && s.deliveryVisibleLocked(delivery, scope, applicationID) && (newest == nil || alertDeliveryNewer(delivery, *newest)) {
 			newest = &delivery
 		}
 	}
@@ -162,6 +162,12 @@ func (s *MemoryStore) withLastDeliveryLocked(rule AlertRule, scope tenancy.Scope
 		rule.LastDelivery = &AlertRuleLastDelivery{Status: newest.Status, At: newest.CreatedAt}
 	}
 	return rule
+}
+
+// deliveryVisibleLocked reports whether a caller limited to scope, reading with
+// the application filter, sees the delivery: one of a live application.
+func (s *MemoryStore) deliveryVisibleLocked(delivery AlertDelivery, scope tenancy.Scope, applicationID string) bool {
+	return scope.Matches(delivery.ApplicationID, applicationID) && s.applicationLiveLocked(delivery.ApplicationID)
 }
 
 func alertDeliveryNewer(a, b AlertDelivery) bool {
@@ -177,7 +183,7 @@ func (s *MemoryStore) ListAlertDeliveries(_ context.Context, queries ...AlertDel
 	defer s.mu.RUnlock()
 	deliveries := make([]AlertDelivery, 0, len(s.alertDeliveries))
 	for _, delivery := range s.alertDeliveries {
-		if !query.Scope.Matches(delivery.ApplicationID, query.ApplicationID) ||
+		if !s.deliveryVisibleLocked(delivery, query.Scope, query.ApplicationID) ||
 			query.RuleID != "" && delivery.AlertRuleID != query.RuleID ||
 			query.Status != "" && delivery.Status != query.Status {
 			continue
@@ -185,13 +191,7 @@ func (s *MemoryStore) ListAlertDeliveries(_ context.Context, queries ...AlertDel
 		if after := query.After; after != nil && !alertDeliveryNewer(AlertDelivery{CreatedAt: after.CreatedAt, ID: after.ID}, delivery) {
 			continue
 		}
-		if rule, ok := s.alertRules[delivery.AlertRuleID]; ok {
-			owner := rule.ApplicationID
-			delivery.RuleApplicationID = &owner
-			if rule.DeletedAt != nil {
-				delivery.AlertRuleID = ""
-			}
-		} else {
+		if rule, ok := s.alertRules[delivery.AlertRuleID]; !ok || rule.DeletedAt != nil {
 			delivery.AlertRuleID = ""
 		}
 		deliveries = append(deliveries, delivery)
@@ -506,17 +506,43 @@ func MatchAlertRule(rule AlertRule, event SecurityEvent) bool {
 	return true
 }
 
+// queueAlertDeliveriesLocked queues a delivery of the event for every rule it
+// fires, unless its application was deleted meanwhile: an ingest authorized
+// before the delete may run after it.
+func (s *MemoryStore) queueAlertDeliveriesLocked(event SecurityEvent, now time.Time) {
+	if !s.applicationLiveLocked(event.ApplicationID) {
+		return
+	}
+	for _, rule := range s.alertRules {
+		if MatchAlertRule(rule, event) {
+			delivery := NewAlertDelivery(rule, event, now)
+			s.alertDeliveries[delivery.ID] = delivery
+		}
+	}
+}
+
+// applicationLiveLocked reports whether an application exists; "" is the
+// organization itself.
+func (s *MemoryStore) applicationLiveLocked(applicationID string) bool {
+	_, ok := s.applications[applicationID]
+	return applicationID == "" || ok
+}
+
+// NewAlertDelivery is the delivery of an event that fired the rule, with the
+// rule's owner and activation as they are at queue time.
 func NewAlertDelivery(rule AlertRule, event SecurityEvent, now time.Time) AlertDelivery {
 	return AlertDelivery{
-		ApplicationID: event.ApplicationID,
-		AlertRuleID:   rule.ID,
-		AlertRuleName: rule.Name,
-		EventID:       event.ID,
-		EventType:     event.Type,
-		Severity:      rule.Severity,
-		Target:        rule.Target,
-		Status:        "queued",
-		Attempts:      0,
-		CreatedAt:     now,
+		ID:                NewID("adl"),
+		ApplicationID:     event.ApplicationID,
+		AlertRuleID:       rule.ID,
+		AlertRuleName:     rule.Name,
+		EventID:           event.ID,
+		EventType:         event.Type,
+		Severity:          rule.Severity,
+		Target:            rule.Target,
+		Status:            "queued",
+		CreatedAt:         now,
+		RuleApplicationID: rule.ApplicationID,
+		RuleActivation:    rule.Activation,
 	}
 }

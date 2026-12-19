@@ -239,7 +239,7 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.Aler
 		SELECT d.id, COALESCE(d.application_id, ''), CASE WHEN r.deleted_at IS NULL THEN d.alert_rule_id ELSE '' END,
 			d.alert_rule_name, d.event_id, d.event_type, d.severity, d.target, d.status,
 			GREATEST(d.attempts, d.attempt_count), d.last_error, d.created_at, d.delivered_at,
-			COALESCE(r.application_id, '')
+			COALESCE(d.rule_application_id, '')
 		FROM alert_deliveries d
 		JOIN alert_rules r ON r.id = d.alert_rule_id
 		LEFT JOIN applications a ON a.id = d.application_id
@@ -271,12 +271,10 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.Aler
 	defer rows.Close()
 	var deliveries []control.AlertDelivery
 	for rows.Next() {
-		var owner string
-		delivery, err := scanAlertDelivery(rows, &owner)
+		delivery, err := scanAlertDelivery(rows)
 		if err != nil {
 			return nil, err
 		}
-		delivery.RuleApplicationID = &owner
 		deliveries = append(deliveries, delivery)
 	}
 	return deliveries, rows.Err()
@@ -448,12 +446,35 @@ func (s *Store) CompleteAlertDelivery(ctx context.Context, workerID string, deli
 	return delivery, nil
 }
 
-// listEnabledAlertRulesForEvent holds the rules FOR SHARE until the ingest
-// commits, so a rule disabled or deleted meanwhile waits and then cancels the
-// deliveries this ingest queued.
+// queueAlertDeliveries queues a delivery of the event for every rule it fires,
+// with the rule's owner and activation as they are now. The rules come from
+// listEnabledAlertRulesForEvent in the same transaction, which holds them
+// FOR SHARE until it commits, so a rule disabled or deleted meanwhile waits
+// and then cancels what this queued.
+func (s *Store) queueAlertDeliveries(ctx context.Context, tx *sql.Tx, rules []control.AlertRule, event control.SecurityEvent, now time.Time) error {
+	for _, rule := range rules {
+		if !control.MatchAlertRule(rule, event) {
+			continue
+		}
+		delivery := control.NewAlertDelivery(rule, event, now)
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO alert_deliveries (
+				id, organization_id, application_id, alert_rule_id, alert_rule_name, event_id, event_type,
+				severity, target, status, created_at, rule_application_id, ownership_known, rule_activation
+			)
+			VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), true, $13)
+			ON CONFLICT (alert_rule_id, event_id) DO NOTHING
+		`, delivery.ID, s.organizationID, delivery.ApplicationID, delivery.AlertRuleID, delivery.AlertRuleName, delivery.EventID, delivery.EventType,
+			delivery.Severity, delivery.Target, delivery.Status, delivery.CreatedAt.UTC(), delivery.RuleApplicationID, delivery.RuleActivation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) listEnabledAlertRulesForEvent(ctx context.Context, q queryer, eventType string, applicationID string) ([]control.AlertRule, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, target, created_at, updated_at
+		SELECT id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, target, created_at, updated_at, activation
 		FROM alert_rules
 		WHERE organization_id = $1
 			AND enabled = true
@@ -469,33 +490,14 @@ func (s *Store) listEnabledAlertRulesForEvent(ctx context.Context, q queryer, ev
 	defer rows.Close()
 	var rules []control.AlertRule
 	for rows.Next() {
-		rule, err := scanAlertRule(rows)
-		if err != nil {
+		var rule control.AlertRule
+		if err := rows.Scan(&rule.ID, &rule.ApplicationID, &rule.Name, &rule.Description, &rule.Enabled, &rule.EventType, &rule.Severity,
+			&rule.Condition, &rule.Target, &rule.CreatedAt, &rule.UpdatedAt, &rule.Activation); err != nil {
 			return nil, err
 		}
 		rules = append(rules, rule)
 	}
 	return rules, rows.Err()
-}
-
-func scanAlertRule(row interface {
-	Scan(...any) error
-}) (control.AlertRule, error) {
-	var rule control.AlertRule
-	err := row.Scan(
-		&rule.ID,
-		&rule.ApplicationID,
-		&rule.Name,
-		&rule.Description,
-		&rule.Enabled,
-		&rule.EventType,
-		&rule.Severity,
-		&rule.Condition,
-		&rule.Target,
-		&rule.CreatedAt,
-		&rule.UpdatedAt,
-	)
-	return rule, err
 }
 
 func scanAlertRuleWithLastDelivery(row interface {
@@ -514,7 +516,7 @@ func scanAlertRuleWithLastDelivery(row interface {
 
 func scanAlertDelivery(row interface {
 	Scan(...any) error
-}, ruleApplicationID *string) (control.AlertDelivery, error) {
+}) (control.AlertDelivery, error) {
 	var delivery control.AlertDelivery
 	var deliveredAt sql.NullTime
 	err := row.Scan(
@@ -531,7 +533,7 @@ func scanAlertDelivery(row interface {
 		&delivery.LastError,
 		&delivery.CreatedAt,
 		&deliveredAt,
-		ruleApplicationID,
+		&delivery.RuleApplicationID,
 	)
 	if deliveredAt.Valid {
 		delivery.DeliveredAt = &deliveredAt.Time

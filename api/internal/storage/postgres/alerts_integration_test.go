@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // Rules saved before conditions and targets were validated come back as
@@ -57,102 +60,116 @@ func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 	}
 }
 
-// The migration disables enabled rules whose target cannot be delivered to,
-// such as the placeholder rules earlier releases seeded, cancels what those
-// rules had queued, and leaves everything else alone.
-func TestAlertRuleMigrationDisablesRulesWithoutAWebTargetAndCancelsTheirDeliveries(t *testing.T) {
-	db := openScratchDB(t)
+// The real migration runner upgrades a schema filled the way installations
+// have it: placeholder rules are disabled, every disabled rule's activation
+// ends and what it queued is cancelled, every existing delivery counts as
+// queued in the first activation by an owner nobody recorded, and every other
+// row stays exactly as it was. A rule moved to an application before the
+// upgrade does not lend that application its organization-wide history.
+func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
+	db := scratchDBBefore(t, "soft_delete_alert_rules")
 	ctx := t.Context()
-	if _, err := db.ExecContext(ctx, `INSERT INTO organizations (id, name) VALUES ('org_m', 'M')`); err != nil {
-		t.Fatal(err)
-	}
-	for id, target := range map[string]string{"alr_a": "security-operations", "alr_b": "webhook://ops", "alr_c": "https://hooks.example.test/a", "alr_d": "HTTP://hooks.example.test/a"} {
-		if _, err := db.ExecContext(ctx, `INSERT INTO alert_rules (id, organization_id, name, event_type, severity, target) VALUES ($1, 'org_m', $1, 'attack', 'high', $2)`, id, target); err != nil {
-			t.Fatal(err)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
 		}
 	}
-	// History as an installation has it: every rule queued retries, was
-	// claimed, delivered or failed, and one rule is already disabled.
-	if _, err := db.ExecContext(ctx, `INSERT INTO alert_rules (id, organization_id, name, enabled, event_type, severity, target) VALUES ('alr_e', 'org_m', 'e', false, 'attack', 'high', 'security-operations')`); err != nil {
-		t.Fatal(err)
+	exec(`INSERT INTO organizations (id, name) VALUES ('org_default', 'Default')`)
+	exec(`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_a', 'org_default', 'A', 'hash', 'preview')`)
+	rules := []struct {
+		id      string
+		enabled bool
+		target  string
+	}{
+		{"alr_live", true, "https://hooks.example.test/live"},
+		{"alr_moved", true, "https://hooks.example.test/org-SECRET"},
+		{"alr_paused", false, "https://hooks.example.test/paused"},
+		{"alr_placeholder", true, "security-operations"},
 	}
-	for _, rule := range []string{"alr_a", "alr_b", "alr_c", "alr_d", "alr_e"} {
-		for _, status := range []string{"queued", "queued", "delivered", "failed"} {
-			id := rule + "_" + status + control.NewID("")
-			if _, err := db.ExecContext(ctx, `INSERT INTO event_ingest_outbox (id, type, application_id, environment_id, agent_id, message, occurred_at) VALUES ($1, 'attack', 'a', 'e', 'g', 'm', now())`, id); err != nil {
-				t.Fatal(err)
+	kinds := []string{"delivered", "failed", "fresh", "held"}
+	for _, rule := range rules {
+		exec(`INSERT INTO alert_rules (id, organization_id, name, enabled, event_type, severity, target) VALUES ($1, 'org_default', $1, $2, 'attack', 'high', $3)`, rule.id, rule.enabled, rule.target)
+		for _, kind := range kinds {
+			id := rule.id + "_" + kind
+			exec(`INSERT INTO event_ingest_outbox (id, type, application_id, environment_id, agent_id, message, occurred_at) VALUES ($1, 'attack', 'app_a', 'env', 'agt', 'm', '2026-01-01T00:00:00Z')`, id)
+			exec(`INSERT INTO alert_deliveries (id, organization_id, application_id, alert_rule_id, alert_rule_name, event_id, event_type, severity, target, created_at) VALUES ($1, 'org_default', 'app_a', $2, $2, $1, 'attack', 'high', $3, '2026-01-01T00:00:00Z')`, id, rule.id, rule.target)
+			switch kind {
+			case "delivered":
+				exec(`UPDATE alert_deliveries SET status = 'delivered', attempts = 1, attempt_count = 1, delivered_at = '2026-01-02T00:00:00Z' WHERE id = $1`, id)
+			case "failed":
+				exec(`UPDATE alert_deliveries SET status = 'failed', attempts = 5, attempt_count = 5, last_error = 'webhook returned HTTP 500' WHERE id = $1`, id)
+			case "held":
+				exec(`UPDATE alert_deliveries SET attempts = 1, attempt_count = 1, last_error = 'earlier failure', claimed_by = 'old-worker',
+					lease_until = '2030-01-01T00:00:00Z', next_attempt_at = '2030-01-01T00:05:00Z' WHERE id = $1`, id)
 			}
-			if _, err := db.ExecContext(ctx, `
-				INSERT INTO alert_deliveries (id, organization_id, alert_rule_id, alert_rule_name, event_id, event_type, severity, target, status, last_error, claimed_by, lease_until, next_attempt_at)
-				VALUES ($1, 'org_m', $2, $2, $1, 'attack', 'high', 'x', $3, 'earlier failure', 'worker', now() + interval '1 minute', now() + interval '1 minute')`, id, rule, status); err != nil {
-				t.Fatal(err)
+		}
+	}
+	exec(`UPDATE alert_rules SET application_id = 'app_a', target = 'https://hooks.example.test/app-a' WHERE id = 'alr_moved'`)
+
+	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+
+	if got, want := queryLines(t, db, `SELECT id, enabled, activation, COALESCE(application_id, '-') FROM alert_rules ORDER BY id COLLATE "C"`), []string{
+		"alr_live true 1 -", "alr_moved true 1 app_a", "alr_paused false 2 -", "alr_placeholder false 2 -",
+	}; !slices.Equal(got, want) {
+		t.Errorf("rules after the upgrade:\n got %q\nwant %q", got, want)
+	}
+	var want []string
+	for _, rule := range rules {
+		ended := !rule.enabled || !strings.HasPrefix(rule.target, "https://")
+		for _, kind := range kinds {
+			row := map[string]string{
+				"delivered": "delivered 1 - - - - 2026-01-02T00:00",
+				"failed":    "failed 5 webhook-returned-HTTP-500 - - - -",
+				"fresh":     "queued 0 - - - - -",
+				"held":      "queued 1 earlier-failure old-worker 2030-01-01T00:00 2030-01-01T00:05 -",
+			}[kind]
+			if ended && kind == "fresh" {
+				row = "cancelled 0 - - - - -"
 			}
-		}
-	}
-	all, err := migrations.List(migrations.Postgres)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, migration := range all {
-		if strings.Contains(migration.Name, "soft_delete_alert_rules") {
-			if _, err := db.ExecContext(ctx, migration.SQL); err != nil {
-				t.Fatalf("migration is not repeatable: %v", err)
+			if ended && kind == "held" {
+				row = "cancelled 1 earlier-failure - - - -"
 			}
+			want = append(want, rule.id+"_"+kind+" "+row+" - "+rule.target+" activation=1 owner=unknown")
 		}
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id, enabled FROM alert_rules`)
-	if err != nil {
+	got := queryLines(t, db, `
+		SELECT id, status, attempts, COALESCE(NULLIF(replace(last_error, ' ', '-'), ''), '-'), COALESCE(claimed_by, '-'),
+			COALESCE(to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'), '-'),
+			COALESCE(to_char(next_attempt_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'), '-'),
+			COALESCE(to_char(delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'), '-'),
+			COALESCE(to_char(dispatching_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'), '-'),
+			target, 'activation=' || rule_activation,
+			CASE WHEN ownership_known THEN 'owner=' || COALESCE(rule_application_id, 'organization') ELSE 'owner=unknown' END
+		FROM alert_deliveries ORDER BY id COLLATE "C"`)
+	if !slices.Equal(got, want) {
+		t.Errorf("deliveries after the upgrade:\n got %q\nwant %q", got, want)
+	}
+
+	store := NewStore(db, time.Now)
+	for _, delivery := range mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: "alr_moved"}) {
+		if delivery.RuleApplicationID != "" || delivery.Target != "https://hooks.example.test/org-SECRET" {
+			t.Errorf("history of a rule moved before the upgrade stays organization-wide: %s owner %q target %q", delivery.ID, delivery.RuleApplicationID, delivery.Target)
+		}
+	}
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_a", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "after"}); err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var enabled bool
-		if err := rows.Scan(&id, &enabled); err != nil {
-			t.Fatal(err)
-		}
-		if want := id == "alr_c" || id == "alr_d"; enabled != want {
-			t.Errorf("%s: enabled=%v, want %v", id, enabled, want)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	// Only the deliveries of the rules the migration disabled are cancelled;
-	// alr_e was disabled before and its queue is left as it was.
-	delivered, err := db.QueryContext(ctx, `
-		SELECT alert_rule_id, status, count(*), count(claimed_by), count(lease_until), count(next_attempt_at), min(last_error)
-		FROM alert_deliveries GROUP BY 1, 2 ORDER BY 1, 2`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer delivered.Close()
-	for delivered.Next() {
-		var rule, status, lastError string
-		var count, claimed, leased, retrying int
-		if err := delivered.Scan(&rule, &status, &count, &claimed, &leased, &retrying, &lastError); err != nil {
-			t.Fatal(err)
-		}
-		cancelled := status == "cancelled"
-		switch {
-		case (rule == "alr_a" || rule == "alr_b") && status == "queued":
-			t.Errorf("%s: %d deliveries stayed queued for a rule the migration disabled", rule, count)
-		case cancelled && (rule != "alr_a" && rule != "alr_b" || count != 2 || claimed+leased+retrying != 0):
-			t.Errorf("%s: unexpected cancelled deliveries: %d with %d claims, %d leases, %d retry times", rule, count, claimed, leased, retrying)
-		case status == "queued" && (count != 2 || claimed != 2 || leased != 2 || retrying != 2):
-			t.Errorf("%s: a queue the migration must not touch changed: %d deliveries, %d claims, %d leases, %d retry times", rule, count, claimed, leased, retrying)
-		}
-	}
-	if err := delivered.Err(); err != nil {
-		t.Fatal(err)
+	if got := queryLines(t, db, `SELECT alert_rule_id, rule_activation, ownership_known, COALESCE(rule_application_id, '-') FROM alert_deliveries WHERE created_at > '2026-06-01' ORDER BY alert_rule_id COLLATE "C"`); !slices.Equal(got, []string{
+		"alr_live 1 true -", "alr_moved 1 true app_a",
+	}) {
+		t.Errorf("a delivery queued after the upgrade records its rule's owner and activation, and only live rules queue: %q", got)
 	}
 }
 
 // Disabling a rule has to wait for an ingest that already read it, and then
-// cancel what that ingest queued. The ingest is held at its delivery insert, by
-// a trigger that waits for an advisory lock this test owns, so the order is
-// the same on every run: the ingest has read the enabled rule, the disable
-// waits, the ingest commits, the cancellation removes the delivery.
+// cancel what that ingest queued. The ingest is held at its delivery insert by
+// a trigger that waits for an advisory lock this test owns; each side runs on a
+// connection of its own, so the test sees the ingest's backend wait for that
+// lock and the disable's backend wait for the ingest's, in that order on every
+// run.
 func TestPostgresDisablingARuleWaitsForAnIngestThatReadItAndCancelsWhatItQueued(t *testing.T) {
 	for name, ingest := range map[string]func(*Store, control.SecurityEvent) error{
 		"single event": func(store *Store, event control.SecurityEvent) error {
@@ -167,87 +184,333 @@ func TestPostgresDisablingARuleWaitsForAnIngestThatReadItAndCancelsWhatItQueued(
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, adminID := openScratchStore(t)
-			ctx := t.Context()
-			app, err := store.CreateApplication(ctx, adminID, control.Application{Name: "Race alerts"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			env, err := store.CreateEnvironment(ctx, adminID, app.ID, control.Environment{Name: "prod", Kind: "production"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "race-1", Version: "1.0.0"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			rule, err := store.CreateAlertRule(ctx, adminID, control.AlertRule{ApplicationID: app.ID, Name: "Race", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/race"})
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			key := time.Now().UnixNano()%1_000_000_000 + 1_000_000
-			for _, statement := range []string{
-				fmt.Sprintf(`CREATE FUNCTION hold_alert_delivery() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(%d); RETURN NEW; END $$`, key),
-				`CREATE TRIGGER hold_alert_delivery BEFORE INSERT ON alert_deliveries FOR EACH ROW EXECUTE FUNCTION hold_alert_delivery()`,
-			} {
-				if _, err := store.db.ExecContext(ctx, statement); err != nil {
-					t.Fatal(err)
-				}
-			}
-			holder, err := store.db.Conn(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer holder.Close()
-			if _, err := holder.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
-				t.Fatal(err)
-			}
+			f := newPostgresAlertFixture(t, store, adminID)
+			rule := f.rule("Race", "https://hooks.example.test/race")
+			hold := holdStatements(t, store.db, "BEFORE INSERT ON alert_deliveries FOR EACH ROW", "true")
+			ingester, ingesterPID := pinnedStore(t, store, time.Now)
+			disabler, disablerPID := pinnedStore(t, store, time.Now)
 
 			ingested, disabled := make(chan error, 1), make(chan error, 1)
-			go func() {
-				ingested <- ingest(store, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, Severity: "high", Message: "race"})
-			}()
-			waitForPostgres(t, store.db, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND objid = $1 AND NOT granted`, key,
-				"the ingest to wait at its delivery insert", ingested)
+			go func() { ingested <- ingest(ingester, f.event()) }()
+			hold.waitUntilHeld(t, ingesterPID, ingested)
 			go func() {
 				off := false
-				_, err := store.UpdateAlertRule(context.Background(), adminID, rule.ID, control.AlertRulePatch{Enabled: &off})
+				_, err := disabler.UpdateAlertRule(context.Background(), adminID, rule.ID, control.AlertRulePatch{Enabled: &off})
 				disabled <- err
 			}()
-			waitForPostgres(t, store.db, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE OF r%' AND datname = current_database()`, nil,
-				"the disable to wait for the ingest's share lock on the rule", disabled)
+			waitUntilBlocked(t, store.db, disablerPID, ingesterPID, disabled)
 
-			if _, err := holder.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, key); err != nil {
-				t.Fatal(err)
-			}
+			hold.release(t)
 			for _, done := range []chan error{ingested, disabled} {
 				if err := <-done; err != nil {
 					t.Fatal(err)
 				}
 			}
-			got, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{RuleID: rule.ID})
-			if err != nil || len(got) != 1 || got[0].Status != "cancelled" {
-				t.Fatalf("the delivery the ingest queued is cancelled by the disable: %+v %v", got, err)
+			got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID})
+			if len(got) != 1 || got[0].Status != "cancelled" {
+				t.Fatalf("the delivery the ingest queued is cancelled by the disable: %+v", got)
 			}
 		})
 	}
 }
 
-// waitForPostgres polls until the query counts a row, or fails once the
-// operation the test waits for has finished instead (it did not block) or
-// ten seconds passed.
-func waitForPostgres(t *testing.T, db *sql.DB, query string, arg any, what string, finished <-chan error) {
-	t.Helper()
-	var args []any
-	if arg != nil {
-		args = append(args, arg)
+// The status and owner checks exist and were validated by the migration that
+// follows the one that added them.
+func TestAlertDeliveryChecksAreValidated(t *testing.T) {
+	db := openScratchDB(t)
+	ctx := t.Context()
+	if got := queryLines(t, db, `SELECT conname, convalidated FROM pg_constraint WHERE conrelid = 'alert_deliveries'::regclass AND conname IN ('alert_deliveries_status_check', 'alert_deliveries_ownership_check') ORDER BY conname`); !slices.Equal(got, []string{
+		"alert_deliveries_ownership_check true", "alert_deliveries_status_check true",
+	}) {
+		t.Fatalf("both checks exist and are validated: %q", got)
 	}
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		var count int
-		if err := db.QueryRowContext(t.Context(), query, args...).Scan(&count); err != nil {
+	for _, statement := range []string{
+		`INSERT INTO organizations (id, name) VALUES ('org_c', 'C')`,
+		`INSERT INTO alert_rules (id, organization_id, name, event_type, severity, target) VALUES ('alr_c', 'org_c', 'c', 'attack', 'high', 'https://hooks.example.test/a')`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
-		if count > 0 {
+	}
+	for i, tc := range []struct {
+		status, owner  string
+		known, allowed bool
+	}{
+		{"queued", "", true, true}, {"delivered", "", true, true}, {"failed", "", true, true}, {"cancelled", "", true, true},
+		{"dispatching", "", true, false}, {"queued", "app_x", true, true}, {"queued", "", false, true}, {"queued", "app_x", false, false},
+	} {
+		id := fmt.Sprintf("evt_c%d", i)
+		if _, err := db.ExecContext(ctx, `INSERT INTO event_ingest_outbox (id, type, application_id, environment_id, agent_id, message, occurred_at) VALUES ($1, 'attack', 'a', 'e', 'g', 'm', now())`, id); err != nil {
+			t.Fatal(err)
+		}
+		_, err := db.ExecContext(ctx, `
+			INSERT INTO alert_deliveries (id, organization_id, alert_rule_id, alert_rule_name, event_id, event_type, severity, target, status, rule_activation, rule_application_id, ownership_known)
+			VALUES ($1, 'org_c', 'alr_c', 'c', $1, 'attack', 'high', 'x', $2, 1, NULLIF($3, ''), $4)`, id, tc.status, tc.owner, tc.known)
+		if tc.allowed != (err == nil) {
+			t.Errorf("status %q, owner %q known=%v: allowed=%v, got %v", tc.status, tc.owner, tc.known, tc.allowed, err)
+		}
+	}
+}
+
+// postgresAlertFixture is an application with an environment and an agent,
+// from which events fire alert rules.
+type postgresAlertFixture struct {
+	t     *testing.T
+	store *Store
+	actor string
+	app   control.Application
+	env   control.Environment
+	agent control.Agent
+}
+
+func newPostgresAlertFixture(t *testing.T, store *Store, actorID string) postgresAlertFixture {
+	t.Helper()
+	ctx := t.Context()
+	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Race alerts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "race-1", Version: "1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return postgresAlertFixture{t: t, store: store, actor: actorID, app: app, env: env, agent: agent}
+}
+
+func (f postgresAlertFixture) rule(name string, target string) control.AlertRule {
+	f.t.Helper()
+	rule, err := f.store.CreateAlertRule(f.t.Context(), f.actor, control.AlertRule{ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: target})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return rule
+}
+
+func (f postgresAlertFixture) event() control.SecurityEvent {
+	return control.SecurityEvent{Type: "attack", ApplicationID: f.app.ID, EnvironmentID: f.env.ID, AgentID: f.agent.ID, Severity: "high", Message: "race"}
+}
+
+func mustListDeliveries(t *testing.T, store *Store, query control.AlertDeliveryQuery) []control.AlertDelivery {
+	t.Helper()
+	deliveries, err := store.ListAlertDeliveries(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deliveries
+}
+
+// queryLines returns each row of the query as its columns joined by spaces.
+func queryLines(t *testing.T, db *sql.DB, query string, args ...any) []string {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for rows.Next() {
+		values := make([]any, len(columns))
+		pointers := make([]any, len(columns))
+		for i := range values {
+			pointers[i] = &values[i]
+		}
+		if err := rows.Scan(pointers...); err != nil {
+			t.Fatal(err)
+		}
+		parts := make([]string, len(values))
+		for i, value := range values {
+			parts[i] = fmt.Sprint(value)
+		}
+		lines = append(lines, strings.Join(parts, " "))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return lines
+}
+
+// emptyScratchDB is a fresh schema of the integration database with no
+// migration run yet, dropped when the test ends.
+func emptyScratchDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
+	}
+	owner, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pgtest.EnsureCitext(t.Context(), owner, migrations.PostgresMigrationLockID); err != nil {
+		t.Fatalf("install citext: %v", err)
+	}
+	schema := fmt.Sprintf("scratch_%d", time.Now().UnixNano())
+	if _, err := owner.ExecContext(t.Context(), `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = owner.ExecContext(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
+		_ = owner.Close()
+	})
+	db, err := sql.Open("pgx", schemaDSN(dsn, schema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func schemaDSN(dsn string, schema string) string {
+	separator := "?"
+	if strings.Contains(dsn, "?") {
+		separator = "&"
+	}
+	return dsn + separator + "search_path=" + schema + ",public"
+}
+
+// scratchDBBefore is a scratch schema as an installation that last upgraded
+// before the migration named by suffix has it: every earlier migration ran, in
+// its own transaction, and is recorded where the runner records it. The runner
+// then upgrades it like any installation.
+func scratchDBBefore(t *testing.T, suffix string) *sql.DB {
+	t.Helper()
+	db := emptyScratchDB(t)
+	all, err := migrations.List(migrations.Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgrade := slices.IndexFunc(all, func(m migrations.Migration) bool { return strings.Contains(m.Name, suffix) })
+	if upgrade < 0 {
+		t.Fatalf("no migration is named like %q", suffix)
+	}
+	if _, err := db.ExecContext(t.Context(), `CREATE TABLE schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), duration_ms BIGINT NOT NULL DEFAULT 0)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range all[:upgrade] {
+		tx, err := db.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(t.Context(), migration.SQL); err != nil {
+			t.Fatalf("%s: %v", migration.Name, err)
+		}
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO schema_migrations (version, name) VALUES ($1, $2)`, migration.Version, migration.Name); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+// pinnedStore is a store over base's schema that runs every statement on one
+// connection of its own, with its own clock, and returns that connection's
+// backend PID, so a test can name the backend that waits and the one it waits
+// for.
+func pinnedStore(t *testing.T, base *Store, now func() time.Time) (*Store, int) {
+	t.Helper()
+	var schema string
+	if err := base.db.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("pgx", schemaDSN(os.Getenv("OHMYRASP_POSTGRES_TEST_DSN"), schema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	var pid int
+	if err := db.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(db, now)
+	store.organizationID = base.organizationID
+	return store, pid
+}
+
+// heldStatements makes statements that fire a trigger wait for an advisory
+// lock this test holds on a connection of its own, until it is released.
+type heldStatements struct {
+	db     *sql.DB
+	holder *sql.Conn
+	key    int64
+}
+
+// holdStatements installs the trigger: event is the part of CREATE TRIGGER
+// after the trigger's name, and condition, an SQL expression the trigger
+// function evaluates, picks the statements to hold.
+func holdStatements(t *testing.T, db *sql.DB, event string, condition string) *heldStatements {
+	t.Helper()
+	ctx := t.Context()
+	key := time.Now().UnixNano()%1_000_000_000 + 1_000_000
+	name := fmt.Sprintf("hold_%d", key)
+	for _, statement := range []string{
+		fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF %s THEN PERFORM pg_advisory_xact_lock(%d); END IF; RETURN NEW; END $$`, name, condition, key),
+		fmt.Sprintf(`CREATE TRIGGER %s %s EXECUTE FUNCTION %s()`, name, event, name),
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holder, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	if _, err := holder.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+		t.Fatal(err)
+	}
+	return &heldStatements{db: db, holder: holder, key: key}
+}
+
+// waitUntilHeld waits until backend pid waits for this hold's lock, named by
+// its whole identity: database, both halves of the key, and the session-level
+// kind of a single bigint key.
+func (h *heldStatements) waitUntilHeld(t *testing.T, pid int, finished <-chan error) {
+	t.Helper()
+	waitForPostgres(t, h.db, fmt.Sprintf("backend %d to wait for advisory lock %d", pid, h.key), finished, `
+		SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND classid = ($2::bigint >> 32)::oid AND objid = ($2::bigint & 4294967295)::oid AND objsubid = 1
+				AND pid = $1 AND NOT granted)`, pid, h.key)
+}
+
+func (h *heldStatements) release(t *testing.T) {
+	t.Helper()
+	if _, err := h.holder.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, h.key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitUntilBlocked waits until backend waiter is blocked by backend holder.
+func waitUntilBlocked(t *testing.T, db *sql.DB, waiter int, holder int, finished <-chan error) {
+	t.Helper()
+	waitForPostgres(t, db, fmt.Sprintf("backend %d to be blocked by backend %d", waiter, holder), finished,
+		`SELECT $2::int = ANY (pg_blocking_pids($1))`, waiter, holder)
+}
+
+// waitForPostgres polls until the query returns true, or fails once the
+// operation the test waits for has finished instead (it did not block) or ten
+// seconds passed.
+func waitForPostgres(t *testing.T, db *sql.DB, what string, finished <-chan error, query string, args ...any) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		var ok bool
+		if err := db.QueryRowContext(t.Context(), query, args...).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		if ok {
 			return
 		}
 		select {
@@ -257,31 +520,4 @@ func waitForPostgres(t *testing.T, db *sql.DB, query string, arg any, what strin
 		}
 	}
 	t.Fatalf("timed out waiting for %s", what)
-}
-
-// Cancelled is a stored delivery status, and the check that allows it was
-// validated by the migration that follows the one that added it.
-func TestAlertDeliveryStatusCheckAllowsCancelledAndIsValidated(t *testing.T) {
-	db := openScratchDB(t)
-	ctx := t.Context()
-	var validated bool
-	if err := db.QueryRowContext(ctx, `SELECT convalidated FROM pg_constraint WHERE conname = 'alert_deliveries_status_check' AND conrelid = 'alert_deliveries'::regclass`).Scan(&validated); err != nil || !validated {
-		t.Fatalf("the status check must exist and be validated: %v %v", validated, err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO organizations (id, name) VALUES ('org_c', 'C')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO alert_rules (id, organization_id, name, event_type, severity, target) VALUES ('alr_c', 'org_c', 'c', 'attack', 'high', 'https://hooks.example.test/a')`); err != nil {
-		t.Fatal(err)
-	}
-	for i, status := range []string{"queued", "delivered", "failed", "cancelled", "dispatching"} {
-		id := fmt.Sprintf("evt_c%d", i)
-		if _, err := db.ExecContext(ctx, `INSERT INTO event_ingest_outbox (id, type, application_id, environment_id, agent_id, message, occurred_at) VALUES ($1, 'attack', 'a', 'e', 'g', 'm', now())`, id); err != nil {
-			t.Fatal(err)
-		}
-		_, err := db.ExecContext(ctx, `INSERT INTO alert_deliveries (id, organization_id, alert_rule_id, alert_rule_name, event_id, event_type, severity, target, status) VALUES ($1, 'org_c', 'alr_c', 'c', $1, 'attack', 'high', 'x', $2)`, id, status)
-		if allowed := status != "dispatching"; allowed != (err == nil) {
-			t.Errorf("status %q: allowed=%v, got %v", status, allowed, err)
-		}
-	}
 }

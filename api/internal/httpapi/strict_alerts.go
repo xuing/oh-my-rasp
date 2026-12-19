@@ -256,7 +256,7 @@ func openAPIAlertRule(rule control.AlertRule, access alertTargetAccess) generate
 		EventType:   generated.AlertEventType(rule.EventType),
 		Severity:    generated.VulnerabilitySeverity(rule.Severity),
 		Conditions:  []generated.AlertCondition{},
-		Target:      access.target(rule.Target, &rule.ApplicationID),
+		Target:      access.target(rule.Target, rule.ApplicationID),
 		CreatedAt:   rule.CreatedAt,
 		UpdatedAt:   rule.UpdatedAt,
 	}
@@ -317,7 +317,7 @@ func openAPIAlertDelivery(delivery control.AlertDelivery, access alertTargetAcce
 // URLs often carry a secret in the path or query, so only a caller who may
 // manage alert rules and whose scope allows the rule's application sees one in
 // full; an organization-wide rule therefore needs unrestricted access. A
-// delivery follows the rule that owns it, even a deleted one.
+// delivery follows the owner its rule had when it queued the delivery.
 type alertTargetAccess struct {
 	canManage bool
 	scope     tenancy.Scope
@@ -328,14 +328,13 @@ func alertTargetAccessOf(ctx context.Context) alertTargetAccess {
 }
 
 // full reports whether the caller sees the target of a rule of ruleApplicationID
-// ("" for an organization-wide rule); nil means the owner is unknown, and then
-// nobody does.
-func (a alertTargetAccess) full(ruleApplicationID *string) bool {
-	return a.canManage && ruleApplicationID != nil && a.scope.Allows(*ruleApplicationID)
+// ("" for an organization-wide rule).
+func (a alertTargetAccess) full(ruleApplicationID string) bool {
+	return a.canManage && a.scope.Allows(ruleApplicationID)
 }
 
 // target is the target as the caller may see it: scheme://host/… when not in full.
-func (a alertTargetAccess) target(target string, ruleApplicationID *string) string {
+func (a alertTargetAccess) target(target string, ruleApplicationID string) string {
 	if a.full(ruleApplicationID) {
 		return target
 	}
@@ -345,7 +344,7 @@ func (a alertTargetAccess) target(target string, ruleApplicationID *string) stri
 // lastError is a delivery's error as the caller may see it. Errors stored
 // before the worker stopped writing request URLs into them can carry a
 // target, so a caller who may not see the target gets every URL redacted.
-func (a alertTargetAccess) lastError(message string, ruleApplicationID *string) string {
+func (a alertTargetAccess) lastError(message string, ruleApplicationID string) string {
 	if a.full(ruleApplicationID) {
 		return message
 	}

@@ -1,33 +1,51 @@
 -- A deleted alert rule stays as a row, so the deliveries it queued keep their
 -- foreign key and their history; every read of rules skips deleted_at rows.
+-- Its activation goes up by one whenever it stops being active (disabled or
+-- deleted), and a delivery may be sent only while the rule is still in the
+-- activation that queued it.
 ALTER TABLE alert_rules
-	ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+	ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
+	ADD COLUMN IF NOT EXISTS activation BIGINT NOT NULL DEFAULT 1;
 
 -- Cancelling a rule's queued deliveries is a status of its own, and a worker
 -- marks a delivery as dispatching right before it sends, which no cancellation
--- can recall. The widened check is added NOT VALID, which takes no table scan
--- while this transaction holds the table; the next migration validates it
--- without blocking writes.
+-- can recall. A delivery records the activation and the owner (the rule's
+-- application, NULL for an organization-wide rule) of the rule that queued it;
+-- deliveries recorded before have an unknown owner and count as
+-- organization-wide. Existing rows take the column defaults, which are then
+-- dropped so every new delivery states both. The new checks are added NOT
+-- VALID, which takes no table scan while this transaction holds the table; the
+-- next migration validates them without blocking writes.
 ALTER TABLE alert_deliveries
-	ADD COLUMN IF NOT EXISTS dispatching_at TIMESTAMPTZ;
+	ADD COLUMN IF NOT EXISTS dispatching_at TIMESTAMPTZ,
+	ADD COLUMN IF NOT EXISTS rule_activation BIGINT NOT NULL DEFAULT 1,
+	ADD COLUMN IF NOT EXISTS rule_application_id TEXT,
+	ADD COLUMN IF NOT EXISTS ownership_known BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE alert_deliveries
+	ALTER COLUMN rule_activation DROP DEFAULT,
+	ALTER COLUMN ownership_known DROP DEFAULT;
 ALTER TABLE alert_deliveries DROP CONSTRAINT IF EXISTS alert_deliveries_status_check;
 ALTER TABLE alert_deliveries
 	ADD CONSTRAINT alert_deliveries_status_check
 	CHECK (status IN ('queued', 'delivered', 'failed', 'cancelled')) NOT VALID;
+ALTER TABLE alert_deliveries DROP CONSTRAINT IF EXISTS alert_deliveries_ownership_check;
+ALTER TABLE alert_deliveries
+	ADD CONSTRAINT alert_deliveries_ownership_check
+	CHECK (ownership_known OR rule_application_id IS NULL) NOT VALID;
 
 -- Rules whose target is not an http(s) URL (the placeholder rules earlier
 -- releases seeded) could only ever fail their deliveries. They stay listed,
--- with the target flagged, until someone fixes or deletes them. Disabling a
--- rule cancels what it had queued, as the API does, so the worker does not
--- try them.
-WITH disabled AS (
-	UPDATE alert_rules SET enabled = false
-	WHERE enabled AND target !~* '^https?://'
-	RETURNING id
-)
-UPDATE alert_deliveries
+-- with the target flagged, until someone fixes or deletes them.
+UPDATE alert_rules SET enabled = false WHERE enabled AND target !~* '^https?://';
+
+-- A queued delivery of a disabled rule was queued in an activation that has
+-- ended, so it is cancelled, as disabling through the API does, and enabling
+-- the rule again does not bring it back.
+UPDATE alert_rules SET activation = activation + 1 WHERE NOT enabled;
+UPDATE alert_deliveries d
 SET status = 'cancelled', claimed_by = NULL, lease_until = NULL, next_attempt_at = NULL, dispatching_at = NULL
-WHERE status = 'queued' AND alert_rule_id IN (SELECT id FROM disabled);
+FROM alert_rules r
+WHERE r.id = d.alert_rule_id AND NOT r.enabled AND d.status = 'queued';
 
 -- Newest-first paging of deliveries, and the last delivery of each rule.
 CREATE INDEX IF NOT EXISTS idx_alert_deliveries_org_created_id

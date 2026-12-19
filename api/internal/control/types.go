@@ -368,6 +368,10 @@ type AlertRule struct {
 	// reads fill it, writes do not.
 	LastDelivery *AlertRuleLastDelivery `json:"last_delivery,omitempty"`
 	DeletedAt    *time.Time             `json:"-"`
+	// Activation goes up by one whenever the rule stops being active (it is
+	// disabled or deleted). A delivery may be sent only while the rule is in
+	// the activation that queued it.
+	Activation int64 `json:"-"`
 }
 
 type AlertRuleLastDelivery struct {
@@ -412,10 +416,12 @@ type AlertDelivery struct {
 	// DispatchingAt is when the claiming worker began the send; a delivery in
 	// flight under a live lease can no longer be cancelled.
 	DispatchingAt *time.Time `json:"-"`
-	// RuleApplicationID is the application of the rule that owns the delivery
-	// ("" for an organization-wide rule), kept for deleted rules too. Nil when
-	// the owner cannot be established; lists fill it, claims do not.
-	RuleApplicationID *string `json:"-"`
+	// RuleApplicationID is the application of the rule that queued the
+	// delivery, as it was then: "" for an organization-wide rule, and for a
+	// delivery recorded before owners were kept, which counts as one.
+	RuleApplicationID string `json:"-"`
+	// RuleActivation is the rule's activation when it queued the delivery.
+	RuleActivation int64 `json:"-"`
 }
 
 // AlertDeliveryQuery lists deliveries newest first. After, when set, resumes

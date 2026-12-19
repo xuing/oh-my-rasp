@@ -18,17 +18,18 @@ import (
 
 // AlertScenarios are the alert rule and delivery scenarios every store passes.
 var AlertScenarios = map[string]func(*testing.T, control.Store, string){
-	"rules of a deleted application are absent":           AlertRulesOfDeletedApplicationsAreAbsent,
-	"deleting a rule keeps its history":                   AlertRuleDeleteKeepsHistory,
-	"disabling a rule cancels queued deliveries":          DisablingAnAlertRuleCancelsQueuedDeliveries,
-	"deliveries filter and page":                          AlertDeliveriesFilterAndPage,
-	"organization rules are read-only to scoped callers":  AlertRulesOfTheOrganizationAreReadOnlyToScopedCallers,
-	"the contract's event types and severities are saved": AlertRulesStoreWhatTheContractAllows,
-	"dispatch refuses what cancellation took":             AlertDispatchRefusesWhatCancellationTook,
-	"a disabled rule's retry is cancelled, not sent":      AlertRetryOfADisabledRuleIsCancelledNotSent,
-	"dispatch refuses a claim that expired":               AlertDispatchRefusesAClaimThatExpired,
-	"a rule changed before ingest queues nothing":         AlertRuleChangedBeforeIngestQueuesNothing,
-	"the last delivery shows only what the caller sees":   AlertLastDeliveryShowsOnlyWhatTheCallerMaySee,
+	"rules of a deleted application are absent":               AlertRulesOfDeletedApplicationsAreAbsent,
+	"deleting a rule keeps its history":                       AlertRuleDeleteKeepsHistory,
+	"disabling a rule cancels queued deliveries":              DisablingAnAlertRuleCancelsQueuedDeliveries,
+	"deliveries filter and page":                              AlertDeliveriesFilterAndPage,
+	"organization rules are read-only to scoped callers":      AlertRulesOfTheOrganizationAreReadOnlyToScopedCallers,
+	"the contract's event types and severities are saved":     AlertRulesStoreWhatTheContractAllows,
+	"dispatch refuses what cancellation took":                 AlertDispatchRefusesWhatCancellationTook,
+	"a disabled rule's retry is cancelled, not sent":          AlertRetryOfADisabledRuleIsCancelledNotSent,
+	"dispatch refuses a claim that expired":                   AlertDispatchRefusesAClaimThatExpired,
+	"a rule changed before ingest queues nothing":             AlertRuleChangedBeforeIngestQueuesNothing,
+	"the last delivery shows only what the caller sees":       AlertLastDeliveryShowsOnlyWhatTheCallerMaySee,
+	"an ingest after its application's delete queues nothing": AlertIngestAfterItsApplicationWasDeletedQueuesNothing,
 }
 
 // alertFixture is an application with an environment and an agent, from which
@@ -271,7 +272,7 @@ func AlertRuleDeleteKeepsHistory(t *testing.T, store control.Store, actorID stri
 		t.Fatalf("the queued one must be cancelled, without an English reason: %s", brief(history))
 	}
 	for _, delivery := range f.deliveries(control.AlertDeliveryQuery{ApplicationID: f.app.ID}) {
-		if delivery.RuleApplicationID == nil || *delivery.RuleApplicationID != f.app.ID {
+		if delivery.RuleApplicationID != f.app.ID {
 			t.Fatalf("a delivery names the application of the rule that owns it, deleted rule included: %#v", delivery)
 		}
 	}
@@ -699,6 +700,31 @@ func AlertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, store control.S
 	}
 	if got := last(ctx, ""); got == nil || got.Status != "delivered" {
 		t.Fatalf("a deleted application's delivery is no longer the last: %v", got)
+	}
+}
+
+// AlertIngestAfterItsApplicationWasDeletedQueuesNothing checks an ingest that
+// was authorized before its application was deleted and runs after: through
+// either ingest path, it queues nothing anyone can read, and the organization
+// rule's last delivery stays the one before.
+func AlertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newAlertFixture(t, store, actorID)
+	rule := f.rule("", "Everywhere", "true")
+	f.fire("high")
+	before := f.delivery(rule.ID)
+	markDelivered(t, store, before.ID)
+	if err := store.DeleteApplication(ctx, actorID, f.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.fire("high")
+	f.fireBatch("sql", "high")
+	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 0 {
+		t.Fatalf("deliveries of a deleted application are not listed: %s", brief(got))
+	}
+	if got, err := store.GetAlertRule(ctx, rule.ID); err != nil || got.LastDelivery != nil {
+		t.Fatalf("the rule's last delivery is not one of a deleted application: %v %v", got.LastDelivery, err)
 	}
 }
 
