@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
@@ -41,22 +40,11 @@ func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 	if len(rules) != 0 {
 		t.Fatalf("a fresh installation has no alert rules, got %#v", rules)
 	}
-	settings, err := store.ListSystemSettings(ctx)
-	if err != nil {
-		t.Fatalf("list system settings: %v", err)
-	}
-	if len(settings) != len(control.DefaultSystemSettings(time.Now())) {
-		t.Fatalf("expected the default system settings, got %#v", settings)
-	}
-
 	if err := store.DeleteApplication(ctx, admin.ID, defaultAppID); err != nil {
 		t.Fatalf("delete default application: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, defaultAdminID); err != nil {
 		t.Fatalf("delete bootstrap admin: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM system_settings WHERE key = 'policy.canary'`); err != nil {
-		t.Fatalf("delete a system setting: %v", err)
 	}
 
 	restarted := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", "a-different-password", "Default Admin"))
@@ -68,9 +56,6 @@ func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 	}
 	if n := countRows(t, restarted, `SELECT count(*) FROM applications WHERE id = $1 AND deleted_at IS NULL`, defaultAppID); n != 0 {
 		t.Fatal("a deleted default application must stay deleted")
-	}
-	if n := countRows(t, restarted, `SELECT count(*) FROM system_settings WHERE key = 'policy.canary' AND updated_by IS NULL`); n != 1 {
-		t.Fatal("a missing default system setting is added on every start, with no author")
 	}
 }
 
@@ -128,6 +113,11 @@ func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) 
 	i := slices.IndexFunc(all, func(m migrations.Migration) bool { return strings.HasPrefix(m.Name, "039_") })
 	if i < 0 {
 		t.Fatal("installation marker migration not found")
+	}
+	// The marker migration reads system_settings, which a later migration
+	// retired; it ran before that one on a real installation.
+	if _, err := db.ExecContext(ctx, `CREATE TABLE system_settings (key TEXT PRIMARY KEY)`); err != nil {
+		t.Fatalf("restore the table the marker migration reads: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, all[i].SQL); err != nil {
 		t.Fatalf("run the marker migration: %v", err)

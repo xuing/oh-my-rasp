@@ -232,9 +232,6 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	`, agent.ID, agent.ApplicationID, agent.EnvironmentID, agent.Hostname, agent.Runtime, agent.Version, agent.Status, agent.LastSeenAt, agent.PolicyID, agent.PolicyVersion); err != nil {
 		return control.Agent{}, mapConstraintError(err)
 	}
-	if err := s.audit(ctx, tx, "agent", "agent.register", agent.ID, map[string]any{"application_id": appID, "version": agent.Version}); err != nil {
-		return control.Agent{}, err
-	}
 	if err := tx.Commit(); err != nil {
 		return control.Agent{}, err
 	}

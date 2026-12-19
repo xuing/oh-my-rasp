@@ -12,65 +12,6 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-func (s *Store) ListSystemSettings(ctx context.Context) ([]control.SystemSetting, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT key, value::text, COALESCE(updated_by, ''), updated_at
-		FROM system_settings
-		ORDER BY key
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var settings []control.SystemSetting
-	for rows.Next() {
-		setting, err := scanSystemSetting(rows)
-		if err != nil {
-			return nil, err
-		}
-		settings = append(settings, setting)
-	}
-	return control.FilterSystemSettings(settings), rows.Err()
-}
-
-func (s *Store) UpsertSystemSetting(ctx context.Context, actorID string, setting control.SystemSetting) (control.SystemSetting, error) {
-	key := normalizeSettingKey(setting.Key)
-	if err := control.ValidateSystemSettingKey(key); err != nil {
-		return control.SystemSetting{}, err
-	}
-	if setting.Value == nil {
-		return control.SystemSetting{}, fmt.Errorf("%w: setting value is required", control.ErrInvalid)
-	}
-	body, err := json.Marshal(setting.Value)
-	if err != nil {
-		return control.SystemSetting{}, err
-	}
-	updatedAt := s.now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.SystemSetting{}, err
-	}
-	defer rollback(tx)
-	row := tx.QueryRowContext(ctx, `
-		INSERT INTO system_settings (key, value, updated_by, updated_at)
-		VALUES ($1, $2::jsonb, NULLIF($3, ''), $4)
-		ON CONFLICT (key)
-		DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-		RETURNING key, value::text, COALESCE(updated_by, ''), updated_at
-	`, key, string(body), actorID, updatedAt)
-	updated, err := scanSystemSetting(row)
-	if err != nil {
-		return control.SystemSetting{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "system_settings.upsert", key, map[string]any{"key": key}); err != nil {
-		return control.SystemSetting{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.SystemSetting{}, err
-	}
-	return updated, nil
-}
-
 func (s *Store) ListApplicationSettings(ctx context.Context, appID string, environmentID string) ([]control.ApplicationSetting, error) {
 	appID = strings.TrimSpace(appID)
 	environmentID = strings.TrimSpace(environmentID)
@@ -309,36 +250,6 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request 
 	return report, nil
 }
 
-func (s *Store) ListAuditLogs(ctx context.Context) ([]control.AuditLog, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, COALESCE(actor_id, ''), action, resource, details::text, created_at
-		FROM audit_logs
-		ORDER BY created_at DESC
-		LIMIT 500
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var logs []control.AuditLog
-	for rows.Next() {
-		var log control.AuditLog
-		var details string
-		if err := rows.Scan(&log.ID, &log.ActorID, &log.Action, &log.Resource, &details, &log.CreatedAt); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(details), &log.Details); err != nil {
-			return nil, err
-		}
-		logs = append(logs, log)
-	}
-	return logs, rows.Err()
-}
-
-func (s *Store) RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error {
-	return s.audit(ctx, s.db, actorID, action, resource, details)
-}
-
 func emptyMaintenanceCleanupReport(request control.MaintenanceCleanupRequest) control.MaintenanceCleanupReport {
 	return control.MaintenanceCleanupReport{
 		ApplicationID: request.ApplicationID,
@@ -388,20 +299,6 @@ func cleanupWhere(table string, timeColumn string, request control.MaintenanceCl
 	}
 	where += ` AND t.application_id = $2`
 	return where, args
-}
-
-func scanSystemSetting(row interface {
-	Scan(...any) error
-}) (control.SystemSetting, error) {
-	var setting control.SystemSetting
-	var valueJSON string
-	if err := row.Scan(&setting.Key, &valueJSON, &setting.UpdatedBy, &setting.UpdatedAt); err != nil {
-		return control.SystemSetting{}, err
-	}
-	if err := json.Unmarshal([]byte(valueJSON), &setting.Value); err != nil {
-		return control.SystemSetting{}, err
-	}
-	return setting, nil
 }
 
 func scanApplicationSetting(row interface {

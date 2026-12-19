@@ -154,34 +154,6 @@ func valueForApplicationConfig(settings map[string]ApplicationSetting, key strin
 	return DefaultApplicationSettingValue(key)
 }
 
-// ValidateSystemSettingKey rejects empty keys and application-scoped keys on the
-// global /system-settings route so reserved settings like protection.decision_model
-// cannot bypass application-setting validation or leak through system settings.
-func ValidateSystemSettingKey(key string) error {
-	normalized := normalizeSettingKey(key)
-	if normalized == "" {
-		return fmt.Errorf("%w: setting key is required", ErrInvalid)
-	}
-	if IsApplicationScopedSetting(normalized) {
-		return fmt.Errorf("%w: setting key %q is application-scoped and cannot be stored in system settings", ErrInvalid, normalized)
-	}
-	return nil
-}
-
-// FilterSystemSettings omits any legacy application-scoped rows from global system
-// settings reads so reserved rows (such as legacy protection.decision_model entries)
-// are never disclosed via GET /api/v1/system-settings.
-func FilterSystemSettings(settings []SystemSetting) []SystemSetting {
-	out := make([]SystemSetting, 0, len(settings))
-	for _, setting := range settings {
-		if IsApplicationScopedSetting(setting.Key) {
-			continue
-		}
-		out = append(out, setting)
-	}
-	return out
-}
-
 // MarkDecisionModelInheritance annotates ApplicationSetting.Inherited for
 // environment-scoped protection.decision_model settings so callers can distinguish
 // an environment override from an inherited application override or host defaults.

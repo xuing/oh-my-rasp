@@ -70,16 +70,10 @@ func TestAgentRegistrationHeartbeatAndPolicyPull(t *testing.T) {
 func TestSuccessfulSignInIsAudited(t *testing.T) {
 	client := newTestClient(t)
 	client.login(t)
-	logs, err := client.store.ListAuditLogs(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	page, err := client.store.ListAuditLogs(t.Context(), control.AuditFilter{ActorID: testAdminID, Action: "auth.login"}, nil, 1)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Actor.Kind != control.ActorUser || page.Items[0].Actor.Email != "admin@ohmyrasp.local" {
+		t.Fatalf("expected an auth.login entry naming %s as a user, got %#v (%v)", testAdminID, page.Items, err)
 	}
-	for _, entry := range logs {
-		if entry.Action == "auth.login" && entry.ActorID == testAdminID {
-			return
-		}
-	}
-	t.Fatalf("expected an auth.login entry for %s, got %#v", testAdminID, logs)
 }
 
 // The public version route serves anyone and the console's needs a session;
@@ -383,8 +377,8 @@ func TestAgentReportRoutesDecodeAuthenticateAndStore(t *testing.T) {
 			t.Fatalf("expected one stored %s event, got %#v (%v)", eventType, events, err)
 		}
 	}
-	if !client.hasAuditAction(t, "dependency.ingest") || !client.hasAuditAction(t, "baseline.ingest") {
-		t.Fatal("expected dependency and baseline ingest audit entries")
+	if client.hasAuditAction(t, "dependency.ingest") || client.hasAuditAction(t, "baseline.ingest") {
+		t.Fatal("expected what agents ingest not to be audited")
 	}
 }
 
@@ -786,16 +780,11 @@ func (c *testClient) loginAs(t *testing.T, email string) string {
 
 func (c *testClient) hasAuditAction(t *testing.T, action string) bool {
 	t.Helper()
-	logs, err := c.store.ListAuditLogs(t.Context())
+	page, err := c.store.ListAuditLogs(t.Context(), control.AuditFilter{Action: action}, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range logs {
-		if entry.Action == action {
-			return true
-		}
-	}
-	return false
+	return len(page.Items) > 0
 }
 
 func (c *testClient) saveHardening(t *testing.T, envID string, value map[string]any) (control.ApplicationSetting, error) {

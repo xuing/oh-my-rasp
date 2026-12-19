@@ -1762,17 +1762,13 @@ paths:
     get:
       operationId: listAuditLogs
       tags: [audit]
+      description: "Entries matching every filter given, newest first, ordered by (created_at, id). A cursor continues the list it came from without\
+        \ repeating or skipping an entry that was already there, whatever is recorded meanwhile; it is refused with other filters. `from` is\
+        \ inclusive, `to` exclusive, and `from` may not be after `to`."
       parameters:
-      - name: actor_id
-        in: query
-        schema: {type: string}
-      - name: action
-        in: query
-        schema: {type: string, maxLength: 100}
-      - name: resource
-        in: query
-        description: Resource id or type prefix
-        schema: {type: string, maxLength: 200}
+      - $ref: "#/components/parameters/AuditActorID"
+      - $ref: "#/components/parameters/AuditAction"
+      - $ref: "#/components/parameters/AuditResource"
       - $ref: "#/components/parameters/From"
       - $ref: "#/components/parameters/To"
       - $ref: "#/components/parameters/CursorLimit"
@@ -1790,6 +1786,30 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         '403':
           $ref: "#/components/responses/Forbidden"
+        '429':
+          $ref: "#/components/responses/TooManyRequests"
+        '500':
+          $ref: "#/components/responses/InternalError"
+  "/api/v1/audit-logs/{auditLogID}":
+    parameters:
+    - $ref: "#/components/parameters/AuditLogID"
+    get:
+      operationId: getAuditLog
+      tags: [audit]
+      description: "One entry, visible to the callers who can list them, so a link to an entry opens it whatever page of the list it is on."
+      responses:
+        '200':
+          description: Entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLog"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          $ref: "#/components/responses/Forbidden"
+        '404':
+          $ref: "#/components/responses/NotFound"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -2390,18 +2410,15 @@ paths:
     get:
       operationId: exportAuditLogs
       tags: [audit]
-      description: "CSV of the entries matching the filters, newest first, at most 10,000 rows. `X-Truncated: true` when rows were left out."
+      description: "CSV of the entries matching the filters of `listAuditLogs`, newest first, from one snapshot of the log, at most 10,000 rows (the\
+        \ newest ones). `X-Truncated: true` says the cap was reached and older matching entries are not in the file; narrow the filters or\
+        \ move `to` back to read them. Columns: id, created_at (UTC), actor_kind, actor_id, actor_name, actor_email, action, resource,\
+        \ details (JSON). A cell that would start with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an apostrophe, so a\
+        \ spreadsheet shows it as text."
       parameters:
-      - name: actor_id
-        in: query
-        schema: {type: string}
-      - name: action
-        in: query
-        schema: {type: string, maxLength: 100}
-      - name: resource
-        in: query
-        description: Resource id or type prefix
-        schema: {type: string, maxLength: 200}
+      - $ref: "#/components/parameters/AuditActorID"
+      - $ref: "#/components/parameters/AuditAction"
+      - $ref: "#/components/parameters/AuditResource"
       - $ref: "#/components/parameters/From"
       - $ref: "#/components/parameters/To"
       responses:
@@ -2409,6 +2426,8 @@ paths:
           description: CSV
           headers:
             X-Truncated:
+              required: true
+              description: "`true` when more than 10,000 entries match and the file holds the newest 10,000; `false` otherwise."
               schema: {type: boolean}
           content:
             text/csv:
@@ -2551,6 +2570,26 @@ components:
       in: path
       required: true
       schema: {type: string}
+    AuditLogID:
+      name: auditLogID
+      in: path
+      required: true
+      schema: {type: string}
+    AuditActorID:
+      name: actor_id
+      in: query
+      description: Entries recorded for this actor id, whether or not that user still exists
+      schema: {type: string, maxLength: 200}
+    AuditAction:
+      name: action
+      in: query
+      description: The exact action name, such as policy.assign
+      schema: {type: string, maxLength: 100}
+    AuditResource:
+      name: resource
+      in: query
+      description: A resource id, or the start of ids and names (a prefix such as `pol_`)
+      schema: {type: string, maxLength: 200}
     ApplicationIDQuery:
       name: application_id
       in: query
@@ -3261,6 +3300,7 @@ components:
           $ref: "#/components/schemas/FleetHealth"
     AuditLog:
       type: object
+      description: "One recorded action. The actor is as it was when the action happened; renaming or deleting the user later changes nothing here."
       required: [id, actor, action, resource, created_at]
       properties:
         id: {type: string}
@@ -3549,7 +3589,8 @@ components:
         observed_at: {type: string, format: date-time}
     Actor:
       type: object
-      description: Who did something. Users that were deleted keep the email captured at the time.
+      description: "Who did something, as recorded when it was done: the id, and the name and email the user had then. Renaming or deleting\
+        \ the user changes nothing here."
       required: [kind]
       properties:
         kind:
@@ -4307,6 +4348,7 @@ components:
         next_cursor: {type: string}
     SystemSettings:
       type: object
+      description: "A member is absent while it is not set. `updated_at` and `updated_by` say who last changed any of them, and are absent until someone has."
       properties:
         public_url:
           type: string
@@ -4324,11 +4366,12 @@ components:
           format: uri
           maxLength: 2048
           pattern: "^https?://"
-          description: "http or https, naming a host, no user name or password"
+          description: "An absolute http or https URL naming a host, with no user name, password, query or fragment"
         agent_minimum_version:
           type: string
           maxLength: 40
-          pattern: "^v?\\d+(\\.\\d+){0,2}([-+][0-9A-Za-z.-]+)?$"
+          description: "A semantic version (semver.org 2.0.0) such as 1.4.0 or 2.0.0-rc.1, the grammar agents report: only such versions are compared"
+          pattern: "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+[0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*)?$"
         clear:
           type: array
           uniqueItems: true

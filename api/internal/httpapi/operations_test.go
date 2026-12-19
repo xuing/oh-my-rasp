@@ -463,16 +463,11 @@ func newScopeFixture(t *testing.T) scopeFixture {
 
 func (f scopeFixture) deniedWrites(t *testing.T, operation string) int {
 	t.Helper()
-	logs, err := f.client.store.ListAuditLogs(t.Context())
+	denied, err := f.client.store.ListAuditLogs(t.Context(), control.AuditFilter{ActorID: f.user.ID, Action: "access.denied", Resource: operation}, nil, control.MaxAuditPageSize)
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := 0
-	for _, entry := range logs {
-		if entry.ActorID == f.user.ID && entry.Action == "access.denied" && entry.Resource == operation {
-			count++
-		}
-	}
+	count := len(denied.Items)
 	return count
 }
 

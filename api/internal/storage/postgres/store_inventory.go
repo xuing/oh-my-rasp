@@ -70,16 +70,6 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 	`, dep.ID, dep.ApplicationID, agentID, dep.Name, dep.Version, dep.Ecosystem, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.ObservedAt.UTC()).Scan(&dep.ID); err != nil {
 		return control.Dependency{}, mapConstraintError(err)
 	}
-	if err := s.audit(ctx, tx, auditActorForAgent(dep.AgentID), "dependency.ingest", dep.ID, map[string]any{
-		"application_id":  dep.ApplicationID,
-		"ecosystem":       dep.Ecosystem,
-		"package_path":    dep.PackagePath,
-		"name":            dep.Name,
-		"version":         dep.Version,
-		"vulnerabilities": len(dep.Vulnerabilities),
-	}); err != nil {
-		return control.Dependency{}, err
-	}
 	if err := tx.Commit(); err != nil {
 		return control.Dependency{}, err
 	}
@@ -127,17 +117,6 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 		RETURNING id
 	`, finding.ID, finding.ApplicationID, finding.EnvironmentID, finding.AgentID, finding.CheckID, finding.Title, finding.Category, finding.Severity, finding.Status, finding.Resource, finding.Remediation, string(attributes), finding.ObservedAt.UTC(), s.now().UTC()).Scan(&finding.ID); err != nil {
 		return control.BaselineFinding{}, mapConstraintError(err)
-	}
-	if err := s.audit(ctx, tx, auditActorForAgent(finding.AgentID), "baseline.ingest", finding.ID, map[string]any{
-		"application_id": finding.ApplicationID,
-		"environment_id": finding.EnvironmentID,
-		"agent_id":       finding.AgentID,
-		"check_id":       finding.CheckID,
-		"severity":       finding.Severity,
-		"status":         finding.Status,
-		"resource":       finding.Resource,
-	}); err != nil {
-		return control.BaselineFinding{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return control.BaselineFinding{}, err

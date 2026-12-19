@@ -147,7 +147,6 @@ func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret s
 	input.Status = "online"
 	input.LastSeenAt = s.now()
 	s.agents[input.ID] = input
-	s.audit("agent", "agent.register", input.ID, map[string]any{"application_id": appID, "version": input.Version})
 	return input, nil
 }
 

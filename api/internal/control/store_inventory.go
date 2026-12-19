@@ -20,13 +20,6 @@ func (s *MemoryStore) IngestDependency(_ context.Context, dep Dependency) (Depen
 		dep.ObservedAt = s.now()
 	}
 	s.dependencies[dep.ID] = dep
-	s.audit(actorIDForAgent(dep.AgentID), "dependency.ingest", dep.ID, map[string]any{
-		"application_id": dep.ApplicationID,
-		"ecosystem":      dep.Ecosystem,
-		"package_path":   dep.PackagePath,
-		"name":           dep.Name,
-		"version":        dep.Version,
-	})
 	return dep, nil
 }
 
@@ -48,14 +41,6 @@ func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineF
 		finding.ObservedAt = s.now()
 	}
 	s.baselineFindings[finding.ID] = finding
-	s.audit(actorIDForAgent(finding.AgentID), "baseline.ingest", finding.ID, map[string]any{
-		"application_id": finding.ApplicationID,
-		"environment_id": finding.EnvironmentID,
-		"agent_id":       finding.AgentID,
-		"check_id":       finding.CheckID,
-		"severity":       finding.Severity,
-		"status":         finding.Status,
-	})
 	return finding, nil
 }
 

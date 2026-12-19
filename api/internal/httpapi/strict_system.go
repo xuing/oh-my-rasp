@@ -58,22 +58,6 @@ func (s *strictServer) GetSystemVersion(context.Context, generated.GetSystemVers
 	return generated.GetSystemVersion200JSONResponse(systemVersion()), nil
 }
 
-func (s *strictServer) GetSystemSettings(context.Context, generated.GetSystemSettingsRequestObject) (generated.GetSystemSettingsResponseObject, error) {
-	return nil, control.ErrNotImplemented
-}
-
-func (s *strictServer) UpdateSystemSettings(context.Context, generated.UpdateSystemSettingsRequestObject) (generated.UpdateSystemSettingsResponseObject, error) {
-	return nil, control.ErrNotImplemented
-}
-
 func (s *strictServer) CleanupOperationalData(context.Context, generated.CleanupOperationalDataRequestObject) (generated.CleanupOperationalDataResponseObject, error) {
-	return nil, control.ErrNotImplemented
-}
-
-func (s *strictServer) ListAuditLogs(context.Context, generated.ListAuditLogsRequestObject) (generated.ListAuditLogsResponseObject, error) {
-	return nil, control.ErrNotImplemented
-}
-
-func (s *strictServer) ExportAuditLogs(context.Context, generated.ExportAuditLogsRequestObject) (generated.ExportAuditLogsResponseObject, error) {
 	return nil, control.ErrNotImplemented
 }

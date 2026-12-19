@@ -52,14 +52,8 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	defaultSettings, err := store.ListSystemSettings(ctx)
-	if err != nil {
-		t.Fatalf("list default settings: %v", err)
-	}
-	for _, key := range []string{"server.public_url", "agent.minimum_version", "events.retention", "policy.canary"} {
-		if !containsSetting(defaultSettings, key) {
-			t.Fatalf("expected seeded setting %s in %#v", key, defaultSettings)
-		}
+	if settings, err := store.GetSystemSettings(ctx); err != nil || settings != (control.SystemSettings{}) {
+		t.Fatalf("expected a fresh installation to set no system setting, got %#v (%v)", settings, err)
 	}
 	defaultApplicationSettings, err := store.ListApplicationSettings(ctx, defaultAppID, "")
 	if err != nil {
@@ -454,21 +448,16 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if overview.ApplicationCount < 1 || overview.AgentCount < 1 || overview.EventsByType["attack"] < 1 {
 		t.Fatalf("unexpected overview: %#v", overview)
 	}
-	audit, err := store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatalf("audit: %v", err)
-	}
-	if !containsAuditAction(audit, "policy.rollout") {
-		t.Fatalf("expected policy rollout audit in %#v", audit)
-	}
-	for _, action := range []string{"policy.version.update", "dependency.ingest", "baseline.ingest"} {
-		if !containsAuditAction(audit, action) {
-			t.Fatalf("expected %s audit in %#v", action, audit)
+	for _, action := range []string{"policy.rollout", "policy.version.update"} {
+		if !hasAuditAction(t, store, action) {
+			t.Fatalf("expected %s to be audited", action)
 		}
 	}
-	for _, noisy := range []string{"agent.heartbeat", "event.ingest"} {
-		if containsAuditAction(audit, noisy) {
-			t.Fatalf("expected %s to be excluded from audit logs, got %#v", noisy, audit)
+	// What agents report is not audited: neither their registration, which
+	// is how they authenticate, nor what they ingest.
+	for _, noisy := range []string{"agent.heartbeat", "event.ingest", "agent.register", "dependency.ingest", "baseline.ingest"} {
+		if hasAuditAction(t, store, noisy) {
+			t.Fatalf("expected %s to be excluded from audit logs", noisy)
 		}
 	}
 	if _, err := store.UpsertApplicationSetting(ctx, admin.ID, control.ApplicationSetting{
@@ -573,12 +562,8 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if len(eventsAfterCleanup) != 0 {
 		t.Fatalf("expected cleanup to purge application events, got %#v", eventsAfterCleanup)
 	}
-	audit, err = store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatalf("audit after cleanup: %v", err)
-	}
-	if !containsAuditAction(audit, "maintenance.cleanup") {
-		t.Fatalf("expected maintenance cleanup audit in %#v", audit)
+	if !hasAuditAction(t, store, "maintenance.cleanup") {
+		t.Fatal("expected maintenance cleanup to be audited")
 	}
 
 	reloaded := NewStore(db, now)
@@ -600,13 +585,13 @@ func containsEventForAgent(events []control.SecurityEvent, agentID string) bool 
 	return false
 }
 
-func containsAuditAction(logs []control.AuditLog, action string) bool {
-	for _, log := range logs {
-		if log.Action == action {
-			return true
-		}
+func hasAuditAction(t *testing.T, store *Store, action string) bool {
+	t.Helper()
+	page, err := store.ListAuditLogs(t.Context(), control.AuditFilter{Action: action}, nil, 1)
+	if err != nil {
+		t.Fatalf("audit: %v", err)
 	}
-	return false
+	return len(page.Items) > 0
 }
 
 func containsApplication(apps []control.Application, appID string) bool {
@@ -639,15 +624,6 @@ func containsPolicy(policies []control.PolicySet, policyID string) bool {
 func containsDependency(dependencies []control.Dependency, name string) bool {
 	for _, dep := range dependencies {
 		if dep.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func containsSetting(settings []control.SystemSetting, key string) bool {
-	for _, setting := range settings {
-		if setting.Key == key {
 			return true
 		}
 	}

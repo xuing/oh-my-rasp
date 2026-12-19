@@ -65,11 +65,6 @@ func TestDecisionModelSettingFlowsIntoAgentPolicyWithoutSecrets(t *testing.T) {
 		t.Fatalf("agent policy pull must NEVER expose raw api_key (prevents app-bootstrap & legacy-daemon leakage): %#v", dm)
 	}
 
-	// System settings refuse the application-scoped protection.decision_model (prevents secret bypass).
-	if _, err := client.store.UpsertSystemSetting(ctx, testAdminID, control.SystemSetting{Key: "protection.decision_model", Value: map[string]any{"api_key": "secret_bypass"}}); !errors.Is(err, control.ErrInvalid) {
-		t.Fatalf("expected protection.decision_model to be refused as a system setting, got %v", err)
-	}
-
 	// An environment override can be saved and then deleted to inherit the application's again.
 	if _, err := save(envID, map[string]any{
 		"enabled":         true,

@@ -119,15 +119,9 @@ func TestDecisionModelHostLocalCredentialsStripsUnknownFieldsAndBracketsIPv6(t *
 	}
 
 	// Upsert strips unknown/daemon-local keys (such as cache_ttl_secs, cache_max_entries),
-	// system settings rejects application-scoped keys, and DeleteApplicationSetting withdraws overrides.
+	// and DeleteApplicationSetting withdraws overrides.
 	store := NewMemoryStore(time.Now)
 	ctx := context.Background()
-	if _, err := store.UpsertSystemSetting(ctx, "usr_admin", SystemSetting{
-		Key:   SettingKeyDecisionModel,
-		Value: map[string]any{"api_key": "must_reject"},
-	}); err == nil {
-		t.Fatalf("UpsertSystemSetting must reject application-scoped key %q", SettingKeyDecisionModel)
-	}
 	saved, err := store.UpsertApplicationSetting(ctx, "usr_admin", ApplicationSetting{
 		ApplicationID: "app_default",
 		Key:           SettingKeyDecisionModel,

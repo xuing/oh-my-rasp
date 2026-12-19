@@ -297,22 +297,6 @@ type BaselineFindingQuery struct {
 	Limit          int       `json:"limit,omitempty"`
 }
 
-type AuditLog struct {
-	ID        string         `json:"id"`
-	ActorID   string         `json:"actor_id"`
-	Action    string         `json:"action"`
-	Resource  string         `json:"resource"`
-	Details   map[string]any `json:"details,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
-}
-
-type SystemSetting struct {
-	Key       string         `json:"key"`
-	Value     map[string]any `json:"value"`
-	UpdatedBy string         `json:"updated_by,omitempty"`
-	UpdatedAt time.Time      `json:"updated_at"`
-}
-
 type ApplicationSetting struct {
 	ApplicationID string         `json:"application_id"`
 	EnvironmentID string         `json:"environment_id,omitempty"`

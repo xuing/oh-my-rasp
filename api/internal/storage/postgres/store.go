@@ -153,8 +153,7 @@ func (s *Store) WithBootstrapAdmin(email string, password string, name string) (
 
 // EnsureSeedData creates the bootstrap organization, admin, default
 // application and environment the first time the database is initialized, and
-// adds default system settings missing from it on every start. Initialization
-// is recorded in installation_state, so a bootstrap record deleted later is not
+// Initialization is recorded in installation_state, so a bootstrap record deleted later is not
 // created again.
 func (s *Store) EnsureSeedData(ctx context.Context) error {
 	if s.db == nil {
@@ -177,21 +176,6 @@ func (s *Store) EnsureSeedData(ctx context.Context) error {
 	}
 	if claimed == 1 {
 		if err := s.seedInstallation(ctx, tx); err != nil {
-			return err
-		}
-	}
-	// Defaults have no author: a NULL updated_by keeps a later release's new
-	// setting from depending on the bootstrap admin still existing.
-	for _, setting := range control.DefaultSystemSettings(s.now().UTC()) {
-		body, err := json.Marshal(setting.Value)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO system_settings (key, value, updated_by, updated_at)
-			VALUES ($1, $2::jsonb, NULL, $3)
-			ON CONFLICT (key) DO NOTHING
-		`, setting.Key, string(body), setting.UpdatedAt.UTC()); err != nil {
 			return err
 		}
 	}
@@ -310,25 +294,6 @@ func (s *Store) CheckReadiness(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-func (s *Store) audit(ctx context.Context, q queryer, actorID string, action string, resource string, details map[string]any) error {
-	body, err := json.Marshal(emptyMap(details))
-	if err != nil {
-		return err
-	}
-	_, err = q.ExecContext(ctx, `
-		INSERT INTO audit_logs (id, actor_id, action, resource, details, created_at)
-		VALUES ($1, NULLIF($2, ''), $3, $4, $5::jsonb, $6)
-	`, control.NewID("aud"), actorID, action, resource, string(body), s.now().UTC())
-	return err
-}
-
-func auditActorForAgent(agentID string) string {
-	if strings.TrimSpace(agentID) == "" {
-		return "collector"
-	}
-	return agentID
 }
 
 func whereClauseWith(where string, clause string) string {
