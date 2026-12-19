@@ -23,6 +23,13 @@ def write(path, data):
 
 
 class ObservationTest(unittest.TestCase):
+    def test_socket_timeouts_and_junit_comparison_failures_have_distinct_causes(self):
+        for kind, expected in (("java.net.SocketTimeoutException", "timeout"),
+                               ("org.junit.ComparisonFailure", "assertion"),
+                               ("java.net.SocketException", "other")):
+            with self.subTest(kind=kind):
+                self.assertEqual(expected, junit_failures.category(ET.Element("failure", type=kind), False))
+
     def test_fixture_matches_are_bound_to_the_output_suite_and_a_negative_control(self):
         row = dict(action="log", rule="request_default_credential", status="one-output-location",
                    event_line=3, locations=[dict(scope="testsuite", java_name="PrivateTest")])
@@ -172,6 +179,18 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(summary()["previous"], {"failed": 1})
         record("block", [("first", "failure"), ("", "failure")])
         self.assertNotIn("previous", summary())
+
+        # A skip on another, exactly identified method must not hide a new failure
+        # when a previously failing method recovers in the same run.
+        for old, new in ((None, "skipped"), ("skipped", None)):
+            with self.subTest(before=old, after=new):
+                record("baseline", [("first", "failure"), ("second", None), ("third", old)])
+                record("block", [("second", "failure"), ("third", new), ("first", None)])
+                self.assertEqual({"passed": 1}, summary()["previous"])
+
+        record("baseline", [("first", "failure"), ("second", "skipped"), ("third", None)])
+        record("block", [("third", "skipped"), ("second", "failure"), ("first", None)])
+        self.assertEqual({"skipped": 1}, summary()["previous"])
 
     def test_unrelated_display_names_cannot_hide_or_create_failed_transitions(self):
         def pair(before, after):

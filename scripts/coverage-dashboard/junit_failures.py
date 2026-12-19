@@ -51,9 +51,11 @@ def category(error, disk_full):
         return "extra-call"
     if kind.endswith((".AssertionFailedError", ".AssertionError")) and "but was: <Picked up JAVA_TOOL_OPTIONS:" in message:
         return "java-options"
-    if kind.endswith((".TestTimedOutException", ".TimeoutException")):
+    if kind == "java.net.SocketTimeoutException" or kind.endswith((".TestTimedOutException", ".TimeoutException")):
         return "timeout"
-    return "assertion" if kind.endswith(("AssertionError", ".AssertionFailedError")) else "other"
+    if kind == "org.junit.ComparisonFailure" or kind.endswith(("AssertionError", ".AssertionFailedError")):
+        return "assertion"
+    return "other"
 
 
 class Report(NamedTuple):
@@ -141,9 +143,12 @@ def transitions(reports, totals):
         left, right = unmatched(before, after), unmatched(after, before)
         if left != right or any(status == "failed" for _, _, status in left):
             return None
-    if any(before[k] != after[k] and "failed" not in (before[k], after[k])
-           for k in before.keys() & after.keys()):
-        return None
+        # When matching display names only by group, an additional change in
+        # which tests ran makes that grouping ambiguous. With an exact roster
+        # a skip on another method cannot change the identity of a failure.
+        if any(before[k] != after[k] and "failed" not in (before[k], after[k])
+               for k in before.keys() & after.keys()):
+            return None
     return dict(Counter(before[k] for k in after if after[k] == "failed"))
 
 
