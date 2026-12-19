@@ -10,7 +10,7 @@ Back up these components together under one timestamp:
 - **ClickHouse**: security events, hook/performance/crash/error detail tables, dependency observations, and overhead rollups.
 - **Valkey**: optional. Restore is not required for correctness; logins and policy pulls repopulate it.
 
-Use a maintenance window and stop API writes before taking a cold ClickHouse volume backup.
+Take PostgreSQL and ClickHouse with the API stopped across both. Every event gets a number (its generation) from a PostgreSQL sequence, and ClickHouse holds rows under those numbers. A ClickHouse snapshot that is newer than the PostgreSQL one can hold generations the restored sequence will hand out again, and a later purge of either event would then delete the other's analytics. With the API stopped nothing is allocated between the two snapshots, so a pair taken this way restores consistently. Use a maintenance window.
 
 ## Docker Compose Backup
 
@@ -23,6 +23,12 @@ export BACKUP_DIR="$PWD/backups/$TS"
 mkdir -p "$BACKUP_DIR"
 ```
 
+Stop the API, and keep it stopped until both backups below are finished:
+
+```bash
+docker compose -f "$COMPOSE_FILE" stop api web migrate
+```
+
 Create a logical PostgreSQL dump:
 
 ```bash
@@ -31,10 +37,10 @@ docker compose -f "$COMPOSE_FILE" exec -T postgres \
   > "$BACKUP_DIR/postgres.dump"
 ```
 
-Create a consistent ClickHouse cold backup:
+Create a consistent ClickHouse cold backup, then start the stack again:
 
 ```bash
-docker compose -f "$COMPOSE_FILE" stop api web migrate clickhouse
+docker compose -f "$COMPOSE_FILE" stop clickhouse
 
 docker run --rm \
   -v ohmyrasp-control_clickhouse-data:/data:ro \
@@ -108,11 +114,16 @@ docker compose -f "$COMPOSE_FILE" exec -T valkey \
   sh -c 'valkey-cli -a "$VALKEY_PASSWORD" FLUSHDB'
 ```
 
-Start the stack and verify:
+Start the databases and migrate them:
 
 ```bash
 docker compose -f "$COMPOSE_FILE" up -d postgres clickhouse valkey
 docker compose -f "$COMPOSE_FILE" run --rm migrate
+```
+
+If the two snapshots are not a pair taken together (see [Inconsistent restore](#inconsistent-restore-rebuild-the-event-projection)), rebuild the event projection now, before the API starts. Then start the stack and verify:
+
+```bash
 docker compose -f "$COMPOSE_FILE" up -d api web prometheus alertmanager grafana
 
 curl -fsS http://localhost:18090/healthz
@@ -124,6 +135,38 @@ deploy/scripts/smoke-control-plane.sh
 ```
 
 Log in with an admin account and verify applications, Agents, policies, events, alert deliveries, and audit logs are visible.
+
+## Inconsistent Restore: Rebuild the Event Projection
+
+Analytics holds `security_events`, `hook_events`, `performance_events` and `crash_events` as a projection of the PostgreSQL table `event_ingest_outbox`: an event is projected once its `projected_at` is set, and purged events are never projected. Rebuild the projection whenever PostgreSQL and ClickHouse are not a pair taken together with the API stopped:
+
+- the snapshots are from different moments, for example a PostgreSQL dump taken before the API was stopped for the ClickHouse backup, or a ClickHouse volume backed up on another day;
+- ClickHouse was replaced by an empty or older one, so events PostgreSQL has already marked projected are missing from it;
+- you cannot tell which of the above applies.
+
+The rebuild empties the four event tables and clears `projected_at` and the delivery claims of every unpurged event. When the API starts, its outbox worker projects every unpurged event again under the generation PostgreSQL holds for it. Nothing is lost that PostgreSQL does not hold, and events purged before the restore stay out. Dependency observations and rule overhead rollups are not events and are not touched. The two files are [`deploy/restore/rebuild-event-projection.clickhouse.sql`](../../deploy/restore/rebuild-event-projection.clickhouse.sql) and [`deploy/restore/rebuild-event-projection.postgres.sql`](../../deploy/restore/rebuild-event-projection.postgres.sql); an integration test runs exactly these statements.
+
+With the API stopped, the databases migrated and running, from the repository root (set `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_DB` as in your `.env`):
+
+```bash
+docker compose -f "$COMPOSE_FILE" exec -T clickhouse \
+  clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --database "$CLICKHOUSE_DB" --multiquery \
+  < deploy/restore/rebuild-event-projection.clickhouse.sql
+
+docker compose -f "$COMPOSE_FILE" exec -T postgres \
+  psql -U ohmyrasp -d ohmyrasp -v ON_ERROR_STOP=1 --single-transaction \
+  < deploy/restore/rebuild-event-projection.postgres.sql
+```
+
+Both steps are safe to repeat, so run both again if either fails; do not start the API until both have succeeded. Then start the API and watch the backlog drain:
+
+```bash
+docker compose -f "$COMPOSE_FILE" up -d api web
+docker compose -f "$COMPOSE_FILE" exec -T postgres \
+  psql -U ohmyrasp -d ohmyrasp -tAc 'SELECT count(*) FROM event_ingest_outbox WHERE projected_at IS NULL AND purged_at IS NULL'
+```
+
+The count falls to zero as the worker projects batches; until then the console's event overview and observability views show fewer events than PostgreSQL holds. For a Helm deployment, scale the API to zero as in the restore order below, run the same two files with `clickhouse-client` and `psql` against your ClickHouse and PostgreSQL endpoints, and scale the API back up.
 
 ## Compose Volume Notes
 
@@ -153,12 +196,15 @@ helm -n ohmyrasp get values ohmyrasp-control --all > "$BACKUP_DIR/helm-values.ya
 helm -n ohmyrasp get manifest ohmyrasp-control > "$BACKUP_DIR/helm-manifest.yaml"
 ```
 
+Take both backups with `deploy/ohmyrasp-api` and `deploy/ohmyrasp-web` scaled to zero across both, as in the Compose procedure, and scale them back up afterwards. Managed snapshots of the two services taken at different moments are not a pair: rebuild the event projection after restoring them.
+
 Restore order:
 
 1. Scale `deploy/ohmyrasp-api` and `deploy/ohmyrasp-web` to zero.
 2. Restore PostgreSQL and ClickHouse.
-3. Flush or restore Valkey.
-4. Reinstall the matching chart version and image tags with the saved values.
+3. Rebuild the event projection if the snapshots are not a pair.
+4. Flush or restore Valkey.
+5. Reinstall the matching chart version and image tags with the saved values.
 
 ```bash
 kubectl -n ohmyrasp scale deploy/ohmyrasp-api deploy/ohmyrasp-web --replicas=0
@@ -179,5 +225,5 @@ Verify before reopening traffic:
 - `/healthz` and `/readyz` return HTTP 200.
 - Admin login succeeds and records an audit entry.
 - Applications, Agents, Policies, System Settings, Alert Rules, Alert Deliveries, and Audit Logs load in the console.
-- Recent event counts match the recovery point objective.
+- Recent event counts match the recovery point objective; after a rebuild, the unprojected count above is zero first.
 - Agents can heartbeat and pull policy.

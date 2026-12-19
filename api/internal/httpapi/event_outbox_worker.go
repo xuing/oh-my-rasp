@@ -7,9 +7,10 @@ import (
 	"time"
 )
 
-// EventOutboxDrainer replays events that were persisted to the durable outbox
-// but not yet delivered to ClickHouse analytics (for example after a transient
-// ClickHouse outage during ingest). It is implemented by the postgres store.
+// EventOutboxDrainer projects events that were persisted to the durable outbox
+// but not yet acknowledged by ClickHouse analytics (for example after a
+// transient ClickHouse outage during ingest). It is implemented by the
+// postgres store.
 type EventOutboxDrainer interface {
 	DrainEventOutbox(ctx context.Context, limit int) (int, error)
 }
@@ -22,6 +23,12 @@ type LeasedEventOutboxDrainer interface {
 	DrainEventOutboxWithLease(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error)
 }
 
+// EventRetractor finishes purges: it retracts purged events from analytics
+// until analytics acknowledges it. It is implemented by the postgres store.
+type EventRetractor interface {
+	ProcessEventRetractions(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error)
+}
+
 type EventOutboxWorkerOptions struct {
 	Interval  time.Duration
 	BatchSize int
@@ -30,7 +37,8 @@ type EventOutboxWorkerOptions struct {
 }
 
 // EventOutboxWorker periodically drains the event ingest outbox so a single
-// ClickHouse blip no longer permanently loses events from analytics. It mirrors
+// ClickHouse blip no longer permanently loses events from analytics, and
+// finishes queued purges when its drainer is also an EventRetractor. It mirrors
 // the AlertDeliveryWorker tick/loop structure.
 type EventOutboxWorker struct {
 	drainer EventOutboxDrainer
@@ -61,10 +69,21 @@ func (w *EventOutboxWorker) Run(ctx context.Context) {
 	ticker := time.NewTicker(w.opts.Interval)
 	defer ticker.Stop()
 	for {
-		if drained, err := w.ProcessOnce(ctx); err != nil && ctx.Err() == nil {
+		drained, err := w.ProcessOnce(ctx)
+		if err != nil && ctx.Err() == nil {
 			w.logger.Warn("event outbox drain failed", "error", err)
 		} else if drained > 0 {
 			w.logger.Info("event outbox drained", "count", drained)
+		}
+		if finished, err := w.ProcessRetractionsOnce(ctx); err != nil && ctx.Err() == nil {
+			w.logger.Warn("event retraction failed", "error", err)
+		} else if finished > 0 {
+			w.logger.Info("event retractions finished", "count", finished)
+		}
+		// A full batch means more events are waiting, as when an upgrade
+		// re-projects every stored event: go on without waiting a tick.
+		if err == nil && drained >= w.opts.BatchSize && ctx.Err() == nil {
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -80,4 +99,14 @@ func (w *EventOutboxWorker) ProcessOnce(ctx context.Context) (int, error) {
 		return leased.DrainEventOutboxWithLease(ctx, w.opts.WorkerID, w.opts.BatchSize, w.opts.LeaseTTL)
 	}
 	return w.drainer.DrainEventOutbox(ctx, w.opts.BatchSize)
+}
+
+// ProcessRetractionsOnce runs the retractions that are due, up to one batch,
+// and returns how many finished.
+func (w *EventOutboxWorker) ProcessRetractionsOnce(ctx context.Context) (int, error) {
+	retractor, ok := w.drainer.(EventRetractor)
+	if !ok {
+		return 0, nil
+	}
+	return retractor.ProcessEventRetractions(ctx, w.opts.WorkerID, w.opts.BatchSize, w.opts.LeaseTTL)
 }

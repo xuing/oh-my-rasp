@@ -123,8 +123,8 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 			rejectItem(idx, clientID, "invalid_type", "event type must be one of attack, hook, performance, crash, error")
 			continue
 		}
-		severity := strings.ToLower(strings.TrimSpace(stringFromPointer(item.Severity)))
-		if severity == "" {
+		severity := stringFromPointer(item.Severity)
+		if strings.TrimSpace(severity) == "" {
 			rejectItem(idx, clientID, "missing_severity", "severity is required")
 			continue
 		}
@@ -138,6 +138,10 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 				rejectItem(idx, clientID, "invalid_policy_version", sentence(err.Error()))
 				continue
 			}
+		}
+		if _, err := control.EventTimeOf(timeFromPointer(item.OccurredAt), time.Now()); err != nil {
+			rejectItem(idx, clientID, "invalid_occurred_at", "occurred_at must be after 0001-01-01T00:00:00Z and before the year 10000")
+			continue
 		}
 		ev := control.SecurityEvent{
 			ID:            clientID,
@@ -522,6 +526,8 @@ func controlSecurityEventFromOpenAPI(event generated.SecurityEventInput, eventTy
 	return output
 }
 
+// openAPIIngestedEvent answers an agent's report with the event as stored,
+// its severity as the agent reported it (the frozen agent contract).
 func openAPIIngestedEvent(event control.SecurityEvent) generated.IngestedEvent {
 	var policyID *string
 	if event.PolicyID != "" {
@@ -544,10 +550,6 @@ func openAPIIngestedEvent(event control.SecurityEvent) generated.IngestedEvent {
 		copied := copyStringAnyMap(event.Attributes)
 		attributes = &copied
 	}
-	var deletedBy *string
-	if event.DeletedBy != "" {
-		deletedBy = &event.DeletedBy
-	}
 	return generated.IngestedEvent{
 		Id:            event.ID,
 		Type:          generated.IngestedEventType(event.Type),
@@ -558,12 +560,11 @@ func openAPIIngestedEvent(event control.SecurityEvent) generated.IngestedEvent {
 		PolicyVersion: policyVersion,
 		Hook:          hook,
 		Algorithm:     algorithm,
-		Severity:      event.Severity,
+		Severity:      event.ReportedSeverity,
 		Message:       event.Message,
 		OccurredAt:    event.OccurredAt,
 		Attributes:    attributes,
 		DeletedAt:     event.DeletedAt,
-		DeletedBy:     deletedBy,
 	}
 }
 

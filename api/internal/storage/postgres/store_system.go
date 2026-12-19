@@ -250,16 +250,11 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request 
 		}
 	}
 	if request.IncludeEvents {
-		count, err := s.countCleanupRows(ctx, tx, "event_ingest_outbox", "occurred_at", request)
+		count, err := s.cleanupEvents(ctx, tx, request)
 		if err != nil {
 			return control.MaintenanceCleanupReport{}, err
 		}
 		report.Counts["events"] = count
-		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "event_ingest_outbox", "occurred_at", request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
-			}
-		}
 	}
 	if request.IncludeDependencies {
 		count, err := s.countCleanupRows(ctx, tx, "application_dependencies", "last_observed_at", request)
@@ -370,6 +365,55 @@ func (s *Store) deleteCleanupRows(ctx context.Context, q queryer, table string, 
 	where, args := cleanupWhere(table, timeColumn, request)
 	_, err := q.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS t %s`, table, where), args...)
 	return err
+}
+
+// owesNoRetraction keeps an event whose purge still owes analytics a
+// retraction: its row keeps the id from being accepted again meanwhile.
+const owesNoRetraction = `NOT EXISTS (SELECT 1 FROM event_retractions r WHERE r.event_id = t.id)`
+
+const cleanupEventChunk = 1000
+
+// cleanupEvents takes the events cleanup selects out of the store the way a
+// purge does, and returns how many it took (a dry run counts them). An event
+// not purged yet is purged in place: it leaves every view and owes analytics
+// the retraction of its generation, in this transaction. A purged row goes
+// once it owes nothing, which for an event purged here is a later run after
+// the outbox worker retracted it. Analytics loses rows only through those
+// retractions, never by date, so a newer generation of the same event or a
+// tombstone that still guards a late delivery is never reached.
+//
+// It locks the candidates in id order, as event batches do, and decides in
+// later statements. Under READ COMMITTED a single statement that waited for a
+// purge's row lock would judge the retraction the purge just committed by its
+// own earlier snapshot.
+func (s *Store) cleanupEvents(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) (int, error) {
+	where, args := cleanupWhere("event_ingest_outbox", "occurred_at", request)
+	if request.DryRun {
+		var count int
+		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox AS t `+where+` AND t.purged_at IS NULL`, args...).Scan(&count)
+		return count, err
+	}
+	lock := fmt.Sprintf(`SELECT t.id FROM event_ingest_outbox AS t %s AND t.id COLLATE "C" > $%d ORDER BY t.id COLLATE "C" LIMIT %d FOR UPDATE`, where, len(args)+1, cleanupEventChunk)
+	now := s.now().UTC()
+	taken, after := 0, ""
+	for {
+		ids, err := queryStrings(ctx, tx, lock, append(args, after)...)
+		if err != nil || len(ids) == 0 {
+			return taken, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM event_ingest_outbox AS t WHERE t.id = ANY($1::text[]) AND t.purged_at IS NOT NULL AND `+owesNoRetraction, ids); err != nil {
+			return taken, err
+		}
+		purged, _, err := s.markEventsPurged(ctx, tx, ids, now, false)
+		if err != nil {
+			return taken, err
+		}
+		taken += len(purged)
+		if len(ids) < cleanupEventChunk {
+			return taken, nil
+		}
+		after = ids[len(ids)-1]
+	}
 }
 
 func cleanupWhere(table string, timeColumn string, request control.MaintenanceCleanupRequest) (string, []any) {

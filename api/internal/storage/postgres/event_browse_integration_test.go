@@ -1,0 +1,167 @@
+package postgres
+
+import (
+	"database/sql"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
+)
+
+type eventFixture struct {
+	app   control.Application
+	env   control.Environment
+	agent control.Agent
+}
+
+func newEventFixture(t *testing.T, store *Store, actorID string) eventFixture {
+	t.Helper()
+	ctx := t.Context()
+	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Events " + control.NewID("app")})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "production", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create environment: %v", err)
+	}
+	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "events-1", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+	return eventFixture{app: app, env: env, agent: agent}
+}
+
+// event is a hook event: attack alert rules other tests leave in the shared
+// database would queue a delivery for every attack.
+func (f eventFixture) event(message string) control.SecurityEvent {
+	return control.SecurityEvent{
+		Type: "hook", ApplicationID: f.app.ID, EnvironmentID: f.env.ID, AgentID: f.agent.ID,
+		Hook: "sql", Severity: "low", Message: message, Attributes: map[string]any{"request.uri": "/search?q=1"},
+	}
+}
+
+func (f eventFixture) ingest(t *testing.T, store *Store, message string) string {
+	t.Helper()
+	event, err := store.IngestEvent(t.Context(), f.event(message))
+	if err != nil {
+		t.Fatalf("ingest event: %v", err)
+	}
+	return event.ID
+}
+
+func explain(t *testing.T, db *sql.DB, query string, args []any) string {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollback(tx)
+	// The test tables are small enough that a sequential scan would win on
+	// cost; turning scans off asks whether an index can serve the order.
+	if _, err := tx.ExecContext(t.Context(), `SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.QueryContext(t.Context(), "EXPLAIN "+query, args...)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, line)
+	}
+	return strings.Join(plan, "\n")
+}
+
+// The live list and the recycle bin each read a partial index in the list's
+// order, comparing ids bytewise, so a page is cut from the index without
+// sorting the application's events.
+func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	fixture := newEventFixture(t, store, adminID)
+	fixture.ingest(t, store, "indexed")
+	for name, want := range map[string]string{
+		"idx_event_ingest_outbox_browse":      `(application_id, occurred_at DESC, id COLLATE "C" DESC) WHERE (deleted_at IS NULL)`,
+		"idx_event_ingest_outbox_recycle_bin": `(application_id, occurred_at DESC, id COLLATE "C" DESC) WHERE ((deleted_at IS NOT NULL) AND (purged_at IS NULL))`,
+	} {
+		var definition string
+		if err := store.db.QueryRowContext(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, name).Scan(&definition); err != nil {
+			t.Fatalf("index %s: %v", name, err)
+		}
+		if !strings.HasSuffix(definition, want) {
+			t.Fatalf("expected %s to end with %s, got %s", name, want, definition)
+		}
+	}
+	cursor := &control.EventCursor{OccurredAt: time.Now().UTC(), ID: "evt_cursor"}
+	for index, filter := range map[string]control.EventFilter{
+		"idx_event_ingest_outbox_browse":      {ApplicationID: fixture.app.ID},
+		"idx_event_ingest_outbox_recycle_bin": {ApplicationID: fixture.app.ID, Deleted: true},
+	} {
+		query, args := eventListSQL(nil, filter, cursor, control.DefaultEventPageSize+1)
+		plan := explain(t, store.db, query, args)
+		if !regexp.MustCompile(`Limit .*\n\s*->  Index Scan using ` + index + ` on event_ingest_outbox`).MatchString(plan) {
+			t.Fatalf("expected the page cut from %s in order, before any sort or join, got:\n%s", index, plan)
+		}
+	}
+}
+
+// Events of one microsecond are ordered by their ids' bytes, the order Go
+// compares them in, whatever the database's collation.
+func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	fixture := newEventFixture(t, store, adminID)
+	at := time.Date(2026, 6, 1, 12, 0, 0, 123_456_000, time.UTC)
+	suffix := strings.TrimPrefix(fixture.app.ID, "app_")
+	upper, lower := "evt_tie_"+suffix+"_B", "evt_tie_"+suffix+"_a"
+	for _, id := range []string{upper, lower} {
+		if _, err := store.db.ExecContext(t.Context(), `
+			INSERT INTO event_ingest_outbox (id, type, application_id, environment_id, agent_id, policy_version, hook, algorithm, severity, message, attributes, occurred_at, ingested_at)
+			VALUES ($1, 'attack', $2, $3, $4, 0, 'sql', '', 'high', 'tie', '{}'::jsonb, $5, $5)
+		`, id, fixture.app.ID, fixture.env.ID, fixture.agent.ID, at); err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+	}
+	filter := control.EventFilter{ApplicationID: fixture.app.ID}
+	first, err := store.ListEvents(t.Context(), filter, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Items) != 1 || first.Items[0].ID != lower || first.Next == nil {
+		t.Fatalf("expected %s first (a sorts after B bytewise), got %#v", lower, first)
+	}
+	second, err := store.ListEvents(t.Context(), filter, first.Next, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Items) != 1 || second.Items[0].ID != upper || !second.Items[0].OccurredAt.Equal(at) {
+		t.Fatalf("expected %s at %s on the second page, got %#v", upper, at.Format(time.RFC3339Nano), second.Items)
+	}
+}
+
+// openIsolatedStore seeds a fresh schema that is dropped when the test ends.
+// Event tests write many rows; in the shared database they would crowd out
+// the rows that tests on a fixed clock look for among the newest.
+func openIsolatedStore(t *testing.T, now func() time.Time) (*Store, string) {
+	t.Helper()
+	return seedIsolatedStore(t, openScratchDB(t), now)
+}
+
+func seedIsolatedStore(t *testing.T, db *sql.DB, now func() time.Time) (*Store, string) {
+	t.Helper()
+	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	if err := store.EnsureSeedData(t.Context()); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	session, _, err := store.Login(t.Context(), "admin@ohmyrasp.local", integrationAdminPassword)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	return store, session.UserID
+}

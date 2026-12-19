@@ -50,15 +50,17 @@ type queryer interface {
 }
 
 type EventAnalytics interface {
-	IngestEvent(ctx context.Context, event control.SecurityEvent) error
+	// ProjectEvents writes events into analytics keyed by generation, so
+	// writing one again leaves one copy.
+	ProjectEvents(ctx context.Context, events []control.ProjectedEvent) error
+	// RetractEvents withdraws generations of purged events from analytics,
+	// returning once that is acknowledged; repeating it changes nothing. A
+	// purge depends on it, so an analytics connection that cannot retract is
+	// not one the store can use.
+	RetractEvents(ctx context.Context, retractions []control.EventRetraction) error
 	IngestDependency(ctx context.Context, dep control.Dependency, environmentID string) error
-	ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error)
 	EventOverview(ctx context.Context) (control.EventOverview, error)
 	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
-}
-
-type BatchEventAnalytics interface {
-	IngestEvents(ctx context.Context, events []control.SecurityEvent) error
 }
 
 type RuleOverheadAnalytics interface {
@@ -67,10 +69,6 @@ type RuleOverheadAnalytics interface {
 
 type MaintenanceAnalytics interface {
 	CleanupOperationalData(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error)
-}
-
-type EventDeletionAnalytics interface {
-	DeleteEvents(ctx context.Context, ids []string) error
 }
 
 type SessionCache interface {
@@ -407,4 +405,22 @@ func mapConstraintError(err error) error {
 
 func rollback(tx *sql.Tx) {
 	_ = tx.Rollback()
+}
+
+// queryStrings returns the single text column of every row query selects.
+func queryStrings(ctx context.Context, q queryer, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var values []string
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
 }

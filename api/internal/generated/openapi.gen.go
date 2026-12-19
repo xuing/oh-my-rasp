@@ -668,6 +668,39 @@ func (e EventCaseExportResponseKind) Valid() bool {
 	}
 }
 
+// Defines values for EventCaseFindingPattern.
+const (
+	AwsAccessKey            EventCaseFindingPattern = "aws_access_key"
+	BearerOrBasicCredential EventCaseFindingPattern = "bearer_or_basic_credential"
+	JwtToken                EventCaseFindingPattern = "jwt_token"
+	PemPrivateKey           EventCaseFindingPattern = "pem_private_key"
+	RawCookieAssignment     EventCaseFindingPattern = "raw_cookie_assignment"
+	RawPasswordLiteral      EventCaseFindingPattern = "raw_password_literal"
+	UrlUserinfo             EventCaseFindingPattern = "url_userinfo"
+)
+
+// Valid indicates whether the value is a known member of the EventCaseFindingPattern enum.
+func (e EventCaseFindingPattern) Valid() bool {
+	switch e {
+	case AwsAccessKey:
+		return true
+	case BearerOrBasicCredential:
+		return true
+	case JwtToken:
+		return true
+	case PemPrivateKey:
+		return true
+	case RawCookieAssignment:
+		return true
+	case RawPasswordLiteral:
+		return true
+	case UrlUserinfo:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EventSeverity.
 const (
 	EventSeverityCritical EventSeverity = "critical"
@@ -1900,6 +1933,7 @@ type EventAgentRef struct {
 
 // EventCaseExportRequest defines model for EventCaseExportRequest.
 type EventCaseExportRequest struct {
+	// CaseName The case's name in the regression corpus, in the importer's slug alphabet so that it files the case under this name. Omitted, the name is derived from the event id.
 	CaseName    *string                    `json:"case_name,omitempty"`
 	IncludeToml *bool                      `json:"include_toml,omitempty"`
 	Kind        EventCaseExportRequestKind `json:"kind"`
@@ -1908,21 +1942,44 @@ type EventCaseExportRequest struct {
 // EventCaseExportRequestKind defines model for EventCaseExportRequest.Kind.
 type EventCaseExportRequestKind string
 
-// EventCaseExportResponse defines model for EventCaseExportResponse.
+// EventCaseExportResponse A regression case for scripts/import_feedback.py. A case reproduces its decision only with the detector's inputs as observed, so its attributes are exactly the event's detector inputs, included as observed and not redacted: they can hold credentials, addresses or personal data and must be reviewed before the case is shared. Every other attribute is left out. The message is written from the kind, hook and rule family, and the case name is the request's or derived from the event id, so no other text of the event is included.
 type EventCaseExportResponse struct {
-	Algorithm      string                      `json:"algorithm"`
-	CaseName       string                      `json:"case_name"`
-	EventId        string                      `json:"event_id"`
-	Hook           string                      `json:"hook"`
-	Kind           EventCaseExportResponseKind `json:"kind"`
-	RedactedFields []string                    `json:"redacted_fields"`
-	RuleFamily     string                      `json:"rule_family"`
-	SanitizedCase  map[string]any              `json:"sanitized_case"`
-	TomlPreview    *string                     `json:"toml_preview,omitempty"`
+	// Algorithm The event's algorithm when it is an identifier
+	Algorithm string `json:"algorithm"`
+	CaseName  string `json:"case_name"`
+	EventId   string `json:"event_id"`
+
+	// Hook The event's hook when it is an identifier
+	Hook string                      `json:"hook"`
+	Kind EventCaseExportResponseKind `json:"kind"`
+
+	// RedactedFields JSON Pointers into sanitized_case of what the case leaves out of the event, each attribute that is not a detector input and a hook or algorithm that is not an identifier. A pointer names the event's own key; this list and verbatim_fields are a receipt for the reviewer and not part of the case.
+	RedactedFields []string       `json:"redacted_fields"`
+	RuleFamily     string         `json:"rule_family"`
+	SanitizedCase  map[string]any `json:"sanitized_case"`
+	TomlPreview    *string        `json:"toml_preview,omitempty"`
+
+	// VerbatimFields JSON Pointers into sanitized_case of the detector inputs, included as observed. Review them before sharing the case.
+	VerbatimFields []string `json:"verbatim_fields"`
+
+	// VerbatimFindings Each string of this response that one of the importer's credential patterns matches. The importer scans every string of the record it is given (the case alone, or this whole response) and refuses the record when one matches.
+	VerbatimFindings []EventCaseFinding `json:"verbatim_findings"`
 }
 
 // EventCaseExportResponseKind defines model for EventCaseExportResponse.Kind.
 type EventCaseExportResponseKind string
+
+// EventCaseFinding defines model for EventCaseFinding.
+type EventCaseFinding struct {
+	// Path JSON Pointer into this response of the string that matches
+	Path string `json:"path"`
+
+	// Pattern The importer's name for the pattern that matches
+	Pattern EventCaseFindingPattern `json:"pattern"`
+}
+
+// EventCaseFindingPattern The importer's name for the pattern that matches
+type EventCaseFindingPattern string
 
 // EventFacets defines model for EventFacets.
 type EventFacets struct {

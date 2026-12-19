@@ -27,9 +27,9 @@ func (s *spyMetricsStore) ListAgents(ctx context.Context, queries ...control.Age
 	return s.MemoryStore.ListAgents(ctx, queries...)
 }
 
-func (s *spyMetricsStore) ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
+func (s *spyMetricsStore) ListEvents(ctx context.Context, filter control.EventFilter, after *control.EventCursor, limit int) (control.EventPage, error) {
 	s.listEventsCalls.Add(1)
-	return s.MemoryStore.ListEvents(ctx, query)
+	return s.MemoryStore.ListEvents(ctx, filter, after, limit)
 }
 
 func (s *spyMetricsStore) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
@@ -280,5 +280,41 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected metric %q, got:\n%s", want, body)
 		}
+	}
+}
+
+type backlogMetricsStore struct {
+	*control.MemoryStore
+	backlog control.EventAnalyticsBacklog
+	err     error
+}
+
+func (s backlogMetricsStore) EventAnalyticsBacklog(context.Context) (control.EventAnalyticsBacklog, error) {
+	return s.backlog, s.err
+}
+
+// /metrics shows the analytics work a store owes, each count under its own
+// name, and none of it when the store cannot count it.
+func TestMetricsShowTheEventAnalyticsBacklog(t *testing.T) {
+	clock := func() time.Time { return time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC) }
+	store := backlogMetricsStore{MemoryStore: testMemoryStore(clock), backlog: control.EventAnalyticsBacklog{
+		Unprojected: 7, QuarantinedProjections: 2, OutstandingRetractions: 5, QuarantinedRetractions: 1,
+	}}
+	body := newMetricsRecorder().render(t.Context(), store, clock)
+	for _, want := range []string{
+		"ohmyrasp_event_outbox_undelivered 7\n",
+		"ohmyrasp_event_retractions_outstanding 5\n",
+		`ohmyrasp_event_analytics_quarantined{work="projection"} 2` + "\n",
+		`ohmyrasp_event_analytics_quarantined{work="retraction"} 1` + "\n",
+		`ohmyrasp_metrics_scrape_error{source="event_outbox"} 0` + "\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected /metrics to contain %q, got:\n%s", want, body)
+		}
+	}
+	store.err = context.DeadlineExceeded
+	body = newMetricsRecorder().render(t.Context(), store, clock)
+	if !strings.Contains(body, `ohmyrasp_metrics_scrape_error{source="event_outbox"} 1`) || strings.Contains(body, "ohmyrasp_event_retractions_outstanding") {
+		t.Fatalf("expected a failed count to show as a scrape error and no backlog, got:\n%s", body)
 	}
 }

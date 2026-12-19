@@ -67,7 +67,7 @@ var permissionMatrix = map[permission][]control.Role{
 	permissionManagePolicies:      {control.RoleAdmin, control.RoleSecurityEngineer},
 	permissionEvaluatePolicies:    {control.RoleAdmin, control.RoleSecurityEngineer},
 	permissionReadEvents:          allHumanRoles(),
-	permissionManageEvents:        {control.RoleAdmin, control.RoleSecurityEngineer},
+	permissionManageEvents:        control.EventManagerRoles,
 	permissionReadAnalytics:       allHumanRoles(),
 	permissionReadSettings:        allHumanRoles(),
 	permissionManageSettings:      {control.RoleAdmin, control.RoleSecurityEngineer},

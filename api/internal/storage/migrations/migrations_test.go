@@ -17,8 +17,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 43 {
-		t.Fatalf("expected 43 postgres migrations, got %d", len(got))
+	if len(got) != 44 {
+		t.Fatalf("expected 44 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -88,6 +88,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"WHERE deleted_at IS NULL",
 		"DROP CONSTRAINT IF EXISTS applications_organization_id_name_key",
 		"CREATE TABLE IF NOT EXISTS installation_state",
+		"idx_event_ingest_outbox_browse",
+		"CREATE TABLE IF NOT EXISTS event_retractions",
 	}
 	for _, fragment := range required {
 		if !strings.Contains(combined, fragment) {
@@ -101,8 +103,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list clickhouse migrations: %v", err)
 	}
-	if len(got) != 8 {
-		t.Fatalf("expected 8 clickhouse migrations, got %d", len(got))
+	if len(got) != 12 {
+		t.Fatalf("expected 12 clickhouse migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -117,6 +119,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		"ENGINE = ReplacingMergeTree",
 		"ENGINE = SummingMergeTree",
 		"ENGINE = AggregatingMergeTree",
+		"ENGINE = ReplacingMergeTree(row_version, is_deleted)",
+		"CONSTRAINT generation_assigned CHECK generation > 0",
 		"algorithm_canonical String DEFAULT algorithm",
 		"SimpleAggregateFunction(sum, UInt64)",
 		"SimpleAggregateFunction(max, UInt64)",

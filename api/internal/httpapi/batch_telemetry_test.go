@@ -305,9 +305,9 @@ func TestTelemetryRuleOverheadEndpoint(t *testing.T) {
 	}
 
 	// Telemetry bypasses security event outbox completely.
-	events, err := client.store.ListEvents(t.Context(), control.SecurityEventQuery{Type: "performance"})
-	if err != nil || len(events) != 0 {
-		t.Fatalf("expected rule-overhead telemetry to bypass events outbox, got %#v (%v)", events, err)
+	events, err := client.store.ListEvents(t.Context(), control.EventFilter{Types: []string{"performance"}}, nil, 10)
+	if err != nil || len(events.Items) != 0 {
+		t.Fatalf("expected rule-overhead telemetry to bypass events outbox, got %#v (%v)", events.Items, err)
 	}
 }
 

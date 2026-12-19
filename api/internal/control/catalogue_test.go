@@ -3,6 +3,7 @@ package control
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
@@ -369,5 +370,39 @@ func TestRetiredSelectorsExcludedAndNewlyWiredRulesAuthorable(t *testing.T) {
 	}
 	if defaultCount != 37 {
 		t.Fatalf("expected 37 curated DefaultPolicyAlgorithms, got %d", defaultCount)
+	}
+}
+
+// An alert rule reads the severity ingest stored, as the lists do: a reported
+// fatal is critical, and an unknown, padded or mixed-case one is read once,
+// the same way.
+func TestAlertRulesReadSeverityLikeTheLists(t *testing.T) {
+	rule := func(condition string) AlertRule {
+		return AlertRule{Enabled: true, EventType: "attack", Condition: condition}
+	}
+	for _, tc := range []struct {
+		reported, condition string
+		want                bool
+	}{
+		{"fatal", `severity == "critical"`, true},
+		{"FATAL", `event.severity == "critical"`, true},
+		{"critical", `severity == "critical"`, true},
+		{"fatal", `severity != "critical"`, false},
+		{"warning", `severity == "medium"`, true},
+		{"warning", `severity == "warning"`, false},
+		{"weird", `severity == "unknown"`, true},
+		{"", `severity == "unknown"`, true},
+		{"fatal", `severity == "high"`, false},
+		{"\tFATAL\t", `severity == "critical"`, true},
+		{"\u00a0high\u2003", `severity == "high"`, true},
+	} {
+		event, err := IngestedEvent(SecurityEvent{Type: "attack", Severity: tc.reported}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := MatchAlertRule(rule(tc.condition), event)
+		if got != tc.want {
+			t.Errorf("severity %q against %s: expected %v, got %v", tc.reported, tc.condition, tc.want, got)
+		}
 	}
 }

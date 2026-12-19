@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,25 +15,28 @@ import (
 
 // captureAnalytics is a minimal EventAnalytics used to observe replayed events
 // without a live ClickHouse instance.
+// captureAnalytics records what the store projects and fails with err.
 type captureAnalytics struct {
-	events []control.SecurityEvent
-	err    error
+	batches [][]control.ProjectedEvent
+	events  []control.ProjectedEvent
+	err     error
 }
 
-func (c *captureAnalytics) IngestEvent(_ context.Context, event control.SecurityEvent) error {
+func (c *captureAnalytics) ProjectEvents(_ context.Context, events []control.ProjectedEvent) error {
 	if c.err != nil {
 		return c.err
 	}
-	c.events = append(c.events, event)
+	c.batches = append(c.batches, slices.Clone(events))
+	c.events = append(c.events, events...)
+	return nil
+}
+
+func (c *captureAnalytics) RetractEvents(context.Context, []control.EventRetraction) error {
 	return nil
 }
 
 func (c *captureAnalytics) IngestDependency(context.Context, control.Dependency, string) error {
 	return nil
-}
-
-func (c *captureAnalytics) ListEvents(context.Context, control.SecurityEventQuery) ([]control.SecurityEvent, error) {
-	return nil, nil
 }
 
 func (c *captureAnalytics) EventOverview(context.Context) (control.EventOverview, error) {
@@ -70,7 +74,7 @@ func TestDrainEventOutboxIntegration(t *testing.T) {
 	}
 
 	// Ingest with no analytics wired, so the event lands in the outbox and stays
-	// undelivered (delivered_to_clickhouse_at IS NULL) — the data-loss scenario.
+	// unprojected (projected_at IS NULL): the data-loss scenario.
 	event, err := store.IngestEvent(ctx, control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: defaultAppID,
@@ -81,10 +85,10 @@ func TestDrainEventOutboxIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ingest event: %v", err)
 	}
-	if count, err := store.UndeliveredEventOutboxCount(ctx); err != nil {
+	if backlog, err := store.EventAnalyticsBacklog(ctx); err != nil {
 		t.Fatalf("undelivered count: %v", err)
-	} else if count < 1 {
-		t.Fatalf("expected at least one undelivered event, got %d", count)
+	} else if backlog.Unprojected < 1 {
+		t.Fatalf("expected at least one undelivered event, got %d", backlog.Unprojected)
 	}
 
 	// Now wire analytics and drain: the event must be replayed and stamped.
@@ -106,9 +110,9 @@ func TestDrainEventOutboxIntegration(t *testing.T) {
 	if !found {
 		t.Fatalf("expected event %s to be replayed to analytics, got %#v", event.ID, capture.events)
 	}
-	if remaining, err := store.UndeliveredEventOutboxCount(ctx); err != nil {
+	if backlog, err := store.EventAnalyticsBacklog(ctx); err != nil {
 		t.Fatalf("undelivered count after drain: %v", err)
-	} else if remaining != 0 {
-		t.Fatalf("expected no undelivered events after drain, got %d", remaining)
+	} else if backlog.Unprojected != 0 {
+		t.Fatalf("expected no undelivered events after drain, got %d", backlog.Unprojected)
 	}
 }

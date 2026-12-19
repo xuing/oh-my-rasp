@@ -4,36 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
 func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	db, err := sql.Open("clickhouse", dsn)
-	if err != nil {
-		t.Fatalf("open clickhouse: %v", err)
-	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping clickhouse: %v", err)
-	}
-	if err := migrations.Apply(ctx, db, migrations.ClickHouse); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-
+	ctx, db := openAnalyticsDB(t)
 	now := func() time.Time { return time.Date(2026, 5, 31, 13, 0, 0, 0, time.UTC) }
 	analytics := NewAnalytics(db, now)
 	suffix := time.Now().UnixNano()
@@ -114,10 +94,14 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 			OccurredAt: now().Add(3 * time.Second),
 		},
 	}
-	for _, event := range events {
-		if err := analytics.IngestEvent(ctx, event); err != nil {
-			t.Fatalf("ingest %s: %v", event.Type, err)
-		}
+	projected := make([]control.ProjectedEvent, len(events))
+	retractions := make([]control.EventRetraction, len(events))
+	for i, event := range events {
+		projected[i] = control.ProjectedEvent{SecurityEvent: event, Generation: nextGeneration()}
+		retractions[i] = retractionOf(projected[i])
+	}
+	if err := analytics.ProjectEvents(ctx, projected); err != nil {
+		t.Fatalf("project events: %v", err)
 	}
 	if err := analytics.IngestDependency(ctx, control.Dependency{
 		ID:            fmt.Sprintf("dep_ch_%d", suffix),
@@ -154,33 +138,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		t.Fatalf("record overhead: %v", err)
 	}
 
-	attacks, err := analytics.ListEvents(ctx, control.SecurityEventQuery{
-		Type:          "attack",
-		ApplicationID: appID,
-		EnvironmentID: envID,
-		AgentID:       agentID,
-		PolicyID:      policyID,
-		Severity:      "critical",
-		Hook:          "sql",
-		Limit:         1,
-	})
-	if err != nil {
-		t.Fatalf("list attack events: %v", err)
-	}
-	if len(attacks) != 1 || attacks[0].ID != events[0].ID {
-		t.Fatalf("expected filtered attack event %s in %#v", events[0].ID, attacks)
-	}
-	for _, check := range []struct {
-		scope []string
-		want  int
-	}{
-		{[]string{appID, "other"}, 1}, {[]string{"other"}, 0}, {[]string{}, 0},
-	} {
-		rows, err := analytics.ListEvents(ctx, control.SecurityEventQuery{Scope: check.scope, ID: events[0].ID, IncludeDeleted: true, Limit: 1})
-		if err != nil || len(rows) != check.want {
-			t.Fatalf("scoped ID lookup: %v %v", rows, err)
-		}
-	}
+	assertTableHasID(t, ctx, db, "security_events", events[0].ID)
 	overview, err := analytics.EventOverview(ctx)
 	if err != nil {
 		t.Fatalf("overview: %v", err)
@@ -193,7 +151,6 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	assertTableHasID(t, ctx, db, "crash_events", events[3].ID)
 	assertTableHasID(t, ctx, db, "dependency_observations", fmt.Sprintf("dep_ch_%d", suffix))
 	assertDependencyObservationMetadata(t, ctx, db, fmt.Sprintf("dep_ch_%d", suffix))
-
 	overhead, err := analytics.RuleOverhead(ctx, appID, policyID)
 	if err != nil {
 		t.Fatalf("rule overhead: %v", err)
@@ -221,15 +178,20 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	if len(report.PolicyPerformance) != 1 || report.PolicyPerformance[0].PolicyID != policyID || report.PolicyPerformance[0].RuleEvalP95US != 120 {
 		t.Fatalf("unexpected policy observability: %#v", report.PolicyPerformance)
 	}
-}
-
-func containsEvent(events []control.SecurityEvent, id string) bool {
-	for _, event := range events {
-		if event.ID == id {
-			return true
+	if err := analytics.RetractEvents(ctx, retractions); err != nil {
+		t.Fatalf("retract events: %v", err)
+	}
+	for _, table := range []string{"security_events", "hook_events", "performance_events", "crash_events"} {
+		if live := liveRows(t, ctx, db, table, appID); live != 0 {
+			t.Fatalf("expected %s to show no retracted event, %d left", table, live)
+		}
+		if data := dataRows(t, ctx, db, table, appID); data != 0 {
+			t.Fatalf("expected %s to keep no data row of a retracted event, %d left", table, data)
 		}
 	}
-	return false
+	if tombstones := tombstoneRows(t, ctx, db, "security_events", appID); tombstones != uint64(len(events)) {
+		t.Fatalf("expected one tombstone per retracted generation in security_events, got %d", tombstones)
+	}
 }
 
 func assertTableHasID(t *testing.T, ctx context.Context, db *sql.DB, table string, id string) {

@@ -2,9 +2,11 @@ package control
 
 import (
 	"cmp"
+	"slices"
+	"time"
+
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
-	"time"
 )
 
 type Role string
@@ -34,6 +36,24 @@ type User struct {
 	UpdatedAt             time.Time     `json:"updated_at"`
 	DisabledAt            *time.Time    `json:"disabled_at,omitempty"`
 	LastLoginAt           *time.Time    `json:"last_login_at,omitempty"`
+}
+
+// EntitlementScope is the set of applications the user may see; nil is every
+// application. Administrators always see every application.
+func (u User) EntitlementScope() tenancy.Scope {
+	if slices.Contains(u.Roles, RoleAdmin) {
+		return nil
+	}
+	return u.AllowedApplicationIDs
+}
+
+// EventManagerRoles are the roles that may move events to the recycle bin,
+// restore them and purge them (events:manage).
+var EventManagerRoles = []Role{RoleAdmin, RoleSecurityEngineer}
+
+// CanManageEvents reports whether the user holds a role in EventManagerRoles.
+func (u User) CanManageEvents() bool {
+	return slices.ContainsFunc(u.Roles, func(role Role) bool { return slices.Contains(EventManagerRoles, role) })
 }
 
 type UserQuery struct {
@@ -200,40 +220,51 @@ type SecurityEvent struct {
 	Message       string         `json:"message"`
 	OccurredAt    time.Time      `json:"occurred_at"`
 	Attributes    map[string]any `json:"attributes,omitempty"`
-	DeletedAt     *time.Time     `json:"deleted_at,omitempty"`
-	DeletedBy     string         `json:"deleted_by,omitempty"`
+	// ReportedSeverity is the severity exactly as the agent reported it. Only
+	// the ingest edge sets it, which keeps it apart from attributes, which a
+	// producer controls; empty on events stored before it was kept, which
+	// read as their Severity.
+	ReportedSeverity string        `json:"-"`
+	DeletedAt        *time.Time    `json:"deleted_at,omitempty"`
+	DeletedBy        *EventDeleter `json:"-"`
+	// PurgedAt marks a purged event, kept as a tombstone so a replayed batch
+	// cannot recreate it. Stores never return purged events.
+	PurgedAt *time.Time `json:"-"`
+	// Agent is filled by browsing reads; nil when the agent no longer exists.
+	Agent *EventAgent `json:"-"`
+}
+
+// ProjectedEvent is one accepted copy of an event as analytics holds it. The
+// generation identifies the copy: it is assigned once, when the event is
+// accepted, and a replay accepted later is a new generation.
+type ProjectedEvent struct {
+	SecurityEvent
+	Generation int64
+}
+
+// EventRetraction withdraws one generation of a purged event from analytics.
+// It holds the analytics key of the copy, which a purge never clears.
+type EventRetraction struct {
+	Generation    int64
+	ID            string
+	Type          string
+	ApplicationID string
+	EnvironmentID string
+	OccurredAt    time.Time
+}
+
+// EventAnalyticsBacklog is the analytics work a store still owes: events not
+// projected yet, purged events whose retraction analytics has not
+// acknowledged, and of each the rows quarantined after their writes failed
+// alone again and again.
+type EventAnalyticsBacklog struct {
+	Unprojected            int
+	QuarantinedProjections int
+	OutstandingRetractions int
+	QuarantinedRetractions int
 }
 
 const DefaultAgentOfflineTTL = 90 * time.Second
-
-type SecurityEventQuery struct {
-	tenancy.Scope    `json:"-"`
-	ID               string    `json:"-"`
-	Type             string    `json:"type,omitempty"`
-	ApplicationID    string    `json:"application_id,omitempty"`
-	EnvironmentID    string    `json:"environment_id,omitempty"`
-	AgentID          string    `json:"agent_id,omitempty"`
-	PolicyID         string    `json:"policy_id,omitempty"`
-	Severity         string    `json:"severity,omitempty"`
-	Hook             string    `json:"hook,omitempty"`
-	OccurredAfter    time.Time `json:"occurred_after,omitempty"`
-	OccurredBefore   time.Time `json:"occurred_before,omitempty"`
-	Limit            int       `json:"limit,omitempty"`
-	DeletedOnly      bool      `json:"deleted_only,omitempty"`
-	IncludeDeleted   bool      `json:"include_deleted,omitempty"`
-	ExcludeIDs       []string  `json:"-"`
-	CursorOccurredAt time.Time `json:"-"`
-	CursorID         string    `json:"-"`
-}
-
-type EventRecycleBinRequest struct {
-	IDs []string `json:"ids"`
-}
-
-type EventRecycleBinReport struct {
-	IDs   []string `json:"ids"`
-	Count int      `json:"count"`
-}
 
 // Dependency is a package an application reported, observed in one
 // environment (empty when the report could not be attributed to one).

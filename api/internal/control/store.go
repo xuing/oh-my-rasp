@@ -47,11 +47,17 @@ type Store interface {
 	RecordRuleOverhead(ctx context.Context, samples []RuleOverheadSample) error
 	IngestDependency(ctx context.Context, dep Dependency) (Dependency, error)
 	IngestBaselineFinding(ctx context.Context, finding BaselineFinding) (BaselineFinding, error)
-	ListEvents(ctx context.Context, query SecurityEventQuery) ([]SecurityEvent, error)
+	// ListEvents, EventFacets and GetEvent browse events in the caller's
+	// applications (the scope on ctx) and never return purged ones.
+	ListEvents(ctx context.Context, filter EventFilter, after *EventCursor, limit int) (EventPage, error)
+	EventFacets(ctx context.Context, filter EventFilter) (EventFacets, error)
+	GetEvent(ctx context.Context, eventID string) (SecurityEvent, error)
 	EventFreshness(ctx context.Context) (map[string]time.Time, error)
-	SoftDeleteEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
-	RestoreDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
-	PurgeDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
+	// DeleteEvents, RestoreEvents and PurgeEvents return the ids they changed,
+	// in request order; ids already in the requested state are left out.
+	DeleteEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
+	RestoreEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
+	PurgeEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
 	ListDependencies(ctx context.Context, query DependencyQuery) (DependencyPage, error)
 	// StreamDependencies visits every dependency the query selects, in list
 	// order and without paging; an error from visit stops it.
@@ -246,7 +252,11 @@ func normalizeStringList(values []string) []string {
 func (s *MemoryStore) ListAuditLogs(_ context.Context) ([]AuditLog, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	logs := append([]AuditLog(nil), s.auditLogs...)
+	logs := make([]AuditLog, len(s.auditLogs))
+	for i, log := range s.auditLogs {
+		log.Details = cloneEventAttributes(log.Details)
+		logs[i] = log
+	}
 	sort.Slice(logs, func(i, j int) bool { return logs[i].CreatedAt.After(logs[j].CreatedAt) })
 	return logs, nil
 }
@@ -258,13 +268,20 @@ func (s *MemoryStore) RecordAuditLog(_ context.Context, actorID string, action s
 	return nil
 }
 
+// audit records an entry with its details as Postgres keeps them, through
+// JSON, so the record shares nothing with the caller and reads back alike in
+// both stores.
 func (s *MemoryStore) audit(actorID string, action string, resource string, details map[string]any) {
+	recorded, err := canonicalEventAttributes(details)
+	if err != nil {
+		recorded = map[string]any{}
+	}
 	s.auditLogs = append(s.auditLogs, AuditLog{
 		ID:        newID("aud"),
 		ActorID:   actorID,
 		Action:    action,
 		Resource:  resource,
-		Details:   details,
+		Details:   recorded,
 		CreatedAt: s.now(),
 	})
 }

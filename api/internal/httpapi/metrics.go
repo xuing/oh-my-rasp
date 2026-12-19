@@ -26,10 +26,10 @@ type metricsRecorder struct {
 	renderGroup  singleflight.Group
 }
 
-// eventOutboxBacklogCounter is implemented by stores that expose an
-// undelivered-events count so /metrics can surface analytics delivery backlog.
-type eventOutboxBacklogCounter interface {
-	UndeliveredEventOutboxCount(ctx context.Context) (int, error)
+// eventAnalyticsBacklogCounter is implemented by stores that count the
+// analytics work they owe, so /metrics can surface it.
+type eventAnalyticsBacklogCounter interface {
+	EventAnalyticsBacklog(ctx context.Context) (control.EventAnalyticsBacklog, error)
 }
 
 func newMetricsRecorder() *metricsRecorder {
@@ -149,13 +149,18 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 		renderObservabilityMetrics(b, report)
 	}
 
-	if counter, ok := store.(eventOutboxBacklogCounter); ok && scope == nil {
-		writeMetricHeader(b, "ohmyrasp_event_outbox_undelivered", "Events awaiting delivery to ClickHouse analytics", "gauge")
+	if counter, ok := store.(eventAnalyticsBacklogCounter); ok && scope == nil {
 		scrapeErrors["event_outbox"] = 0
-		if backlog, err := counter.UndeliveredEventOutboxCount(ctx); err != nil {
+		if backlog, err := counter.EventAnalyticsBacklog(ctx); err != nil {
 			scrapeErrors["event_outbox"] = 1
 		} else {
-			writeMetric(b, "ohmyrasp_event_outbox_undelivered", nil, float64(backlog))
+			writeMetricHeader(b, "ohmyrasp_event_outbox_undelivered", "Events awaiting delivery to ClickHouse analytics", "gauge")
+			writeMetric(b, "ohmyrasp_event_outbox_undelivered", nil, float64(backlog.Unprojected))
+			writeMetricHeader(b, "ohmyrasp_event_retractions_outstanding", "Purged events whose retraction from ClickHouse analytics is not acknowledged yet", "gauge")
+			writeMetric(b, "ohmyrasp_event_retractions_outstanding", nil, float64(backlog.OutstandingRetractions))
+			writeMetricHeader(b, "ohmyrasp_event_analytics_quarantined", "Event rows whose analytics write failed alone repeatedly; retried alone at the longest delay", "gauge")
+			writeMetric(b, "ohmyrasp_event_analytics_quarantined", labels{"work": "projection"}, float64(backlog.QuarantinedProjections))
+			writeMetric(b, "ohmyrasp_event_analytics_quarantined", labels{"work": "retraction"}, float64(backlog.QuarantinedRetractions))
 		}
 	}
 
