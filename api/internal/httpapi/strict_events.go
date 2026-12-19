@@ -220,7 +220,6 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		out.DeletedBy = &generated.Actor{
 			Kind:  generated.ActorKindUser,
 			Id:    presentString(event.DeletedBy.UserID),
-			Name:  presentString(event.DeletedBy.Name),
 			Email: presentString(event.DeletedBy.Email),
 		}
 	}

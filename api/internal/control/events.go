@@ -128,11 +128,11 @@ func (a EventAgent) DisplayName() string {
 	return a.ID
 }
 
-// EventDeleter is the user who moved an event to the recycle bin. UserID is
-// empty once that user is deleted; Email is their current one, or the one
-// captured when they deleted the event.
+// EventDeleter is the user who moved an event to the recycle bin, as recorded
+// then: their id and email, which neither a rename nor the user's deletion
+// changes.
 type EventDeleter struct {
-	UserID, Name, Email string
+	UserID, Email string
 }
 
 // EventFilter selects events to browse. Values of one list match any of them;

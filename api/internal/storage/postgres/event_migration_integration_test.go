@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
@@ -115,5 +116,30 @@ func TestPostgresUpgradeReprojectsEveryStoredEvent(t *testing.T) {
 	}
 	if _, err := inst.db.ExecContext(ctx, `UPDATE event_ingest_outbox SET generation = 1 WHERE id = $1`, ids[0]); err == nil {
 		t.Fatal("expected a generation to be immutable")
+	}
+}
+
+// An event recycled before the upgrade keeps its deleter's id and gains the
+// email the user had then, and neither changes when the user is renamed or
+// deleted afterwards.
+func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
+	ctx := t.Context()
+	inst := openInstallationBeforeEvents(t)
+	operator, err := inst.store.CreateUser(ctx, inst.adminID, control.User{Email: "early@example.test", Name: "Early", Roles: []control.Role{control.RoleSecurityEngineer}}, "operator-password-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.insertEvent(t, "evt_recycled_before", `deleted_at = now(), deleted_by = $2`, operator.ID)
+	inst.upgrade(t)
+	store := NewStore(inst.db, time.Now)
+	if _, err := store.UpdateUser(ctx, inst.adminID, operator.ID, control.User{Name: "Renamed", Roles: operator.Roles}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	if _, err := inst.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, operator.ID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+	event, err := store.GetEvent(ctx, "evt_recycled_before")
+	if err != nil || event.DeletedBy == nil || *event.DeletedBy != (control.EventDeleter{UserID: operator.ID, Email: "early@example.test"}) {
+		t.Fatalf("expected the deleter recorded as they were, got %#v (%v)", event.DeletedBy, err)
 	}
 }

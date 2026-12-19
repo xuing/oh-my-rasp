@@ -24,13 +24,16 @@ CREATE INDEX IF NOT EXISTS idx_event_ingest_outbox_projection
 	ON event_ingest_outbox (ingested_at ASC, id)
 	WHERE projected_at IS NULL AND purged_at IS NULL;
 
--- An event recycled before this column existed names its deleter only through
--- deleted_by, which becomes NULL when that user is deleted; take the email now,
--- while the user still exists.
+-- Who recycled an event is recorded as they were then: their user id and
+-- email, with no link to the user, so renaming or deleting the user changes
+-- neither. An event recycled before this migration names its deleter only
+-- through deleted_by; take the email while the user still exists.
 UPDATE event_ingest_outbox e
 SET deleted_by_email = u.email::text
 FROM users u
 WHERE e.deleted_by = u.id AND e.deleted_at IS NOT NULL AND e.deleted_by_email IS NULL;
+
+ALTER TABLE event_ingest_outbox DROP CONSTRAINT IF EXISTS event_ingest_outbox_deleted_by_fkey;
 
 CREATE INDEX IF NOT EXISTS idx_event_ingest_outbox_browse
 	ON event_ingest_outbox (application_id, occurred_at DESC, id COLLATE "C" DESC)

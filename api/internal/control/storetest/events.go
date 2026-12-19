@@ -679,3 +679,24 @@ func EventsKeepTheSeverityTheAgentReported(t *testing.T, store control.Store, ac
 		t.Fatalf("expected fatal to count as critical and Warning as medium, got %+v (%v)", facets, err)
 	}
 }
+
+// EventDeletersAreRecordedAsTheyWere checks that an event in the recycle bin
+// names the user who put it there by the id and email recorded then, which a
+// later change to the user does not alter.
+func EventDeletersAreRecordedAsTheyWere(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	source := newEventSource(t, store, actorID)
+	event := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "recorded"})
+	operator := scopedOperator(t, store, actorID, "recorder", source.app.ID)
+	if changed, err := store.DeleteEvents(ctx, operator.ID, []string{event.ID}); err != nil || len(changed) != 1 {
+		t.Fatalf("recycle: %v (%v)", changed, err)
+	}
+	if _, err := store.UpdateUser(ctx, actorID, operator.ID, control.User{Name: "Renamed", Roles: operator.Roles, AllowedApplicationIDs: operator.AllowedApplicationIDs}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	got, err := store.GetEvent(ctx, event.ID)
+	if err != nil || got.DeletedBy == nil || *got.DeletedBy != (control.EventDeleter{UserID: operator.ID, Email: operator.Email}) {
+		t.Fatalf("expected the deleter recorded as %s <%s>, got %#v (%v)", operator.ID, operator.Email, got.DeletedBy, err)
+	}
+}

@@ -3,11 +3,9 @@ package postgres
 import (
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
 // createOperator creates a user who is not an administrator, entitled to the
@@ -115,8 +113,8 @@ func TestPostgresBatchRefusedWhenAnApplicationIsDeletedUnderIt(t *testing.T) {
 }
 
 // Deleting a user while that user's batch of events is in flight neither
-// deadlocks nor loses the deleter's email: the batch locks the user before
-// the events, so the deletion waits for it.
+// deadlocks nor changes who the events name as their deleter: the batch locks
+// the user before the events, so the deletion waits for it.
 func TestPostgresUserDeletionDuringABatchDoesNotDeadlock(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
@@ -156,8 +154,8 @@ func TestPostgresUserDeletionDuringABatchDoesNotDeadlock(t *testing.T) {
 		if err := store.db.QueryRowContext(ctx, `SELECT deleted_by, COALESCE(deleted_by_email, '') FROM event_ingest_outbox WHERE id = $1`, id).Scan(&by, &email); err != nil {
 			t.Fatal(err)
 		}
-		if by != nil || email != operator.Email {
-			t.Fatalf("expected %s to name the deleter by email only, got user %v email %q", id, by, email)
+		if by == nil || *by != operator.ID || email != operator.Email {
+			t.Fatalf("expected %s to keep the deleter's id and email, got user %v email %q", id, by, email)
 		}
 	}
 }
@@ -194,43 +192,6 @@ func TestPostgresOutboxCompletionLocksEventsInIdOrder(t *testing.T) {
 	holder.commit(t)
 	if err := completing.wait(t); err != nil {
 		t.Fatalf("completion: %v", err)
-	}
-}
-
-// Events recycled before deleted_by_email existed get it from the user the
-// migration finds them under, so deleting that user afterwards leaves the
-// deleter named.
-func TestPostgresMigrationBackfillsTheEmailOfDeletersBeforeTheyAreDeleted(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	store := r.plain
-	operator := createOperator(t, store, r.adminID, "early")
-	id := r.fixture.ingest(t, store, "recycled before")
-	if _, err := store.DeleteEvents(ctx, operator.ID, []string{id}); err != nil {
-		t.Fatal(err)
-	}
-	// Rebuild an installation from before the column: it knew the deleter
-	// only through deleted_by.
-	if _, err := store.db.ExecContext(ctx, `UPDATE event_ingest_outbox SET deleted_by_email = NULL WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	all, err := migrations.List(migrations.Postgres)
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(all, func(m migrations.Migration) bool { return strings.Contains(m.Name, "browse_and_purge_events") })
-	if i < 0 {
-		t.Fatal("events migration not found")
-	}
-	if _, err := store.db.ExecContext(ctx, all[i].SQL); err != nil {
-		t.Fatalf("run the migration: %v", err)
-	}
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, operator.ID); err != nil {
-		t.Fatal(err)
-	}
-	event, err := store.GetEvent(ctx, id)
-	if err != nil || event.DeletedBy == nil || event.DeletedBy.UserID != "" || event.DeletedBy.Email != operator.Email {
-		t.Fatalf("expected the deleter named by email after their deletion, got %#v (%v)", event.DeletedBy, err)
 	}
 }
 

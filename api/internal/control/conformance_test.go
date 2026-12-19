@@ -40,6 +40,10 @@ func TestMemoryStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
 	storetest.PurgedEventsStayPurgedOnReplay(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
+func TestMemoryStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
+	storetest.EventDeletersAreRecordedAsTheyWere(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
 func TestMemoryStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
 	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, control.NewMemoryStore(time.Now), "usr_admin")
 }

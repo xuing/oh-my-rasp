@@ -252,20 +252,11 @@ func (s *MemoryStore) GetEvent(ctx context.Context, eventID string) (SecurityEve
 }
 
 // browsedEvent adds what browsing shows beside the stored event: the
-// reporting agent and the current name of the user who deleted it.
+// reporting agent.
 func (s *MemoryStore) browsedEvent(event SecurityEvent) SecurityEvent {
 	event = cloneEvent(event)
 	if agent, ok := s.agents[event.AgentID]; ok {
 		event.Agent = &EventAgent{ID: agent.ID, Hostname: agent.Hostname, Alias: agent.Alias}
-	}
-	if event.DeletedBy != nil {
-		deleter := *event.DeletedBy
-		if user, ok := s.users[deleter.UserID]; ok {
-			deleter.Name, deleter.Email = user.Name, user.Email
-		} else {
-			deleter.UserID = ""
-		}
-		event.DeletedBy = &deleter
 	}
 	return event
 }
