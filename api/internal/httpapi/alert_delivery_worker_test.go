@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,6 +86,9 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 	if delivery.Status != "delivered" || delivery.Attempts != 1 || delivery.DeliveredAt == nil || delivery.LastError != "" {
 		t.Fatalf("expected delivered webhook delivery, got %#v", delivery)
+	}
+	if received["id"] != delivery.ID {
+		t.Fatalf("the webhook payload names the stored delivery %s: %#v", delivery.ID, received)
 	}
 }
 
@@ -333,7 +337,14 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	})
 
 	var transientCalls atomic.Int32
+	sentIDs := map[string][]string{}
 	flakyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		id, _ := payload["id"].(string)
+		mu.Lock()
+		sentIDs[r.URL.Path] = append(sentIDs[r.URL.Path], id)
+		mu.Unlock()
 		if r.URL.Path == "/bad-request" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -435,6 +446,14 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	}
 	if transientCalls.Load() != 5 {
 		t.Fatalf("expected 5 total HTTP attempts for 503 target, got %d", transientCalls.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := slices.Repeat([]string{tr.ID}, 5); !slices.Equal(sentIDs["/flaky"], want) {
+		t.Fatalf("every attempt names the stored delivery %s: %v", tr.ID, sentIDs["/flaky"])
+	}
+	if want := []string{perm.ID}; !slices.Equal(sentIDs["/bad-request"], want) {
+		t.Fatalf("the permanent failure names the stored delivery %s: %v", perm.ID, sentIDs["/bad-request"])
 	}
 }
 
@@ -568,9 +587,16 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		EnvironmentKind:   "production",
 	})
 	var calls atomic.Int32
+	var sentIDs []string
 	firstStarted := make(chan struct{})
 	unblockFirst := make(chan struct{})
-	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		id, _ := payload["id"].(string)
+		mu.Lock()
+		sentIDs = append(sentIDs, id)
+		mu.Unlock()
 		if calls.Add(1) == 1 {
 			close(firstStarted)
 			<-unblockFirst
@@ -647,6 +673,11 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 	if delivery.Status != "delivered" || delivery.Attempts != 1 || delivery.LastError != "" {
 		t.Fatalf("expected worker B's delivered status preserved, got %#v", delivery)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{delivery.ID, delivery.ID}; !slices.Equal(sentIDs, want) {
+		t.Fatalf("the stale send and the reclaimed one both name the stored delivery %s: %v", delivery.ID, sentIDs)
 	}
 }
 
