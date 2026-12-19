@@ -39,7 +39,7 @@ func (s *MemoryStore) Overview(_ context.Context, query OverviewQuery) (Overview
 	defer s.mu.RUnlock()
 	tally := NewOverviewTally(query.Window)
 	for _, event := range s.events {
-		if !query.Scope.Matches(event.ApplicationID, query.ApplicationID) ||
+		if event.PurgedAt != nil || !query.Scope.Matches(event.ApplicationID, query.ApplicationID) ||
 			(query.EnvironmentID != "" && query.EnvironmentID != event.EnvironmentID) {
 			continue
 		}
@@ -71,7 +71,7 @@ func (s *MemoryStore) EventTotals(_ context.Context, scope tenancy.Scope) (Event
 		}
 	}
 	for _, event := range s.events {
-		if scope.Allows(event.ApplicationID) {
+		if event.PurgedAt == nil && scope.Allows(event.ApplicationID) {
 			totals.ByType[event.Type]++
 			totals.BySeverity[event.Severity]++
 		}
@@ -105,7 +105,7 @@ func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery)
 	agents := map[string]*performanceAccumulator{}
 	policies := map[string]*performanceAccumulator{}
 	for _, event := range s.events {
-		if !query.matches(event.ApplicationID, event.EnvironmentID, event.OccurredAt) {
+		if event.PurgedAt != nil || !query.matches(event.ApplicationID, event.EnvironmentID, event.OccurredAt) {
 			continue
 		}
 		if _, ok := event.Attributes["latency_us"]; ok {

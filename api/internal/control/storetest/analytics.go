@@ -1,12 +1,14 @@
 package storetest
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // OverviewCounts runs one set of attacks, errors and recycle-bin events through
@@ -190,6 +192,77 @@ func OverviewFoldsSpellings(t *testing.T, store control.Store, actorID string) (
 	if !reflect.DeepEqual(overview.AttacksByAlgorithm, wantAlgorithms) {
 		t.Errorf("algorithms:\nwant %+v\ngot  %+v", wantAlgorithms, overview.AttacksByAlgorithm)
 	}
+	return app.ID
+}
+
+// OverviewCountsEventsUntilTheyArePurged follows an attack and a
+// performance sample through the recycle bin: the overview, the event totals
+// and, where the store serves them, detection latency and agent overhead count
+// them while they are live, recycled, restored and recycled again, and stop
+// once they are purged.
+func OverviewCountsEventsUntilTheyArePurged(t *testing.T, store control.Store, actorID string) (applicationID string) {
+	t.Helper()
+	ctx := t.Context()
+	app, prod, window := overviewApplication(t, store, actorID, "Lifecycle")
+	var ids []string
+	for _, event := range []control.SecurityEvent{
+		{Type: "attack", Severity: "high", Hook: "sql", Algorithm: "sql_userinput", Attributes: map[string]any{"action": "block", "latency_us": 640}},
+		{Type: "performance", Severity: "low", AgentID: "agt_lifecycle", Attributes: map[string]any{"cpu_overhead_pct": 2.5}},
+	} {
+		event.ApplicationID, event.EnvironmentID, event.Message, event.OccurredAt = app.ID, prod.ID, "m", window.From.Add(time.Minute)
+		ingested, err := store.IngestEvent(ctx, event)
+		if err != nil {
+			t.Fatalf("ingest %s: %v", event.Type, err)
+		}
+		ids = append(ids, ingested.ID)
+	}
+	counted := func(stage string, want int) {
+		t.Helper()
+		overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, Window: window})
+		if err != nil {
+			t.Fatalf("%s: overview: %v", stage, err)
+		}
+		trend := 0
+		for _, point := range overview.AttackTrend {
+			trend += point.Total
+		}
+		if overview.Attacks != (control.AttackCounts{Total: want, Blocked: want}) || trend != want ||
+			overview.AttacksBySeverity != (control.SeverityCounts{High: want}) || len(overview.AttacksByHook) != want || len(overview.AttacksByAlgorithm) != want {
+			t.Errorf("%s: expected the overview to count %d attack, got %+v", stage, want, overview)
+		}
+		totals, err := store.EventTotals(ctx, tenancy.Scope{app.ID})
+		if err != nil {
+			t.Fatalf("%s: totals: %v", stage, err)
+		}
+		if totals.ByType["attack"] != want || totals.ByType["performance"] != want || totals.BySeverity["high"] != want || totals.BySeverity["low"] != want {
+			t.Errorf("%s: expected the totals to count %d of each event, got %+v", stage, want, totals)
+		}
+		report, err := store.Observability(ctx, control.ObservabilityQuery{ApplicationID: app.ID, From: window.From, To: window.To})
+		if err != nil {
+			t.Fatalf("%s: observability: %v", stage, err)
+		}
+		if report.DetectionLatency.Available && len(report.DetectionLatency.Items) != want {
+			t.Errorf("%s: expected %d detection latency rows, got %+v", stage, want, report.DetectionLatency.Items)
+		}
+		if report.AgentOverhead.Available && len(report.AgentOverhead.Items) != want {
+			t.Errorf("%s: expected %d agent overhead rows, got %+v", stage, want, report.AgentOverhead.Items)
+		}
+	}
+	step := func(name string, batch func(context.Context, string, []string) ([]string, error)) {
+		t.Helper()
+		if changed, err := batch(ctx, actorID, ids); err != nil || len(changed) != len(ids) {
+			t.Fatalf("%s: %v, %v", name, changed, err)
+		}
+	}
+	counted("live", 1)
+	step("recycle", store.DeleteEvents)
+	counted("recycled", 1)
+	step("restore", store.RestoreEvents)
+	counted("restored", 1)
+	step("recycle again", store.DeleteEvents)
+	counted("recycled again", 1)
+	step("purge", store.PurgeEvents)
+	counted("purged", 0)
 	return app.ID
 }
 

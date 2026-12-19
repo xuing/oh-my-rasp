@@ -32,6 +32,7 @@ func (a *argList) where(query control.OverviewQuery, conditions ...string) strin
 	if query.EnvironmentID != "" {
 		clauses = append(clauses, "environment_id = "+a.add(query.EnvironmentID))
 	}
+	clauses = append(clauses, "purged_at IS NULL")
 	return " WHERE " + strings.Join(append(clauses, conditions...), " AND ")
 }
 
@@ -206,11 +207,8 @@ func (s *Store) EventTotals(ctx context.Context, scope tenancy.Scope) (control.E
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM applications WHERE `+strings.Join(appFilters, " AND "), appArgs...).Scan(&totals.ApplicationCount); err != nil {
 		return control.EventTotals{}, err
 	}
-	filters, args := scope.PostgreSQL("application_id", nil, nil)
-	where := ""
-	if len(filters) > 0 {
-		where = " WHERE " + strings.Join(filters, " AND ")
-	}
+	filters, args := scope.PostgreSQL("application_id", []string{"purged_at IS NULL"}, nil)
+	where := " WHERE " + strings.Join(filters, " AND ")
 	if err := scanCounts(ctx, s.db, `SELECT type, COUNT(*) FROM event_ingest_outbox`+where+` GROUP BY type`, totals.ByType, args...); err != nil {
 		return control.EventTotals{}, err
 	}

@@ -243,13 +243,22 @@ func withOutboxCleanup(t *testing.T, store *Store, scenario func() (applicationI
 	t.Helper()
 	var applicationID string
 	t.Cleanup(func() {
-		for _, statement := range []string{`DELETE FROM alert_deliveries WHERE application_id = $1`, `DELETE FROM event_ingest_outbox WHERE application_id = $1`} {
+		for _, statement := range []string{
+			`DELETE FROM alert_deliveries WHERE application_id = $1`,
+			`DELETE FROM event_retractions WHERE application_id = $1`,
+			`DELETE FROM event_ingest_outbox WHERE application_id = $1`,
+		} {
 			if _, err := store.db.ExecContext(context.Background(), statement, applicationID); err != nil {
 				t.Errorf("clean up: %v", err)
 			}
 		}
 	})
 	applicationID = scenario()
+}
+
+func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	withOutboxCleanup(t, store, func() string { return storetest.OverviewCountsEventsUntilTheyArePurged(t, store, adminID) })
 }
 
 func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {

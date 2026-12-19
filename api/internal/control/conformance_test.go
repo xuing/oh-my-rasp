@@ -262,6 +262,10 @@ func TestMemoryStoreOverviewCounts(t *testing.T) {
 	storetest.OverviewCounts(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
+func TestMemoryStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
+	storetest.OverviewCountsEventsUntilTheyArePurged(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
 func TestMemoryStoreOverviewFoldsSpellings(t *testing.T) {
 	storetest.OverviewFoldsSpellings(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
