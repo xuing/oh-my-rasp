@@ -81,6 +81,36 @@ pub(super) struct PolicyRef {
     pub(super) version: i64,
 }
 
+/// What a policy document says about itself. The identity of an installed policy is read from
+/// the document that was written, not from the heartbeat that preceded the pull: an assignment
+/// can change in between.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DocumentPolicy {
+    /// `status: "empty"`: the control plane assigns this agent nothing.
+    Empty,
+    /// The document carries `policy_id` and `version`.
+    Named(PolicyRef),
+    /// No usable `policy_id` (a control plane that predates it): the assignment the heartbeat
+    /// reported is the only identity there is.
+    Unnamed,
+}
+
+pub(super) fn document_policy(text: &str) -> DocumentPolicy {
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(text) else {
+        return DocumentPolicy::Unnamed;
+    };
+    if doc["status"].as_str() == Some("empty") {
+        return DocumentPolicy::Empty;
+    }
+    match (doc["policy_id"].as_str(), doc["version"].as_i64()) {
+        (Some(id), Some(version)) if !id.is_empty() => DocumentPolicy::Named(PolicyRef {
+            id: Some(id.to_string()),
+            version,
+        }),
+        _ => DocumentPolicy::Unnamed,
+    }
+}
+
 /// The policy to report upstream. With a control file to write, that is the one last written to
 /// it successfully (`installed`, nothing when none is known), whatever the cloud assigns: an
 /// assignment the daemon refused, or could not pull, is not applied, and whether a refusal is
@@ -167,19 +197,32 @@ impl ControlHeartbeatTask {
                 "reusing persisted agent identity"
             );
             self.identity.agent_id = saved.agent_id.clone();
-            let control_has_policy = self
+            let control_document = self
                 .controller
                 .as_ref()
-                .is_none_or(|c| c.snapshot().policy.is_some());
-            if control_has_policy
-                && (saved.installed_policy_id.is_some() || saved.installed_policy_version > 0)
-            {
-                self.installed_policy = Some(PolicyRef {
-                    id: saved.installed_policy_id.clone(),
-                    version: saved.installed_policy_version,
-                });
-                self.identity.policy_id = saved.installed_policy_id.clone();
-                self.identity.policy_version = saved.installed_policy_version;
+                .and_then(|c| c.snapshot().policy)
+                .map(|text| document_policy(&text));
+            let control_has_policy = self.controller.is_none() || control_document.is_some();
+            // The document in the control file knows what it is; the persisted identity only
+            // remembers what an earlier run believed.
+            let installed = match control_document {
+                Some(DocumentPolicy::Named(named)) => Some(named),
+                Some(DocumentPolicy::Empty) => None,
+                _ if control_has_policy
+                    && (saved.installed_policy_id.is_some()
+                        || saved.installed_policy_version > 0) =>
+                {
+                    Some(PolicyRef {
+                        id: saved.installed_policy_id.clone(),
+                        version: saved.installed_policy_version,
+                    })
+                }
+                _ => None,
+            };
+            if let Some(installed) = installed {
+                self.identity.policy_id = installed.id.clone();
+                self.identity.policy_version = installed.version;
+                self.installed_policy = Some(installed);
             }
             self.status.update(|s| {
                 s.registered = true;
@@ -482,17 +525,20 @@ impl ControlHeartbeatTask {
         }
         match self.client.pull_policy(&self.identity.agent_id).await {
             Ok(policy) => {
-                let has_policy = policy.is_some();
-                let assignment = assigned
-                    .id
+                let installed = match policy.as_deref().map(document_policy) {
+                    None | Some(DocumentPolicy::Empty) => None,
+                    Some(DocumentPolicy::Named(named)) => Some(named),
+                    Some(DocumentPolicy::Unnamed) => Some(assigned.clone()),
+                };
+                let assignment = installed
                     .as_ref()
-                    .map(|id| format!("{id}@{}", assigned.version));
+                    .and_then(|p| p.id.as_ref().map(|id| format!("{id}@{}", p.version)));
                 match controller.set_policy_assigned(policy, assignment.as_deref()) {
                     Ok(changed) => {
                         if changed {
                             tracing::info!("distributed updated policy to the control file");
                         }
-                        self.installed_policy = has_policy.then(|| assigned.clone());
+                        self.installed_policy = installed;
                     }
                     Err(err)
                         if err
