@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 type Server struct {
@@ -136,11 +138,11 @@ const (
 	appSecretHeader = "X-OhMyRasp-App-Secret"
 )
 
-// agentBodyLimits caps the bodies agents fill in batches, before they are
-// decoded.
+// agentBodyLimits caps, by operation, the bodies agents fill in batches,
+// before they are decoded.
 var agentBodyLimits = map[string]int64{
-	"/api/v1/events/batch":            2 << 20,
-	"/api/v1/telemetry/rule-overhead": 2 << 20,
+	"IngestEventBatch":   2 << 20,
+	"IngestRuleOverhead": 2 << 20,
 }
 
 // Routes serves the contract: the router generated from api/openapi.yaml binds
@@ -157,60 +159,59 @@ func (s *Server) Routes() http.Handler {
 	return router
 }
 
-// edge runs a route's transport checks once chi has matched it and before the
-// generated router binds its parameters. Probes pass untouched; everything
-// else is rate limited by client IP; every /api/v1 operation except sign-in
-// authenticates first, so a caller without credentials learns nothing about
-// which parameters would have been accepted.
+// edge runs a route's transport checks before the generated router binds its
+// parameters. chi builds a route's inline middleware once, when the generated
+// router registers the route with its endpoint as next, so the edge learns the
+// route's operation there and takes its checks from the registry. Probes pass
+// untouched; everything else is rate limited by client IP; every operation
+// that serves an agent or a user authenticates that kind of caller first, so
+// a caller without its credentials learns nothing about which parameters, or
+// which agents, would have been accepted.
 func (s *Server) edge(next http.Handler) http.Handler {
-	public := s.limitByClientIP(next)
-	metrics := s.limitByClientIP(s.authorizeMetrics(next))
-	login := s.limitByClientIP(s.throttleLogin(next.ServeHTTP))
-	api := s.limitByClientIP(s.authenticate(next))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch pattern := chi.RouteContext(r.Context()).RoutePattern(); {
-		case pattern == "/healthz" || pattern == "/readyz":
-			next.ServeHTTP(w, r)
-		case pattern == "/metrics":
-			metrics.ServeHTTP(w, r)
-		case pattern == loginPath:
-			login.ServeHTTP(w, r)
-		case strings.HasPrefix(pattern, "/api/v1/"):
-			api.ServeHTTP(w, r)
-		default:
-			public.ServeHTTP(w, r)
+	name := operationName(next)
+	op, known := operations[name]
+	switch {
+	case name == "GetHealth" || name == "GetReadiness":
+		return next
+	case name == "GetMetrics":
+		return s.limitByClientIP(s.authorizeMetrics(next))
+	case name == "Login":
+		return s.limitByClientIP(s.throttleLogin(next.ServeHTTP))
+	case known && op.principal == principalPublic:
+		return s.limitByClientIP(next)
+	case known && op.principal == principalAgent:
+		if limit, ok := agentBodyLimits[name]; ok {
+			next = maxBodyBytes(limit)(next)
 		}
-	})
-}
-
-// authenticate identifies the caller of an /api/v1 operation. A request that
-// names an application is an agent or daemon proving itself with the
-// application secret; any other needs a user's session token. Which kind of
-// caller an operation serves is the operation registry's decision.
-func (s *Server) authenticate(next http.Handler) http.Handler {
-	agent := s.authenticateAgent(s.limitAuthenticatedAgent(limitAgentBody(next)))
-	user := s.authenticateUser(s.limitAuthenticatedUser(next))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(appIDHeader) != "" {
-			agent.ServeHTTP(w, r)
-			return
-		}
-		user.ServeHTTP(w, r)
-	})
-}
-
-func limitAgentBody(next http.Handler) http.Handler {
-	limited := make(map[string]http.Handler, len(agentBodyLimits))
-	for pattern, limit := range agentBodyLimits {
-		limited[pattern] = maxBodyBytes(limit)(next)
+		return s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(next)))
+	default:
+		// A user operation, or one the registry does not know, which
+		// authorize then refuses.
+		return s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(next)))
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if handler, ok := limited[chi.RouteContext(r.Context()).RoutePattern()]; ok {
-			handler.ServeHTTP(w, r)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+}
+
+// wrapperMethodPrefix starts the function name of every generated endpoint,
+// a method value of generated.ServerInterfaceWrapper.
+var wrapperMethodPrefix = reflect.TypeFor[generated.ServerInterfaceWrapper]().PkgPath() + ".(*ServerInterfaceWrapper)."
+
+// operationName names the operation a generated endpoint serves: the method
+// of generated.ServerInterfaceWrapper it calls is named after the operation.
+// Anything else names no operation.
+func operationName(endpoint http.Handler) string {
+	handler, ok := endpoint.(http.HandlerFunc)
+	if !ok {
+		return ""
+	}
+	function := runtime.FuncForPC(reflect.ValueOf(handler).Pointer())
+	if function == nil {
+		return ""
+	}
+	method, ok := strings.CutPrefix(function.Name(), wrapperMethodPrefix)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSuffix(method, "-fm")
 }
 
 func (s *Server) limitByClientIP(next http.Handler) http.Handler {
@@ -363,11 +364,13 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 	})
 }
 
-// authenticateUser resolves the session token to its user.
+// authenticateUser resolves the session token to its user. Agent credentials
+// authenticate agent operations only: a request carrying them is refused
+// before anything is looked up, whatever else it carries.
 func (s *Server) authenticateUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := bearerToken(r)
-		if token == "" {
+		if token == "" || r.Header.Get(appIDHeader) != "" || r.Header.Get(appSecretHeader) != "" {
 			s.writeError(w, control.ErrUnauthorized)
 			return
 		}

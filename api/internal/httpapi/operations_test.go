@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/go-chi/chi/v5"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -92,21 +94,65 @@ func TestMeReportsTheCallersAccessAndCapabilities(t *testing.T) {
 	}
 }
 
-func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
-	client := newTestClient(t)
-	token := client.login(t)
+// lookupCounter counts the store lookups that authenticate a caller.
+type lookupCounter struct {
+	control.Store
+	lookups atomic.Int32
+}
 
-	// Agent credentials authenticate as an agent even beside a session token.
+func (c *lookupCounter) AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) error {
+	c.lookups.Add(1)
+	return c.Store.AuthorizeAgent(ctx, appID, appSecret, environmentID, agentID)
+}
+
+func (c *lookupCounter) UserForToken(ctx context.Context, token string) (control.User, error) {
+	c.lookups.Add(1)
+	return c.Store.UserForToken(ctx, token)
+}
+
+// Agent credentials authenticate agent operations only, and agent operations
+// need them. A console operation refuses agent credentials before looking
+// anything up, so the answer is the same whichever agent the path names; an
+// agent operation refuses a session before binding its parameters.
+func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
+	counter := &lookupCounter{Store: testMemoryStore(time.Now)}
+	client := newTestClientWithServer(t, NewServer(counter, discardLogger()))
+	token := client.login(t)
+	own := client.registerAgent(t, defaultAppHeaders(), "env_default", "own-1")
+	app, envID := client.createApplication(t, "Private reports")
+	foreign := client.registerAgent(t, appHeaders(app.ID, app.Secret), envID, "foreign-1")
+	unauthorized := map[string]any{"error": "unauthorized", "message": "Authentication is required."}
+
+	counter.lookups.Store(0)
 	for _, headers := range []map[string]string{
 		defaultAppHeaders(),
+		appHeaders("app_default", "wrong-secret"),
+		{"X-OhMyRasp-App-Secret": "dev-app-secret"},
 		{"X-OhMyRasp-App-ID": "app_default", "X-OhMyRasp-App-Secret": "dev-app-secret", "Authorization": "Bearer " + token},
 	} {
-		rec := client.raw(t, http.MethodGet, "/api/v1/me", "", headers, nil)
-		assertErrorBody(t, rec, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
+		for _, path := range []string{"/api/v1/me", "/api/v1/agents/" + own, "/api/v1/agents/" + foreign, "/api/v1/agents/agt_missing"} {
+			assertErrorBody(t, client.raw(t, http.MethodGet, path, "", headers, nil), http.StatusUnauthorized, unauthorized)
+		}
+	}
+	if n := counter.lookups.Load(); n != 0 {
+		t.Fatalf("expected agent credentials on console operations to be refused before any lookup, got %d lookups", n)
 	}
 
-	// A session never reaches an agent operation: over HTTP it lacks the
-	// required application headers, and the registry refuses it regardless.
+	for _, tc := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, "/api/v1/agents/" + own + "/policy", nil},
+		{http.MethodGet, "/api/v1/agents/agt_any/policy", nil},
+		{http.MethodPost, "/api/v1/agents/" + own + "/heartbeat", map[string]any{"status": "online"}},
+		{http.MethodPost, "/api/v1/agents/register", map[string]any{}},
+		{http.MethodPost, "/api/v1/events/batch", map[string]any{}},
+		{http.MethodPost, "/api/v1/dependencies", map[string]any{}},
+	} {
+		assertErrorBody(t, client.raw(t, tc.method, tc.path, token, nil, tc.body), http.StatusUnauthorized, unauthorized)
+	}
+
+	// Behind the edge, the registry refuses a user on an agent operation too.
 	server := NewServer(testMemoryStore(time.Now), discardLogger())
 	reached := false
 	next := func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
@@ -121,8 +167,29 @@ func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
 			t.Fatalf("%s: expected a user to be refused before the handler, got %v (reached=%v)", name, err, reached)
 		}
 	}
-	if rec := client.raw(t, http.MethodGet, "/api/v1/agents/agt_any/policy", token, nil, nil); rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected a session without application headers to be refused, got %d: %s", rec.Code, rec.Body.String())
+}
+
+// The edge picks each route's checks by the operation the generated router
+// binds it to, so every route must name a registry entry.
+func TestTheEdgeNamesTheOperationOfEveryRoute(t *testing.T) {
+	routes, ok := NewServer(testMemoryStore(time.Now), discardLogger()).Routes().(chi.Routes)
+	if !ok {
+		t.Fatal("expected the routes to be a chi router")
+	}
+	named := map[string]bool{}
+	err := chi.Walk(routes, func(method string, route string, endpoint http.Handler, _ ...func(http.Handler) http.Handler) error {
+		name := operationName(endpoint)
+		if _, known := operations[name]; !known {
+			t.Errorf("%s %s: the edge names its operation %q, which has no registry entry", method, route, name)
+		}
+		named[name] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(named) != len(operations) {
+		t.Fatalf("expected the routes to serve all %d operations, they serve %d", len(operations), len(named))
 	}
 }
 
@@ -150,20 +217,14 @@ func TestParameterBindingErrorsNameTheParameter(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		path    string
-		headers map[string]string
-		want    map[string]any
+		path string
+		want map[string]any
 	}{
-		{"/api/v1/agents?ignored=maybe", nil, field("ignored", "invalid_type", "must be true or false")},
-		{"/api/v1/agents?offset=1.5", nil, field("offset", "invalid_type", "must be an integer")},
-		{"/api/v1/events?from=yesterday", nil, field("from", "invalid_format", "must be an RFC 3339 date-time")},
-		{"/api/v1/agents/agt_any/policy", map[string]string{"X-OhMyRasp-App-Secret": "dev-app-secret"}, field("X-OhMyRasp-App-ID", "required", "is required")},
+		{"/api/v1/agents?ignored=maybe", field("ignored", "invalid_type", "must be true or false")},
+		{"/api/v1/agents?offset=1.5", field("offset", "invalid_type", "must be an integer")},
+		{"/api/v1/events?from=yesterday", field("from", "invalid_format", "must be an RFC 3339 date-time")},
 	} {
-		headers := map[string]string{"Authorization": "Bearer " + token}
-		for key, value := range tc.headers {
-			headers[key] = value
-		}
-		assertErrorBody(t, client.raw(t, http.MethodGet, tc.path, "", headers, nil), http.StatusBadRequest, tc.want)
+		assertErrorBody(t, client.raw(t, http.MethodGet, tc.path, token, nil, nil), http.StatusBadRequest, tc.want)
 	}
 }
 
