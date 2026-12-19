@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -448,41 +449,91 @@ func TestDependencyEnvironmentFilterSeparatesEnvironments(t *testing.T) {
 	}
 }
 
-// A score keeps the digits the agent reported, through the 32-bit wire format
-// to the list and the CSV.
+// A score keeps every digit the agent reported, from the wire to the list and
+// the CSV; a seventh digit is more than a 32-bit float holds.
 func TestReportedCVSSKeepsItsDigits(t *testing.T) {
 	c := newInventoryClient(t)
-	c.report(t, "lib", vulnerability("CVE-1", "high", 8.84, false), vulnerability("CVE-2", "high", 8.8, false))
+	c.report(t, "lib", vulnerability("CVE-1", "high", 8.84, false), vulnerability("CVE-2", "high", 8.8, false), vulnerability("CVE-3", "high", 7.123456789, false))
 	list := c.get(t, "/api/v1/dependencies")
 	vulnerabilities := arrayValue(t, arrayValue(t, list, "items")[0].(map[string]any), "vulnerabilities")
-	if vulnerabilities[0].(map[string]any)["cvss"].(float64) != 8.84 || vulnerabilities[1].(map[string]any)["cvss"].(float64) != 8.8 {
+	if vulnerabilities[0].(map[string]any)["cvss"].(float64) != 8.84 || vulnerabilities[1].(map[string]any)["cvss"].(float64) != 8.8 ||
+		vulnerabilities[2].(map[string]any)["cvss"].(float64) != 7.123456789 {
 		t.Fatalf("scores: %#v", vulnerabilities)
 	}
 	rows := parseCSV(t, c.raw(t, http.MethodGet, "/api/v1/dependencies/export", c.token, nil, nil))
-	if rows[1][9] != "8.84" || rows[2][9] != "8.8" {
+	if rows[1][9] != "8.84" || rows[2][9] != "8.8" || rows[3][9] != "7.123456789" {
 		t.Fatalf("csv scores: %v", rows[1:])
 	}
 }
 
-// liveInventoryServer serves the API over a real connection with the given
-// store, for tests that need a client that can stop reading.
-func liveInventoryServer(t *testing.T, store control.Store) (url, token string) {
-	t.Helper()
-	server := NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)))
-	token = newTestClientWithServer(t, server).login(t)
-	live := httptest.NewServer(server.Routes())
-	t.Cleanup(live.Close)
-	return live.URL, token
+// liveInventory is the API served over a real connection, for tests that need
+// a client that can stop reading or a transport with its own deadlines.
+type liveInventory struct {
+	url, token string
+	client     *http.Client
 }
 
-func exportRequest(t *testing.T, url, token string) *http.Request {
+func startInventory(t *testing.T, store control.Store, http2 bool) liveInventory {
 	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/api/v1/dependencies/export", nil)
+	server := NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)))
+	token := newTestClientWithServer(t, server).login(t)
+	live := httptest.NewUnstartedServer(server.Routes())
+	if http2 {
+		live.EnableHTTP2 = true
+		live.StartTLS()
+	} else {
+		live.Start()
+	}
+	t.Cleanup(live.Close)
+	return liveInventory{url: live.URL, token: token, client: live.Client()}
+}
+
+func (l liveInventory) exportRequest(ctx context.Context, t *testing.T) *http.Request {
+	t.Helper()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, l.url+"/api/v1/dependencies/export", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Authorization", "Bearer "+l.token)
 	return request
+}
+
+// startExport sends the export request without waiting for the answer, so a
+// server that holds the response back fails the test at the deadline of ctx
+// instead of hanging it.
+func (l liveInventory) startExport(ctx context.Context, t *testing.T) <-chan exportAnswer {
+	t.Helper()
+	request := l.exportRequest(ctx, t)
+	answered := make(chan exportAnswer, 1)
+	go func() {
+		response, err := l.client.Do(request)
+		answered <- exportAnswer{response, err}
+	}()
+	return answered
+}
+
+type exportAnswer struct {
+	response *http.Response
+	err      error
+}
+
+// await returns the answer or fails the test when ctx ends first.
+func await[T any](ctx context.Context, t *testing.T, what string, from <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-from:
+		return value
+	case <-ctx.Done():
+		t.Fatalf("%s: %v", what, ctx.Err())
+		panic("unreachable")
+	}
+}
+
+func withIdleTimeout(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	previous := exportIdleTimeout
+	exportIdleTimeout = timeout
+	t.Cleanup(func() { exportIdleTimeout = previous })
 }
 
 // endlessStream yields large dependencies until the visitor refuses one, and
@@ -503,24 +554,172 @@ func (s endlessStream) StreamDependencies(_ context.Context, _ control.Dependenc
 }
 
 // A client that stops reading must not keep the store's stream, and with it a
-// database connection, open for ever.
+// database connection, open for ever; the stream ends on the write deadline,
+// not for some other reason.
 func TestExportDependenciesReleasesTheStreamOfAStalledClient(t *testing.T) {
-	previous := exportIdleTimeout
-	exportIdleTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { exportIdleTimeout = previous })
+	withIdleTimeout(t, 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	stream := endlessStream{Store: testMemoryStore(time.Now), stopped: make(chan error, 1)}
-	url, token := liveInventoryServer(t, stream)
+	live := startInventory(t, stream, false)
 
-	response, err := http.DefaultClient.Do(exportRequest(t, url, token))
-	if err != nil {
+	// The client has the headers and never reads the body.
+	answer := await(ctx, t, "the export never started", live.startExport(ctx, t))
+	if answer.err != nil {
+		t.Fatal(answer.err)
+	}
+	defer answer.response.Body.Close()
+	if err := await(ctx, t, "the stream is still open although the client stopped reading", stream.stopped); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("the stream must end on the write deadline, got %v", err)
+	}
+}
+
+// A client that keeps reading, however slowly, is never cut off: the deadline
+// measures progress, so the download outlasts several deadline intervals. Once
+// the client stops, the stream ends within one more interval.
+func TestExportDependenciesAllowsAProgressingDownloadAndStopsAStalledOne(t *testing.T) {
+	const timeout = 300 * time.Millisecond
+	withIdleTimeout(t, timeout)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	stream := endlessStream{Store: testMemoryStore(time.Now), stopped: make(chan error, 1)}
+	live := startInventory(t, stream, false)
+	answer := await(ctx, t, "the export never started", live.startExport(ctx, t))
+	if answer.err != nil {
+		t.Fatal(answer.err)
+	}
+	defer answer.response.Body.Close()
+
+	// Read a megabyte every 50ms for four deadline intervals.
+	buffer := make([]byte, 1<<20)
+	for end := time.Now().Add(4 * timeout); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if _, err := io.ReadFull(answer.response.Body, buffer); err != nil {
+			t.Fatalf("the download was cut off while the client was reading: %v", err)
+		}
+		select {
+		case err := <-stream.stopped:
+			t.Fatalf("the stream ended while the client was reading: %v", err)
+		default:
+		}
+	}
+	stoppedAt := time.Now()
+	if err := await(ctx, t, "the stream is still open although the client stopped reading", stream.stopped); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("the stream must end on the write deadline, got %v", err)
+	}
+	if waited := time.Since(stoppedAt); waited > 10*timeout {
+		t.Fatalf("the stalled download was released after %v, want about one deadline interval", waited)
+	}
+}
+
+// slowStream yields batches of rows with a pause longer than the deadline
+// between them, as a store does while the database is still working.
+type slowStream struct {
+	control.Store
+	batches, perBatch int
+	pause             time.Duration
+}
+
+func (s slowStream) StreamDependencies(ctx context.Context, _ control.DependencyQuery, visit func(control.Dependency) error) error {
+	for batch := range s.batches {
+		for row := range s.perBatch {
+			dep := control.Dependency{ApplicationID: "app_default", Name: fmt.Sprintf("lib-%d-%02d", batch, row), Version: "1", Ecosystem: "npm", PackagePath: strings.Repeat("p", 1024)}
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-time.After(s.pause):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// The deadline guards each write, not the time the server spends waiting for
+// the database: a client that accepts every byte is never cut off, over
+// HTTP/1 and over HTTP/2, which cannot revive a deadline once it fired.
+func TestExportDependenciesSurvivesASlowStore(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	for name, http2 := range map[string]bool{"http1": false, "http2": true} {
+		t.Run(name, func(t *testing.T) {
+			withIdleTimeout(t, timeout)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			stream := slowStream{Store: testMemoryStore(time.Now), batches: 4, perBatch: 20, pause: 3 * timeout / 2}
+			live := startInventory(t, stream, http2)
+			answer := await(ctx, t, "the export never started", live.startExport(ctx, t))
+			if answer.err != nil {
+				t.Fatal(answer.err)
+			}
+			defer answer.response.Body.Close()
+			body, err := io.ReadAll(answer.response.Body)
+			if err != nil {
+				t.Fatalf("the download failed although the client read every byte: %v", err)
+			}
+			if rows := strings.Count(string(body), ",lib-"); rows != stream.batches*stream.perBatch {
+				t.Fatalf("got %d rows, want %d", rows, stream.batches*stream.perBatch)
+			}
+		})
+	}
+}
+
+// flushFailingWriter accepts the body and fails only when flushed, as a
+// connection does when the peer is gone by the time buffered bytes go out. It
+// has the void Flush a real writer has too, which hides the failure from
+// callers that use it.
+type flushFailingWriter struct {
+	header      http.Header
+	body        bytes.Buffer
+	err         error // returned by FlushError
+	deadlineErr error // returned by SetWriteDeadline
+}
+
+func (w *flushFailingWriter) Header() http.Header              { return w.header }
+func (w *flushFailingWriter) Write(p []byte) (int, error)      { return w.body.Write(p) }
+func (w *flushFailingWriter) WriteHeader(int)                  {}
+func (w *flushFailingWriter) Flush()                           {}
+func (w *flushFailingWriter) FlushError() error                { return w.err }
+func (w *flushFailingWriter) SetWriteDeadline(time.Time) error { return w.deadlineErr }
+
+// The last buffered bytes of a small export reach the network only at the
+// final flush; when that fails the export is aborted, never reported complete.
+// A writer without deadlines has no connection to stall and is served as usual,
+// but a deadline that cannot be set on a writer that has them fails the export.
+func TestExportDependenciesFailsWhenTheConnectionFails(t *testing.T) {
+	store := testMemoryStore(time.Now)
+	if _, err := store.IngestDependency(t.Context(), control.Dependency{ApplicationID: "app_default", Name: "lib", Version: "1", Ecosystem: "npm"}); err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
-	// The client has the headers and never reads the body.
-	select {
-	case <-stream.stopped:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the stream is still open although the client stopped reading")
+	server := NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)))
+	token := newTestClientWithServer(t, server).login(t)
+	broken := errors.New("broken pipe")
+	for name, tc := range map[string]struct {
+		writer      flushFailingWriter
+		wantAborted bool
+	}{
+		"healthy connection":     {flushFailingWriter{}, false},
+		"no deadline support":    {flushFailingWriter{deadlineErr: http.ErrNotSupported}, false},
+		"final flush fails":      {flushFailingWriter{err: broken}, true},
+		"deadline cannot be set": {flushFailingWriter{deadlineErr: broken}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writer := tc.writer
+			writer.header = http.Header{}
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/dependencies/export", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			var aborted any
+			func() {
+				defer func() { aborted = recover() }()
+				server.Routes().ServeHTTP(&writer, request)
+			}()
+			if tc.wantAborted != (aborted == http.ErrAbortHandler) || (aborted != nil && aborted != http.ErrAbortHandler) {
+				t.Fatalf("aborted = %v, want %v", aborted, tc.wantAborted)
+			}
+			if !tc.wantAborted && !strings.Contains(writer.body.String(), "lib") {
+				t.Fatalf("the export is incomplete: %q", writer.body.String())
+			}
+		})
 	}
 }
 
@@ -548,32 +747,30 @@ func (s pausedStream) StreamDependencies(ctx context.Context, _ control.Dependen
 }
 
 // Rows reach the client while the store is still enumerating; nothing waits
-// for the whole result.
+// for the whole result. Every wait is bounded, so a server that holds the
+// response back fails the test instead of hanging it.
 func TestExportDependenciesSendsRowsBeforeTheEnumerationEnds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	stream := pausedStream{Store: testMemoryStore(time.Now), rows: 200, resume: make(chan struct{}), started: make(chan struct{})}
-	url, token := liveInventoryServer(t, stream)
-	response, err := http.DefaultClient.Do(exportRequest(t, url, token))
-	if err != nil {
-		t.Fatal(err)
+	live := startInventory(t, stream, false)
+	answer := await(ctx, t, "no response while the store was still enumerating", live.startExport(ctx, t))
+	if answer.err != nil {
+		t.Fatal(answer.err)
 	}
-	defer response.Body.Close()
-	<-stream.started
+	defer answer.response.Body.Close()
+	await(ctx, t, "the store never reached its pause", stream.started)
 	received := make(chan int, 1)
 	go func() {
 		buffer := make([]byte, 4096)
-		n, _ := io.ReadAtLeast(response.Body, buffer, 1024)
+		n, _ := io.ReadAtLeast(answer.response.Body, buffer, 1024)
 		received <- n
 	}()
-	select {
-	case n := <-received:
-		if n < 1024 {
-			t.Fatalf("only %d bytes arrived", n)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no bytes reached the client while the store was still enumerating")
+	if n := await(ctx, t, "no bytes reached the client while the store was still enumerating", received); n < 1024 {
+		t.Fatalf("only %d bytes arrived", n)
 	}
 	close(stream.resume)
-	rest, err := io.ReadAll(response.Body)
+	rest, err := io.ReadAll(answer.response.Body)
 	if err != nil || !strings.Contains(string(rest), "lib-199") {
 		t.Fatalf("the rest of the export: %v (%d bytes)", err, len(rest))
 	}

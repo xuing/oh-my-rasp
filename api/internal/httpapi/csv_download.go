@@ -12,34 +12,67 @@ import (
 // store's database connection for as long as it likes.
 var exportIdleTimeout = 30 * time.Second
 
-// idleDeadlineWriter writes a streamed response and moves the connection's
-// write deadline out before every write, so the deadline measures progress,
-// not the length of the whole download. A write that finds the client stalled
-// fails, which ends the stream and releases whatever it was reading from.
+// idleDeadlineWriter writes a streamed response with a write deadline armed
+// around each write or flush and cleared right after it, so the deadline
+// measures how long the client takes to accept bytes and never the time the
+// server spends waiting for the store: a slow database between two chunks
+// cannot trip it, and an expired deadline cannot be revived on every
+// transport. A write that finds the client stalled fails, which ends the
+// stream and releases whatever it was reading from.
 type idleDeadlineWriter struct {
 	w          http.ResponseWriter
 	controller *http.ResponseController
 }
 
 func newIdleDeadlineWriter(w http.ResponseWriter) *idleDeadlineWriter {
-	return &idleDeadlineWriter{w: w, controller: http.NewResponseController(w)}
+	return &idleDeadlineWriter{w: w, controller: http.NewResponseController(reportingWriter(w))}
 }
 
-func (d *idleDeadlineWriter) Write(p []byte) (int, error) {
-	// Not every writer supports deadlines (test recorders do not); those have
-	// no connection to stall.
-	_ = d.controller.SetWriteDeadline(time.Now().Add(exportIdleTimeout))
-	return d.w.Write(p)
+// reportingWriter is the writer that flushes with an error. The request
+// logger wraps the response in a type whose void Flush makes
+// http.ResponseController report success whatever the connection did, so
+// flushing goes to the first writer under the wrappers that can fail.
+func reportingWriter(w http.ResponseWriter) http.ResponseWriter {
+	for current := w; ; {
+		if _, ok := current.(interface{ FlushError() error }); ok {
+			return current
+		}
+		wrapper, ok := current.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return w
+		}
+		current = wrapper.Unwrap()
+	}
 }
 
-// finish pushes out what the server still buffers, under the same deadline,
-// and lifts the deadline so it does not outlive the response on a kept-alive
-// connection.
-func (d *idleDeadlineWriter) finish() error {
-	_ = d.controller.SetWriteDeadline(time.Now().Add(exportIdleTimeout))
-	defer func() { _ = d.controller.SetWriteDeadline(time.Time{}) }()
-	if err := d.controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+// within runs one write or flush under the deadline. A writer that has no
+// deadlines (test recorders) has no connection to stall; any other failure to
+// set one fails the response.
+func (d *idleDeadlineWriter) within(operation func() error) error {
+	if err := d.controller.SetWriteDeadline(time.Now().Add(exportIdleTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return err
 	}
-	return nil
+	err := operation()
+	if clearErr := d.controller.SetWriteDeadline(time.Time{}); clearErr != nil && !errors.Is(clearErr, http.ErrNotSupported) && err == nil {
+		err = clearErr
+	}
+	return err
+}
+
+func (d *idleDeadlineWriter) Write(p []byte) (n int, err error) {
+	err = d.within(func() (writeErr error) {
+		n, writeErr = d.w.Write(p)
+		return writeErr
+	})
+	return n, err
+}
+
+// finish pushes out what the server still buffers, so a failure of the last
+// bytes to reach the client is reported.
+func (d *idleDeadlineWriter) finish() error {
+	err := d.within(d.controller.Flush)
+	if errors.Is(err, http.ErrNotSupported) {
+		return nil
+	}
+	return err
 }

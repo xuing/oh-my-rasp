@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -607,17 +606,6 @@ func openAPIReportedDependency(dependency control.Dependency) generated.Reported
 	return output
 }
 
-// scoreFromWire is the score an agent meant by the 32-bit float it sent: the
-// float64 of 8.8f is 8.800000190734863, so it is read back through its
-// shortest 32-bit decimal form.
-func scoreFromWire(score float32) float64 {
-	meant, err := strconv.ParseFloat(strconv.FormatFloat(float64(score), 'g', -1, 32), 64)
-	if err != nil {
-		return float64(score)
-	}
-	return meant
-}
-
 func controlDependencyVulnerabilitiesFromOpenAPI(vulnerabilities []generated.DependencyVulnerability) []control.DependencyVulnerability {
 	result := make([]control.DependencyVulnerability, 0, len(vulnerabilities))
 	for _, vulnerability := range vulnerabilities {
@@ -626,7 +614,7 @@ func controlDependencyVulnerabilitiesFromOpenAPI(vulnerabilities []generated.Dep
 			Severity: string(vulnerability.Severity),
 		}
 		if vulnerability.Cvss != nil {
-			output.CVSS = scoreFromWire(*vulnerability.Cvss)
+			output.CVSS = *vulnerability.Cvss
 		}
 		if vulnerability.KnownExploited != nil {
 			output.KnownExploited = *vulnerability.KnownExploited
@@ -647,7 +635,7 @@ func openAPIDependencyVulnerabilities(vulnerabilities []control.DependencyVulner
 			Severity: generated.DependencyVulnerabilitySeverity(vulnerability.Severity),
 		}
 		if vulnerability.CVSS != 0 {
-			cvss := float32(vulnerability.CVSS)
+			cvss := vulnerability.CVSS
 			output.Cvss = &cvss
 		}
 		if vulnerability.KnownExploited {
