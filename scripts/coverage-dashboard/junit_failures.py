@@ -1,5 +1,8 @@
 """Count error categories without publishing test names, messages, host names or stack traces."""
 from collections import Counter
+import hashlib
+import json
+import re
 from typing import NamedTuple
 from xml.etree import ElementTree
 import zipfile
@@ -11,6 +14,8 @@ import pair_receipts
 LABELS = {
     "sql-server-startup": "SQL Server 容器启动失败",
     "port-before-start": "获取端口时容器尚未启动",
+    "address-in-use": "服务启动时端口已被占用",
+    "jfr-output": "JVM 录制提示出现在程序输出中",
     "name-resolution": "域名解析失败",
     "no-merge-tool": "未找到可用的合并工具",
     "storage-busy": "写入时存储组件报告繁忙",
@@ -30,6 +35,12 @@ def category(error, disk_full):
         return "sql-server-startup"
     if "Mapped port can only be obtained after the container is started" in message:
         return "port-before-start"
+    if "java.net.BindException: Address already in use" in message:
+        return "address-in-use"
+    if (kind.endswith((".AssertionFailedError", ".AssertionError"))
+            and re.search(r"but was: <(?:\[\d+(?:\.\d+)?s\])?\[info\]\[jfr,startup\] Started recording",
+                          error.get("message") or error.text or "")):
+        return "jfr-output"
     if kind.endswith("UnknownHostException") or "Caused by: java.net.UnknownHostException:" in message:
         return "name-resolution"
     if kind.endswith(".ToolException") and "No diff tool provided and no defaults configured" in message:
@@ -50,6 +61,34 @@ class Report(NamedTuple):
     tests: dict | None
 
 
+def command_exits(directory, app, manifest, sides, watch):
+    """A failed command need not produce a failing testcase. Bind both exit codes to the same pair."""
+    codes = {}
+    try:
+        for arm in ("baseline", "block"):
+            folder = directory / app / arm
+            files, summary = folder / "files.json", folder / "summary.json"
+            watch.update((files, summary))
+            if any(p.is_symlink() for p in (directory, folder.parent, folder, files, summary)):
+                return None
+            index = files.read_bytes()
+            if hashlib.sha256(index).hexdigest() != manifest["phases"][app + "/" + arm]["files_sha256"]:
+                return None
+            raw = summary.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != json.loads(index)["summary.json"]:
+                return None
+            record, side = json.loads(raw), sides[arm]
+            if (record["app"] != app or record["arm"] != arm or type(record["exit_code"]) is not int
+                    or type(side["exit_code"]) is not int
+                    or record["exit_code"] != side["exit_code"] or record["tests"]["total"] != side["tests"]
+                    or record["tests"]["failed"] != side["failed"]):
+                return None
+            codes[arm] = record["exit_code"]
+    except (OSError, IndexError, KeyError, TypeError, ValueError):
+        return None
+    return codes if any(codes.values()) else None
+
+
 def inspect(folder, phase, arm, expected, report_arm):
     """A partial or foreign archive cannot explain the measured failure count."""
     if not pair_receipts.sealed_junit_archive(folder, phase):
@@ -62,7 +101,8 @@ def inspect(folder, phase, arm, expected, report_arm):
             for entry in reports.infolist():
                 with reports.open(entry) as stream:
                     root = ElementTree.parse(stream).getroot()
-                if report_arm(root) not in (None, arm):
+                origin = report_arm(root)
+                if origin not in (None, arm):
                     return None
                 disk_full = any("DLedgerException: [code=415,name=DISK_FULL," in (node.text or "")
                                 for tag in ("system-out", "system-err") for node in root.iter(tag))
@@ -76,6 +116,7 @@ def inspect(folder, phase, arm, expected, report_arm):
                     # JUnit can report a class-level skip without a method name.
                     # It must still have a class and match an identical skip on the other side.
                     if (not identity[1] or (not identity[2] and not skipped) or identity in tests
+                            or (origin is None and not skipped)
                             or (skipped and error is not None)):
                         unique = False
                     tests[identity] = "failed" if error is not None else "skipped" if skipped else "passed"
@@ -87,12 +128,21 @@ def inspect(folder, phase, arm, expected, report_arm):
 
 
 def transitions(reports, totals):
-    """Only compare complete, one-to-one identities. Never export their names."""
+    """Every failure must have an exact counterpart. Never export test names."""
     if not all(k in reports and reports[k].tests and len(reports[k].tests) == totals[k]
                for k in ("baseline", "block")):
         return None
     before, after = reports["baseline"].tests, reports["block"].tests
     if before.keys() != after.keys():
+        # Parameterized successes and skips can use different display names.
+        # Do not pair those names or infer that the two sets of inputs matched.
+        def unmatched(a, b):
+            return Counter((path, cls, a[path, cls, method]) for path, cls, method in a.keys() - b.keys())
+        left, right = unmatched(before, after), unmatched(after, before)
+        if left != right or any(status == "failed" for _, _, status in left):
+            return None
+    if any(before[k] != after[k] and "failed" not in (before[k], after[k])
+           for k in before.keys() & after.keys()):
         return None
     return dict(Counter(before[k] for k in after if after[k] == "failed"))
 

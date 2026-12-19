@@ -1141,6 +1141,7 @@ class DashboardData:
                         pair[arm] = {
                             "tests": summary["tests"]["total"],
                             "failed": summary["tests"]["failed"],
+                            "exit_code": summary.get("exit_code"),
                             "jvm_starts": sum(summary["agent"]["starts"].values()),
                             "events": sum(g["count"] for g in groups),
                             "blocks": sum(
@@ -1429,6 +1430,10 @@ class DashboardData:
                         "protected": block["tests"] if block else None,
                         "baseFailed": base["failed"] if base else None,
                         "failed": block["failed"] if block else None,
+                        "commandExits": junit_failures.command_exits(
+                            directory, app, manifest, {"baseline": base, "block": block}, junit_inputs
+                        ) if sha == selected_sha and state == "complete" and paired and candidate_matched
+                        and protected == "block" and verdict == "command-failed" else None,
                         "starts": block["jvm_starts"] if block else None,
                         "events": block["events"] if block else None,
                         "blocks": block["blocks"] if block else None,

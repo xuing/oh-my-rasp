@@ -60,6 +60,9 @@ def tree(rows, descriptions=None):
         if row.get("decisionChecks"):
             yield f"    核对命中后的处理策略 {row['decisionChecks']} 次。"
         for attempt in row.get("attempts", []):
+            if attempt["selected"] and (codes := attempt.get("commandExits")):
+                yield (f"    {STAGES[attempt['scope']]}命令退出码　关闭防护 {codes['baseline']}，"
+                       f"开启防护 {codes['protected']}")
             if timing := attempt.get("seconds"):
                 scope = STAGES[attempt["scope"]]
                 if row.get("localHttpRecheck") and attempt["scope"] == "components":

@@ -9,7 +9,7 @@ from typing import NamedTuple
 import alert_evidence
 import database_diagnostics
 import gradle_output
-from alert_context import GIT, SOURCE_CHECKS
+from alert_context import BASES, GIT, SOURCE_CHECKS
 from handoff_outcomes import RUN, SHA
 
 ARMS = ("baseline", "block")
@@ -798,8 +798,8 @@ def store(db, reports):
 
 def project(db, groups):
     explanations = Counter()
-    for key, kind, values, scope in db.execute("""
-            SELECT scenario,kind,metrics,scope FROM application_diagnostics ORDER BY scenario,kind,scope,run"""):
+    for key, run, kind, values, scope in db.execute("""
+            SELECT scenario,run,kind,metrics,scope FROM application_diagnostics ORDER BY scenario,kind,scope,run"""):
         metrics = json.loads(values)
         if not all(type(n) is int for n in metrics.values()):
             continue
@@ -816,8 +816,21 @@ def project(db, groups):
             # Earlier context may already explain this rule. Other selected runs
             # in this table are independent, even when their counts are identical.
             reasons = groups[key].get("alertReasons", [])
-            if not any(r["rule"] == rule and r["scope"] == scope for r in reasons):
+            existing = [r for r in reasons if r["rule"] == rule and r["scope"] == scope]
+            if not existing:
                 explanations[key, rule, scope, title, metrics["alerts"], reason.format(**metrics)] += 1
+            elif kind == "deployment-tests" and db.execute("""
+                    SELECT 1 FROM alert_bases
+                    WHERE scenario=? AND run=? AND scope=? AND rule=? AND operation='war-file'
+                      AND basis='deployment_artifact' AND occurrences=?""",
+                    (key, run, scope, rule, metrics["alerts"])).fetchone():
+                # Remove only this run's WAR observations from the more general description.
+                generic = next((r for r in existing if r.get("title") == BASES["deployment_artifact"].title), None)
+                if generic and generic["count"] >= metrics["alerts"]:
+                    generic["count"] -= metrics["alerts"]
+                    if not generic["count"]:
+                        reasons.remove(generic)
+                    explanations[key, rule, scope, title, metrics["alerts"], reason.format(**metrics)] += 1
         if kind == "retested":
             groups[key]["retest"] = metrics
         elif kind == "client-methods":

@@ -12,7 +12,7 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
-from coverage_data import DashboardData
+from coverage_data import DashboardData, WorkloadScope, workloads
 from server import ROOT, Snapshots
 
 RUN = "20261211T012345Z-abcdef123456"
@@ -173,6 +173,27 @@ class ApplicationReceiptTest(unittest.TestCase):
         self.meta["phases"]["openmrs/block"]["files_sha256"] = write(folder / "files.json", files)
         write(self.run / "run.json", self.meta)
         self.assertFalse(self.rows()["openmrs"][0]["raw"])
+
+    def test_command_exits_come_from_the_sealed_pair_before_index_refresh(self):
+        self.meta["state"] = "complete"
+        self.receipt["result"]["comparisons"][0]["verdict"] = "command-failed"
+        for arm, code in (("baseline", 1), ("block", 0)):
+            path = self.app / arm
+            summary = json.loads((path / "summary.json").read_bytes())
+            summary.update(app="openmrs", arm=arm, exit_code=code)
+            files = json.loads((path / "files.json").read_bytes())
+            files["summary.json"] = write(path / "summary.json", summary)
+            write(path / "files.json", files)
+        self.seal_real_xml()
+        write(self.latest, self.receipt)
+        definitions = workloads((self.run / "apps.toml").read_bytes())
+        scope = WorkloadScope(definitions, {"openmrs"}, {}, "repository")
+        builds = {}
+        receipts = {(RUN, "openmrs"): {"files": [self.latest]}}
+        self.store.data.application_rows(None, scope, {}, builds, {}, receipts, [self.run / "run.json"], CURRENT, SHA)
+        row = builds[SHA]["openmrs"][0]
+        self.assertEqual(row["verdict"], "command-failed")
+        self.assertEqual(row["commandExits"], {"baseline": 1, "block": 0})
 
     def test_refresh_without_candidate_ledger_and_with_later_batch_state(self):
         self.assertIsNone(self.rows()["openmrs"][0]["offline"])

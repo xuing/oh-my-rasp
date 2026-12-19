@@ -58,6 +58,8 @@ def classify(row):
         if after > before or previous.get("passed"):
             return "changed"
         if before and not after:
+            if row.get("verdict") == "command-failed" and (row.get("commandExits") or {}).get("block") != 0:
+                return "review"
             return "baseline"
         if before:
             return "review"
@@ -139,6 +141,10 @@ def application(rows, samples, layer, history):
             label += f"，开启后有 {after} 项失败。"
     elif status == "baseline":
         label = f"关闭防护时有 {_number(row.get('baseFailed'))} 项失败。"
+    elif status == "review" and (row.get("commandExits") or {}).get("block") and not row.get("failed"):
+        label = "开启防护时测试命令执行失败，报告中没有失败用例，需核对测试是否完整。"
+    elif status == "review" and row.get("verdict") == "command-failed" and not row.get("commandExits"):
+        label = "测试命令执行失败，无法核实两组退出码。"
     elif status == "review" and row.get("failed") and row.get("baseFailed") == row["failed"]:
         label = f"两组各有 {row['failed']} 项失败。"
         if row.get("verdict") == "different-failure-messages":
@@ -254,6 +260,13 @@ def _experiment(db, key, item, scope, selected):
         item.get("java"), _started(item["run"]), item.get("recipe"), item.get("baseline"), item.get("protected"),
         item.get("baseFailed"), item.get("failed"), item.get("blocks"), item.get("events"), item.get("starts"),
         item.get("minimumPassed")))
+    exits = item.get("commandExits")
+    if exits is not None and verified(item):
+        if (item.get("verdict") != "command-failed" or set(exits) != {"baseline", "block"}
+                or any(type(code) is not int for code in exits.values()) or not any(exits.values())):
+            raise ValueError("Invalid command exit codes")
+        db.execute("INSERT INTO command_exits VALUES(?,?,?,?,?)",
+                   (key, item["run"], scope, exits["baseline"], exits["block"]))
     retries = item.get("retryCounts")
     if (selected and retries and not item.get("failed") and not item.get("baseFailed")
             and item["baseline"] - retries["baseline"] == item["protected"] - retries["block"]):
@@ -344,7 +357,10 @@ def guest_activity(archive, build):
         if (settings.get("candidate_sha256") == status.get("candidate_sha256", build) == build
                 and settings.get("collector_commit") and status.get("collector_commit") == settings["collector_commit"]
                 and status.get("state") == "running"):
-            active[app] = {"phase": "checking" if state.with_name("runs.json").is_file() else "isolated"}
+            original = state.parent / "original"
+            checking = state.with_name("runs.json").is_file() or (
+                not original.is_symlink() and (original / "runs.json").is_file())
+            active[app] = {"phase": "checking" if checking else "isolated"}
             continue
         # A repeat uses a separate workspace so the original result stays available
         # until the new pair is verified. Its plan must refer to that exact first run.
@@ -637,6 +653,11 @@ def project(db, locations=None):
             groups[row["scenario"]]["alertTiming"] = dict(row)
     alert_context.project(db, groups)
     junit_failures.project(db, groups)
+    exits = {}
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 18:
+        exits = {(key, run, scope): dict(baseline=before, protected=after)
+                 for key, run, scope, before, after in db.execute(
+                     "SELECT scenario,run,scope,baseline,protected FROM command_exits")}
     finished = {}
     for row in db.execute("""SELECT e.scenario,e.run,e.test_definition,e.started,e.scope,e.verdict,e.state,e.verified,e.selected,
                             e.baseline_tests,e.protected_tests,e.baseline_failed,e.protected_failed,e.blocks,e.events,
@@ -655,6 +676,8 @@ def project(db, locations=None):
         app = groups[row["scenario"]]
         attempt = dict(row)
         run = attempt.pop("run")
+        if codes := exits.get((row["scenario"], run, attempt["scope"])):
+            attempt["commandExits"] = codes
         definition = attempt.pop("test_definition")
         if app["goal"] == APPLICATIONS and attempt["state"] != "collecting":
             scope = attempt["scope"]

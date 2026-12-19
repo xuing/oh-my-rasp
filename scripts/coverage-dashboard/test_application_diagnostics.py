@@ -2,6 +2,7 @@
 from contextlib import closing
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -540,6 +541,27 @@ class DiagnosticTest(unittest.TestCase):
             streams[arm]["AnotherTest"] = streams[arm].pop(worker)
         publish()
         self.assertFalse(self.collect(invalid=1))
+
+    def test_deployment_details_refine_the_same_observation_count(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE application_diagnostics(scenario,kind,metrics,scope,run)")
+            db.execute("CREATE TABLE alert_bases(scenario,run,scope,rule,operation,basis,occurrences)")
+            db.execute("INSERT INTO application_diagnostics VALUES(?,?,?,?,?)",
+                       ("app-tomcat9", "deployment-tests", json.dumps(dict(alerts=3, classes=2, destinations=1)),
+                        "components", RUN))
+            basis = controls.BASES["deployment_artifact"]
+            for run, operation, count, expected in (
+                (RUN, "war-file", 2, False), (RUN, "war-file", 3, True), (RUN, "war-file", 5, True),
+                ("other", "war-file", 3, False), (RUN, "jar-file", 3, False), (RUN, "class-file", 3, False),
+            ):
+                db.execute("DELETE FROM alert_bases")
+                db.execute("INSERT INTO alert_bases VALUES(?,?,?,?,?,?,?)",
+                           ("app-tomcat9", run, "components", basis.rule, operation, "deployment_artifact", min(count, 3)))
+                reason = dict(rule=basis.rule, scope="components", count=count, title=basis.title, reason=basis.reason)
+                group = {"alertReasons": [reason]}
+                controls.project(db, {"app-tomcat9": group})
+                self.assertEqual(count, sum(r["count"] for r in group["alertReasons"]))
+                self.assertEqual([3] if expected else [], [r["count"] for r in group["alertReasons"] if "WAR" in r["title"]])
 
     def test_map_and_login_alerts_do_not_borrow_evidence_from_other_runs(self):
         for app, kind in (("geoserver", "map-image"), ("shiro", "login-window")):

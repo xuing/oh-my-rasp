@@ -819,7 +819,9 @@ const overview = (() => {
       const label = row.goal === "applications" ? (a.scope === "full" ? "完整" : "局部") : "场景";
       const result = a.state === "collecting" ? "尚未完成" : a.verdict === "baseline-too-small" ? vnames[a.verdict] : !a.verified ? "未核实" :
         vnames[a.verdict] || statusNames[a.verdict] || "待核对";
-      return `<li><time>${E(a.started ? date(a.started) : "时间未知")}</time><span>${label}</span><span>${E(result)}</span></li>`;
+      const exits = a.commandExits;
+      const detail = exits ? `（退出码，关闭防护 ${exits.baseline}，开启防护 ${exits.protected}）` : "";
+      return `<li><time>${E(a.started ? date(a.started) : "时间未知")}</time><span>${label}</span><span>${E(result + detail)}</span></li>`;
     }).join("");
     const actions = [
       row.goal === "applications" ? chip("apps", row.product, "应用测试明细") : "",

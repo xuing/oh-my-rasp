@@ -44,6 +44,29 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_command_errors_and_testcase_failures_are_independent(self):
+        data = view()
+        sample = pair(verdict="command-failed", baseFailed=1, commandExits=dict(baseline=1, block=0))
+        data["builds"][BUILD][APP] = [sample]
+        card = read(data)["scenarios"][SCENARIO]
+        self.assertEqual(card["status"], "baseline")
+        self.assertEqual(card["attempts"][0]["commandExits"], dict(baseline=1, protected=0))
+        del sample["commandExits"]
+        self.assertEqual(read(data)["scenarios"][SCENARIO]["status"], "review")
+        sample["commandExits"] = dict(baseline=1, block=1)
+        card = read(data)["scenarios"][SCENARIO]
+        self.assertEqual(card["status"], "review")
+        self.assertIn("测试命令执行失败", card["note"])
+        self.assertIn("关闭防护 1，开启防护 1", " ".join(progress.tree([card])))
+        sample.update(failed=2)
+        self.assertEqual(read(data)["scenarios"][SCENARIO]["status"], "changed")
+        sample.update(blocks=1)
+        self.assertEqual(read(data)["scenarios"][SCENARIO]["status"], "blocked_unexpected")
+        for codes in (dict(baseline=0, block=0), dict(baseline=False, block=1), dict(block=1)):
+            sample["commandExits"] = codes
+            with self.assertRaises(ValueError):
+                read(data)
+
     def test_missing_output_is_review_only_and_requires_a_selected_pair(self):
         data = view()
         result = data["builds"][BUILD][APP][0]
@@ -347,6 +370,9 @@ class ProgressTest(unittest.TestCase):
                     self.assertNotIn("PRIVATE",json.dumps(shown))
                 (guest/"runs.json").touch()
                 self.assertEqual("checking",progress_store.guest_activity(archive, BUILD)[APP]["phase"])
+                (guest/"original").mkdir()
+                (guest/"runs.json").rename(guest/"original/runs.json")
+                self.assertEqual("checking",progress_store.guest_activity(archive, BUILD)[APP]["phase"])
                 plan.write_text(json.dumps(record | {"candidate_sha256": OLD}))
                 self.assertFalse(progress_store.guest_activity(archive, BUILD))
                 plan.write_text(json.dumps(record))
@@ -378,7 +404,8 @@ class ProgressTest(unittest.TestCase):
                 active = progress_store.guest_activity(archive, BUILD)
                 self.assertEqual({APP: {"phase": "isolated"}}, active)
                 data = view()
-                data["builds"][BUILD][APP] = [pair(verdict="command-failed", baseFailed=2)]
+                data["builds"][BUILD][APP] = [pair(verdict="command-failed", baseFailed=2,
+                                                  commandExits=dict(baseline=1, block=0))]
                 with closing(progress_store.build_database(data, activity=active)) as db:
                     app = progress_store.project(db)["scenarios"][SCENARIO]
                     self.assertEqual(("baseline", 2, "isolated"), (app["status"], app["baseline_failed"], app["running"]))

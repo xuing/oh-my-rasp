@@ -42,6 +42,10 @@ class ContextTest(unittest.TestCase):
             ("java8_java_compile_runtime_execution", "JavaCompiler.getTask", dict(source="javac Example"), "compiler"),
             ("java8_file_script_write", "FileOutputStream.open",
              dict(path="Example.class", decision_basis="deployment_artifact"), "class-file"),
+            ("java8_file_script_write", "FileOutputStream.open",
+             dict(path="example.war", decision_basis="deployment_artifact"), "war-file"),
+            ("file_script_write", "FileOutputStream.open",
+             dict(path="Example.JAR", decision_basis="deployment_artifact"), "jar-file"),
             ("java11_xxe_external_entity_protocol", "XMLEntityManager.setupCurrentEntity",
              dict(decision_basis="local_entity"), "local-entity"),
         ]
@@ -50,6 +54,12 @@ class ContextTest(unittest.TestCase):
             self.assertEqual(expected, alert_context.operation(row))
             for change in (dict(details={}), dict(hook="unknown"), dict(action="monitor")):
                 self.assertIsNone(alert_context.operation({**row, **change}))
+
+    def test_deployment_observations_require_both_a_known_extension_and_recorded_basis(self):
+        row = dict(algorithm="java8_file_script_write", action="log", hook="FileOutputStream.open")
+        for name, basis in (("test.war.part", "deployment_artifact"), ("test.jar", "source_webroot"),
+                            ("test.zip", "deployment_artifact"), ("war", "deployment_artifact")):
+            self.assertIsNone(alert_context.operation(dict(row, details=dict(path=name, decision_basis=basis))))
 
     def test_only_bound_events_are_counted_and_no_details_are_retained(self):
         record = git("git -C /PRIVATE/path rev-parse --git-common-dir")

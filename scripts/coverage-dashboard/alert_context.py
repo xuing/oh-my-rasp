@@ -14,6 +14,8 @@ LABELS = {
     "compiler": "在编译 Java 源码时告警，无法据此判断代码是否执行",
     "local-jmx": "通过 RMI 查询本机 JMX 管理服务",
     "class-file": "打开 Java 类文件准备写入",
+    "war-file": "打开 WAR 文件准备写入",
+    "jar-file": "打开 JAR 文件准备写入",
     "basic-auth": "HTTP 基本认证请求命中默认凭据规则",
     "local-entity": "XML 解析器处理本地实体引用",
 }
@@ -50,8 +52,8 @@ BASES = {
         "xxe_protocol", ("local-entity",), "XML 引用本地文件",
         "解析器收到指向本地文件的实体引用。此时还不能确定文件是否存在或读取成功。"),
     "deployment_artifact": Basis(
-        "writeFile_script", ("class-file",), "准备写入部署文件",
-        "文件位置和扩展名符合部署文件的条件。这条记录不能证明类已被加载。"),
+        "writeFile_script", ("class-file", "war-file", "jar-file"), "准备写入部署文件",
+        "文件位置和扩展名符合部署文件的条件。仅凭打开文件的记录无法确认写入是否完成或文件是否加载。"),
 }
 
 
@@ -83,8 +85,10 @@ def operation(event):
             return "local-jmx"
     if rule == "file_script_write" and hook == "FileOutputStream.open" and basis == "deployment_artifact":
         path = data.get("path")
-        if isinstance(path, str) and path.endswith(".class"):
-            return "class-file"
+        if isinstance(path, str):
+            for extension in ("class", "war", "jar"):
+                if path.lower().endswith("." + extension):
+                    return extension + "-file"
     if rule == "request_default_credential" and hook == "request" and data.get("mechanism") == "basic":
         return "basic-auth"
     if rule == "xxe_external_entity_protocol" and hook == "XMLEntityManager.setupCurrentEntity" and basis == "local_entity":

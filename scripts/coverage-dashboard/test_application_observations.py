@@ -47,6 +47,13 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual("assertion", junit_failures.category(error, False))
         error.set("message", "expected: <expected> but was: <Picked up JAVA_TOOL_OPTIONS: PRIVATE>")
         self.assertEqual("java-options", junit_failures.category(error, False))
+        error.set("message", "expected: <ok> but was: <[1.2s][info][jfr,startup] Started recording 1. ok>")
+        self.assertEqual("jfr-output", junit_failures.category(error, False))
+        error.set("message", "expected: <[info][jfr,startup] Started recording> but was: <ok>")
+        error.text = error.get("message")
+        self.assertEqual("assertion", junit_failures.category(error, False))
+        error.set("message", "Caused by: java.net.BindException: Address already in use")
+        self.assertEqual("address-in-use", junit_failures.category(error, False))
 
     def setUp(self):
         temp = TemporaryDirectory()
@@ -127,10 +134,12 @@ class ObservationTest(unittest.TestCase):
         run = self.root.parents[1]
         sides = {}
 
-        def record(arm, results):
+        def record(arm, results, marked=True):
             folder = run / "demo" / arm
             folder.mkdir(exist_ok=True)
-            suite = ET.Element("testsuite", hostname="corpus-" + arm)
+            suite = ET.Element("testsuite")
+            if marked:
+                suite.set("hostname", "corpus-" + arm)
             for name, status in results:
                 test = ET.SubElement(suite, "testcase", classname="PrivateTest", name=name)
                 if status:
@@ -149,6 +158,9 @@ class ObservationTest(unittest.TestCase):
         record("block", [("third", "failure"), ("first", "failure"), ("second", "failure")])
         self.assertEqual(summary()["previous"], {"passed": 1, "failed": 1, "skipped": 1})
         self.assertNotIn("PrivateTest", json.dumps(summary()))
+        record("block", [("third", "failure"), ("first", "failure"), ("second", "failure")], marked=False)
+        self.assertNotIn("previous", summary())
+        record("block", [("third", "failure"), ("first", "failure"), ("second", "failure")])
         sides["baseline"]["tests"] = 4
         self.assertNotIn("previous", summary())
         sides["baseline"]["tests"] = 3
@@ -160,6 +172,54 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(summary()["previous"], {"failed": 1})
         record("block", [("first", "failure"), ("", "failure")])
         self.assertNotIn("previous", summary())
+
+    def test_unrelated_display_names_cannot_hide_or_create_failed_transitions(self):
+        def pair(before, after):
+            def report(rows):
+                return junit_failures.Report({}, {("suite.xml", "Test", k): v for k, v in rows.items()})
+            return junit_failures.transitions(
+                {"baseline": report(before), "block": report(after)},
+                {"baseline": len(before), "block": len(after)})
+
+        before = {"A": "failed", "B": "passed", "old": "passed", "x": "skipped"}
+        after = {"A": "passed", "B": "failed", "new": "passed", "y": "skipped"}
+        self.assertEqual({"passed": 1}, pair(before, after))
+        for changed in (dict(after, new="failed"), dict(after, new="skipped"), dict(after, extra="passed")):
+            self.assertIsNone(pair(before, changed))
+        self.assertIsNone(pair(dict(before, old="failed"), after))
+
+    def test_command_exits_must_match_both_sealed_summaries(self):
+        run = self.root.parents[1]
+        sides = {}
+        watch = set()
+        def record(arm, code, label=None):
+            folder = run / "demo" / arm
+            summary = dict(app="demo", arm=label or arm, exit_code=code, tests=dict(total=4, failed=0))
+            digest = write(folder / "summary.json", summary)
+            index = write(folder / "files.json", {"summary.json": digest})
+            self.manifest["phases"]["demo/" + arm] = dict(files_sha256=index)
+            sides[arm] = dict(tests=4, failed=0, exit_code=code)
+
+        def compare():
+            return junit_failures.command_exits(run, "demo", self.manifest, sides, watch)
+
+        record("baseline", 1)
+        record("block", 0)
+        self.assertEqual(compare(), {"baseline": 1, "block": 0})
+        self.assertEqual(len(watch), 4)
+        sides["block"]["exit_code"] = 1
+        self.assertIsNone(compare())
+        record("block", 1, "baseline")
+        self.assertIsNone(compare())
+        record("block", True)
+        self.assertIsNone(compare())
+        record("block", 1)
+        self.assertEqual(compare(), {"baseline": 1, "block": 1})
+        (self.root / "summary.json").write_text("{}")
+        self.assertIsNone(compare())
+        record("block", 0)
+        record("baseline", 0)
+        self.assertIsNone(compare())
 
     def test_error_categories_are_bound_to_the_exact_junit_arm_and_failure_count(self):
         suite = ET.Element("testsuite", name="PRIVATE-SUITE", hostname="corpus-block")

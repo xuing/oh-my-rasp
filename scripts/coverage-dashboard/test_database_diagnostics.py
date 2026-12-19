@@ -72,6 +72,7 @@ class DatabaseTest(unittest.TestCase):
 
     def test_both_scopes_and_status_are_preserved(self):
         original = pair(verdict="command-failed", baseline=10, protected=10, baseFailed=3,
+                        commandExits=dict(baseline=1, block=0),
                         failureCounts={"baseline": {"sql-server-startup": 1, "port-before-start": 2}})
         view = dict(updated="2026-12-11T13:05:00Z", default=BUILD, apps=["quartz"],
                     builds={BUILD: dict(quartz=[original])}, supplemental={BUILD: dict(quartz=[pair(LATER)])})
