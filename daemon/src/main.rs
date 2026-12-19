@@ -24,6 +24,7 @@ mod control;
 mod decision;
 mod declarative;
 mod identity_store;
+mod installed_policy;
 mod model;
 mod outbox;
 mod store;
@@ -43,6 +44,8 @@ use crate::cloud::CloudClient;
 use crate::config::Config;
 use crate::console::AppState;
 use crate::control::Controller;
+use crate::identity_store::{Deployment, identity_path};
+use crate::installed_policy::InstalledPolicy;
 use crate::model::{AgentEvent, EventClass, HookMiss};
 use crate::outbox::{Outbox, WalRecord};
 use crate::store::{DiagnosticOutcome, EventStore};
@@ -118,9 +121,31 @@ async fn main() -> Result<()> {
             sock_path.display()
         );
     }
+    // Cloud uplink (optional). Standalone when not usable.
+    let client = if config.cloud.usable() {
+        Some(Arc::new(CloudClient::new(config.cloud.clone())?))
+    } else {
+        if config.cloud.enabled {
+            tracing::warn!("cloud enabled but identity incomplete; running standalone");
+        } else {
+            tracing::info!("cloud uplink disabled; running standalone");
+        }
+        None
+    };
+    // Which policy the control file holds and whether this deployment installed it, settled
+    // before anything acts on the file or stamps an event.
+    let installed = Arc::new(match &client {
+        Some(client) => InstalledPolicy::recover(
+            &identity_path(&config.buffer.dir),
+            Deployment::of(client.base_url(), &config.cloud),
+            controller.snapshot().policy.as_deref(),
+            true,
+        ),
+        None => InstalledPolicy::standalone(),
+    });
     // Restore any previously saved trusted cloud overlay before publishing the initial
     // control projection so daemon restarts keep cloud semantic settings while offline.
-    decision_broker.restore_saved_cloud_policy(controller.snapshot().policy.as_deref());
+    restore_cloud_overlay(&decision_broker, &installed, &controller);
     let decision_bootstrap_cleanup = if decision_broker.evaluate_endpoint().is_some()
         || decision_broker.evaluate_unix_socket().is_some()
     {
@@ -180,18 +205,6 @@ async fn main() -> Result<()> {
         next_seq: shared_event_seq.clone(),
     });
 
-    // Cloud uplink (optional). Standalone when not usable.
-    let client = if config.cloud.usable() {
-        Some(Arc::new(CloudClient::new(config.cloud.clone())?))
-    } else {
-        if config.cloud.enabled {
-            tracing::warn!("cloud enabled but identity incomplete; running standalone");
-        } else {
-            tracing::info!("cloud uplink disabled; running standalone");
-        }
-        None
-    };
-
     // Two-phase shutdown fan-out:
     //   1. `ingest_shutdown` stops the console servers and Task 1 (Tailer + WAL Writer).
     //   2. Only after Task 1 finishes its final poll/WAL append/cursor commit does
@@ -205,6 +218,7 @@ async fn main() -> Result<()> {
         config.cloud.clone(),
         config.buffer.dir.clone(),
         client,
+        installed.clone(),
         Some(controller.clone()),
         Some(store.clone()),
         outbox.clone(),
@@ -457,6 +471,16 @@ fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::Jo
         }
     });
     (tx, join)
+}
+
+/// Restores the decision-model overlay of the cloud policy saved in the control file, unless
+/// another deployment installed that policy: its settings are not this deployment's.
+fn restore_cloud_overlay(
+    broker: &decision::DecisionBroker,
+    installed: &InstalledPolicy,
+    controller: &Controller,
+) {
+    broker.restore_saved_cloud_policy(installed.vouched(controller.snapshot().policy.as_deref()));
 }
 
 /// Process one tailer batch: parse lines, stage detections and each *new*
@@ -768,6 +792,7 @@ mod tests {
             cloud_cfg,
             buf_dir.clone(),
             Some(client),
+            Arc::new(InstalledPolicy::standalone()),
             None,
             None,
             outbox.clone(),
@@ -1075,5 +1100,52 @@ mod tests {
             assert_eq!(pending[0].record.raw["class"], "a.Three");
             assert_eq!(store.stats().hook_misses.len(), 3);
         }
+    }
+
+    #[test]
+    fn a_cloud_overlay_that_another_deployment_installed_is_not_restored() {
+        use crate::identity_store::PolicyRef;
+
+        let dir = tempfile::tempdir().unwrap();
+        let identity_path = identity_path(dir.path());
+        let deployment = |app: &str| Deployment {
+            backend_url: "http://cp".into(),
+            app_id: app.into(),
+            environment_id: "env".into(),
+        };
+        let enabling = serde_json::json!({
+            "policy_id": "pol_dm",
+            "version": 1,
+            "config": { "decision_model": { "enabled": true, "provider": "jev" } },
+        })
+        .to_string();
+        let controller = Controller::load_or_init_with_mode(
+            &dir.path().join("control.json"),
+            crate::control::Mode::Monitor,
+            0o600,
+        )
+        .unwrap();
+        let ours = InstalledPolicy::recover(&identity_path, deployment("app_a"), None, true);
+        ours.install(&controller, Some(enabling), &PolicyRef::default())
+            .unwrap();
+
+        let restart = |app: &str| {
+            let broker = decision::DecisionBroker::disabled();
+            broker.set_bound_addr("127.0.0.1:19801".parse().unwrap());
+            let installed = InstalledPolicy::recover(
+                &identity_path,
+                deployment(app),
+                controller.snapshot().policy.as_deref(),
+                true,
+            );
+            restore_cloud_overlay(&broker, &installed, &controller);
+            broker.agent_control()
+        };
+        assert!(restart("app_a").expect("the overlay is restored").enabled);
+        assert_eq!(
+            restart("app_b"),
+            None,
+            "another deployment's settings must not shape this one"
+        );
     }
 }

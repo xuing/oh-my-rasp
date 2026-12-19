@@ -33,6 +33,8 @@ use tokio::sync::{Notify, watch};
 use crate::cloud::CloudClient;
 use crate::config::CloudConfig;
 use crate::control::Controller;
+use crate::identity_store::identity_path;
+use crate::installed_policy::InstalledPolicy;
 use crate::model::CloudIdentity;
 use crate::outbox::Outbox;
 use crate::store::EventStore;
@@ -213,6 +215,7 @@ pub fn spawn_cloud_tasks(
     cloud_cfg: CloudConfig,
     buffer_dir: PathBuf,
     client: Option<Arc<CloudClient>>,
+    installed: Arc<InstalledPolicy>,
     controller: Option<Arc<Controller>>,
     store: Option<Arc<EventStore>>,
     outbox: Arc<Outbox>,
@@ -229,8 +232,9 @@ pub fn spawn_cloud_tasks(
 
     let control_task = ControlHeartbeatTask::new(
         cloud_cfg.clone(),
-        buffer_dir.join("agent-identity.json"),
+        identity_path(&buffer_dir),
         client.clone(),
+        installed,
         controller,
         store.clone(),
         identity_tx,

@@ -341,7 +341,7 @@ impl Controller {
         // would write from it.
         let bak = backup_path(path);
         let mut found_bytes = None;
-        let state = match crate::util::read_trusted_control_file(
+        let state = match crate::util::read_trusted_file(
             path,
             crate::util::MAX_TRUSTED_CONTROL_READ_BYTES,
         ) {
@@ -505,17 +505,6 @@ impl Controller {
         self.set_policy_assigned(policy, None)
     }
 
-    /// [`Controller::set_policy`] for a policy the cloud assigned under `assignment` (its id and
-    /// version, as the cloud reports them). A refusal is identified by that assignment, else by a
-    /// hash of the policy text, and logged once: the same assignment pulled again at the next
-    /// heartbeat is not logged again, even when the document comes out a byte longer or shorter.
-    ///
-    /// When the policy asked for is the one installed, the refusal of an earlier policy no
-    /// longer applies and is cleared.
-    ///
-    /// The cloud's `outside_request` stays inside the policy (`config.hardening`), where the
-    /// agents read it: installing, replacing or withdrawing a policy changes it with the policy
-    /// and never touches the host's top-level member.
     /// Attach the daemon's semantic decision broker so cloud policy updates strip
     /// upstream credentials and atomically refresh the local evaluate projection.
     pub fn attach_decision_broker(&self, broker: Arc<DecisionBroker>) {
@@ -537,10 +526,38 @@ impl Controller {
         Ok(true)
     }
 
+    #[cfg(test)]
     pub fn set_policy_assigned(
         &self,
         policy: Option<String>,
         assignment: Option<&str>,
+    ) -> Result<bool> {
+        self.set_policy_assigned_with(policy, assignment, |_| Ok(()))
+    }
+
+    /// Installs a policy document the cloud assigned under `assignment` (its id and version, as
+    /// the cloud reports them), as [`Controller::update`] does a console change: idempotent, and
+    /// refused whole when the document would be larger than the agents read. A refusal is identified by that assignment, else by a
+    /// hash of the policy text, and logged once: the same assignment pulled again at the next
+    /// heartbeat is not logged again, even when the document comes out a byte longer or shorter.
+    ///
+    /// When the policy asked for is the one installed, the refusal of an earlier policy no
+    /// longer applies and is cleared.
+    ///
+    /// The cloud's `outside_request` stays inside the policy (`config.hardening`), where the
+    /// agents read it: installing, replacing or withdrawing a policy changes it with the policy
+    /// and never touches the host's top-level member.
+    ///
+    /// `before_write` is called with the policy text the document will hold (after the decision
+    /// broker has stripped what must not reach the file), once the write is certain to be
+    /// attempted and before the file is replaced. An error from it stops the write and is
+    /// returned. This is where the caller records what it is about to install, so that a crash
+    /// right after the replacement leaves a record to recover from.
+    pub fn set_policy_assigned_with(
+        &self,
+        policy: Option<String>,
+        assignment: Option<&str>,
+        before_write: impl FnOnce(Option<&str>) -> Result<()>,
     ) -> Result<bool> {
         let broker = self
             .decision_broker
@@ -583,7 +600,9 @@ impl Controller {
         }
         next.revision += 1;
         next.updated_at = now_rfc3339();
-        self.write_identified(&next, "policy", identity)?;
+        self.write_checked(&next, "policy", identity, || {
+            before_write(next.policy.as_deref())
+        })?;
         *guard = next;
         if let Some(p) = pending {
             p.commit();
@@ -633,10 +652,23 @@ impl Controller {
         change: &'static str,
         identity: Option<String>,
     ) -> Result<()> {
+        self.write_checked(state, change, identity, || Ok(()))
+    }
+
+    /// [`Controller::write_identified`] that runs `before_write` once the document is known to
+    /// fit and before the file is replaced.
+    fn write_checked(
+        &self,
+        state: &ControlState,
+        change: &'static str,
+        identity: Option<String>,
+        before_write: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let json = serde_json::to_string_pretty(state)?;
         if json.len() > MAX_CONTROL_BYTES {
             return Err(self.refuse(change, json.len(), None, identity).into());
         }
+        before_write()?;
         self.persist(&json)?;
         self.clear_refusal();
         Ok(())
