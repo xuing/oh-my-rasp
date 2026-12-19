@@ -1,11 +1,11 @@
-import { Dialog as D } from "radix-ui";
+import { Modal as D } from "./modal";
 import { X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { type ErrorOverrides, errorMessage } from "@/api/errors";
 import { Button } from "./button";
-import { DismissSlot, ExitSlot, overlayContent, useConfirmDismiss, useDismissal, useExitSignal, useLastShown, useOpening } from "./overlay";
+import { DismissSlot, ExitSlot, useConfirmDismiss, useDismissal, useExitSignal, useLastShown, useOpening } from "./overlay";
 import { Input } from "./input";
 
 /**
@@ -99,14 +99,11 @@ const keepOpen = (event: Event) => event.preventDefault();
 
 export function DialogContent({ title, description, children, footer, className, dismissible = true, busy = false }: ContentProps) {
   const { t } = useI18n();
-  const opener = useRef<HTMLElement | null>(null);
   useConfirmDismiss((dismiss) => (busy ? undefined : dismiss()));
   return (
     <D.Portal>
       <D.Overlay className={overlay} />
       <D.Content
-        {...overlayContent(opener)}
-        aria-modal
         onEscapeKeyDown={dismissible ? undefined : keepOpen}
         onPointerDownOutside={dismissible ? undefined : keepOpen}
         onInteractOutside={dismissible ? undefined : keepOpen}

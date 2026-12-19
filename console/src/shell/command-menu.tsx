@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Check, KeyRound, Languages, LogOut } from "lucide-react";
-import { Dialog as D } from "radix-ui";
+import { Modal as D } from "@/ui/modal";
 import { useState } from "react";
 import { useApplications, useMe } from "@/api/me";
 import { localeNames, locales, useI18n } from "@/i18n";

@@ -1,6 +1,6 @@
 import { CancelledError, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useLocation, useRouter } from "@tanstack/react-router";
-import { Dialog as D } from "radix-ui";
+import { Modal as D } from "@/ui/modal";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { ApiError, errorMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";

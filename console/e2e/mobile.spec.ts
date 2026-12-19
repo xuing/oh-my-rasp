@@ -41,3 +41,14 @@ test("the menu reaches every page on a phone and closes behind it", async ({ pag
     await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
   }
 });
+
+test("the phone menu is a modal surface: announced as modal, and Escape gives focus back to the button that opened it", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/overview`);
+  const open = page.getByRole("button", { name: t.nav.openMenu });
+  await open.click();
+  const menu = page.getByRole("dialog", { name: t.nav.openMenu });
+  await expect(menu).toHaveAttribute("aria-modal", "true");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(open).toBeFocused();
+});

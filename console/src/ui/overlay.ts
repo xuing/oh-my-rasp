@@ -80,8 +80,10 @@ export function overlayContent(opener: RefObject<HTMLElement | null>) {
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault();
-      // Back to what opened it, or to the page when that is gone or was never focusable (a deep link, a plain cell).
-      (opener.current?.isConnected ? opener.current : document.getElementById("main"))?.focus();
+      // Back to what opened it, or to the page when that is gone, was never focusable (a deep link, a plain cell), or
+      // can no longer take focus (disabled or made inert by a refresh while the overlay was open).
+      opener.current?.focus();
+      if (!opener.current?.isConnected || document.activeElement !== opener.current) document.getElementById("main")?.focus();
     },
   };
 }

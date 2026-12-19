@@ -148,3 +148,15 @@ test("an application deleted elsewhere while its page is open turns not found in
   await page.clock.fastForward("01:01");
   await expectNotFoundInShell(page);
 });
+
+test("the command menu is a modal surface: announced as modal, and Escape gives focus back to where it was", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/overview`);
+  await expect(heading(page, t.nav.overview)).toBeVisible();
+  const search = page.getByRole("button", { name: t.shell.commandMenu, exact: true });
+  await search.click();
+  const menu = page.getByRole("dialog", { name: t.shell.commandMenu });
+  await expect(menu).toHaveAttribute("aria-modal", "true");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(search).toBeFocused();
+});

@@ -24,6 +24,11 @@ export default defineConfig(
           paths: [
             { name: "sonner", message: "Import toast from @/ui/toaster, which owns the toaster's look." },
             {
+              name: "radix-ui",
+              importNames: ["Dialog"],
+              message: "Use Modal from @/ui/modal: every modal surface shares one focus and aria-modal contract.",
+            },
+            {
               name: "@tanstack/react-query",
               importNames: ["useMutation"],
               message: "Use useAction from @/api/use-action: it guards double submits and makes the caller say where a refusal shows.",
@@ -34,7 +39,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["src/ui/toaster.tsx", "src/api/use-action.ts"],
+    files: ["src/ui/toaster.tsx", "src/api/use-action.ts", "src/ui/modal.tsx"],
     rules: { "no-restricted-imports": "off" },
   },
   {
