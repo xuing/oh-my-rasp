@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -195,4 +196,108 @@ func TestEventBatchesReportTheIdsTheyChanged(t *testing.T) {
 	expectField(t, fieldErrors(t, empty), "/ids", control.FieldTooShort)
 	repeated := client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/delete", token, nil, map[string]any{"ids": []string{b, b}})
 	expectField(t, fieldErrors(t, repeated), "/ids/1", control.FieldInvalid)
+}
+
+// The daemon's dotted request.* and detail.* attributes, sensitive query
+// parameters and IP addresses are redacted, and the TOML preview shows the
+// same sanitized values as the JSON case. The detection payload keeps the
+// address it targeted.
+func TestExportEventCaseRedactsRequestDetailAndAddresses(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	id := client.seedEvent(t, control.SecurityEvent{
+		Hook: "sql", Algorithm: "sql_userinput", Severity: "high", Message: "tautology",
+		Attributes: map[string]any{
+			"request.method":    "POST",
+			"request.uri":       "/login?user=bob&access_token=tok-uri-1&page=2",
+			"request.query":     "q=1%27+OR+1%3D1&api_key=key-query-2&from=198.51.100.77",
+			"request.headers":   map[string]any{"X-Forwarded-For": "198.51.100.23", "Accept": "text/html"},
+			"detail.payload":    "1' OR '1'='1",
+			"detail.password":   "pw-detail-3",
+			"detail.target":     "169.254.169.254",
+			"client_ip":         "203.0.113.7",
+			"peer":              "192.0.2.10:51234",
+			"remoteAddr":        "edge-gateway-7",
+			"upstreamIPAddress": "lb-3",
+			"note":              "line one\nline \"two\"",
+		},
+	})
+	rec := client.raw(t, http.MethodPost, "/api/v1/events/"+id+"/export-case", token, nil, map[string]any{"kind": "attack", "include_toml": true})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, secret := range []string{"tok-uri-1", "key-query-2", "pw-detail-3", "203.0.113.7", "192.0.2.10", "198.51.100.23", "198.51.100.77", "edge-gateway-7", "lb-3"} {
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Fatalf("export leaked %q: %s", secret, rec.Body.String())
+		}
+	}
+	var out struct {
+		SanitizedCase  map[string]any `json:"sanitized_case"`
+		RedactedFields []string       `json:"redacted_fields"`
+		TomlPreview    string         `json:"toml_preview"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	attributes := out.SanitizedCase["attributes"].(map[string]any)
+	wantAttributes := map[string]any{
+		"request.method":    "POST",
+		"request.uri":       "/login?user=bob&access_token=<REDACTED>&page=2",
+		"request.query":     "q=1%27+OR+1%3D1&api_key=<REDACTED>&from=<REDACTED>",
+		"request.headers":   map[string]any{"X-Forwarded-For": "<REDACTED>", "Accept": "text/html"},
+		"detail.payload":    "1' OR '1'='1",
+		"detail.password":   "<REDACTED>",
+		"detail.target":     "169.254.169.254",
+		"client_ip":         "<REDACTED>",
+		"peer":              "<REDACTED>",
+		"remoteAddr":        "<REDACTED>",
+		"upstreamIPAddress": "<REDACTED>",
+		"note":              "line one\nline \"two\"",
+	}
+	got, _ := json.Marshal(attributes)
+	want, _ := json.Marshal(wantAttributes)
+	if string(got) != string(want) {
+		t.Fatalf("sanitized attributes\n got: %s\nwant: %s", got, want)
+	}
+	wantFields := []string{
+		"attributes.client_ip", "attributes.detail.password", "attributes.peer", "attributes.remoteAddr",
+		"attributes.request.headers.X-Forwarded-For", "attributes.request.query", "attributes.request.uri",
+		"attributes.upstreamIPAddress",
+	}
+	if !slices.Equal(out.RedactedFields, wantFields) {
+		t.Fatalf("expected redacted fields %v, got %v", wantFields, out.RedactedFields)
+	}
+	for _, line := range []string{
+		"[case.request]",
+		`method = "POST"`,
+		`uri = "/login?user=bob&access_token=<REDACTED>&page=2"`,
+		`query = "q=1%27+OR+1%3D1&api_key=<REDACTED>&from=<REDACTED>"`,
+		"[case.detail]",
+		`password = "<REDACTED>"`,
+		`payload = "1' OR '1'='1"`,
+		`target = "169.254.169.254"`,
+		`rule_family = "sql_userinput"`,
+		`expect = "match"`,
+	} {
+		if !slices.Contains(strings.Split(out.TomlPreview, "\n"), line) {
+			t.Fatalf("expected TOML line %s in:\n%s", line, out.TomlPreview)
+		}
+	}
+}
+
+// A recycled event can still be exported; a purged one is gone.
+func TestExportEventCaseServesRecycledButNotPurgedEvents(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	id := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "recycled"})
+	client.request(t, http.MethodPost, "/api/v1/events/recycle-bin/delete", token, map[string]any{"ids": []string{id}})
+	if rec := client.raw(t, http.MethodPost, "/api/v1/events/"+id+"/export-case", token, nil, map[string]any{"kind": "benign"}); rec.Code != http.StatusOK {
+		t.Fatalf("expected a recycled event to export, got %d: %s", rec.Code, rec.Body.String())
+	}
+	client.request(t, http.MethodPost, "/api/v1/events/recycle-bin/purge", token, map[string]any{"ids": []string{id}})
+	rec := client.raw(t, http.MethodPost, "/api/v1/events/"+id+"/export-case", token, nil, map[string]any{"kind": "benign"})
+	assertErrorBody(t, rec, http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
+	if rec := client.raw(t, http.MethodGet, "/api/v1/events/"+id, token, nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected a purged event to be not found, got %d", rec.Code)
+	}
 }
