@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -46,7 +47,8 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 	if errors.As(err, &conflict) && conflict.Message != "" {
 		var fields []control.FieldError
 		if conflict.Field != "" {
-			fields = []control.FieldError{{Path: conflict.Field, Code: control.FieldConflict, Message: "is already in use"}}
+			fieldMessage := cmp.Or(conflict.FieldMessage, "is already in use")
+			fields = []control.FieldError{{Path: conflict.Field, Code: control.FieldConflict, Message: fieldMessage}}
 		}
 		writeErrorResponse(w, http.StatusConflict, "conflict", conflict.Message, fields)
 		return
