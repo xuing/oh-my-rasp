@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 func conflictOn(path string, message string) map[string]any {
@@ -287,26 +288,82 @@ func decode(t *testing.T, body []byte, into *map[string]any) {
 	}
 }
 
-// A bootstrap secret an operator chose too short to show a tail of is never
-// disclosed through the preview, whoever reads it.
-func TestShortBootstrapSecretIsNotDisclosedToAViewer(t *testing.T) {
-	const secret = "demo1234"
-	now := func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: secret,
-	})
-	client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))))
-	_, token := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
+// A bootstrap secret an operator chose is previewed by its last 8 characters
+// only when it has at least 16, so at least half stays hidden; counted in
+// characters, never bytes. Otherwise the member is absent, whoever reads it.
+func TestBootstrapSecretPreviewCountsCharactersForAViewer(t *testing.T) {
+	for _, tc := range []struct {
+		name, secret string
+		preview      string // empty: the member is absent
+	}{
+		{"eight ASCII characters", "demo1234", ""},
+		{"twelve characters in twenty bytes", "密码测试abcdefgh", ""},
+		{"sixteen characters with a multibyte one", "abcdefghé1234567", "é1234567"},
+		{"sixteen ASCII characters", "0123456789abcdef", "89abcdef"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }
+			store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+				AdminEmail:        "admin@ohmyrasp.local",
+				AdminPassword:     "change-me",
+				ApplicationSecret: tc.secret,
+			})
+			client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))))
+			_, token := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
 
-	for _, path := range []string{"/api/v1/applications", "/api/v1/applications/app_default"} {
-		rec := client.raw(t, http.MethodGet, path, token, nil, nil)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s: expected 200, got %d: %s", path, rec.Code, rec.Body.String())
-		}
-		if strings.Contains(rec.Body.String(), secret) || strings.Contains(rec.Body.String(), secret[4:]) {
-			t.Fatalf("GET %s discloses the secret: %s", path, rec.Body.String())
-		}
+			for _, path := range []string{"/api/v1/applications", "/api/v1/applications/app_default"} {
+				rec := client.raw(t, http.MethodGet, path, token, nil, nil)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("GET %s: expected 200, got %d: %s", path, rec.Code, rec.Body.String())
+				}
+				var read map[string]any
+				decode(t, rec.Body.Bytes(), &read)
+				if items, listed := read["items"].([]any); listed {
+					read = items[0].(map[string]any)
+				}
+				preview, present := read["secret_preview"]
+				if tc.preview == "" && present {
+					t.Fatalf("GET %s must omit the preview of %q, got %v", path, tc.secret, preview)
+				}
+				if tc.preview != "" && preview != tc.preview {
+					t.Fatalf("GET %s: expected the preview %q, got %v", path, tc.preview, preview)
+				}
+				if strings.Contains(rec.Body.String(), tc.secret) || strings.Contains(rec.Body.String(), "********") {
+					t.Fatalf("GET %s discloses or masks with placeholders: %s", path, rec.Body.String())
+				}
+			}
+		})
+	}
+}
+
+// A secret version is a 64-bit integer end to end: the largest one is a
+// stale-version conflict like any other and one past it is a malformed
+// number, not a conflict, an overflow or a 500.
+func TestSecretRotationVersionIsA64BitInteger(t *testing.T) {
+	// The generated types carry the version as an int64, not a platform int.
+	var version int64 = 1
+	_ = generated.SecretRotation{ExpectedSecretVersion: version}
+	_ = generated.ApplicationSecret{SecretVersion: version}
+	_ = generated.Application{SecretVersion: version}
+
+	client := newTestClient(t)
+	token := client.login(t)
+	path := "/api/v1/applications/app_default/secret/rotate"
+
+	largest := client.rawBody(t, http.MethodPost, path, token, nil, `{"expected_secret_version": 9223372036854775807}`)
+	assertErrorBody(t, largest, http.StatusConflict, map[string]any{
+		"error": "conflict", "message": control.ErrSecretVersionStale.Message,
+		"fields": []any{map[string]any{"path": "/expected_secret_version", "code": "conflict", "message": "is already in use"}},
+	})
+	for _, body := range []string{`{"expected_secret_version": 9223372036854775808}`, `{"expected_secret_version": 1e30}`} {
+		assertErrorBody(t, client.rawBody(t, http.MethodPost, path, token, nil, body), http.StatusBadRequest, map[string]any{
+			"error": "invalid_request", "message": "expected_secret_version must be an integer.",
+			"fields": []any{map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
+		})
+	}
+	var nothingRotated map[string]any
+	decode(t, client.rawBody(t, http.MethodGet, "/api/v1/applications/app_default", token, nil, "").Body.Bytes(), &nothingRotated)
+	if nothingRotated["secret_version"] != float64(1) {
+		t.Fatalf("refused rotations must not advance the version, got %v", nothingRotated["secret_version"])
 	}
 }

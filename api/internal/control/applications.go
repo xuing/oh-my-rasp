@@ -65,14 +65,20 @@ func NormalizeEnvironmentKind(stored string) string {
 
 const secretPreviewTail = 8
 
-// SecretPreview is the tail of a secret, enough to recognise it. A secret is
-// never shown beyond its last half: one shorter than twice the tail (an
-// operator-chosen bootstrap secret) is masked whole.
-func SecretPreview(secret string) string {
-	if len(secret) < 2*secretPreviewTail {
-		return strings.Repeat("*", secretPreviewTail)
+// SecretPreview is the last 8 characters of a secret, enough to recognise it,
+// and only when the secret has at least 16, so at least half stays hidden. A
+// shorter secret (an operator-chosen bootstrap secret) or one that is not
+// valid UTF-8 has no preview.
+func SecretPreview(secret string) (string, bool) {
+	if !utf8.ValidString(secret) || utf8.RuneCountInString(secret) < 2*secretPreviewTail {
+		return "", false
 	}
-	return secret[len(secret)-secretPreviewTail:]
+	start := len(secret)
+	for range secretPreviewTail {
+		_, size := utf8.DecodeLastRuneInString(secret[:start])
+		start -= size
+	}
+	return secret[start:], true
 }
 
 // SortEnvironments puts environments in the order every read and every

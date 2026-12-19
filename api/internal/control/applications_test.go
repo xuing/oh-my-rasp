@@ -98,18 +98,30 @@ func TestApplicationValidatorsReportEveryConstraintAtItsPointer(t *testing.T) {
 	}
 }
 
-// A preview shows at most the last half of a secret.
+// A preview is the last 8 characters of a secret with at least 16, counted as
+// code points; anything else has none.
 func TestSecretPreviewNeverShowsMoreThanTheLastHalf(t *testing.T) {
-	for _, tc := range []struct{ secret, want string }{
-		{"", "********"},
-		{"demo1234", "********"},
-		{"dev-app-secret", "********"},
-		{"0123456789abcde", "********"},
-		{"0123456789abcdef", "89abcdef"},
-		{"00112233445566778899aabbccddeeff", "ccddeeff"},
+	for _, tc := range []struct {
+		name, secret string
+		want         string
+		present      bool
+	}{
+		{"empty", "", "", false},
+		{"eight characters", "demo1234", "", false},
+		{"fifteen characters", "0123456789abcde", "", false},
+		{"twelve characters in twenty bytes", "密码测试abcdefgh", "", false},
+		{"sixteen characters", "0123456789abcdef", "89abcdef", true},
+		{"sixteen characters ending in a multibyte one", "abcdefghé1234567", "é1234567", true},
+		{"a multibyte tail", "0123456789密码测试abcd", "密码测试abcd", true},
+		{"thirty-two characters", "00112233445566778899aabbccddeeff", "ccddeeff", true},
+		{"sixteen bytes that are not UTF-8", "0123456789abcde\xff", "", false},
+		{"long and malformed", "00112233445566778899aabbccdd\xffeff", "", false},
 	} {
-		if got := SecretPreview(tc.secret); got != tc.want {
-			t.Errorf("SecretPreview(%q) = %q, want %q", tc.secret, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			got, present := SecretPreview(tc.secret)
+			if got != tc.want || present != tc.present {
+				t.Errorf("SecretPreview(%q) = %q, %v; want %q, %v", tc.secret, got, present, tc.want, tc.present)
+			}
+		})
 	}
 }

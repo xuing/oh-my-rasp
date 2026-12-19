@@ -216,11 +216,12 @@ func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
+	defaultAppPreview, _ := control.SecretPreview(defaultAppSecret)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id) DO NOTHING
-	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), control.SecretPreview(defaultAppSecret)); err != nil {
+	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), defaultAppPreview); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `

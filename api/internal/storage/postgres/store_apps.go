@@ -144,11 +144,12 @@ func (s *Store) readApplications(ctx context.Context, q queryer, scope tenancy.S
 func (s *Store) CreateApplication(ctx context.Context, actorID string, input control.Application) (control.Application, error) {
 	now := s.now().UTC()
 	secret := control.NewSecret()
+	preview, _ := control.SecretPreview(secret)
 	app := control.Application{
 		ID:            control.NewID("app"),
 		Name:          input.Name,
 		Description:   input.Description,
-		SecretPreview: control.SecretPreview(secret),
+		SecretPreview: preview,
 		SecretVersion: 1,
 		CreatedAt:     now,
 		Environments:  []control.Environment{},
@@ -238,6 +239,7 @@ func (s *Store) UpdateApplication(ctx context.Context, actorID string, appID str
 // statement that applies only to the version the caller read.
 func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, appID string, expectedVersion int64) (control.ApplicationSecret, error) {
 	secret := control.NewSecret()
+	preview, _ := control.SecretPreview(secret)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.ApplicationSecret{}, err
@@ -250,7 +252,7 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, app
 		SET secret_hash = $1, secret_preview = $2, secret_version = secret_version + 1, updated_at = $3
 		WHERE id = $4 AND organization_id = $5 AND deleted_at IS NULL AND secret_version = $6
 		RETURNING name, secret_version
-	`, hashSecret(secret), control.SecretPreview(secret), s.now().UTC(), appID, s.organizationID, expectedVersion).Scan(&name, &version)
+	`, hashSecret(secret), preview, s.now().UTC(), appID, s.organizationID, expectedVersion).Scan(&name, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not rotated: the application is gone, or its version moved on.
 		exists, existsErr := rowExists(ctx, tx, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, appID, s.organizationID)
@@ -271,7 +273,7 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, app
 	if err := tx.Commit(); err != nil {
 		return control.ApplicationSecret{}, err
 	}
-	return control.ApplicationSecret{Secret: secret, Preview: control.SecretPreview(secret), Version: version}, nil
+	return control.ApplicationSecret{Secret: secret, Preview: preview, Version: version}, nil
 }
 
 // DeleteApplication locks the organization row, then the application row (the

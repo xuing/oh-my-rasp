@@ -1455,11 +1455,11 @@ type Application struct {
 	Id    string      `json:"id"`
 	Name  string      `json:"name"`
 
-	// SecretPreview Last characters of the secret, for recognising it
-	SecretPreview string `json:"secret_preview"`
+	// SecretPreview The last 8 characters of the secret, present only when the secret has at least 16, so at least half stays hidden
+	SecretPreview *string `json:"secret_preview,omitempty"`
 
 	// SecretVersion Increases with every rotation
-	SecretVersion int `json:"secret_version"`
+	SecretVersion int64 `json:"secret_version"`
 }
 
 // ApplicationConfig defines model for ApplicationConfig.
@@ -1504,7 +1504,7 @@ type ApplicationPatch struct {
 type ApplicationSecret struct {
 	Secret        string `json:"secret"`
 	SecretPreview string `json:"secret_preview"`
-	SecretVersion int    `json:"secret_version"`
+	SecretVersion int64  `json:"secret_version"`
 }
 
 // AttackCounts defines model for AttackCounts.
@@ -2546,7 +2546,7 @@ type ScopeSettingsPatch struct {
 
 // SecretRotation defines model for SecretRotation.
 type SecretRotation struct {
-	ExpectedSecretVersion int `json:"expected_secret_version"`
+	ExpectedSecretVersion int64 `json:"expected_secret_version"`
 }
 
 // SecurityEvent defines model for SecurityEvent.

@@ -2722,14 +2722,14 @@ components:
             $ref: "#/components/schemas/Application"
     Application:
       type: object
-      required: [id, name, description, secret_preview, created_at, environments, fleet, secret_version]
+      required: [id, name, description, created_at, environments, fleet, secret_version]
       properties:
         id: {type: string}
         name: {type: string}
         description: {type: string}
         secret_preview:
           type: string
-          description: "Last characters of the secret, for recognising it"
+          description: The last 8 characters of the secret, present only when the secret has at least 16, so at least half stays hidden
         created_at: {type: string, format: date-time}
         environments:
           type: array
@@ -2737,7 +2737,7 @@ components:
             $ref: "#/components/schemas/Environment"
         fleet:
           $ref: "#/components/schemas/FleetCounts"
-        secret_version: {type: integer, minimum: 1, description: Increases with every rotation}
+        secret_version: {type: integer, format: int64, minimum: 1, description: Increases with every rotation}
     Environment:
       type: object
       required: [id, application_id, name, kind, created_at]
@@ -3720,7 +3720,7 @@ components:
       properties:
         secret: {type: string}
         secret_preview: {type: string}
-        secret_version: {type: integer}
+        secret_version: {type: integer, format: int64}
     ApplicationCreated:
       type: object
       required: [application, secret]
@@ -4500,7 +4500,7 @@ components:
       type: object
       required: [expected_secret_version]
       properties:
-        expected_secret_version: {type: integer, minimum: 1}
+        expected_secret_version: {type: integer, format: int64, minimum: 1}
 tags:
 - {name: agents}
 - {name: alerts}

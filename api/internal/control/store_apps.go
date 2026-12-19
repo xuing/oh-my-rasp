@@ -33,7 +33,7 @@ func (s *MemoryStore) GetApplication(_ context.Context, appID string) (Applicati
 // applicationViewLocked is what reads show of an application: no secret, its
 // environments by name, and its fleet counts.
 func (s *MemoryStore) applicationViewLocked(app Application) Application {
-	app.SecretPreview = SecretPreview(app.Secret)
+	app.SecretPreview, _ = SecretPreview(app.Secret)
 	app.Secret = ""
 	app.Environments = []Environment{}
 	for _, env := range s.environments {
@@ -151,7 +151,8 @@ func (s *MemoryStore) RotateApplicationSecret(_ context.Context, actorID string,
 	app.SecretVersion++
 	s.applications[appID] = app
 	s.audit(actorID, "application.secret.rotate", appID, map[string]any{"name": app.Name})
-	return ApplicationSecret{Secret: app.Secret, Preview: SecretPreview(app.Secret), Version: app.SecretVersion}, nil
+	preview, _ := SecretPreview(app.Secret)
+	return ApplicationSecret{Secret: app.Secret, Preview: preview, Version: app.SecretVersion}, nil
 }
 
 func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID string) error {

@@ -65,7 +65,7 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 			t.Fatalf("environments must order by byte, got %v", order)
 		}
 	}
-	if created.Secret == "" || created.SecretVersion != 1 || created.SecretPreview != control.SecretPreview(created.Secret) {
+	if preview, _ := control.SecretPreview(created.Secret); created.Secret == "" || created.SecretVersion != 1 || created.SecretPreview != preview || preview == "" {
 		t.Fatalf("create must return the secret once with version 1, got %#v", created)
 	}
 	if len(created.Environments) != 2 || created.Environments[0].Name != "production" || created.Environments[1].Name != "staging" {
@@ -276,7 +276,7 @@ func SecretRotation(t *testing.T, store control.Store, actorID string) {
 	if err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
-	if rotated.Version != 2 || rotated.Secret == "" || rotated.Secret == app.Secret || rotated.Preview != control.SecretPreview(rotated.Secret) {
+	if preview, _ := control.SecretPreview(rotated.Secret); rotated.Version != 2 || rotated.Secret == "" || rotated.Secret == app.Secret || rotated.Preview != preview || preview == "" {
 		t.Fatalf("unexpected rotation %#v", rotated)
 	}
 	if _, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: envID, Hostname: "old-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {

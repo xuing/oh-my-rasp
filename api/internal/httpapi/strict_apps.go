@@ -80,11 +80,11 @@ func (s *strictServer) RotateApplicationSecret(ctx context.Context, request gene
 	if request.Body.ExpectedSecretVersion < 1 {
 		return nil, control.InvalidField("/expected_secret_version", control.FieldOutOfRange, "must be at least 1")
 	}
-	rotated, err := s.server.store.RotateApplicationSecret(ctx, userFromContext(ctx).ID, request.AppID, int64(request.Body.ExpectedSecretVersion))
+	rotated, err := s.server.store.RotateApplicationSecret(ctx, userFromContext(ctx).ID, request.AppID, request.Body.ExpectedSecretVersion)
 	if err != nil {
 		return nil, err
 	}
-	return generated.RotateApplicationSecret200JSONResponse{Secret: rotated.Secret, SecretPreview: rotated.Preview, SecretVersion: int(rotated.Version)}, nil
+	return generated.RotateApplicationSecret200JSONResponse{Secret: rotated.Secret, SecretPreview: rotated.Preview, SecretVersion: rotated.Version}, nil
 }
 
 func (s *strictServer) CreateEnvironment(ctx context.Context, request generated.CreateEnvironmentRequestObject) (generated.CreateEnvironmentResponseObject, error) {
@@ -133,16 +133,19 @@ func openAPIApplication(app control.Application) generated.Application {
 	for _, env := range app.Environments {
 		environments = append(environments, openAPIEnvironment(env))
 	}
-	return generated.Application{
+	view := generated.Application{
 		Id:            app.ID,
 		Name:          app.Name,
 		Description:   app.Description,
-		SecretPreview: app.SecretPreview,
-		SecretVersion: int(app.SecretVersion),
+		SecretVersion: app.SecretVersion,
 		CreatedAt:     app.CreatedAt,
 		Environments:  environments,
 		Fleet:         generated.FleetCounts{Total: app.Fleet.Total, Online: app.Fleet.Online},
 	}
+	if app.SecretPreview != "" {
+		view.SecretPreview = &app.SecretPreview
+	}
+	return view
 }
 
 func openAPIEnvironment(env control.Environment) generated.Environment {
