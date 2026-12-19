@@ -723,7 +723,7 @@ func TestOnlyAdministratorsChangeOtherUsers(t *testing.T) {
 	f := newScopeFixture(t)
 	refused := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+testAdminID, f.token, nil, map[string]any{"name": "Renamed"})
 	assertErrorBody(t, refused, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
-	if allowed := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+f.user.ID, f.client.login(t), nil, map[string]any{"name": "Renamed"}); allowed.Code != http.StatusNotImplemented {
+	if allowed := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+f.user.ID, f.client.login(t), nil, map[string]any{"name": "Renamed"}); allowed.Code != http.StatusOK {
 		t.Fatalf("expected an administrator to pass authorization, got %d: %s", allowed.Code, allowed.Body.String())
 	}
 }
@@ -736,7 +736,7 @@ func TestChangedGrantsApplyToTheNextRequest(t *testing.T) {
 	if rec := f.client.raw(t, http.MethodGet, path, f.token, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("expected the second application to be hidden, got %d", rec.Code)
 	}
-	if _, err := f.client.store.UpdateUser(t.Context(), testAdminID, f.user.ID, control.User{Name: f.user.Name, Roles: f.user.Roles, AllowedApplicationIDs: []string{f.app}}); err != nil {
+	if _, err := f.client.store.UpdateUser(t.Context(), f.client.adminActor(t), f.user.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{f.app}}}); err != nil {
 		t.Fatal(err)
 	}
 	if rec := f.client.raw(t, http.MethodGet, path, f.token, nil, nil); rec.Code != http.StatusNotImplemented {

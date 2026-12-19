@@ -13,11 +13,29 @@ import (
 func newLoginTestStore(t *testing.T) (*MemoryStore, User) {
 	t.Helper()
 	store := must(NewMemoryStoreWithSeed(time.Now, MemorySeed{AdminEmail: "admin@example.test", AdminPassword: "admin-password", AdminName: "Admin"}))
-	user, err := store.CreateUser(t.Context(), "usr_admin", User{Name: "Analyst", Email: "analyst@example.test", Roles: []Role{RoleViewer}}, "analyst-password")
+	user, err := store.CreateUser(t.Context(), adminActor(t, store), NewUser{Name: "Analyst", Email: "analyst@example.test", Password: "analyst-password", Roles: []Role{RoleViewer}, Access: UserAccess{Mode: AccessAll}})
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 	return store, user
+}
+
+// adminActor signs the seeded administrator in.
+func adminActor(t *testing.T, store *MemoryStore) Actor {
+	t.Helper()
+	session, _, err := store.Login(t.Context(), "admin@example.test", "admin-password")
+	if err != nil {
+		t.Fatalf("sign in the administrator: %v", err)
+	}
+	return Actor{UserID: session.UserID, SessionToken: session.Token}
+}
+
+func disableMemoryUser(t *testing.T, store *MemoryStore, user User) {
+	t.Helper()
+	disabled := true
+	if _, err := store.UpdateUser(t.Context(), adminActor(t, store), user.ID, UserPatch{Disabled: &disabled}); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
 }
 
 func TestMemoryLoginAnswersEveryBadCredentialAlike(t *testing.T) {
@@ -26,10 +44,7 @@ func TestMemoryLoginAnswersEveryBadCredentialAlike(t *testing.T) {
 	if _, _, err := store.Login(ctx, " Analyst@Example.test ", "analyst-password"); err != nil {
 		t.Fatalf("valid sign-in failed: %v", err)
 	}
-	disabledAt := time.Now()
-	if _, err := store.UpdateUser(ctx, "usr_admin", analyst.ID, User{Name: analyst.Name, Roles: analyst.Roles, DisabledAt: &disabledAt}); err != nil {
-		t.Fatalf("disable user: %v", err)
-	}
+	disableMemoryUser(t, store, analyst)
 	for _, tc := range []struct{ name, email, password string }{
 		{"unknown email", "nobody@example.test", "analyst-password"},
 		{"wrong password", "admin@example.test", "not-the-password"},
@@ -57,10 +72,7 @@ func TestMemorySessionIssueRechecksTheVerifiedUser(t *testing.T) {
 	}
 
 	store.users[analyst.ID] = verified
-	disabledAt := time.Now()
-	if _, err := store.UpdateUser(t.Context(), "usr_admin", analyst.ID, User{Name: analyst.Name, Roles: analyst.Roles, DisabledAt: &disabledAt}); err != nil {
-		t.Fatalf("disable user: %v", err)
-	}
+	disableMemoryUser(t, store, analyst)
 	if _, _, err := store.issueSession(verified); err != ErrInvalidCredentials {
 		t.Fatalf("a disable after the check must win, got %v", err)
 	}

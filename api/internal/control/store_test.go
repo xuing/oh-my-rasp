@@ -145,11 +145,17 @@ func TestMemoryStoreHashesPasswords(t *testing.T) {
 		t.Fatal("stored password hash should not authenticate as the plaintext password")
 	}
 
-	created, err := store.CreateUser(ctx, admin.ID, User{
-		Email: "analyst@example.test",
-		Name:  "Analyst",
-		Roles: []Role{RoleViewer},
-	}, "change-me-analyst")
+	session, _, err := store.Login(ctx, admin.Email, "change-me-admin")
+	if err != nil {
+		t.Fatalf("sign in: %v", err)
+	}
+	created, err := store.CreateUser(ctx, Actor{UserID: session.UserID, SessionToken: session.Token}, NewUser{
+		Email:    "analyst@example.test",
+		Name:     "Analyst",
+		Password: "change-me-analyst",
+		Roles:    []Role{RoleViewer},
+		Access:   UserAccess{Mode: AccessAll},
+	})
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}

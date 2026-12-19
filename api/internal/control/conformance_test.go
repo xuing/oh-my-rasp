@@ -24,16 +24,84 @@ func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	storetest.ResourceOwnersByPrimaryKey(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
+// seeded is a memory store holding the administrator admin@example.test
+// with password.
+func seeded(t *testing.T, now func() time.Time, password string) *control.MemoryStore {
+	t.Helper()
+	store, err := control.NewMemoryStoreWithSeed(now, control.MemorySeed{AdminEmail: "admin@example.test", AdminPassword: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// memoryAdmin is a memory store whose seeded administrator is signed in.
+func memoryAdmin(t *testing.T) (*control.MemoryStore, control.Actor) {
+	t.Helper()
+	store := seeded(t, time.Now, "admin-password")
+	return store, storetest.SignIn(t, store, "admin@example.test", "admin-password")
+}
+
+func TestMemoryStoreUsers(t *testing.T) {
+	for name, check := range map[string]func(*testing.T, control.Store, control.Actor){
+		"emails are unique":                       storetest.UserEmailsAreUnique,
+		"input is validated":                      storetest.UserInputIsValidated,
+		"privilege changes need an admin":         storetest.UserPrivilegeChangesNeedAnAdministrator,
+		"callers protect their own account":       storetest.UserCallersProtectTheirOwnAccount,
+		"administrators cannot remove each other": storetest.AdministratorsCannotRemoveEachOther,
+		"deletion keeps the identity":             storetest.UserDeletionKeepsTheirIdentityInAudit,
+		"passwords change and revoke":             storetest.UserPasswordsChangeAndRevokeSessions,
+		"disabling ends sessions":                 storetest.UserDisablingEndsSessions,
+		"access is its own mode": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserAccessIsItsOwnMode(t, s, a, "app_default")
+		},
+		"administrators are checked": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserAdministratorsAreChecked(t, s, a, "app_default")
+		},
+		"current password is compared whole": storetest.UserCurrentPasswordIsComparedWhole,
+		"deletion clears author references": func(t *testing.T, s control.Store, a control.Actor) {
+			storetest.UserDeletionClearsAuthorReferences(t, s, a, "app_default")
+		},
+		"search matches name or email":    storetest.UserSearchMatchesNameOrEmail,
+		"results cannot change the store": storetest.UserResultsCannotChangeTheStore,
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, admin := memoryAdmin(t)
+			check(t, store, admin)
+		})
+	}
+}
+
+func TestMemoryStoreLegacyShortCurrentPasswordStillWorks(t *testing.T) {
+	store := seeded(t, time.Now, "short")
+	storetest.UserLegacyShortCurrentPasswordStillWorks(t, store, storetest.SignIn(t, store, "admin@example.test", "short"), "short")
+}
+
+func TestMemoryStoreRecordsTheLastSignIn(t *testing.T) {
+	clock := storetest.NewClock(time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC))
+	store := seeded(t, clock.Now, "admin-password")
+	storetest.UserRecordsTheLastSignIn(t, store, storetest.SignIn(t, store, "admin@example.test", "admin-password"), clock)
+}
+
+func TestMemoryStoreSessionsExpireAtTheirExpiryTime(t *testing.T) {
+	clock := storetest.NewClock(time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC))
+	store := seeded(t, clock.Now, "admin-password")
+	storetest.SessionsExpireAtTheirExpiryTime(t, store, storetest.SignIn(t, store, "admin@example.test", "admin-password"), clock)
+}
+
 func TestMemoryStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
 	checks := &storetest.PasswordChecks{}
-	storetest.MalformedSignInEmails(t, control.NewMemoryStore(time.Now).WithPasswordCheck(checks.Check), checks, "usr_admin")
+	store, admin := memoryAdmin(t)
+	storetest.MalformedSignInEmails(t, store.WithPasswordCheck(checks.Check), checks, admin)
 }
 
 func TestMemoryStoreNamesAnAccountByItsKey(t *testing.T) {
 	checks := &storetest.PasswordChecks{}
-	storetest.AccountIdentity(t, control.NewMemoryStore(time.Now).WithPasswordCheck(checks.Check), checks, "usr_admin")
+	store, admin := memoryAdmin(t)
+	storetest.AccountIdentity(t, store.WithPasswordCheck(checks.Check), checks, admin)
 }
 
 func TestMemoryStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
-	storetest.AccountEmailsHoldNoControlCharacters(t, control.NewMemoryStore(time.Now), "usr_admin")
+	store, admin := memoryAdmin(t)
+	storetest.AccountEmailsHoldNoControlCharacters(t, store, admin)
 }

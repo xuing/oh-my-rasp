@@ -95,11 +95,13 @@ func FieldName(pointer string) string {
 
 // ConflictError reports a request that collides with stored state, such as a
 // name already in use. It is ErrConflict. Field is the JSON pointer of the
-// request member involved, empty when no single member is.
+// request member involved, empty when no single member is; FieldMessage reads
+// after the member's name and defaults to "is already in use".
 type ConflictError struct {
-	Resource string
-	Field    string
-	Message  string
+	Resource     string
+	Field        string
+	Message      string
+	FieldMessage string
 }
 
 func (e ConflictError) Error() string { return e.Message }

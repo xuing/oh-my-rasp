@@ -2760,9 +2760,12 @@ type User struct {
 	DisabledAt *time.Time `json:"disabled_at,omitempty"`
 	Email      string     `json:"email"`
 	Id         string     `json:"id"`
-	Name       string     `json:"name"`
-	Roles      []Role     `json:"roles"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+
+	// LastLoginAt When the user last signed in. Absent when no sign-in is recorded for the user.
+	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
+	Name        string     `json:"name"`
+	Roles       []Role     `json:"roles"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // UserAccess Which applications the user may see. Admins always have `all` (the server sets it). `selected` with no ids means none.

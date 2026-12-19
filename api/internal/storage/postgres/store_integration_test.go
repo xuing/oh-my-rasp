@@ -76,18 +76,21 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}
 
 	suffix := time.Now().UnixNano()
-	users, err := store.ListUsers(ctx)
+	users, err := store.ListUsers(ctx, control.UserQuery{})
 	if err != nil {
 		t.Fatalf("list users: %v", err)
 	}
 	if !containsUser(users, admin.ID) {
 		t.Fatalf("expected seeded admin user in %#v", users)
 	}
-	analyst, err := store.CreateUser(ctx, admin.ID, control.User{
-		Email: fmt.Sprintf("analyst-%d@example.test", suffix),
-		Name:  "Security Analyst",
-		Roles: []control.Role{control.RoleSecurityEngineer},
-	}, "change-me-2")
+	adminActor := control.Actor{UserID: session.UserID, SessionToken: session.Token}
+	analyst, err := store.CreateUser(ctx, adminActor, control.NewUser{
+		Email:    fmt.Sprintf("analyst-%d@example.test", suffix),
+		Name:     "Security Analyst",
+		Password: "change-me-2",
+		Roles:    []control.Role{control.RoleSecurityEngineer},
+		Access:   control.UserAccess{Mode: control.AccessAll},
+	})
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
@@ -101,11 +104,8 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if _, err := store.UserForToken(ctx, analystSession.Token); err != nil {
 		t.Fatalf("analyst token before disable: %v", err)
 	}
-	disabledAnalyst, err := store.UpdateUser(ctx, admin.ID, analyst.ID, control.User{
-		Name:       analyst.Name,
-		Roles:      []control.Role{control.RoleViewer},
-		DisabledAt: &time.Time{},
-	})
+	viewerRoles, disable := []control.Role{control.RoleViewer}, true
+	disabledAnalyst, err := store.UpdateUser(ctx, adminActor, analyst.ID, control.UserPatch{Roles: &viewerRoles, Disabled: &disable})
 	if err != nil {
 		t.Fatalf("disable user: %v", err)
 	}

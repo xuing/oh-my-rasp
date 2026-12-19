@@ -138,3 +138,73 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 		})
 	}
 }
+
+// An installation upgraded to the release that records each user's last
+// sign-in gets the time of every account's newest retained successful
+// sign-in; an account whose audit history holds none stays without one.
+func TestLastSignInIsBackfilledFromTheAuditLog(t *testing.T) {
+	all, err := List(Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	column := slices.IndexFunc(all, func(m Migration) bool { return strings.HasSuffix(m.Name, "_add_user_last_login.sql") })
+	if column < 0 {
+		t.Fatal("the last sign-in migration was not found")
+	}
+	conn := scratchConn(t)
+	ctx := t.Context()
+	if err := applyPostgresMigrations(ctx, conn, all[:column]); err != nil {
+		t.Fatalf("apply the migrations before the column: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
+		INSERT INTO users (id, organization_id, email, name, password_hash) VALUES
+			('usr_history', 'org_default', 'history@example.test', 'History', 'hash'),
+			('usr_quiet', 'org_default', 'quiet@example.test', 'Quiet', 'hash'),
+			('usr_new', 'org_default', 'new@example.test', 'New', 'hash');
+		INSERT INTO audit_logs (id, actor_id, action, resource, created_at) VALUES
+			('aud_1', 'usr_history', 'auth.login', 'session', '2026-01-01 10:00:00+00'),
+			('aud_2', 'usr_history', 'auth.login', 'session', '2026-03-05 08:30:00+00'),
+			('aud_3', 'usr_history', 'auth.login', 'session', '2026-02-01 12:00:00+00'),
+			('aud_4', 'usr_history', 'auth.logout', 'session', '2026-04-01 09:00:00+00'),
+			('aud_5', 'usr_quiet', 'auth.logout', 'session', '2026-04-01 09:00:00+00'),
+			('aud_6', 'usr_quiet', 'user.update', 'usr_quiet', '2026-04-02 09:00:00+00'),
+			('aud_7', 'usr_gone', 'auth.login', 'session', '2026-04-03 09:00:00+00');
+	`); err != nil {
+		t.Fatalf("create the installation to upgrade: %v", err)
+	}
+	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+		t.Fatalf("apply the migrations from the column on: %v", err)
+	}
+
+	rows, err := conn.QueryContext(ctx, `SELECT id, last_login_at FROM users ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var id string
+		var at sql.NullTime
+		if err := rows.Scan(&id, &at); err != nil {
+			t.Fatal(err)
+		}
+		got[id] = "none"
+		if at.Valid {
+			got[id] = at.Time.UTC().Format(time.RFC3339)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"usr_history": "2026-03-05T08:30:00Z", // the newest successful sign-in, not the newest entry
+		"usr_quiet":   "none",
+		"usr_new":     "none",
+	}
+	for id, at := range want {
+		if got[id] != at {
+			t.Errorf("%s: last sign-in %s, want %s", id, got[id], at)
+		}
+	}
+}
