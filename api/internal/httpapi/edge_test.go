@@ -402,11 +402,17 @@ func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 	}
 }
 
-// The admission pool, and what it charges each request on top of its body.
-const (
-	admissionPool   = 16 << 20
-	admissionCharge = 32 << 10
-)
+// The room the server publishes for the requests with a body it holds at
+// once.
+const admissionPool = 128 << 20
+
+// charge is what the server publishes a request whose body declares length
+// bytes is charged when it is admitted, its budget taking values JSON
+// values: 12 for each byte, 192 for each value that many bytes can hold (one
+// in two bytes), and 32 KiB for the request.
+func charge(length int64, values int64) int64 {
+	return 12*length + 192*min(values, (length+1)/2) + 32<<10
+}
 
 // holdsNoBodies reports whether the whole admission pool is free: every
 // request the server admitted has given its room back.
@@ -461,10 +467,10 @@ func (panickingSignIn) Login(context.Context, string, string) (control.Session, 
 	panic("the store broke")
 }
 
-// Request bodies wait for room among the bytes the server holds, each
-// counted at its declared length or, chunked, at its operation's whole
-// budget (8 KiB to sign in), and each request at 32 KiB more. One that
-// finds no room within bodyAdmissionWait is refused as a rate limit.
+// Request bodies wait for room among the bodies the server holds, each
+// charged for its declared length or, chunked, for its operation's whole
+// budget (8 KiB and 128 values to sign in). One that finds no room within
+// bodyAdmissionWait is refused as a rate limit.
 func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 	defer func(wait time.Duration) { bodyAdmissionWait = wait }(bodyAdmissionWait)
 	bodyAdmissionWait = 50 * time.Millisecond
@@ -481,7 +487,7 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 		client.handler.ServeHTTP(rec, request)
 		return rec
 	}
-	held := int64(admissionPool - len(credentials) - admissionCharge)
+	held := admissionPool - charge(int64(len(credentials)), 128)
 	if !server.bodies.room.TryAcquire(held) {
 		t.Fatal("expected the server to hold no bodies")
 	}
@@ -494,7 +500,7 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 		t.Fatalf("expected Retry-After 1, got %q", got)
 	}
 	server.bodies.room.Release(held)
-	held = admissionPool - (8<<10 + admissionCharge)
+	held = admissionPool - charge(8<<10, 128)
 	if !server.bodies.room.TryAcquire(held) {
 		t.Fatal("expected the server to hold no bodies")
 	}
@@ -524,8 +530,8 @@ func (b *gatedBody) Read(p []byte) (int, error) {
 }
 
 // Every request the server admits to hold a body is charged 32 KiB on top
-// of it, so a pool of 16 MiB holds 511 requests whose bodies are 2 bytes,
-// and the 512th waits. At most 512 requests wait; the next is refused at
+// of what its body can cost, so a room of 128 MiB holds 4,069 requests
+// whose bodies are 2 bytes (32,984 bytes each), and the 4,070th waits. At most 512 requests wait; the next is refused at
 // once, as a rate limit. A waiter that gives up leaves its place, and a
 // body over its budget or not declared JSON is refused without waiting.
 // Every request admitted gives its room back, and every waiter is served.
@@ -556,7 +562,7 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 			t.Fatalf("expected /metrics to report the admission as %v, got %v", want, got)
 		}
 	}
-	held := int64(511 * (2 + 32<<10))
+	held := 4069 * charge(2, 128)
 	open := make(chan struct{})
 	post := func(ctx context.Context, contentType string, length int64, body io.Reader) <-chan *httptest.ResponseRecorder {
 		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/auth/login", body)
@@ -590,7 +596,7 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 	}
 
 	var served []<-chan *httptest.ResponseRecorder
-	for range 511 {
+	for range 4069 {
 		body := newGatedBody(`{}`, open)
 		served = append(served, post(t.Context(), "application/json", 2, body))
 		<-body.reading
@@ -611,14 +617,14 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 		t.Fatalf("expected Retry-After 1, got %q", got)
 	}
 	admission(map[string]float64{
-		"ohmyrasp_request_bodies_room_bytes":                     16 << 20,
-		"ohmyrasp_request_bodies_held":                           511,
+		"ohmyrasp_request_bodies_room_bytes":                     128 << 20,
+		"ohmyrasp_request_bodies_held":                           4069,
 		"ohmyrasp_request_bodies_held_bytes":                     float64(held),
 		"ohmyrasp_request_bodies_waiting":                        512,
-		"ohmyrasp_request_bodies_held_max":                       511,
+		"ohmyrasp_request_bodies_held_max":                       4069,
 		"ohmyrasp_request_bodies_held_bytes_max":                 float64(held),
 		"ohmyrasp_request_bodies_waiting_max":                    512,
-		"ohmyrasp_request_bodies_admitted_total":                 511,
+		"ohmyrasp_request_bodies_admitted_total":                 4069,
 		`ohmyrasp_request_bodies_refused_total{reason="full"}`:   1,
 		`ohmyrasp_request_bodies_refused_total{reason="waited"}`: 0,
 	})
@@ -654,11 +660,11 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 		t.Fatal("expected every request's room given back and none waiting")
 	}
 	admission(map[string]float64{
-		"ohmyrasp_request_bodies_room_bytes":                     16 << 20,
+		"ohmyrasp_request_bodies_room_bytes":                     128 << 20,
 		"ohmyrasp_request_bodies_held":                           0,
 		"ohmyrasp_request_bodies_held_bytes":                     0,
 		"ohmyrasp_request_bodies_waiting":                        0,
-		"ohmyrasp_request_bodies_held_max":                       511,
+		"ohmyrasp_request_bodies_held_max":                       4069,
 		"ohmyrasp_request_bodies_held_bytes_max":                 float64(held),
 		"ohmyrasp_request_bodies_waiting_max":                    512,
 		"ohmyrasp_request_bodies_admitted_total":                 float64(len(served)),

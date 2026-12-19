@@ -12,41 +12,55 @@ import (
 )
 
 // bodyAdmissionWait is how long a request waits for room among the bodies
-// held (inFlightBodyBytes). Tests change it.
+// held (bodyRoom). Tests change it.
 var bodyAdmissionWait = 5 * time.Second
 
 const (
-	// inFlightBodyBytes bounds the requests with a body the server holds at
-	// once: each body counted at its declared length or, chunked, at its
-	// operation's whole budget, and each request at requestOverhead more.
-	// Holding and parsing a body costs a small multiple of its size (the
-	// bytes, the decoder's copy, the parsed values), so peak memory for
-	// bodies stays a small multiple of this; the measurements are in the
-	// commit that set it. A request that waits bodyAdmissionWait for room,
-	// or finds maxBodyWaiters already waiting, is answered 429, as a rate
-	// limit would.
-	inFlightBodyBytes = 16 << 20
-	// requestOverhead is what holding a request costs apart from its body.
-	// A request held reading its body measured 24 KiB: 16 KiB of heap (the
-	// connection's read and write buffers, the request with its header
-	// map, URL, context and deadline timer) and 8.5 KiB of goroutine stack.
-	// Parsing its body and the principal it authenticated as add to that,
-	// so a request is charged 32 KiB, and a body of two bytes costs what a
-	// request costs.
-	requestOverhead = 32 << 10
+	// bodyRoom bounds the memory the requests with a body the server holds
+	// at once may take, each charged when it is admitted, before its body is
+	// read, the most it can cost (bodyCharge). A request that waits
+	// bodyAdmissionWait for room, or finds maxBodyWaiters already waiting,
+	// is answered 429, as a rate limit would.
+	bodyRoom = 128 << 20
+	// byteCharge, valueCharge and requestCharge are what a request costs in
+	// resident memory under the Go runtime's default collector, which lets
+	// garbage reach the live heap's size before it collects: each byte of
+	// its body byteCharge times (the bytes read, the strings decoded from
+	// them, the values bound and the copies stored, each with its garbage),
+	// each JSON value of it valueCharge bytes, and the request requestCharge
+	// (its connection's buffers, the request and its goroutine's stack).
+	// Measured with the most of each held at once, an event batch of 2 MiB
+	// and 65,536 values cost 25 MiB, one of 131 KB and 65,536 values 8.1
+	// MiB, a policy of 363 KB and 46,502 values 10.2 MiB, and a sign-in of
+	// 51 bytes 26 KiB: at most 9.2 bytes a byte, 151 a value and 26 KiB a
+	// request.
+	byteCharge    = 12
+	valueCharge   = 192
+	requestCharge = 32 << 10
 	// maxBodyWaiters bounds the requests waiting for room. A waiter holds
-	// its request but no body, so the waiters hold at most what as many
-	// requests admitted with empty bodies would.
-	maxBodyWaiters = inFlightBodyBytes / requestOverhead
+	// its request, about requestCharge, but no room: 16 MiB at most.
+	maxBodyWaiters = 512
 )
 
+// bodyCharge is the most a request whose body declares length bytes can
+// cost (byteCharge, valueCharge, requestCharge): a chunked body (length -1)
+// can take its operation's whole budget of bytes, and a body holds at most
+// one JSON value in each two bytes, a value and the separator after it,
+// and at most its budget's values.
+func bodyCharge(length int64, budget bodyBudget) int64 {
+	if length < 0 {
+		length = budget.bytes
+	}
+	return byteCharge*length + valueCharge*min(int64(budget.values), (length+1)/2) + requestCharge
+}
+
 // errBodiesBusy is a request that found no room among the bodies the server
-// holds (inFlightBodyBytes) within bodyAdmissionWait, or found
-// maxBodyWaiters already waiting for it.
+// holds (bodyRoom) within bodyAdmissionWait, or found maxBodyWaiters already
+// waiting for it.
 var errBodiesBusy = errors.New("the server is holding as many request bodies as it takes")
 
 // bodyAdmission is the room among the requests with a body the server holds
-// at once (inFlightBodyBytes), the places of the requests waiting for it
+// at once (bodyRoom), the places of the requests waiting for it
 // (maxBodyWaiters), and what /metrics reports of both.
 type bodyAdmission struct {
 	room    *semaphore.Weighted
@@ -58,15 +72,14 @@ type bodyAdmission struct {
 }
 
 func newBodyAdmission() *bodyAdmission {
-	return &bodyAdmission{room: semaphore.NewWeighted(inFlightBodyBytes), waiters: make(chan struct{}, maxBodyWaiters)}
+	return &bodyAdmission{room: semaphore.NewWeighted(bodyRoom), waiters: make(chan struct{}, maxBodyWaiters)}
 }
 
 // holdBody serves r holding room among the requests with a body the server
-// holds (inFlightBodyBytes) for r's body and request: its declared length
-// or, chunked, its operation's whole budget, and requestOverhead. The room
-// is given back when serve returns, or panics. Only a body declared JSON
-// and within its budget waits for room, as one of at most maxBodyWaiters,
-// for at most bodyAdmissionWait.
+// holds (bodyRoom), the most r can cost (bodyCharge). The room is given
+// back when serve returns, or panics. Only a body declared JSON and within
+// its budget waits for room, as one of at most maxBodyWaiters, for at most
+// bodyAdmissionWait.
 func (s *Server) holdBody(r *http.Request, budget bodyBudget, serve func()) error {
 	// A body is read only as the JSON it is declared to be, declared once;
 	// a request without one (no length declared, or none) needs no
@@ -77,11 +90,7 @@ func (s *Server) holdBody(r *http.Request, budget bodyBudget, serve func()) erro
 	if r.ContentLength > budget.bytes {
 		return errTooManyBytes
 	}
-	weight := budget.bytes
-	if r.ContentLength >= 0 {
-		weight = r.ContentLength
-	}
-	weight += requestOverhead
+	weight := bodyCharge(r.ContentLength, budget)
 	if err := s.bodies.admit(r.Context(), weight); err != nil {
 		return err
 	}
@@ -145,9 +154,9 @@ func (a *bodyAdmission) writeMetrics(b *strings.Builder) {
 		writeMetricHeader(b, name, help, "gauge")
 		writeMetric(b, name, nil, float64(value))
 	}
-	gauge("ohmyrasp_request_bodies_room_bytes", "Room for the requests with a body the API holds at once, in bytes", inFlightBodyBytes)
+	gauge("ohmyrasp_request_bodies_room_bytes", "Memory the requests with a body the API holds at once may take, in bytes", bodyRoom)
 	gauge("ohmyrasp_request_bodies_held", "Requests with a body the API holds", a.held.Load())
-	gauge("ohmyrasp_request_bodies_held_bytes", "Room the requests held take: each body's declared length, or its operation's whole budget when chunked, and a fixed charge a request", a.heldBytes.Load())
+	gauge("ohmyrasp_request_bodies_held_bytes", "Memory the requests held may take, each charged the most its declared length can cost, in bytes", a.heldBytes.Load())
 	gauge("ohmyrasp_request_bodies_waiting", "Requests with a body waiting for room", a.waiting.Load())
 	gauge("ohmyrasp_request_bodies_held_max", "Most requests with a body held at once since the API started", a.heldMax.Load())
 	gauge("ohmyrasp_request_bodies_held_bytes_max", "Most room held at once since the API started, in bytes", a.heldBytesMax.Load())

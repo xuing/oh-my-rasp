@@ -24,7 +24,7 @@ import (
 )
 
 // bodyReadTimeout bounds how long a request may take to send its body, so a
-// client that trickles one cannot hold its share of inFlightBodyBytes, and a
+// client that trickles one cannot hold its share of bodyRoom, and a
 // connection, for longer. Tests change it.
 var bodyReadTimeout = 30 * time.Second
 
