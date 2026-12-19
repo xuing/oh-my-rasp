@@ -96,10 +96,11 @@ type StoredSettings struct {
 	UpdatedAt time.Time
 }
 
-// SettingsEditor is the user who last wrote a scope's settings.
+// SettingsEditor is who last wrote a scope's settings, as recorded by that
+// write: the user's id and the email they had then. Renaming or deleting the
+// user changes nothing here.
 type SettingsEditor struct {
 	ID    string
-	Name  string
 	Email string
 }
 
@@ -202,7 +203,7 @@ func ResolveSettings(scope SettingsScope, application StoredSettings, environmen
 	view.Effective = view.Effective.clone()
 	view.Own = own.Fields.clone()
 	view.Revision = revision
-	view.UpdatedBy = own.UpdatedBy
+	view.UpdatedBy = clonePointer(own.UpdatedBy)
 	view.UpdatedAt = own.UpdatedAt
 	return view
 }

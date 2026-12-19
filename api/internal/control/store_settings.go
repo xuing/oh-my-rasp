@@ -34,10 +34,7 @@ func (s *MemoryStore) UpdateScopeSettings(_ context.Context, actorID string, sco
 	if s.protectionSettings == nil {
 		s.protectionSettings = map[SettingsScope]StoredSettings{}
 	}
-	var editor *SettingsEditor
-	if _, ok := s.users[actorID]; ok {
-		editor = &SettingsEditor{ID: actorID}
-	}
+	editor := &SettingsEditor{ID: actorID, Email: s.users[actorID].Email}
 	s.protectionSettings[scope] = StoredSettings{Fields: fields, Revision: s.protectionSettings[scope].Revision + 1, UpdatedBy: editor, UpdatedAt: s.now()}
 	s.audit(actorID, "settings.update", scope.ApplicationID, change.AuditDetails(scope))
 	return s.scopeSettingsLocked(scope), nil
@@ -58,27 +55,12 @@ func (s *MemoryStore) resolveApplicationConfigLocked(appID string, environmentID
 }
 
 func (s *MemoryStore) scopeSettingsLocked(scope SettingsScope) ScopeSettings {
-	application := s.storedSettingsLocked(SettingsScope{ApplicationID: scope.ApplicationID})
+	application := s.protectionSettings[SettingsScope{ApplicationID: scope.ApplicationID}]
 	var environment StoredSettings
 	if scope.EnvironmentID != "" {
-		environment = s.storedSettingsLocked(scope)
+		environment = s.protectionSettings[scope]
 	}
 	return ResolveSettings(scope, application, environment)
-}
-
-// storedSettingsLocked returns a copy of a scope's stored settings with its
-// editor as the user is now, or no editor once the user is gone (Postgres
-// sets updated_by to NULL when the user is deleted).
-func (s *MemoryStore) storedSettingsLocked(scope SettingsScope) StoredSettings {
-	stored := s.protectionSettings[scope].Clone()
-	if stored.UpdatedBy != nil {
-		if user, ok := s.users[stored.UpdatedBy.ID]; ok {
-			stored.UpdatedBy = &SettingsEditor{ID: user.ID, Name: user.Name, Email: user.Email}
-		} else {
-			stored.UpdatedBy = nil
-		}
-	}
-	return stored
 }
 
 func (s *MemoryStore) settingsScopeExistsLocked(scope SettingsScope) error {

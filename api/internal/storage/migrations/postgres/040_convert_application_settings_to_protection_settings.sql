@@ -18,6 +18,10 @@
 
 LOCK TABLE application_settings IN ACCESS EXCLUSIVE MODE;
 
+-- updated_by is the id of the user who wrote the row and updated_by_email the
+-- email they had then. Neither is a foreign key: deleting or renaming a user
+-- must not rewrite who changed what, and a foreign key would make a settings
+-- write wait for a concurrent update of that user's row.
 CREATE TABLE protection_settings (
 	application_id TEXT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
 	environment_id TEXT REFERENCES environments(id) ON DELETE CASCADE,
@@ -29,7 +33,8 @@ CREATE TABLE protection_settings (
 	allowlist_entries JSONB CHECK (jsonb_typeof(allowlist_entries) = 'array'),
 	decision_model JSONB CHECK (jsonb_typeof(decision_model) = 'object'),
 	revision BIGINT NOT NULL CHECK (revision > 0),
-	updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+	updated_by TEXT,
+	updated_by_email TEXT,
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -89,9 +94,11 @@ WITH scopes AS (
 		(array_agg(s.value) FILTER (WHERE s.key = 'protection.allowlist'))[1] AS allowlist,
 		(array_agg(s.value) FILTER (WHERE s.key = 'protection.decision_model' AND jsonb_typeof(s.value) = 'object'))[1] AS decision_model,
 		(array_agg(s.updated_by ORDER BY s.updated_at DESC))[1] AS updated_by,
+		(array_agg(u.email ORDER BY s.updated_at DESC))[1] AS updated_by_email,
 		max(s.updated_at) AS updated_at
 	FROM application_settings s
 	LEFT JOIN environments e ON e.id = s.environment_id
+	LEFT JOIN users u ON u.id = s.updated_by
 	WHERE s.key IN ('protection.hardening', 'protection.allowlist', 'protection.decision_model')
 		AND (s.environment_id IS NULL OR e.application_id = s.application_id)
 	GROUP BY s.application_id, s.environment_id
@@ -123,11 +130,12 @@ fields AS (
 		hardening IS NOT NULL AS has_hardening,
 		allowlist IS NOT NULL AS has_allowlist,
 		updated_by,
+		updated_by_email,
 		updated_at
 	FROM scopes
 )
 INSERT INTO protection_settings (application_id, environment_id, hardening_mode, block_reflection_abuse, block_process_execution,
-	outside_request, allowlist_enabled, allowlist_entries, decision_model, revision, updated_by, updated_at)
+	outside_request, allowlist_enabled, allowlist_entries, decision_model, revision, updated_by, updated_by_email, updated_at)
 SELECT
 	application_id,
 	environment_id,
@@ -140,6 +148,7 @@ SELECT
 	decision_model,
 	1,
 	updated_by,
+	updated_by_email,
 	updated_at
 FROM fields
 WHERE (has_hardening AND (hardening_mode IS NOT NULL OR block_reflection_abuse IS NOT NULL OR block_process_execution IS NOT NULL

@@ -61,6 +61,19 @@ func openScratchDB(t *testing.T) *sql.DB {
 // public.
 func openEmptyScratchDB(t *testing.T) *sql.DB {
 	t.Helper()
+	db, err := sql.Open("pgx", emptyScratchSchema(t))
+	if err != nil {
+		t.Fatalf("open scratch schema: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// emptyScratchSchema creates a fresh schema of the integration database and
+// returns a DSN whose search path is that schema, for tests that open more
+// than one handle on it.
+func emptyScratchSchema(t *testing.T) string {
+	t.Helper()
 	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
@@ -84,10 +97,5 @@ func openEmptyScratchDB(t *testing.T) *sql.DB {
 	if strings.Contains(dsn, "?") {
 		separator = "&"
 	}
-	db, err := sql.Open("pgx", dsn+separator+"search_path="+schema+",public")
-	if err != nil {
-		t.Fatalf("open scratch schema: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return dsn + separator + "search_path=" + schema + ",public"
 }

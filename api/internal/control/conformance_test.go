@@ -39,3 +39,7 @@ func TestMemoryStoreLayersScopeSettings(t *testing.T) {
 func TestMemoryStoreSerializesConcurrentSettingsWrites(t *testing.T) {
 	storetest.ConcurrentSettingsWrites(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreRecordsTheEditorOfSettings(t *testing.T) {
+	storetest.SettingsEditorIsRecorded(t, control.NewMemoryStore(time.Now), "usr_admin")
+}

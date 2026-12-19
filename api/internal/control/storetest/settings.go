@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -244,4 +245,48 @@ func ConcurrentSettingsWrites(t *testing.T, store control.Store, actorID string)
 	if settings.Revision != "1" || !slices.Equal(settings.Effective.Allowlist.Entries, winners) {
 		t.Fatalf("expected the winner's entries at revision 1, got %q %v", settings.Revision, settings.Effective.Allowlist.Entries)
 	}
+}
+
+// SettingsEditorIsRecorded writes settings as a second user and renames and
+// disables that user: the scope keeps showing the id and email the write
+// recorded. It returns the editor's id and email for tests that go further
+// than the store interface (deleting the user).
+func SettingsEditorIsRecorded(t *testing.T, store control.Store, actorID string) (scope control.SettingsScope, editor control.User) {
+	t.Helper()
+	ctx := t.Context()
+	suffix := control.NewID("ed")
+	editor, err := store.CreateUser(ctx, actorID, control.User{Email: suffix + "@example.com", Name: "Editor", Roles: []control.Role{control.RoleAdmin}}, "editor-password")
+	if err != nil {
+		t.Fatalf("create the editor: %v", err)
+	}
+	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Edited " + suffix})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+	scope = control.SettingsScope{ApplicationID: app.ID}
+	mode := "enforce"
+	if _, err := store.UpdateScopeSettings(ctx, editor.ID, scope, control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: &mode}}); err != nil {
+		t.Fatalf("write settings as the editor: %v", err)
+	}
+	requireEditor := func(when string) {
+		t.Helper()
+		settings, err := store.ScopeSettings(ctx, scope)
+		if err != nil {
+			t.Fatalf("read settings %s: %v", when, err)
+		}
+		if want := (control.SettingsEditor{ID: editor.ID, Email: editor.Email}); settings.UpdatedBy == nil || *settings.UpdatedBy != want {
+			t.Fatalf("expected the recorded editor %+v %s, got %+v", want, when, settings.UpdatedBy)
+		}
+	}
+	requireEditor("after the write")
+	if _, err := store.UpdateUser(ctx, actorID, editor.ID, control.User{Name: "Renamed Editor", Roles: []control.Role{control.RoleViewer}}); err != nil {
+		t.Fatalf("rename the editor: %v", err)
+	}
+	requireEditor("after the user was renamed")
+	disabled := time.Now()
+	if _, err := store.UpdateUser(ctx, actorID, editor.ID, control.User{Name: "Renamed Editor", Roles: []control.Role{control.RoleViewer}, DisabledAt: &disabled}); err != nil {
+		t.Fatalf("disable the editor: %v", err)
+	}
+	requireEditor("after the user was disabled")
+	return scope, editor
 }
