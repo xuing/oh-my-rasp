@@ -746,7 +746,7 @@ func (c *testClient) assign(t *testing.T, scope control.PolicyScope, policyID st
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, err := c.store.ChangePolicyAssignment(t.Context(), testAdminID, control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: policyID, Version: version}, list.Revision)
+	row, err := c.store.ChangePolicyAssignment(t.Context(), testAdminID, control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: policyID, Version: &version}, list.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}

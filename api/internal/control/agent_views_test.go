@@ -47,13 +47,17 @@ func TestAgentConnectivityFollowsHeartbeatsAndReports(t *testing.T) {
 	}
 }
 
-func TestNormalizeReportedStatus(t *testing.T) {
-	for input, want := range map[string]string{"": "online", " Degraded ": "degraded", "disabled": "disabled"} {
-		if got, err := NormalizeReportedStatus(input); err != nil || got != want {
+func TestCheckReportedStatusKeepsTheReportAsSent(t *testing.T) {
+	for input, want := range map[string]string{"": "online", " Degraded ": " Degraded ", "disabled": "disabled", "ONLINE": "ONLINE"} {
+		if got, err := CheckReportedStatus(input); err != nil || got != want {
 			t.Fatalf("%q: %q, %v", input, got, err)
 		}
 	}
-	if _, err := NormalizeReportedStatus("asleep"); err == nil {
+	if _, err := CheckReportedStatus("asleep"); err == nil {
 		t.Fatal("an unknown status was accepted")
+	}
+	now := time.Now()
+	if got := AgentConnectivity(" OFFLINE\t", now, now, time.Minute); got != AgentOffline {
+		t.Fatalf("a padded offline report derives %s", got)
 	}
 }

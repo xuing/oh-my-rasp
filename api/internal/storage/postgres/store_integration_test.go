@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -11,29 +10,16 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	vkstore "github.com/ohmyrasp/control-plane/internal/storage/valkey"
 )
 
+// The workflow runs in a schema of its own: what it asserts about the audit log
+// must come from this test, not from the history of a shared database.
 func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
+	db := openScratchDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open postgres: %v", err)
-	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping postgres: %v", err)
-	}
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
+	var err error
 
 	now := func() time.Time { return time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC) }
 	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin")
@@ -199,7 +185,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		}
 		return store.ChangePolicyAssignment(ctx, admin.ID, draft, current.Revision)
 	}
-	first, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: policy.ID, Version: 1})
+	first, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: policy.ID, Version: new(1)})
 	if err != nil {
 		t.Fatalf("assign v1: %v", err)
 	}
@@ -231,11 +217,12 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		}
 	}
 	pull(1)
-	if _, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: policy.ID, Version: 2}); err != nil {
+	if _, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: policy.ID, Version: new(2)}); err != nil {
 		t.Fatalf("assign v2: %v", err)
 	}
 	pull(2)
-	if _, err := assign(control.AssignmentDraft{Action: control.RestoreAssignment, AssignmentID: first.ID}); err != nil {
+	restoredAssignment, err := assign(control.AssignmentDraft{Action: control.RestoreAssignment, AssignmentID: first.ID})
+	if err != nil {
 		t.Fatalf("restore v1: %v", err)
 	}
 	pull(1)
@@ -416,10 +403,11 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("audit: %v", err)
 	}
-	if !containsAuditAction(audit, "policy.rollout") {
-		t.Fatalf("expected policy rollout audit in %#v", audit)
-	}
-	for _, action := range []string{"policy.version.update", "dependency.ingest", "baseline.ingest"} {
+	requireAudit(t, audit, "policy.version.create", policy.ID, map[string]any{"version": float64(1), "rule_count": float64(1)})
+	requireAudit(t, audit, "policy.version.create", policy.ID, map[string]any{"version": float64(2), "rule_count": float64(1)})
+	requireAudit(t, audit, "policy.assignment.change", first.ID, map[string]any{"action": "assign", "revision": float64(first.Revision), "scope": appScope.Key(), "policy_id": policy.ID, "version": float64(1)})
+	requireAudit(t, audit, "policy.assignment.change", restoredAssignment.ID, map[string]any{"action": "restore", "revision": float64(restoredAssignment.Revision), "restored_from": first.ID})
+	for _, action := range []string{"dependency.ingest", "baseline.ingest"} {
 		if !containsAuditAction(audit, action) {
 			t.Fatalf("expected %s audit in %#v", action, audit)
 		}
@@ -556,6 +544,25 @@ func containsEventForAgent(events []control.SecurityEvent, agentID string) bool 
 		}
 	}
 	return false
+}
+
+// requireAudit finds the audit entry of the action on the resource and checks
+// the details it must carry.
+func requireAudit(t *testing.T, logs []control.AuditLog, action string, resource string, details map[string]any) {
+	t.Helper()
+	for _, log := range logs {
+		if log.Action != action || log.Resource != resource {
+			continue
+		}
+		matches := true
+		for key, want := range details {
+			matches = matches && log.Details[key] == want
+		}
+		if matches {
+			return
+		}
+	}
+	t.Fatalf("no %s audit of %s with %v in %#v", action, resource, details, logs)
 }
 
 func containsAuditAction(logs []control.AuditLog, action string) bool {

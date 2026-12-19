@@ -33,9 +33,9 @@ func TestCanaryBucketVectors(t *testing.T) {
 }
 
 func TestResolveWalksFromEnvironmentToOrganization(t *testing.T) {
-	org := PolicyAssignment{ID: "pas_org", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeOrganization}}, Target: &PolicyRef{PolicyID: "pol_org", Version: 1}, CanaryPercent: 100}
+	org := PolicyAssignment{ID: "pas_org", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeOrganization}}, Target: &PolicyRef{PolicyID: "pol_org", Version: 1, RuleCount: 1}, CanaryPercent: 100}
 	app := PolicyAssignment{ID: "pas_app", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeApplication, ApplicationID: "app_a"}}, CanaryPercent: 100}
-	env := PolicyAssignment{ID: "pas_env", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeEnvironment, ApplicationID: "app_a", EnvironmentID: "env_a"}}, Target: &PolicyRef{PolicyID: "pol_canary", Version: 2}, CanaryPercent: 77, Baseline: &PolicyRef{PolicyID: "pol_org", Version: 1}}
+	env := PolicyAssignment{ID: "pas_env", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeEnvironment, ApplicationID: "app_a", EnvironmentID: "env_a"}}, Target: &PolicyRef{PolicyID: "pol_canary", Version: 2, RuleCount: 1}, CanaryPercent: 77, Baseline: &PolicyRef{PolicyID: "pol_org", Version: 1, RuleCount: 1}}
 	current := NewAssignments([]PolicyAssignment{org, app, env})
 
 	// "agt_3f9c2a1b7d4e5f60" is in bucket 66, "agt_0000000000000000" in 76 and "agt_ffffffffffffffff" in 92.
@@ -80,15 +80,15 @@ func TestAssignmentDraftNamesWhatItsActionNeeds(t *testing.T) {
 		draft AssignmentDraft
 		paths []string
 	}{
-		{"full assignment", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a", Version: 1}, nil},
-		{"canary", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a", Version: 1, CanaryPercent: percent(10)}, nil},
+		{"full assignment", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a", Version: new(1)}, nil},
+		{"canary", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a", Version: new(1), CanaryPercent: percent(10)}, nil},
 		{"restore", AssignmentDraft{Scope: app, Action: RestoreAssignment, AssignmentID: "pas_a"}, nil},
 		{"unassign", AssignmentDraft{Scope: PolicyScope{Kind: ScopeOrganization}, Action: UnassignPolicy}, nil},
 		{"assign without version", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a"}, []string{"/version"}},
 		{"restore with policy", AssignmentDraft{Scope: app, Action: RestoreAssignment, AssignmentID: "pas_a", PolicyID: "pol_a"}, []string{"/policy_id"}},
 		{"unassign with percentage", AssignmentDraft{Scope: app, Action: UnassignPolicy, CanaryPercent: percent(50)}, []string{"/canary_percent"}},
-		{"percentage over 100", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a", Version: 1, CanaryPercent: percent(101)}, []string{"/canary_percent"}},
-		{"explicit zero percentage", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a", Version: 1, CanaryPercent: percent(0)}, []string{"/canary_percent"}},
+		{"percentage over 100", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a", Version: new(1), CanaryPercent: percent(101)}, []string{"/canary_percent"}},
+		{"explicit zero percentage", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: "pol_a", Version: new(1), CanaryPercent: percent(0)}, []string{"/canary_percent"}},
 		{"organization with application", AssignmentDraft{Scope: PolicyScope{Kind: ScopeOrganization, ApplicationID: "app_a"}, Action: UnassignPolicy}, []string{"/scope/application_id"}},
 		{"environment without ids", AssignmentDraft{Scope: PolicyScope{Kind: ScopeEnvironment}, Action: UnassignPolicy}, []string{"/scope/application_id", "/scope/environment_id"}},
 		{"unknown action", AssignmentDraft{Scope: app, Action: "rollback"}, []string{"/action"}},

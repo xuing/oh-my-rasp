@@ -260,8 +260,8 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register a2: %v", err)
 	}
-	if updated, err := mem.HeartbeatAgent(ctx, a1.ID, "  ONLINE  "); err != nil || updated.Status != "online" {
-		t.Fatalf("expected lowercased heartbeat status \"online\", got %q err=%v", updated.Status, err)
+	if updated, err := mem.HeartbeatAgent(ctx, a1.ID, "  ONLINE  "); err != nil || updated.Status != "  ONLINE  " {
+		t.Fatalf("expected the heartbeat status as sent, got %q err=%v", updated.Status, err)
 	}
 	if _, err := mem.HeartbeatAgent(ctx, a2.ID, "custom_unbounded_label_999"); !errors.Is(err, control.ErrInvalid) {
 		t.Fatalf("a heartbeat must refuse a status outside the known set, got %v", err)

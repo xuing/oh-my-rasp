@@ -29,14 +29,14 @@ type memoryVersion struct {
 func (s *MemoryStore) ListPolicies(_ context.Context, query PolicyQuery) ([]PolicySummary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	current := s.currentAssignments()
+	counts := s.currentAssignments().UseCounts(query.Scope)
 	summaries := []PolicySummary{}
 	for _, policy := range s.policies {
 		if !s.policyLive(policy) || !query.Visible(policy.ApplicationID) || (policy.ArchivedAt != nil) != query.Archived {
 			continue
 		}
 		summary := s.policySummary(policy)
-		summary.AssignmentCount = len(current.UsedBy(policy.ID, query.Scope))
+		summary.AssignmentCount = counts[policy.ID]
 		summaries = append(summaries, summary)
 	}
 	slices.SortFunc(summaries, func(x, y PolicySummary) int {
@@ -96,6 +96,9 @@ func (s *MemoryStore) UpdatePolicy(_ context.Context, actorID string, policyID s
 		return Policy{}, ErrPolicyInUse
 	}
 	now := s.now()
+	if patch.Archived != nil && *patch.Archived && policy.ArchivedAt == nil {
+		s.assignmentRevision++
+	}
 	details := ApplyPolicyPatch(&policy.PolicySummary, patch, now)
 	policy.UpdatedAt = now
 	s.audit(actorID, "policy.update", policy.ID, details)
@@ -203,13 +206,27 @@ func (s *MemoryStore) PreviewPolicyAssignment(_ context.Context, draft Assignmen
 	if err != nil {
 		return AssignmentPreview{}, err
 	}
-	agents := make([]AgentPlacement, 0, len(s.agents))
+	groups := map[[2]string]*AgentGroup{}
 	for _, agent := range s.agents {
-		if _, live := s.liveAgent(agent.ID); live && agent.IgnoredAt.IsZero() {
-			agents = append(agents, AgentPlacement{ID: agent.ID, ApplicationID: agent.ApplicationID, EnvironmentID: agent.EnvironmentID})
+		if _, live := s.liveAgent(agent.ID); !live || !agent.IgnoredAt.IsZero() {
+			continue
+		}
+		key := [2]string{agent.ApplicationID, agent.EnvironmentID}
+		if groups[key] == nil {
+			groups[key] = &AgentGroup{ApplicationID: agent.ApplicationID, EnvironmentID: agent.EnvironmentID}
+		}
+		groups[key].Agents++
+		if CanaryBucket(agent.ID) < row.CanaryShare() {
+			groups[key].InCanary++
 		}
 	}
-	return PreviewAssignment(row, facts, agents)
+	return PreviewAssignment(row, facts, slices.Collect(func(yield func(AgentGroup) bool) {
+		for _, group := range groups {
+			if !yield(*group) {
+				return
+			}
+		}
+	}))
 }
 
 func (s *MemoryStore) ChangePolicyAssignment(_ context.Context, actorID string, draft AssignmentDraft, expectedRevision int64) (PolicyAssignment, error) {
@@ -219,10 +236,7 @@ func (s *MemoryStore) ChangePolicyAssignment(_ context.Context, actorID string, 
 	if err != nil {
 		return PolicyAssignment{}, err
 	}
-	if expectedRevision != facts.Revision {
-		return PolicyAssignment{}, ErrStaleAssignments
-	}
-	row, err := PlanAssignment(draft, facts)
+	row, err := DecideAssignment(draft, facts, expectedRevision)
 	if err != nil {
 		return PolicyAssignment{}, err
 	}
@@ -290,14 +304,17 @@ func (s *MemoryStore) currentAssignments() Assignments {
 // its scope no longer exists.
 func (s *MemoryStore) assignmentView(row PolicyAssignment) (PolicyAssignment, bool) {
 	scope, ok := s.scopeView(row.Scope.PolicyScope)
+	row = row.Clone()
 	row.Scope = scope
-	for _, ref := range []**PolicyRef{&row.Target, &row.Baseline} {
-		if *ref != nil {
-			named := **ref
-			if policy := s.policy(named.PolicyID); policy != nil {
-				named.PolicyName = policy.Name
-			}
-			*ref = &named
+	for _, ref := range []*PolicyRef{row.Target, row.Baseline} {
+		if ref == nil {
+			continue
+		}
+		if policy := s.policy(ref.PolicyID); policy != nil {
+			ref.PolicyName = policy.Name
+		}
+		if version, ok := s.storedVersion(ref.PolicyID, ref.Version); ok {
+			ref.RuleCount = version.RuleCount
 		}
 	}
 	row.CreatedBy = s.actor(row.CreatedBy.ID)
@@ -363,6 +380,7 @@ func (s *MemoryStore) storedVersion(policyID string, number int) (PolicyVersion,
 
 func (s *MemoryStore) policySummary(policy *memoryPolicy) PolicySummary {
 	summary := policy.PolicySummary
+	summary.ArchivedAt = cloneTime(summary.ArchivedAt)
 	summary.LatestVersion = len(policy.versions)
 	summary.ApplicationName = s.applications[policy.ApplicationID].Name
 	return summary
@@ -381,6 +399,6 @@ func (s *MemoryStore) policyDetail(policy *memoryPolicy) Policy {
 func (s *MemoryStore) policyVersion(version memoryVersion) PolicyVersion {
 	view := version.PolicyVersion
 	actor := s.actor(version.createdBy)
-	view.CreatedBy, view.Rules = &actor, slices.Clone(view.Rules)
+	view.CreatedBy, view.Rules = &actor, CloneRules(view.Rules)
 	return view
 }

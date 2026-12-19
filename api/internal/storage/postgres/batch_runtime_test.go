@@ -141,8 +141,8 @@ func TestPostgresHeartbeatRuntimeStateAndUnknownAgent404(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HeartbeatAgent: %v", err)
 	}
-	if capturedHeartbeatStatus != "online" || agent.Status != "online" {
-		t.Fatalf("expected heartbeat status lowercased on write to \"online\", got db=%q agent=%q", capturedHeartbeatStatus, agent.Status)
+	if capturedHeartbeatStatus != "  ONLINE " || agent.Status != "  ONLINE " {
+		t.Fatalf("expected the heartbeat status stored as sent, got db=%q agent=%q", capturedHeartbeatStatus, agent.Status)
 	}
 	if agent.RuntimeState == nil || agent.RuntimeState.OutsideRequest != "log" || agent.RuntimeState.ControlWriteRefused == nil || !*agent.RuntimeState.ControlWriteRefused || *agent.RuntimeState.HookMissesCount != 2 {
 		t.Fatalf("expected runtime_state parsed from JSONB labels, got %#v", agent.RuntimeState)

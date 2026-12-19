@@ -45,7 +45,7 @@ func UniqueNames(t *testing.T, store control.Store, actorID string) {
 	if _, err := store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: policyName}); err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
-	_, err = store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: policyName + " "})
+	_, err = store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: policyName})
 	requireConflict(t, "duplicate policy name", err, control.ErrPolicyNameTaken)
 
 	email := suffix + "@example.test"

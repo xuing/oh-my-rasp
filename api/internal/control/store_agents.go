@@ -1,8 +1,9 @@
 package control
 
 import (
+	"cmp"
 	"context"
-	"slices"
+	"maps"
 	"strings"
 	"time"
 )
@@ -103,6 +104,15 @@ func (s *MemoryStore) DeleteAgents(_ context.Context, actorID string, agentIDs [
 		}
 		delete(s.agents, id)
 		deleted = append(deleted, id)
+		// What the database does to rows that name the agent: dependencies stay
+		// without it, its baseline findings go.
+		for key, dependency := range s.dependencies {
+			if dependency.AgentID == id {
+				dependency.AgentID = ""
+				s.dependencies[key] = dependency
+			}
+		}
+		maps.DeleteFunc(s.baselineFindings, func(_ string, finding BaselineFinding) bool { return finding.AgentID == id })
 	}
 	if len(deleted) > 0 {
 		s.audit(actorID, "agent.delete", "agents", map[string]any{"ids": deleted, "count": len(deleted)})
@@ -160,6 +170,7 @@ func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret s
 		return Agent{}, ErrNotFound
 	}
 	input.ID = newID("agt")
+	input.Runtime = cmp.Or(strings.TrimSpace(input.Runtime), DefaultAgentRuntime)
 	input.ApplicationID = appID
 	input.Status = "online"
 	input.LastSeenAt = s.now()
@@ -206,20 +217,20 @@ func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret 
 }
 
 func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error) {
-	status, err := NormalizeReportedStatus(status)
+	status, err := CheckReportedStatus(status)
 	if err != nil {
 		return Agent{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	agent, ok := s.agents[agentID]
+	agent, ok := s.liveAgent(agentID)
 	if !ok {
 		return Agent{}, ErrAgentNotFound
 	}
 	agent.Status = status
 	agent.LastSeenAt = s.now()
 	if len(runtimeState) > 0 && runtimeState[0] != nil {
-		agent.RuntimeState = runtimeState[0].Clone()
+		agent.RuntimeState = runtimeState[0].Normalized()
 	}
 	s.agents[agentID] = agent
 	agent.RuntimeState = agent.RuntimeState.Clone()
@@ -230,7 +241,7 @@ func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status s
 func (s *MemoryStore) GetAgentPolicy(_ context.Context, agentID string) (AgentPolicy, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	agent, ok := s.agents[agentID]
+	agent, ok := s.liveAgent(agentID)
 	if !ok {
 		return AgentPolicy{}, ErrAgentNotFound
 	}
@@ -244,7 +255,7 @@ func (s *MemoryStore) GetAgentPolicy(_ context.Context, agentID string) (AgentPo
 		return AgentPolicy{}, ErrInconsistentAssignment
 	}
 	document.PolicyID, document.Version, document.AssignedAt = effective.PolicyID, effective.Version, effective.AssignedAt
-	document.Rules, document.CreatedAt = slices.Clone(version.Rules), version.CreatedAt
+	document.Rules, document.CreatedAt = CloneRules(version.Rules), version.CreatedAt
 	return document, nil
 }
 

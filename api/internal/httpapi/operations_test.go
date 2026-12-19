@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -313,7 +314,7 @@ func newScopeFixture(t *testing.T) scopeFixture {
 		appID string
 		id    *string
 	}{{app.ID, &f.policy}, {"app_default", &f.ownPolicy}, {"", &f.orgPolicy}} {
-		policy, err := store.CreatePolicy(ctx, testAdminID, control.PolicyDraft{ApplicationID: target.appID, Name: "Policy " + target.appID})
+		policy, err := store.CreatePolicy(ctx, testAdminID, control.PolicyDraft{ApplicationID: target.appID, Name: "Policy of " + cmp.Or(target.appID, "the organization")})
 		if err != nil {
 			t.Fatal(err)
 		}

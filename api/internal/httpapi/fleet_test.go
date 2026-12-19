@@ -236,3 +236,54 @@ func TestRuleTestNamesExactlyOneEvent(t *testing.T) {
 	invalid := requireStatus(t, "bad rule", client.raw(t, http.MethodPost, "/api/v1/policies/test", token, nil, map[string]any{"rule": badRule, "event": event}), http.StatusBadRequest)
 	requireFields(t, "bad rule", invalid, "/rule/hook invalid_format")
 }
+
+// A value is held to the contract as the caller sent it: padding neither
+// shortens an overlong value nor turns a refused name into another one.
+func TestFieldsAreCheckedAsSubmitted(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "raw-1")
+	padded := func(n int) string { return " " + strings.Repeat("a", n) + " " }
+
+	for label, tc := range map[string]struct {
+		method, path string
+		body         map[string]any
+		want         string
+	}{
+		"padded policy name":  {http.MethodPost, "/api/v1/policies", map[string]any{"name": " Padded", "rules": []any{logRuleBody}}, "/name invalid_format"},
+		"policy name newline": {http.MethodPost, "/api/v1/policies", map[string]any{"name": "Two\nlines", "rules": []any{logRuleBody}}, "/name invalid_format"},
+		"overlong description": {http.MethodPost, "/api/v1/policies", map[string]any{"name": "Long description", "description": padded(499), "rules": []any{logRuleBody}},
+			"/description too_long"},
+		"overlong note":  {http.MethodPost, "/api/v1/policies", map[string]any{"name": "Long note", "note": padded(199), "rules": []any{logRuleBody}}, "/note too_long"},
+		"overlong alias": {http.MethodPatch, "/api/v1/agents/" + agentID, map[string]any{"alias": padded(79)}, "/alias too_long"},
+	} {
+		requireFields(t, label, requireStatus(t, label, client.raw(t, tc.method, tc.path, token, nil, tc.body), http.StatusBadRequest), tc.want)
+	}
+	requireFields(t, "overlong query", requireStatus(t, "overlong query", client.raw(t, http.MethodGet, "/api/v1/agents?q="+url.QueryEscape(padded(199)), token, nil, nil), http.StatusBadRequest), "/q too_long")
+
+	policyID := client.createPolicy(t, "Raw", []control.Rule{{Name: "Log", Hook: "command", Action: "log", Expression: "x"}})
+	client.assign(t, organizationScope, policyID, 1)
+	unassign := map[string]any{"scope": map[string]any{"kind": "organization"}, "action": "unassign", "version": 0, "expected_revision": 1}
+	requireFields(t, "unassign naming a version", requireStatus(t, "unassign", client.raw(t, http.MethodPost, "/api/v1/policy-assignments", token, nil, unassign), http.StatusBadRequest), "/version not_allowed")
+
+	event := func(members map[string]any) map[string]any {
+		return map[string]any{"rule": logRuleBody, "event": members}
+	}
+	for label, tc := range map[string]struct {
+		event map[string]any
+		want  string
+	}{
+		"unknown event type": {map[string]any{"type": "other", "hook": "command"}, "/event/type invalid_format"},
+		"empty hook":         {map[string]any{"type": "attack", "hook": ""}, "/event/hook too_short"},
+	} {
+		requireFields(t, label, requireStatus(t, label, client.raw(t, http.MethodPost, "/api/v1/policies/test", token, nil, event(tc.event)), http.StatusBadRequest), tc.want)
+	}
+
+	heartbeat := requireStatus(t, "unknown status", client.raw(t, http.MethodPost, "/api/v1/agents/"+agentID+"/heartbeat", "", defaultAppHeaders(), map[string]any{"status": " asleep "}), http.StatusBadRequest)
+	requireFields(t, "unknown status", heartbeat, "/status invalid_format")
+	requireStatus(t, "padded status", client.raw(t, http.MethodPost, "/api/v1/agents/"+agentID+"/heartbeat", "", defaultAppHeaders(), map[string]any{"status": " Degraded "}), http.StatusOK)
+	agent := requireStatus(t, "agent", client.raw(t, http.MethodGet, "/api/v1/agents/"+agentID, token, nil, nil), http.StatusOK)
+	if agent["reported_status"] != " Degraded " || agent["status"] != "online" {
+		t.Fatalf("reported_status is the report as sent and the derived status ignores its padding: %#v", agent)
+	}
+}

@@ -252,18 +252,28 @@ func TestListEventsSoftDeletePaginationFillsExactLimit(t *testing.T) {
 	})
 }
 
-func TestPostgresDerivedOfflineAndFreshnessSQL(t *testing.T) {
+func TestPostgresAgentConnectivityUsesTheConfiguredThreshold(t *testing.T) {
 	db := openLeaseCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 
-	capturedLeaseDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+	var cutoff time.Time
+	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
 		lower := strings.ToLower(query)
+		if strings.Contains(lower, "count(*) from classified") {
+			return &sliceRows{cols: []string{"count"}, rows: [][]driver.Value{{int64(2)}}}, nil
+		}
 		if strings.Contains(lower, "from agents g") {
+			for _, arg := range args {
+				if at, ok := arg.Value.(time.Time); ok {
+					cutoff = at
+				}
+			}
 			return &sliceRows{
-				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "created_at", "ignored_at", "runtime_state"},
+				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "created_at", "ignored_at",
+					"runtime_state", "connectivity", "policy_status", "inconsistent", "assignment_id", "scope_kind", "assigned_at", "policy_id", "policy_name", "version", "rollout"},
 				rows: [][]driver.Value{
-					{"agt_fresh", "app_default", "env_default", "h1", "", "java", "1.0", "online", now.Add(-30 * time.Second), now, nil, "null"},
-					{"agt_stale", "app_default", "env_default", "h2", "", "java", "1.0", "online", now.Add(-120 * time.Second), now, nil, "null"},
+					{"agt_fresh", "app_default", "env_default", "h1", "", "java", "1.0", "online", now.Add(-30 * time.Second), now, nil, "null", "online", "unassigned", false, "", "", nil, "", "", int64(0), ""},
+					{"agt_stale", "app_default", "env_default", "h2", "", "java", "1.0", "online", now.Add(-120 * time.Second), now, nil, "null", "offline", "unassigned", false, "", "", nil, "", "", int64(0), ""},
 				},
 			}, nil
 		}
@@ -285,8 +295,11 @@ func TestPostgresDerivedOfflineAndFreshnessSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
-	if len(agents.Items) != 2 || agents.Items[0].ID != "agt_fresh" || agents.Items[0].Connectivity != control.AgentOnline || agents.Items[1].Connectivity != control.AgentOffline {
-		t.Fatalf("expected agt_fresh online and agt_stale offline, got %+v", agents.Items)
+	if len(agents.Items) != 2 || agents.Total != 2 || agents.Items[0].Connectivity != control.AgentOnline || agents.Items[1].Connectivity != control.AgentOffline {
+		t.Fatalf("expected the connectivity the database derived, got %+v", agents)
+	}
+	if !cutoff.Equal(now.Add(-90 * time.Second)) {
+		t.Fatalf("the database derives offline from the configured threshold: cutoff %v", cutoff)
 	}
 
 	freshness, err := store.EventFreshness(context.Background())

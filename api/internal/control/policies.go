@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -89,11 +90,14 @@ type ScopeView struct {
 	EnvironmentName string
 }
 
-// PolicyRef names one version of a policy.
+// PolicyRef names one version of a policy. RuleCount is the rules the version
+// holds, read with the reference; it is zero when the version is missing or
+// empty, and an assignment naming such a version is inconsistent.
 type PolicyRef struct {
 	PolicyID   string
 	PolicyName string
 	Version    int
+	RuleCount  int
 }
 
 func (r *PolicyRef) same(other *PolicyRef) bool {
@@ -137,10 +141,39 @@ type PolicyAssignment struct {
 	SupersededAt  *time.Time
 }
 
+// Clone returns the assignment with references and times of its own.
+func (a PolicyAssignment) Clone() PolicyAssignment {
+	for _, ref := range []**PolicyRef{&a.Target, &a.Baseline} {
+		if *ref != nil {
+			copied := **ref
+			*ref = &copied
+		}
+	}
+	a.SupersededAt = cloneTime(a.SupersededAt)
+	return a
+}
+
+func cloneTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	copied := *t
+	return &copied
+}
+
+// CanaryShare is the percentage of agents a canary selects, 0 for an
+// assignment that is not one.
+func (a PolicyAssignment) CanaryShare() int {
+	if a.canary() {
+		return a.CanaryPercent
+	}
+	return 0
+}
+
 func (a PolicyAssignment) canary() bool { return a.Target != nil && a.CanaryPercent < 100 }
 
 func (a PolicyAssignment) uses(policyID string) bool {
-	return (a.Target != nil && a.Target.PolicyID == policyID) || (a.Baseline != nil && a.Baseline.PolicyID == policyID)
+	return slices.Contains(a.policyIDs(), policyID)
 }
 
 // Rollout says why an agent runs the version it runs.
@@ -199,29 +232,44 @@ func NewAssignments(rows []PolicyAssignment) Assignments {
 // nearest scope with a target decides; a canary sends agents whose bucket is
 // below its percentage to the target and the others to its baseline.
 func (a Assignments) Resolve(agentID string, appID string, envID string) (*EffectivePolicy, error) {
-	effective, _, err := a.resolve(agentID, appID, envID)
-	return effective, err
+	row, ok := a.decider(appID, envID)
+	if !ok {
+		return nil, nil
+	}
+	if err := row.consistent(); err != nil {
+		return nil, err
+	}
+	effective := &EffectivePolicy{PolicyRef: *row.Target, ScopeKind: row.Scope.Kind, AssignmentID: row.ID, Rollout: RolloutFull, AssignedAt: row.CreatedAt}
+	switch {
+	case !row.canary():
+	case CanaryBucket(agentID) < row.CanaryPercent:
+		effective.Rollout = RolloutCanary
+	default:
+		effective.PolicyRef, effective.Rollout = *row.Baseline, RolloutBaseline
+	}
+	return effective, nil
 }
 
-func (a Assignments) resolve(agentID string, appID string, envID string) (*EffectivePolicy, string, error) {
+// decider is the assignment that decides what the agents of the application
+// and environment run: the nearest scope with a target.
+func (a Assignments) decider(appID string, envID string) (PolicyAssignment, bool) {
 	for _, key := range chainKeys(appID, envID) {
-		row, ok := a[key]
-		if !ok || row.Target == nil {
-			continue
+		if row, ok := a[key]; ok && row.Target != nil {
+			return row, true
 		}
-		effective := &EffectivePolicy{PolicyRef: *row.Target, ScopeKind: row.Scope.Kind, AssignmentID: row.ID, Rollout: RolloutFull, AssignedAt: row.CreatedAt}
-		switch {
-		case !row.canary():
-		case CanaryBucket(agentID) < row.CanaryPercent:
-			effective.Rollout = RolloutCanary
-		case row.Baseline == nil:
-			return nil, key, ErrInconsistentAssignment
-		default:
-			effective.PolicyRef, effective.Rollout = *row.Baseline, RolloutBaseline
-		}
-		return effective, key, nil
 	}
-	return nil, "", nil
+	return PolicyAssignment{}, false
+}
+
+// consistent reports whether every version the assignment can send an agent to
+// exists and holds rules, whichever side of a canary the agent is on.
+func (a PolicyAssignment) consistent() error {
+	switch {
+	case a.Target == nil:
+	case a.Target.RuleCount == 0, a.canary() && (a.Baseline == nil || a.Baseline.RuleCount == 0):
+		return ErrInconsistentAssignment
+	}
+	return nil
 }
 
 // overrides reports whether a scope with its own target sits between an
@@ -238,6 +286,32 @@ func (a Assignments) overrides(scope PolicyScope, appID string, envID string) bo
 	return false
 }
 
+// UseCounts counts, by policy, the current assignments a caller limited to
+// scope sees that use it as target or baseline.
+func (a Assignments) UseCounts(scope tenancy.Scope) map[string]int {
+	counts := map[string]int{}
+	for _, row := range a {
+		if !row.Scope.visibleTo(scope) {
+			continue
+		}
+		for _, id := range row.policyIDs() {
+			counts[id]++
+		}
+	}
+	return counts
+}
+
+// policyIDs lists the policies the assignment uses, each once.
+func (a PolicyAssignment) policyIDs() []string {
+	var ids []string
+	for _, ref := range []*PolicyRef{a.Target, a.Baseline} {
+		if ref != nil && !slices.Contains(ids, ref.PolicyID) {
+			ids = append(ids, ref.PolicyID)
+		}
+	}
+	return ids
+}
+
 // VisibleTo returns the assignments a caller limited to scope sees, in the
 // order the console lists them.
 func (a Assignments) VisibleTo(scope tenancy.Scope) []PolicyAssignment {
@@ -247,13 +321,13 @@ func (a Assignments) VisibleTo(scope tenancy.Scope) []PolicyAssignment {
 			rows = append(rows, row)
 		}
 	}
-	sortAssignments(rows)
+	SortAssignments(rows)
 	return rows
 }
 
-// sortAssignments orders the organization first, then applications, then
+// SortAssignments orders the organization first, then applications, then
 // environments, each by name.
-func sortAssignments(rows []PolicyAssignment) {
+func SortAssignments(rows []PolicyAssignment) {
 	rank := map[ScopeKind]int{ScopeOrganization: 0, ScopeApplication: 1, ScopeEnvironment: 2}
 	slices.SortFunc(rows, func(x, y PolicyAssignment) int {
 		return cmp.Or(
@@ -281,7 +355,9 @@ type AssignmentDraft struct {
 	Scope    PolicyScope
 	Action   AssignmentAction
 	PolicyID string
-	Version  int
+	// Version is nil when the change names none, so an explicit 0 is refused
+	// rather than read as absent.
+	Version *int
 	// CanaryPercent is nil for an assignment that covers every agent, so an
 	// explicit 0 is refused rather than read as a full rollout.
 	CanaryPercent *int
@@ -313,7 +389,7 @@ func (d AssignmentDraft) Validate() error {
 	if !ok {
 		add("/action", FieldInvalidFormat, "must be assign, restore or unassign")
 	}
-	set := map[string]bool{"/policy_id": d.PolicyID != "", "/version": d.Version != 0, "/canary_percent": d.CanaryPercent != nil, "/assignment_id": d.AssignmentID != ""}
+	set := map[string]bool{"/policy_id": d.PolicyID != "", "/version": d.Version != nil, "/canary_percent": d.CanaryPercent != nil, "/assignment_id": d.AssignmentID != ""}
 	for _, path := range []string{"/policy_id", "/version", "/canary_percent", "/assignment_id"} {
 		if ok && set[path] && !slices.Contains(members, path) {
 			add(path, FieldNotAllowed, fmt.Sprintf("is not allowed with %s", d.Action))
@@ -327,9 +403,9 @@ func (d AssignmentDraft) Validate() error {
 	}
 	switch {
 	case d.Action != AssignPolicy:
-	case d.Version == 0:
+	case d.Version == nil:
 		add("/version", FieldRequired, "is required")
-	case d.Version < 0:
+	case *d.Version < 1:
 		add("/version", FieldOutOfRange, "must be at least 1")
 	}
 	if d.CanaryPercent != nil && (*d.CanaryPercent < 1 || *d.CanaryPercent > 100) {
@@ -362,7 +438,10 @@ func (d AssignmentDraft) TargetOf(source *PolicyAssignment) (string, int) {
 		}
 		return source.Target.PolicyID, source.Target.Version
 	}
-	return d.PolicyID, d.Version
+	if d.Version == nil {
+		return d.PolicyID, 0
+	}
+	return d.PolicyID, *d.Version
 }
 
 // AssignableVersion is what a change needs to know about the version it
@@ -373,7 +452,6 @@ type AssignableVersion struct {
 	Archived      bool
 	PolicyFound   bool
 	VersionFound  bool
-	RuleCount     int
 }
 
 // AssignmentFacts are the stored state an assignment change is decided
@@ -394,6 +472,31 @@ type AssignmentFacts struct {
 // not one of its scope's own.
 var ErrAssignmentNotInScope = fmt.Errorf("%w: the assignment to restore is not one of this scope's", ErrNotFound)
 
+// DecideAssignment is what a store answers a change with, under its lock: the
+// source of a restore is checked first, so a caller who may not name it learns
+// no more from a stale revision than from a current one; then the revision;
+// then the change itself.
+func DecideAssignment(draft AssignmentDraft, facts AssignmentFacts, expectedRevision int64) (PolicyAssignment, error) {
+	if draft.Action == RestoreAssignment {
+		if _, err := facts.restoreSource(draft.Scope); err != nil {
+			return PolicyAssignment{}, err
+		}
+	}
+	if expectedRevision != facts.Revision {
+		return PolicyAssignment{}, ErrStaleAssignments
+	}
+	return PlanAssignment(draft, facts)
+}
+
+// restoreSource is the assignment a restore names, when it is one of the
+// scope's own. A missing one and another scope's are the same answer.
+func (f AssignmentFacts) restoreSource(scope PolicyScope) (*PolicyAssignment, error) {
+	if f.Source == nil || f.Source.Scope.Key() != scope.Key() {
+		return nil, ErrAssignmentNotInScope
+	}
+	return f.Source, nil
+}
+
 // PlanAssignment decides the row an assignment change writes, or why it
 // cannot be made. The row has no id, revision or author yet.
 func PlanAssignment(draft AssignmentDraft, facts AssignmentFacts) (PolicyAssignment, error) {
@@ -412,9 +515,9 @@ func PlanAssignment(draft AssignmentDraft, facts AssignmentFacts) (PolicyAssignm
 		}
 		return facts.planTarget(row, percent, nil)
 	case RestoreAssignment:
-		source := facts.Source
-		if source == nil || source.Scope.Key() != draft.Scope.Key() {
-			return PolicyAssignment{}, ErrAssignmentNotInScope
+		source, err := facts.restoreSource(draft.Scope)
+		if err != nil {
+			return PolicyAssignment{}, err
 		}
 		row.RestoredFrom = source.ID
 		if source.Target == nil {
@@ -517,11 +620,13 @@ func assignmentConflict(message string) ConflictError {
 	return ConflictError{Resource: "policy_assignment", Message: message}
 }
 
-// AgentPlacement is where an agent sits, all a preview needs to know of it.
-type AgentPlacement struct {
-	ID            string
+// AgentGroup counts the agents of one placement. InCanary is how many of them
+// a canary at the percentage of the previewed change selects.
+type AgentGroup struct {
 	ApplicationID string
 	EnvironmentID string
+	Agents        int
+	InCanary      int
 }
 
 // AssignmentPreview is what an assignment change would do now.
@@ -541,7 +646,7 @@ type AssignmentPreview struct {
 // decides (inside the scope and not overridden by an enclosed scope's own
 // assignment), how many of them would run the target or the baseline, and how
 // many would be left with no policy.
-func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, agents []AgentPlacement) (AssignmentPreview, error) {
+func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, groups []AgentGroup) (AssignmentPreview, error) {
 	scope := row.Scope.PolicyScope
 	after := maps.Clone(facts.Current)
 	if after == nil {
@@ -560,22 +665,26 @@ func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, agents []Age
 	slices.SortFunc(preview.OverriddenScopes, func(x, y ScopeView) int {
 		return cmp.Or(cmp.Compare(x.Kind, y.Kind), cmp.Compare(x.ApplicationName, y.ApplicationName), cmp.Compare(x.EnvironmentName, y.EnvironmentName))
 	})
-	for _, agent := range agents {
-		if !scope.covers(agent.ApplicationID, agent.EnvironmentID) || facts.Current.overrides(scope, agent.ApplicationID, agent.EnvironmentID) {
+	for _, group := range groups {
+		if !scope.covers(group.ApplicationID, group.EnvironmentID) || facts.Current.overrides(scope, group.ApplicationID, group.EnvironmentID) {
 			continue
 		}
-		preview.AffectedAgents++
-		effective, decidedBy, err := after.resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID)
-		switch {
-		case err != nil:
+		preview.AffectedAgents += group.Agents
+		decider, ok := after.decider(group.ApplicationID, group.EnvironmentID)
+		if !ok {
+			preview.UnprotectedAgents += group.Agents
+			continue
+		}
+		if err := decider.consistent(); err != nil {
 			return AssignmentPreview{}, err
-		case effective == nil:
-			preview.UnprotectedAgents++
-		case decidedBy != scope.Key():
-		case effective.Rollout == RolloutBaseline:
-			preview.BaselineAgents++
+		}
+		switch {
+		case decider.Scope.Key() != scope.Key():
+		case decider.canary():
+			preview.TargetAgents += group.InCanary
+			preview.BaselineAgents += group.Agents - group.InCanary
 		default:
-			preview.TargetAgents++
+			preview.TargetAgents += group.Agents
 		}
 	}
 	return preview, nil
@@ -747,11 +856,10 @@ const (
 // RestoredDefaultsNote is the note of a version made by restoring the default rules.
 const RestoredDefaultsNote = "Restored default rules"
 
-// NormalizePolicyDraft trims a draft and checks its members. Without rules
-// the first version holds the default rules.
+// NormalizePolicyDraft checks a draft as submitted and trims what the contract
+// lets it trim. Without rules the first version holds the default rules.
 func NormalizePolicyDraft(draft PolicyDraft) (PolicyDraft, error) {
-	var fields []FieldError
-	draft.Name, fields = checkPolicyName(draft.Name, fields)
+	fields := checkPolicyName(draft.Name, nil)
 	draft.Description, fields = checkLength("/description", draft.Description, MaxPolicyDescriptionLength, fields)
 	draft.Note, fields = checkLength("/note", draft.Note, MaxVersionNoteLength, fields)
 	draft.ApplicationID = strings.TrimSpace(draft.ApplicationID)
@@ -764,16 +872,15 @@ func NormalizePolicyDraft(draft PolicyDraft) (PolicyDraft, error) {
 	return draft, nil
 }
 
-// NormalizePolicyPatch trims a patch and checks the members it sets.
+// NormalizePolicyPatch checks the members a patch sets as submitted and trims
+// what the contract lets it trim.
 func NormalizePolicyPatch(patch PolicyPatch) (PolicyPatch, error) {
 	var fields []FieldError
 	if patch.Name == nil && patch.Description == nil && patch.Archived == nil {
 		fields = append(fields, FieldError{Path: "", Code: FieldRequired, Message: "must change at least one member"})
 	}
 	if patch.Name != nil {
-		var name string
-		name, fields = checkPolicyName(*patch.Name, fields)
-		patch.Name = &name
+		fields = checkPolicyName(*patch.Name, fields)
 	}
 	if patch.Description != nil {
 		var description string
@@ -786,7 +893,7 @@ func NormalizePolicyPatch(patch PolicyPatch) (PolicyPatch, error) {
 	return patch, nil
 }
 
-// NormalizeVersionNote trims a version note and checks its length.
+// NormalizeVersionNote checks a version note's length as submitted and trims it.
 func NormalizeVersionNote(note string) (string, error) {
 	note, fields := checkLength("/note", note, MaxVersionNoteLength, nil)
 	if len(fields) > 0 {
@@ -795,20 +902,29 @@ func NormalizeVersionNote(note string) (string, error) {
 	return note, nil
 }
 
-func checkPolicyName(name string, fields []FieldError) (string, []FieldError) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return name, append(fields, FieldError{Path: "/name", Code: FieldRequired, Message: "is required"})
+// checkPolicyName holds a name to the contract's PolicyName: one non-empty
+// line without padding. A padded name is refused, never trimmed into another
+// name.
+func checkPolicyName(name string, fields []FieldError) []FieldError {
+	first, _ := utf8.DecodeRuneInString(name)
+	last, _ := utf8.DecodeLastRuneInString(name)
+	switch {
+	case name == "":
+		return append(fields, FieldError{Path: "/name", Code: FieldRequired, Message: "is required"})
+	case unicode.IsSpace(first) || unicode.IsSpace(last) || strings.ContainsAny(name, "\n\r\u2028\u2029"):
+		return append(fields, FieldError{Path: "/name", Code: FieldInvalidFormat, Message: "must be one line without leading or trailing whitespace"})
 	}
-	return checkLength("/name", name, MaxPolicyNameLength, fields)
+	_, fields = checkLength("/name", name, MaxPolicyNameLength, fields)
+	return fields
 }
 
+// checkLength limits the length of the submitted value, then returns it
+// trimmed: padding does not count against what the caller sent.
 func checkLength(path string, value string, limit int, fields []FieldError) (string, []FieldError) {
-	value = strings.TrimSpace(value)
 	if utf8.RuneCountInString(value) > limit {
 		fields = append(fields, FieldError{Path: path, Code: FieldTooLong, Message: fmt.Sprintf("must be at most %d characters", limit)})
 	}
-	return value, fields
+	return strings.TrimSpace(value), fields
 }
 
 // ApplyPolicyPatch sets the patched members on a policy and returns the
@@ -834,11 +950,10 @@ func ApplyPolicyPatch(policy *PolicySummary, patch PolicyPatch, now time.Time) m
 // PrepareVersionRules validates rules for a new version of the policy and
 // returns them as stored, with ids minted, and their digest.
 func PrepareVersionRules(policyID string, rules []Rule) ([]Rule, string, error) {
-	validation := ValidateRules(rules)
-	if !validation.Valid {
-		return nil, "", ValidationError{Fields: validation.Problems}
+	stored, problems := checkRules(policyID, rules)
+	if len(problems) > 0 {
+		return nil, "", ValidationError{Fields: problems}
 	}
-	stored := MintRuleIDs(policyID, NormalizeRules(rules))
 	return stored, RulesDigest(stored), nil
 }
 

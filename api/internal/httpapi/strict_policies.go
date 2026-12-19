@@ -120,7 +120,16 @@ func (s *strictServer) TestPolicyRule(ctx context.Context, request generated.Tes
 	}
 	body := request.Body
 	rule := controlRule(body.Rule)
-	if problems := control.ValidateRule(rule, "/rule"); len(problems) > 0 {
+	problems := control.ValidateRule(rule, "/rule")
+	if event := body.Event; event != nil {
+		if !event.Type.Valid() {
+			problems = append(problems, control.FieldError{Path: "/event/type", Code: control.FieldInvalidFormat, Message: "must be attack, hook, performance, crash or error"})
+		}
+		if event.Hook == "" {
+			problems = append(problems, control.FieldError{Path: "/event/hook", Code: control.FieldTooShort, Message: "must not be empty"})
+		}
+	}
+	if len(problems) > 0 {
 		return nil, control.ValidationError{Fields: problems}
 	}
 	var event control.SecurityEvent
@@ -238,7 +247,7 @@ func controlAssignmentDraft(scope generated.PolicyScope, action string, policyID
 		Scope:         controlScope(scope),
 		Action:        control.AssignmentAction(action),
 		PolicyID:      stringFromPointer(policyID),
-		Version:       intFromPointer(version),
+		Version:       version,
 		CanaryPercent: percent,
 		AssignmentID:  stringFromPointer(assignmentID),
 	}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -36,38 +37,59 @@ func scanPolicySummary(row interface{ Scan(...any) error }) (control.PolicySumma
 	return summary, err
 }
 
+// assignmentUseCounts counts, by policy, the current assignments that use it
+// as target or baseline, once each. scope is a clause on pa.application_id
+// that limits them to what a caller sees, or empty.
+func assignmentUseCounts(scope string) string {
+	use := func(column string) string {
+		return `SELECT pa.id, ` + column + ` AS policy_id FROM policy_assignments pa LEFT JOIN applications a ON a.id = pa.application_id
+			WHERE pa.organization_id = $1 AND pa.superseded_at IS NULL AND (pa.application_id IS NULL OR a.deleted_at IS NULL)
+			AND ` + column + ` IS NOT NULL` + scope
+	}
+	return `SELECT policy_id, count(*) AS n FROM (` + use("pa.policy_id") + ` UNION ` + use("pa.baseline_policy_id") + `) uses GROUP BY policy_id`
+}
+
 func (s *Store) ListPolicies(ctx context.Context, query control.PolicyQuery) ([]control.PolicySummary, error) {
 	tx, err := s.db.BeginTx(ctx, readSnapshot)
 	if err != nil {
 		return nil, err
 	}
 	defer rollback(tx)
-	rows, err := tx.QueryContext(ctx, policySummarySelect+` AND (p.archived_at IS NOT NULL) = $2 ORDER BY lower(p.name), p.id`, s.organizationID, query.Archived)
+	args := sqlArgs{s.organizationID, query.Archived}
+	visible, assignments := "", ""
+	if query.Scope != nil {
+		scope := args.add([]string(query.Scope))
+		visible = ` AND (p.application_id IS NULL OR p.application_id = ANY(` + scope + `::text[]))`
+		assignments = ` AND (pa.application_id IS NULL OR pa.application_id = ANY(` + scope + `::text[]))`
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT p.id, p.name, p.description, COALESCE(p.application_id, ''), COALESCE(a.name, ''),
+			COALESCE((SELECT max(v.version) FROM policy_versions v WHERE v.policy_id = p.id), 0),
+			p.archived_at, p.created_at, p.updated_at, COALESCE(c.n, 0)
+		FROM policies p
+		LEFT JOIN applications a ON a.id = p.application_id
+		LEFT JOIN (`+assignmentUseCounts(assignments)+`) c ON c.policy_id = p.id
+		WHERE p.organization_id = $1 AND `+livePolicies+` AND (p.archived_at IS NOT NULL) = $2`+visible+`
+		ORDER BY lower(p.name), p.id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	summaries := []control.PolicySummary{}
 	for rows.Next() {
-		summary, err := scanPolicySummary(rows)
-		if err != nil {
+		var summary control.PolicySummary
+		var archivedAt sql.NullTime
+		if err := rows.Scan(&summary.ID, &summary.Name, &summary.Description, &summary.ApplicationID, &summary.ApplicationName,
+			&summary.LatestVersion, &archivedAt, &summary.CreatedAt, &summary.UpdatedAt, &summary.AssignmentCount); err != nil {
 			return nil, err
 		}
-		if query.Visible(summary.ApplicationID) {
-			summaries = append(summaries, summary)
+		if archivedAt.Valid {
+			summary.ArchivedAt = &archivedAt.Time
 		}
+		summaries = append(summaries, summary)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	current, err := s.currentAssignments(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	for i := range summaries {
-		summaries[i].AssignmentCount = len(current.UsedBy(summaries[i].ID, query.Scope))
-	}
-	return summaries, nil
+	s.observe("policies", len(summaries))
+	return summaries, rows.Err()
 }
 
 func (s *Store) GetPolicy(ctx context.Context, policyID string) (control.Policy, error) {
@@ -88,7 +110,7 @@ func (s *Store) policyDetail(ctx context.Context, q queryer, policyID string) (c
 		return control.Policy{}, err
 	}
 	detail := control.Policy{PolicySummary: summary, Versions: []control.PolicyVersionSummary{}}
-	rows, err := q.QueryContext(ctx, versionSelect+` WHERE v.policy_id = $1 ORDER BY v.version DESC`, policyID)
+	rows, err := q.QueryContext(ctx, versionSummarySelect+` WHERE v.policy_id = $1 ORDER BY v.version DESC`, policyID)
 	if err != nil {
 		return control.Policy{}, err
 	}
@@ -103,11 +125,9 @@ func (s *Store) policyDetail(ctx context.Context, q queryer, policyID string) (c
 	if err := rows.Err(); err != nil {
 		return control.Policy{}, err
 	}
-	current, err := s.currentAssignments(ctx, q)
-	if err != nil {
+	if detail.Assignments, err = s.policyAssignments(ctx, q, policyID); err != nil {
 		return control.Policy{}, err
 	}
-	detail.Assignments = current.UsedBy(policyID, nil)
 	detail.AssignmentCount = len(detail.Assignments)
 	return detail, nil
 }
@@ -147,6 +167,15 @@ func (s *Store) CreatePolicy(ctx context.Context, actorID string, draft control.
 	return policy, tx.Commit()
 }
 
+// policyAssignments are the current assignments that use the policy as target
+// or baseline, in the order the console lists them.
+func (s *Store) policyAssignments(ctx context.Context, q queryer, policyID string) ([]control.PolicyAssignment, error) {
+	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL AND (pa.policy_id = $2 OR pa.baseline_policy_id = $2)`, policyID)
+	control.SortAssignments(rows)
+	s.observe("policy.assignments", len(rows))
+	return rows, err
+}
+
 // requireApplication answers ErrNotFound for an application id that names
 // no live application of the organization; an empty id needs none.
 func (s *Store) requireApplication(ctx context.Context, q queryer, appID string) error {
@@ -176,8 +205,9 @@ func (s *Store) UpdatePolicy(ctx context.Context, actorID string, policyID strin
 	}
 	defer rollback(tx)
 	archiving := patch.Archived != nil && *patch.Archived
+	var revision int64
 	if archiving {
-		if _, err := s.lockAssignments(ctx, tx); err != nil {
+		if revision, err = s.lockAssignments(ctx, tx); err != nil {
 			return control.Policy{}, err
 		}
 	}
@@ -189,12 +219,19 @@ func (s *Store) UpdatePolicy(ctx context.Context, actorID string, policyID strin
 		return control.Policy{}, err
 	}
 	if archiving {
-		current, err := s.currentAssignments(ctx, tx)
+		inUse, err := s.policyAssignments(ctx, tx, policyID)
 		if err != nil {
 			return control.Policy{}, err
 		}
-		if len(current.UsedBy(policyID, nil)) > 0 {
+		if len(inUse) > 0 {
 			return control.Policy{}, control.ErrPolicyInUse
+		}
+		// An archived policy can no longer be assigned, which changes what a
+		// change prepared against the revision before would do.
+		if summary.ArchivedAt == nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE organizations SET assignment_revision = $2 WHERE id = $1`, s.organizationID, revision+1); err != nil {
+				return control.Policy{}, err
+			}
 		}
 	}
 	now := s.now().UTC()
@@ -351,11 +388,17 @@ func (s *Store) GetPolicyVersion(ctx context.Context, policyID string, number in
 	return s.policyVersion(ctx, s.db, policyID, number)
 }
 
-const versionSelect = `
-	SELECT v.policy_id, v.version, jsonb_array_length(v.rules), v.note, COALESCE(v.created_by, ''), COALESCE(u.name, ''), COALESCE(u.email::text, ''),
-		v.created_at, v.rules::text
+const versionColumns = `v.policy_id, v.version, v.rule_count, v.note, COALESCE(v.created_by, ''), COALESCE(u.name, ''), COALESCE(u.email::text, ''), v.created_at`
+
+const versionFrom = `
 	FROM policy_versions v
 	LEFT JOIN users u ON u.id = v.created_by`
+
+// versionSummarySelect reads versions without their rules; versionSelect
+// reads them whole.
+const versionSummarySelect = `SELECT ` + versionColumns + versionFrom
+
+const versionSelect = `SELECT ` + versionColumns + `, v.rules::text` + versionFrom
 
 func (s *Store) policyVersion(ctx context.Context, q queryer, policyID string, number int) (control.PolicyVersion, error) {
 	version, err := scanPolicyVersion(q.QueryRowContext(ctx, versionSelect+` WHERE v.policy_id = $1 AND v.version = $2`, policyID, number), true)
@@ -368,7 +411,11 @@ func (s *Store) policyVersion(ctx context.Context, q queryer, policyID string, n
 func scanPolicyVersion(row interface{ Scan(...any) error }, withRules bool) (control.PolicyVersion, error) {
 	var version control.PolicyVersion
 	var authorID, authorName, authorEmail, encoded string
-	if err := row.Scan(&version.PolicyID, &version.Version, &version.RuleCount, &version.Note, &authorID, &authorName, &authorEmail, &version.CreatedAt, &encoded); err != nil {
+	targets := []any{&version.PolicyID, &version.Version, &version.RuleCount, &version.Note, &authorID, &authorName, &authorEmail, &version.CreatedAt}
+	if withRules {
+		targets = append(targets, &encoded)
+	}
+	if err := row.Scan(targets...); err != nil {
 		return control.PolicyVersion{}, err
 	}
 	author := control.ActorFor(authorID, authorName, authorEmail)
@@ -385,7 +432,7 @@ func scanPolicyVersion(row interface{ Scan(...any) error }, withRules bool) (con
 // takes, and returns the revision it holds.
 func (s *Store) lockAssignments(ctx context.Context, tx *sql.Tx) (int64, error) {
 	var revision int64
-	err := tx.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = $1 FOR UPDATE`, s.organizationID).Scan(&revision)
+	err := tx.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, s.organizationID).Scan(&revision)
 	return revision, err
 }
 
@@ -394,8 +441,8 @@ func (s *Store) lockAssignments(ctx context.Context, tx *sql.Tx) (int64, error) 
 const assignmentSelect = `
 	SELECT pa.id, pa.revision, pa.scope_kind, COALESCE(pa.application_id, ''), COALESCE(pa.environment_id, ''),
 		COALESCE(a.name, ''), COALESCE(e.name, ''),
-		COALESCE(pa.policy_id, ''), COALESCE(pa.policy_version, 0), COALESCE(tp.name, ''), COALESCE(pa.canary_percent, 0),
-		COALESCE(pa.baseline_policy_id, ''), COALESCE(pa.baseline_policy_version, 0), COALESCE(bp.name, ''),
+		COALESCE(pa.policy_id, ''), COALESCE(pa.policy_version, 0), COALESCE(tp.name, ''), COALESCE(tv.rule_count, 0), COALESCE(pa.canary_percent, 0),
+		COALESCE(pa.baseline_policy_id, ''), COALESCE(pa.baseline_policy_version, 0), COALESCE(bp.name, ''), COALESCE(bv.rule_count, 0),
 		COALESCE(pa.restored_from, ''), COALESCE(pa.created_by, ''), COALESCE(u.name, ''), COALESCE(u.email::text, ''),
 		pa.created_at, pa.superseded_at
 	FROM policy_assignments pa
@@ -403,28 +450,30 @@ const assignmentSelect = `
 	LEFT JOIN environments e ON e.id = pa.environment_id
 	LEFT JOIN policies tp ON tp.id = pa.policy_id
 	LEFT JOIN policies bp ON bp.id = pa.baseline_policy_id
+	LEFT JOIN policy_versions tv ON tv.policy_id = pa.policy_id AND tv.version = pa.policy_version
+	LEFT JOIN policy_versions bv ON bv.policy_id = pa.baseline_policy_id AND bv.version = pa.baseline_policy_version
 	LEFT JOIN users u ON u.id = pa.created_by
 	WHERE pa.organization_id = $1 AND (pa.application_id IS NULL OR a.deleted_at IS NULL)`
 
 func scanAssignment(row interface{ Scan(...any) error }) (control.PolicyAssignment, error) {
 	var assignment control.PolicyAssignment
 	var kind, targetID, targetName, baselineID, baselineName, authorID, authorName, authorEmail string
-	var targetVersion, baselineVersion int
+	var targetVersion, baselineVersion, targetRules, baselineRules int
 	var supersededAt sql.NullTime
 	err := row.Scan(&assignment.ID, &assignment.Revision, &kind, &assignment.Scope.ApplicationID, &assignment.Scope.EnvironmentID,
 		&assignment.Scope.ApplicationName, &assignment.Scope.EnvironmentName,
-		&targetID, &targetVersion, &targetName, &assignment.CanaryPercent,
-		&baselineID, &baselineVersion, &baselineName,
+		&targetID, &targetVersion, &targetName, &targetRules, &assignment.CanaryPercent,
+		&baselineID, &baselineVersion, &baselineName, &baselineRules,
 		&assignment.RestoredFrom, &authorID, &authorName, &authorEmail, &assignment.CreatedAt, &supersededAt)
 	if err != nil {
 		return control.PolicyAssignment{}, err
 	}
 	assignment.Scope.Kind = control.ScopeKind(kind)
 	if targetID != "" {
-		assignment.Target = &control.PolicyRef{PolicyID: targetID, PolicyName: targetName, Version: targetVersion}
+		assignment.Target = &control.PolicyRef{PolicyID: targetID, PolicyName: targetName, Version: targetVersion, RuleCount: targetRules}
 	}
 	if baselineID != "" {
-		assignment.Baseline = &control.PolicyRef{PolicyID: baselineID, PolicyName: baselineName, Version: baselineVersion}
+		assignment.Baseline = &control.PolicyRef{PolicyID: baselineID, PolicyName: baselineName, Version: baselineVersion, RuleCount: baselineRules}
 	}
 	assignment.CreatedBy = control.ActorFor(authorID, authorName, authorEmail)
 	if supersededAt.Valid {
@@ -521,28 +570,33 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 	if err != nil {
 		return control.AssignmentPreview{}, err
 	}
+	// Agents are counted by placement in the database, with the canary's
+	// members counted by the same bucket function agents resolve with.
 	rows, err := tx.QueryContext(ctx, `
-		SELECT g.id, g.application_id, g.environment_id
+		SELECT g.application_id, g.environment_id, count(*),
+			count(*) FILTER (WHERE $4::int > 0 AND ohmyrasp_canary_bucket(g.id) < $4::int)
 		FROM agents g JOIN applications a ON a.id = g.application_id
 		WHERE a.organization_id = $1 AND a.deleted_at IS NULL AND g.ignored_at IS NULL
 			AND ($2::text = '' OR g.application_id = $2::text) AND ($3::text = '' OR g.environment_id = $3::text)
-	`, s.organizationID, draft.Scope.ApplicationID, draft.Scope.EnvironmentID)
+		GROUP BY g.application_id, g.environment_id
+	`, s.organizationID, draft.Scope.ApplicationID, draft.Scope.EnvironmentID, row.CanaryShare())
 	if err != nil {
 		return control.AssignmentPreview{}, err
 	}
 	defer rows.Close()
-	var agents []control.AgentPlacement
+	var groups []control.AgentGroup
 	for rows.Next() {
-		var agent control.AgentPlacement
-		if err := rows.Scan(&agent.ID, &agent.ApplicationID, &agent.EnvironmentID); err != nil {
+		var group control.AgentGroup
+		if err := rows.Scan(&group.ApplicationID, &group.EnvironmentID, &group.Agents, &group.InCanary); err != nil {
 			return control.AssignmentPreview{}, err
 		}
-		agents = append(agents, agent)
+		groups = append(groups, group)
 	}
 	if err := rows.Err(); err != nil {
 		return control.AssignmentPreview{}, err
 	}
-	return control.PreviewAssignment(row, facts, agents)
+	s.observe("preview.groups", len(groups))
+	return control.PreviewAssignment(row, facts, groups)
 }
 
 // ChangePolicyAssignment makes one assignment change under the organization
@@ -562,10 +616,7 @@ func (s *Store) ChangePolicyAssignment(ctx context.Context, actorID string, draf
 	if err != nil {
 		return control.PolicyAssignment{}, err
 	}
-	if expectedRevision != revision {
-		return control.PolicyAssignment{}, control.ErrStaleAssignments
-	}
-	row, err := control.PlanAssignment(draft, facts)
+	row, err := control.DecideAssignment(draft, facts, expectedRevision)
 	if err != nil {
 		return control.PolicyAssignment{}, err
 	}
@@ -602,6 +653,9 @@ func (s *Store) ChangePolicyAssignment(ctx context.Context, actorID string, draf
 	if err != nil {
 		return control.PolicyAssignment{}, err
 	}
+	if len(written) != 1 {
+		return control.PolicyAssignment{}, fmt.Errorf("policy assignment %s is not readable after it was written", row.ID)
+	}
 	return written[0], tx.Commit()
 }
 
@@ -630,7 +684,7 @@ func (s *Store) assignmentFacts(ctx context.Context, q queryer, draft control.As
 	}
 	facts.Target.PolicyRef = control.PolicyRef{PolicyID: policyID, Version: number}
 	err = q.QueryRowContext(ctx, `
-		SELECT p.name, COALESCE(p.application_id, ''), p.archived_at IS NOT NULL, v.version IS NOT NULL, COALESCE(jsonb_array_length(v.rules), 0)
+		SELECT p.name, COALESCE(p.application_id, ''), p.archived_at IS NOT NULL, v.version IS NOT NULL, COALESCE(v.rule_count, 0)
 		FROM policies p
 		LEFT JOIN applications a ON a.id = p.application_id
 		LEFT JOIN policy_versions v ON v.policy_id = p.id AND v.version = $3

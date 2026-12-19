@@ -32,31 +32,41 @@ type RuleValidation struct {
 // ValidateRules checks rules as a version would store them. One validator
 // serves validation requests and version creation; problems point at
 // /rules/{i}/{member}, and /rules/{i}/when/{j}/{field|op|value} for
-// declarative predicates.
+// declarative predicates. Ids are checked and the size is measured on the rules
+// as stored, minted ids included; a request with no policy cannot know which
+// ids a policy would mint, so only the room they take is accounted for.
 func ValidateRules(rules []Rule) RuleValidation {
+	_, problems := checkRules("", rules)
+	return RuleValidation{Valid: len(problems) == 0, Problems: problems}
+}
+
+// checkRules validates rules for a version of the policy and returns them as
+// stored.
+func checkRules(policyID string, rules []Rule) ([]Rule, []FieldError) {
 	problems := []FieldError{}
 	switch {
 	case len(rules) == 0:
-		problems = append(problems, FieldError{Path: "/rules", Code: FieldTooShort, Message: "must hold at least one rule"})
+		return nil, append(problems, FieldError{Path: "/rules", Code: FieldTooShort, Message: "must hold at least one rule"})
 	case len(rules) > MaxRulesPerVersion:
-		problems = append(problems, FieldError{Path: "/rules", Code: FieldTooLong, Message: fmt.Sprintf("must hold at most %d rules", MaxRulesPerVersion)})
+		return nil, append(problems, FieldError{Path: "/rules", Code: FieldTooLong, Message: fmt.Sprintf("must hold at most %d rules", MaxRulesPerVersion)})
 	}
-	ids := map[string]bool{}
 	for i, rule := range rules {
-		at := fmt.Sprintf("/rules/%d", i)
-		problems = append(problems, ValidateRule(rule, at)...)
-		if id := strings.TrimSpace(rule.ID); id != "" && ids[id] {
-			problems = append(problems, FieldError{Path: at + "/id", Code: FieldConflict, Message: "repeats the id of an earlier rule"})
-		} else {
-			ids[id] = true
+		problems = append(problems, ValidateRule(rule, fmt.Sprintf("/rules/%d", i))...)
+	}
+	stored := MintRuleIDs(policyID, NormalizeRules(rules))
+	ids := make(map[string]bool, len(stored))
+	for i, rule := range stored {
+		if ids[rule.ID] {
+			problems = append(problems, FieldError{Path: fmt.Sprintf("/rules/%d/id", i), Code: FieldConflict, Message: "repeats the id of an earlier rule"})
 		}
+		ids[rule.ID] = true
 	}
 	if len(problems) == 0 {
-		if encoded, err := json.Marshal(NormalizeRules(rules)); err != nil || len(encoded) > MaxEncodedRulesBytes {
+		if encoded, err := json.Marshal(stored); err != nil || len(encoded) > MaxEncodedRulesBytes {
 			problems = append(problems, FieldError{Path: "/rules", Code: FieldTooLong, Message: "must encode to at most 512 KiB"})
 		}
 	}
-	return RuleValidation{Valid: len(problems) == 0, Problems: problems}
+	return stored, problems
 }
 
 var ruleProblemCodes = map[declarative.Kind]string{
@@ -106,12 +116,36 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	return problems
 }
 
+// Clone returns the rule with tags, predicates and flags of its own.
+func (r Rule) Clone() Rule {
+	r.Tags, r.When = slices.Clone(r.Tags), slices.Clone(r.When)
+	if r.OutsideRequest != nil {
+		outside := *r.OutsideRequest
+		r.OutsideRequest = &outside
+	}
+	return r
+}
+
+// CloneRules returns copies of rules that share nothing with them, so a store
+// and its callers never see each other's later changes.
+func CloneRules(rules []Rule) []Rule {
+	if rules == nil {
+		return nil
+	}
+	cloned := make([]Rule, len(rules))
+	for i, rule := range rules {
+		cloned[i] = rule.Clone()
+	}
+	return cloned
+}
+
 // NormalizeRules returns rules as a version stores them: surrounding
 // whitespace trimmed and empty lists made canonical. Ids are kept as given;
 // blank ones are minted only after the comparison with existing versions.
 func NormalizeRules(rules []Rule) []Rule {
 	normalized := make([]Rule, len(rules))
 	for i, rule := range rules {
+		rule = rule.Clone()
 		rule.ID = strings.TrimSpace(rule.ID)
 		rule.Type = strings.TrimSpace(rule.Type)
 		rule.Name = strings.TrimSpace(rule.Name)
@@ -121,15 +155,14 @@ func NormalizeRules(rules []Rule) []Rule {
 		rule.Severity = strings.TrimSpace(rule.Severity)
 		rule.Expression = strings.TrimSpace(rule.Expression)
 		rule.Description = strings.TrimSpace(rule.Description)
-		rule.Tags = append([]string{}, rule.Tags...)
+		if rule.Tags == nil {
+			rule.Tags = []string{}
+		}
 		if len(rule.When) == 0 {
 			rule.When = nil
-		} else {
-			when := make([]declarative.Predicate, len(rule.When))
-			for j, predicate := range rule.When {
-				when[j] = declarative.Predicate{Field: strings.TrimSpace(predicate.Field), Op: strings.TrimSpace(predicate.Op), Value: predicate.Value}
-			}
-			rule.When = when
+		}
+		for j := range rule.When {
+			rule.When[j].Field, rule.When[j].Op = strings.TrimSpace(rule.When[j].Field), strings.TrimSpace(rule.When[j].Op)
 		}
 		normalized[i] = rule
 	}
@@ -148,7 +181,7 @@ func RulesDigest(rules []Rule) string {
 // rule's position and its content, so submitting the same rules again names
 // the same rules and finds the version that holds them.
 func MintRuleIDs(policyID string, normalized []Rule) []Rule {
-	minted := slices.Clone(normalized)
+	minted := CloneRules(normalized)
 	for i := range minted {
 		if minted[i].ID == "" {
 			encoded, _ := json.Marshal(minted[i])

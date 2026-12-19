@@ -39,6 +39,15 @@ type Store struct {
 	agentOfflineTTL     time.Duration
 	analytics           EventAnalytics
 	sessionCache        SessionCache
+	// afterQuery, when set, is told how many rows a fleet read took out of the
+	// database, so a test can bound them.
+	afterQuery func(name string, rows int)
+}
+
+func (s *Store) observe(name string, rows int) {
+	if s.afterQuery != nil {
+		s.afterQuery(name, rows)
+	}
 }
 
 type queryer interface {

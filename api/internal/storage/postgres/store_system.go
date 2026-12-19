@@ -155,23 +155,29 @@ func (s *Store) UpsertApplicationSetting(ctx context.Context, actorID string, se
 }
 
 func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (control.ApplicationConfig, error) {
+	return s.resolveApplicationConfig(ctx, s.db, appID, environmentID)
+}
+
+// resolveApplicationConfig reads the configuration through q, so a caller that
+// holds a snapshot gets the configuration of that snapshot.
+func (s *Store) resolveApplicationConfig(ctx context.Context, q queryer, appID string, environmentID string) (control.ApplicationConfig, error) {
 	appID = strings.TrimSpace(appID)
 	environmentID = strings.TrimSpace(environmentID)
 	if appID == "" {
 		return control.ApplicationConfig{}, fmt.Errorf("%w: application id is required", control.ErrInvalid)
 	}
-	if err := s.validateApplicationSettingScope(ctx, s.db, appID, environmentID); err != nil {
+	if err := s.validateApplicationSettingScope(ctx, q, appID, environmentID); err != nil {
 		return control.ApplicationConfig{}, err
 	}
 	settings := map[string]control.ApplicationSetting{}
 	for _, key := range control.MovedApplicationSettingKeys() {
 		if key == control.SettingKeyDecisionModel {
-			if err := s.attachSavedDecisionModel(ctx, s.db, settings, appID, environmentID); err != nil {
+			if err := s.attachSavedDecisionModel(ctx, q, settings, appID, environmentID); err != nil {
 				return control.ApplicationConfig{}, err
 			}
 			continue
 		}
-		setting, err := s.effectiveApplicationSetting(ctx, s.db, appID, environmentID, key)
+		setting, err := s.effectiveApplicationSetting(ctx, q, appID, environmentID, key)
 		if err != nil {
 			return control.ApplicationConfig{}, err
 		}

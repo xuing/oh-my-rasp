@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -105,7 +106,7 @@ func (f fleet) assign(draft control.AssignmentDraft) control.PolicyAssignment {
 }
 
 func full(scope control.PolicyScope, policyID string, version int) control.AssignmentDraft {
-	return control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: policyID, Version: version}
+	return control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: policyID, Version: &version}
 }
 
 func canary(scope control.PolicyScope, policyID string, version int, percent int) control.AssignmentDraft {
@@ -129,7 +130,7 @@ func ref(policy control.Policy, version int) *control.PolicyRef {
 }
 
 func sameRef(got *control.PolicyRef, want *control.PolicyRef) bool {
-	return (got == nil && want == nil) || (got != nil && want != nil && *got == *want)
+	return (got == nil && want == nil) || (got != nil && want != nil && got.PolicyID == want.PolicyID && got.PolicyName == want.PolicyName && got.Version == want.Version && got.RuleCount > 0)
 }
 
 // requireAssignmentConflict checks a refusal that is not about staleness: a
@@ -671,6 +672,134 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 	}
 }
 
+// RuleIDsAreCheckedAsStored checks that uniqueness and the size budget are
+// decided on the rules as stored, with their minted ids.
+func RuleIDsAreCheckedAsStored(t *testing.T, store control.Store, actorID string) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	policy := f.policy("Minted", "", logRule("minted"))
+	minted := f.version(policy.ID, logRule("minted two"))
+
+	// The first rule is minted the id version 2's first rule got, because it
+	// has the same content at the same position.
+	explicit := logRule("explicit")
+	explicit.ID = minted.Rules[0].ID
+	_, _, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, []control.Rule{logRule("minted two"), explicit}, "")
+	requireField(t, "an explicit id equal to a minted one", err, "/rules/1/id", control.FieldConflict)
+	validation := control.ValidateRules([]control.Rule{explicit, explicit})
+	if validation.Valid || validation.Problems[0].Path != "/rules/1/id" {
+		t.Fatalf("explicit duplicates: %#v", validation)
+	}
+
+	encodedSize := func(blankIDs bool) int {
+		rule := logRule("padded")
+		rule.Description = ""
+		if !blankIDs {
+			rule.ID = "rul_0123456789abcdef"
+		}
+		encoded, _ := json.Marshal(control.NormalizeRules([]control.Rule{rule}))
+		return len(encoded)
+	}
+	withDescription := func(size int) []control.Rule {
+		rule := logRule("padded")
+		rule.Description = strings.Repeat("x", control.MaxEncodedRulesBytes-encodedSize(false)+size)
+		return []control.Rule{rule}
+	}
+	for label, tc := range map[string]struct {
+		over  int
+		valid bool
+	}{"exactly the budget as stored": {0, true}, "over the budget only as stored": {1, false}, "under the budget as stored": {-1, true}} {
+		rules := withDescription(tc.over)
+		validation := control.ValidateRules(rules)
+		_, _, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, rules, label)
+		if validation.Valid != tc.valid || (err == nil) != tc.valid {
+			t.Fatalf("%s: validator says %v, store says %v", label, validation, err)
+		}
+		if !tc.valid {
+			requireField(t, label, err, "/rules", control.FieldTooLong)
+		}
+	}
+}
+
+// StoredRulesAndMetadataAreNeverShared checks that nothing a caller submits or
+// receives aliases what the store holds: mutating either leaves the stored
+// rules, their digest and the metadata unchanged.
+func StoredRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, actorID string) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	app, env := f.application("Shared")
+	yes := true
+	rule := logRule("shared")
+	rule.Tags, rule.OutsideRequest = []string{"one"}, &yes
+	rule.Type, rule.When = "declarative", []declarative.Predicate{{Field: "arg", Op: "contains", Value: "x"}}
+	rule.Expression = ""
+	submitted := []control.Rule{rule}
+	policy, err := store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: "Shared " + control.NewID("pol"), ApplicationID: app.ID, Rules: submitted})
+	if err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+	mutate := func(rules []control.Rule) {
+		rules[0].Tags[0], rules[0].When[0].Value, *rules[0].OutsideRequest = "changed", "changed", false
+	}
+	mutate(submitted)
+
+	unchanged := func(label string, rules []control.Rule) {
+		t.Helper()
+		if rules[0].Tags[0] != "one" || rules[0].When[0].Value != "x" || !*rules[0].OutsideRequest {
+			t.Fatalf("%s: stored rules changed: %#v", label, rules[0])
+		}
+	}
+	stored, err := store.GetPolicyVersion(ctx, policy.ID, 1)
+	if err != nil {
+		t.Fatalf("get version: %v", err)
+	}
+	unchanged("after mutating the submitted rules", stored.Rules)
+	mutate(stored.Rules)
+	again, _ := store.GetPolicyVersion(ctx, policy.ID, 1)
+	unchanged("after mutating a returned version", again.Rules)
+	existing, created, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, again.Rules, "")
+	if err != nil || created || existing.Version != 1 {
+		t.Fatalf("the stored rules still digest to version 1: %d created=%v, %v", existing.Version, created, err)
+	}
+	mutate(existing.Rules)
+
+	f.assign(full(applicationScope(app), policy.ID, 1))
+	agent := f.agent(app, env, "shared-1")
+	pulled, err := store.GetAgentPolicy(ctx, agent.ID)
+	if err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	unchanged("pulled", pulled.Rules)
+	mutate(pulled.Rules)
+	pulledAgain, _ := store.GetAgentPolicy(ctx, agent.ID)
+	unchanged("pulled after mutating a pull", pulledAgain.Rules)
+
+	archived := true
+	archivedPolicy, err := store.UpdatePolicy(ctx, actorID, f.policy("To archive", "").ID, control.PolicyPatch{Archived: &archived})
+	if err != nil || archivedPolicy.ArchivedAt == nil {
+		t.Fatalf("archive: %#v, %v", archivedPolicy, err)
+	}
+	stamp := *archivedPolicy.ArchivedAt
+	*archivedPolicy.ArchivedAt = stamp.AddDate(-1, 0, 0)
+	fetched, _ := store.GetPolicy(ctx, archivedPolicy.ID)
+	if !fetched.ArchivedAt.Equal(stamp) {
+		t.Fatalf("archived_at changed through a returned value: %v, want %v", fetched.ArchivedAt, stamp)
+	}
+
+	f.assign(control.AssignmentDraft{Scope: applicationScope(app), Action: control.UnassignPolicy})
+	history, err := store.ListPolicyAssignmentHistory(ctx, control.AssignmentHistoryQuery{Scope: applicationScope(app), Limit: 5})
+	if err != nil || len(history.Items) != 2 || history.Items[1].SupersededAt == nil {
+		t.Fatalf("history: %#v, %v", history, err)
+	}
+	superseded := *history.Items[1].SupersededAt
+	*history.Items[1].SupersededAt = superseded.AddDate(-1, 0, 0)
+	history.Items[1].Target.Version = 99
+	history, _ = store.ListPolicyAssignmentHistory(ctx, control.AssignmentHistoryQuery{Scope: applicationScope(app), Limit: 5})
+	if !history.Items[1].SupersededAt.Equal(superseded) || history.Items[1].Target.Version != 1 {
+		t.Fatalf("an assignment changed through a returned value: %#v", history.Items[1])
+	}
+}
+
 // Fleet holds the checks above by name; each needs a fresh store.
 var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 	"AgentsOfDeletedApplicationsAreGone":      AgentsOfDeletedApplicationsAreGone,
@@ -684,4 +813,6 @@ var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 	"AssignmentHistoryListsEveryChange":       AssignmentHistoryListsEveryChange,
 	"AgentsResolveTheirAssignments":           AgentsResolveTheirAssignments,
 	"AgentViewsDeriveTheirStates":             AgentViewsDeriveTheirStates,
+	"RuleIDsAreCheckedAsStored":               RuleIDsAreCheckedAsStored,
+	"StoredRulesAndMetadataAreNeverShared":    StoredRulesAndMetadataAreNeverShared,
 }

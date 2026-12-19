@@ -261,7 +261,7 @@ func controlAgentQuery(ctx context.Context, params generated.ListAgentsParams) (
 		ApplicationID:  stringFromPointer(params.ApplicationId),
 		EnvironmentID:  stringFromPointer(params.EnvironmentId),
 		IncludeIgnored: params.Ignored != nil && *params.Ignored,
-		Search:         strings.TrimSpace(stringFromPointer(params.Q)),
+		Search:         stringFromPointer(params.Q),
 		Limit:          100,
 		Offset:         intFromPointer(params.Offset),
 	}
@@ -300,6 +300,7 @@ func controlAgentQuery(ctx context.Context, params generated.ListAgentsParams) (
 	if utf8.RuneCountInString(query.Search) > 200 {
 		add("/q", control.FieldTooLong, "must be at most 200 characters")
 	}
+	query.Search = strings.TrimSpace(query.Search)
 	if params.Limit != nil {
 		if *params.Limit < 1 || *params.Limit > 500 {
 			add("/limit", control.FieldOutOfRange, "must be between 1 and 500")
@@ -319,7 +320,7 @@ func controlAgentPatch(body generated.AgentPatch) (control.AgentPatch, error) {
 	switch {
 	case body.Alias == nil && body.Ignored == nil:
 		return control.AgentPatch{}, control.InvalidField("", control.FieldRequired, "must change at least one member")
-	case body.Alias != nil && utf8.RuneCountInString(strings.TrimSpace(*body.Alias)) > 80:
+	case body.Alias != nil && utf8.RuneCountInString(*body.Alias) > 80:
 		return control.AgentPatch{}, control.InvalidField("/alias", control.FieldTooLong, "must be at most 80 characters")
 	}
 	return control.AgentPatch{Alias: body.Alias, Ignored: body.Ignored}, nil

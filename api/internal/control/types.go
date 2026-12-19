@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"time"
@@ -73,6 +74,27 @@ type AgentRuntimeState struct {
 	JavaVersion            string `json:"java_version,omitempty"`
 	DaemonVersion          string `json:"daemon_version,omitempty"`
 }
+
+// Normalized is the state as stored: nil when it reports nothing, so an empty
+// object and no report are the same state in every store.
+func (s *AgentRuntimeState) Normalized() *AgentRuntimeState {
+	if encoded, err := json.Marshal(s); s == nil || err != nil || string(encoded) == "{}" {
+		return nil
+	}
+	return s.Clone()
+}
+
+// ParseRuntimeState reads a stored runtime state; what is not a state is none.
+func ParseRuntimeState(encoded string) *AgentRuntimeState {
+	var state AgentRuntimeState
+	if err := json.Unmarshal([]byte(encoded), &state); err != nil {
+		return nil
+	}
+	return state.Normalized()
+}
+
+// DefaultAgentRuntime is the runtime of an agent that registers without one.
+const DefaultAgentRuntime = "java"
 
 func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
 	if s == nil {
