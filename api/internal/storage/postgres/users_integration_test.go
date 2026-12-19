@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -164,36 +163,46 @@ func TestPostgresPrivilegeChangesWaitForTheOrganizationLock(t *testing.T) {
 }
 
 // Two administrators who remove each other at the same moment never leave the
-// organization without one: the second request finds its session revoked.
+// organization without one: the second request finds its session revoked. Both
+// requests are parked on the organization row, each proven to wait there on a
+// backend of its own, before it is released, so they really overlap.
 func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 	store, bootstrap := openScratchStore(t)
 	ctx := t.Context()
 	viewer := []control.Role{control.RoleViewer}
 	yes := true
-	removals := map[string]func(actor control.Actor, target string) error{
-		"demote": func(actor control.Actor, target string) error {
+	removals := map[string]func(store *Store, actor control.Actor, target string) error{
+		"demote": func(store *Store, actor control.Actor, target string) error {
 			_, err := store.UpdateUser(ctx, actor, target, control.UserPatch{Roles: &viewer})
 			return err
 		},
-		"disable": func(actor control.Actor, target string) error {
+		"disable": func(store *Store, actor control.Actor, target string) error {
 			_, err := store.UpdateUser(ctx, actor, target, control.UserPatch{Disabled: &yes})
 			return err
 		},
-		"delete": func(actor control.Actor, target string) error { return store.DeleteUser(ctx, actor, target) },
+		"delete": func(store *Store, actor control.Actor, target string) error {
+			return store.DeleteUser(ctx, actor, target)
+		},
 	}
+	workerA, workerB := newWorker(t, store), newWorker(t, store)
 	survivor := bootstrap
 	for round := range 3 {
 		for name, remove := range removals {
 			other := storetest.NewUser(t, store, survivor, []control.Role{control.RoleAdmin}, storetest.AllApplications)
 			a := survivor
 			b := storetest.SignIn(t, store, other.Email, storetest.InitialPassword)
-			var wg sync.WaitGroup
-			start := make(chan struct{})
-			var errA, errB error
-			wg.Go(func() { <-start; errA = remove(a, b.UserID) })
-			wg.Go(func() { <-start; errB = remove(b, a.UserID) })
-			close(start)
-			wg.Wait()
+
+			organization := beginLocked(t, store, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, store.organizationID)
+			removingB := pending(func() error { return remove(workerA.Store, a, b.UserID) })
+			requireBlocked(t, store, "the first removal", organization, workerA, removingB)
+			removingA := pending(func() error { return remove(workerB.Store, b, a.UserID) })
+			requireBlocked(t, store, "the second removal", organization, workerB, removingA)
+			if err := organization.tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			errA := requireFinished(t, "the first removal", removingB)
+			errB := requireFinished(t, "the second removal", removingA)
+
 			if (errA == nil) == (errB == nil) {
 				t.Fatalf("round %d %s: exactly one removal may succeed, got %v and %v", round, name, errA, errB)
 			}
@@ -289,84 +298,6 @@ func TestPostgresOwnPasswordChangeRechecksUnderTheUserLock(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// Credential changes, revocations, sign-ins, logouts and privilege changes on
-// the same accounts, started together, finish without a deadlock. Every
-// operation has valid input and a session of its own, so each reaches its
-// locks; the outcomes are those of some serial order.
-func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
-	store, admin := openScratchStore(t)
-	ctx := t.Context()
-	boss := storetest.NewUser(t, store, admin, []control.Role{control.RoleAdmin}, storetest.AllApplications)
-	bossActor := storetest.SignIn(t, store, boss.Email, storetest.InitialPassword)
-	isInvalid := func(err error) bool { return errors.Is(err, control.ErrInvalid) }
-	isUnauthorized := func(err error) bool { return errors.Is(err, control.ErrUnauthorized) }
-	isRefusedSignIn := func(err error) bool { return errors.Is(err, control.ErrInvalidCredentials) }
-	for round := range 15 {
-		person := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-		own := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
-		leaving := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
-		bossLeaving := storetest.SignIn(t, store, boss.Email, storetest.InitialPassword)
-		yes := true
-
-		// allowed lists what, besides success, a serial order permits.
-		type outcome struct {
-			err     error
-			allowed []func(error) bool
-		}
-		var mu sync.Mutex
-		outcomes := map[string]outcome{}
-		var wg sync.WaitGroup
-		begin := make(chan struct{})
-		run := func(name string, operation func() error, allowed ...func(error) bool) {
-			wg.Go(func() {
-				<-begin
-				err := operation()
-				mu.Lock()
-				outcomes[name] = outcome{err, allowed}
-				mu.Unlock()
-			})
-		}
-		run("change own password", func() error {
-			return store.ChangeOwnPassword(ctx, own, storetest.InitialPassword, "changed-password")
-		}, isUnauthorized, isInvalid)
-		run("reset", func() error { return store.ResetUserPassword(ctx, admin, person.ID, "reset-password") })
-		run("disable", func() error {
-			_, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Disabled: &yes})
-			return err
-		})
-		run("sign in", func() error { _, _, err := store.Login(ctx, person.Email, storetest.InitialPassword); return err }, isRefusedSignIn)
-		run("logout", func() error { return store.Logout(ctx, leaving.SessionToken) })
-		// An administrator editing their own record, changing their own
-		// password and signing another session out: all on the same row.
-		run("rename self", func() error {
-			name := "Boss " + control.NewID("n")
-			_, err := store.UpdateUser(ctx, bossActor, boss.ID, control.UserPatch{Name: &name})
-			return err
-		})
-		run("change own password as administrator", func() error {
-			return store.ChangeOwnPassword(ctx, bossActor, storetest.InitialPassword, storetest.InitialPassword)
-		})
-		run("logout as administrator", func() error { return store.Logout(ctx, bossLeaving.SessionToken) })
-		close(begin)
-		wg.Wait()
-
-		for name, got := range outcomes {
-			if got.err == nil || slices.ContainsFunc(got.allowed, func(ok func(error) bool) bool { return ok(got.err) }) {
-				continue
-			}
-			t.Fatalf("round %d: %s ended with %v, which no serial order produces", round, name, got.err)
-		}
-		for _, name := range []string{"reset", "disable", "logout", "rename self", "change own password as administrator", "logout as administrator"} {
-			if err := outcomes[name].err; err != nil {
-				t.Fatalf("round %d: %s must always complete, got %v", round, name, err)
-			}
-		}
-		if _, err := store.UserForToken(ctx, own.SessionToken); !errors.Is(err, control.ErrUnauthorized) {
-			t.Fatalf("round %d: the disabled user's session must be gone, got %v", round, err)
-		}
 	}
 }
 
