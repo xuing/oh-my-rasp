@@ -17,8 +17,10 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{AgentDecisionControl, DecisionBroker};
-pub use crate::declarative::{ControlStatus, ControlTooLarge, OversizedFileReplaced, WriteRefused};
-use crate::util::now_rfc3339;
+pub use crate::declarative::{
+    ControlNotDurable, ControlStatus, ControlTooLarge, OversizedFileReplaced, WriteRefused,
+};
+use crate::util::{ReplaceError, now_rfc3339};
 pub use crate::util::{backup_path, default_file_mode, parse_file_mode};
 
 /// The largest control document, in bytes, that the agents read: both agent engines ignore a
@@ -490,9 +492,8 @@ impl Controller {
         }
         next.revision += 1;
         next.updated_at = now_rfc3339();
-        self.write(&next, "update")?;
-        *guard = next.clone();
-        Ok(next)
+        self.commit(&mut guard, next, "update", None, |_| Ok(()))?;
+        Ok(guard.clone())
     }
 
     /// Install a cloud-assigned policy document, preserving mode/algorithm
@@ -521,8 +522,7 @@ impl Controller {
         next.decision_model = dm;
         next.revision += 1;
         next.updated_at = now_rfc3339();
-        self.write(&next, "update")?;
-        *guard = next;
+        self.commit(&mut guard, next, "update", None, |_| Ok(()))?;
         Ok(true)
     }
 
@@ -600,14 +600,18 @@ impl Controller {
         }
         next.revision += 1;
         next.updated_at = now_rfc3339();
-        self.write_checked(&next, "policy", identity, || {
+        let written = self.commit(&mut guard, next, "policy", identity, |next| {
             before_write(next.policy.as_deref())
-        })?;
-        *guard = next;
-        if let Some(p) = pending {
+        });
+        if (written.is_ok()
+            || written
+                .as_ref()
+                .is_err_and(|err| err.is::<ControlNotDurable>()))
+            && let Some(p) = pending
+        {
             p.commit();
         }
-        Ok(true)
+        written.map(|()| true)
     }
 
     /// Whether a policy the cloud asks for is refused.
@@ -637,40 +641,43 @@ impl Controller {
         }
     }
 
-    /// Write `state` as the control file, unless it is larger than the agents read. On a refusal
-    /// the file is untouched, the refusal is logged and kept for [`Controller::status`], and the
-    /// error is a [`ControlTooLarge`].
-    fn write(&self, state: &ControlState, change: &'static str) -> Result<()> {
-        self.write_identified(state, change, None)
-    }
-
-    /// [`Controller::write`], where `identity` names what is refused (a policy assignment), so
-    /// that a refusal that comes back at every heartbeat is logged once.
-    fn write_identified(
+    /// Makes `next` the daemon's state by writing it as the control file, unless it is larger
+    /// than the agents read: then the file and `current` stay as they are, the refusal is logged
+    /// and kept for [`Controller::status`] (named by `identity`, a policy assignment, so that one
+    /// that comes back at every heartbeat is logged once), and the error is a
+    /// [`ControlTooLarge`]. `before_write` runs once the document is known to fit and before the
+    /// file is replaced; its error stops the write.
+    ///
+    /// `current` becomes `next` exactly when the file is replaced, a replacement whose directory
+    /// sync failed included (the error is then a [`ControlNotDurable`]): the agents read the new
+    /// document from then on, so a later change must build on it.
+    fn commit(
         &self,
-        state: &ControlState,
+        current: &mut ControlState,
+        next: ControlState,
         change: &'static str,
         identity: Option<String>,
+        before_write: impl FnOnce(&ControlState) -> Result<()>,
     ) -> Result<()> {
-        self.write_checked(state, change, identity, || Ok(()))
-    }
-
-    /// [`Controller::write_identified`] that runs `before_write` once the document is known to
-    /// fit and before the file is replaced.
-    fn write_checked(
-        &self,
-        state: &ControlState,
-        change: &'static str,
-        identity: Option<String>,
-        before_write: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        let json = serde_json::to_string_pretty(state)?;
+        let json = serde_json::to_string_pretty(&next)?;
         if json.len() > MAX_CONTROL_BYTES {
             return Err(self.refuse(change, json.len(), None, identity).into());
         }
-        before_write()?;
-        self.persist(&json)?;
+        before_write(&next)?;
+        let replaced = self.persist(&json);
+        if let Err(ReplaceError::NotReplaced(err)) = replaced {
+            return Err(anyhow::Error::new(err)
+                .context(format!("writing control file {}", self.path.display())));
+        }
+        *current = next;
         self.written(change);
+        if let Err(ReplaceError::NotDurable(source)) = replaced {
+            return Err(ControlNotDurable {
+                path: self.path.clone(),
+                source,
+            }
+            .into());
+        }
         Ok(())
     }
 
@@ -696,7 +703,19 @@ impl Controller {
             });
             return Err(self.refuse("existing", json.len(), message, None).into());
         }
-        self.persist(&json)?;
+        match self.persist(&json) {
+            Ok(()) => {}
+            // The file holds the state the daemon has; the next write syncs the directory again.
+            Err(ReplaceError::NotDurable(err)) => tracing::warn!(
+                %err,
+                path = %self.path.display(),
+                "control file rewritten at start-up, but syncing its directory failed"
+            ),
+            Err(err) => {
+                return Err(anyhow::Error::new(err)
+                    .context(format!("writing control file {}", self.path.display())));
+            }
+        }
         self.written("existing");
         if let Some(found) = found_oversized {
             let message = format!(
@@ -810,18 +829,22 @@ impl Controller {
     /// Atomically write the control file (`O_CREAT | O_EXCL | O_NOFOLLOW` temp file + `fchmod` +
     /// `fsync` + `rename` + parent dir `fsync`) so the agent never observes a half-written document
     /// or a world-readable TOCTOU window, and preserve a last-known-good `.bak` sibling backup.
-    fn persist(&self, json: &str) -> Result<()> {
-        crate::util::atomic_write_file(&self.path, json.as_bytes(), self.file_mode)
-            .with_context(|| format!("writing control file {}", self.path.display()))?;
-        let bak = backup_path(&self.path);
-        if let Err(err) = crate::util::atomic_write_file(&bak, json.as_bytes(), self.file_mode) {
-            tracing::warn!(
-                %err,
-                path = %bak.display(),
-                "failed to update last-known-good control backup"
-            );
+    /// The backup follows whatever the agents read, so it is written whenever the file was
+    /// replaced.
+    fn persist(&self, json: &str) -> Result<(), ReplaceError> {
+        let replaced = crate::util::atomic_write_file(&self.path, json.as_bytes(), self.file_mode);
+        if !matches!(replaced, Err(ReplaceError::NotReplaced(_))) {
+            let bak = backup_path(&self.path);
+            if let Err(err) = crate::util::atomic_write_file(&bak, json.as_bytes(), self.file_mode)
+            {
+                tracing::warn!(
+                    %err,
+                    path = %bak.display(),
+                    "failed to update last-known-good control backup"
+                );
+            }
         }
-        Ok(())
+        replaced
     }
 }
 
@@ -932,7 +955,8 @@ mod tests {
         let path = dir.path().join("control.json");
         let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
 
-        ctrl.write(&state_of_size(MAX_CONTROL_BYTES), "policy")
+        let write = |state| ctrl.commit(&mut ctrl.snapshot(), state, "policy", None, |_| Ok(()));
+        write(state_of_size(MAX_CONTROL_BYTES))
             .expect("a document of exactly the limit is written");
         assert_eq!(
             std::fs::metadata(&path).unwrap().len() as usize,
@@ -940,9 +964,7 @@ mod tests {
         );
         let file = std::fs::read(&path).unwrap();
 
-        let err = ctrl
-            .write(&state_of_size(MAX_CONTROL_BYTES + 1), "policy")
-            .unwrap_err();
+        let err = write(state_of_size(MAX_CONTROL_BYTES + 1)).unwrap_err();
         let refusal = err
             .downcast_ref::<ControlTooLarge>()
             .expect("a ControlTooLarge");
@@ -1312,6 +1334,45 @@ mod tests {
                 .unwrap()
         );
         assert!(!ctrl.policy_refused());
+    }
+
+    /// Syncing the directory can fail after the new document was renamed into place. The
+    /// agents read that document from then on, so it is the daemon's state, and a later write
+    /// builds on it instead of putting the replaced one back.
+    #[test]
+    fn a_document_renamed_into_place_is_the_daemons_state_even_when_its_directory_sync_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.json");
+        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
+        assert!(ctrl.set_policy(Some("{\"version\":1}".into())).unwrap());
+        let on_disk = || {
+            let text = std::fs::read_to_string(&path).unwrap();
+            serde_json::from_str::<ControlState>(&text).unwrap().policy
+        };
+
+        let target = path.clone();
+        crate::util::crash::plan(move |written, _| {
+            if written == target {
+                crate::util::crash::Fate::Unsynced
+            } else {
+                crate::util::crash::Fate::Made
+            }
+        });
+        let _ = ctrl.set_policy(Some("{\"version\":2}".into()));
+        crate::util::crash::allow_writes(None);
+
+        assert_eq!(on_disk().as_deref(), Some("{\"version\":2}"), "renamed");
+        assert_eq!(
+            ctrl.snapshot().policy,
+            on_disk(),
+            "the daemon's state is not the document the agents read"
+        );
+        ctrl.update(Some(Mode::Block), None).unwrap();
+        assert_eq!(
+            on_disk().as_deref(),
+            Some("{\"version\":2}"),
+            "a console write put the replaced policy back"
+        );
     }
 
     /// The view is the document and the refusal of the same moment. (That no writer can slip in

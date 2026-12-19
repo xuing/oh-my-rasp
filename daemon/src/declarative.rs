@@ -32,6 +32,32 @@ impl fmt::Display for ControlTooLarge {
 
 impl std::error::Error for ControlTooLarge {}
 
+/// The control file was replaced, and the agents read the new document from then on, but
+/// syncing its directory failed: a power loss can still bring the previous one back. The
+/// daemon's state is the new document.
+#[derive(Debug)]
+pub struct ControlNotDurable {
+    pub path: std::path::PathBuf,
+    pub source: std::io::Error,
+}
+
+impl fmt::Display for ControlNotDurable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "control file {} replaced, but syncing its directory failed: {}",
+            self.path.display(),
+            self.source
+        )
+    }
+}
+
+impl std::error::Error for ControlNotDurable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
 /// A write the daemon refused, for the status views.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WriteRefused {
