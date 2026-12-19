@@ -81,13 +81,31 @@ type Store interface {
 	ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (ApplicationConfig, error)
 	MaintenanceCleanup(ctx context.Context, actorID string, request MaintenanceCleanupRequest) (MaintenanceCleanupReport, error)
 	ListAlertRules(ctx context.Context, queries ...AlertRuleQuery) ([]AlertRule, error)
+	GetAlertRule(ctx context.Context, alertRuleID string) (AlertRule, error)
 	CreateAlertRule(ctx context.Context, actorID string, input AlertRule) (AlertRule, error)
-	UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error)
+	UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, patch AlertRulePatch) (AlertRule, error)
+	DeleteAlertRule(ctx context.Context, actorID string, alertRuleID string) error
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
-	ListQueuedAlertDeliveries(ctx context.Context, limit int) ([]AlertDelivery, error)
+	// ClaimAlertDeliveries leases up to limit due deliveries to workerID, oldest
+	// first. A due delivery whose rule left the activation that queued it, or
+	// whose application or rule's application was deleted, is cancelled
+	// instead of claimed.
 	ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error)
-	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error)
-	RecordAlertDeliveryAttempt(ctx context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error)
+	// BeginAlertDispatch is the last step before a webhook is sent: it succeeds
+	// only for the current claim, under a lease still live on the store's
+	// clock, on a delivery still queued, not yet dispatching and still
+	// sendable, and it extends the lease to last sendWithin from now. From then
+	// on no cancellation can recall the send. Any other state is ErrLeaseLost
+	// and the worker must not send; a delivery that can never be sent again is
+	// cancelled on the way.
+	BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string, sendWithin time.Duration) error
+	// CompleteAlertDelivery records how a send that began ended: delivered,
+	// failed, or queued for another attempt after retryAfter. A send that did
+	// not deliver after its rule left the activation that queued it is
+	// cancelled instead, neither retried nor failed, with the attempt and its
+	// error kept. lastError is the worker's own wording, shown to readers who
+	// may not see the target, and is recorded as sanitized.
+	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ResourceOwners(ctx context.Context, kind ResourceKind, ids []string) (map[string]string, error)

@@ -428,6 +428,35 @@ type AlertRule struct {
 	Target        string    `json:"target"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+	// LastDelivery is the newest delivery the rule queued; lists and single
+	// reads fill it, writes do not.
+	LastDelivery *AlertRuleLastDelivery `json:"last_delivery,omitempty"`
+	DeletedAt    *time.Time             `json:"-"`
+	// Activation goes up by one whenever the rule stops being active (it is
+	// disabled or deleted). A delivery may be sent only while the rule is in
+	// the activation that queued it.
+	Activation int64 `json:"-"`
+	// LegacyCondition marks a rule whose condition an earlier version stored:
+	// the text reads as legacy text, whatever it starts with. Only such a rule
+	// has it; this version's writes clear it.
+	LegacyCondition bool `json:"-"`
+}
+
+type AlertRuleLastDelivery struct {
+	Status string    `json:"status"`
+	At     time.Time `json:"at"`
+}
+
+// AlertRulePatch changes the members that are set; nil members stay as
+// stored. Condition is the stored text, from CompileAlertConditions.
+type AlertRulePatch struct {
+	Name        *string
+	Description *string
+	Enabled     *bool
+	EventType   *string
+	Severity    *string
+	Condition   *string
+	Target      *string
 }
 
 type AlertRuleQuery struct {
@@ -452,11 +481,36 @@ type AlertDelivery struct {
 	ClaimedBy     string     `json:"-"`
 	LeaseUntil    *time.Time `json:"-"`
 	NextAttemptAt *time.Time `json:"-"`
+	// DispatchingAt is when the claiming worker began the send; a delivery in
+	// flight under a live lease can no longer be cancelled.
+	DispatchingAt *time.Time `json:"-"`
+	// RuleApplicationID is the application of the rule that queued the
+	// delivery, as it was then: "" for an organization-wide rule, and for a
+	// delivery recorded before owners were kept, which counts as one.
+	RuleApplicationID string `json:"-"`
+	// RuleActivation is the rule's activation when it queued the delivery.
+	RuleActivation int64 `json:"-"`
+	// LastErrorSanitized is set when the delivery worker of this version
+	// worded LastError, naming the target by scheme and host only. An error
+	// recorded by an earlier version, unset here, can hold the whole URL.
+	LastErrorSanitized bool `json:"-"`
 }
 
+// AlertDeliveryQuery lists deliveries newest first. After, when set, resumes
+// after the delivery at that position; Limit 0 returns everything.
 type AlertDeliveryQuery struct {
 	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
+	RuleID        string `json:"rule_id,omitempty"`
+	Status        string `json:"status,omitempty"`
+	After         *AlertDeliveryPosition
+	Limit         int
+}
+
+// AlertDeliveryPosition is where a page of deliveries ended.
+type AlertDeliveryPosition struct {
+	CreatedAt time.Time
+	ID        string
 }
 
 type RateLimitDecision struct {

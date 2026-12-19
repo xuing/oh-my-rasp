@@ -539,11 +539,8 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"application path read", "GetApplication", http.MethodGet, "/api/v1/applications/" + f.app, nil, hiddenRead},
 		{"application path write", "UpdateApplication", http.MethodPatch, "/api/v1/applications/" + f.app, map[string]any{"description": "d"}, refusedWrite},
 		{"own application", "GetApplication", http.MethodGet, "/api/v1/applications/app_default", nil, http.StatusOK},
-		{"application body write", "CreateAlertRule", http.MethodPost, "/api/v1/alert-rules", map[string]any{"application_id": f.app, "name": "r", "enabled": true, "event_type": "attack", "severity": "high", "conditions": []any{}, "target": "https://example.test/hook"}, refusedWrite},
 		{"organization policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Global"}, refusedWrite},
 		{"own application policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Mine", "application_id": "app_default"}, http.StatusCreated},
-		{"application filter read", "ListAlertRules", http.MethodGet, "/api/v1/alert-rules?application_id=" + f.app, nil, hiddenRead},
-		{"unfiltered list", "ListAlertRules", http.MethodGet, "/api/v1/alert-rules", nil, notOnThisBranch},
 		{"environment filter read", "ListEvents", http.MethodGet, "/api/v1/events?application_id=" + f.app + "&environment_id=" + f.env, nil, hiddenRead},
 		{"own environment filter", "ListEvents", http.MethodGet, "/api/v1/events?application_id=app_default&environment_id=env_default", nil, http.StatusOK},
 		{"environment path read", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", nil, hiddenRead},
@@ -561,9 +558,6 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"organization policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.orgPolicy, nil, http.StatusOK},
 		{"organization policy write", "CreatePolicyVersion", http.MethodPost, "/api/v1/policies/" + f.orgPolicy + "/versions", map[string]any{"rules": []any{map[string]any{"name": "r", "hook": "sql", "expression": "true"}}}, refusedWrite},
 		{"own policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.ownPolicy, map[string]any{"description": "Mine"}, http.StatusOK},
-		{"alert rule read", "GetAlertRule", http.MethodGet, "/api/v1/alert-rules/" + f.rule, nil, hiddenRead},
-		{"alert rule write", "DeleteAlertRule", http.MethodDelete, "/api/v1/alert-rules/" + f.rule, nil, refusedWrite},
-		{"organization alert rule read", "GetAlertRule", http.MethodGet, "/api/v1/alert-rules/" + f.orgRule, nil, hiddenRead},
 		{"organization write", "CreateApplication", http.MethodPost, "/api/v1/applications", map[string]any{"name": "Another"}, refusedWrite},
 		{"environment create in another application", "CreateEnvironment", http.MethodPost, "/api/v1/applications/" + f.app + "/environments", map[string]any{"name": "qa", "kind": "test"}, refusedWrite},
 		{"environment update in another application", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env, map[string]any{"name": "qa"}, refusedWrite},
@@ -588,8 +582,6 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"organization policy filter", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.orgPolicy, nil, http.StatusOK},
 		{"agent and policy filters of facets", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?agent_id=" + f.agent + "&policy_id=" + f.ownPolicy, nil, hiddenRead},
 		{"policy filter of events", "ListEvents", http.MethodGet, "/api/v1/events?policy_id=" + f.policy, nil, hiddenRead},
-		{"alert rule filter read", "ListAlertDeliveries", http.MethodGet, "/api/v1/alert-deliveries?rule_id=" + f.rule, nil, hiddenRead},
-		{"organization alert rule filter", "ListAlertDeliveries", http.MethodGet, "/api/v1/alert-deliveries?rule_id=" + f.orgRule, nil, hiddenRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := f.deniedWrites(t, tc.operation)

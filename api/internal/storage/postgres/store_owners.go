@@ -32,7 +32,7 @@ var resourceOwnerQueries = map[control.ResourceKind]string{
 	control.ResourceAlertRule: `
 		SELECT r.id, COALESCE(r.application_id, '')
 		FROM alert_rules r LEFT JOIN applications a ON a.id = r.application_id
-		WHERE r.id = ANY($1::text[]) AND r.organization_id = $2
+		WHERE r.id = ANY($1::text[]) AND r.organization_id = $2 AND r.deleted_at IS NULL
 			AND (r.application_id IS NULL OR a.deleted_at IS NULL)`,
 }
 

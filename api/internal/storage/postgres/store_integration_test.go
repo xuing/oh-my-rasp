@@ -235,7 +235,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		EventType:     "attack",
 		Severity:      "critical",
 		Condition:     "severity == critical",
-		Target:        "security-operations",
+		Target:        "https://hooks.example.test/security-operations",
 	})
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
@@ -408,20 +408,13 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		EventType:   "crash",
 		Severity:    "critical",
 		Condition:   "severity == critical",
-		Target:      "platform-operations",
+		Target:      "https://hooks.example.test/platform-operations",
 	})
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	alertRule, err = store.UpdateAlertRule(ctx, admin.ID, alertRule.ID, control.AlertRule{
-		Name:        alertRule.Name,
-		Description: "Disabled for maintenance",
-		Enabled:     false,
-		EventType:   alertRule.EventType,
-		Severity:    alertRule.Severity,
-		Condition:   alertRule.Condition,
-		Target:      alertRule.Target,
-	})
+	disabled, description := false, "Disabled for maintenance"
+	alertRule, err = store.UpdateAlertRule(ctx, admin.ID, alertRule.ID, control.AlertRulePatch{Description: &description, Enabled: &disabled})
 	if err != nil {
 		t.Fatalf("update alert rule: %v", err)
 	}

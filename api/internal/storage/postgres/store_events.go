@@ -43,26 +43,8 @@ func (s *Store) IngestEvent(ctx context.Context, reported control.SecurityEvent)
 	if err != nil {
 		return control.SecurityEvent{}, err
 	}
-	for _, rule := range rules {
-		if !control.MatchAlertRule(rule, event) {
-			continue
-		}
-		delivery := control.NewAlertDelivery(rule, event, now)
-		delivery.ID = control.NewID("adl")
-		var deliveredAt any
-		if delivery.DeliveredAt != nil {
-			deliveredAt = delivery.DeliveredAt.UTC()
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO alert_deliveries (
-				id, organization_id, application_id, alert_rule_id, alert_rule_name, event_id, event_type,
-				severity, target, status, attempts, last_error, created_at, delivered_at
-			)
-			VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-			ON CONFLICT (alert_rule_id, event_id) DO NOTHING
-			`, delivery.ID, s.organizationID, delivery.ApplicationID, delivery.AlertRuleID, delivery.AlertRuleName, delivery.EventID, delivery.EventType, delivery.Severity, delivery.Target, delivery.Status, delivery.Attempts, delivery.LastError, delivery.CreatedAt.UTC(), deliveredAt); err != nil {
-			return control.SecurityEvent{}, err
-		}
+	if err := s.queueAlertDeliveries(ctx, tx, rules, event, now); err != nil {
+		return control.SecurityEvent{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return control.SecurityEvent{}, err
@@ -153,26 +135,8 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 			}
 			rulesCache[key] = rules
 		}
-		for _, rule := range rules {
-			if !control.MatchAlertRule(rule, event) {
-				continue
-			}
-			delivery := control.NewAlertDelivery(rule, event, now)
-			delivery.ID = control.NewID("adl")
-			var deliveredAt any
-			if delivery.DeliveredAt != nil {
-				deliveredAt = delivery.DeliveredAt.UTC()
-			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO alert_deliveries (
-					id, organization_id, application_id, alert_rule_id, alert_rule_name, event_id, event_type,
-					severity, target, status, attempts, last_error, created_at, delivered_at
-				)
-				VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-				ON CONFLICT (alert_rule_id, event_id) DO NOTHING
-			`, delivery.ID, s.organizationID, delivery.ApplicationID, delivery.AlertRuleID, delivery.AlertRuleName, delivery.EventID, delivery.EventType, delivery.Severity, delivery.Target, delivery.Status, delivery.Attempts, delivery.LastError, delivery.CreatedAt.UTC(), deliveredAt); err != nil {
-				return control.EventBatchIngestResult{}, err
-			}
+		if err := s.queueAlertDeliveries(ctx, tx, rules, event, now); err != nil {
+			return control.EventBatchIngestResult{}, err
 		}
 	}
 

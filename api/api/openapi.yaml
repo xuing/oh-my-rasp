@@ -1803,7 +1803,8 @@ paths:
       - $ref: "#/components/parameters/ApplicationIDQuery"
       - name: rule_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: status
         in: query
         schema:
@@ -2233,10 +2234,12 @@ paths:
         schema: {type: string, maxLength: 200}
       - name: agent_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: policy_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: q
         in: query
         description: Matches message or request URI
@@ -2288,10 +2291,12 @@ paths:
         schema: {type: string, maxLength: 200}
       - name: agent_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: policy_id
         in: query
-        schema: {type: string}
+        schema:
+          $ref: "#/components/schemas/ResourceID"
       - name: q
         in: query
         schema: {type: string, maxLength: 200}
@@ -2379,7 +2384,7 @@ paths:
     post:
       operationId: testAlertTarget
       tags: [alerts]
-      description: Sends a sample notification to the target through the same restricted transport as real deliveries. Nothing is stored.
+      description: Sends a sample notification to the target through the same restricted transport as real deliveries. No delivery is stored; the test is recorded in the audit log with the target's scheme and host only.
       requestBody:
         required: true
         content:
@@ -2651,12 +2656,14 @@ components:
     ApplicationIDQuery:
       name: application_id
       in: query
-      schema: {type: string}
+      schema:
+        $ref: "#/components/schemas/ResourceID"
     EnvironmentIDQuery:
       name: environment_id
       in: query
       description: Requires application_id
-      schema: {type: string}
+      schema:
+        $ref: "#/components/schemas/ResourceID"
     From:
       name: from
       in: query
@@ -3458,7 +3465,7 @@ components:
             saved again}
         target:
           type: string
-          description: "Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials."
+          description: "Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes this rule's application (an organization-wide rule therefore needs access to every application). Everyone else gets scheme://host/…."
         target_error: {type: string, description: Set when the stored target is not an http(s) URL}
         last_delivery:
           type: object
@@ -3474,9 +3481,10 @@ components:
           description: "The stored condition text, returned when condition_error is set"
     AlertDelivery:
       type: object
+      description: "One notification of an event to the webhook of the rule it fired. Delivery is at least once: a worker that stops after sending and before recording the outcome leaves the delivery to be sent again, so a receiver should treat the delivery's id, which the webhook body carries as id, as an idempotency key and ignore a repeat."
       required: [id, alert_rule_name, event_id, event_type, severity, target, status, attempts, created_at]
       properties:
-        id: {type: string}
+        id: {type: string, description: "Also the id of the webhook body, and the same on every attempt"}
         application_id: {type: string}
         alert_rule_id: {type: string, description: Absent once the rule is deleted}
         alert_rule_name: {type: string}
@@ -3487,11 +3495,12 @@ components:
           $ref: "#/components/schemas/VulnerabilitySeverity"
         target:
           type: string
-          description: "Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials."
+          description: "Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an organization-wide rule needs access to every application). Everyone else gets scheme://host/…."
         status:
           $ref: "#/components/schemas/AlertDeliveryStatus"
         attempts: {type: integer}
-        last_error: {type: string}
+        last_error: {type: string, description: "The reason of the latest failed attempt, which names the target by scheme and host only, and never the address a blocked target resolved to. One recorded by an earlier version can hold the whole target URL; callers who may not see the full target then get no last_error and last_error_withheld instead, unless it is one of that version's plain texts, such as webhook returned HTTP 500."}
+        last_error_withheld: {type: boolean, description: "True when the delivery has an error, recorded by an earlier version, that is left out because it may hold the target's URL, which the caller may not see"}
         created_at: {type: string, format: date-time}
         delivered_at: {type: string, format: date-time}
     ObservabilityReport:
@@ -4428,7 +4437,8 @@ components:
         duration_ms: {type: integer}
     AlertDeliveryStatus:
       type: string
-      enum: [queued, delivered, failed]
+      description: "cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error."
+      enum: [queued, delivered, failed, cancelled]
     AlertDeliveryPage:
       type: object
       required: [items]
@@ -4610,6 +4620,10 @@ components:
         cvss: {type: number, format: double}
         known_exploited: {type: boolean}
         fixed_version: {type: string}
+    ResourceID:
+      type: string
+      pattern: "^\\S*$"
+      description: "An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed."
     AlertConditionInput:
       type: object
       required: [field, operator, value]
@@ -4623,7 +4637,7 @@ components:
           minLength: 1
           maxLength: 200
           pattern: "^(?:[^&]|&[^&])*&?$"
-          description: "May not contain &&"
+          description: "May not contain &&. Every other character, quotes, backslashes, tabs and surrounding spaces included, is kept and matched as written."
     CleanupClass:
       type: string
       enum: [events, dependencies, baseline_findings, alert_deliveries]

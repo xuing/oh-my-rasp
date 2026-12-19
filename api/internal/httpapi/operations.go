@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -241,7 +243,7 @@ var operations = map[string]operation{
 	"ListAlertRules": userOp(permissionReadAlertRules, filters(func(r generated.ListAlertRulesRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId}
 	})),
-	"GetAlertRule":    userOp(permissionReadAlertRules, owned(control.ResourceAlertRule, func(r generated.GetAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
+	"GetAlertRule":    userOp(permissionReadAlertRules, alertRule(func(r generated.GetAlertRuleRequestObject) string { return r.AlertRuleID })),
 	"UpdateAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.UpdateAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })).takes(form),
 	"DeleteAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.DeleteAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
 	"CreateAlertRule": userOp(permissionManageAlertRules, application(func(r generated.CreateAlertRuleRequestObject) string {
@@ -403,6 +405,9 @@ type filterSet struct {
 func filters[R any](named func(R) filterSet) scopeRule {
 	return typedRule("filters", func(ctx context.Context, a *access, request R) error {
 		f := named(request)
+		if err := f.check(); err != nil {
+			return err
+		}
 		if err := a.environmentReference(ctx, stringFromPointer(f.application), stringFromPointer(f.environment), "/application_id", "/environment_id"); err != nil {
 			return err
 		}
@@ -412,8 +417,10 @@ func filters[R any](named func(R) filterSet) scopeRule {
 		if err := a.ownedByScope(ctx, control.ResourceAgent, optionalID(stringFromPointer(f.agent))); err != nil {
 			return err
 		}
-		if err := a.ownedByScope(ctx, control.ResourceAlertRule, optionalID(stringFromPointer(f.alertRule))); err != nil {
-			return err
+		if id := stringFromPointer(f.alertRule); id != "" {
+			if err := a.visibleAlertRule(ctx, id); err != nil {
+				return err
+			}
 		}
 		if policyID := stringFromPointer(f.policy); policyID != "" {
 			_, err := a.visiblePolicy(ctx, policyID)
@@ -421,6 +428,23 @@ func filters[R any](named func(R) filterSet) scopeRule {
 		}
 		return nil
 	})
+}
+
+// check refuses a filter that holds whitespace, which no id does, for every
+// caller alike. The filter is authorized as written and the read uses it as
+// written, so no padded spelling can pass one check and mean another id.
+func (f filterSet) check() error {
+	for _, filter := range []struct {
+		path  string
+		value *string
+	}{
+		{"/application_id", f.application}, {"/environment_id", f.environment}, {"/agent_id", f.agent}, {"/rule_id", f.alertRule}, {"/policy_id", f.policy},
+	} {
+		if strings.IndexFunc(stringFromPointer(filter.value), unicode.IsSpace) >= 0 {
+			return control.InvalidField(filter.path, control.FieldInvalidFormat, "must not contain whitespace")
+		}
+	}
+	return nil
 }
 
 // environment authorizes an environment addressed by its application's path.

@@ -27,13 +27,7 @@ func (s *MemoryStore) IngestEvent(_ context.Context, reported SecurityEvent) (Se
 	}
 	event.ID = newID("evt")
 	s.events[event.ID] = event
-	for _, rule := range s.alertRules {
-		if MatchAlertRule(rule, event) {
-			delivery := NewAlertDelivery(rule, event, s.now())
-			delivery.ID = newID("adl")
-			s.alertDeliveries[delivery.ID] = delivery
-		}
-	}
+	s.queueAlertDeliveriesLocked(event, s.now())
 	return cloneEvent(event), nil
 }
 
@@ -155,13 +149,7 @@ func (s *MemoryStore) IngestEventsBatch(_ context.Context, reported []SecurityEv
 		}
 		s.events[event.ID] = event
 		result.Accepted++
-		for _, rule := range s.alertRules {
-			if MatchAlertRule(rule, event) {
-				delivery := NewAlertDelivery(rule, event, now)
-				delivery.ID = newID("adl")
-				s.alertDeliveries[delivery.ID] = delivery
-			}
-		}
+		s.queueAlertDeliveriesLocked(event, now)
 	}
 	return result, nil
 }

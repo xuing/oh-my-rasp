@@ -443,11 +443,11 @@ func TestSingleEventIngestQueuesAlertDeliveriesWithoutAuditing(t *testing.T) {
 	client := newTestClient(t)
 	attackRuleID := client.createAlertRule(t, control.AlertRule{
 		Name: "Critical attack event", Enabled: true, EventType: "attack", Severity: "critical",
-		Condition: "severity == critical", Target: "security-operations",
+		Condition: "severity == critical", Target: "https://hooks.example.test/security-operations",
 	})
 	crashRuleID := client.createAlertRule(t, control.AlertRule{
 		Name: "Agent crash", Enabled: true, EventType: "crash", Severity: "high",
-		Condition: "event_type == crash", Target: "platform-operations",
+		Condition: "event_type == crash", Target: "https://hooks.example.test/platform-operations",
 	})
 
 	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "audit-agent-1")

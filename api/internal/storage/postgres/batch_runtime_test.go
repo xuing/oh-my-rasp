@@ -38,9 +38,9 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 		}
 		if strings.Contains(lower, "from alert_rules") {
 			return &sliceRows{
-				cols: []string{"id", "application_id", "name", "description", "enabled", "event_type", "severity", "condition", "target", "created_at", "updated_at"},
+				cols: []string{"id", "application_id", "name", "description", "enabled", "event_type", "severity", "condition", "legacy_condition", "target", "created_at", "updated_at", "activation"},
 				rows: [][]driver.Value{{
-					"alr_crit", "app_default", "Crit", "", true, "attack", "critical", "severity == critical", "https://hooks.example.com", now, now,
+					"alr_crit", "app_default", "Crit", "", true, "attack", "critical", "severity == critical", true, "https://hooks.example.com", now, now, int64(1),
 				}},
 			}, nil
 		}

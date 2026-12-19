@@ -172,6 +172,7 @@ func (e AlertConditionOperator) Valid() bool {
 
 // Defines values for AlertDeliveryStatus.
 const (
+	AlertDeliveryStatusCancelled AlertDeliveryStatus = "cancelled"
 	AlertDeliveryStatusDelivered AlertDeliveryStatus = "delivered"
 	AlertDeliveryStatusFailed    AlertDeliveryStatus = "failed"
 	AlertDeliveryStatusQueued    AlertDeliveryStatus = "queued"
@@ -180,6 +181,8 @@ const (
 // Valid indicates whether the value is a known member of the AlertDeliveryStatus enum.
 func (e AlertDeliveryStatus) Valid() bool {
 	switch e {
+	case AlertDeliveryStatusCancelled:
+		return true
 	case AlertDeliveryStatusDelivered:
 		return true
 	case AlertDeliveryStatusFailed:
@@ -1378,30 +1381,39 @@ type AlertConditionInput struct {
 	// Operator Text comparisons ignore case; matches is a case-sensitive regular expression; at_least applies to severity (critical > high > medium > low > info). The stored grammar's prefix reads as starts_with. Before this version, not_contains, starts_with and ends_with on severity, type and hook matched as contains.
 	Operator AlertConditionOperator `json:"operator"`
 
-	// Value May not contain &&
+	// Value May not contain &&. Every other character, quotes, backslashes, tabs and surrounding spaces included, is kept and matched as written.
 	Value string `json:"value"`
 }
 
 // AlertConditionOperator Text comparisons ignore case; matches is a case-sensitive regular expression; at_least applies to severity (critical > high > medium > low > info). The stored grammar's prefix reads as starts_with. Before this version, not_contains, starts_with and ends_with on severity, type and hook matched as contains.
 type AlertConditionOperator string
 
-// AlertDelivery defines model for AlertDelivery.
+// AlertDelivery One notification of an event to the webhook of the rule it fired. Delivery is at least once: a worker that stops after sending and before recording the outcome leaves the delivery to be sent again, so a receiver should treat the delivery's id, which the webhook body carries as id, as an idempotency key and ignore a repeat.
 type AlertDelivery struct {
 	// AlertRuleId Absent once the rule is deleted
-	AlertRuleId   *string               `json:"alert_rule_id,omitempty"`
-	AlertRuleName string                `json:"alert_rule_name"`
-	ApplicationId *string               `json:"application_id,omitempty"`
-	Attempts      int                   `json:"attempts"`
-	CreatedAt     time.Time             `json:"created_at"`
-	DeliveredAt   *time.Time            `json:"delivered_at,omitempty"`
-	EventId       string                `json:"event_id"`
-	EventType     AlertEventType        `json:"event_type"`
-	Id            string                `json:"id"`
-	LastError     *string               `json:"last_error,omitempty"`
-	Severity      VulnerabilitySeverity `json:"severity"`
-	Status        AlertDeliveryStatus   `json:"status"`
+	AlertRuleId   *string        `json:"alert_rule_id,omitempty"`
+	AlertRuleName string         `json:"alert_rule_name"`
+	ApplicationId *string        `json:"application_id,omitempty"`
+	Attempts      int            `json:"attempts"`
+	CreatedAt     time.Time      `json:"created_at"`
+	DeliveredAt   *time.Time     `json:"delivered_at,omitempty"`
+	EventId       string         `json:"event_id"`
+	EventType     AlertEventType `json:"event_type"`
 
-	// Target Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials.
+	// Id Also the id of the webhook body, and the same on every attempt
+	Id string `json:"id"`
+
+	// LastError The reason of the latest failed attempt, which names the target by scheme and host only, and never the address a blocked target resolved to. One recorded by an earlier version can hold the whole target URL; callers who may not see the full target then get no last_error and last_error_withheld instead, unless it is one of that version's plain texts, such as webhook returned HTTP 500.
+	LastError *string `json:"last_error,omitempty"`
+
+	// LastErrorWithheld True when the delivery has an error, recorded by an earlier version, that is left out because it may hold the target's URL, which the caller may not see
+	LastErrorWithheld *bool                 `json:"last_error_withheld,omitempty"`
+	Severity          VulnerabilitySeverity `json:"severity"`
+
+	// Status cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error.
+	Status AlertDeliveryStatus `json:"status"`
+
+	// Target Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an organization-wide rule needs access to every application). Everyone else gets scheme://host/….
 	Target string `json:"target"`
 }
 
@@ -1411,7 +1423,7 @@ type AlertDeliveryPage struct {
 	NextCursor *string         `json:"next_cursor,omitempty"`
 }
 
-// AlertDeliveryStatus defines model for AlertDeliveryStatus.
+// AlertDeliveryStatus cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error.
 type AlertDeliveryStatus string
 
 // AlertEventType defines model for AlertEventType.
@@ -1433,7 +1445,9 @@ type AlertRule struct {
 	EventType    AlertEventType   `json:"event_type"`
 	Id           string           `json:"id"`
 	LastDelivery *struct {
-		At     time.Time           `json:"at"`
+		At time.Time `json:"at"`
+
+		// Status cancelled: the rule was disabled or deleted before the notification was delivered. A send already under way then, which failed, is cancelled too, keeping its attempts and error.
 		Status AlertDeliveryStatus `json:"status"`
 	} `json:"last_delivery,omitempty"`
 	Name string `json:"name"`
@@ -1444,7 +1458,7 @@ type AlertRule struct {
 	// Severity Label sent with each notification
 	Severity VulnerabilitySeverity `json:"severity"`
 
-	// Target Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials.
+	// Target Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes this rule's application (an organization-wide rule therefore needs access to every application). Everyone else gets scheme://host/….
 	Target string `json:"target"`
 
 	// TargetError Set when the stored target is not an http(s) URL
@@ -2507,6 +2521,9 @@ type ReportedDependency struct {
 	Vulnerabilities *[]DependencyVulnerability `json:"vulnerabilities,omitempty"`
 }
 
+// ResourceID An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed.
+type ResourceID = string
+
 // Role defines model for Role.
 type Role string
 
@@ -2911,8 +2928,8 @@ type AlertRuleID = string
 // AppID defines model for AppID.
 type AppID = string
 
-// ApplicationIDQuery defines model for ApplicationIDQuery.
-type ApplicationIDQuery = string
+// ApplicationIDQuery An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed.
+type ApplicationIDQuery = ResourceID
 
 // CountedLimit defines model for CountedLimit.
 type CountedLimit = int
@@ -2926,8 +2943,8 @@ type CursorLimit = int
 // EnvID defines model for EnvID.
 type EnvID = string
 
-// EnvironmentIDQuery defines model for EnvironmentIDQuery.
-type EnvironmentIDQuery = string
+// EnvironmentIDQuery An id as the API returns it. Ids hold no whitespace, and a filter that does is refused, not trimmed.
+type EnvironmentIDQuery = ResourceID
 
 // EventID defines model for EventID.
 type EventID = string
@@ -3021,7 +3038,7 @@ type GetAgentPolicyParams struct {
 // ListAlertDeliveriesParams defines parameters for ListAlertDeliveries.
 type ListAlertDeliveriesParams struct {
 	ApplicationId *ApplicationIDQuery  `form:"application_id,omitempty" json:"application_id,omitempty"`
-	RuleId        *string              `form:"rule_id,omitempty" json:"rule_id,omitempty"`
+	RuleId        *ResourceID          `form:"rule_id,omitempty" json:"rule_id,omitempty"`
 	Status        *AlertDeliveryStatus `form:"status,omitempty" json:"status,omitempty"`
 	Limit         *CursorLimit         `form:"limit,omitempty" json:"limit,omitempty"`
 	Cursor        *Cursor              `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -3174,8 +3191,8 @@ type ListEventsParams struct {
 	Action        *ActionQuery        `form:"action,omitempty" json:"action,omitempty"`
 	Hook          *string             `form:"hook,omitempty" json:"hook,omitempty"`
 	Algorithm     *string             `form:"algorithm,omitempty" json:"algorithm,omitempty"`
-	AgentId       *string             `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId      *string             `form:"policy_id,omitempty" json:"policy_id,omitempty"`
+	AgentId       *ResourceID         `form:"agent_id,omitempty" json:"agent_id,omitempty"`
+	PolicyId      *ResourceID         `form:"policy_id,omitempty" json:"policy_id,omitempty"`
 
 	// Q Matches message or request URI
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
@@ -3227,8 +3244,8 @@ type GetEventFacetsParams struct {
 	Action        *ActionQuery        `form:"action,omitempty" json:"action,omitempty"`
 	Hook          *string             `form:"hook,omitempty" json:"hook,omitempty"`
 	Algorithm     *string             `form:"algorithm,omitempty" json:"algorithm,omitempty"`
-	AgentId       *string             `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId      *string             `form:"policy_id,omitempty" json:"policy_id,omitempty"`
+	AgentId       *ResourceID         `form:"agent_id,omitempty" json:"agent_id,omitempty"`
+	PolicyId      *ResourceID         `form:"policy_id,omitempty" json:"policy_id,omitempty"`
 	Q             *string             `form:"q,omitempty" json:"q,omitempty"`
 
 	// From Inclusive lower bound

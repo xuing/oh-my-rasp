@@ -40,7 +40,8 @@ type Server struct {
 	loginThrottle   *loginThrottle
 	// bodies counts the request body bytes held at once against
 	// inFlightBodyBytes.
-	bodies *semaphore.Weighted
+	bodies  *semaphore.Weighted
+	webhook *webhookSender
 }
 
 type RateLimiter interface {
@@ -59,6 +60,7 @@ func NewServer(store control.Store, logger *slog.Logger) *Server {
 		metricsCacheTTL: 10 * time.Second,
 		loginThrottle:   newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout),
 		bodies:          semaphore.NewWeighted(inFlightBodyBytes),
+		webhook:         newWebhookSender(alertDeliveryDefaults),
 	}
 }
 

@@ -62,14 +62,14 @@ func main() {
 		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	alerts, err := alertDeliveryWorker(store, logger)
+	if err != nil {
+		logger.Error("invalid alert delivery settings", "error", err)
+		os.Exit(1)
+	}
+	server.WithAlertWebhook(alerts)
 	if envBool("OHMYRASP_ALERT_DELIVERY_ENABLED", true) {
-		worker := httpapi.NewAlertDeliveryWorker(store, logger, httpapi.AlertDeliveryWorkerOptions{
-			Interval:       envDuration("OHMYRASP_ALERT_DELIVERY_INTERVAL", 10*time.Second),
-			RequestTimeout: envDuration("OHMYRASP_ALERT_DELIVERY_TIMEOUT", 5*time.Second),
-			BatchSize:      envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50),
-			LeaseTTL:       envDuration("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", 60*time.Second),
-		})
-		go worker.Run(workerCtx)
+		go alerts.Run(workerCtx)
 		logger.Info("alert delivery worker enabled")
 	}
 	if drainer, ok := store.(httpapi.EventOutboxDrainer); ok && envBool("OHMYRASP_EVENT_OUTBOX_DRAIN_ENABLED", true) {
@@ -307,6 +307,37 @@ func envInt(name string, fallback int) int {
 		return fallback
 	}
 	return parsed
+}
+
+// alertDeliveryWorker builds the alert delivery worker from its settings,
+// which alert target tests share. A duration that is set must be a positive
+// one; the worker then refuses settings it cannot run with, as it would use
+// them.
+func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*httpapi.AlertDeliveryWorker, error) {
+	options := httpapi.AlertDeliveryWorkerOptions{BatchSize: envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50)}
+	for _, setting := range []struct {
+		name string
+		into *time.Duration
+	}{
+		{"OHMYRASP_ALERT_DELIVERY_INTERVAL", &options.Interval},
+		{"OHMYRASP_ALERT_DELIVERY_TIMEOUT", &options.RequestTimeout},
+		{"OHMYRASP_ALERT_DELIVERY_LEASE_TTL", &options.LeaseTTL},
+	} {
+		value := os.Getenv(setting.name)
+		if value == "" {
+			continue
+		}
+		parsed, err := time.ParseDuration(value)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("%s (%q) must be a positive duration such as 30s", setting.name, value)
+		}
+		*setting.into = parsed
+	}
+	worker, err := httpapi.NewAlertDeliveryWorker(store, logger, options)
+	if err != nil {
+		return nil, fmt.Errorf("OHMYRASP_ALERT_DELIVERY_TIMEOUT and OHMYRASP_ALERT_DELIVERY_LEASE_TTL: %w", err)
+	}
+	return worker, nil
 }
 
 func envDuration(name string, fallback time.Duration) time.Duration {
