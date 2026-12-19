@@ -717,10 +717,10 @@ func ReportedStatusesMeanOneThing(t *testing.T, store control.Store, actorID str
 	ctx := t.Context()
 	app, env := f.application("Statuses")
 	want := map[string]struct{ recorded, connectivity string }{
-		"":              {"online", control.AgentOnline},
-		" ONLINE ":      {" ONLINE ", control.AgentOnline},
-		"Degraded":      {"Degraded", control.AgentOnline},
-		"\vOFFLINE\v": {"\vOFFLINE\v", control.AgentOffline},
+		"":             {"online", control.AgentOnline},
+		" ONLINE ":     {" ONLINE ", control.AgentOnline},
+		"Degraded":     {"Degraded", control.AgentOnline},
+		"\vOFFLINE\v":  {"\vOFFLINE\v", control.AgentOffline},
 		"\tdisabled\f": {"\tdisabled\f", control.AgentOnline},
 	}
 	online := 0
@@ -790,8 +790,53 @@ func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, ac
 				t.Fatal("no agent fell in each bucket")
 			}
 
+			// An ignored agent, and on the target side a consistent agent that
+			// sorts onto the first page, show that the filters narrow the
+			// agents before they are resolved, and that an inconsistent agent
+			// fails a read whatever page it would be on.
+			ignored := f.agent(app, canaryEnv, "ignored-"+kind)
+			yes := true
+			if _, err := store.UpdateAgent(ctx, actorID, ignored.ID, control.AgentPatch{Ignored: &yes}); err != nil {
+				t.Fatalf("%s: ignore: %v", what, err)
+			}
+			if side == "target" {
+				f.agent(app, env, "aaa-consistent")
+			}
 			broken := map[string]string{"baseline": baseline.ID, "target": target.ID}[side]
 			corruptions[kind](broken, 1)
+			for label, query := range map[string]control.AgentQuery{
+				"ignored agents left out":    {Search: "ignored-"},
+				"another environment":        {EnvironmentID: f.environment(app, "empty").ID},
+				"a search matching none":     {Search: "no such agent"},
+				"connectivity matching none": {Connectivity: control.AgentOffline},
+				"a version status of none":   {VersionStatuses: []string{control.VersionOutdated}},
+			} {
+				query.ApplicationID = app.ID
+				if _, err := store.ListAgents(ctx, query); err != nil {
+					t.Fatalf("%s: %s narrows the inconsistent agents away: %v", what, label, err)
+				}
+			}
+			for label, query := range map[string]control.AgentQuery{
+				"ignored agents included": {Search: "ignored-", IncludeIgnored: true},
+				"a policy status":         {PolicyStatuses: []string{control.PolicyInSync}},
+				"the first page":          {Limit: 1},
+			} {
+				query.ApplicationID = app.ID
+				if _, err := store.ListAgents(ctx, query); !errors.Is(err, control.ErrInconsistentAssignment) {
+					t.Fatalf("%s: %s: expected the inconsistency, got %v", what, label, err)
+				}
+			}
+			audits := func() int {
+				logs, err := store.ListAuditLogs(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(logs)
+			}
+			before, alias := audits(), "renamed"
+			if _, err := store.UpdateAgent(ctx, actorID, inTarget.ID, control.AgentPatch{Alias: &alias}); !errors.Is(err, control.ErrInconsistentAssignment) || audits() != before {
+				t.Fatalf("%s: renaming an inconsistent agent must change and audit nothing: %v, %d audits after %d", what, err, audits(), before)
+			}
 			for _, agent := range []*control.Agent{inTarget, inBaseline} {
 				label := fmt.Sprintf("%s, agent in bucket %d", what, control.CanaryBucket(agent.ID))
 				if _, err := store.GetAgentPolicy(ctx, agent.ID); !errors.Is(err, control.ErrInconsistentAssignment) {
@@ -839,6 +884,9 @@ func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, ac
 				view, err := store.GetAgent(ctx, agent.ID)
 				if err != nil {
 					t.Fatalf("%s: after the repair: %v", what, err)
+				}
+				if view.Alias != "" {
+					t.Fatalf("%s: the refused rename was stored: %q", what, view.Alias)
 				}
 				if view.Status != " Degraded " || view.RuntimeState == nil || view.RuntimeState.InstalledPolicyID != "pol_seen" ||
 					view.RuntimeState.InstalledPolicyVersion != seen || view.PolicyStatus != control.PolicyRefused {
@@ -1062,4 +1110,6 @@ var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 	"ArchivingAdvancesTheAssignmentRevision":         ArchivingAdvancesTheAssignmentRevision,
 	"AgentsAreRegisteredAndDeletedWithTheirDefaults": AgentsAreRegisteredAndDeletedWithTheirDefaults,
 	"ReportedStatusesMeanOneThing":                   ReportedStatusesMeanOneThing,
+	"AgentSearchAndOrderFollowGo":                    AgentSearchAndOrderFollowGo,
+	"VersionStatusesFollowPrecedence":                VersionStatusesFollowPrecedence,
 }

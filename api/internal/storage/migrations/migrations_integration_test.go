@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
@@ -284,5 +286,83 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT rule_count FROM policy_versions WHERE policy_id = 'pol_a' AND version = 1`).Scan(&full); err != nil || full != 1 {
 		t.Fatalf("rule_count of a version with one rule: %d, %v", full, err)
+	}
+}
+
+// The upgrade rewrites every stored runtime state into the form Go writes
+// back after reading it, so the agent views' SQL and Go read each one alike:
+// unknown members and zero values go, and a state that reports nothing or
+// that Go cannot read is removed.
+func TestRuntimeStatesBecomeCanonical(t *testing.T) {
+	all, err := List(Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgrade := slices.IndexFunc(all, func(m Migration) bool {
+		return strings.HasSuffix(m.Name, "_replace_policy_pointers_with_assignments.sql")
+	})
+	conn := scratchConn(t)
+	ctx := t.Context()
+	if err := applyPostgresMigrations(ctx, conn, all[:upgrade]); err != nil {
+		t.Fatalf("apply migrations before the upgrade: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
+		INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app', 'org_default', 'App', 'hash', 'preview');
+		INSERT INTO environments (id, application_id, name, kind) VALUES ('env', 'app', 'production', 'production');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	states := []string{
+		`{"installed_policy_version": 0}`,
+		`{}`,
+		`null`,
+		`"text"`,
+		`[1]`,
+		`{"installed_policy_id": "pol_a", "installed_policy_version": 4, "unknown": {"x": 1}}`,
+		`{"installed_policy_version": "7"}`,
+		`{"installed_policy_version": 1.0}`,
+		`{"installed_policy_version": 1e2}`,
+		`{"mode": null, "control_write_refused": false, "hook_misses_count": 0}`,
+		`{"control_write_refused": "yes"}`,
+		`{"hook_misses_suppressed": 9223372036854775807}`,
+		`{"hook_misses_suppressed": 9223372036854775808}`,
+		`{"hook_misses_count": -3, "java_version": ""}`,
+		`{"mode": "block", "agent_line": "", "daemon_version": "1.0", "outside_request": "log"}`,
+	}
+	for i, state := range states {
+		if _, err := conn.ExecContext(ctx, `INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at, labels)
+			VALUES ($1, 'app', 'env', 'h', 'java', '1.0.0', 'online', now(), jsonb_build_object('runtime_state', $2::jsonb, 'kept', true))`, fmt.Sprintf("agt_%d", i), state); err != nil {
+			t.Fatalf("state %s: %v", state, err)
+		}
+	}
+	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+		t.Fatalf("apply the upgrade: %v", err)
+	}
+	for i, state := range states {
+		var stored sql.NullString
+		var kept bool
+		if err := conn.QueryRowContext(ctx, `SELECT (labels->'runtime_state')::text, labels->'kept' = 'true' FROM agents WHERE id = $1`, fmt.Sprintf("agt_%d", i)).Scan(&stored, &kept); err != nil {
+			t.Fatal(err)
+		}
+		var asRead string
+		if err := conn.QueryRowContext(ctx, `SELECT $1::jsonb::text`, state).Scan(&asRead); err != nil {
+			t.Fatal(err)
+		}
+		want := control.ParseRuntimeState(asRead)
+		if !kept {
+			t.Fatalf("state %s: the other labels must stay", state)
+		}
+		if want == nil {
+			if stored.Valid {
+				t.Fatalf("state %s: Go reads nothing, the upgrade kept %s", state, stored.String)
+			}
+			continue
+		}
+		encoded, _ := json.Marshal(want)
+		var equal bool
+		if !stored.Valid || conn.QueryRowContext(ctx, `SELECT $1::jsonb = $2::jsonb`, stored.String, string(encoded)).Scan(&equal) != nil || !equal {
+			t.Fatalf("state %s: stored %v, Go writes %s", state, stored, encoded)
+		}
 	}
 }

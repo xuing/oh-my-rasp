@@ -252,35 +252,11 @@ func TestListEventsSoftDeletePaginationFillsExactLimit(t *testing.T) {
 	})
 }
 
-func TestPostgresAgentConnectivityUsesTheConfiguredThreshold(t *testing.T) {
+func TestPostgresEventFreshnessReadsTheLatestOfEachType(t *testing.T) {
 	db := openLeaseCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-
-	var cutoff time.Time
 	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
-		lower := strings.ToLower(query)
-		if strings.Contains(lower, "count(*) from classified") {
-			return &sliceRows{cols: []string{"count"}, rows: [][]driver.Value{{int64(2)}}}, nil
-		}
-		if strings.Contains(lower, "from agents g") {
-			for _, arg := range args {
-				if at, ok := arg.Value.(time.Time); ok {
-					cutoff = at
-				}
-			}
-			return &sliceRows{
-				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "created_at", "ignored_at",
-					"runtime_state", "connectivity", "policy_status", "inconsistent", "assignment_id", "scope_kind", "assigned_at", "policy_id", "policy_name", "version", "rollout"},
-				rows: [][]driver.Value{
-					{"agt_fresh", "app_default", "env_default", "h1", "", "java", "1.0", "online", now.Add(-30 * time.Second), now, nil, "null", "online", "unassigned", false, "", "", nil, "", "", int64(0), ""},
-					{"agt_stale", "app_default", "env_default", "h2", "", "java", "1.0", "online", now.Add(-120 * time.Second), now, nil, "null", "offline", "unassigned", false, "", "", nil, "", "", int64(0), ""},
-				},
-			}, nil
-		}
-		if strings.Contains(lower, "from system_settings") || strings.Contains(lower, "from policy_assignments") {
-			return &sliceRows{cols: []string{"value"}}, nil
-		}
-		if strings.Contains(lower, "max(occurred_at)") {
+		if strings.Contains(strings.ToLower(query), "max(occurred_at)") {
 			return &sliceRows{
 				cols: []string{"type", "max"},
 				rows: [][]driver.Value{{"attack", now.Add(-15 * time.Second)}},
@@ -288,20 +264,7 @@ func TestPostgresAgentConnectivityUsesTheConfiguredThreshold(t *testing.T) {
 		}
 		return &sliceRows{cols: []string{"count"}, rows: [][]driver.Value{{int64(1)}}}, nil
 	}
-
-	store := NewStore(db, func() time.Time { return now }).WithAgentOfflineTTL(90 * time.Second)
-
-	agents, err := store.ListAgents(context.Background(), control.AgentQuery{})
-	if err != nil {
-		t.Fatalf("ListAgents: %v", err)
-	}
-	if len(agents.Items) != 2 || agents.Total != 2 || agents.Items[0].Connectivity != control.AgentOnline || agents.Items[1].Connectivity != control.AgentOffline {
-		t.Fatalf("expected the connectivity the database derived, got %+v", agents)
-	}
-	if !cutoff.Equal(now.Add(-90 * time.Second)) {
-		t.Fatalf("the database derives offline from the configured threshold: cutoff %v", cutoff)
-	}
-
+	store := NewStore(db, func() time.Time { return now })
 	freshness, err := store.EventFreshness(context.Background())
 	if err != nil {
 		t.Fatalf("EventFreshness: %v", err)

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,15 +79,59 @@ func AgentConnectivity(reported string, lastSeenAt time.Time, now time.Time, off
 // that is unset or not a semantic version makes the answer unknown: such
 // versions are never compared.
 func AgentVersionStatus(version string, minimum string) string {
-	have, ok := parseSemver(version)
-	want, wantOK := parseSemver(minimum)
+	return versionStatus(VersionKey(version), VersionKey(minimum))
+}
+
+func versionStatus(have string, want string) string {
 	switch {
-	case !ok || !wantOK:
+	case have == "" || want == "":
 		return VersionUnknown
-	case have.compare(want) < 0:
+	case have < want:
 		return VersionOutdated
 	}
 	return VersionCurrent
+}
+
+// VersionKey encodes a semantic version so that comparing keys byte by byte
+// orders versions by semver precedence, build metadata ignored; it is empty
+// for anything that is not a semantic version. Stores keep it beside the
+// version, so the database classifies agents against the minimum with a
+// plain comparison under the C collation, exactly as Go does.
+//
+// A number is the count of its length's digits, its length and its digits,
+// so longer numbers sort higher and any length fits. A release ends in "~",
+// above a pre-release's "-"; pre-release identifiers are numeric ("#"),
+// below alphanumeric ("$", ended by "!"), and "!" ends the list, below
+// either, so a shorter list of equal identifiers sorts lower.
+func VersionKey(version string) string {
+	v, ok := parseSemver(version)
+	if !ok {
+		return ""
+	}
+	var key strings.Builder
+	for _, number := range v.core {
+		writeNumber(&key, number)
+	}
+	if len(v.prerelease) == 0 {
+		key.WriteByte('~')
+		return key.String()
+	}
+	key.WriteByte('-')
+	for _, identifier := range v.prerelease {
+		if isDigits(identifier) {
+			key.WriteByte('#')
+			writeNumber(&key, identifier)
+		} else {
+			key.WriteString("$" + identifier + "!")
+		}
+	}
+	key.WriteByte('!')
+	return key.String()
+}
+
+func writeNumber(key *strings.Builder, digits string) {
+	length := strconv.Itoa(len(digits))
+	key.WriteString(strconv.Itoa(len(length)) + length + digits)
 }
 
 func agentPolicyStatus(agent Agent) string {
@@ -157,29 +202,41 @@ type AgentPage struct {
 	Total int
 }
 
-// PageAgents filters views by every member of the query, orders them online
-// first and then by display name, and cuts the page. Stores may narrow the
-// views they load by the same members first.
-func PageAgents(views []AgentView, query AgentQuery) AgentPage {
-	search := strings.ToLower(strings.TrimSpace(query.Search))
-	matches := make([]AgentView, 0, len(views))
-	for _, view := range views {
+// Page reads agents the way the database does. The members of the query that
+// do not derive from assignments narrow the agents first; each agent left is
+// resolved, and one whose assignment is inconsistent fails the read whatever
+// page it would be on; the policy statuses filter the views that resolve.
+// Views are ordered online first, then by sort key and id, and cut to the
+// page.
+func (f AgentFleet) Page(agents []Agent, current Assignments, query AgentQuery) (AgentPage, error) {
+	term := AgentSearchTerm(query.Search)
+	matches := make([]AgentView, 0, len(agents))
+	for _, agent := range agents {
+		agent.Effective, agent.RuntimeState = nil, agent.RuntimeState.Clone()
+		view := f.View(agent)
 		switch {
 		case !query.Scope.Matches(view.ApplicationID, query.ApplicationID),
 			query.EnvironmentID != "" && view.EnvironmentID != query.EnvironmentID,
 			!query.IncludeIgnored && !view.IgnoredAt.IsZero(),
+			term != "" && !strings.Contains(AgentSearchKey(agent), term),
 			query.Connectivity != "" && view.Connectivity != query.Connectivity,
-			len(query.VersionStatuses) > 0 && !slices.Contains(query.VersionStatuses, view.VersionStatus),
-			len(query.PolicyStatuses) > 0 && !slices.Contains(query.PolicyStatuses, view.PolicyStatus),
-			search != "" && !agentMatches(view.Agent, search):
+			len(query.VersionStatuses) > 0 && !slices.Contains(query.VersionStatuses, view.VersionStatus):
 			continue
 		}
-		matches = append(matches, view)
+		effective, err := current.Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID)
+		if err != nil {
+			return AgentPage{}, err
+		}
+		view.Effective = effective
+		view.PolicyStatus = agentPolicyStatus(view.Agent)
+		if len(query.PolicyStatuses) == 0 || slices.Contains(query.PolicyStatuses, view.PolicyStatus) {
+			matches = append(matches, view)
+		}
 	}
 	slices.SortFunc(matches, func(x, y AgentView) int {
 		return cmp.Or(
 			cmp.Compare(connectivityRank(x.Connectivity), connectivityRank(y.Connectivity)),
-			cmp.Compare(strings.ToLower(x.DisplayName()), strings.ToLower(y.DisplayName())),
+			cmp.Compare(AgentSortKey(x.Agent), AgentSortKey(y.Agent)),
 			cmp.Compare(x.ID, y.ID),
 		)
 	})
@@ -188,7 +245,7 @@ func PageAgents(views []AgentView, query AgentQuery) AgentPage {
 	if query.Limit > 0 && len(page.Items) > query.Limit {
 		page.Items = page.Items[:query.Limit]
 	}
-	return page
+	return page, nil
 }
 
 func connectivityRank(connectivity string) int {
@@ -198,13 +255,24 @@ func connectivityRank(connectivity string) int {
 	return 1
 }
 
-func agentMatches(agent Agent, search string) bool {
-	for _, value := range []string{agent.Hostname, agent.Alias, agent.ID} {
-		if strings.Contains(strings.ToLower(value), search) {
-			return true
-		}
-	}
-	return false
+// AgentSearchTerm is a search as stores match it: trimmed, and lower-cased
+// by Go's Unicode rules.
+func AgentSearchTerm(search string) string {
+	return strings.ToLower(strings.TrimSpace(search))
+}
+
+// AgentSearchKey is the text a search term must occur in: the agent's
+// hostname, alias and id, lower-cased by Go's Unicode rules and joined by
+// newlines. Stores write it with the agent, so the database matches the
+// same text Go would, whatever its locale.
+func AgentSearchKey(agent Agent) string {
+	return strings.ToLower(agent.Hostname + "\n" + agent.Alias + "\n" + agent.ID)
+}
+
+// AgentSortKey orders agent views by display name: the display name
+// lower-cased by Go's Unicode rules, compared byte by byte.
+func AgentSortKey(agent Agent) string {
+	return strings.ToLower(agent.DisplayName())
 }
 
 // DisplayName is the alias when set, else the hostname.
@@ -219,6 +287,15 @@ func (a Agent) DisplayName() string {
 type AgentPatch struct {
 	Alias   *string
 	Ignored *bool
+}
+
+// Normalized is the patch as stores apply it: the alias trimmed.
+func (p AgentPatch) Normalized() AgentPatch {
+	if p.Alias != nil {
+		alias := strings.TrimSpace(*p.Alias)
+		p.Alias = &alias
+	}
+	return p
 }
 
 // semverPattern is the grammar of semver.org 2.0.0.
@@ -241,48 +318,6 @@ func parseSemver(value string) (semver, bool) {
 		parsed.prerelease = strings.Split(match[4], ".")
 	}
 	return parsed, true
-}
-
-// compare orders versions by semver precedence. Numeric parts have no leading
-// zeros, so comparing their length and then their text orders them without
-// overflow.
-func (v semver) compare(other semver) int {
-	for i := range v.core {
-		if c := compareNumeric(v.core[i], other.core[i]); c != 0 {
-			return c
-		}
-	}
-	switch {
-	case len(v.prerelease) == 0 && len(other.prerelease) == 0:
-		return 0
-	case len(v.prerelease) == 0:
-		return 1
-	case len(other.prerelease) == 0:
-		return -1
-	}
-	for i := range min(len(v.prerelease), len(other.prerelease)) {
-		x, y := v.prerelease[i], other.prerelease[i]
-		xNumeric, yNumeric := isDigits(x), isDigits(y)
-		var c int
-		switch {
-		case xNumeric && yNumeric:
-			c = compareNumeric(x, y)
-		case xNumeric:
-			c = -1
-		case yNumeric:
-			c = 1
-		default:
-			c = strings.Compare(x, y)
-		}
-		if c != 0 {
-			return c
-		}
-	}
-	return cmp.Compare(len(v.prerelease), len(other.prerelease))
-}
-
-func compareNumeric(x string, y string) int {
-	return cmp.Or(cmp.Compare(len(x), len(y)), strings.Compare(x, y))
 }
 
 func isDigits(value string) bool {

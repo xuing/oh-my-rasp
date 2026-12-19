@@ -46,6 +46,55 @@ ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_status_check;
 ALTER TABLE agents ADD CONSTRAINT agents_status_check
 	CHECK (lower(btrim(status, E' \t\r\n\f\013') COLLATE "C") IN ('online', 'offline', 'degraded', 'disabled'));
 
+-- Agents carry keys Go derives from them (control.AgentSearchKey,
+-- AgentSortKey and VersionKey), so the database searches, orders and
+-- classifies agents byte for byte as Go does, whatever its locale. The store
+-- writes them with every agent and fills them for agents stored before.
+ALTER TABLE agents
+	ADD COLUMN IF NOT EXISTS search_key TEXT,
+	ADD COLUMN IF NOT EXISTS sort_key TEXT,
+	ADD COLUMN IF NOT EXISTS version_key TEXT;
+
+-- A runtime state is stored in the one form the store writes: what Go reads
+-- from it, written back. Only members Go knows are kept, without their zero
+-- values, and a state that reports nothing, or that Go cannot read because a
+-- member has the wrong type, is removed, so the agent views' SQL and Go read
+-- every stored state alike.
+CREATE FUNCTION pg_temp.canonical_runtime_state(state jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+	SELECT NULLIF(CASE
+		WHEN jsonb_typeof(state) IS DISTINCT FROM 'object' THEN '{}'::jsonb
+		WHEN EXISTS (
+			SELECT 1 FROM jsonb_each(state) m
+			WHERE jsonb_typeof(m.value) <> 'null' AND CASE
+				WHEN m.key IN ('mode', 'outside_request', 'installed_policy_id', 'agent_line', 'java_version', 'daemon_version')
+					THEN jsonb_typeof(m.value) <> 'string'
+				WHEN m.key IN ('installed_policy_version', 'hook_misses_count', 'hook_misses_suppressed')
+					THEN CASE WHEN jsonb_typeof(m.value) <> 'number' OR m.value::text !~ '^-?[0-9]+$' THEN true
+						ELSE m.value::text::numeric NOT BETWEEN -9223372036854775808 AND 9223372036854775807 END
+				WHEN m.key = 'control_write_refused' THEN jsonb_typeof(m.value) <> 'boolean'
+				ELSE false
+			END) THEN '{}'::jsonb
+		ELSE jsonb_strip_nulls(jsonb_build_object(
+			'mode', NULLIF(state->>'mode', ''),
+			'outside_request', NULLIF(state->>'outside_request', ''),
+			'installed_policy_id', NULLIF(state->>'installed_policy_id', ''),
+			'installed_policy_version', NULLIF((state->>'installed_policy_version')::bigint, 0),
+			'control_write_refused', (state->>'control_write_refused')::boolean,
+			'hook_misses_count', (state->>'hook_misses_count')::bigint,
+			'hook_misses_suppressed', (state->>'hook_misses_suppressed')::bigint,
+			'agent_line', NULLIF(state->>'agent_line', ''),
+			'java_version', NULLIF(state->>'java_version', ''),
+			'daemon_version', NULLIF(state->>'daemon_version', '')))
+	END, '{}'::jsonb)
+$$;
+
+UPDATE agents
+SET labels = CASE WHEN pg_temp.canonical_runtime_state(labels->'runtime_state') IS NULL THEN labels - 'runtime_state'
+	ELSE jsonb_set(labels, '{runtime_state}', pg_temp.canonical_runtime_state(labels->'runtime_state')) END
+WHERE labels ? 'runtime_state' AND labels->'runtime_state' IS DISTINCT FROM pg_temp.canonical_runtime_state(labels->'runtime_state');
+
+DROP FUNCTION pg_temp.canonical_runtime_state(jsonb);
+
 -- Authors are recorded as they were when they wrote: the user id and the
 -- email it had, with no foreign key, so changing or deleting the account
 -- leaves history as it was.

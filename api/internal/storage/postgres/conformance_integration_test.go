@@ -60,7 +60,8 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 		"deleted": func(policyID string, version int) {
 			exec(`DELETE FROM policy_versions WHERE policy_id = $1 AND version = $2`, policyID, version)
 		},
-	})}
+	})
+}
 
 func TestPostgresStoreOrganizationsKeepTheirAgents(t *testing.T) {
 	store, adminID := openFreshStore(t)

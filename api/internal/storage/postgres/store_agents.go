@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -36,30 +35,36 @@ func connectivitySQL(status string, lastSeen string, cutoff string) string {
 	return `CASE WHEN ` + normalizedStatusSQL(status) + ` = 'offline' OR ` + lastSeen + ` < ` + cutoff + `::timestamptz THEN 'offline' ELSE 'online' END`
 }
 
-// agentRow is what one agent view is read from.
+// agentColumns are what one agent view is read from.
 const agentColumns = `id, application_id, environment_id, hostname, alias, runtime, version, status, last_seen_at, created_at, ignored_at,
-	runtime_state, connectivity, policy_status, inconsistent,
+	runtime_state, connectivity, version_status, policy_status, inconsistent,
 	COALESCE(assignment_id, ''), COALESCE(scope_kind, ''), assigned_at, COALESCE(effective_policy_id, ''), COALESCE(effective_policy_name, ''),
 	COALESCE(effective_version, 0), COALESCE(rollout, '')`
 
-// agentFilter selects agents of the organization's live applications. Cheap
-// members narrow the agents before their assignments are resolved; the others
-// are decided on what that resolution derives.
+// agentFilter selects agents of the organization's live applications.
 type agentFilter struct {
 	control.AgentQuery
 	id string
-	// versions are the agent versions whose version status the query asks for.
-	versions []string
 }
 
+// escapeLike makes text match itself in a LIKE pattern with ESCAPE '\'.
+var escapeLike = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace
+
 // agentViewsSQL builds the statement that derives every agent's views in the
-// database: its effective policy from the current assignments (nearest scope
-// with a target, the canary bucket of the agent deciding between target and
-// baseline), whether that policy is consistent, and the connectivity and
-// policy status the console filters on. It returns the common table
-// expressions, ending in "classified", and the WHERE clause the filter's
-// derived members need on them.
-func (s *Store) agentViewsSQL(filter agentFilter, now time.Time, args *sqlArgs) (string, string) {
+// database: its connectivity and version status from its own row, its
+// effective policy from the current assignments (nearest scope with a
+// target, the canary bucket of the agent deciding between target and
+// baseline), whether that policy is consistent, and its policy status.
+// Every member of the filter that does not derive from assignments narrows
+// the agents before they are resolved, as control.AgentFleet.Page does. It
+// returns the common table expressions, ending in "classified", and the
+// condition the policy statuses put on them.
+func (s *Store) agentViewsSQL(filter agentFilter, fleet control.AgentFleet, args *sqlArgs) (string, string) {
+	connectivity := connectivitySQL("g.status", "g.last_seen_at", args.add(fleet.Now.Add(-s.offlineTTL())))
+	minimum := control.VersionKey(fleet.MinimumVersion)
+	minimumKey := args.add(sql.NullString{String: minimum, Valid: minimum != ""})
+	versionStatus := `CASE WHEN g.version_key IS NULL OR ` + minimumKey + `::text IS NULL THEN 'unknown'
+		WHEN g.version_key COLLATE "C" < ` + minimumKey + `::text THEN 'outdated' ELSE 'current' END`
 	where := []string{"a.organization_id = " + args.add(s.organizationID), "a.deleted_at IS NULL"}
 	where, *args = filter.Scope.PostgreSQL("g.application_id", where, *args)
 	if filter.id != "" {
@@ -74,31 +79,24 @@ func (s *Store) agentViewsSQL(filter agentFilter, now time.Time, args *sqlArgs) 
 	if !filter.IncludeIgnored {
 		where = append(where, "g.ignored_at IS NULL")
 	}
-	if filter.Search != "" {
-		search := args.add(strings.ToLower(filter.Search))
-		where = append(where, fmt.Sprintf("(strpos(lower(g.hostname), %[1]s) > 0 OR strpos(lower(COALESCE(g.alias, '')), %[1]s) > 0 OR strpos(lower(g.id), %[1]s) > 0)", search))
+	if term := control.AgentSearchTerm(filter.Search); term != "" {
+		where = append(where, `g.search_key COLLATE "C" LIKE '%' || `+args.add(escapeLike(term))+` || '%' ESCAPE '\'`)
+	}
+	if filter.Connectivity != "" {
+		where = append(where, connectivity+" = "+args.add(filter.Connectivity))
 	}
 	if len(filter.VersionStatuses) > 0 {
-		where = append(where, "g.version = ANY("+args.add(filter.versions)+"::text[])")
+		where = append(where, "("+versionStatus+") = ANY("+args.add(filter.VersionStatuses)+"::text[])")
 	}
-	var derived []string
-	if filter.Connectivity != "" {
-		derived = append(derived, "connectivity = "+args.add(filter.Connectivity))
-	}
+	policy := "true"
 	if len(filter.PolicyStatuses) > 0 {
-		derived = append(derived, "policy_status = ANY("+args.add(filter.PolicyStatuses)+"::text[])")
+		policy = "policy_status = ANY(" + args.add(filter.PolicyStatuses) + "::text[])"
 	}
-	outer := ""
-	if len(derived) > 0 {
-		outer = " WHERE " + strings.Join(derived, " AND ")
-	}
-	cutoff := args.add(now.Add(-s.offlineTTL()))
 	return `
 	WITH decided AS (
 		SELECT g.id, g.application_id, g.environment_id, g.hostname, COALESCE(g.alias, '') AS alias, g.runtime, g.version, g.status,
-			g.last_seen_at, g.created_at, g.ignored_at,
-			NULLIF(NULLIF(g.labels->'runtime_state', 'null'::jsonb), '{}'::jsonb) AS state,
-			` + connectivitySQL("g.status", "g.last_seen_at", cutoff) + ` AS connectivity,
+			g.last_seen_at, g.created_at, g.ignored_at, g.sort_key, g.labels->'runtime_state' AS state,
+			` + connectivity + ` AS connectivity, ` + versionStatus + ` AS version_status,
 			d.id AS assignment_id, d.scope_kind, d.created_at AS assigned_at, d.canary_percent,
 			d.policy_id AS target_id, d.policy_version AS target_version,
 			d.baseline_policy_id AS baseline_id, d.baseline_policy_version AS baseline_version,
@@ -118,8 +116,8 @@ func (s *Store) agentViewsSQL(filter agentFilter, now time.Time, args *sqlArgs) 
 		WHERE ` + strings.Join(where, " AND ") + `
 	), classified AS (
 		SELECT x.id, x.application_id, x.environment_id, x.hostname, x.alias, x.runtime, x.version, x.status, x.last_seen_at, x.created_at,
-			x.ignored_at, COALESCE(x.state, 'null'::jsonb)::text AS runtime_state, x.connectivity, x.assignment_id, x.scope_kind,
-			x.assigned_at, x.rollout,
+			x.ignored_at, x.sort_key, COALESCE(x.state, 'null'::jsonb)::text AS runtime_state, x.connectivity, x.version_status,
+			x.assignment_id, x.scope_kind, x.assigned_at, x.rollout,
 			CASE WHEN x.rollout = 'baseline' THEN x.baseline_id ELSE x.target_id END AS effective_policy_id,
 			CASE WHEN x.rollout = 'baseline' THEN x.baseline_version ELSE x.target_version END AS effective_version,
 			p.name AS effective_policy_name,
@@ -138,7 +136,7 @@ func (s *Store) agentViewsSQL(filter agentFilter, now time.Time, args *sqlArgs) 
 		LEFT JOIN policy_versions tv ON tv.policy_id = x.target_id AND tv.version = x.target_version
 		LEFT JOIN policy_versions bv ON bv.policy_id = x.baseline_id AND bv.version = x.baseline_version
 	)
-	`, outer
+	`, policy
 }
 
 // ListAgents reads one page of agent views, and how many agents match, in one
@@ -174,32 +172,36 @@ func (s *Store) agentView(ctx context.Context, q queryer, agentID string) (contr
 	return views[0], nil
 }
 
-// agentViews runs the agent views statement against q. A paged read is cut to
-// the query's page in the database and counts every match.
+// agentViews runs the agent views statement against q. A paged read counts
+// every match and fails when any agent the filter selects has an
+// inconsistent assignment, then reads only the query's page. Every row a
+// query hands Go is observed.
 func (s *Store) agentViews(ctx context.Context, q queryer, filter agentFilter, paged bool) ([]control.AgentView, int, error) {
 	fleet := control.AgentFleet{Now: s.now().UTC(), OfflineTTL: s.offlineTTL()}
 	err := q.QueryRowContext(ctx, `SELECT COALESCE(value->>'version', '') FROM system_settings WHERE key = $1`, control.AgentMinimumVersionKey).Scan(&fleet.MinimumVersion)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	switch {
+	case err == nil:
+		s.observe("agents.minimum_version", 1)
+	case !errors.Is(err, sql.ErrNoRows):
 		return nil, 0, err
-	}
-	if len(filter.VersionStatuses) > 0 {
-		if filter.versions, err = s.versionsWithStatus(ctx, q, filter, fleet.MinimumVersion); err != nil {
-			return nil, 0, err
-		}
 	}
 	total := 0
 	if paged {
 		var args sqlArgs
-		statement, outer := s.agentViewsSQL(filter, fleet.Now, &args)
-		if err := q.QueryRowContext(ctx, statement+`SELECT count(*) FROM classified`+outer, args...).Scan(&total); err != nil {
+		statement, policy := s.agentViewsSQL(filter, fleet, &args)
+		var inconsistent bool
+		if err := q.QueryRowContext(ctx, statement+`SELECT count(*) FILTER (WHERE `+policy+`), COALESCE(bool_or(inconsistent), false) FROM classified`, args...).Scan(&total, &inconsistent); err != nil {
 			return nil, 0, err
 		}
 		s.observe("agents.count", 1)
+		if inconsistent {
+			return nil, 0, control.ErrInconsistentAssignment
+		}
 	}
 	var args sqlArgs
-	statement, outer := s.agentViewsSQL(filter, fleet.Now, &args)
-	statement += `SELECT ` + agentColumns + ` FROM classified` + outer + `
-		ORDER BY (connectivity <> 'online'), lower(COALESCE(NULLIF(alias, ''), hostname)) COLLATE "C", id`
+	statement, policy := s.agentViewsSQL(filter, fleet, &args)
+	statement += `SELECT ` + agentColumns + ` FROM classified WHERE ` + policy + `
+		ORDER BY (connectivity <> 'online'), sort_key COLLATE "C", id COLLATE "C"`
 	if paged && filter.Limit > 0 {
 		statement += " LIMIT " + args.add(filter.Limit)
 	}
@@ -213,7 +215,8 @@ func (s *Store) agentViews(ctx context.Context, q queryer, filter agentFilter, p
 	defer rows.Close()
 	var views []control.AgentView
 	for rows.Next() {
-		view, inconsistent, err := scanAgentView(rows, fleet)
+		s.observe("agents", 1)
+		view, inconsistent, err := scanAgentView(rows)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -222,48 +225,17 @@ func (s *Store) agentViews(ctx context.Context, q queryer, filter agentFilter, p
 		}
 		views = append(views, view)
 	}
-	s.observe("agents", len(views))
 	return views, total, rows.Err()
 }
 
-// versionsWithStatus lists the agent versions, among the agents the filter's
-// cheap members select, whose status against the minimum is one the query
-// asks for. Semantic version order lives in control alone; the database
-// filters on the versions it names.
-func (s *Store) versionsWithStatus(ctx context.Context, q queryer, filter agentFilter, minimum string) ([]string, error) {
-	var args sqlArgs
-	where := []string{"a.organization_id = " + args.add(s.organizationID), "a.deleted_at IS NULL"}
-	where, args = filter.Scope.PostgreSQL("g.application_id", where, args)
-	if filter.ApplicationID != "" {
-		where = append(where, "g.application_id = "+args.add(filter.ApplicationID))
-	}
-	rows, err := q.QueryContext(ctx, `SELECT DISTINCT g.version FROM agents g JOIN applications a ON a.id = g.application_id WHERE `+strings.Join(where, " AND "), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	versions := []string{}
-	for rows.Next() {
-		var version string
-		if err := rows.Scan(&version); err != nil {
-			return nil, err
-		}
-		if slices.Contains(filter.VersionStatuses, control.AgentVersionStatus(version, minimum)) {
-			versions = append(versions, version)
-		}
-	}
-	s.observe("agents.versions", len(versions))
-	return versions, rows.Err()
-}
-
-func scanAgentView(row interface{ Scan(...any) error }, fleet control.AgentFleet) (control.AgentView, bool, error) {
+func scanAgentView(row interface{ Scan(...any) error }) (control.AgentView, bool, error) {
 	var view control.AgentView
 	var ignoredAt, assignedAt sql.NullTime
-	var state, connectivity, policyStatus, scopeKind string
+	var state, scopeKind string
 	var effective control.EffectivePolicy
 	var inconsistent bool
 	err := row.Scan(&view.ID, &view.ApplicationID, &view.EnvironmentID, &view.Hostname, &view.Alias, &view.Runtime, &view.Version, &view.Status,
-		&view.LastSeenAt, &view.RegisteredAt, &ignoredAt, &state, &connectivity, &policyStatus, &inconsistent,
+		&view.LastSeenAt, &view.RegisteredAt, &ignoredAt, &state, &view.Connectivity, &view.VersionStatus, &view.PolicyStatus, &inconsistent,
 		&effective.AssignmentID, &scopeKind, &assignedAt, &effective.PolicyID, &effective.PolicyName, &effective.Version, &effective.Rollout)
 	if err != nil {
 		return control.AgentView{}, false, err
@@ -276,41 +248,48 @@ func scanAgentView(row interface{ Scan(...any) error }, fleet control.AgentFleet
 		effective.ScopeKind, effective.AssignedAt = control.ScopeKind(scopeKind), assignedAt.Time
 		view.Effective = &effective
 	}
-	view.Connectivity, view.PolicyStatus = connectivity, policyStatus
-	view.VersionStatus = control.AgentVersionStatus(view.Version, fleet.MinimumVersion)
 	return view, inconsistent, nil
 }
 
+// UpdateAgent changes an agent and the keys derived from its alias under the
+// agent row's lock, so the keys are computed from the row they are written to.
 func (s *Store) UpdateAgent(ctx context.Context, actorID string, agentID string, patch control.AgentPatch) (control.AgentView, error) {
+	patch = patch.Normalized()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.AgentView{}, err
 	}
 	defer rollback(tx)
-	var alias sql.NullString
+	agent := control.Agent{ID: agentID}
+	err = tx.QueryRowContext(ctx, `
+		SELECT g.hostname, COALESCE(g.alias, '')
+		FROM agents g JOIN applications a ON a.id = g.application_id
+		WHERE g.id = $1 AND a.organization_id = $2 AND a.deleted_at IS NULL
+		FOR NO KEY UPDATE OF g
+	`, agentID, s.organizationID).Scan(&agent.Hostname, &agent.Alias)
+	if errors.Is(err, sql.ErrNoRows) {
+		return control.AgentView{}, control.ErrNotFound
+	}
+	if err != nil {
+		return control.AgentView{}, err
+	}
 	details := map[string]any{}
 	if patch.Alias != nil {
-		alias = sql.NullString{String: strings.TrimSpace(*patch.Alias), Valid: true}
-		details["alias"] = alias.String
+		agent.Alias, details["alias"] = *patch.Alias, *patch.Alias
 	}
 	var ignored sql.NullBool
 	if patch.Ignored != nil {
 		ignored = sql.NullBool{Bool: *patch.Ignored, Valid: true}
 		details["ignored"] = *patch.Ignored
 	}
-	result, err := tx.ExecContext(ctx, `
-		UPDATE agents g
-		SET alias = COALESCE($3, g.alias),
-			ignored_at = CASE WHEN $4::boolean IS NULL THEN g.ignored_at WHEN $4::boolean THEN COALESCE(g.ignored_at, $5) END,
-			updated_at = $5
-		FROM applications a
-		WHERE g.id = $2 AND a.id = g.application_id AND a.organization_id = $1 AND a.deleted_at IS NULL
-	`, s.organizationID, agentID, alias, ignored, s.now().UTC())
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE agents
+		SET alias = $2, search_key = $3, sort_key = $4,
+			ignored_at = CASE WHEN $5::boolean IS NULL THEN ignored_at WHEN $5::boolean THEN COALESCE(ignored_at, $6) END,
+			updated_at = $6
+		WHERE id = $1
+	`, agentID, agent.Alias, control.AgentSearchKey(agent), control.AgentSortKey(agent), ignored, s.now().UTC()); err != nil {
 		return control.AgentView{}, mapConstraintError(err)
-	}
-	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
-		return control.AgentView{}, cmp.Or(err, control.ErrNotFound)
 	}
 	if err := s.audit(ctx, tx, actorID, "agent.update", agentID, details); err != nil {
 		return control.AgentView{}, err
@@ -411,9 +390,11 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	agent.RegisteredAt = agent.LastSeenAt
 	agent.Runtime = cmp.Or(strings.TrimSpace(agent.Runtime), control.DefaultAgentRuntime)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $8)
-	`, agent.ID, agent.ApplicationID, agent.EnvironmentID, agent.Hostname, agent.Runtime, agent.Version, agent.Status, agent.LastSeenAt); err != nil {
+		INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at, created_at, updated_at,
+			search_key, sort_key, version_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $8, $9, $10, NULLIF($11, ''))
+	`, agent.ID, agent.ApplicationID, agent.EnvironmentID, agent.Hostname, agent.Runtime, agent.Version, agent.Status, agent.LastSeenAt,
+		control.AgentSearchKey(agent), control.AgentSortKey(agent), control.VersionKey(agent.Version)); err != nil {
 		return control.Agent{}, mapConstraintError(err)
 	}
 	chain, err := s.chainAssignments(ctx, tx, agent.ApplicationID, agent.EnvironmentID)
@@ -492,13 +473,18 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 	if err != nil {
 		return control.Agent{}, err
 	}
+	// A report is stored in its one canonical form, the normalized state as
+	// Go writes it, and one that reports nothing removes the stored state.
+	reported := len(runtimeState) > 0 && runtimeState[0] != nil
 	var stateJSON sql.NullString
-	if len(runtimeState) > 0 && runtimeState[0] != nil {
-		encoded, err := json.Marshal(runtimeState[0])
-		if err != nil {
-			return control.Agent{}, err
+	if reported {
+		if state := runtimeState[0].Normalized(); state != nil {
+			encoded, err := json.Marshal(state)
+			if err != nil {
+				return control.Agent{}, err
+			}
+			stateJSON = sql.NullString{String: string(encoded), Valid: true}
 		}
-		stateJSON = sql.NullString{String: string(encoded), Valid: true}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -510,12 +496,13 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 		SET status = $2,
 			last_seen_at = $3,
 			updated_at = $3,
-			labels = CASE WHEN $4::jsonb IS NULL THEN g.labels ELSE COALESCE(g.labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb) END
+			labels = CASE WHEN NOT $6::boolean THEN g.labels WHEN $4::jsonb IS NULL THEN g.labels - 'runtime_state'
+				ELSE COALESCE(g.labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb) END
 		FROM applications a
 		WHERE g.id = $1 AND a.id = g.application_id AND a.organization_id = $5 AND a.deleted_at IS NULL
 		RETURNING g.id, g.application_id, g.environment_id, g.hostname, COALESCE(g.alias, ''), g.runtime, g.version, g.status, g.last_seen_at,
 			g.created_at, g.ignored_at, COALESCE(g.labels->'runtime_state', 'null'::jsonb)::text
-	`, agentID, status, s.now().UTC(), stateJSON, s.organizationID))
+	`, agentID, status, s.now().UTC(), stateJSON, s.organizationID, reported))
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.Agent{}, control.ErrAgentNotFound
 	}
@@ -593,6 +580,42 @@ func (s *Store) agentEnvironmentID(ctx context.Context, agentID string) (string,
 		return "", err
 	}
 	return environmentID, nil
+}
+
+// keyAgents writes the keys Go derives for agents stored before agents had
+// them, a batch at a time. A row is keyed only while it still holds the
+// values its keys were derived from, so a concurrent change is never
+// overwritten with stale keys; it is picked up again instead.
+func (s *Store) keyAgents(ctx context.Context) error {
+	for {
+		rows, err := s.db.QueryContext(ctx, `SELECT id, hostname, COALESCE(alias, ''), version FROM agents WHERE search_key IS NULL ORDER BY id LIMIT 500`)
+		if err != nil {
+			return err
+		}
+		var ids, hostnames, aliases, versions, searchKeys, sortKeys, versionKeys []string
+		for rows.Next() {
+			var agent control.Agent
+			if err := rows.Scan(&agent.ID, &agent.Hostname, &agent.Alias, &agent.Version); err != nil {
+				rows.Close()
+				return err
+			}
+			ids, hostnames, aliases, versions = append(ids, agent.ID), append(hostnames, agent.Hostname), append(aliases, agent.Alias), append(versions, agent.Version)
+			searchKeys, sortKeys, versionKeys = append(searchKeys, control.AgentSearchKey(agent)), append(sortKeys, control.AgentSortKey(agent)), append(versionKeys, control.VersionKey(agent.Version))
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil || len(ids) == 0 {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `
+			UPDATE agents g
+			SET search_key = k.search_key, sort_key = k.sort_key, version_key = NULLIF(k.version_key, '')
+			FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+				AS k(id, hostname, alias, version, search_key, sort_key, version_key)
+			WHERE g.id = k.id AND g.search_key IS NULL AND g.hostname = k.hostname AND COALESCE(g.alias, '') = k.alias AND g.version = k.version
+		`, ids, hostnames, aliases, versions, searchKeys, sortKeys, versionKeys); err != nil {
+			return err
+		}
+	}
 }
 
 func scanAgent(row interface {

@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -300,7 +299,6 @@ func controlAgentQuery(ctx context.Context, params generated.ListAgentsParams) (
 	if utf8.RuneCountInString(query.Search) > 200 {
 		add("/q", control.FieldTooLong, "must be at most 200 characters")
 	}
-	query.Search = strings.TrimSpace(query.Search)
 	if params.Limit != nil {
 		if *params.Limit < 1 || *params.Limit > 500 {
 			add("/limit", control.FieldOutOfRange, "must be between 1 and 500")

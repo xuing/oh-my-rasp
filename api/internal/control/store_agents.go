@@ -20,19 +20,13 @@ func (s *MemoryStore) WithAgentOfflineTTL(ttl time.Duration) *MemoryStore {
 func (s *MemoryStore) ListAgents(_ context.Context, query AgentQuery) (AgentPage, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	fleet, current := s.agentFleet(), s.currentAssignments()
-	views := make([]AgentView, 0, len(s.agents))
+	agents := make([]Agent, 0, len(s.agents))
 	for _, agent := range s.agents {
-		if _, ok := s.applications[agent.ApplicationID]; !ok || !query.Scope.Matches(agent.ApplicationID, query.ApplicationID) {
-			continue
+		if _, ok := s.applications[agent.ApplicationID]; ok {
+			agents = append(agents, agent)
 		}
-		view, err := s.agentView(fleet, current, agent)
-		if err != nil {
-			return AgentPage{}, err
-		}
-		views = append(views, view)
 	}
-	return PageAgents(views, query), nil
+	return s.agentFleet().Page(agents, s.currentAssignments(), query)
 }
 
 func (s *MemoryStore) GetAgent(_ context.Context, agentID string) (AgentView, error) {
@@ -45,7 +39,11 @@ func (s *MemoryStore) GetAgent(_ context.Context, agentID string) (AgentView, er
 	return s.agentView(s.agentFleet(), s.currentAssignments(), agent)
 }
 
+// UpdateAgent resolves the changed agent before it stores the change or its
+// audit, so an inconsistent assignment leaves both unwritten, as the
+// database's rollback does.
 func (s *MemoryStore) UpdateAgent(_ context.Context, actorID string, agentID string, patch AgentPatch) (AgentView, error) {
+	patch = patch.Normalized()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	agent, ok := s.liveAgent(agentID)
@@ -54,7 +52,7 @@ func (s *MemoryStore) UpdateAgent(_ context.Context, actorID string, agentID str
 	}
 	details := map[string]any{}
 	if patch.Alias != nil {
-		agent.Alias = strings.TrimSpace(*patch.Alias)
+		agent.Alias = *patch.Alias
 		details["alias"] = agent.Alias
 	}
 	if patch.Ignored != nil {
@@ -66,9 +64,13 @@ func (s *MemoryStore) UpdateAgent(_ context.Context, actorID string, agentID str
 		}
 		details["ignored"] = *patch.Ignored
 	}
+	view, err := s.agentView(s.agentFleet(), s.currentAssignments(), agent)
+	if err != nil {
+		return AgentView{}, err
+	}
 	s.agents[agentID] = agent
 	s.audit(actorID, "agent.update", agentID, details)
-	return s.agentView(s.agentFleet(), s.currentAssignments(), agent)
+	return view, nil
 }
 
 // DeleteAgents deletes the agents that exist and reports their ids.

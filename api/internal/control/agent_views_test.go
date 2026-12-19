@@ -29,6 +29,24 @@ func TestAgentVersionStatusComparesOnlySemanticVersions(t *testing.T) {
 	}
 }
 
+// The version key orders versions by semver precedence: the chain from
+// semver.org, numbers of growing length, and build metadata ignored.
+func TestVersionKeyOrdersBySemverPrecedence(t *testing.T) {
+	chain := []string{"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1",
+		"1.0.0", "1.9.0", "1.10.0", "1.100.0", "2.0.0-0", "2.0.0-9", "2.0.0-10", "2.0.0-A", "2.0.0-a", "2.0.0-a.0", "2.0.0-a-", "2.0.0", "10.0.0", "1234567890123.0.0"}
+	for i := 1; i < len(chain); i++ {
+		if lower, higher := VersionKey(chain[i-1]), VersionKey(chain[i]); lower == "" || !(lower < higher) {
+			t.Fatalf("%s (%q) must sort below %s (%q)", chain[i-1], lower, chain[i], higher)
+		}
+	}
+	if VersionKey("1.2.3+build.7") != VersionKey("1.2.3") || VersionKey("1.2.3-rc.1+x") != VersionKey("1.2.3-rc.1") {
+		t.Fatal("build metadata must not change the key")
+	}
+	if VersionKey("1.2.3") != "111112113~" {
+		t.Fatalf("the key of 1.2.3 is %q", VersionKey("1.2.3"))
+	}
+}
+
 func TestAgentConnectivityFollowsHeartbeatsAndReports(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	for _, tc := range []struct {

@@ -182,7 +182,10 @@ func (s *Store) EnsureSeedData(ctx context.Context) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.keyAgents(ctx)
 }
 
 func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
