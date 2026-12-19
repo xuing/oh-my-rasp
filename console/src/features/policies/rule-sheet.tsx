@@ -1,0 +1,378 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
+import { Plus, X } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
+import { z } from "zod";
+import { listPolicyAlgorithmsOptions } from "@/api/gen/@tanstack/react-query.gen";
+import type { RuleInput } from "@/api/gen/types.gen";
+import { useMe } from "@/api/me";
+import { useI18n } from "@/i18n";
+import type { Catalog } from "@/i18n/catalog";
+import { Button } from "@/ui/button";
+import { Switch } from "@/ui/controls";
+import { Field } from "@/ui/field";
+import { Input, Textarea } from "@/ui/input";
+import { DescriptionList } from "@/ui/page";
+import { Segmented } from "@/ui/segmented";
+import { Select } from "@/ui/select";
+import { Sheet } from "@/ui/sheet";
+import { Notice } from "@/ui/states";
+import { CodeBlock } from "@/ui/text";
+import { RuleActionBadge, RuleSeverity } from "./presentation";
+import { RuleTest } from "./rule-test";
+import { maxPredicates, predicateFields, predicateOps, type RuleProblem, ruleActions, ruleSeverities, splitPredicateField } from "./rules";
+
+const hookDefault = "default";
+const namedFields = new Set<string>(["request.header.", "request.param."]);
+
+const formSchema = (t: Catalog) =>
+  z
+    .object({
+      name: z.string().trim().min(1, t.validation.nameRequired).max(200, t.validation.atMost(200)),
+      description: z.string().trim().max(500, t.validation.atMost(500)),
+      type: z.enum(["builtin", "declarative"]),
+      hook: z.string().min(1, t.errors.field.required),
+      algorithm: z.string(),
+      action: z.enum(ruleActions),
+      severity: z.string(),
+      expression: z.string().trim().max(4000, t.validation.atMost(4000)),
+      when: z
+        .array(z.object({ base: z.string(), name: z.string().trim(), op: z.string(), value: z.string().min(1, t.errors.field.required) }))
+        .max(maxPredicates),
+      tags: z.string(),
+      outside_request: z.boolean(),
+    })
+    .superRefine((rule, context) => {
+      if (!rule.expression && rule.when.length === 0) context.addIssue({ code: "custom", path: ["expression"], message: t.errors.field.required });
+      if (rule.type === "declarative" && rule.action === "ignore") context.addIssue({ code: "custom", path: ["action"], message: t.policies.declarativeNoIgnore });
+      rule.when.forEach((predicate, index) => {
+        if (namedFields.has(predicate.base) && !predicate.name) context.addIssue({ code: "custom", path: ["when", index, "name"], message: t.errors.field.required });
+      });
+    });
+
+type RuleForm = z.input<ReturnType<typeof formSchema>>;
+
+function toForm(rule: RuleInput | undefined): RuleForm {
+  return {
+    name: rule?.name ?? "",
+    description: rule?.description ?? "",
+    type: rule?.type === "declarative" || (rule?.when?.length ?? 0) > 0 ? "declarative" : "builtin",
+    hook: rule?.hook ?? "",
+    algorithm: rule?.algorithm ?? "",
+    action: rule?.action ?? "log",
+    severity: rule?.severity || hookDefault,
+    expression: rule?.expression ?? "",
+    when: (rule?.when ?? []).map(({ field, op, value }) => ({ ...splitPredicateField(field), op, value })),
+    tags: rule?.tags?.join(", ") ?? "",
+    outside_request: rule?.outside_request ?? false,
+  };
+}
+
+function fromForm(form: RuleForm, id: string | undefined): RuleInput {
+  const declarative = form.type === "declarative";
+  return {
+    ...(id ? { id } : {}),
+    name: form.name.trim(),
+    hook: form.hook,
+    type: form.type,
+    expression: form.expression.trim(),
+    action: form.action,
+    ...(form.algorithm ? { algorithm: form.algorithm } : {}),
+    ...(form.severity !== hookDefault ? { severity: form.severity } : {}),
+    ...(form.description.trim() ? { description: form.description.trim() } : {}),
+    ...(declarative && form.when.length
+      ? { when: form.when.map((predicate) => ({ field: namedFields.has(predicate.base) ? predicate.base + predicate.name : predicate.base === "other" ? predicate.name : predicate.base, op: predicate.op, value: predicate.value })) }
+      : {}),
+    tags: form.tags
+      .split(",")
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+    ...(form.outside_request ? { outside_request: true } : {}),
+  };
+}
+
+export type RuleSheetMode = { kind: "view"; rule: RuleInput } | { kind: "edit"; rule: RuleInput; problems: RuleProblem[] } | { kind: "new" };
+
+export function RuleSheet({ mode, onClose, onApply }: { mode: RuleSheetMode | null; onClose: () => void; onApply: (rule: RuleInput) => void }) {
+  const { t } = useI18n();
+  const title = mode?.kind === "new" ? t.policies.newRule : mode?.kind === "edit" ? t.policies.editRule : t.policies.viewRule;
+  return (
+    <Sheet open={mode !== null} onOpenChange={(open) => !open && onClose()} title={mode?.kind === "view" ? mode.rule.name : title} description={mode?.kind === "view" ? title : undefined}>
+      {mode === null ? null : mode.kind === "view" ? (
+        <RuleView rule={mode.rule} />
+      ) : (
+        <RuleEditor key={mode.kind === "edit" ? (mode.rule.id ?? mode.rule.name) : "new"} mode={mode} onCancel={onClose} onApply={onApply} />
+      )}
+    </Sheet>
+  );
+}
+
+function RuleView({ rule }: { rule: RuleInput }) {
+  const { t } = useI18n();
+  const canTest = useMe().can("policies:evaluate");
+  return (
+    <div className="grid gap-6 p-5">
+      <DescriptionList
+        items={[
+          { label: t.policies.type, value: t.policies.ruleType[rule.type ?? "builtin"] },
+          { label: t.policies.hook, value: <code className="font-mono text-[13px]">{rule.hook}</code> },
+          { label: t.policies.algorithm, value: rule.algorithm ? <code className="font-mono text-[13px]">{rule.algorithm}</code> : t.policies.anyAlgorithm },
+          { label: t.policies.action, value: <RuleActionBadge action={rule.action} /> },
+          { label: t.policies.severity, value: <RuleSeverity severity={rule.severity} /> },
+          ...(rule.outside_request ? [{ label: t.policies.outsideRequest, value: t.common.yes }] : []),
+          ...(rule.tags?.length ? [{ label: t.policies.tags, value: rule.tags.join(", ") }] : []),
+          ...(rule.description ? [{ label: t.policies.descriptionLabel, value: rule.description }] : []),
+        ]}
+      />
+      {rule.expression ? (
+        <section className="grid gap-2">
+          <h3 className="text-sm font-medium">{t.policies.expression}</h3>
+          <CodeBlock value={rule.expression} />
+        </section>
+      ) : null}
+      {rule.when?.length ? (
+        <section className="grid gap-2">
+          <h3 className="text-sm font-medium">{t.policies.conditions}</h3>
+          <ul className="grid gap-1.5 text-sm">
+            {rule.when.map((predicate, index) => (
+              <li key={index} className="flex flex-wrap items-baseline gap-1.5 rounded-md border bg-surface-2 px-3 py-2">
+                <PredicateText field={predicate.field} op={predicate.op} value={predicate.value} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {canTest ? <RuleTest rule={rule} /> : null}
+    </div>
+  );
+}
+
+function PredicateText({ field, op, value }: { field: string; op: string; value: string }) {
+  const { t } = useI18n();
+  const { base, name } = splitPredicateField(field);
+  const known = predicateOps.find((candidate) => candidate === op);
+  return (
+    <>
+      <span className="text-fg-muted">{base === "other" ? name : t.policies.predicateField[base]}</span>
+      {name && base !== "other" ? <code className="font-mono text-[13px]">{name}</code> : null}
+      <span className="text-fg-muted">{known ? t.policies.predicateOp[known] : op}</span>
+      <code className="font-mono text-[13px] break-all">{value}</code>
+    </>
+  );
+}
+
+function RuleEditor({ mode, onCancel, onApply }: { mode: Extract<RuleSheetMode, { kind: "edit" | "new" }>; onCancel: () => void; onApply: (rule: RuleInput) => void }) {
+  const { t } = useI18n();
+  const canTest = useMe().can("policies:evaluate");
+  const catalog = useQuery(listPolicyAlgorithmsOptions());
+  const schema = useMemo(() => formSchema(t), [t]);
+  const original = mode.kind === "edit" ? mode.rule : undefined;
+  const form = useForm<RuleForm, unknown, z.output<typeof schema>>({ resolver: zodResolver(schema), defaultValues: toForm(original) });
+  const when = useFieldArray({ control: form.control, name: "when" });
+  const values = useWatch({ control: form.control }) as RuleForm;
+  const hooks = catalog.data?.items ?? [];
+  const hookOptions = hooks.map((entry) => entry.hook);
+  if (values.hook && !hookOptions.includes(values.hook)) hookOptions.push(values.hook);
+  const algorithms = hooks.find((entry) => entry.hook === values.hook)?.algorithms ?? [];
+  const algorithmOptions = values.algorithm && !algorithms.includes(values.algorithm) ? [...algorithms, values.algorithm] : algorithms;
+  const declarative = values.type === "declarative";
+
+  const problems = JSON.stringify(mode.kind === "edit" ? mode.problems.map(({ field, problem }) => [field, problem.code]) : []);
+  useEffect(() => {
+    const messages: Record<string, string> = t.errors.field;
+    for (const [field, code] of JSON.parse(problems) as [string, string][]) {
+      form.setError((field || "root") as Parameters<typeof form.setError>[0], { type: "server", message: messages[code] ?? t.errors.field.invalid });
+    }
+  }, [problems, form, t]);
+
+  const submit = form.handleSubmit((valid) => onApply(fromForm(valid as RuleForm, original?.id)));
+  const { errors } = form.formState;
+  const whenErrors = errors.when;
+
+  return (
+    <div className="grid">
+    <form id="rule-form" onSubmit={(event) => void submit(event)} noValidate className="grid gap-5 p-5">
+      {errors.root ? <Notice tone="danger">{errors.root.message}</Notice> : null}
+      <Field label={t.policies.name} error={errors.name?.message}>
+        {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
+      </Field>
+      <Field label={t.policies.type}>
+        {() => (
+          <Controller
+            control={form.control}
+            name="type"
+            render={({ field }) => (
+              <Segmented
+                label={t.policies.type}
+                value={field.value}
+                onValueChange={(next) => {
+                  field.onChange(next);
+                  if (next === "declarative" && form.getValues("action") === "ignore") form.setValue("action", "log");
+                }}
+                options={[
+                  { value: "builtin", label: t.policies.ruleType.builtin },
+                  { value: "declarative", label: t.policies.ruleType.declarative },
+                ]}
+              />
+            )}
+          />
+        )}
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t.policies.hook} error={errors.hook?.message}>
+          {(control) => (
+            <Controller
+              control={form.control}
+              name="hook"
+              render={({ field }) => (
+                <Select
+                  {...control}
+                  value={field.value}
+                  placeholder={t.common.choose}
+                  onValueChange={(next) => {
+                    field.onChange(next);
+                    form.setValue("algorithm", "");
+                  }}
+                  options={hookOptions.map((hook) => ({ value: hook, label: hook }))}
+                />
+              )}
+            />
+          )}
+        </Field>
+        <Field label={t.policies.algorithm} error={errors.algorithm?.message}>
+          {(control) => (
+            <Controller
+              control={form.control}
+              name="algorithm"
+              render={({ field }) => (
+                <Select
+                  {...control}
+                  value={field.value || "*"}
+                  disabled={!values.hook}
+                  onValueChange={(next) => field.onChange(next === "*" ? "" : next)}
+                  options={[{ value: "*", label: t.policies.anyAlgorithm }, ...algorithmOptions.map((algorithm) => ({ value: algorithm, label: algorithm }))]}
+                />
+              )}
+            />
+          )}
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t.policies.action} error={errors.action?.message}>
+          {() => (
+            <Controller
+              control={form.control}
+              name="action"
+              render={({ field }) => (
+                <Segmented
+                  label={t.policies.action}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  options={ruleActions.map((action) => ({ value: action, label: t.policies.ruleAction[action], disabled: declarative && action === "ignore" }))}
+                />
+              )}
+            />
+          )}
+        </Field>
+        <Field label={t.policies.severity} error={errors.severity?.message}>
+          {(control) => (
+            <Controller
+              control={form.control}
+              name="severity"
+              render={({ field }) => (
+                <Select
+                  {...control}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  options={[{ value: hookDefault, label: t.policies.hookDefault }, ...ruleSeverities.map((severity) => ({ value: severity, label: t.events.severity[severity] }))]}
+                />
+              )}
+            />
+          )}
+        </Field>
+      </div>
+      <Field label={t.policies.expression} hint={declarative ? t.policies.expressionHintDeclarative : t.policies.expressionHint} error={errors.expression?.message}>
+        {(control) => <Textarea {...control} {...form.register("expression")} rows={3} spellCheck={false} className="font-mono text-[13px]" />}
+      </Field>
+      {declarative ? (
+        <fieldset className="grid gap-2">
+          <legend className="text-sm font-medium">{t.policies.conditions}</legend>
+          <p className="text-xs text-fg-muted">{t.policies.conditionsHint(maxPredicates)}</p>
+          {when.fields.map((predicate, index) => {
+            const base = values.when[index]?.base ?? "arg";
+            const rowErrors = whenErrors?.[index];
+            return (
+              <div key={predicate.id} className="grid items-start gap-2 rounded-lg border bg-surface-2 p-2 sm:grid-cols-[11rem_1fr_9rem_1fr_auto]">
+                <Controller
+                  control={form.control}
+                  name={`when.${index}.base`}
+                  render={({ field }) => (
+                    <Select
+                      aria-label={t.policies.field}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={[...predicateFields, "other" as const].map((candidate) => ({ value: candidate, label: t.policies.predicateField[candidate] }))}
+                    />
+                  )}
+                />
+                {namedFields.has(base) || base === "other" ? (
+                  <Input aria-label={t.policies.fieldName} aria-invalid={rowErrors?.name ? true : undefined} placeholder={t.policies.fieldName} {...form.register(`when.${index}.name`)} />
+                ) : (
+                  <span aria-hidden />
+                )}
+                <Controller
+                  control={form.control}
+                  name={`when.${index}.op`}
+                  render={({ field }) => (
+                    <Select aria-label={t.policies.operator} value={field.value} onValueChange={field.onChange} options={predicateOps.map((op) => ({ value: op, label: t.policies.predicateOp[op] }))} />
+                  )}
+                />
+                <Input aria-label={t.policies.value} aria-invalid={rowErrors?.value ? true : undefined} placeholder={t.policies.value} spellCheck={false} {...form.register(`when.${index}.value`)} />
+                <Button type="button" variant="ghost" size="icon-sm" aria-label={t.policies.removeCondition} onClick={() => when.remove(index)}>
+                  <X />
+                </Button>
+                {rowErrors?.value?.message || rowErrors?.name?.message ? (
+                  <p className="text-xs text-danger-text sm:col-span-5">{rowErrors.value?.message ?? rowErrors.name?.message}</p>
+                ) : null}
+              </div>
+            );
+          })}
+          <div>
+            <Button type="button" size="sm" disabled={when.fields.length >= maxPredicates} onClick={() => when.append({ base: "arg", name: "", op: "contains", value: "" })}>
+              <Plus />
+              {t.policies.addCondition}
+            </Button>
+          </div>
+        </fieldset>
+      ) : null}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t.policies.tags} hint={t.policies.tagsHint}>
+          {(control) => <Input {...control} {...form.register("tags")} autoComplete="off" />}
+        </Field>
+        <Field label={t.policies.outsideRequest} hint={t.policies.outsideRequestHint}>
+          {(control) => (
+            <Controller control={form.control} name="outside_request" render={({ field }) => <Switch {...control} checked={field.value} onCheckedChange={field.onChange} />} />
+          )}
+        </Field>
+      </div>
+      <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
+        {(control) => <Textarea {...control} {...form.register("description")} rows={2} />}
+      </Field>
+    </form>
+      {canTest && values.hook ? (
+        <div className="border-t px-5 py-5">
+          <RuleTest rule={fromForm(values, original?.id)} />
+        </div>
+      ) : null}
+      <footer className="sticky bottom-0 flex justify-end gap-2 border-t bg-surface px-5 py-3">
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          {t.common.cancel}
+        </Button>
+        <Button type="submit" form="rule-form" variant="primary">
+          {t.policies.apply}
+        </Button>
+      </footer>
+    </div>
+  );
+}

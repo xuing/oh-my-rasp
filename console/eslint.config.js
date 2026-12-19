@@ -1,49 +1,58 @@
-// Flat ESLint config for the OhMyRasp console.
-//
-// Stack: typescript-eslint (recommended, non type-checked for speed) +
-// eslint-plugin-react-hooks + eslint-plugin-jsx-a11y. This is the console's
-// first lint setup, so rules that are stylistic or too noisy against the
-// existing code are dialed to "warn" (with a note) rather than blanket
-// disabled — they still surface, they just don't block.
 import js from "@eslint/js";
 import { defineConfig } from "eslint/config";
-import tseslint from "typescript-eslint";
-import reactHooks from "eslint-plugin-react-hooks";
 import jsxA11y from "eslint-plugin-jsx-a11y-x";
+import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  {
-    // Build output, deps, Playwright artifacts, and the e2e suite (its own
-    // Playwright toolchain/globals) are out of scope for the app lint.
-    ignores: ["dist/**", "node_modules/**", "test-results/**", "playwright-report/**", "e2e/**"]
-  },
+  { ignores: ["dist/**", "node_modules/**", "test-results/**", "playwright-report/**", "src/api/gen/**", "src/routeTree.gen.ts"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
     files: ["src/**/*.{ts,tsx}"],
-    languageOptions: {
-      ecmaVersion: 2023,
-      sourceType: "module",
-      globals: { ...globals.browser },
-      parserOptions: { ecmaFeatures: { jsx: true } }
-    },
+    languageOptions: { globals: globals.browser },
     plugins: { "react-hooks": reactHooks },
     rules: {
       "react-hooks/rules-of-hooks": "error",
-      // exhaustive-deps flags intentional-omission effects in a few places;
-      // surface as a warning rather than block the build.
-      "react-hooks/exhaustive-deps": "warn"
-    }
+      "react-hooks/exhaustive-deps": "error",
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+      "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+      "no-restricted-imports": [
+        "error",
+        { paths: [{ name: "sonner", message: "Import toast from @/ui/toaster, which owns the toaster's look." }] },
+      ],
+    },
   },
-  // Accessibility rules for JSX (scoped to component/route files).
+  {
+    files: ["src/ui/toaster.tsx"],
+    rules: { "no-restricted-imports": "off" },
+  },
   {
     ...jsxA11y.configs.recommended,
-    files: ["src/**/*.tsx"]
+    files: ["src/**/*.tsx"],
+    rules: {
+      ...jsxA11y.configs.recommended.rules,
+      "jsx-a11y-x/label-has-associated-control": ["error", { depth: 3 }],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXText[value=/\\p{L}{2,}/u]",
+          message: "Visible text comes from the i18n catalog (src/i18n/en.ts), so every locale shows it.",
+        },
+        {
+          selector: "JSXAttribute[name.name=/^(aria-label|title|placeholder|alt)$/] > Literal[value=/\\p{L}{2,}/u]",
+          message: "Accessible names come from the i18n catalog (src/i18n/en.ts).",
+        },
+      ],
+    },
   },
-  // Node scripts and root build/test config run in Node, not the browser.
   {
-    files: ["scripts/**/*.{ts,js}", "*.{js,ts,mjs,cjs}"],
-    languageOptions: { globals: { ...globals.node } }
-  }
+    files: ["public/**/*.js"],
+    languageOptions: { globals: globals.browser, sourceType: "script" },
+  },
+  {
+    files: ["scripts/**/*.ts", "e2e/**/*.ts", "*.{js,ts}"],
+    languageOptions: { globals: globals.node },
+  },
 );

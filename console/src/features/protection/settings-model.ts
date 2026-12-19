@@ -1,0 +1,106 @@
+import type {
+  DecisionModel,
+  DecisionModelInput,
+  HardeningFields,
+  HardeningMode,
+  OutsideRequestAction,
+  ScopeSettings,
+  ScopeSettingsPatch,
+  SettingField,
+  SettingSource,
+} from "@/api/gen/types.gen";
+
+/** The scope a settings page edits. Its own values have this source; anything else is inherited. */
+export type ScopeLevel = Exclude<SettingSource, "default">;
+
+/** A field as the form holds it: the value shown, and whether this scope sets it (false = inherit). */
+export type Own<T> = { value: T; here: boolean };
+
+export type SettingsState<Decision> = {
+  mode: Own<HardeningMode>;
+  block_reflection_abuse: Own<boolean>;
+  block_process_execution: Own<boolean>;
+  outside_request: Own<OutsideRequestAction>;
+  allowlist_enabled: Own<boolean>;
+  allowlist_entries: Own<string[]>;
+  decision: { here: boolean; value: Decision | undefined };
+};
+
+const hardeningFields = ["mode", "block_reflection_abuse", "block_process_execution", "outside_request"] as const;
+
+export function decisionInput(model: DecisionModel): DecisionModelInput {
+  return {
+    enabled: model.enabled,
+    provider: model.provider as DecisionModelInput["provider"],
+    endpoint: model.endpoint,
+    model: model.model,
+    block_threshold: model.block_threshold,
+    log_threshold: model.log_threshold,
+    timeout_ms: model.timeout_ms,
+    fail_mode: model.fail_mode as DecisionModelInput["fail_mode"],
+    trigger_mode: model.trigger_mode as DecisionModelInput["trigger_mode"],
+    require_suspicious: model.require_suspicious,
+    enabled_hooks: [...model.enabled_hooks],
+    uri_allowlist: [...model.uri_allowlist],
+    uri_excludelist: [...model.uri_excludelist],
+  };
+}
+
+export function toState(settings: ScopeSettings, level: ScopeLevel): SettingsState<DecisionModelInput> {
+  const { hardening, allowlist, decision_model: decision } = settings;
+  const own = <T>(value: T, source: SettingSource): Own<T> => ({ value, here: source === level });
+  return {
+    mode: own(hardening.effective.mode, hardening.sources.mode),
+    block_reflection_abuse: own(hardening.effective.block_reflection_abuse, hardening.sources.block_reflection_abuse),
+    block_process_execution: own(hardening.effective.block_process_execution, hardening.sources.block_process_execution),
+    outside_request: own(hardening.effective.outside_request, hardening.sources.outside_request),
+    allowlist_enabled: own(allowlist.effective.enabled, allowlist.sources.enabled),
+    allowlist_entries: own([...allowlist.effective.entries], allowlist.sources.entries),
+    decision: { here: decision.source === level, value: decision.value ? decisionInput(decision.value) : undefined },
+  };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The smallest patch that turns the stored settings into the form: fields this scope now sets and did not, or sets
+ * to a new value, are sent; fields it set and now inherits are cleared. Null when nothing would change.
+ */
+export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: SettingsState<DecisionModelInput>): ScopeSettingsPatch | null {
+  const before = toState(settings, level);
+  const changed = <T>(next: Own<T>, previous: Own<T>) => next.here && (!previous.here || !same(next.value, previous.value));
+  const cleared = <T>(next: Own<T>, previous: Own<T>) => !next.here && previous.here;
+  const patch: ScopeSettingsPatch = { expected_revision: settings.revision };
+  const clear: SettingField[] = [];
+
+  const hardening: HardeningFields = {};
+  for (const field of hardeningFields) {
+    if (changed<unknown>(state[field], before[field])) Object.assign(hardening, { [field]: state[field].value });
+    if (cleared<unknown>(state[field], before[field])) clear.push(`hardening.${field}`);
+  }
+  if (Object.keys(hardening).length) patch.hardening = hardening;
+
+  const allowlist: NonNullable<ScopeSettingsPatch["allowlist"]> = {};
+  if (changed(state.allowlist_enabled, before.allowlist_enabled)) allowlist.enabled = state.allowlist_enabled.value;
+  if (cleared(state.allowlist_enabled, before.allowlist_enabled)) clear.push("allowlist.enabled");
+  if (changed(state.allowlist_entries, before.allowlist_entries)) allowlist.entries = state.allowlist_entries.value;
+  if (cleared(state.allowlist_entries, before.allowlist_entries)) clear.push("allowlist.entries");
+  if (Object.keys(allowlist).length) patch.allowlist = allowlist;
+
+  const decision = state.decision;
+  if (decision.here && decision.value && (!before.decision.here || !same(decision.value, before.decision.value))) patch.decision_model = decision.value;
+  if (!decision.here && before.decision.here) clear.push("decision_model");
+
+  if (clear.length) patch.clear = clear;
+  return Object.keys(patch).length > 1 ? patch : null;
+}
+
+/** Where a server field error belongs in the form: "/hardening/mode" → "mode.value", "/decision_model/endpoint" → "decision.value.endpoint". */
+export function formField(pointer: string): string | undefined {
+  const parts = pointer.replace(/^\//, "").split("/");
+  const [section, member] = parts;
+  if (section === "hardening" && member) return `${member}.value`;
+  if (section === "allowlist" && member) return `allowlist_${member}.value`;
+  if (section === "decision_model") return member ? `decision.value.${member}` : "decision.value";
+  return undefined;
+}

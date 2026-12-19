@@ -1,0 +1,170 @@
+import { useQuery } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import { Plus, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { listPoliciesOptions, listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
+import type { PolicySummary } from "@/api/gen/types.gen";
+import { useMe } from "@/api/me";
+import { useI18n } from "@/i18n";
+import { Badge } from "@/ui/badge";
+import { Button } from "@/ui/button";
+import { type Column, DataTable } from "@/ui/data-table";
+import { Page, PageHeader, Panel } from "@/ui/page";
+import { SearchBox } from "@/ui/search-box";
+import { Segmented } from "@/ui/segmented";
+import { EmptyState, ErrorState, Skeleton } from "@/ui/states";
+import { RelativeTime } from "@/ui/time";
+import { AssignDialog } from "./assign-dialog";
+import { CreatePolicyDialog } from "./create-policy-dialog";
+import { OwnerLabel, rolloutText } from "./presentation";
+
+const route = getRouteApi("/_app/policies/");
+
+const matches = (policy: PolicySummary, query: string) =>
+  [policy.name, policy.description, policy.application_name ?? ""].some((text) => text.toLowerCase().includes(query));
+
+export function PoliciesPage() {
+  const { t, fmt } = useI18n();
+  const { can } = useMe();
+  const search = route.useSearch();
+  const navigate = route.useNavigate();
+  const setSearch = (patch: Partial<typeof search>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const archived = search.archived ?? false;
+  const policies = useQuery(listPoliciesOptions({ query: { archived } }));
+  const query = search.q?.trim().toLowerCase() ?? "";
+  const rows = policies.data?.items.filter((policy) => !query || matches(policy, query));
+
+  const columns: Column<PolicySummary>[] = [
+    {
+      id: "name",
+      header: t.policies.name,
+      cell: (policy) => (
+        <Link
+          to="/policies/$policyId"
+          params={{ policyId: policy.id }}
+          className="grid min-w-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-medium text-fg">{policy.name}</span>
+            {policy.archived_at ? <Badge tone="outline">{t.policies.archivedBadge}</Badge> : null}
+          </span>
+          {policy.description ? <span className="truncate text-xs text-fg-subtle">{policy.description}</span> : null}
+        </Link>
+      ),
+    },
+    { id: "owner", header: t.policies.owner, className: "w-48", hideBelow: "md", cell: (policy) => <OwnerLabel policy={policy} /> },
+    {
+      id: "latest",
+      header: t.policies.latest,
+      className: "w-24",
+      cell: (policy) => (policy.latest_version === undefined ? <span className="text-fg-subtle">—</span> : <span className="tnum">v{policy.latest_version}</span>),
+    },
+    {
+      id: "assignments",
+      header: t.policies.assignments,
+      align: "right",
+      className: "w-28",
+      hideBelow: "sm",
+      cell: (policy) => <span className={policy.assignment_count ? "tnum" : "text-fg-subtle tnum"}>{fmt.number(policy.assignment_count)}</span>,
+    },
+    { id: "updated", header: t.policies.updated, align: "right", className: "w-32", hideBelow: "lg", cell: (policy) => <RelativeTime value={policy.updated_at} /> },
+  ];
+
+  return (
+    <Page>
+      <PageHeader
+        title={t.nav.policies}
+        description={t.policies.description}
+        actions={
+          can("policies:manage") ? (
+            <Button variant="primary" onClick={() => setSearch({ create: true })}>
+              <Plus />
+              {t.policies.create}
+            </Button>
+          ) : null
+        }
+      />
+      <OrganizationDefault />
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented
+          label={t.common.filter}
+          value={archived ? "archived" : "active"}
+          onValueChange={(value) => setSearch({ archived: value === "archived" || undefined })}
+          options={[
+            { value: "active", label: t.policies.active },
+            { value: "archived", label: t.policies.archived },
+          ]}
+        />
+        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} placeholder={t.policies.search} className="w-64 max-sm:w-full" />
+      </div>
+      {policies.isError ? (
+        <ErrorState error={policies.error} onRetry={() => void policies.refetch()} />
+      ) : policies.isSuccess && policies.data.items.length === 0 && !archived ? (
+        <EmptyState
+          icon={ShieldCheck}
+          title={t.policies.emptyTitle}
+          description={t.policies.emptyBody}
+          action={
+            can("policies:manage") ? (
+              <Button variant="primary" onClick={() => setSearch({ create: true })}>
+                <Plus />
+                {t.policies.create}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <Panel flush>
+          <DataTable
+            label={t.nav.policies}
+            columns={columns}
+            rows={rows}
+            loading={policies.isPending}
+            getRowId={(policy) => policy.id}
+            onRowClick={(policy) => void navigate({ to: "/policies/$policyId", params: { policyId: policy.id } })}
+            empty={archived && !query ? t.policies.noArchived : t.policies.noMatch}
+          />
+        </Panel>
+      )}
+      <CreatePolicyDialog open={search.create ?? false} onOpenChange={(open) => setSearch({ create: open || undefined })} />
+    </Page>
+  );
+}
+
+function OrganizationDefault() {
+  const { t } = useI18n();
+  const { can } = useMe();
+  const [assigning, setAssigning] = useState(false);
+  const assignments = useQuery(listPolicyAssignmentsOptions());
+  const current = assignments.data?.items.find((assignment) => assignment.scope.kind === "organization");
+  const target = current?.target;
+  return (
+    <Panel
+      title={t.policies.orgDefault}
+      description={t.policies.orgDefaultHint}
+      actions={
+        can("policies:manage") ? (
+          <Button size="sm" onClick={() => setAssigning(true)}>
+            {target ? t.policies.change : t.policies.assign}
+          </Button>
+        ) : null
+      }
+    >
+      {assignments.isPending ? (
+        <Skeleton className="h-5 w-64" />
+      ) : assignments.isError ? (
+        <ErrorState error={assignments.error} onRetry={() => void assignments.refetch()} className="py-2" />
+      ) : target && current ? (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <Link to="/policies/$policyId" params={{ policyId: target.policy_id }} search={{ version: target.version }} className="font-medium hover:text-accent-text hover:underline">
+            {target.policy_name} <span className="font-normal text-fg-muted">v{target.version}</span>
+          </Link>
+          <span className="text-fg-muted">{rolloutText(t, current)}</span>
+        </p>
+      ) : (
+        <p className="text-sm text-fg-muted">{t.policies.orgNone}</p>
+      )}
+      <AssignDialog scope={{ kind: "organization" }} current={current} open={assigning} onOpenChange={setAssigning} />
+    </Panel>
+  );
+}

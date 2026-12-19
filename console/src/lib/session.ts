@@ -1,101 +1,95 @@
 import { useSyncExternalStore } from "react";
+import { z } from "zod";
+import { readStored, writeStored } from "./storage";
 
-export type Role = "admin" | "security_engineer" | "viewer" | string;
+const storedSession = z.object({
+  token: z.string().min(1),
+  userId: z.string().min(1),
+  expiresAt: z.string(),
+});
 
-export interface SessionUser {
-  id: string;
-  email: string;
-  name: string;
-  roles: Role[];
-  allowed_application_ids?: string[];
-}
+export type Session = z.infer<typeof storedSession>;
 
-export interface Session {
-  token: string | null;
-  user: SessionUser | null;
-}
+/**
+ * anonymous: nobody signed in. active: requests carry the token.
+ * expired: the server rejected the token mid-session; the page stays mounted
+ * (unsaved input survives) and a dialog asks the same user to sign in again.
+ */
+export type SessionState =
+  | { kind: "anonymous" }
+  | { kind: "active"; session: Session }
+  | { kind: "expired"; userId: string };
 
-const STORAGE_KEY = "ohmyrasp.console.session";
-const EVENT = "ohmyrasp.session.changed";
+type Listener = (next: SessionState, previous: SessionState) => void;
 
-function read(): Session {
+const storageKey = "ohmyrasp.session";
+const listeners = new Set<Listener>();
+
+function load(): SessionState {
+  const raw = readStored(storageKey);
+  if (!raw) return { kind: "anonymous" };
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { token: null, user: null };
-    return JSON.parse(raw) as Session;
+    const parsed = storedSession.safeParse(JSON.parse(raw));
+    if (parsed.success && Date.parse(parsed.data.expiresAt) > Date.now()) {
+      return { kind: "active", session: parsed.data };
+    }
   } catch {
-    return { token: null, user: null };
+    // Unreadable value: treated as signed out and overwritten on next sign-in.
+  }
+  return { kind: "anonymous" };
+}
+
+let state: SessionState = load();
+
+function set(next: SessionState, persist: boolean) {
+  const previous = state;
+  state = next;
+  if (persist) writeStored(storageKey, next.kind === "active" ? JSON.stringify(next.session) : null);
+  for (const listener of listeners) listener(next, previous);
+}
+
+// Another tab signed in or out: follow it, so every tab acts as the same user.
+window.addEventListener("storage", (event) => {
+  if (event.key !== storageKey) return;
+  const next = load();
+  if (next.kind === "anonymous" && state.kind === "expired") return;
+  set(next, false);
+});
+
+export function sessionState(): SessionState {
+  return state;
+}
+
+export function sessionToken(): string | undefined {
+  return state.kind === "active" ? state.session.token : undefined;
+}
+
+export function sessionUserId(value: SessionState = state): string | undefined {
+  if (value.kind === "active") return value.session.userId;
+  if (value.kind === "expired") return value.userId;
+  return undefined;
+}
+
+export function beginSession(session: Session): void {
+  set({ kind: "active", session }, true);
+}
+
+/** Expire only if `token` is still the current one; a late 401 from an old token must not end a newer session. */
+export function expireSession(token: string): void {
+  if (state.kind === "active" && state.session.token === token) {
+    set({ kind: "expired", userId: state.session.userId }, true);
   }
 }
 
-let current: Session = read();
-
-const listeners = new Set<() => void>();
-
-function emit() {
-  for (const l of listeners) l();
-  window.dispatchEvent(new Event(EVENT));
+export function endSession(): void {
+  set({ kind: "anonymous" }, true);
 }
 
-export function currentSession(): Session {
-  return current;
+export function subscribeSession(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
-export function saveSession(session: Session): void {
-  current = session;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-  emit();
-}
-
-export function clearSession(): void {
-  current = { token: null, user: null };
-  localStorage.removeItem(STORAGE_KEY);
-  emit();
-}
-
-export function clearSessionIfTokenMatches(expectedToken: string | null): boolean {
-  if (!expectedToken) return false;
-  const stored = read();
-  if (stored.token !== expectedToken) {
-    if (stored.token !== current.token) {
-      current = stored;
-      emit();
-    }
-    return false;
-  }
-  clearSession();
-  return true;
-}
-
-export function authToken(): string | null {
-  return current.token;
-}
-
-export function hasRole(...roles: Role[]): boolean {
-  const owned = new Set(current.user?.roles ?? []);
-  return roles.some((r) => owned.has(r));
-}
-
-export const isAdmin = () => hasRole("admin");
-
-export const isPrivileged = () => hasRole("admin", "security_engineer");
-
-// Keep tabs in sync on sign-in, sign-out, or storage clear.
-if (typeof window !== "undefined") {
-  window.addEventListener("storage", (e) => {
-    if (e.key === STORAGE_KEY || e.key === null) {
-      current = read();
-      for (const l of listeners) l();
-    }
-  });
-}
-
-function subscribe(cb: () => void): () => void {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
-}
-
-/** React hook returning the live session. */
-export function useSession(): Session {
-  return useSyncExternalStore(subscribe, currentSession, currentSession);
+export function useSession(): SessionState {
+  return useSyncExternalStore(subscribeSession, sessionState);
 }

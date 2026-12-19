@@ -1,0 +1,8 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { softwareSearch } from "@/features/software/search";
+import { SoftwarePage } from "@/features/software/software-page";
+
+export const Route = createFileRoute("/_app/apps/$appId/software")({
+  validateSearch: softwareSearch,
+  component: SoftwarePage,
+});

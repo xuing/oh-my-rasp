@@ -1,0 +1,67 @@
+import { Check, Copy } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useI18n } from "@/i18n";
+import { cn } from "@/lib/cn";
+import { Button } from "./button";
+import { Tooltip } from "./controls";
+
+export function CopyButton({ value, label, className }: { value: string; label?: string; className?: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Tooltip content={copied ? t.common.copied : (label ?? t.common.copy)}>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className={cn("text-fg-subtle", className)}
+        aria-label={label ?? t.common.copy}
+        onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}
+      >
+        {copied ? <Check className="text-accent-text" /> : <Copy />}
+      </Button>
+    </Tooltip>
+  );
+}
+
+/** One line, cut with an ellipsis, full text on hover. Keeps long names from widening tables. */
+export function Truncate({ children, title, className }: { children: ReactNode; title?: string; className?: string }) {
+  const text = title ?? (typeof children === "string" ? children : undefined);
+  return (
+    <Tooltip content={text}>
+      <span className={cn("block min-w-0 truncate", className)}>{children}</span>
+    </Tooltip>
+  );
+}
+
+/** An identifier in mono, truncated in the middle-free way (end ellipsis) with copy. */
+export function Identifier({ value, className, copy = true }: { value: string; className?: string; copy?: boolean }) {
+  return (
+    <span className={cn("inline-flex max-w-full min-w-0 items-center gap-0.5", className)}>
+      <Truncate className="font-mono text-xs text-fg-muted">{value}</Truncate>
+      {copy ? <CopyButton value={value} className="size-6 shrink-0 [&_svg]:size-3.5" /> : null}
+    </span>
+  );
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return (
+    <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border-strong bg-surface-2 px-1 font-sans text-[0.6875rem] font-medium text-fg-muted">
+      {children}
+    </kbd>
+  );
+}
+
+/** A code or payload block with a copy button; wraps long lines instead of widening the page. */
+export function CodeBlock({ value, className }: { value: string; className?: string }) {
+  return (
+    <div className={cn("group relative rounded-lg border border-border bg-surface-2", className)}>
+      <pre className="max-h-96 overflow-auto p-3 pr-10 font-mono text-xs leading-5 break-all whitespace-pre-wrap text-fg">{value}</pre>
+      <CopyButton value={value} className="absolute top-1.5 right-1.5" />
+    </div>
+  );
+}

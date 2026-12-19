@@ -8,7 +8,7 @@ RUN npm run build
 
 FROM nginx:1.31.11-alpine-slim
 RUN apk upgrade --no-cache
-LABEL org.opencontainers.image.title="OhMyRasp Sentinel Console" \
+LABEL org.opencontainers.image.title="OhMyRASP Console" \
       org.opencontainers.image.description="Application-centric RASP control console"
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/dist /usr/share/nginx/html

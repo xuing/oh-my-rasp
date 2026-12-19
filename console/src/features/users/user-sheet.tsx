@@ -1,0 +1,278 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
+import { KeyRound, Trash2, UserCheck, UserX } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import { type Control, Controller, useForm, useWatch } from "react-hook-form";
+import { z } from "zod";
+import { errorMessage } from "@/api/errors";
+import { createUserMutation, deleteUserMutation, updateUserMutation } from "@/api/gen/@tanstack/react-query.gen";
+import type { Role, User, UserPatch } from "@/api/gen/types.gen";
+import { zRole } from "@/api/gen/zod.gen";
+import { invalidateOperations } from "@/api/invalidate";
+import { useApplications, useMe } from "@/api/me";
+import { useAction } from "@/api/use-action";
+import { useI18n } from "@/i18n";
+import type { Catalog } from "@/i18n/catalog";
+import { applyFieldErrors } from "@/lib/form";
+import { passwordSchema } from "@/lib/password";
+import { nameSchema } from "@/lib/text-schemas";
+import { Button } from "@/ui/button";
+import { Checkbox } from "@/ui/controls";
+import { ConfirmDialog } from "@/ui/dialog";
+import { useDiscardGuard } from "@/ui/discard-guard";
+import { Field } from "@/ui/field";
+import { Input } from "@/ui/input";
+import { Segmented } from "@/ui/segmented";
+import { Sheet } from "@/ui/sheet";
+import { Notice } from "@/ui/states";
+import { toast } from "@/ui/toaster";
+import { ResetPasswordDialog } from "./reset-password-dialog";
+import { primaryRole, roles, userQueries } from "./roles";
+
+const lastAdmin = (t: Catalog) => ({ conflict: t.users.lastAdmin });
+
+function schemaFor(t: Catalog, creating: boolean) {
+  return z.object({
+    name: nameSchema(t, 120),
+    email: creating ? z.email(t.errors.field.invalid_format).max(254, t.validation.atMost(254)) : z.string(),
+    password: creating ? passwordSchema(t) : z.string(),
+    role: zRole,
+    mode: z.enum(["all", "selected"]),
+    application_ids: z.array(z.string()),
+  });
+}
+
+type FormValues = z.infer<ReturnType<typeof schemaFor>>;
+
+/** Add a user, or read and change one. The caller's own row edits only the name: the server refuses the rest. */
+export function UserSheet({ open, user, onClose }: { open: boolean; user: User | undefined; onClose: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={user?.name ?? t.users.addUser} description={user?.email}>
+      {open ? <UserForm user={user} onClose={onClose} /> : null}
+    </Sheet>
+  );
+}
+
+function UserForm({ user, onClose }: { user: User | undefined; onClose: () => void }) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const { user: me, can } = useMe();
+  const applications = useApplications();
+  const manage = can("users:manage");
+  const self = user?.id === me.id;
+  const schema = useMemo(() => schemaFor(t, !user), [t, user]);
+  const known = new Set(applications.map((app) => app.id));
+  const form = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      name: user?.name ?? "",
+      email: user?.email ?? "",
+      password: "",
+      role: user ? primaryRole(user) : "viewer",
+      mode: user?.access.mode ?? "selected",
+      application_ids: user?.access.application_ids.filter((id) => known.has(id)) ?? [],
+    },
+  });
+  const { errors, isDirty, dirtyFields } = form.formState;
+  const role = useWatch({ control: form.control, name: "role" });
+  const [dialog, setDialog] = useState<"reset" | "disable" | "delete" | null>(null);
+
+  const finish = (message: string) => {
+    toast.success(message);
+    void invalidateOperations(queryClient, userQueries);
+    form.reset(form.getValues());
+    onClose();
+  };
+  const create = useAction({ ...createUserMutation(), onSuccess: (saved) => finish(t.users.created(saved.name)), onError: (error) => applyFieldErrors(form, error, t) });
+  const update = useAction({ ...updateUserMutation(), onSuccess: (saved) => finish(t.users.saved(saved.name)), onError: (error) => applyFieldErrors(form, error, t) });
+  const status = useAction({ ...updateUserMutation(), onSuccess: (saved) => finish(saved.disabled_at ? t.users.disabledToast(saved.name) : t.users.enabledToast(saved.name)) });
+  const remove = useAction({ ...deleteUserMutation(), onSuccess: () => user && finish(t.users.deletedToast(user.name)) });
+  const saving = create.isPending || update.isPending;
+  const failed = create.error ?? update.error;
+  const guard = useDiscardGuard(isDirty && !saving);
+
+  const submit = form.handleSubmit((values) => {
+    const access = values.role === "admin" ? { mode: "all" as const, application_ids: [] } : { mode: values.mode, application_ids: values.mode === "all" ? [] : values.application_ids };
+    if (!user) {
+      create.run({ body: { name: values.name, email: values.email, password: values.password, roles: [values.role], access } });
+      return;
+    }
+    const patch: UserPatch = {};
+    if (dirtyFields.name) patch.name = values.name;
+    if (dirtyFields.role) patch.roles = [values.role];
+    if (values.role !== "admin" && (dirtyFields.role || dirtyFields.mode || dirtyFields.application_ids)) patch.access = access;
+    update.run({ path: { userID: user.id }, body: patch });
+  });
+
+  return (
+    <form onSubmit={(event) => void submit(event)} noValidate className="flex min-h-full flex-col">
+      <fieldset disabled={!manage} className="grid min-w-0 gap-5 p-5">
+        {self ? <Notice>{t.users.selfLocked}</Notice> : null}
+        <Field label={t.users.nameLabel} error={errors.name?.message}>
+          {(props) => <Input {...props} {...form.register("name")} autoComplete="off" />}
+        </Field>
+        {user ? null : (
+          <>
+            <Field label={t.users.emailLabel} error={errors.email?.message}>
+              {(props) => <Input {...props} {...form.register("email")} type="email" autoComplete="off" spellCheck={false} />}
+            </Field>
+            <Field label={t.users.initialPassword} hint={t.shell.passwordHint} error={errors.password?.message}>
+              {(props) => <Input {...props} {...form.register("password")} type="password" autoComplete="new-password" />}
+            </Field>
+          </>
+        )}
+        <fieldset disabled={self} className="grid gap-5">
+          <RolePicker control={form.control} />
+          {role === "admin" ? (
+            <div className="grid gap-1.5">
+              <p className="text-sm font-medium">{t.users.access}</p>
+              <p className="text-sm text-fg-muted">{t.users.adminsSeeAll}</p>
+            </div>
+          ) : (
+            <AccessPicker control={form.control} />
+          )}
+        </fieldset>
+      </fieldset>
+      {manage ? (
+        <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-2 border-t bg-surface px-5 py-3">
+          {user && !self ? (
+            <span className="flex flex-wrap gap-1">
+              <Button variant="ghost" onClick={() => setDialog("reset")}>
+                <KeyRound />
+                {t.users.resetPassword}
+              </Button>
+              {user.disabled_at ? (
+                <Button variant="ghost" pending={status.isPending} onClick={() => status.run({ path: { userID: user.id }, body: { disabled: false } })}>
+                  <UserCheck />
+                  {t.users.enable}
+                </Button>
+              ) : (
+                <Button variant="ghost" onClick={() => setDialog("disable")}>
+                  <UserX />
+                  {t.users.disable}
+                </Button>
+              )}
+              <Button variant="ghost" className="text-danger-text" onClick={() => setDialog("delete")}>
+                <Trash2 />
+                {t.users.deleteUser}
+              </Button>
+            </span>
+          ) : null}
+          {failed && !Object.keys(errors).length ? <span className="text-sm text-danger-text">{errorMessage(failed, t, lastAdmin(t))}</span> : null}
+          {status.isError ? <span className="text-sm text-danger-text">{errorMessage(status.error, t, lastAdmin(t))}</span> : null}
+          <span className="ml-auto flex gap-2">
+            <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" variant="primary" pending={saving} disabled={Boolean(user) && !isDirty}>
+              {user ? t.common.saveChanges : t.users.addUser}
+            </Button>
+          </span>
+        </div>
+      ) : null}
+      {guard.dialog}
+      {user ? (
+        <>
+          <ResetPasswordDialog user={user} open={dialog === "reset"} onOpenChange={(open) => setDialog(open ? "reset" : null)} />
+          <ConfirmDialog
+            open={dialog === "disable"}
+            onOpenChange={(open) => setDialog(open ? "disable" : null)}
+            title={t.users.disableTitle(user.name)}
+            description={t.users.disableBody}
+            confirmLabel={t.users.disable}
+            errors={lastAdmin(t)}
+            onConfirm={() => status.mutateAsync({ path: { userID: user.id }, body: { disabled: true } })}
+          />
+          <ConfirmDialog
+            open={dialog === "delete"}
+            onOpenChange={(open) => setDialog(open ? "delete" : null)}
+            title={t.users.deleteTitle(user.name)}
+            description={t.users.deleteBody}
+            confirmLabel={t.users.deleteUser}
+            errors={lastAdmin(t)}
+            onConfirm={() => remove.mutateAsync({ path: { userID: user.id } })}
+          />
+        </>
+      ) : null}
+    </form>
+  );
+}
+
+function RolePicker({ control }: { control: Control<FormValues> }) {
+  const { t } = useI18n();
+  const name = useId();
+  return (
+    <Controller
+      control={control}
+      name="role"
+      render={({ field }) => (
+        <fieldset className="grid gap-2">
+          <legend className="mb-1.5 text-sm font-medium">{t.users.role}</legend>
+          {roles.map((role: Role) => (
+            <label
+              key={role}
+              className="flex cursor-pointer items-start gap-3 rounded-md border p-3 has-checked:border-accent has-checked:bg-accent-soft has-disabled:cursor-default has-disabled:opacity-60"
+            >
+              <input type="radio" name={name} value={role} checked={field.value === role} onChange={() => field.onChange(role)} onBlur={field.onBlur} className="mt-0.5 accent-accent" />
+              <span className="grid gap-0.5">
+                <span className="text-sm font-medium">{t.users.roles[role]}</span>
+                <span className="text-xs text-fg-muted">{t.users.roleHints[role]}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+    />
+  );
+}
+
+function AccessPicker({ control }: { control: Control<FormValues> }) {
+  const { t } = useI18n();
+  const applications = useApplications();
+  const mode = useWatch({ control, name: "mode" });
+  return (
+    <div className="grid gap-2">
+      <p className="text-sm font-medium">{t.users.access}</p>
+      <Controller
+        control={control}
+        name="mode"
+        render={({ field }) => (
+          <Segmented
+            label={t.users.access}
+            value={field.value}
+            onValueChange={field.onChange}
+            options={[
+              { value: "all", label: t.users.accessModes.all },
+              { value: "selected", label: t.users.accessModes.selected },
+            ]}
+          />
+        )}
+      />
+      {mode === "selected" ? (
+        <Controller
+          control={control}
+          name="application_ids"
+          render={({ field }) => (
+            <div className="grid gap-1">
+              <ul className="grid max-h-64 gap-0.5 overflow-y-auto rounded-md border p-1">
+                {applications.map((app) => (
+                  <li key={app.id}>
+                    <label className="flex cursor-pointer items-center gap-2.5 rounded px-2 py-1.5 text-sm hover:bg-surface-2">
+                      <Checkbox
+                        checked={field.value.includes(app.id)}
+                        onCheckedChange={(checked) => field.onChange(checked ? [...field.value, app.id] : field.value.filter((id) => id !== app.id))}
+                      />
+                      <span className="truncate">{app.name}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              {field.value.length === 0 ? <p className="text-xs text-fg-subtle">{t.users.noneSelected}</p> : null}
+            </div>
+          )}
+        />
+      ) : null}
+    </div>
+  );
+}

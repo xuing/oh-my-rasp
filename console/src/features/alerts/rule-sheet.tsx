@@ -1,0 +1,337 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus, Send, Trash2, X } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
+import { toast } from "@/ui/toaster";
+import { z } from "zod";
+import { errorMessage } from "@/api/errors";
+import { createAlertRuleMutation, deleteAlertRuleMutation, testAlertTargetMutation, updateAlertRuleMutation } from "@/api/gen/@tanstack/react-query.gen";
+import type { AlertCondition, AlertRule, AlertRulePatch } from "@/api/gen/types.gen";
+import { zAlertConditionField, zAlertEventType, zVulnerabilitySeverity } from "@/api/gen/zod.gen";
+import { invalidateOperations } from "@/api/invalidate";
+import { useApplications, useMe } from "@/api/me";
+import { useAction } from "@/api/use-action";
+import { useI18n } from "@/i18n";
+import type { Catalog } from "@/i18n/catalog";
+import { applyFieldErrors } from "@/lib/form";
+import { nameSchema, textSchema } from "@/lib/text-schemas";
+import { Button } from "@/ui/button";
+import { Switch } from "@/ui/controls";
+import { ConfirmDialog } from "@/ui/dialog";
+import { useDiscardGuard } from "@/ui/discard-guard";
+import { Field } from "@/ui/field";
+import { Input, Textarea } from "@/ui/input";
+import { Select } from "@/ui/select";
+import { Sheet } from "@/ui/sheet";
+import { Notice } from "@/ui/states";
+import { CodeBlock } from "@/ui/text";
+import { blankCondition, eventTypes, operatorOptions, valuesFor, withField } from "./conditions";
+import { alertQueries, conditionValueLabel, eventTypeLabel, scopeLabel } from "./presentation";
+
+const organization = "*";
+
+const isHttpUrl = (value: string) => {
+  try {
+    return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+};
+
+function schemaFor(t: Catalog) {
+  return z.object({
+    name: nameSchema(t, 120),
+    description: textSchema(t, 500),
+    scope: z.string(),
+    enabled: z.boolean(),
+    event_type: zAlertEventType,
+    severity: zVulnerabilitySeverity,
+    conditions: z
+      .array(
+        z.object({
+          field: zAlertConditionField,
+          operator: z.custom<AlertCondition["operator"]>(),
+          value: z
+            .string()
+            .trim()
+            .min(1, t.errors.field.required)
+            .max(200, t.validation.atMost(200))
+            .refine((value) => !value.includes("&&"), t.errors.field.invalid_format),
+        }),
+      )
+      .max(16, t.validation.atMost(16)),
+    target: z.string().trim().min(1, t.errors.field.required).max(2048, t.validation.atMost(2048)).refine(isHttpUrl, t.errors.field.invalid_format),
+  });
+}
+
+type FormValues = z.infer<ReturnType<typeof schemaFor>>;
+
+function toForm(rule: AlertRule | undefined, defaultScope: string): FormValues {
+  return {
+    name: rule?.name ?? "",
+    description: rule?.description ?? "",
+    scope: rule ? (rule.application_id ?? organization) : defaultScope,
+    enabled: rule?.enabled ?? true,
+    event_type: rule?.event_type ?? "attack",
+    severity: rule?.severity ?? "high",
+    conditions: rule && !rule.condition_error ? rule.conditions : rule ? [] : [blankCondition("severity")],
+    target: rule && !rule.target_error ? rule.target : "",
+  };
+}
+
+/** Create a rule, or read and edit one. Readers see the same form, disabled. */
+export function RuleSheet({ open, rule, onClose }: { open: boolean; rule: AlertRule | undefined; onClose: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={rule?.name ?? t.alerts.newRule} description={rule ? t.alerts.editRule : undefined}>
+      {open ? <RuleForm rule={rule} onClose={onClose} /> : null}
+    </Sheet>
+  );
+}
+
+function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () => void }) {
+  const { t, fmt } = useI18n();
+  const queryClient = useQueryClient();
+  const { user, can } = useMe();
+  const applications = useApplications();
+  const manage = can("alert_rules:manage");
+  const everyApp = user.access.mode === "all";
+  const schema = useMemo(() => schemaFor(t), [t]);
+  const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: toForm(rule, everyApp ? organization : (applications[0]?.id ?? organization)) });
+  const { errors, isDirty } = form.formState;
+  const conditions = useFieldArray({ control: form.control, name: "conditions" });
+  const [target, scope] = useWatch({ control: form.control, name: ["target", "scope"] });
+  const [deleting, setDeleting] = useState(false);
+  const guard = useDiscardGuard(isDirty);
+  const enabledId = useId();
+
+  const done = (message: string) => {
+    toast.success(message);
+    void invalidateOperations(queryClient, alertQueries);
+    form.reset(form.getValues());
+    onClose();
+  };
+  const create = useAction({ ...createAlertRuleMutation(), onSuccess: (saved) => done(t.alerts.created(saved.name)), onError: (error) => applyFieldErrors(form, error, t) });
+  const update = useAction({ ...updateAlertRuleMutation(), onSuccess: (saved) => done(t.alerts.saved(saved.name)), onError: (error) => applyFieldErrors(form, error, t) });
+  const remove = useAction({ ...deleteAlertRuleMutation() });
+  const test = useAction({ ...testAlertTargetMutation() });
+  const saving = create.isPending || update.isPending;
+  const failed = create.error ?? update.error;
+
+  const submit = form.handleSubmit((values) => {
+    const { scope: chosen, description, ...rest } = values;
+    if (!rule) {
+      create.run({ body: { ...rest, description: description || undefined, application_id: chosen === organization ? undefined : chosen } });
+      return;
+    }
+    const dirty = form.formState.dirtyFields;
+    const patch: AlertRulePatch = {};
+    if (dirty.name) patch.name = values.name;
+    if (dirty.description) patch.description = values.description;
+    if (dirty.enabled) patch.enabled = values.enabled;
+    if (dirty.event_type) patch.event_type = values.event_type;
+    if (dirty.severity) patch.severity = values.severity;
+    if (dirty.conditions || rule.condition_error) patch.conditions = values.conditions;
+    if (dirty.target || rule.target_error) patch.target = values.target;
+    update.run({ path: { alertRuleID: rule.id }, body: patch });
+  });
+
+  const scopeOptions = [
+    ...(everyApp ? [{ value: organization, label: t.alerts.organizationWide }] : []),
+    ...applications.map((app) => ({ value: app.id, label: app.name })),
+  ];
+
+  return (
+    <form onSubmit={(event) => void submit(event)} noValidate className="flex min-h-full flex-col">
+      <fieldset disabled={!manage} className="grid min-w-0 gap-5 p-5">
+        {rule?.condition_error ? (
+          <Notice tone="warn" title={t.alerts.conditionError}>
+            {rule.raw_condition ? <CodeBlock value={rule.raw_condition} className="mt-2" /> : null}
+          </Notice>
+        ) : null}
+        {rule?.target_error ? <Notice tone="warn">{t.alerts.targetError}</Notice> : null}
+        <Field label={t.alerts.nameLabel} error={errors.name?.message}>
+          {(props) => <Input {...props} {...form.register("name")} autoComplete="off" />}
+        </Field>
+        <Field label={t.alerts.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
+          {(props) => <Textarea {...props} {...form.register("description")} rows={2} />}
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t.alerts.scope}>
+            {(props) =>
+              rule ? (
+                <p id={props.id} className="py-2 text-sm">
+                  {scopeLabel(t, applications, rule)}
+                </p>
+              ) : (
+                <Controller
+                  control={form.control}
+                  name="scope"
+                  render={({ field }) => <Select {...props} value={field.value} onValueChange={field.onChange} options={scopeOptions} />}
+                />
+              )
+            }
+          </Field>
+          <Field label={t.alerts.eventType}>
+            {(props) => (
+              <Controller
+                control={form.control}
+                name="event_type"
+                render={({ field }) => (
+                  <Select {...props} value={field.value} onValueChange={field.onChange} options={eventTypes.map((type) => ({ value: type, label: eventTypeLabel(t, type) }))} />
+                )}
+              />
+            )}
+          </Field>
+        </div>
+        <fieldset className="grid gap-2">
+          <legend className="text-sm font-medium">{t.alerts.conditions}</legend>
+          <p className="text-xs text-fg-subtle">{conditions.fields.length ? t.alerts.conditionsHint : t.alerts.everyEvent}</p>
+          <ul className="grid gap-2">
+            {conditions.fields.map((item, index) => (
+              <ConditionRow key={item.id} index={index} control={form.control} error={errors.conditions?.[index]?.value?.message} onRemove={() => conditions.remove(index)} onField={(field) => conditions.update(index, withField(form.getValues(`conditions.${index}`), field))} />
+            ))}
+          </ul>
+          {errors.conditions?.message ? <p className="text-xs text-danger-text">{errors.conditions.message}</p> : null}
+          <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => conditions.append(blankCondition("hook"))} disabled={conditions.fields.length >= 16}>
+            <Plus />
+            {t.alerts.addCondition}
+          </Button>
+        </fieldset>
+        <Field label={t.alerts.label} hint={t.alerts.labelHint}>
+          {(props) => (
+            <Controller
+              control={form.control}
+              name="severity"
+              render={({ field }) => (
+                <Select {...props} value={field.value} onValueChange={field.onChange} options={zVulnerabilitySeverity.options.map((severity) => ({ value: severity, label: t.events.severity[severity] }))} className="sm:w-48" />
+              )}
+            />
+          )}
+        </Field>
+        <Field label={t.alerts.target} hint={t.alerts.targetHint} error={errors.target?.message}>
+          {(props) => (
+            <div className="flex gap-2">
+              <Input {...props} {...form.register("target")} type="url" inputMode="url" spellCheck={false} className="min-w-0 flex-1 font-mono text-[13px]" />
+              <Button
+                onClick={() => test.run({ body: { target: target.trim(), application_id: scope === organization ? undefined : scope } })}
+                disabled={!isHttpUrl(target.trim())}
+                pending={test.isPending}
+              >
+                <Send />
+                {t.alerts.sendTest}
+              </Button>
+            </div>
+          )}
+        </Field>
+        {test.data ? (
+          <Notice tone={test.data.delivered ? "accent" : "danger"}>
+            {test.data.delivered
+              ? t.alerts.testDelivered(String(test.data.status_code ?? "—"), `${fmt.number(test.data.duration_ms)} ms`)
+              : t.alerts.testFailed(test.data.error ?? (test.data.status_code ? `HTTP ${test.data.status_code}` : "—"))}
+          </Notice>
+        ) : test.isError ? (
+          <Notice tone="danger">{errorMessage(test.error, t)}</Notice>
+        ) : null}
+        <Controller
+          control={form.control}
+          name="enabled"
+          render={({ field }) => (
+            <div className="flex items-center gap-3">
+              <Switch id={enabledId} checked={field.value} onCheckedChange={field.onChange} />
+              <label htmlFor={enabledId} className="text-sm font-medium">
+                {field.value ? t.alerts.enabled : t.alerts.paused}
+              </label>
+            </div>
+          )}
+        />
+      </fieldset>
+      {manage ? (
+        <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-2 border-t bg-surface px-5 py-3">
+          {rule ? (
+            <Button variant="ghost" className="text-danger-text" onClick={() => setDeleting(true)}>
+              <Trash2 />
+              {t.alerts.deleteRule}
+            </Button>
+          ) : null}
+          {failed && !Object.keys(errors).length ? <span className="text-sm text-danger-text">{errorMessage(failed, t)}</span> : null}
+          <span className="ml-auto flex gap-2">
+            <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" variant="primary" pending={saving} disabled={Boolean(rule) && !isDirty && !rule?.condition_error && !rule?.target_error}>
+              {rule ? t.common.saveChanges : t.alerts.newRule}
+            </Button>
+          </span>
+        </div>
+      ) : null}
+      {guard.dialog}
+      {rule ? (
+        <ConfirmDialog
+          open={deleting}
+          onOpenChange={setDeleting}
+          title={t.alerts.deleteTitle(rule.name)}
+          description={t.alerts.deleteBody}
+          confirmLabel={t.alerts.deleteRule}
+          onConfirm={async () => {
+            await remove.mutateAsync({ path: { alertRuleID: rule.id } });
+            done(t.alerts.deleted(rule.name));
+          }}
+        />
+      ) : null}
+    </form>
+  );
+}
+
+function ConditionRow({
+  index,
+  control,
+  error,
+  onRemove,
+  onField,
+}: {
+  index: number;
+  control: ReturnType<typeof useForm<FormValues>>["control"];
+  error: string | undefined;
+  onRemove: () => void;
+  onField: (field: AlertCondition["field"]) => void;
+}) {
+  const { t } = useI18n();
+  const condition = useWatch({ control, name: `conditions.${index}` });
+  const values = valuesFor[condition.field];
+  return (
+    <li className="grid gap-1">
+      <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,10rem)_minmax(0,1fr)_auto] items-start gap-2">
+        <Select
+          aria-label={t.alerts.conditionField[condition.field]}
+          value={condition.field}
+          onValueChange={onField}
+          options={zAlertConditionField.options.map((field) => ({ value: field, label: t.alerts.conditionField[field] }))}
+        />
+        <Controller
+          control={control}
+          name={`conditions.${index}.operator`}
+          render={({ field }) => (
+            <Select aria-label={t.alerts.operators[field.value]} value={field.value} onValueChange={field.onChange} options={operatorOptions(condition).map((operator) => ({ value: operator, label: t.alerts.operators[operator] }))} />
+          )}
+        />
+        <Controller
+          control={control}
+          name={`conditions.${index}.value`}
+          render={({ field }) =>
+            values ? (
+              <Select aria-label={t.alerts.conditionValue} value={field.value} onValueChange={field.onChange} options={values.map((value) => ({ value, label: conditionValueLabel(t, condition.field, value) }))} />
+            ) : (
+              <Input aria-label={t.alerts.conditionValue} aria-invalid={error ? true : undefined} {...field} spellCheck={false} className="font-mono text-[13px]" />
+            )
+          }
+        />
+        <Button size="icon" variant="ghost" onClick={onRemove} aria-label={t.alerts.removeCondition}>
+          <X />
+        </Button>
+      </div>
+      {error ? <p className="text-xs text-danger-text">{error}</p> : null}
+    </li>
+  );
+}

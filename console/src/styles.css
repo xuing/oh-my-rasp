@@ -1,281 +1,159 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-/* ============================================================
-   Sentinel design system — an obsidian instrument deck.
-   Tailwind v4 CSS-first config. Tokens below generate utilities
-   (bg-panel, text-muted, border-hairline, text-signal, …).
-   ============================================================ */
-@theme {
-  /* Base surfaces — layered graphite, darkest first */
-  --color-void: #06070a;
-  --color-obsidian: #090b10;
-  --color-panel: #0f1219;
-  --color-raised: #151922;
-  --color-hairline: #212733;
-  --color-hairline-bright: #343d4e;
+@custom-variant dark (&:where(.dark, .dark *));
 
-  /* Text */
-  --color-ink: #e2e8f0;
-  --color-muted: #94a0b2;
-  --color-faint: #606b7e;
+/*
+  Sentinel design tokens.
 
-  /* Signal accent — active / healthy / primary */
-  --color-signal: #b2f04a;
-  --color-signal-dim: #78a82c;
-  /* Text that sits on a signal-filled surface (stays dark in both themes). */
-  --color-on-signal: #0a0c10;
+  - One neutral scale with a faint cool hue; hierarchy comes from the type
+    scale, weight and spacing, not from uppercase tracking or colour.
+  - Lime is the brand accent. It marks the primary action, focus, the active
+    navigation item and healthy state, and nothing else.
+  - Four severity hues are reserved for severity. Each has a fill for badges
+    and a text colour tuned per theme to stay above 4.5:1.
+  - Every text token passes WCAG AA on --surface and --bg in both themes.
+  - Charts use two roles: --chart-emphasis for the series the story is about
+    (validated: OKLCH L inside the mode's band, >= 3:1 on --surface) and
+    --chart-context for the rest. Severity hues never colour chart marks:
+    critical and high sit too close for a categorical set; labels carry them.
+*/
+:root {
+  --bg: oklch(0.985 0.002 260);
+  --surface: oklch(1 0 0);
+  --surface-2: oklch(0.968 0.003 260);
+  --surface-3: oklch(0.94 0.004 260);
+  --border: oklch(0.918 0.004 260);
+  --border-strong: oklch(0.86 0.006 260);
+  --fg: oklch(0.205 0.012 265);
+  --fg-muted: oklch(0.45 0.014 265);
+  --fg-subtle: oklch(0.54 0.014 265);
 
-  /* Severity scale */
-  --color-critical: #ff5656;
-  --color-high: #fb923c;
-  --color-medium: #facc15;
-  --color-low: #38bdf8;
-  --color-info: #94a3b8;
+  --accent: oklch(0.86 0.2 128);
+  --accent-hover: oklch(0.82 0.2 128);
+  --accent-fg: oklch(0.2 0.03 130);
+  --accent-text: oklch(0.5 0.14 132);
+  --accent-soft: oklch(0.86 0.2 128 / 0.16);
+  --ring: oklch(0.62 0.17 130);
 
-  /* Type */
-  --font-display: "Archivo", system-ui, sans-serif;
-  --font-sans: "Hanken Grotesk", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --critical: oklch(0.6 0.22 25);
+  --critical-text: oklch(0.5 0.2 25);
+  --high: oklch(0.7 0.17 50);
+  --high-text: oklch(0.52 0.15 48);
+  --medium: oklch(0.82 0.15 85);
+  --medium-text: oklch(0.5 0.11 75);
+  --low: oklch(0.66 0.12 245);
+  --low-text: oklch(0.48 0.13 250);
+  --danger: var(--critical);
+  --danger-text: var(--critical-text);
+  --warn: var(--medium);
+  --warn-text: var(--medium-text);
 
-  /* Motion */
-  --animate-fade-rise: fade-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
-  --animate-sweep: sweep 2.4s ease-in-out infinite;
-  --animate-pulse-ring: pulse-ring 2s ease-out infinite;
+  --chart-emphasis: oklch(0.62 0.17 130);
+  --chart-context: oklch(0.8 0.008 260);
+
+  --shadow-color: oklch(0.2 0.02 265 / 0.08);
+  color-scheme: light;
 }
 
-/* ------------------------------------------------------------------
-   Light theme — re-skins the surface/text tokens. Accent + severity
-   colors are shared; only the graphite scale and ink invert. Unlayered
-   so it overrides the @theme defaults whenever <html> has `.light`.
-   ------------------------------------------------------------------ */
-:root.light {
-  --color-void: #eef1f6;
-  --color-obsidian: #ffffff;
-  --color-panel: #ffffff;
-  --color-raised: #f1f4f9;
-  --color-hairline: #dde3ec;
-  --color-hairline-bright: #c2cbd9;
+.dark {
+  --bg: oklch(0.15 0.006 265);
+  --surface: oklch(0.178 0.007 265);
+  --surface-2: oklch(0.205 0.008 265);
+  --surface-3: oklch(0.24 0.009 265);
+  --border: oklch(0.26 0.009 265);
+  --border-strong: oklch(0.33 0.011 265);
+  --fg: oklch(0.94 0.004 265);
+  --fg-muted: oklch(0.74 0.01 265);
+  --fg-subtle: oklch(0.63 0.012 265);
 
-  --color-ink: #131822;
-  --color-muted: #4d5a70;
-  --color-faint: #7c8799;
+  --accent: oklch(0.89 0.19 128);
+  --accent-hover: oklch(0.93 0.17 128);
+  --accent-fg: oklch(0.2 0.03 130);
+  --accent-text: oklch(0.88 0.19 128);
+  --accent-soft: oklch(0.89 0.19 128 / 0.12);
+  --ring: oklch(0.89 0.19 128);
 
-  /* Slightly deepen the lime so it reads on white surfaces. */
-  --color-signal: #6fb600;
-  --color-signal-dim: #5a9400;
+  --critical: oklch(0.66 0.21 25);
+  --critical-text: oklch(0.76 0.15 25);
+  --high: oklch(0.74 0.16 52);
+  --high-text: oklch(0.8 0.13 55);
+  --medium: oklch(0.84 0.14 88);
+  --medium-text: oklch(0.86 0.13 90);
+  --low: oklch(0.7 0.12 245);
+  --low-text: oklch(0.78 0.1 245);
 
-  /* Deepen mid/low severity + info so they keep contrast on light tints. */
-  --color-medium: #b45309;
-  --color-low: #0369a1;
-  --color-info: #5b6675;
+  --chart-emphasis: oklch(0.68 0.18 132);
+  --chart-context: oklch(0.42 0.01 265);
+
+  --shadow-color: oklch(0 0 0 / 0.4);
+  color-scheme: dark;
 }
 
-/* Segmented control in light theme: invert the depth metaphor. The track
-   recedes to the page tone and the selected chip becomes a raised white pill
-   (a light top highlight + soft drop shadow) instead of near-white-on-white
-   with a stray dark top line. Unlayered so it wins over the component layer. */
-:root.light .segmented {
-  background-color: var(--color-void);
-}
-:root.light .segmented-option.is-active {
-  background-color: var(--color-panel);
-  box-shadow:
-    inset 0 1px 0 0 rgb(255 255 255 / 0.85),
-    0 1px 2px 0 color-mix(in oklab, var(--color-hairline-bright) 55%, transparent);
-}
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-ring: var(--ring);
+  --color-chart-emphasis: var(--chart-emphasis);
+  --color-chart-context: var(--chart-context);
+  --color-critical: var(--critical);
+  --color-critical-text: var(--critical-text);
+  --color-high: var(--high);
+  --color-high-text: var(--high-text);
+  --color-medium: var(--medium);
+  --color-medium-text: var(--medium-text);
+  --color-low: var(--low);
+  --color-low-text: var(--low-text);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-warn: var(--warn);
+  --color-warn-text: var(--warn-text);
 
-@keyframes fade-rise {
-  0% {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@keyframes sweep {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(100%);
-  }
-}
-@keyframes pulse-ring {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-signal) 50%, transparent);
-  }
-  70% {
-    box-shadow: 0 0 0 6px transparent;
-  }
-  100% {
-    box-shadow: 0 0 0 0 transparent;
-  }
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, "PingFang SC", "Hiragino Sans", "Noto Sans CJK SC", "Noto Sans CJK JP", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --shadow-pop: 0 8px 24px -6px var(--shadow-color), 0 2px 6px -2px var(--shadow-color);
+  --shadow-raise: 0 1px 2px var(--shadow-color);
 }
 
 @layer base {
-  *,
-  ::before,
-  ::after {
-    border-color: var(--color-hairline);
+  * {
+    @apply border-border;
   }
-
-  html,
-  body,
-  #root {
-    height: 100%;
-  }
-
-  body {
-    margin: 0;
-    background-color: var(--color-void);
-    color: var(--color-ink);
-    font-family: var(--font-sans);
-    -webkit-font-smoothing: antialiased;
+  html {
+    @apply bg-bg text-fg antialiased;
+    font-feature-settings: "cv11", "ss03";
     text-rendering: optimizeLegibility;
   }
-
-  /* Atmospheric backdrop: a faint signal glow at top, a fine grid, grain. */
-  .app-atmosphere::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 0;
-    background:
-      radial-gradient(120% 60% at 78% -10%, color-mix(in oklab, var(--color-signal) 8%, transparent), transparent 60%),
-      radial-gradient(80% 50% at 0% 0%, color-mix(in oklab, var(--color-low) 5%, transparent), transparent 55%);
+  body {
+    @apply min-h-dvh font-sans text-sm leading-5;
   }
-  .app-atmosphere::after {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 0;
-    opacity: 0.35;
-    background-image:
-      linear-gradient(to right, color-mix(in oklab, var(--color-hairline) 55%, transparent) 1px, transparent 1px),
-      linear-gradient(to bottom, color-mix(in oklab, var(--color-hairline) 55%, transparent) 1px, transparent 1px);
-    background-size: 64px 64px;
-    mask-image: radial-gradient(120% 80% at 50% 0%, black, transparent 80%);
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
   }
-
   ::selection {
-    background: color-mix(in oklab, var(--color-signal) 25%, transparent);
-    color: var(--color-ink);
+    @apply bg-accent-soft;
   }
-
-  *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-  *::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  *::-webkit-scrollbar-thumb {
-    background: var(--color-hairline-bright);
-    border-radius: 999px;
-    border: 3px solid var(--color-obsidian);
-  }
-  *::-webkit-scrollbar-thumb:hover {
-    background: var(--color-faint);
-  }
-
-  select option {
-    background: var(--color-panel);
-    color: var(--color-ink);
+  code,
+  kbd,
+  samp,
+  pre {
+    @apply font-mono;
   }
 }
 
-@layer components {
-  /* Uppercase tracked label used throughout the instrument deck. */
-  .eyebrow {
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    line-height: 1rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--color-faint);
-  }
-
-  .panel {
-    border-radius: 0.5rem;
-    border: 1px solid var(--color-hairline);
-    background-color: color-mix(in oklab, var(--color-panel) 85%, transparent);
-    backdrop-filter: blur(6px);
-  }
-
-  .readout {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .display {
-    font-family: var(--font-display);
-    letter-spacing: -0.01em;
-  }
-
-  /* Hairline divider with a faint highlight on top — brushed metal. */
-  .rule-top {
-    box-shadow: inset 0 1px 0 0 color-mix(in oklab, var(--color-hairline-bright) 50%, transparent);
-  }
-
-  .interactive {
-    transition: background-color 0.15s ease;
-  }
-  .interactive:hover {
-    background-color: var(--color-raised);
-  }
-
-  /* Segmented control — recessed track with a raised, brushed-metal chip.
-     Light-theme depth is inverted below so the chip stays the brightest
-     surface instead of becoming white-on-white. */
-  .segmented {
-    display: inline-flex;
-    border-radius: 0.375rem;
-    border: 1px solid var(--color-hairline);
-    background-color: var(--color-obsidian);
-    padding: 0.125rem;
-  }
-  .segmented-option {
-    border-radius: 0.25rem;
-    padding: 0.375rem 0.75rem;
-    font-size: 0.8125rem;
-    line-height: 1.25rem;
-    font-weight: 500;
-    color: var(--color-faint);
-    cursor: pointer;
-    transition: color 0.15s ease, background-color 0.15s ease;
-  }
-  .segmented-option:hover {
-    color: var(--color-muted);
-  }
-  .segmented-option.is-active {
-    color: var(--color-ink);
-    background-color: var(--color-raised);
-    box-shadow: inset 0 1px 0 0 color-mix(in oklab, var(--color-hairline-bright) 50%, transparent);
-  }
-
-  .scanline {
-    position: relative;
-    overflow: hidden;
-  }
-  .scanline::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      100deg,
-      transparent 20%,
-      color-mix(in oklab, var(--color-signal) 8%, transparent) 50%,
-      transparent 80%
-    );
-    transform: translateX(-100%);
-    animation: var(--animate-sweep);
-  }
-}
-
-@utility grain {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+@utility tnum {
+  font-variant-numeric: tabular-nums;
 }

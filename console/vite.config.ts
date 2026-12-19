@@ -1,28 +1,21 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
 
-// The console is served same-origin with the control-plane API. During local
-// development we proxy /api and the health/version endpoints to the Go server
-// (defaults to :18090, override with VITE_API_TARGET).
-const apiTarget = process.env.VITE_API_TARGET ?? "http://localhost:18090";
+// The console is served same-origin with the control-plane API. In development
+// /api is proxied to the Go server (VITE_API_TARGET, default :18090). The dev
+// server listens on loopback; set VITE_HOST=0.0.0.0 to expose it deliberately.
+const apiTarget = process.env.VITE_API_TARGET ?? "http://127.0.0.1:18090";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [tanstackRouter({ target: "react", autoCodeSplitting: true }), react(), tailwindcss()],
+  resolve: { tsconfigPaths: true },
   server: {
-    host: true, // bind 0.0.0.0 for remote access
+    host: process.env.VITE_HOST ?? "127.0.0.1",
     port: 5273,
     strictPort: true,
-    allowedHosts: true, // accept any Host header (remote IP / hostname)
-    proxy: {
-      "/api": { target: apiTarget, changeOrigin: true },
-      "/healthz": { target: apiTarget, changeOrigin: true },
-      "/readyz": { target: apiTarget, changeOrigin: true },
-      "/v1/version": { target: apiTarget, changeOrigin: true },
-      "/metrics": { target: apiTarget, changeOrigin: true }
-    }
+    proxy: { "/api": { target: apiTarget, changeOrigin: true } },
   },
-  build: {
-    target: "es2022"
-  }
+  build: { target: "es2023" },
 });
