@@ -175,23 +175,23 @@ func TestDependencyFiltersAreValidated(t *testing.T) {
 	for _, tc := range []struct {
 		path, want string
 	}{
-		{"/api/v1/dependencies?min_severity=info", "/min_severity:invalid_format"},
-		{"/api/v1/dependencies?min_severity=HIGH", "/min_severity:invalid_format"},
-		{"/api/v1/dependencies/summary?min_severity=%20high", "/min_severity:invalid_format"},
-		{"/api/v1/dependencies/export?min_severity=Critical", "/min_severity:invalid_format"},
+		{"/api/v1/dependencies?min_severity=info", "/min_severity:invalid"},
+		{"/api/v1/dependencies?min_severity=HIGH", "/min_severity:invalid"},
+		{"/api/v1/dependencies/summary?min_severity=%20high", "/min_severity:invalid"},
+		{"/api/v1/dependencies/export?min_severity=Critical", "/min_severity:invalid"},
 		{"/api/v1/dependencies?q=" + strings.Repeat("x", 200) + "%20", "/q:too_long"},
-		{"/api/v1/baseline-findings?severity=CRITICAL", "/severity:invalid_format"},
-		{"/api/v1/baseline-findings?status=FAILED", "/status:invalid_format"},
+		{"/api/v1/baseline-findings?severity=CRITICAL", "/severity:invalid"},
+		{"/api/v1/baseline-findings?status=FAILED", "/status:invalid"},
 		{"/api/v1/baseline-findings?q=" + strings.Repeat("x", 200) + "%20", "/q:too_long"},
 		{"/api/v1/dependencies?limit=0", "/limit:out_of_range"},
 		{"/api/v1/dependencies?limit=501", "/limit:out_of_range"},
 		{"/api/v1/dependencies?offset=-1", "/offset:out_of_range"},
 		{"/api/v1/dependencies?q=" + long, "/q:too_long"},
 		{"/api/v1/dependencies/summary?q=" + long, "/q:too_long"},
-		{"/api/v1/dependencies/export?min_severity=none", "/min_severity:invalid_format"},
+		{"/api/v1/dependencies/export?min_severity=none", "/min_severity:invalid"},
 		{"/api/v1/dependencies?environment_id=env_default", "/application_id:required"},
-		{"/api/v1/baseline-findings?severity=none", "/severity:invalid_format"},
-		{"/api/v1/baseline-findings?status=open", "/status:invalid_format"},
+		{"/api/v1/baseline-findings?severity=none", "/severity:invalid"},
+		{"/api/v1/baseline-findings?status=open", "/status:invalid"},
 		{"/api/v1/baseline-findings?limit=1000", "/limit:out_of_range"},
 	} {
 		if got := fieldPaths(t, c.raw(t, http.MethodGet, tc.path, c.token, nil, nil)); len(got) != 1 || got[0] != tc.want {
