@@ -23,3 +23,7 @@ func TestMemoryStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	storetest.ResourceOwnersByPrimaryKey(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
+	storetest.AccountEmailsHoldNoControlCharacters(t, control.NewMemoryStore(time.Now), "usr_admin")
+}

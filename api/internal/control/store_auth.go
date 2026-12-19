@@ -28,16 +28,24 @@ type OperatorStore interface {
 // response time does not reveal which emails exist.
 const DummyPasswordHash = "$2b$10$/CHaTReo9tJyit919fhz5Octbyggnip1NsNnsJ4DaP.HrFtCb52xq"
 
-// LoginEmail is the email a sign-in looks up, trimmed; ok is false when it
-// cannot name an account. Control characters (NUL included) and invalid UTF-8
-// never can, and Postgres refuses them as text, so a sign-in answers them like
-// an unknown email without looking them up.
+// LoginEmail is the email a sign-in looks up; ok is false when it cannot name
+// an account, and the sign-in then compares the dummy hash without a lookup.
+// Surrounding Unicode whitespace (spaces, tabs, line breaks) is trimmed, as
+// before: a pasted trailing newline still signs in. Any other control
+// character, or U+FFFD, cannot name an account: no stored email holds one
+// (AccountEmail). U+FFFD is also what invalid UTF-8 reads as, here and in the
+// JSON decoder, which substitutes it before the store sees the request, so
+// lossy input never matches an account by accident.
 func LoginEmail(raw string) (email string, ok bool) {
 	email = strings.TrimSpace(raw)
-	if !utf8.ValidString(email) || strings.ContainsFunc(email, unicode.IsControl) {
-		return "", false
-	}
-	return email, true
+	return email, AccountEmail(email)
+}
+
+// AccountEmail reports whether an email can belong to an account: it holds no
+// control character (NUL included) and no U+FFFD. Ranging over invalid UTF-8
+// yields U+FFFD, so such bytes are refused too, and Postgres never sees them.
+func AccountEmail(email string) bool {
+	return !strings.ContainsFunc(email, func(r rune) bool { return unicode.IsControl(r) || r == utf8.RuneError })
 }
 
 func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
@@ -207,6 +215,9 @@ func PrepareUser(input User, password string, now time.Time) (User, string, erro
 	password = strings.TrimSpace(password)
 	if !strings.Contains(input.Email, "@") {
 		return User{}, "", fmt.Errorf("%w: user email is required", ErrInvalid)
+	}
+	if !AccountEmail(input.Email) {
+		return User{}, "", InvalidField("/email", FieldInvalidFormat, "must not contain control characters or U+FFFD")
 	}
 	if len(password) < 8 {
 		return User{}, "", fmt.Errorf("%w: user password must be at least 8 characters", ErrInvalid)

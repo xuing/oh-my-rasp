@@ -78,3 +78,29 @@ func TestDummyPasswordHashCostsWhatARealHashCosts(t *testing.T) {
 		t.Fatalf("comparing against the dummy hash must do the full work and mismatch, got %v", err)
 	}
 }
+
+func TestLoginEmailTrimsWhitespaceAndRefusesWhatNamesNoAccount(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{"analyst@example.test", "analyst@example.test", true},
+		{" analyst@example.test\n", "analyst@example.test", true},
+		{"\tanalyst@example.test\r\n", "analyst@example.test", true},
+		{"\u00a0analyst@example.test\u2028", "analyst@example.test", true},
+		{"analyst@example.test\x00", "", false},
+		{"\x00analyst@example.test", "", false},
+		{"analyst@example.test\x1b", "", false},
+		{"\x7fanalyst@example.test", "", false},
+		{"ana\nlyst@example.test", "", false},
+		{"ana\u0085lyst@example.test", "", false},
+		{"analyst@example.test\ufffd", "", false},
+		{"analyst@example.test\xff", "", false},
+	} {
+		email, ok := LoginEmail(tc.raw)
+		if ok != tc.ok || (ok && email != tc.want) {
+			t.Errorf("LoginEmail(%q) = %q, %v; want %q, %v", tc.raw, email, ok, tc.want, tc.ok)
+		}
+	}
+}

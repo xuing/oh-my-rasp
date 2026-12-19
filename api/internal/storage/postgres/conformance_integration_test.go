@@ -25,3 +25,8 @@ func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.ResourceOwnersByPrimaryKey(t, store, adminID)
 }
+
+func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.AccountEmailsHoldNoControlCharacters(t, store, adminID)
+}
