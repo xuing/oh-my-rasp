@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"iter"
 	"net/http"
 	"strconv"
 	"strings"
@@ -122,6 +123,16 @@ type auditExportResponse struct {
 
 func (e auditExportResponse) VisitExportAuditLogsResponse(w http.ResponseWriter) error {
 	defer e.export.Close()
+	next, stop := iter.Pull2(e.export.Entries())
+	defer stop()
+	// The first result is read before the status line is committed: a store
+	// that opens its snapshot and then fails on the first row can still be
+	// answered with the error envelope. After that a failure can only end
+	// the connection.
+	entry, err, more := next()
+	if err != nil {
+		return err
+	}
 	header := w.Header()
 	header.Set("Content-Type", "text/csv; charset=utf-8")
 	header.Set("Content-Disposition", `attachment; filename="audit-log.csv"`)
@@ -134,19 +145,27 @@ func (e auditExportResponse) VisitExportAuditLogsResponse(w http.ResponseWriter)
 		// way to tell the client the file is incomplete.
 		panic(http.ErrAbortHandler)
 	}
+	flush := func() error {
+		out.Flush()
+		return cmp.Or(out.Error(), body.finish())
+	}
 	if out.Write(auditCSVHeader) != nil {
 		return fail()
 	}
-	for entry, err := range e.export.Entries() {
-		if err != nil {
-			return fail()
-		}
+	for first := true; more; first = false {
 		if out.Write(auditCSVRow(entry)) != nil {
 			return fail()
 		}
+		// The first row goes out at once, so a client of a slow or short
+		// export sees the file begin instead of waiting on a buffer to fill.
+		if first && flush() != nil {
+			return fail()
+		}
+		if entry, err, more = next(); err != nil {
+			return fail()
+		}
 	}
-	out.Flush()
-	if cmp.Or(out.Error(), body.finish()) != nil {
+	if flush() != nil {
 		return fail()
 	}
 	return nil

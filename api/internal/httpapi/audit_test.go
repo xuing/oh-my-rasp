@@ -377,21 +377,24 @@ func TestCSVTextMakesWhatLooksLikeAFormulaText(t *testing.T) {
 // The export holds the newest 10,000 matching entries and says when it left
 // older ones out, before the first byte of the file.
 func TestAuditExportStopsAtTenThousandAndSaysSo(t *testing.T) {
+	// The contract's cap, written out so that changing the constant the
+	// handler uses cannot change what the test expects.
+	const contractCap = 10_000
 	tick := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
 	store := testMemoryStore(func() time.Time { tick = tick.Add(time.Microsecond); return tick })
 	client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	token := client.login(t)
-	for i := range control.AuditExportCap {
+	for i := range contractCap {
 		recordAudit(t, client.store, testAdminID, "bulk.test", fmt.Sprintf("bulk-%05d", i))
 	}
 	exact := client.raw(t, http.MethodGet, "/api/v1/audit-logs/export?action=bulk.test", token, nil, nil)
-	if rows := readCSV(t, exact); len(rows) != control.AuditExportCap+1 || exact.Header().Get("X-Truncated") != "false" {
+	if rows := readCSV(t, exact); len(rows) != contractCap+1 || exact.Header().Get("X-Truncated") != "false" {
 		t.Fatalf("expected exactly the cap, whole, got %d rows truncated %q", len(rows)-1, exact.Header().Get("X-Truncated"))
 	}
 	recordAudit(t, client.store, testAdminID, "bulk.test", "bulk-extra")
 	over := client.raw(t, http.MethodGet, "/api/v1/audit-logs/export?action=bulk.test", token, nil, nil)
 	rows := readCSV(t, over)
-	if len(rows) != control.AuditExportCap+1 || over.Header().Get("X-Truncated") != "true" {
+	if len(rows) != contractCap+1 || over.Header().Get("X-Truncated") != "true" {
 		t.Fatalf("expected the cap and the truncation flag, got %d rows truncated %q", len(rows)-1, over.Header().Get("X-Truncated"))
 	}
 	if rows[1][7] != "bulk-extra" || rows[len(rows)-1][7] != "bulk-00001" {
@@ -407,13 +410,28 @@ func TestAuditExportStopsAtTenThousandAndSaysSo(t *testing.T) {
 // one is produced.
 type scriptedExport struct {
 	entries func(yield func(control.AuditLog, error) bool)
+	// closed is closed when the handler releases the export.
+	closed chan struct{}
+}
+
+func newScriptedExport(entries func(yield func(control.AuditLog, error) bool)) scriptedExport {
+	return scriptedExport{entries: entries, closed: make(chan struct{})}
 }
 
 func (e scriptedExport) Truncated() bool { return false }
 func (e scriptedExport) Entries() iter.Seq2[control.AuditLog, error] {
 	return e.entries
 }
-func (e scriptedExport) Close() error { return nil }
+func (e scriptedExport) Close() error { close(e.closed); return nil }
+
+func (e scriptedExport) assertReleased(t *testing.T, when string) {
+	t.Helper()
+	select {
+	case <-e.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the export was not released %s", when)
+	}
+}
 
 type exportingStore struct {
 	control.Store
@@ -447,7 +465,7 @@ func TestAuditExportStreamsRowsBeforeTheStoreIsDone(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
-	server, token := serveScripted(t, scriptedExport{entries: func(yield func(control.AuditLog, error) bool) {
+	server, token := serveScripted(t, newScriptedExport(func(yield func(control.AuditLog, error) bool) {
 		for i := range 300 {
 			if !yield(scriptedEntry(i), nil) {
 				return
@@ -459,7 +477,7 @@ func TestAuditExportStreamsRowsBeforeTheStoreIsDone(t *testing.T) {
 				return
 			}
 		}
-	}})
+	}))
 	t.Cleanup(unblock) // runs before the server closes, which waits for the handler
 	conn, err := net.Dial("tcp", server.Listener.Addr().String())
 	if err != nil {
@@ -497,14 +515,14 @@ func TestAuditExportStreamsRowsBeforeTheStoreIsDone(t *testing.T) {
 // When the snapshot fails after the status line is sent, the response ends
 // without the chunked terminator, so the client can tell the file is incomplete.
 func TestAuditExportThatFailsMidwayEndsTheResponseBroken(t *testing.T) {
-	server, token := serveScripted(t, scriptedExport{entries: func(yield func(control.AuditLog, error) bool) {
+	server, token := serveScripted(t, newScriptedExport(func(yield func(control.AuditLog, error) bool) {
 		for i := range 400 {
 			if !yield(scriptedEntry(i), nil) {
 				return
 			}
 		}
 		yield(control.AuditLog{}, fmt.Errorf("the snapshot is gone"))
-	}})
+	}))
 	conn, err := net.Dial("tcp", server.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -519,4 +537,148 @@ func TestAuditExportThatFailsMidwayEndsTheResponseBroken(t *testing.T) {
 	if !bytes.Contains(received, []byte("res-00100")) || bytes.HasSuffix(received, []byte("0\r\n\r\n")) {
 		t.Fatalf("expected the rows sent so far and no terminating chunk, got %d bytes ending %q", len(received), received[max(0, len(received)-20):])
 	}
+}
+
+// exportOver requests the export from server with an ordinary Go client that
+// gives up after a while, so a response that never starts fails the test
+// instead of hanging it.
+func exportOver(t *testing.T, server *httptest.Server, token string) (*http.Response, error) {
+	t.Helper()
+	client := *server.Client()
+	client.Timeout = 10 * time.Second
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/audit-logs/export", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	return client.Do(request)
+}
+
+// A store that opens its snapshot and fails on the first row can still be
+// answered like any other failure: the error envelope, with none of the
+// download's headers, because nothing of the file was committed.
+func TestAuditExportThatFailsOnItsFirstRowAnswersTheErrorEnvelope(t *testing.T) {
+	export := newScriptedExport(func(yield func(control.AuditLog, error) bool) {
+		yield(control.AuditLog{}, errors.New("the first row cannot be scanned"))
+	})
+	server, token := serveScripted(t, export)
+	response, err := exportOver(t, server, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusInternalServerError || !strings.Contains(string(body), `"error":"internal_error"`) {
+		t.Fatalf("expected 500 internal_error, got %d %s", response.StatusCode, body)
+	}
+	for _, name := range []string{"Content-Disposition", "X-Truncated"} {
+		if got := response.Header.Get(name); got != "" {
+			t.Errorf("expected no %s on an error, got %q", name, got)
+		}
+	}
+	if got := response.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+		t.Errorf("expected a JSON error, got %q", got)
+	}
+	export.assertReleased(t, "after the first row failed")
+}
+
+// An export with no entries is the header row and nothing else.
+func TestAuditExportOfNothingIsTheHeaderRow(t *testing.T) {
+	export := newScriptedExport(func(func(control.AuditLog, error) bool) {})
+	server, token := serveScripted(t, export)
+	response, err := exportOver(t, server, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	rows, err := csv.NewReader(response.Body).ReadAll()
+	if err != nil || len(rows) != 1 || !slices.Equal(rows[0], auditCSVHeader) || response.Header.Get("X-Truncated") != "false" {
+		t.Fatalf("expected only the header row and X-Truncated false, got %q (%v) %q", rows, err, response.Header.Get("X-Truncated"))
+	}
+	export.assertReleased(t, "after an empty export")
+}
+
+// The first row is flushed as soon as it is written, so a client of a short
+// export that then waits on the store sees the file begin: an ordinary Go
+// client reads the header row and the first row while the producer is still
+// blocked, and the rest after it is released.
+func TestAuditExportDeliversTheFirstRowWhileTheStoreIsStillWorking(t *testing.T) {
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	export := newScriptedExport(func(yield func(control.AuditLog, error) bool) {
+		if !yield(scriptedEntry(0), nil) {
+			return
+		}
+		<-release
+		yield(scriptedEntry(1), nil)
+	})
+	server, token := serveScripted(t, export)
+	t.Cleanup(unblock)
+	response, err := exportOver(t, server, token)
+	if err != nil {
+		t.Fatalf("expected the response to begin while the store was blocked: %v", err)
+	}
+	defer response.Body.Close()
+	prefix := make([]byte, len(strings.Join(auditCSVHeader, ","))+len("\n")+len("aud_00000"))
+	if _, err := io.ReadFull(response.Body, prefix); err != nil || !strings.HasPrefix(string(prefix), "id,created_at,") || !strings.HasSuffix(string(prefix), "aud_00000") {
+		t.Fatalf("expected the header row and the start of the first row, got %q (%v)", prefix, err)
+	}
+	unblock()
+	rest, err := io.ReadAll(response.Body)
+	if err != nil || !strings.Contains(string(rest), "aud_00001") {
+		t.Fatalf("expected the second row after the release, got %q (%v)", rest, err)
+	}
+	export.assertReleased(t, "after the file was complete")
+}
+
+// A failure after the file has begun cannot change the status, so the client
+// of an ordinary Go HTTP client sees the body end short: an error, not a
+// quietly complete-looking file.
+func TestAuditExportThatFailsMidwayIsAnIncompleteBodyToAnOrdinaryClient(t *testing.T) {
+	export := newScriptedExport(func(yield func(control.AuditLog, error) bool) {
+		for i := range 20 {
+			if !yield(scriptedEntry(i), nil) {
+				return
+			}
+		}
+		yield(control.AuditLog{}, errors.New("the snapshot is gone"))
+	})
+	server, token := serveScripted(t, export)
+	response, err := exportOver(t, server, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err == nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected the body to end with an unexpected EOF, got %v after %d bytes", err, len(body))
+	}
+	if !bytes.Contains(body, []byte("aud_00000")) {
+		t.Fatalf("expected the rows sent before the failure, got %q", body)
+	}
+	export.assertReleased(t, "after the snapshot failed")
+}
+
+// A client that stops reading must not hold the snapshot: once its connection
+// is gone the stream stops and the export is released.
+func TestAuditExportIsReleasedWhenTheClientGoesAway(t *testing.T) {
+	export := newScriptedExport(func(yield func(control.AuditLog, error) bool) {
+		for i := 0; ; i++ {
+			if !yield(scriptedEntry(i), nil) {
+				return
+			}
+		}
+	})
+	server, token := serveScripted(t, export)
+	response, err := exportOver(t, server, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(response.Body, make([]byte, 256)); err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	server.CloseClientConnections()
+	export.assertReleased(t, "after the client disconnected")
 }
