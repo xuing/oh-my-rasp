@@ -2626,7 +2626,7 @@ components:
           type: string
           description: "Machine-readable code: invalid_request, invalid_json, invalid_credentials, unauthorized, forbidden, not_found, agent_not_found,\
             \ conflict, rate_limited, login_locked, batch_too_large, internal_error, unavailable, rate_limiter_unavailable, not_implemented (the\
-            \ operation is declared but this server does not serve it yet)."
+            \ operation is declared but this server does not serve it yet), method_not_allowed (a path no operation serves with that method)."
         message: {type: string, description: A sentence for people; never parse it.}
         fields:
           type: array

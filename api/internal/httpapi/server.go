@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -143,89 +144,69 @@ const (
 )
 
 // Routes serves the contract: the router generated from api/openapi.yaml binds
-// every operation to the strict handler, and each of its routes is served
-// behind the edge checks of its operation. The router it returns serves the
-// spec's operations, each behind its edge, and nothing else, or it panics.
+// every operation to the strict handler, and serve serves each of its routes
+// behind the edge checks of its operation.
 func (s *Server) Routes() http.Handler {
 	operationRoutes := chi.NewRouter()
 	generated.HandlerWithOptions(s.openAPIStrictHandler(), generated.ChiServerOptions{
 		BaseRouter:       operationRoutes,
 		ErrorHandlerFunc: s.writeParameterError,
 	})
+	return s.serve(operationRoutes)
+}
+
+// serve returns the handler that serves the routes of source, each behind
+// the edge of its operation, on a router it builds privately and returns as
+// a plain http.Handler, so nothing can add a route, a middleware or a
+// fallback to it once it serves. Only routes are taken from source, found by
+// walking it, mounts included: its middleware and fallbacks are not, a route
+// behind middleware of its own would run it before the edge and panics, and
+// so does a set of routes other than the spec's operations. A request no
+// route serves is answered by the router's own fallbacks, in the contract's
+// error shape.
+func (s *Server) serve(source chi.Routes) http.Handler {
 	router := chi.NewRouter()
-	router.Use(middleware.RequestID)
-	router.Use(s.logRequests)
-	router.Use(middleware.Recoverer)
-	s.serveBehindEdge(router, operationRoutes)
-	if err := servesTheContract(router); err != nil {
-		panic(err)
-	}
-	return router
-}
-
-// serveBehindEdge registers every route of routes on router behind the edge
-// of its operation. Walking the routes, rather than handing the generator a
-// router, gives the edge each route whatever way it was registered. A
-// middleware between the edge and the endpoint would run before the edge
-// checks and hide which operation the route serves, so it panics.
-func (s *Server) serveBehindEdge(router chi.Router, routes chi.Routes) {
-	err := chi.Walk(routes, func(method string, pattern string, endpoint http.Handler, middlewares ...func(http.Handler) http.Handler) error {
+	router.Use(middleware.RequestID, s.logRequests, middleware.Recoverer)
+	router.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		writeErrorResponse(w, http.StatusNotFound, "not_found", "No operation is served at this path.", nil)
+	})
+	router.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
+		writeErrorResponse(w, http.StatusMethodNotAllowed, "method_not_allowed", "No operation is served with this method at this path.", nil)
+	})
+	served := map[string]string{}
+	err := chi.Walk(source, func(method string, pattern string, endpoint http.Handler, middlewares ...func(http.Handler) http.Handler) error {
 		if len(middlewares) > 0 {
-			panic(fmt.Sprintf("edge: %s %s: %d middleware wrap the generated endpoint", method, pattern, len(middlewares)))
+			return fmt.Errorf("edge: %s %s: %d middleware wrap the generated endpoint", method, pattern, len(middlewares))
 		}
-		router.Method(method, pattern, s.edge(method, pattern, endpoint))
+		operation, checked := s.edge(method, pattern, endpoint)
+		router.Method(method, pattern, checked)
+		served[method+" "+pattern] = operation
 		return nil
 	})
 	if err != nil {
-		panic(err)
+		panic(err.Error())
 	}
-}
-
-// edgeRoute is a route served behind its edge: the handler chi serves at
-// the route's method and pattern, naming the operation it serves.
-type edgeRoute struct {
-	method, pattern, operation string
-	http.Handler
-}
-
-// servesTheContract checks that router serves exactly the spec's operations,
-// each at its own method and pattern behind its edge, with nothing but the
-// router's own middleware before the edge.
-func servesTheContract(router chi.Router) error {
-	served := map[[3]string]bool{}
-	err := chi.Walk(router, func(method string, pattern string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
-		route, behindEdge := handler.(*edgeRoute)
-		switch {
-		case !behindEdge:
-			return fmt.Errorf("edge: %s %s is served without the edge", method, pattern)
-		case route.method != method || route.pattern != pattern:
-			return fmt.Errorf("edge: %s %s serves the edge of %s %s", method, pattern, route.method, route.pattern)
-		case len(middlewares) != len(router.Middlewares()):
-			return fmt.Errorf("edge: %s %s: %d middleware run before the edge", method, pattern, len(middlewares)-len(router.Middlewares()))
-		}
-		served[[3]string{method, pattern, route.operation}] = true
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	var missing []string
+	declared := map[string]string{}
 	for pattern, item := range spec.Paths.Map() {
 		for method, op := range item.Operations() {
-			if !served[[3]string{method, pattern, strictName(op.OperationID)}] {
-				missing = append(missing, method+" "+pattern)
-			}
+			declared[method+" "+pattern] = strictName(op.OperationID)
 		}
 	}
-	if len(missing) > 0 {
+	if !maps.Equal(served, declared) {
+		var missing []string
+		for route := range declared {
+			if _, ok := served[route]; !ok {
+				missing = append(missing, route)
+			}
+		}
 		slices.Sort(missing)
-		return fmt.Errorf("edge: the router does not serve %s", strings.Join(missing, ", "))
+		panic(fmt.Sprintf("edge: the routes do not serve %s", strings.Join(missing, ", ")))
 	}
-	return nil
+	return http.HandlerFunc(router.ServeHTTP)
 }
 
 // edge serves endpoint, the generated endpoint of the route at method and
-// pattern, behind its operation's checks, which it takes from the spec and
+// pattern, behind its operation's checks, and names the operation, which it takes from the spec and
 // the registry when the route is registered. An endpoint it cannot name, one
 // that serves an operation other than the spec's for the route, an
 // operation without a registry entry, or one whose body budget does not
@@ -236,7 +217,7 @@ func servesTheContract(router chi.Router) error {
 // an agent or a user authenticates that kind of caller before anything else
 // reads the request, so a caller without its credentials learns nothing
 // about which inputs, or which agents, would have been accepted.
-func (s *Server) edge(method string, pattern string, endpoint http.Handler) *edgeRoute {
+func (s *Server) edge(method string, pattern string, endpoint http.Handler) (string, http.Handler) {
 	fail := func(format string, args ...any) {
 		panic(fmt.Sprintf("edge: %s %s: ", method, pattern) + fmt.Sprintf(format, args...))
 	}
@@ -276,7 +257,7 @@ func (s *Server) edge(method string, pattern string, endpoint http.Handler) *edg
 	default:
 		fail("operation %s serves no known principal", name)
 	}
-	return &edgeRoute{method: method, pattern: pattern, operation: name, Handler: canonicalPath(checked)}
+	return name, canonicalPath(checked)
 }
 
 // wrapperMethodPrefix starts the function name of every generated endpoint,

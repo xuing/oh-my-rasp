@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -15,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -219,97 +217,133 @@ func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
 	}
 }
 
-// The router Routes returns serves exactly the spec's operations: each
-// method and pattern the spec declares, behind the edge of the operation the
-// spec names for it, which has a registry entry, and nothing else.
-func TestTheRouterServesExactlyTheSpecsOperations(t *testing.T) {
-	routes, ok := NewServer(testMemoryStore(time.Now), discardLogger()).Routes().(chi.Routes)
-	if !ok {
-		t.Fatal("expected the routes to be a chi router")
+// The handler Routes returns serves exactly the spec's operations, each
+// behind its edge: a request at every declared method and pattern is
+// answered by its edge (one that serves users or agents refuses a request
+// without credentials), never by the fallbacks, which answer everything
+// else. It is opaque: no router anything could be added to.
+func TestRoutesServesExactlyTheSpecsOperations(t *testing.T) {
+	handler := NewServer(testMemoryStore(time.Now), discardLogger()).Routes()
+	if _, router := handler.(chi.Routes); router {
+		t.Fatal("expected an opaque handler, got a router")
 	}
-	served := map[string]string{}
-	err := chi.Walk(routes, func(method string, pattern string, handler http.Handler, _ ...func(http.Handler) http.Handler) error {
-		route, behindEdge := handler.(*edgeRoute)
-		if !behindEdge {
-			return fmt.Errorf("%s %s is served without the edge", method, pattern)
-		}
-		if _, known := operations[route.operation]; !known {
-			return fmt.Errorf("%s %s serves %s, which has no registry entry", method, pattern, route.operation)
-		}
-		served[method+" "+pattern] = route.operation
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	serve := func(method string, target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+		return rec
 	}
-	declared := map[string]string{}
+	unauthorized := map[string]any{"error": "unauthorized", "message": "Authentication is required."}
 	for pattern, item := range spec.Paths.Map() {
-		for method, op := range item.Operations() {
-			declared[method+" "+pattern] = strictName(op.OperationID)
+		for method := range item.Operations() {
+			contract, err := contractFor(method, pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := pattern
+			for _, parameter := range contract.parameters {
+				if parameter.Value.In == openapi3.ParameterInPath {
+					target = strings.Replace(target, "{"+parameter.Value.Name+"}", strings.Trim(string(mustJSON(t, minimalValue(t, parameter.Value.Schema.Value))), `"`), 1)
+				}
+			}
+			rec := serve(method, target)
+			switch operations[contract.operation].principal {
+			case principalUser, principalAgent:
+				assertErrorBody(t, rec, http.StatusUnauthorized, unauthorized)
+			default:
+				if strings.Contains(rec.Body.String(), "No operation is served") {
+					t.Errorf("%s %s: expected its edge to answer, got the fallback %d: %s", method, target, rec.Code, rec.Body.String())
+				}
+			}
 		}
 	}
-	if !maps.Equal(served, declared) {
-		t.Fatalf("the router serves %v, the spec declares %v", served, declared)
-	}
-	if len(declared) != len(operations) {
-		t.Fatalf("the spec declares %d operations, the registry %d", len(declared), len(operations))
-	}
+	notServed := map[string]any{"error": "not_found", "message": "No operation is served at this path."}
+	assertErrorBody(t, serve(http.MethodGet, "/api/v1/nowhere"), http.StatusNotFound, notServed)
+	assertErrorBody(t, serve(http.MethodGet, "/"), http.StatusNotFound, notServed)
+	assertErrorBody(t, serve(http.MethodDelete, "/api/v1/me"), http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed", "message": "No operation is served with this method at this path."})
 }
 
-// The router is checked as it is served, after every registration: a route
-// added after the edge, one served without it, behind a middleware of its
-// own or at another route's pattern, or a declared operation left out stops
-// the server from serving it.
-func TestTheServedRouterIsCheckedAgainstTheSpec(t *testing.T) {
+// serve takes only routes from its source: the source's fallbacks, those of
+// a router mounted in it, and anything mounted that is not a route never
+// answer; a middleware of the source's own, which would run before the
+// edge, a handler mounted whole, or a declared operation left out stops it
+// from serving at all.
+func TestServeTakesOnlyRoutesFromItsSource(t *testing.T) {
 	server := NewServer(testMemoryStore(time.Now), discardLogger())
-	wrapper := generated.ServerInterfaceWrapper{Handler: server.openAPIStrictHandler()}
-	contract := func() chi.Router {
-		operationRoutes := chi.NewRouter()
-		generated.HandlerWithOptions(server.openAPIStrictHandler(), generated.ChiServerOptions{BaseRouter: operationRoutes, ErrorHandlerFunc: server.writeParameterError})
-		router := chi.NewRouter()
-		router.Use(middleware.RequestID)
-		server.serveBehindEdge(router, operationRoutes)
-		return router
+	leak := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	terminating := func(http.Handler) http.Handler { return leak }
+	operationRoutes := func(base chi.Router) chi.Router {
+		generated.HandlerWithOptions(server.openAPIStrictHandler(), generated.ChiServerOptions{BaseRouter: base, ErrorHandlerFunc: server.writeParameterError})
+		return base
 	}
-	if err := servesTheContract(contract()); err != nil {
-		t.Fatalf("expected the whole contract to be served, got %v", err)
+	answers := func(t *testing.T, handler http.Handler) {
+		t.Helper()
+		for _, tc := range []struct {
+			method, target string
+			status         int
+			want           map[string]any
+		}{
+			{http.MethodGet, "/api/v1/nowhere", http.StatusNotFound, map[string]any{"error": "not_found", "message": "No operation is served at this path."}},
+			{http.MethodDelete, "/api/v1/me", http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed", "message": "No operation is served with this method at this path."}},
+			{http.MethodGet, "/api/v1/me", http.StatusUnauthorized, map[string]any{"error": "unauthorized", "message": "Authentication is required."}},
+		} {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, nil))
+			assertErrorBody(t, rec, tc.status, tc.want)
+		}
 	}
-	me := func() *edgeRoute { return server.edge(http.MethodGet, "/api/v1/me", http.HandlerFunc(wrapper.GetMe)) }
+	t.Run("the source's fallbacks", func(t *testing.T) {
+		source := operationRoutes(chi.NewRouter())
+		source.NotFound(leak)
+		source.MethodNotAllowed(leak)
+		answers(t, server.serve(source))
+	})
+	t.Run("a mounted router's fallbacks", func(t *testing.T) {
+		mounted := operationRoutes(chi.NewRouter())
+		mounted.NotFound(leak)
+		mounted.MethodNotAllowed(leak)
+		source := chi.NewRouter()
+		source.NotFound(leak)
+		source.Mount("/", mounted)
+		answers(t, server.serve(source))
+	})
 	for _, tc := range []struct {
-		name  string
-		build func() chi.Router
-		want  string
+		name   string
+		source func() chi.Router
+		want   string
 	}{
-		{"a route registered after the edge", func() chi.Router {
-			router := contract()
-			router.Get("/internal/example", func(http.ResponseWriter, *http.Request) {})
-			return router
-		}, "edge: GET /internal/example is served without the edge"},
-		{"a declared route registered again after the edge", func() chi.Router {
-			router := contract()
-			router.Get("/api/v1/me", wrapper.GetMe)
-			return router
-		}, "edge: GET /api/v1/me is served without the edge"},
-		{"a middleware of its own before the edge", func() chi.Router {
-			router := contract()
-			router.With(middleware.NoCache).Method(http.MethodGet, "/api/v1/me", me())
-			return router
-		}, "edge: GET /api/v1/me: 1 middleware run before the edge"},
-		{"an edge served at another pattern", func() chi.Router {
-			router := contract()
-			router.Method(http.MethodGet, "/api/v1/whoami", me())
-			return router
-		}, "edge: GET /api/v1/whoami serves the edge of GET /api/v1/me"},
-		{"declared operations left out", func() chi.Router {
-			router := chi.NewRouter()
-			router.Method(http.MethodGet, "/api/v1/me", me())
-			return router
-		}, "edge: the router does not serve "},
+		{"a terminating middleware of the source", func() chi.Router {
+			source := chi.NewRouter()
+			source.Use(terminating)
+			return operationRoutes(source)
+		}, "1 middleware wrap the generated endpoint"},
+		{"a terminating middleware of a mounted router", func() chi.Router {
+			mounted := chi.NewRouter()
+			mounted.Use(terminating)
+			source := chi.NewRouter()
+			source.Mount("/", operationRoutes(mounted))
+			return source
+		}, "1 middleware wrap the generated endpoint"},
+		{"a handler mounted whole", func() chi.Router {
+			source := operationRoutes(chi.NewRouter())
+			source.Mount("/internal", leak)
+			return source
+		}, "/internal/*: the endpoint github.com/go-chi/chi/v5.(*Mux).Mount.func1 is not a method of generated.ServerInterfaceWrapper"},
+		{"a declared operation left out", func() chi.Router {
+			wrapper := &generated.ServerInterfaceWrapper{Handler: server.openAPIStrictHandler()}
+			source := chi.NewRouter()
+			source.Get("/api/v1/me", wrapper.GetMe)
+			return source
+		}, "edge: the routes do not serve DELETE "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := servesTheContract(tc.build()); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
-				t.Fatalf("expected %q, got %v", tc.want, err)
-			}
+			source := tc.source()
+			defer func() {
+				message, _ := recover().(string)
+				if !strings.HasPrefix(message, "edge: ") || !strings.Contains(message, tc.want) {
+					t.Fatalf("expected serve to panic with %q, got %q", tc.want, message)
+				}
+			}()
+			server.serve(source)
 		})
 	}
 }
@@ -360,7 +394,7 @@ func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 					t.Fatalf("expected building the router to panic with %q, got %q", tc.want, message)
 				}
 			}()
-			server.serveBehindEdge(chi.NewRouter(), routes)
+			server.serve(routes)
 		})
 	}
 }
