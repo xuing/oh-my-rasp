@@ -3110,8 +3110,8 @@ components:
         kind:
           type: string
           enum: [benign, attack]
-        hook: {type: string, description: The event's hook when it is an identifier, else empty and listed in redacted_fields}
-        algorithm: {type: string, description: The event's algorithm when it is an identifier, else empty and listed in redacted_fields}
+        hook: {type: string, description: "The event's hook when it is an identifier, else empty and listed in redacted_fields"}
+        algorithm: {type: string, description: "The event's algorithm when it is an identifier, else empty and listed in redacted_fields"}
         rule_family: {type: string}
         case_name: {type: string}
         sanitized_case: {type: object, additionalProperties: true}
