@@ -8,6 +8,7 @@ use super::telemetry::*;
 use super::*;
 use crate::cloud::CloudClient;
 use crate::config::BufferConfig;
+use crate::identity_store::*;
 use crate::model::AgentEvent;
 use crate::outbox::{WalRecord, client_event_id};
 use axum::http::{HeaderMap, StatusCode};

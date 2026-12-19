@@ -23,6 +23,7 @@ mod contract_tests;
 mod control;
 mod decision;
 mod declarative;
+mod identity_store;
 mod model;
 mod outbox;
 mod store;
