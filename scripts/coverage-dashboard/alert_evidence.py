@@ -1,7 +1,9 @@
 """Validate alert observations without projecting filenames, URLs or JVM arguments."""
 from collections import Counter
 import hashlib
+import io
 import json
+import zipfile
 
 from handoff_outcomes import ARMS, RUN, SHA
 
@@ -9,6 +11,9 @@ from handoff_outcomes import ARMS, RUN, SHA
 # Keys are internal evidence types. Rule IDs are canonical so the same
 # explanation appears under the application and its linked rule.
 ALERTS = {
+    "xhtml-schemas": ("jetty", "xxe_protocol", "解析本地 XHTML 结构文件",
+        "所有引用都指向 Jetty 自带的同一个 JAR，涉及 {resources} 个不同的结构文件。"
+        "两组使用的 JAR 内容一致。重复引用会产生多条告警，不能据此判断文件读取是否成功。"),
     "form-html": ("struts", "fileUpload_multipart_html", "一次表单测试多次记录同一文件名",
         "单独复测多文件表单时，{names} 个 HTML 文件名各记录了 {repeats} 次，与原告警一致。"
         "检查文件数量上限的测试没有告警。两项测试开关防护都通过，告警次数不代表上传次数。"),
@@ -212,6 +217,50 @@ def compiler_metrics(checks, directory, phases, row, raw, build):
     return dict(package_alerts=result["alerts"]["package_named_webapp"], deployment_alerts=result["alerts"]["deployment"])
 
 
+def xhtml_metrics(archive, directory, phases, raw, row):
+    """Match the application's selected XML references to files in its own classpath."""
+    def bound(path, digest):
+        blob = raw(path)
+        require(hashlib.sha256(blob).hexdigest() == digest)
+        return blob
+
+    require(row["scope"] == "components" and SHA.fullmatch(row["library"]))
+    digest = row["library"]
+    names = set()
+    for arm in ARMS:
+        entries = json.loads(bound(directory / arm / "classpath.json", phases[arm]["classpath.json"]))["entries"]
+        locations = [p for p, entry in entries.items() if entry.get("status") == "jar"
+                     and entry.get("sha256") == digest and p.endswith("/jetty-xhtml-schemas-1.4.jar")]
+        require(len(locations) == 1)
+        names.add(locations[0])
+    require(len(names) == 1)
+    prefix = "jar:file:" + names.pop() + "!/"
+    stream = bound(directory / "block/events.jsonl", row["stream"])
+    resources = []
+    for line in stream.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if event.get("algorithm") != "java17_xxe_external_entity_protocol":
+            continue
+        require(event["event"] == "ohmyrasp-detection" and event["action"] == "log"
+                and event["hook"] == "XMLEntityManager.setupCurrentEntity"
+                and event["details"]["decision_basis"] == "local_entity")
+        _, _, url = event["details"]["entity"].partition(" ")
+        require(url.startswith(prefix))
+        resources.append(url[len(prefix):])
+    require(len(resources) == row["alerts"] > 0)
+    jar = bound(archive / "jvm-evidence/objects" / digest[:2] / digest[2:], digest)
+    try:
+        with zipfile.ZipFile(io.BytesIO(jar)) as package:
+            members = Counter(package.namelist())
+    except zipfile.BadZipFile as err:
+        raise ValueError("Invalid schema archive") from err
+    require(all(members[name] == 1 and name.startswith("org/eclipse/jetty/toolchain/xhtml/")
+                and ".." not in name.split("/") and name.endswith((".mod", ".dtd", ".ent")) for name in resources))
+    return dict(resources=len(set(resources)))
+
+
 def verified_metrics(row, archive, raw, build):
     """Check the selected JVM receipts and only expose aggregate measurements."""
     kind, run, scope = row["kind"], row["run"], row["scope"]
@@ -273,6 +322,8 @@ def verified_metrics(row, archive, raw, build):
                       and event.get("details", {}).get("decision_basis") == "local_entity"
                       and event["details"].get("entity") == resource for event in events)
         require(matches == metrics["alerts"])
+    elif kind == "xhtml-schemas":
+        metrics.update(xhtml_metrics(archive, directory / app, phases, raw, row))
     elif kind == "compiled-classes":
         metrics.update(main=count(row["main"]), test=count(row["test"]))
         require(metrics["main"] + metrics["test"] == metrics["alerts"] and row["same_outputs"] is True

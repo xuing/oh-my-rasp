@@ -1,8 +1,10 @@
 """A control can explain an alert only for the original run and matching isolated observations."""
 from hashlib import sha256
+import io
 import json
 from pathlib import Path
 import unittest
+import zipfile
 
 import alert_evidence as evidence
 
@@ -13,6 +15,64 @@ def digest(data):
 
 def encoded(row):
     return json.dumps(row).encode()
+
+
+class XhtmlSchemasTest(unittest.TestCase):
+    def fixture(self):
+        self.files = {}
+        self.phases = {}
+        folder = "org/eclipse/jetty/toolchain/xhtml/"
+        self.path = "/maven/cache/jetty-xhtml-schemas-1.4.jar"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as package:
+            package.writestr(folder + "elements.mod", b"demo")
+            package.writestr(folder + "symbols.ent", b"sample")
+        h = digest(buf.getvalue())
+        self.jar = Path("jvm-evidence/objects") / h[:2] / h[2:]
+        self.files[self.jar] = buf.getvalue()
+        for arm in evidence.ARMS:
+            content = encoded(dict(entries={self.path: dict(status="jar", sha256=h)}))
+            self.phases[arm] = {"classpath.json": digest(content)}
+            self.files[Path(arm) / "classpath.json"] = content
+        self.row = dict(scope="components", library=h, alerts=3)
+        self.events = [dict(event="ohmyrasp-detection", algorithm="java17_xxe_external_entity_protocol",
+                       action="log", hook="XMLEntityManager.setupCurrentEntity",
+                       details=dict(decision_basis="local_entity", entity="%local jar:file:" + self.path + "!/" + folder + name))
+                       for name in ("elements.mod", "symbols.ent", "elements.mod")]
+
+    def read(self):
+        stream = b"\n".join(map(encoded, self.events))
+        self.files[Path("block/events.jsonl")] = stream
+        self.row["stream"] = digest(stream)
+        return evidence.xhtml_metrics(Path("."), Path("."), self.phases, self.files.__getitem__, self.row)
+
+    def test_distinct_resources_do_not_replace_raw_counts(self):
+        self.fixture()
+        self.assertEqual(self.read(), dict(resources=2))
+        self.events.pop()
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_changed_reference_archive_or_classpath_is_rejected(self):
+        for before, after in (("symbols.ent", "other.ent"), ("cache", "outside")):
+            self.fixture()
+            details = self.events[1]["details"]
+            details["entity"] = details["entity"].replace(before, after)
+            with self.assertRaises(ValueError):
+                self.read()
+        self.fixture()
+        self.files[self.jar] += b"changed"
+        with self.assertRaises(ValueError):
+            self.read()
+        self.fixture()
+        self.files[Path("baseline/classpath.json")] = b'{"entries":{}}'
+        self.phases["baseline"]["classpath.json"] = digest(b'{"entries":{}}')
+        with self.assertRaises(ValueError):
+            self.read()
+        self.fixture()
+        self.events[0]["action"] = "block"
+        with self.assertRaises(ValueError):
+            self.read()
 
 
 class CompilerOutputsTest(unittest.TestCase):
