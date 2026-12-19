@@ -1,6 +1,5 @@
 package io.ohmyrasp.agent.http;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 /** The native URI of an initial Jetty HTTP/1 servlet request, while its connection is current. */
@@ -8,26 +7,6 @@ public final class JettyRequestUri {
   private static final String REQUEST = "org.eclipse.jetty.server.Request";
 
   private JettyRequestUri() {}
-
-  private static final ClassValue<Field> STANDARD_DELEGATE = new ClassValue<Field>() {
-    @Override protected Field computeValue(Class<?> type) {
-      for (Class<?> base = type; base != null; base = base.getSuperclass()) {
-        String name = base.getName();
-        if (!"javax.servlet.ServletRequestWrapper".equals(name)
-            && !"jakarta.servlet.ServletRequestWrapper".equals(name)) continue;
-        try {
-          // A wrapper with its own delegate contract cannot be bound through this field.
-          if (type.getMethod("getRequest").getDeclaringClass() != base) return null;
-          Field field = base.getDeclaredField("request");
-          field.setAccessible(true);
-          return field;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-          return null;
-        }
-      }
-      return null;
-    }
-  };
 
   private static final ClassValue<Access> NATIVE = new ClassValue<Access>() {
     @Override protected Access computeValue(Class<?> type) {
@@ -39,24 +18,24 @@ public final class JettyRequestUri {
     }
   };
 
-  /** No dispatch state is kept on a pooled request or carried to another thread. */
+  /** Keep the standalone Jetty reader available to the packaged transport probe. */
   public static String forInitialRequest(Object request) {
+    return readNative(InitialServletUri.unwrap(request));
+  }
+
+  static String readNative(Object request) {
+    if (request == null) return null;
     try {
-      for (int depth = 0; request != null && depth < 32; depth++) {
-        Class<?> type = request.getClass();
-        if (REQUEST.equals(type.getName())) {
-          Access nativeAccess = NATIVE.get(type);
-          return nativeAccess == null ? null : nativeAccess.read(request);
-        }
-        if (JettyMappedDispatch.EE10.equals(type.getName()) || JettyMappedDispatch.EE11.equals(type.getName())) {
-          return JettyMappedDispatch.forRequest(request);
-        }
-        Field delegate = STANDARD_DELEGATE.get(type);
-        if (delegate == null) return null;
-        request = delegate.get(request);
+      Class<?> type = request.getClass();
+      if (REQUEST.equals(type.getName())) {
+        Access nativeAccess = NATIVE.get(type);
+        return nativeAccess == null ? null : nativeAccess.read(request);
+      }
+      if (JettyMappedDispatch.EE10.equals(type.getName()) || JettyMappedDispatch.EE11.equals(type.getName())) {
+        return JettyMappedDispatch.forRequest(request);
       }
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-      // Unsupported transports and opaque wrappers retain their existing classification path.
+      // Unsupported transports retain their existing classification path.
     }
     return null;
   }

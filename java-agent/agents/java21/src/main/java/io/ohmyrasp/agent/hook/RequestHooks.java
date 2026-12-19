@@ -904,7 +904,7 @@ final class RequestHooks {
     AgentRuntime.ControlState state = AgentRuntime.get().state();
     String nativeUri = TomcatDispatchUri.forRequest(request);
     String classificationUri = nativeUri != null ? nativeUri
-        : io.ohmyrasp.agent.http.JettyRequestUri.forInitialRequest(request);
+        : io.ohmyrasp.agent.http.InitialServletUri.forRequest(request);
     boolean wrapperNeeded = classificationUri == null || state.decisionModel().enabled || state.declarativeRules().needsWrapperUri();
     String wrapper = wrapperNeeded ? readWrapperUri(request) : DISPATCH.observedUri(request);
     String uri = wrapperNeeded ? wrapper : classificationUri;

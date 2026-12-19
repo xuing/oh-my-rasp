@@ -258,6 +258,8 @@ Servlet rules that use `request.uri` default to the application wrapper's view. 
 
 For built-in request classification, the Jetty HTTP/1 reader binds an initial servlet request to the request on the thread's active connection. This supplies the transport's path without an extra call to an application-defined URI getter. In Jetty 12 EE10 and EE11, nested servlet mappings mask the outer route until the mapping returns, including when it throws. When a transport path cannot be bound to the request, built-in classification can call the servlet's URI getter before the handler runs. A manually invoked servlet can therefore observe an extra getter call. [Jetty request binding](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/JettyRequestUri.java)
 
+On Undertow, built-in classification can read the original servlet URI without calling an application wrapper. The request must be the current context’s original request, its exchange must still be live and bound to that context, and the dispatch type must be `REQUEST`. Forward, include, error and asynchronous redispatches do not reuse that path. Explicit wrapper rules still inspect the application view. [Undertow request binding](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/UndertowRequestUri.java)
+
 The console preserves the selection in a draft and previews it against the event's recorded URI. A preview reports missing evidence when the selected route was unobserved. The cloud heartbeat currently reports daemon-wide state. Container-source versions stay in draft pending capability confirmation from the target JVMs. The Java agent accepts the selector in its local control file.
 
 ### Request bodies

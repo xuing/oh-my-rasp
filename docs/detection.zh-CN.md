@@ -196,6 +196,8 @@ Servlet 入口、应用读取表单参数和应用直接读取原始表单流时
 
 对于内置请求分类，Jetty HTTP/1 路径读取器会核对初始 Servlet 请求与当前线程连接上的请求是否为同一实例。核对成功后直接取得传输层路径，避免额外调用应用定义的 URI getter。Jetty 12 的 EE10 和 EE11 进入嵌套 Servlet 映射时会屏蔽外层路径，正常返回或抛异常时恢复外层作用域。如果无法把传输层路径绑定到请求，内置分类可能在处理器执行前调用 Servlet 的 URI getter。业务手工调用 Servlet 时可以观察到这次额外读取。[Jetty 请求绑定实现](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/JettyRequestUri.java)
 
+在 Undertow 中，内置规则可以直接读取容器原始请求的路径，避免额外调用应用包装器。只有当前上下文的原始请求、仍与该上下文绑定且尚未结束的 HTTP 交换、`REQUEST` 类型的初次分派三者都能确认时才使用它。转发、包含、错误和异步重新分派都不会沿用这条路径。显式配置为读取包装器的规则仍检查应用看到的路径。[Undertow 请求绑定实现](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/UndertowRequestUri.java)
+
 控制台会在草稿中保留选项，并使用事件中实际记录的 URI 预览规则。缺少所选路径时，预览显示缺少证据。目前云端心跳记录 daemon 级别的状态。容器路径规则可保存在草稿中，下发仍需目标 JVM 提供能力回执。Java agent 的本地控制文件支持该选项。
 
 ### 请求体
