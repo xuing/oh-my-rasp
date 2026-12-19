@@ -71,6 +71,9 @@ func InvalidField(path string, code string, message string) ValidationError {
 }
 
 func (e ValidationError) Error() string {
+	if len(e.Fields) == 0 {
+		return "The request has invalid members this answer does not list"
+	}
 	parts := make([]string, 0, len(e.Fields))
 	for _, field := range e.Fields {
 		parts = append(parts, FieldName(field.Path)+" "+field.Message)

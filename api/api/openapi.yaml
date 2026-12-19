@@ -2725,7 +2725,8 @@ components:
             $ref: "#/components/schemas/FieldError"
         fields_truncated:
           type: boolean
-          description: "Present, and true, when more members are invalid than fields lists."
+          description: "Present, and true, when more members are invalid than fields lists. fields is absent when no invalid member's path\
+            \ fits the 16 KiB."
     FieldError:
       type: object
       required: [path, code, message]

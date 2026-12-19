@@ -205,7 +205,7 @@ func declaredQuery(r *http.Request, parameters openapi3.Parameters, report *fiel
 		}
 		value, err := url.QueryUnescape(rawValue)
 		if err != nil || strings.Contains(rawValue, ";") {
-			report.add(parameterPointer(name), control.FieldInvalidFormat, "must be correctly percent-encoded")
+			report.add(pointerText(parameterPointer(name)), control.FieldInvalidFormat, "must be correctly percent-encoded")
 			continue
 		}
 		query[name] = append(query[name], value)
@@ -214,10 +214,10 @@ func declaredQuery(r *http.Request, parameters openapi3.Parameters, report *fiel
 		parameter := declared[name]
 		exploded := parameter.Schema.Value.Type.Is(openapi3.TypeArray) && (parameter.Explode == nil || *parameter.Explode)
 		if len(values) > 1 && !exploded {
-			report.add(parameterPointer(name), control.FieldInvalid, "must be given once")
+			report.add(pointerText(parameterPointer(name)), control.FieldInvalid, "must be given once")
 		}
 		if !allStorable(values) {
-			report.add(parameterPointer(name), control.FieldInvalidFormat, unstorableTextMessage)
+			report.add(pointerText(parameterPointer(name)), control.FieldInvalidFormat, unstorableTextMessage)
 		}
 	}
 	return query
@@ -234,59 +234,166 @@ func parameterPointer(name string) string {
 // missing, then the wrong type, too long or short, out of range, the wrong
 // format, otherwise invalid, then not allowed. It lists at most
 // maxReportedFields members and maxReportedPointerBytes of pointer text,
-// and says so when it lists only some.
+// and says so when a failing member is not listed. That a member failed
+// is kept apart from the list, so a request whose failures are none of them
+// listed is refused all the same.
 type fieldReport struct {
-	fields       []control.FieldError
-	stage        []int
+	fields []control.FieldError
+	stage  []int
+	// at finds a listed member by its pointer, sizes counts the listed
+	// pointers of each length.
 	at           map[string]int
+	sizes        map[int]int
 	current      int
 	pointerBytes int
+	failed       bool
 	truncated    bool
+	// written is where a pointer is written out to be compared.
+	written []byte
 }
 
 func newFieldReport() *fieldReport {
-	return &fieldReport{at: map[string]int{}}
+	return &fieldReport{at: map[string]int{}, sizes: map[int]int{}}
 }
 
 // nextCheck starts the next check: a member it finds is kept only if no
 // earlier check found that member.
 func (r *fieldReport) nextCheck() { r.current++ }
 
-// room reports whether a failure whose pointer is pointerLength bytes long
-// would be listed, so a caller renders a pointer only when it will be.
-func (r *fieldReport) room(pointerLength int) bool {
-	if len(r.fields) == maxReportedFields || r.pointerBytes+pointerLength > maxReportedPointerBytes {
+// add reports that the member at failed with code. Its pointer is written
+// out only when it may be listed or may name a listed member: a document
+// within its budget can fail at every value under one long member name.
+func (r *fieldReport) add(at pointer, code string, message string) {
+	r.failed = true
+	size := at.size()
+	full := len(r.fields) == maxReportedFields || r.pointerBytes+size > maxReportedPointerBytes
+	if full && r.sizes[size] == 0 {
 		r.truncated = true
-		return false
+		return
 	}
-	return true
-}
-
-func (r *fieldReport) add(pointer string, code string, message string) {
-	if i, found := r.at[pointer]; found {
+	r.written = at.appendTo(r.written[:0])
+	if i, listed := r.at[string(r.written)]; listed {
 		if r.stage[i] == r.current && codePrecedence(code) < codePrecedence(r.fields[i].Code) {
 			r.fields[i].Code, r.fields[i].Message = code, message
 		}
 		return
 	}
-	if !r.room(len(pointer)) {
+	if full {
+		r.truncated = true
 		return
 	}
+	pointer := string(r.written)
 	r.at[pointer] = len(r.fields)
+	r.sizes[size]++
 	r.fields = append(r.fields, control.FieldError{Path: pointer, Code: code, Message: message})
 	r.stage = append(r.stage, r.current)
-	r.pointerBytes += len(pointer)
+	r.pointerBytes += size
 }
 
 // err is the refusal the report makes, nil when nothing failed. Its members
 // are sorted by pointer.
 func (r *fieldReport) err() error {
-	if len(r.fields) == 0 {
+	if !r.failed {
 		return nil
 	}
 	fields := slices.Clone(r.fields)
 	slices.SortStableFunc(fields, func(a, b control.FieldError) int { return strings.Compare(a.Path, b.Path) })
 	return control.ValidationError{Fields: fields, Truncated: r.truncated}
+}
+
+// pointer is the JSON pointer of a member that failed, as its parts: it is
+// written out only when a refusal may list it.
+type pointer interface {
+	// size is the length of the pointer written out.
+	size() int
+	appendTo(written []byte) []byte
+}
+
+// pointerText is a pointer written out.
+type pointerText string
+
+func (p pointerText) size() int                      { return len(p) }
+func (p pointerText) appendTo(written []byte) []byte { return append(written, p...) }
+
+// valuePath is the way from a document to one of its values: each step the
+// name of a member, as given, or the index of an item.
+type valuePath []pathStep
+
+type pathStep struct {
+	name  string
+	index int // -1 for a member
+}
+
+func (p valuePath) size() int {
+	size := 0
+	for _, step := range p {
+		size++
+		if step.index < 0 {
+			size += escapedSize(step.name)
+			continue
+		}
+		for n := step.index; ; n /= 10 {
+			size++
+			if n < 10 {
+				break
+			}
+		}
+	}
+	return size
+}
+
+func (p valuePath) appendTo(written []byte) []byte {
+	for _, step := range p {
+		written = append(written, '/')
+		if step.index >= 0 {
+			written = strconv.AppendInt(written, int64(step.index), 10)
+		} else {
+			written = appendEscaped(written, step.name)
+		}
+	}
+	return written
+}
+
+// schemaPointer is a pointer under base, a pointer written out, and its
+// tokens as given, not yet escaped.
+type schemaPointer struct {
+	base  string
+	parts []string
+}
+
+func (t schemaPointer) size() int {
+	size := len(t.base)
+	for _, part := range t.parts {
+		size += 1 + escapedSize(part)
+	}
+	return size
+}
+
+func (t schemaPointer) appendTo(written []byte) []byte {
+	written = append(written, t.base...)
+	for _, part := range t.parts {
+		written = appendEscaped(append(written, '/'), part)
+	}
+	return written
+}
+
+// escapedSize is the length of a pointer token once ~ and / are escaped.
+func escapedSize(token string) int {
+	return len(token) + strings.Count(token, "~") + strings.Count(token, "/")
+}
+
+func appendEscaped(written []byte, token string) []byte {
+	for i := range len(token) {
+		switch token[i] {
+		case '~':
+			written = append(written, "~0"...)
+		case '/':
+			written = append(written, "~1"...)
+		default:
+			written = append(written, token[i])
+		}
+	}
+	return written
 }
 
 var fieldCodePrecedence = []string{
@@ -418,7 +525,7 @@ func canonicalNumbers(value any, schema *openapi3.Schema, report *fieldReport) a
 }
 
 type numberWalk struct {
-	path   []string
+	path   valuePath
 	report *fieldReport
 }
 
@@ -452,7 +559,7 @@ func (n *numberWalk) visit(value any, schema *openapi3.Schema) any {
 				property = schema.AdditionalProperties.Schema
 			}
 			if property != nil {
-				n.path = append(n.path, jsonPointerEscaper.Replace(name))
+				n.path = append(n.path, pathStep{name: name, index: -1})
 				value[name] = n.visit(member, property.Value)
 				n.path = n.path[:len(n.path)-1]
 			}
@@ -460,7 +567,7 @@ func (n *numberWalk) visit(value any, schema *openapi3.Schema) any {
 	case []any:
 		if schema.Items != nil {
 			for i, item := range value {
-				n.path = append(n.path, strconv.Itoa(i))
+				n.path = append(n.path, pathStep{index: i})
 				value[i] = n.visit(item, schema.Items.Value)
 				n.path = n.path[:len(n.path)-1]
 			}
@@ -473,14 +580,7 @@ func (n *numberWalk) visit(value any, schema *openapi3.Schema) any {
 }
 
 func (n *numberWalk) refuse(code string, message string) {
-	length := 0
-	for _, step := range n.path {
-		length += 1 + len(step)
-	}
-	if !n.report.room(length) {
-		return
-	}
-	n.report.add("/"+strings.Join(n.path, "/"), code, message)
+	n.report.add(n.path, code, message)
 }
 
 // exactInteger is the exact integer text of the JSON number text when it is
@@ -570,23 +670,9 @@ type documentParser struct {
 	decoder *json.Decoder
 	budget  bodyBudget
 	values  int
-	// path is the way from the document to the value being parsed. Its
-	// pointer is rendered only for a failure the report will list.
-	path   []pathStep
+	// path is the way from the document to the value being parsed.
+	path   valuePath
 	report *fieldReport
-}
-
-// pathStep is a member's escaped name, or an item's index.
-type pathStep struct {
-	name  string
-	index int
-}
-
-func (step pathStep) String() string {
-	if step.index >= 0 {
-		return strconv.Itoa(step.index)
-	}
-	return step.name
 }
 
 func (p *documentParser) value() (any, error) {
@@ -627,7 +713,7 @@ func (p *documentParser) object() (any, error) {
 			return nil, errNotJSON
 		}
 		name, _ := token.(string)
-		p.path = append(p.path, pathStep{name: jsonPointerEscaper.Replace(name), index: -1})
+		p.path = append(p.path, pathStep{name: name, index: -1})
 		p.checkText(name, p.raw[start:p.decoder.InputOffset()])
 		if _, given := object[name]; given {
 			p.refuse(control.FieldInvalid, "is given more than once")
@@ -671,26 +757,9 @@ func (p *documentParser) checkText(text string, token []byte) {
 	}
 }
 
-// refuse reports the value being parsed, rendering its pointer only when
-// the report will list it.
+// refuse reports the value being parsed.
 func (p *documentParser) refuse(code string, message string) {
-	length := 0
-	for _, step := range p.path {
-		length += 1 + len(step.name)
-		if step.index >= 0 {
-			length += len(strconv.Itoa(step.index))
-		}
-	}
-	if !p.report.room(length) {
-		return
-	}
-	var pointer strings.Builder
-	pointer.Grow(length)
-	for _, step := range p.path {
-		pointer.WriteByte('/')
-		pointer.WriteString(step.String())
-	}
-	p.report.add(pointer.String(), code, message)
+	p.report.add(p.path, code, message)
 }
 
 // escapesHalfASurrogatePair reports whether token, the raw text of a JSON

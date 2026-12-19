@@ -98,10 +98,10 @@ func describeParameterViolation(parameter *openapi3.Parameter, err error, report
 	var malformed *openapi3filter.ParseError
 	switch {
 	case errors.Is(refused.Err, openapi3filter.ErrInvalidRequired):
-		report.add(pointer, control.FieldRequired, "is required")
+		report.add(pointerText(pointer), control.FieldRequired, "is required")
 		return nil
 	case errors.Is(refused.Err, openapi3filter.ErrInvalidEmptyValue), errors.As(refused.Err, &malformed):
-		report.add(pointer, control.FieldInvalidType, "must be "+typeName(parameter.Schema.Value))
+		report.add(pointerText(pointer), control.FieldInvalidType, "must be "+typeName(parameter.Schema.Value))
 		return nil
 	}
 	return describeSchemaViolations(refused.Err, pointer, report)
@@ -124,113 +124,92 @@ func describeSchemaViolations(err error, base string, report *fieldReport) error
 		if violation.Origin != nil && errors.As(violation.Origin, &causes) {
 			return describeSchemaViolations(causes, base, report)
 		}
-		for _, field := range describeSchemaViolation(violation, base, report) {
-			report.add(field.Path, field.Code, field.Message)
-		}
+		describeSchemaViolation(violation, base, report)
 		return nil
 	}
 	return err
 }
 
-// describeSchemaViolation maps one failed keyword to its field code: a
-// missing member is required; a value of the wrong type, null included, is
-// invalid_type; a length or count over or under its bound is too_long or
-// too_short; a number outside its bounds is out_of_range; a pattern or
-// format it does not match is invalid_format; a member the schema does not
-// allow is not_allowed; any other keyword, enum among them, is invalid.
-//
-// A pointer is rendered only when report has room to list it: a body within
-// its budget can hold many failing members under one long name.
-func describeSchemaViolation(violation *openapi3.SchemaError, base string, report *fieldReport) []control.FieldError {
-	tokens := violation.JSONPointer()
-	member := func(name ...string) (string, bool) {
-		path := slices.Concat(tokens, name)
-		length := len(base)
-		for _, token := range path {
-			length += 1 + len(token) + strings.Count(token, "~") + strings.Count(token, "/")
-		}
-		if !report.room(length) {
-			return "", false
-		}
-		pointer := base
-		for _, token := range path {
-			pointer += "/" + jsonPointerEscaper.Replace(token)
-		}
-		return pointer, true
-	}
+// describeSchemaViolation reports the member one failed keyword names,
+// under base, with the keyword's field code: a missing member is required;
+// a value of the wrong type, null included, is invalid_type; a length or
+// count over or under its bound is too_long or too_short; a number outside
+// its bounds is out_of_range; a pattern or format it does not match is
+// invalid_format; a member the schema does not allow is not_allowed; any
+// other keyword, enum among them, is invalid.
+func describeSchemaViolation(violation *openapi3.SchemaError, base string, report *fieldReport) {
+	at := schemaPointer{base: base, parts: violation.JSONPointer()}
 	schema := violation.Schema
-	refuse := func(code string, format string, args ...any) []control.FieldError {
-		pointer, listed := member()
-		if !listed {
-			return nil
-		}
-		return []control.FieldError{{Path: pointer, Code: code, Message: fmt.Sprintf(format, args...)}}
+	refuse := func(code string, format string, args ...any) {
+		report.add(at, code, fmt.Sprintf(format, args...))
 	}
 	switch violation.SchemaField {
 	case "required":
-		return refuse(control.FieldRequired, "is required")
+		refuse(control.FieldRequired, "is required")
+		return
 	case "properties":
 		// A member additionalProperties: false refuses: the engine reports
 		// it at the object, so each member the schema does not name is.
 		object, _ := violation.Value.(map[string]any)
-		var fields []control.FieldError
 		for name := range object {
 			if _, named := schema.Properties[name]; !named {
-				if pointer, listed := member(name); listed {
-					fields = append(fields, control.FieldError{Path: pointer, Code: control.FieldNotAllowed, Message: "is not allowed"})
-				}
+				report.add(schemaPointer{base: base, parts: append(slices.Clip(at.parts), name)}, control.FieldNotAllowed, "is not allowed")
 			}
 		}
-		return fields
+		return
 	}
 	if violation.Value == nil {
-		return refuse(control.FieldInvalidType, "must not be null")
+		refuse(control.FieldInvalidType, "must not be null")
+		return
 	}
 	switch violation.SchemaField {
 	case "type", "nullable":
-		return refuse(control.FieldInvalidType, "must be %s", typeName(schema))
+		refuse(control.FieldInvalidType, "must be %s", typeName(schema))
 	case "minLength":
-		return refuse(control.FieldTooShort, "must be at least %s", count(schema.MinLength, "character"))
+		refuse(control.FieldTooShort, "must be at least %s", count(schema.MinLength, "character"))
 	case "maxLength":
-		return refuse(control.FieldTooLong, "must be at most %s", count(*schema.MaxLength, "character"))
+		refuse(control.FieldTooLong, "must be at most %s", count(*schema.MaxLength, "character"))
 	case "minItems":
-		return refuse(control.FieldTooShort, "must have at least %s", count(schema.MinItems, "item"))
+		refuse(control.FieldTooShort, "must have at least %s", count(schema.MinItems, "item"))
 	case "maxItems":
-		return refuse(control.FieldTooLong, "must have at most %s", count(*schema.MaxItems, "item"))
+		refuse(control.FieldTooLong, "must have at most %s", count(*schema.MaxItems, "item"))
 	case "minProperties":
-		return refuse(control.FieldTooShort, "must have at least %s", count(schema.MinProps, "member"))
+		refuse(control.FieldTooShort, "must have at least %s", count(schema.MinProps, "member"))
 	case "maxProperties":
-		return refuse(control.FieldTooLong, "must have at most %s", count(*schema.MaxProps, "member"))
+		refuse(control.FieldTooLong, "must have at most %s", count(*schema.MaxProps, "member"))
 	case "minimum":
-		return refuse(control.FieldOutOfRange, "must be at least %s", number(*schema.Min))
+		refuse(control.FieldOutOfRange, "must be at least %s", number(*schema.Min))
 	case "maximum":
-		return refuse(control.FieldOutOfRange, "must be at most %s", number(*schema.Max))
+		refuse(control.FieldOutOfRange, "must be at most %s", number(*schema.Max))
 	case "exclusiveMinimum":
-		return refuse(control.FieldOutOfRange, "must be greater than %s", number(exclusiveBound(schema.ExclusiveMin, schema.Min)))
+		refuse(control.FieldOutOfRange, "must be greater than %s", number(exclusiveBound(schema.ExclusiveMin, schema.Min)))
 	case "exclusiveMaximum":
-		return refuse(control.FieldOutOfRange, "must be less than %s", number(exclusiveBound(schema.ExclusiveMax, schema.Max)))
+		refuse(control.FieldOutOfRange, "must be less than %s", number(exclusiveBound(schema.ExclusiveMax, schema.Max)))
 	case "pattern":
-		return refuse(control.FieldInvalidFormat, "is not in the expected format")
+		refuse(control.FieldInvalidFormat, "is not in the expected format")
 	case "format":
-		return refuse(describeFormat(schema.Format, violation.Value))
+		code, message := describeFormat(schema.Format, violation.Value)
+		refuse(code, "%s", message)
 	case "enum":
 		// The engine checks an enum before the type; a value of another
 		// JSON type is answered as one, as it is where there is no enum.
 		if !holdsType(schema, violation.Value) {
-			return refuse(control.FieldInvalidType, "must be %s", typeName(schema))
+			refuse(control.FieldInvalidType, "must be %s", typeName(schema))
+			return
 		}
 		allowed := make([]string, 0, len(schema.Enum))
 		for _, value := range schema.Enum {
 			encoded, _ := json.Marshal(value)
 			allowed = append(allowed, string(encoded))
 		}
-		return refuse(control.FieldInvalid, "must be one of %s", strings.Join(allowed, ", "))
+		refuse(control.FieldInvalid, "must be one of %s", strings.Join(allowed, ", "))
 	case "uniqueItems":
-		return refuse(control.FieldInvalid, "must not repeat an item")
+		refuse(control.FieldInvalid, "must not repeat an item")
 	case "multipleOf":
-		return refuse(control.FieldInvalid, "must be a multiple of %s", number(*schema.MultipleOf))
+		refuse(control.FieldInvalid, "must be a multiple of %s", number(*schema.MultipleOf))
+	default:
+		refuse(control.FieldInvalid, "is invalid")
 	}
-	return refuse(control.FieldInvalid, "is invalid")
 }
 
 func describeFormat(format string, value any) (string, string) {

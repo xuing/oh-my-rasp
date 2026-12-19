@@ -38,7 +38,7 @@ var errorClasses = []struct {
 
 func (s *Server) writeError(w http.ResponseWriter, err error) {
 	var validation control.ValidationError
-	if errors.As(err, &validation) && len(validation.Fields) > 0 {
+	if errors.As(err, &validation) && (len(validation.Fields) > 0 || validation.Truncated) {
 		writeValidationError(w, "invalid_request", validation)
 		return
 	}

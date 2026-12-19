@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -472,52 +473,106 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 	}
 }
 
-// A refusal lists the failing members up to its bounds, 100 members and
-// 16 KiB of pointer text, and says when it lists only some.
+// A refusal lists the failing members up to the bounds the contract
+// publishes, 100 members and 16 KiB of pointer text, and says
+// (fields_truncated) exactly when a failing member is not listed: not when
+// a listed member fails a second check. A request whose only failure is
+// one no refusal can list, its pointer longer than 16 KiB, is refused all
+// the same, saying it lists only some, and never reaches its handler.
 func TestARefusalSaysWhenItListsOnlySomeMembers(t *testing.T) {
-	client := newTestClient(t)
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
 	token := client.login(t)
-	type refusal struct {
-		Fields []struct {
+	failingIDs := func(n int) map[string]any {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("agt_%d\u0000", i)
+		}
+		return map[string]any{"ids": ids}
+	}
+	actions := make([]any, 100)
+	for i := range actions {
+		actions[i] = map[string]any{"name": fmt.Sprintf("r%d", i), "hook": "sql", "expression": "x", "action": "block\u0000"}
+	}
+	alertRule := func(members map[string]any) map[string]any {
+		rule := map[string]any{"enabled": true, "name": "r", "event_type": "attack", "severity": "high", "conditions": []any{}, "target": "https://example.test/hook"}
+		maps.Copy(rule, members)
+		return rule
+	}
+	longName := strings.Repeat("n", 16<<10)
+	for _, tc := range []struct {
+		name, target string
+		body         any
+		listed       []string
+		truncated    bool
+	}{
+		{"exactly 100 failing members", "/api/v1/agents/batch-delete", failingIDs(100), pointers("/ids/%d", 100), false},
+		{"101 failing members", "/api/v1/agents/batch-delete", failingIDs(101), pointers("/ids/%d", 100), true},
+		{"150 failing members", "/api/v1/agents/batch-delete", failingIDs(150), pointers("/ids/%d", 100), true},
+		{"100 members each failing twice", "/api/v1/policies/validate", map[string]any{"rules": actions}, pointers("/rules/%d/action", 100), false},
+		{"pointers past 16 KiB of text", "/api/v1/alert-rules", alertRule(map[string]any{
+			strings.Repeat("a", 4000): "\u0000", strings.Repeat("b", 4000): "\u0000", strings.Repeat("c", 4000): "\u0000",
+			strings.Repeat("d", 4000): "\u0000", strings.Repeat("e", 4000): "\u0000",
+		}), []string{"/" + strings.Repeat("a", 4000), "/" + strings.Repeat("b", 4000), "/" + strings.Repeat("c", 4000), "/" + strings.Repeat("d", 4000)}, true},
+		{"the only failure's pointer too long to list", "/api/v1/alert-rules", alertRule(map[string]any{longName: "\u0000"}), nil, true},
+		{"a later failure's pointer too long to list", "/api/v1/alert-rules", alertRule(map[string]any{"a": "\u0000", longName: "\u0000"}), []string{"/a"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := client.raw(t, http.MethodPost, tc.target, token, nil, tc.body)
+			assertRefusalLists(t, rec, tc.listed, tc.truncated)
+		})
+	}
+	t.Run("a member given twice, its pointer too long to list", func(t *testing.T) {
+		rule := string(mustJSON(t, alertRule(nil)))
+		body := rule[:len(rule)-1] + `,"` + longName + `":1,"` + longName + `":2}`
+		assertRefusalLists(t, client.rawBody(t, http.MethodPost, "/api/v1/alert-rules", token, nil, body), nil, true)
+	})
+	for _, operation := range []string{"DeleteAgents", "ValidatePolicyRules", "CreateAlertRule"} {
+		if requests := dispatched.take(operation); len(requests) != 0 {
+			t.Errorf("expected no refused request to reach %s, %d did", operation, len(requests))
+		}
+	}
+}
+
+// pointers is format filled with 0 to n-1.
+func pointers(format string, n int) []string {
+	listed := make([]string, n)
+	for i := range listed {
+		listed[i] = fmt.Sprintf(format, i)
+	}
+	return listed
+}
+
+// assertRefusalLists asserts that rec refuses its request listing exactly
+// the members at pointers, in any order, and saying it lists only some
+// exactly when truncated.
+func assertRefusalLists(t *testing.T, rec *httptest.ResponseRecorder, listed []string, truncated bool) {
+	t.Helper()
+	var refusal struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+		Fields  []struct {
 			Path string `json:"path"`
 		} `json:"fields"`
 		Truncated *bool `json:"fields_truncated"`
 	}
-	ids := make([]string, 150)
-	for i := range ids {
-		ids[i] = fmt.Sprintf("agt_%d\u0000", i)
+	if err := json.Unmarshal(rec.Body.Bytes(), &refusal); rec.Code != http.StatusBadRequest || err != nil || refusal.Error != "invalid_request" {
+		t.Fatalf("expected 400 invalid_request, got %d: %.300s", rec.Code, rec.Body.String())
 	}
-	rec := client.raw(t, http.MethodPost, "/api/v1/agents/batch-delete", token, nil, map[string]any{"ids": ids})
-	var many refusal
-	if err := json.Unmarshal(rec.Body.Bytes(), &many); rec.Code != http.StatusBadRequest || err != nil || len(many.Fields) != maxReportedFields || many.Truncated == nil || !*many.Truncated {
-		t.Fatalf("150 failing ids: expected 400 listing %d and fields_truncated, got %d: %.300s", maxReportedFields, rec.Code, rec.Body.String())
+	got := []string{}
+	for _, field := range refusal.Fields {
+		got = append(got, field.Path)
 	}
-	listed := map[string]bool{}
-	for _, field := range many.Fields {
-		listed[field.Path] = true
+	want := slices.Clone(listed)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("expected the members %.200q listed, got %.200q", want, got)
 	}
-	for i := range maxReportedFields {
-		if !listed[fmt.Sprintf("/ids/%d", i)] {
-			t.Errorf("150 failing ids: expected the first %d listed, /ids/%d is not", maxReportedFields, i)
-		}
+	if said := refusal.Truncated != nil && *refusal.Truncated; said != truncated {
+		t.Errorf("expected fields_truncated %v, got %v", truncated, said)
 	}
-
-	contract, err := contractFor(http.MethodPost, "/api/v1/alert-rules")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rule := minimalValue(t, contract.body).(map[string]any)
-	for i := range 5 {
-		rule[strings.Repeat("n", 4000)+strconv.Itoa(i)] = "\u0000"
-	}
-	rec = client.raw(t, http.MethodPost, "/api/v1/alert-rules", token, nil, rule)
-	var long refusal
-	if err := json.Unmarshal(rec.Body.Bytes(), &long); rec.Code != http.StatusBadRequest || err != nil || len(long.Fields) != 4 || long.Truncated == nil || !*long.Truncated {
-		t.Fatalf("5 failing members of 4,001-byte pointers: expected 400 listing the 4 that fit 16 KiB and fields_truncated, got %d: %.300s", rec.Code, rec.Body.String())
-	}
-	rec = client.raw(t, http.MethodPost, "/api/v1/agents/batch-delete", token, nil, map[string]any{"ids": ids[:3]})
-	if strings.Contains(rec.Body.String(), "fields_truncated") {
-		t.Fatalf("3 failing ids: expected every one listed and no fields_truncated, got %s", rec.Body.String())
+	if len(refusal.Fields) == 0 && refusal.Message != "The request has invalid members this answer does not list." {
+		t.Errorf("expected a refusal listing no member to say so, got %q", refusal.Message)
 	}
 }
 
