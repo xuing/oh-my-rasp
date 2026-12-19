@@ -1,3 +1,4 @@
+import { Link, type LinkOptions, useNavigate } from "@tanstack/react-router";
 import type { MouseEvent, ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
@@ -13,16 +14,24 @@ export type Column<T> = {
   align?: "left" | "right";
   /** Columns that matter less disappear on narrow screens instead of overflowing the page. */
   hideBelow?: "sm" | "md" | "lg" | "xl";
+  /** The cell that names the row and becomes its link or button; the first column unless one is marked. */
+  primary?: boolean;
 };
 
 type Selection = { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void };
 
-type DataTableProps<T> = {
+/**
+ * How a row opens: a URL (a page, or a sheet kept in the search params) or, for state the URL does not hold, a
+ * callback. Either way the primary cell becomes a real link or button, so keyboard and screen-reader users can open
+ * every row a mouse can; clicking anywhere else on the row does the same.
+ */
+type RowOpen<T> =
+  { rowLink: (row: T) => LinkOptions; onRowClick?: never } | { onRowClick: (row: T) => void; rowLink?: never } | { rowLink?: never; onRowClick?: never };
+
+type DataTableProps<T> = RowOpen<T> & {
   columns: Column<T>[];
   rows: readonly T[] | undefined;
   getRowId: (row: T) => string;
-  /** Mouse convenience; keyboard users reach the same place through a link or button in the row. */
-  onRowClick?: (row: T) => void;
   isRowActive?: (row: T) => boolean;
   selection?: Selection;
   loading?: boolean;
@@ -44,8 +53,41 @@ function interactiveTarget(event: MouseEvent) {
  * table only renders them, keeps long values inside their cell, and drops
  * low-priority columns on small screens so the page never scrolls sideways.
  */
-export function DataTable<T>({ columns, rows, getRowId, onRowClick, isRowActive, selection, loading = false, empty, label, className }: DataTableProps<T>) {
+export function DataTable<T>({
+  columns,
+  rows,
+  getRowId,
+  rowLink,
+  onRowClick,
+  isRowActive,
+  selection,
+  loading = false,
+  empty,
+  label,
+  className,
+}: DataTableProps<T>) {
   const { t } = useI18n();
+  const navigate = useNavigate();
+  const primaryId = (columns.find((column) => column.primary) ?? columns[0])?.id;
+  const opens = rowLink !== undefined || onRowClick !== undefined;
+  const open = (row: T) => (rowLink ? void navigate(rowLink(row)) : onRowClick?.(row));
+  const opener = "block w-full min-w-0 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
+  const renderCell = (column: Column<T>, row: T) => {
+    if (column.id !== primaryId) return column.cell(row);
+    if (rowLink)
+      return (
+        <Link {...rowLink(row)} className={opener}>
+          {column.cell(row)}
+        </Link>
+      );
+    if (onRowClick)
+      return (
+        <button type="button" onClick={() => onRowClick(row)} className={opener}>
+          {column.cell(row)}
+        </button>
+      );
+    return column.cell(row);
+  };
   const ids = rows?.map(getRowId) ?? [];
   const selectedCount = selection ? ids.filter((id) => selection.selected.has(id)).length : 0;
   const allState = selectedCount === 0 ? false : selectedCount === ids.length ? true : "indeterminate";
@@ -116,10 +158,10 @@ export function DataTable<T>({ columns, rows, getRowId, onRowClick, isRowActive,
                     key={id}
                     data-active={active || undefined}
                     data-selected={selected || undefined}
-                    onClick={onRowClick ? (event) => !interactiveTarget(event) && onRowClick(row) : undefined}
+                    onClick={opens ? (event) => !interactiveTarget(event) && open(row) : undefined}
                     className={cn(
                       "border-b border-border transition-colors last:border-0",
-                      onRowClick && "cursor-pointer hover:bg-surface-2",
+                      opens && "cursor-pointer hover:bg-surface-2",
                       "data-[selected]:bg-accent-soft/60 data-[active]:bg-surface-2",
                     )}
                   >
@@ -139,7 +181,7 @@ export function DataTable<T>({ columns, rows, getRowId, onRowClick, isRowActive,
                           column.className,
                         )}
                       >
-                        {column.cell(row)}
+                        {renderCell(column, row)}
                       </td>
                     ))}
                   </tr>

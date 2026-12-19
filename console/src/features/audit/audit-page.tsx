@@ -64,7 +64,13 @@ export function AuditPage() {
   const columns: Column<AuditLog>[] = [
     { id: "time", header: t.audit.time, className: "w-36", cell: (entry) => <RelativeTime value={entry.created_at} className="text-fg-muted" /> },
     { id: "actor", header: t.audit.actor, className: "w-56", cell: (entry) => <ActorCell actor={entry.actor} /> },
-    { id: "action", header: t.audit.action, className: "w-56", cell: (entry) => <span className="truncate font-mono text-[13px]">{entry.action}</span> },
+    {
+      id: "action",
+      header: t.audit.action,
+      className: "w-56",
+      primary: true,
+      cell: (entry) => <span className="block truncate font-mono text-[13px]">{entry.action}</span>,
+    },
     {
       id: "resource",
       header: t.audit.resource,
@@ -124,7 +130,7 @@ export function AuditPage() {
           rows={rows}
           getRowId={(entry) => entry.id}
           loading={list.isPending}
-          onRowClick={(entry) => setSearch({ entry: entry.id })}
+          rowLink={(entry) => ({ to: ".", search: (previous) => ({ ...previous, entry: entry.id }) })}
           isRowActive={(entry) => entry.id === search.entry}
           empty={<EmptyState icon={History} title={filtered ? t.audit.filteredTitle : t.audit.emptyTitle} />}
         />

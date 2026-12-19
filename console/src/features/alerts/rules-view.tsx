@@ -136,7 +136,7 @@ export function RulesView() {
           rows={rules.data ? visible : undefined}
           getRowId={(rule) => rule.id}
           loading={rules.isPending}
-          onRowClick={(rule) => setSearch({ rule: rule.id })}
+          rowLink={(rule) => ({ to: ".", search: (previous) => ({ ...previous, rule: rule.id }) })}
           isRowActive={(rule) => rule.id === search.rule}
           empty={<EmptyState icon={BellRing} title={t.alerts.emptyTitle} description={t.alerts.emptyBody} />}
         />

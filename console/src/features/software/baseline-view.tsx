@@ -116,7 +116,7 @@ export function BaselineView() {
           rows={list.data?.items}
           getRowId={(finding) => finding.id}
           loading={list.isPending}
-          onRowClick={(finding) => void navigate({ search: (previous) => ({ ...previous, finding: finding.id }) })}
+          rowLink={(finding) => ({ to: ".", search: (previous) => ({ ...previous, finding: finding.id }) })}
           isRowActive={(finding) => finding.id === search.finding}
           empty={
             <EmptyState

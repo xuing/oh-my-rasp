@@ -120,7 +120,7 @@ export function UsersPage() {
           rows={users.data?.items}
           getRowId={(user) => user.id}
           loading={users.isPending}
-          onRowClick={(user) => setSearch({ user: user.id, create: undefined })}
+          rowLink={(user) => ({ to: ".", search: (previous) => ({ ...previous, user: user.id, create: undefined }) })}
           isRowActive={(user) => user.id === search.user}
           empty={<EmptyState icon={Users} title={filtered ? t.users.filteredTitle : t.users.addUser} />}
         />

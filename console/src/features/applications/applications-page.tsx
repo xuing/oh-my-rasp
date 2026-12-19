@@ -1,4 +1,4 @@
-import { getRouteApi, Link } from "@tanstack/react-router";
+import { getRouteApi } from "@tanstack/react-router";
 import { Boxes, Plus } from "lucide-react";
 import type { Application } from "@/api/gen/types.gen";
 import { useApplications, useMe } from "@/api/me";
@@ -27,17 +27,13 @@ export function ApplicationsPage() {
       id: "name",
       header: t.applications.name,
       cell: (app) => (
-        <Link
-          to="/apps/$appId/overview"
-          params={{ appId: app.id }}
-          className="flex min-w-0 items-center gap-3 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
+        <span className="flex min-w-0 items-center gap-3">
           <AppMonogram name={app.name} className="size-8 text-sm" />
           <span className="grid min-w-0">
             <span className="truncate font-medium text-fg">{app.name}</span>
             {app.description ? <span className="truncate text-xs text-fg-subtle">{app.description}</span> : null}
           </span>
-        </Link>
+        </span>
       ),
     },
     {
@@ -87,7 +83,7 @@ export function ApplicationsPage() {
         columns={columns}
         rows={apps}
         getRowId={(app) => app.id}
-        onRowClick={(app) => void navigate({ to: "/apps/$appId/overview", params: { appId: app.id } })}
+        rowLink={(app) => ({ to: "/apps/$appId/overview", params: { appId: app.id } })}
         empty={
           <EmptyState
             icon={Boxes}

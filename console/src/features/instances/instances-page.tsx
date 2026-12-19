@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi, Link } from "@tanstack/react-router";
+import { getRouteApi } from "@tanstack/react-router";
 import { Search, Server, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { deleteAgentsMutation, listAgentsOptions } from "@/api/gen/@tanstack/react-query.gen";
@@ -74,11 +74,7 @@ export function InstancesPage() {
       id: "instance",
       header: t.instances.instance,
       cell: (agent) => (
-        <Link
-          to="."
-          search={(previous) => ({ ...previous, agent: agent.id })}
-          className="grid min-w-0 gap-0.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
+        <span className="grid min-w-0 gap-0.5">
           <span className="flex items-center gap-2 truncate font-medium text-fg">
             {agent.display_name}
             {agent.ignored_at ? <Badge>{t.instances.ignoredBadge}</Badge> : null}
@@ -86,7 +82,7 @@ export function InstancesPage() {
           <span className="truncate text-xs text-fg-subtle">
             {[agent.alias ? agent.hostname : null, environmentId ? null : environmentName(agent.environment_id)].filter(Boolean).join(" · ")}
           </span>
-        </Link>
+        </span>
       ),
     },
     { id: "status", header: t.instances.status, className: "w-36", cell: (agent) => <AgentStatus agent={agent} /> },
@@ -169,7 +165,7 @@ export function InstancesPage() {
               rows={query.data?.items}
               getRowId={(agent) => agent.id}
               loading={query.isPending}
-              onRowClick={(agent) => void navigate({ search: (previous) => ({ ...previous, agent: agent.id }) })}
+              rowLink={(agent) => ({ to: ".", search: (previous) => ({ ...previous, agent: agent.id }) })}
               isRowActive={(agent) => agent.id === search.agent}
               selection={canManage ? { selected, onChange: setSelected } : undefined}
               empty={

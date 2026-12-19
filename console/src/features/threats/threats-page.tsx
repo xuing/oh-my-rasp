@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi, Link } from "@tanstack/react-router";
+import { getRouteApi } from "@tanstack/react-router";
 import { ArchiveRestore, ArrowLeft, ArrowUp, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/api/errors";
@@ -101,16 +101,12 @@ export function ThreatsPage() {
       id: "event",
       header: t.threats.event,
       cell: (event) => (
-        <Link
-          to="."
-          search={(previous) => ({ ...previous, event: event.id })}
-          className="grid min-w-0 gap-0.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
+        <span className="grid min-w-0 gap-0.5">
           <span className="truncate font-medium text-fg">{event.message || t.events.type[event.type]}</span>
           <span className="truncate text-xs text-fg-subtle">
             {[t.events.type[event.type], detectionSite(event), event.request?.uri].filter(Boolean).join(" · ")}
           </span>
-        </Link>
+        </span>
       ),
     },
     { id: "action", header: t.threats.action, className: "w-28", hideBelow: "sm", cell: (event) => <ActionBadge action={event.action} /> },
@@ -225,7 +221,7 @@ export function ThreatsPage() {
           rows={rows}
           getRowId={(event) => event.id}
           loading={list.isPending}
-          onRowClick={(event) => void navigate({ search: (previous) => ({ ...previous, event: event.id }) })}
+          rowLink={(event) => ({ to: ".", search: (previous) => ({ ...previous, event: event.id }) })}
           isRowActive={(event) => event.id === search.event}
           selection={canManage ? { selected, onChange: setSelected } : undefined}
           empty={

@@ -39,17 +39,13 @@ export function PoliciesPage() {
       id: "name",
       header: t.policies.name,
       cell: (policy) => (
-        <Link
-          to="/policies/$policyId"
-          params={{ policyId: policy.id }}
-          className="grid min-w-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
+        <span className="grid min-w-0">
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate font-medium text-fg">{policy.name}</span>
             {policy.archived_at ? <Badge tone="outline">{t.policies.archivedBadge}</Badge> : null}
           </span>
           {policy.description ? <span className="truncate text-xs text-fg-subtle">{policy.description}</span> : null}
-        </Link>
+        </span>
       ),
     },
     { id: "owner", header: t.policies.owner, className: "w-48", hideBelow: "md", cell: (policy) => <OwnerLabel policy={policy} /> },
@@ -129,7 +125,7 @@ export function PoliciesPage() {
             rows={rows}
             loading={policies.isPending}
             getRowId={(policy) => policy.id}
-            onRowClick={(policy) => void navigate({ to: "/policies/$policyId", params: { policyId: policy.id } })}
+            rowLink={(policy) => ({ to: "/policies/$policyId", params: { policyId: policy.id } })}
             empty={archived && !query ? t.policies.noArchived : t.policies.noMatch}
           />
         </Panel>

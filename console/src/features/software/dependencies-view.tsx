@@ -157,7 +157,7 @@ export function DependenciesView() {
           rows={list.data?.items}
           getRowId={(dependency) => dependency.id}
           loading={list.isPending}
-          onRowClick={(dependency) => void navigate({ search: (previous) => ({ ...previous, dependency: dependency.id }) })}
+          rowLink={(dependency) => ({ to: ".", search: (previous) => ({ ...previous, dependency: dependency.id }) })}
           isRowActive={(dependency) => dependency.id === search.dependency}
           empty={
             <EmptyState
