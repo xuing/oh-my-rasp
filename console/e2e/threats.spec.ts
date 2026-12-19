@@ -1,0 +1,37 @@
+import { expect, t, test } from "./fixtures";
+
+test("an attack opens from the keyboard and shows what the agent reported", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  const row = page.getByRole("row").filter({ hasText: seed.attack.message });
+  await expect(row).toBeVisible();
+
+  await row.getByRole("link").focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/[?&]event=/);
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText(seed.attack.message);
+  await expect(sheet.getByRole("link", { name: new RegExp(seed.policy.name) })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(page).not.toHaveURL(/[?&]event=/);
+});
+
+test("an event moved to the recycle bin can be restored", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  const row = page.getByRole("row").filter({ hasText: seed.attack.message });
+  await row.getByRole("checkbox", { name: t.common.selectRow }).check();
+  await page.getByRole("button", { name: t.threats.moveToBin }).click();
+  await expect(page.getByText(t.threats.moved(1))).toBeVisible();
+  await expect(row).toBeHidden();
+
+  await page.getByRole("button", { name: t.threats.recycleBin }).click();
+  await expect(page.getByRole("heading", { name: t.threats.recycleBin })).toBeVisible();
+  const binned = page.getByRole("row").filter({ hasText: seed.attack.message });
+  await binned.getByRole("checkbox", { name: t.common.selectRow }).check();
+  await page.getByRole("button", { name: t.threats.restore }).click();
+  await expect(page.getByText(t.threats.restored(1))).toBeVisible();
+
+  await page.getByRole("button", { name: t.threats.backToEvents }).click();
+  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
+});

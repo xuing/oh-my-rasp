@@ -52,4 +52,9 @@ export default defineConfig(
     files: ["scripts/**/*.ts", "e2e/**/*.ts", "*.{js,ts}"],
     languageOptions: { globals: globals.node },
   },
+  {
+    // Playwright reads a fixture's dependencies from its parameter pattern; one with none is written `({}, use)`.
+    files: ["e2e/**/*.ts"],
+    rules: { "no-empty-pattern": "off" },
+  },
 );
