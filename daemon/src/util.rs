@@ -615,6 +615,14 @@ pub(crate) mod crash {
         }
     }
 
+    /// A step that is not a write (a rename, a removal) meets the plan as a write does; one
+    /// that is to fail its sync is simply made.
+    pub(super) fn step(path: &Path) -> io::Result<()> {
+        let fate = fate(path);
+        UNSYNCED.set(false);
+        fate
+    }
+
     pub(super) fn renamed(path: &Path) -> io::Result<()> {
         AFTER_RENAME.with_borrow_mut(|hook| {
             if let Some(hook) = hook.as_mut() {
@@ -652,6 +660,45 @@ fn create_sibling_temp(
             parent.display()
         ),
     ))
+}
+
+/// Whether something is at `path` (a symlink included): `false` only when nothing is, an error
+/// when that cannot be told.
+pub(crate) fn exists(path: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// [`ensure_private_dir`], and when it creates `path`, syncs the directory that holds it, so the
+/// new directory survives a power loss with what is put in it.
+pub(crate) fn create_private_dir(path: &Path, mode: u32) -> io::Result<()> {
+    let created = !exists(path)?;
+    ensure_private_dir(path, mode)?;
+    match path.parent() {
+        Some(parent) if created && !parent.as_os_str().is_empty() => sync_parent_dir(parent),
+        _ => Ok(()),
+    }
+}
+
+/// Renames `from` to `to`. The caller syncs both directories.
+pub(crate) fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    crash::step(to)?;
+    std::fs::rename(from, to)
+}
+
+/// Removes the file or the directory tree at `path`. The caller syncs its directory.
+pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    crash::step(path)?;
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
 }
 
 /// Fsync `dir` so renames/unlinks inside it are durable.

@@ -31,6 +31,9 @@ pub const DEFAULT_SEGMENT_MAX_RECORDS: usize = 2_000;
 /// Maximum bytes for `deadletter.ndjson` before rotating to `.1` (`10 MiB`).
 pub const DEFAULT_DEADLETTER_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
+/// Records moved from one outbox to another per append.
+const MOVE_BATCH: usize = 500;
+
 /// Deterministic event idempotency key: `evt_<sha256(host, dev, ino, line_offset)[:24]>`.
 pub fn client_event_id(host: &str, dev: u64, ino: u64, line_offset: u64) -> String {
     let material = format!("{host}\0{dev}\0{ino}\0{line_offset}");
@@ -513,6 +516,63 @@ impl Outbox {
         }
 
         Ok(items)
+    }
+
+    /// Moves the records waiting here into `into`, a batch at a time: each is appended there,
+    /// less the records `into` already holds (those a move interrupted before its
+    /// acknowledgement appended), and only then acknowledged here. Returns how many records
+    /// `into` received.
+    pub fn move_pending_into(&self, into: &Outbox) -> Result<usize> {
+        let held = into.pending_ids()?;
+        let mut moved = 0;
+        loop {
+            let items = self.peek_batch(MOVE_BATCH)?;
+            let Some(last) = items.last().map(|item| item.next_ack) else {
+                return Ok(moved);
+            };
+            let bytes = items.iter().map(|item| item.record_bytes).sum();
+            let count = items.len();
+            let records: Vec<WalRecord> = items
+                .into_iter()
+                .map(|item| item.record)
+                .filter(|record| !held.contains(&record.client_event_id))
+                .collect();
+            if !records.is_empty() {
+                into.append_batch(&records)?;
+            }
+            moved += records.len();
+            self.advance_ack(last, count, bytes)?;
+        }
+    }
+
+    /// The ids of the records waiting here.
+    fn pending_ids(&self) -> Result<HashSet<String>> {
+        #[derive(Deserialize)]
+        struct Id {
+            client_event_id: String,
+        }
+        let inner = self.inner.lock().expect("outbox mutex");
+        let mut ids = HashSet::new();
+        for (&seg_id, _) in inner.segments.range(inner.ack.segment..) {
+            let path = segment_path(&inner.wal_dir, seg_id);
+            let mut file = match util::open_read_nofollow(&path) {
+                Ok(file) => file,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("opening WAL segment {}", path.display()));
+                }
+            };
+            if seg_id == inner.ack.segment {
+                file.seek(SeekFrom::Start(inner.ack.offset))?;
+            }
+            for line in BufReader::new(file).lines() {
+                if let Ok(id) = serde_json::from_str::<Id>(&line?) {
+                    ids.insert(id.client_event_id);
+                }
+            }
+        }
+        Ok(ids)
     }
 
     /// Atomically advance `outbox.ack.json` past one or more uploaded records

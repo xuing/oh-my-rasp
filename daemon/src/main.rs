@@ -480,8 +480,8 @@ fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::Jo
 
 /// What the daemon keeps between runs for the deployment it is configured for.
 struct Persisted {
-    /// Where the outbox and the hook-miss reports are: the deployment's directory, or the top of
-    /// the buffer directory for a standalone daemon.
+    /// Where the outbox and the hook-miss reports are: the deployment's directory, or the
+    /// standalone daemon's.
     dir: PathBuf,
     installed: Arc<InstalledPolicy>,
     outbox: Arc<Outbox>,
@@ -501,14 +501,17 @@ fn open_persisted(
     let control_policy = controller.snapshot().policy;
     let (dir, installed) = match deployment {
         Some(deployment) => {
-            let dir = deployment::open(&buffer.dir, deployment, control_policy.as_deref())?;
+            let dir = deployment::open(buffer, deployment, control_policy.as_deref())?;
             let record = installed_policy::record_path(&dir);
             (
                 dir,
                 InstalledPolicy::recover(record, control_policy.as_deref()),
             )
         }
-        None => (buffer.dir.clone(), InstalledPolicy::standalone()),
+        None => (
+            deployment::open_standalone(&buffer.dir)?,
+            InstalledPolicy::standalone(),
+        ),
     };
     broker.restore_saved_cloud_policy(installed.vouched(control_policy.as_deref()));
     let outbox = Outbox::open(&BufferConfig {
