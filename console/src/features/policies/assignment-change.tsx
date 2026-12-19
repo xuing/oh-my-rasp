@@ -10,8 +10,7 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { useDebounced } from "@/lib/use-debounced";
 import { Button } from "@/ui/button";
-import { Dialog, DialogContent } from "@/ui/dialog";
-import { useLastShown } from "@/ui/overlay";
+import { SubjectDialog, DialogContent } from "@/ui/dialog";
 import { Spinner } from "@/ui/spinner";
 import { Notice } from "@/ui/states";
 import { scopeName } from "./presentation";
@@ -119,11 +118,10 @@ export function ChangeConfirmDialog({
   onOpenChange: (open: boolean) => void;
   onDone: (assignment: PolicyAssignment) => void;
 }) {
-  const shown = useLastShown(request);
   return (
-    <Dialog open={request !== null} onOpenChange={onOpenChange}>
-      {shown ? <ChangeConfirm {...shown} close={() => onOpenChange(false)} onDone={onDone} /> : null}
-    </Dialog>
+    <SubjectDialog subject={request} onOpenChange={onOpenChange}>
+      {(shown) => <ChangeConfirm {...shown} close={() => onOpenChange(false)} onDone={onDone} />}
+    </SubjectDialog>
   );
 }
 

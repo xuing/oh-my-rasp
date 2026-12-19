@@ -322,7 +322,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
           description={t.alerts.deleteBody}
           confirmLabel={t.alerts.deleteRule}
           onConfirm={async () => {
-            await remove.mutateAsync({ path: { alertRuleID: rule.id } });
+            await remove.runAsync({ path: { alertRuleID: rule.id } });
             done(t.alerts.deleted(rule.name));
           }}
         />

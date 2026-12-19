@@ -57,7 +57,7 @@ function DangerPanel() {
         description={t.appSettings.dangerBody}
         confirmLabel={t.appSettings.danger}
         confirmPhrase={app.name}
-        onConfirm={() => remove.mutateAsync({ path: { appID: app.id } })}
+        onConfirm={() => remove.runAsync({ path: { appID: app.id } })}
       />
     </Panel>
   );

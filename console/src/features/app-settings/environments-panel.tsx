@@ -9,7 +9,7 @@ import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { type Column, DataTable } from "@/ui/data-table";
-import { ConfirmDialog, Dialog, DialogContent } from "@/ui/dialog";
+import { ConfirmDialog, SubjectDialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/ui/menu";
@@ -111,18 +111,17 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
         description={t.appSettings.deleteEnvBody}
         confirmLabel={t.appSettings.deleteEnvironment}
         errors={{ conflict: t.appSettings.deleteEnvBody }}
-        onConfirm={() => remove.mutateAsync({ path: { appID: app.id, envID: deleting?.id ?? "" } })}
+        onConfirm={() => remove.runAsync({ path: { appID: app.id, envID: deleting?.id ?? "" } })}
       />
     </Panel>
   );
 }
 
 function EnvironmentDialog({ app, environment, onClose }: { app: Application; environment: Environment | "new" | null; onClose: () => void }) {
-  const shown = useLastShown(environment);
   return (
-    <Dialog open={environment !== null} onOpenChange={(open) => !open && onClose()}>
-      {shown ? <EnvironmentForm app={app} environment={shown} close={onClose} /> : null}
-    </Dialog>
+    <SubjectDialog subject={environment} onOpenChange={(open) => !open && onClose()}>
+      {(shown) => <EnvironmentForm app={app} environment={shown} close={onClose} />}
+    </SubjectDialog>
   );
 }
 

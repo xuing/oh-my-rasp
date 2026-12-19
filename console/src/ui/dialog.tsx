@@ -1,28 +1,79 @@
 import { Dialog as D } from "radix-ui";
 import { X } from "lucide-react";
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { type ErrorOverrides, errorMessage } from "@/api/errors";
 import { Button } from "./button";
-import { DismissSlot, overlayContent, useConfirmDismiss, useDismissal, useOpening } from "./overlay";
+import { DismissSlot, ExitSlot, overlayContent, useConfirmDismiss, useDismissal, useExitSignal, useLastShown, useOpening } from "./overlay";
 import { Input } from "./input";
 
 /**
- * A modal dialog. Its children mount afresh at each opening, so keep a dialog's state (form, chosen options, the write
- * and its outcome) in a component inside it, never beside it. Escape, the backdrop and the close button first ask a
- * form inside that has unsaved edits, and do nothing while the content is busy.
+ * A modal dialog. Its children are mounted from each opening until the closing animation ends, and only then: keep a
+ * dialog's state (form, chosen options, the write and its outcome, a value to show while closing) in a component inside
+ * it, never beside it, and it is gone once the dialog is. Escape, the backdrop and the close button first ask a form
+ * inside that has unsaved edits, and do nothing while the content is busy.
  */
 export function Dialog({ open, onOpenChange, children }: { open: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
   const { slot, request } = useDismissal(() => onOpenChange?.(false));
   const opening = useOpening(open);
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  const showing = useRef(0);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  const exit = useMemo(
+    () => ({
+      entered: () => void showing.current++,
+      exited: () => {
+        showing.current--;
+        if (!isOpen.current && showing.current === 0) setMounted(false);
+      },
+    }),
+    [],
+  );
+  // Children that show nothing have no closing animation to wait for.
+  useEffect(() => {
+    if (!open && showing.current === 0) setMounted(false);
+  }, [open]);
   return (
     <D.Root open={open} onOpenChange={(next) => (next ? onOpenChange?.(true) : request())}>
       <DismissSlot.Provider value={slot}>
-        <Fragment key={opening}>{children}</Fragment>
+        <ExitSlot.Provider value={exit}>{mounted ? <Fragment key={opening}>{children}</Fragment> : null}</ExitSlot.Provider>
       </DismissSlot.Provider>
     </D.Root>
   );
+}
+
+/**
+ * A dialog about one subject (a change to confirm, an environment to edit, a secret to reveal): open while there is
+ * one, still showing it while closing, and holding it no longer than its content is mounted.
+ */
+export function SubjectDialog<T>({
+  subject,
+  onOpenChange,
+  children,
+}: {
+  subject: T | null | undefined;
+  onOpenChange: (open: boolean) => void;
+  children: (subject: T) => ReactNode;
+}) {
+  return (
+    <Dialog open={subject != null} onOpenChange={onOpenChange}>
+      <Held value={subject}>{children}</Held>
+    </Dialog>
+  );
+}
+
+function Held<T>({ value, children }: { value: T | null | undefined; children: (value: T) => ReactNode }) {
+  const shown = useLastShown(value);
+  return shown === undefined ? null : children(shown);
+}
+
+/** Inside the content Radix unmounts once its closing animation ends. */
+function ExitSignal() {
+  useExitSignal();
+  return null;
 }
 
 const overlay =
@@ -65,6 +116,7 @@ export function DialogContent({ title, description, children, footer, className,
           className,
         )}
       >
+        <ExitSignal />
         <div className="flex items-start justify-between gap-4 px-5 pt-5">
           <div className="grid gap-1">
             <D.Title className="text-base font-semibold text-fg">{title}</D.Title>

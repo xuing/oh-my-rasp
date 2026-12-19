@@ -193,7 +193,7 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => voi
         title={t.instances.deleteTitle(1)}
         description={t.instances.deleteBody}
         confirmLabel={t.instances.delete}
-        onConfirm={() => remove.mutateAsync({ path })}
+        onConfirm={() => remove.runAsync({ path })}
       />
     </div>
   );

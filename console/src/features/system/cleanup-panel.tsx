@@ -18,7 +18,7 @@ import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
 import { type CleanupChoice, cleanupClasses, cleanupRequest, confirmationPhrase, cutoffInstant, daysBefore, previewKey, totalRows } from "./cleanup";
 
-/** Every list that shows data a cleanup can delete. */
+type Preview = { key: string; report: CleanupReport };
 
 export function CleanupPanel() {
   const { t, fmt } = useI18n();
@@ -29,9 +29,13 @@ export function CleanupPanel() {
     applicationId: undefined,
     classes: cleanupClasses,
   }));
-  const [result, setResult] = useState<{ key: string; report: CleanupReport } | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const run = useAction(cleanupOperationalDataMutation(), "inline");
+  // The preview on screen and the choice it ran for. Starting another drops it, so only a preview that finished for the
+  // current choice can authorize a delete.
+  const [result, setResult] = useState<Preview | null>(null);
+  // The preview being confirmed: the delete runs only while it is still the one on screen.
+  const [approved, setApproved] = useState<Preview | null>(null);
+  const previewing = useAction(cleanupOperationalDataMutation(), "inline");
+  const deleting = useAction(cleanupOperationalDataMutation(), "inline");
   const change = (patch: Partial<CleanupChoice>) => setChoice((previous) => ({ ...previous, ...patch }));
 
   const now = new Date();
@@ -39,15 +43,21 @@ export function CleanupPanel() {
   const current = key !== undefined && result?.key === key ? result.report : undefined;
   const stale = result !== null && result.key !== key && result.report.dry_run;
   const badDay = choice.before !== "" && cutoffInstant(choice.before, now) === undefined;
+  const deletable = current?.dry_run === true && totalRows(current.counts) > 0 && !previewing.isPending;
   const preview = () => {
     const body = cleanupRequest(choice, true, now);
-    if (body && key) run.mutate({ body }, { onSuccess: (report) => setResult({ key, report }) });
+    if (!body || !key) return;
+    setResult(null);
+    void previewing.runAsync({ body }).then(
+      (report) => setResult({ key, report }),
+      () => undefined,
+    );
   };
   const apply = async () => {
     const body = cleanupRequest(choice, false, new Date());
-    if (!body || !key) return;
-    const report = await run.mutateAsync({ body });
-    setResult({ key, report });
+    if (!body || approved === null || approved !== result || approved.key !== key) return;
+    const report = await deleting.runAsync({ body });
+    setResult({ key: approved.key, report });
     toast.success(t.system.deletedToast);
   };
 
@@ -108,23 +118,23 @@ export function CleanupPanel() {
         </fieldset>
         {stale ? <Notice tone="warn">{t.system.previewChanged}</Notice> : null}
         {current ? <CleanupResult report={current} /> : null}
-        {run.isError && !confirming ? <Notice tone="danger">{errorMessage(run.error, t)}</Notice> : null}
+        {previewing.isError ? <Notice tone="danger">{errorMessage(previewing.error, t)}</Notice> : null}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button onClick={preview} disabled={key === undefined} pending={run.isPending && !confirming}>
+          <Button onClick={preview} disabled={key === undefined} pending={previewing.isPending}>
             <Eye />
             {t.system.preview}
           </Button>
-          <Button variant="danger" onClick={() => setConfirming(true)} disabled={!current?.dry_run || totalRows(current.counts) === 0}>
+          <Button variant="danger" onClick={() => setApproved(result)} disabled={!deletable}>
             <Trash2 />
             {t.system.applyDelete}
           </Button>
         </div>
       </div>
       <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
+        open={approved !== null}
+        onOpenChange={(open) => !open && setApproved(null)}
         title={t.system.confirmTitle}
-        description={current?.dry_run ? t.system.confirmRows(totalRows(current.counts), fmt.number(totalRows(current.counts))) : t.system.confirmBody}
+        description={approved ? t.system.confirmRows(totalRows(approved.report.counts), fmt.number(totalRows(approved.report.counts))) : t.system.confirmBody}
         confirmLabel={t.system.applyDelete}
         confirmPhrase={confirmationPhrase}
         onConfirm={apply}

@@ -8,9 +8,11 @@ import { errorMessage } from "./errors";
 export type ErrorPresentation = "inline" | "toast";
 
 /**
- * useMutation plus `run`, which ignores calls while one is in flight. The guard is a ref, so a second Enter or
- * click in the same tick cannot slip past the re-render that disables the button. It is released when the
- * request settles, even if the dialog that started it closed and reset the mutation meanwhile.
+ * useMutation behind one guard. `runAsync` starts the write unless one is in flight, and then returns that one's
+ * promise; `run` does the same and swallows the outcome, which the mutation's state and callbacks carry. The guard is a
+ * ref, so a second Enter or click in the same tick cannot slip past the re-render that disables the button, and it is
+ * released when the request settles, even if the dialog that started it closed and reset the mutation meanwhile.
+ * useMutation's own mutate and mutateAsync are not returned, so nothing goes around the guard.
  */
 export function useAction<TData, TError, TVariables, TContext = unknown>(
   options: UseMutationOptions<TData, TError, TVariables, TContext>,
@@ -24,19 +26,19 @@ export function useAction<TData, TError, TVariables, TContext = unknown>(
       return options.onError?.(...args);
     },
   });
-  const inFlight = useRef(false);
-  const { mutateAsync } = mutation;
-  const run = useCallback(
-    (variables: TVariables) => {
-      if (inFlight.current) return;
-      inFlight.current = true;
-      void mutateAsync(variables)
-        .catch(() => undefined)
-        .finally(() => {
-          inFlight.current = false;
-        });
+  const inFlight = useRef<Promise<TData> | null>(null);
+  const { mutate: _mutate, mutateAsync, ...state } = mutation;
+  const runAsync = useCallback(
+    (variables: TVariables): Promise<TData> => {
+      if (inFlight.current) return inFlight.current;
+      const write = mutateAsync(variables).finally(() => {
+        inFlight.current = null;
+      });
+      inFlight.current = write;
+      return write;
     },
     [mutateAsync],
   );
-  return { ...mutation, run };
+  const run = useCallback((variables: TVariables) => void runAsync(variables).catch(() => undefined), [runAsync]);
+  return { ...state, run, runAsync };
 }

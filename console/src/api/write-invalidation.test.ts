@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { ApiError } from "./errors.ts";
 import { invalidatingMutationCache } from "./write-invalidation.ts";
 
@@ -41,4 +41,26 @@ test("a refused input or a failed connection keeps the cache, and so does a writ
   const { stale, write } = setup();
   await write(async () => ({}), { invalidates: false });
   assert.deepEqual(stale(), [false, false]);
+});
+
+test("a read that started before a write cannot land as the fresh answer", async () => {
+  const client: QueryClient = new QueryClient({
+    mutationCache: invalidatingMutationCache(() => client),
+    defaultOptions: { queries: { staleTime: 15_000, retry: false } },
+  });
+  let release: (value: string) => void = () => undefined;
+  let fetches = 0;
+  const queryFn = () => (++fetches === 1 ? new Promise<string>((resolve) => (release = resolve)) : Promise.resolve("after the write"));
+  const unsubscribe = new QueryObserver(client, { queryKey: ["listApplications"], queryFn }).subscribe(() => undefined);
+  const write = client
+    .getMutationCache()
+    .build(client, { mutationFn: async () => ({}) })
+    .execute(undefined);
+  // The write has settled and its refetch is under way when the earlier read answers.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  release("before the write");
+  await write;
+  assert.equal(client.getQueryData(["listApplications"]), "after the write");
+  assert.equal(fetches, 2);
+  unsubscribe();
 });

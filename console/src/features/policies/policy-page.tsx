@@ -169,7 +169,7 @@ function PolicyDetail({ policy }: { policy: Policy }) {
         confirmLabel={t.policies.restoreDefaults}
         tone="primary"
         onConfirm={async () => {
-          const result = await restore.mutateAsync({ path: { policyID: policy.id } });
+          const result = await restore.runAsync({ path: { policyID: policy.id } });
           toast.success(latest !== undefined && result.version <= latest ? t.policies.restoredSame(result.version) : t.policies.restoredNew(result.version));
           select(result.version);
         }}
@@ -184,7 +184,7 @@ function PolicyDetail({ policy }: { policy: Policy }) {
         errors={{ conflict: t.policies.archiveBlocked }}
         onConfirm={async () => {
           const next = !policy.archived_at;
-          await archive.mutateAsync({ path: { policyID: policy.id }, body: { archived: next } });
+          await archive.runAsync({ path: { policyID: policy.id }, body: { archived: next } });
           toast.success(next ? t.policies.archivedToast(policy.name) : t.policies.unarchivedToast(policy.name));
         }}
       />

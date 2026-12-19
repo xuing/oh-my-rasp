@@ -312,7 +312,7 @@ export const en = {
     rotateBody: "A new secret replaces the current one at once. Instances still using the old one are rejected from their next request until you update them.",
     rotatedTitle: "New secret",
     rotateStale:
-      "Someone rotated the secret after this page loaded. The version above is now the current one; rotate again only if you still need a new secret.",
+      "Someone rotated this secret after you opened the confirmation, so nothing was replaced. Close it and check the current version before rotating again.",
     danger: "Delete application",
     dangerBody:
       "Deletes the application and its environments. Its policies are archived, its alert rules deleted, and its instances are rejected from their next request. Events and inventory stay until cleanup.",

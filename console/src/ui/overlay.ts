@@ -29,6 +29,20 @@ export function useDismissal(dismiss: () => void) {
 }
 
 /**
+ * Reported by what a dialog shows when Radix unmounts it, after its closing animation: the dialog then unmounts what it
+ * holds, so a closed dialog runs no queries, keeps no edits or secrets, and blocks no navigation.
+ */
+export const ExitSlot = createContext<{ entered: () => void; exited: () => void } | null>(null);
+
+export function useExitSignal() {
+  const slot = useContext(ExitSlot);
+  useEffect(() => {
+    slot?.entered();
+    return () => slot?.exited();
+  }, [slot]);
+}
+
+/**
  * Counts openings, for keying what a dialog or sheet holds: each opening mounts it afresh, so nothing typed or chosen
  * in an earlier opening (or a write's outcome) is left behind, and no component has to reset its own state on close.
  * The count changes only when opening, so the content stays mounted while its closing animation plays.
@@ -58,10 +72,12 @@ export function overlayContent(opener: RefObject<HTMLElement | null>) {
   return {
     onSubmit: (event: FormEvent) => event.stopPropagation(),
     onOpenAutoFocus: () => {
-      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const active = document.activeElement;
+      opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault();
+      // Back to what opened it, or to the page when that is gone or was never focusable (a deep link, a plain cell).
       (opener.current?.isConnected ? opener.current : document.getElementById("main"))?.focus();
     },
   };

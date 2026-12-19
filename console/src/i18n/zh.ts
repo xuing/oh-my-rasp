@@ -313,7 +313,7 @@ export const zh: Catalog = {
     rotateTitle: "轮换密钥？",
     rotateBody: "新密钥会立即替换当前密钥。仍使用旧密钥的实例在更新配置前，下次请求会被拒绝。",
     rotatedTitle: "新密钥",
-    rotateStale: "此页面加载后有人轮换了密钥。上方显示的已是当前版本；仍需要新密钥时再轮换。",
+    rotateStale: "你打开确认后有人轮换了这个密钥，因此没有替换任何内容。请关闭并查看当前版本后再决定是否轮换。",
     danger: "删除应用",
     dangerBody: "删除应用及其环境。它的策略会被归档，告警规则会被删除，实例下次请求会被拒绝。事件和资产清单在清理前会保留。",
     deleteTitle: (name) => `删除 ${name}？`,

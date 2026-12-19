@@ -205,7 +205,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
             description={t.users.disableBody}
             confirmLabel={t.users.disable}
             errors={lastAdmin(t)}
-            onConfirm={() => status.mutateAsync({ path: { userID: user.id }, body: { disabled: true } })}
+            onConfirm={() => status.runAsync({ path: { userID: user.id }, body: { disabled: true } })}
           />
           <ConfirmDialog
             open={dialog === "delete"}
@@ -214,7 +214,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
             description={t.users.deleteBody}
             confirmLabel={t.users.deleteUser}
             errors={lastAdmin(t)}
-            onConfirm={() => remove.mutateAsync({ path: { userID: user.id } })}
+            onConfirm={() => remove.runAsync({ path: { userID: user.id } })}
           />
         </>
       ) : null}

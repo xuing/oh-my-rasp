@@ -36,7 +36,7 @@ export function initials(name: string): string {
 /** Ends the session here even when the server cannot be reached; the shell then returns to sign-in. */
 export function useSignOut() {
   const logout = useAction({ ...logoutMutation(), meta: { invalidates: false }, onSettled: () => endSession() }, "toast");
-  return () => logout.mutate({});
+  return () => logout.run({});
 }
 
 export function UserMenu() {

@@ -18,15 +18,19 @@ function showsOutdatedState(error: unknown): boolean {
 
 /**
  * A write can change any view, so after one every cached read goes stale and what is on screen refetches;
- * per-write lists of affected reads are how views went stale before. This runs after the mutation's own
- * onSuccess has finished, so a page that navigates away from what it deleted is gone before the refetch, and
- * mutateAsync resolves only once the screen is current.
+ * per-write lists of affected reads are how views went stale before. Reads already in flight are cancelled first:
+ * one that started before the write would otherwise be reused by the refetch and land as the fresh answer. This runs
+ * after the mutation's own onSuccess has finished, so a page that navigates away from what it deleted is gone before
+ * the refetch, and the write's promise resolves once that refetch has settled (answered or failed).
  */
 export function invalidatingMutationCache(client: () => QueryClient) {
   return new MutationCache({
-    onSettled: (_data, error, _variables, _context, mutation) => {
+    onSettled: async (_data, error, _variables, _context, mutation) => {
       if (mutation.meta?.invalidates === false) return;
-      if (error === null || showsOutdatedState(error)) return client().invalidateQueries();
+      if (error !== null && !showsOutdatedState(error)) return;
+      const queryClient = client();
+      await queryClient.cancelQueries();
+      await queryClient.invalidateQueries();
     },
   });
 }

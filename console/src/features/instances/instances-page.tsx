@@ -208,7 +208,7 @@ export function InstancesPage() {
         title={t.instances.deleteTitle(removingShown?.length ?? 0)}
         description={t.instances.deleteBody}
         confirmLabel={t.instances.delete}
-        onConfirm={() => remove.mutateAsync({ body: { ids: removing ?? [] } })}
+        onConfirm={() => remove.runAsync({ body: { ids: removing ?? [] } })}
       />
     </Page>
   );

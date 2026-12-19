@@ -4,17 +4,17 @@ import { rotateApplicationSecretMutation } from "@/api/gen/@tanstack/react-query
 import type { Application, ApplicationSecret } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
 import { Button } from "@/ui/button";
-import { ConfirmDialog, Dialog, DialogContent } from "@/ui/dialog";
+import { ConfirmDialog, DialogContent, SubjectDialog } from "@/ui/dialog";
 import { Panel } from "@/ui/page";
 import { useAction } from "@/api/use-action";
 import { SecretReveal } from "../applications/secret-reveal";
-import { useLastShown } from "@/ui/overlay";
 
 export function SecretPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t, fmt } = useI18n();
-  const [confirming, setConfirming] = useState(false);
+  // The version on screen when the operator chose Rotate: the confirmation replaces that one or, if someone rotated it
+  // meanwhile, fails with a conflict instead of replacing a secret the operator never saw.
+  const [confirming, setConfirming] = useState<number | null>(null);
   const [rotated, setRotated] = useState<ApplicationSecret | null>(null);
-  const shown = useLastShown(rotated);
   const rotate = useAction(
     {
       ...rotateApplicationSecretMutation(),
@@ -25,13 +25,19 @@ export function SecretPanel({ app, canManage }: { app: Application; canManage: b
     "inline",
   );
 
+  // Once seen, the secret is kept nowhere: not in this state, not in the write's result.
+  const acknowledge = () => {
+    setRotated(null);
+    rotate.reset();
+  };
+
   return (
     <Panel
       title={t.appSettings.secret}
       description={t.appSettings.secretBody}
       actions={
         canManage ? (
-          <Button size="sm" onClick={() => setConfirming(true)}>
+          <Button size="sm" onClick={() => setConfirming(app.secret_version)}>
             <RotateCw />
             {t.appSettings.rotate}
           </Button>
@@ -44,28 +50,30 @@ export function SecretPanel({ app, canManage }: { app: Application; canManage: b
         <span className="text-fg-subtle">{t.appSettings.secretVersion(fmt.number(app.secret_version))}</span>
       </p>
       <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
+        open={confirming !== null}
+        onOpenChange={(open) => !open && setConfirming(null)}
         title={t.appSettings.rotateTitle}
         description={t.appSettings.rotateBody}
         confirmLabel={t.appSettings.rotate}
         errors={{ conflict: t.appSettings.rotateStale }}
-        onConfirm={() => rotate.mutateAsync({ path: { appID: app.id }, body: { expected_secret_version: app.secret_version } })}
+        onConfirm={() => rotate.runAsync({ path: { appID: app.id }, body: { expected_secret_version: confirming ?? app.secret_version } })}
       />
-      <Dialog open={rotated !== null} onOpenChange={(open) => !open && setRotated(null)}>
-        <DialogContent
-          dismissible={false}
-          className="max-w-2xl"
-          title={t.appSettings.rotatedTitle}
-          footer={
-            <Button variant="primary" onClick={() => setRotated(null)}>
-              {t.common.close}
-            </Button>
-          }
-        >
-          {shown ? <SecretReveal app={app} secret={shown.secret} /> : null}
-        </DialogContent>
-      </Dialog>
+      <SubjectDialog subject={rotated} onOpenChange={(open) => !open && acknowledge()}>
+        {(shown) => (
+          <DialogContent
+            dismissible={false}
+            className="max-w-2xl"
+            title={t.appSettings.rotatedTitle}
+            footer={
+              <Button variant="primary" onClick={acknowledge}>
+                {t.common.close}
+              </Button>
+            }
+          >
+            <SecretReveal app={app} secret={shown.secret} />
+          </DialogContent>
+        )}
+      </SubjectDialog>
     </Panel>
   );
 }

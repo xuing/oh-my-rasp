@@ -1,4 +1,4 @@
-import { Link, type LinkOptions, useNavigate } from "@tanstack/react-router";
+import { Link, type LinkOptions } from "@tanstack/react-router";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
@@ -88,22 +88,26 @@ export function DataTable<T>({
   className,
 }: DataTableProps<T>) {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const primaryId = (columns.find((column) => column.primary) ?? columns[0])?.id;
   const opens = rowLink !== undefined || onRowClick !== undefined;
-  const open = (row: T) => (rowLink ? void navigate(rowLink(row)) : onRowClick?.(row));
+  // A click anywhere on the row goes through its opener, so focus sits on a control the sheet can give it back to.
+  const openFrom = (tr: HTMLElement) => {
+    const opener = tr.querySelector<HTMLElement>("[data-row-opener]");
+    opener?.focus();
+    opener?.click();
+  };
   const opener = "block w-full min-w-0 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
   const renderCell = (column: Column<T>, row: T) => {
     if (column.id !== primaryId) return column.cell(row);
     if (rowLink)
       return (
-        <Link {...rowLink(row)} className={opener}>
+        <Link {...rowLink(row)} className={opener} data-row-opener>
           {column.cell(row)}
         </Link>
       );
     if (onRowClick)
       return (
-        <button type="button" onClick={() => onRowClick(row)} className={opener}>
+        <button type="button" onClick={() => onRowClick(row)} className={opener} data-row-opener>
           {column.cell(row)}
         </button>
       );
@@ -179,7 +183,7 @@ export function DataTable<T>({
                     key={id}
                     data-active={active || undefined}
                     data-selected={selected || undefined}
-                    onClick={opens ? (event) => !interactiveTarget(event) && open(row) : undefined}
+                    onClick={opens ? (event) => !interactiveTarget(event) && openFrom(event.currentTarget) : undefined}
                     className={cn(
                       "border-b border-border transition-colors last:border-0",
                       opens && "cursor-pointer hover:bg-surface-2",

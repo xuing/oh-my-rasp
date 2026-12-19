@@ -244,7 +244,7 @@ export function ThreatsPage() {
         title={t.threats.purgeTitle(purgingShown?.length ?? 0)}
         description={t.threats.purgeBody}
         confirmLabel={t.threats.purge}
-        onConfirm={() => purge.mutateAsync({ body: { ids: purging ?? [] } })}
+        onConfirm={() => purge.runAsync({ body: { ids: purging ?? [] } })}
       />
     </Page>
   );
