@@ -771,11 +771,26 @@ const testUserPassword = "change-me-2"
 // and returns them with a session token.
 func (c *testClient) createUser(t *testing.T, email string, roles []control.Role, applications tenancy.Scope) (control.User, string) {
 	t.Helper()
-	user, err := c.store.CreateUser(t.Context(), testAdminID, control.User{Email: email, Name: email, Roles: roles, AllowedApplicationIDs: applications}, testUserPassword)
+	access := control.UserAccess{Mode: control.AccessAll}
+	if applications != nil {
+		access = control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: applications}
+	}
+	user, err := c.store.CreateUser(t.Context(), c.adminActor(t), control.NewUser{Email: email, Name: email, Password: testUserPassword, Roles: roles, Access: access})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return user, c.loginAs(t, email)
+}
+
+// adminActor is the bootstrap administrator with a session of their own, for
+// tests that change users through the store.
+func (c *testClient) adminActor(t *testing.T) control.Actor {
+	t.Helper()
+	session, _, err := c.store.Login(t.Context(), "admin@ohmyrasp.local", "change-me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return control.Actor{UserID: session.UserID, SessionToken: session.Token}
 }
 
 func (c *testClient) loginAs(t *testing.T, email string) string {

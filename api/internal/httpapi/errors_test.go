@@ -206,8 +206,8 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	store := &loginCountingStore{Store: testMemoryStore(time.Now)}
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 	leaver, _ := client.createUser(t, "leaver@example.test", []control.Role{control.RoleViewer}, nil)
-	disabled := time.Now()
-	if _, err := store.UpdateUser(t.Context(), testAdminID, leaver.ID, control.User{Name: leaver.Name, Roles: leaver.Roles, DisabledAt: &disabled}); err != nil {
+	disabled := true
+	if _, err := store.UpdateUser(t.Context(), client.adminActor(t), leaver.ID, control.UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]any{"error": "invalid_credentials", "message": "Email or password is incorrect."}

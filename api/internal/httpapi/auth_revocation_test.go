@@ -42,7 +42,8 @@ func TestRoleChangeRevokesActiveUserSessions(t *testing.T) {
 	}
 
 	// Downgrade role from admin to viewer while keeping account enabled.
-	if _, err := client.store.UpdateUser(t.Context(), testAdminID, user.ID, control.User{Name: user.Name, Roles: []control.Role{control.RoleViewer}}); err != nil {
+	viewer := []control.Role{control.RoleViewer}
+	if _, err := client.store.UpdateUser(t.Context(), client.adminActor(t), user.ID, control.UserPatch{Roles: &viewer}); err != nil {
 		t.Fatal(err)
 	}
 
