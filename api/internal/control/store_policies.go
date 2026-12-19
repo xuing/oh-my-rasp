@@ -366,7 +366,7 @@ func (s *MemoryStore) scopeView(scope PolicyScope) (ScopeView, bool) {
 }
 
 // actor records the user with the id as the author of a write being made.
-func (s *MemoryStore) actor(userID string) Actor {
+func (s *MemoryStore) actor(userID string) RecordedActor {
 	return ActorFor(userID, s.users[userID].Email)
 }
 

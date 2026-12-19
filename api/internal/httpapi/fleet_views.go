@@ -81,7 +81,7 @@ func openAPIPolicyVersion(version control.PolicyVersion) generated.PolicyVersion
 	}
 }
 
-func openAPIActor(actor *control.Actor) *generated.Actor {
+func openAPIActor(actor *control.RecordedActor) *generated.Actor {
 	if actor == nil {
 		return nil
 	}

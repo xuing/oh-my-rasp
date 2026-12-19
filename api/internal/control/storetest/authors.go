@@ -24,14 +24,14 @@ func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, actorID st
 	writer.version(policy.ID, logRule("second"))
 	writer.assign(full(organization, policy.ID, 2))
 
-	want := control.Actor{Kind: "user", ID: author.ID, Email: email}
+	want := control.RecordedActor{Kind: control.ActorUser, ID: author.ID, Email: email}
 	check := func(stage string) {
 		t.Helper()
 		detail, err := store.GetPolicy(ctx, policy.ID)
 		if err != nil || len(detail.Versions) != 2 || len(detail.Assignments) != 1 {
 			t.Fatalf("%s: policy detail: %#v, %v", stage, detail, err)
 		}
-		got := map[string]control.Actor{"version 2": *detail.Versions[0].CreatedBy, "version 1": *detail.Versions[1].CreatedBy, "policy assignment": detail.Assignments[0].CreatedBy}
+		got := map[string]control.RecordedActor{"version 2": *detail.Versions[0].CreatedBy, "version 1": *detail.Versions[1].CreatedBy, "policy assignment": detail.Assignments[0].CreatedBy}
 		version, err := store.GetPolicyVersion(ctx, policy.ID, 1)
 		if err != nil {
 			t.Fatalf("%s: version: %v", stage, err)
