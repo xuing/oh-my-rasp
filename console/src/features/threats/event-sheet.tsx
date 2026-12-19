@@ -1,12 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArchiveRestore, FlaskConical, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { errorMessage } from "@/api/errors";
 import { deleteEventsMutation, getEventOptions, restoreEventsMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { actorName } from "@/api/actor";
 import type { SecurityEvent } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { useAppScope } from "@/shell/app-scope";
@@ -18,9 +16,9 @@ import { ErrorState, Notice, Skeleton } from "@/ui/states";
 import { CodeBlock, Identifier } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
+import { useAction } from "@/api/use-action";
 import { ActionBadge, detectionSite, SeverityBadge } from "../events/presentation";
 import { ExportCaseDialog } from "./export-case-dialog";
-import { eventQueries } from "../events/queries";
 
 /** The event named in the URL. It keeps showing the last event while the sheet animates closed. */
 export function EventSheet({ eventId, onClose }: { eventId: string | undefined; onClose: () => void }) {
@@ -135,16 +133,13 @@ function EventDetail({ event }: { event: SecurityEvent }) {
 
 function EventActions({ event }: { event: SecurityEvent }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const canManage = useMe().can("events:manage");
   const [exporting, setExporting] = useState(false);
   const done = (message: string) => {
     toast.success(message);
-    void invalidateOperations(queryClient, eventQueries);
   };
-  const failed = (error: unknown) => toast.error(errorMessage(error, t));
-  const remove = useMutation({ ...deleteEventsMutation(), onSuccess: () => done(t.threats.moved(1)), onError: failed });
-  const restore = useMutation({ ...restoreEventsMutation(), onSuccess: () => done(t.threats.restored(1)), onError: failed });
+  const remove = useAction({ ...deleteEventsMutation(), onSuccess: () => done(t.threats.moved(1)) }, "toast");
+  const restore = useAction({ ...restoreEventsMutation(), onSuccess: () => done(t.threats.restored(1)) }, "toast");
   const body = { ids: [event.id] };
 
   return (
@@ -155,12 +150,12 @@ function EventActions({ event }: { event: SecurityEvent }) {
       </Button>
       {canManage ? (
         event.deleted_at ? (
-          <Button size="sm" variant="ghost" onClick={() => restore.mutate({ body })} pending={restore.isPending}>
+          <Button size="sm" variant="ghost" onClick={() => restore.run({ body })} pending={restore.isPending}>
             <ArchiveRestore />
             <span className="max-sm:sr-only">{t.threats.restore}</span>
           </Button>
         ) : (
-          <Button size="sm" variant="ghost" onClick={() => remove.mutate({ body })} pending={remove.isPending}>
+          <Button size="sm" variant="ghost" onClick={() => remove.run({ body })} pending={remove.isPending}>
             <Trash2 />
             <span className="max-sm:sr-only">{t.threats.moveToBin}</span>
           </Button>

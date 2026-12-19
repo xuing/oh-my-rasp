@@ -1,5 +1,4 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Send, Trash2, X } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
@@ -9,7 +8,6 @@ import { errorMessage } from "@/api/errors";
 import { createAlertRuleMutation, deleteAlertRuleMutation, testAlertTargetMutation, updateAlertRuleMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { AlertCondition, AlertRule, AlertRulePatch } from "@/api/gen/types.gen";
 import { zAlertConditionField, zAlertEventType, zVulnerabilitySeverity } from "@/api/gen/zod.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
@@ -26,8 +24,9 @@ import { Select } from "@/ui/select";
 import { Sheet } from "@/ui/sheet";
 import { Notice } from "@/ui/states";
 import { CodeBlock } from "@/ui/text";
+import { FormError } from "@/ui/form-error";
 import { blankCondition, eventTypes, operatorOptions, valuesFor, withField } from "./conditions";
-import { alertQueries, conditionValueLabel, eventTypeLabel, scopeLabel } from "./presentation";
+import { conditionValueLabel, eventTypeLabel, scopeLabel } from "./presentation";
 
 const organization = "*";
 
@@ -92,7 +91,6 @@ export function RuleSheet({ open, rule, onClose }: { open: boolean; rule: AlertR
 
 function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () => void }) {
   const { t, fmt } = useI18n();
-  const queryClient = useQueryClient();
   const { user, can } = useMe();
   const applications = useApplications();
   const manage = can("alert_rules:manage");
@@ -111,24 +109,28 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
 
   const done = (message: string) => {
     toast.success(message);
-    void invalidateOperations(queryClient, alertQueries);
     form.reset(form.getValues());
     onClose();
   };
-  const create = useAction({
-    ...createAlertRuleMutation(),
-    onSuccess: (saved) => done(t.alerts.created(saved.name)),
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
-  const update = useAction({
-    ...updateAlertRuleMutation(),
-    onSuccess: (saved) => done(t.alerts.saved(saved.name)),
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
-  const remove = useAction({ ...deleteAlertRuleMutation() });
-  const test = useAction({ ...testAlertTargetMutation() });
+  const create = useAction(
+    {
+      ...createAlertRuleMutation(),
+      onSuccess: (saved) => done(t.alerts.created(saved.name)),
+      onError: (error) => applyFieldErrors(form, error, t),
+    },
+    "inline",
+  );
+  const update = useAction(
+    {
+      ...updateAlertRuleMutation(),
+      onSuccess: (saved) => done(t.alerts.saved(saved.name)),
+      onError: (error) => applyFieldErrors(form, error, t),
+    },
+    "inline",
+  );
+  const remove = useAction({ ...deleteAlertRuleMutation() }, "inline");
+  const test = useAction({ ...testAlertTargetMutation(), meta: { invalidates: false } }, "inline");
   const saving = create.isPending || update.isPending;
-  const failed = create.error ?? update.error;
 
   const submit = form.handleSubmit((values) => {
     const { scope: chosen, description, ...rest } = values;
@@ -290,7 +292,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
               {t.alerts.deleteRule}
             </Button>
           ) : null}
-          {failed && !Object.keys(errors).length ? <span className="text-sm text-danger-text">{errorMessage(failed, t)}</span> : null}
+          <FormError errors={errors} inline />
           <span className="ml-auto flex gap-2">
             <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>
               {t.common.cancel}

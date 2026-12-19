@@ -27,13 +27,16 @@ export const Route = createFileRoute("/login")({
 type Credentials = z.infer<typeof zLoginRequest>;
 
 export function useSignIn(onSignedIn: () => void) {
-  return useAction({
-    ...loginMutation(),
-    onSuccess: ({ session }) => {
-      beginSession({ token: session.token, userId: session.user_id, expiresAt: session.expires_at });
-      onSignedIn();
+  return useAction(
+    {
+      ...loginMutation(),
+      onSuccess: ({ session }) => {
+        beginSession({ token: session.token, userId: session.user_id, expiresAt: session.expires_at });
+        onSignedIn();
+      },
     },
-  });
+    "inline",
+  );
 }
 
 function LoginPage() {

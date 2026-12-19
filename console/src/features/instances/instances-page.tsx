@@ -1,11 +1,10 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { Search, Server, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { deleteAgentsMutation, listAgentsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { Agent } from "@/api/gen/types.gen";
 import { zAgentPolicyStatus, zAgentVersionStatus } from "@/api/gen/zod.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { useAppScope } from "@/shell/app-scope";
@@ -21,9 +20,10 @@ import { SearchBox } from "@/ui/search-box";
 import { Segmented } from "@/ui/segmented";
 import { EmptyState, ErrorState } from "@/ui/states";
 import { toast } from "@/ui/toaster";
+import { useAction } from "@/api/use-action";
 import { ConnectInstance } from "../applications/connect-instance";
 import { AgentSheet } from "./agent-sheet";
-import { AgentStatus, agentQueries, EffectivePolicyCell } from "./presentation";
+import { AgentStatus, EffectivePolicyCell } from "./presentation";
 import { hasFilters, type InstancesSearch } from "./search";
 
 const route = getRouteApi("/_app/apps/$appId/instances");
@@ -33,7 +33,6 @@ export function InstancesPage() {
   const { t, fmt } = useI18n();
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const queryClient = useQueryClient();
   const { app, environmentId } = useAppScope();
   const canManage = useMe().can("agents:manage");
   const offset = search.offset ?? 0;
@@ -59,14 +58,16 @@ export function InstancesPage() {
 
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [removing, setRemoving] = useState<string[] | null>(null);
-  const remove = useMutation({
-    ...deleteAgentsMutation(),
-    onSuccess: (report) => {
-      toast.success(t.instances.deleted(report.ids.length));
-      setSelected(new Set());
-      void invalidateOperations(queryClient, agentQueries);
+  const remove = useAction(
+    {
+      ...deleteAgentsMutation(),
+      onSuccess: (report) => {
+        toast.success(t.instances.deleted(report.ids.length));
+        setSelected(new Set());
+      },
     },
-  });
+    "inline",
+  );
 
   const environmentName = (id: string) => app.environments.find((environment) => environment.id === id)?.name ?? id;
   const columns: Column<Agent>[] = [

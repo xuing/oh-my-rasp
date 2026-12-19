@@ -1,8 +1,7 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { ArchiveRestore, ArrowLeft, ArrowUp, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { errorMessage } from "@/api/errors";
 import {
   deleteEventsMutation,
   getEventFacetsOptions,
@@ -13,7 +12,6 @@ import {
   restoreEventsMutation,
 } from "@/api/gen/@tanstack/react-query.gen";
 import type { KeyCount, SecurityEvent } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { timeRangeLabel, timeRanges, useAnchoredRange } from "@/lib/time-range";
@@ -28,8 +26,8 @@ import { Select } from "@/ui/select";
 import { EmptyState, ErrorState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
+import { useAction } from "@/api/use-action";
 import { ActionBadge, detectionSite, eventActions, eventSeverities, eventTypes, SeverityBadge } from "../events/presentation";
-import { eventQueries } from "../events/queries";
 import { EventSheet } from "./event-sheet";
 import { clearedFilters, eventFilters, hasFilters, type ThreatsSearch } from "./search";
 
@@ -39,9 +37,9 @@ const countsOf = (counts: KeyCount[] | undefined) => new Map(counts?.map((entry)
 
 export function ThreatsPage() {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const queryClient = useQueryClient();
   const { app, environmentId } = useAppScope();
   const canManage = useMe().can("events:manage");
   const range = search.range ?? "24h";
@@ -83,12 +81,10 @@ export function ThreatsPage() {
   const settle = (message: string) => {
     toast.success(message);
     setSelected(new Set());
-    void invalidateOperations(queryClient, eventQueries);
   };
-  const failed = (error: unknown) => toast.error(errorMessage(error, t));
-  const remove = useMutation({ ...deleteEventsMutation(), onSuccess: (report) => settle(t.threats.moved(report.ids.length)), onError: failed });
-  const restore = useMutation({ ...restoreEventsMutation(), onSuccess: (report) => settle(t.threats.restored(report.ids.length)), onError: failed });
-  const purge = useMutation({ ...purgeEventsMutation(), onSuccess: (report) => settle(t.threats.purged(report.ids.length)) });
+  const remove = useAction({ ...deleteEventsMutation(), onSuccess: (report) => settle(t.threats.moved(report.ids.length)) }, "toast");
+  const restore = useAction({ ...restoreEventsMutation(), onSuccess: (report) => settle(t.threats.restored(report.ids.length)) }, "toast");
+  const purge = useAction({ ...purgeEventsMutation(), onSuccess: (report) => settle(t.threats.purged(report.ids.length)) }, "inline");
 
   const type = countsOf(facets.data?.by_type);
   const severity = countsOf(facets.data?.by_severity);
@@ -125,7 +121,7 @@ export function ThreatsPage() {
       <span className="text-sm text-fg-muted">{t.common.selected(ids.length)}</span>
       {search.bin ? (
         <>
-          <Button size="sm" onClick={() => restore.mutate({ body: { ids } })} pending={restore.isPending}>
+          <Button size="sm" onClick={() => restore.run({ body: { ids } })} pending={restore.isPending}>
             <ArchiveRestore />
             {t.threats.restore}
           </Button>
@@ -135,7 +131,7 @@ export function ThreatsPage() {
           </Button>
         </>
       ) : (
-        <Button size="sm" onClick={() => remove.mutate({ body: { ids } })} pending={remove.isPending}>
+        <Button size="sm" onClick={() => remove.run({ body: { ids } })} pending={remove.isPending}>
           <Trash2 />
           {t.threats.moveToBin}
         </Button>

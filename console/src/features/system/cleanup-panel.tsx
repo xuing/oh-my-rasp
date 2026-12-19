@@ -1,10 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Eye, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/api/errors";
 import { cleanupOperationalDataMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { CleanupReport } from "@/api/gen/types.gen";
-import { invalidateOperations, type Operation } from "@/api/invalidate";
 import { useApplications } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { Button } from "@/ui/button";
@@ -17,25 +15,13 @@ import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
 import { toast } from "@/ui/toaster";
+import { useAction } from "@/api/use-action";
 import { type CleanupChoice, cleanupClasses, cleanupRequest, complete, confirmationPhrase, daysBefore, previewKey, totalRows } from "./cleanup";
 
 /** Every list that shows data a cleanup can delete. */
-const cleanedQueries = [
-  "listEvents",
-  "getEventFacets",
-  "getEvent",
-  "getOverviewAnalytics",
-  "getObservabilityAnalytics",
-  "listDependencies",
-  "getDependencySummary",
-  "listBaselineFindings",
-  "listAlertDeliveries",
-  "listAlertRules",
-] as const satisfies readonly Operation[];
 
 export function CleanupPanel() {
   const { t, fmt } = useI18n();
-  const queryClient = useQueryClient();
   const applications = useApplications();
   const [choice, setChoice] = useState<CleanupChoice>(() => ({
     before: daysBefore(new Date(), 90),
@@ -45,7 +31,7 @@ export function CleanupPanel() {
   }));
   const [result, setResult] = useState<{ key: string; report: CleanupReport } | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const run = useMutation(cleanupOperationalDataMutation());
+  const run = useAction(cleanupOperationalDataMutation(), "inline");
   const change = (patch: Partial<CleanupChoice>) => setChoice((previous) => ({ ...previous, ...patch }));
 
   const key = previewKey(choice);
@@ -56,7 +42,6 @@ export function CleanupPanel() {
     const report = await run.mutateAsync({ body: cleanupRequest(choice, false) });
     setResult({ key, report });
     toast.success(t.system.deletedToast);
-    void invalidateOperations(queryClient, cleanedQueries);
   };
 
   return (

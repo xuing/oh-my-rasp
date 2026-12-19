@@ -1,11 +1,7 @@
 import type { Agent, AgentPolicyStatus } from "@/api/gen/types.gen";
-import type { Operation } from "@/api/invalidate";
 import { useI18n } from "@/i18n";
 import { Badge, type BadgeTone, StatusDot } from "@/ui/badge";
 import { RelativeTime } from "@/ui/time";
-
-/** Operations whose results change when an instance is renamed, ignored or removed. */
-export const agentQueries = ["listAgents", "getAgent", "listApplications"] as const satisfies readonly Operation[];
 
 const policyTones: Record<AgentPolicyStatus, BadgeTone> = { in_sync: "neutral", drift: "warn", refused: "danger", unknown: "outline", unassigned: "outline" };
 

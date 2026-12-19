@@ -7,7 +7,6 @@ import { toast } from "@/ui/toaster";
 import { z } from "zod";
 import { errorMessage } from "@/api/errors";
 import { createPolicyMutation, getPolicyVersionOptions, listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useApplications } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
@@ -20,15 +19,15 @@ import { Input, Textarea } from "@/ui/input";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
-import { policyQueries } from "./presentation";
+import { FormError } from "@/ui/form-error";
 import { normalizeRule } from "./rules";
 
 const organization = "*";
 
 export function CreatePolicyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const applications = useApplications();
   const policies = useQuery({ ...listPoliciesOptions(), enabled: open });
   const copyable = policies.data?.items.filter((policy) => policy.latest_version !== undefined) ?? [];
@@ -48,27 +47,33 @@ export function CreatePolicyDialog({ open, onOpenChange }: { open: boolean; onOp
   type Values = z.input<typeof schema>;
   const defaults: Values = { name: "", description: "", owner: organization, start: "defaults", copyFrom: "" };
   const form = useForm<Values, unknown, z.output<typeof schema>>({ resolver: zodResolver(schema), defaultValues: defaults });
-  const create = useAction({
-    ...createPolicyMutation(),
-    onSuccess: (policy) => {
-      toast.success(t.policies.created(policy.name));
-      void invalidateOperations(queryClient, policyQueries);
-      onOpenChange(false);
-      void navigate({ to: "/policies/$policyId", params: { policyId: policy.id } });
+  const create = useAction(
+    {
+      ...createPolicyMutation(),
+      onSuccess: (policy) => {
+        toast.success(t.policies.created(policy.name));
+        onOpenChange(false);
+        void navigate({ to: "/policies/$policyId", params: { policyId: policy.id } });
+      },
+      onError: (error) => applyFieldErrors(form, error, t),
     },
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
-  const copying = useAction({
-    mutationFn: async (policyId: string) => {
-      const source = copyable.find((policy) => policy.id === policyId);
-      if (source?.latest_version === undefined) return undefined;
-      const version = await queryClient.fetchQuery(getPolicyVersionOptions({ path: { policyID: source.id, version: source.latest_version } }));
-      return version.rules.map((rule) => {
-        const { id: _id, ...copy } = normalizeRule(rule);
-        return copy;
-      });
+    "inline",
+  );
+  const copying = useAction(
+    {
+      meta: { invalidates: false },
+      mutationFn: async (policyId: string) => {
+        const source = copyable.find((policy) => policy.id === policyId);
+        if (source?.latest_version === undefined) return undefined;
+        const version = await queryClient.fetchQuery(getPolicyVersionOptions({ path: { policyID: source.id, version: source.latest_version } }));
+        return version.rules.map((rule) => {
+          const { id: _id, ...copy } = normalizeRule(rule);
+          return copy;
+        });
+      },
     },
-  });
+    "inline",
+  );
 
   const close = (next: boolean) => {
     if (!next) {
@@ -170,6 +175,7 @@ export function CreatePolicyDialog({ open, onOpenChange }: { open: boolean; onOp
             </Field>
           ) : null}
           {copying.isError ? <Notice tone="danger">{errorMessage(copying.error, t)}</Notice> : null}
+          <FormError errors={errors} />
         </form>
       </DialogContent>
     </Dialog>

@@ -1,12 +1,9 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
-import { errorMessage } from "@/api/errors";
 import { createEnvironmentMutation, deleteEnvironmentMutation, updateEnvironmentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application, Environment, EnvironmentKind } from "@/api/gen/types.gen";
-import { invalidateOperations, type Operation } from "@/api/invalidate";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors } from "@/lib/form";
@@ -19,25 +16,24 @@ import { Input } from "@/ui/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/ui/menu";
 import { Panel } from "@/ui/page";
 import { Select } from "@/ui/select";
-import { Notice } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
+import { FormError } from "@/ui/form-error";
 import { environmentKinds, environmentSchema } from "../applications/schemas";
-
-const applicationQueries = ["listApplications", "getApplication"] as const satisfies readonly Operation[];
 
 export function EnvironmentsPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const [editing, setEditing] = useState<Environment | "new" | null>(null);
   const [deleting, setDeleting] = useState<Environment | null>(null);
-  const remove = useMutation({
-    ...deleteEnvironmentMutation(),
-    onSuccess: () => {
-      toast.success(t.appSettings.envDeleted);
-      void invalidateOperations(queryClient, applicationQueries);
+  const remove = useAction(
+    {
+      ...deleteEnvironmentMutation(),
+      onSuccess: () => {
+        toast.success(t.appSettings.envDeleted);
+      },
     },
-  });
+    "inline",
+  );
 
   const columns: Column<Environment>[] = [
     { id: "name", header: t.applications.envName, cell: (environment) => <span className="font-medium">{environment.name}</span> },
@@ -122,26 +118,30 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
 
 function EnvironmentDialog({ app, environment, onClose }: { app: Application; environment: Environment | "new" | null; onClose: () => void }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const schema = useMemo(() => environmentSchema(t), [t]);
   const existing = environment === "new" ? null : environment;
   const values: { name: string; kind: EnvironmentKind } = existing ? { name: existing.name, kind: existing.kind } : { name: "", kind: "production" };
   const form = useForm({ resolver: zodResolver(schema), values });
   const done = (message: string) => {
     toast.success(message);
-    void invalidateOperations(queryClient, applicationQueries);
     onClose();
   };
-  const create = useAction({
-    ...createEnvironmentMutation(),
-    onSuccess: () => done(t.appSettings.envCreated),
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
-  const update = useAction({
-    ...updateEnvironmentMutation(),
-    onSuccess: () => done(t.appSettings.envSaved),
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
+  const create = useAction(
+    {
+      ...createEnvironmentMutation(),
+      onSuccess: () => done(t.appSettings.envCreated),
+      onError: (error) => applyFieldErrors(form, error, t),
+    },
+    "inline",
+  );
+  const update = useAction(
+    {
+      ...updateEnvironmentMutation(),
+      onSuccess: () => done(t.appSettings.envSaved),
+      onError: (error) => applyFieldErrors(form, error, t),
+    },
+    "inline",
+  );
   const action = existing ? update : create;
 
   const submit = form.handleSubmit((next) => {
@@ -185,7 +185,7 @@ function EnvironmentDialog({ app, environment, onClose }: { app: Application; en
               />
             )}
           </Field>
-          {action.isError && Object.keys(errors).length === 0 ? <Notice tone="danger">{errorMessage(action.error, t)}</Notice> : null}
+          <FormError errors={errors} />
         </form>
       </DialogContent>
     </Dialog>

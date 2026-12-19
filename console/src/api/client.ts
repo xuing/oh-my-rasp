@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expireSession, sessionToken, sessionUserId, subscribeSession } from "@/lib/session";
 import { ApiError, toApiError } from "./errors";
 import { client } from "./gen/client.gen";
+import { invalidatingMutationCache } from "./write-invalidation";
 
 function bearerToken(request: Request | undefined): string | undefined {
   const header = request?.headers.get("Authorization");
@@ -29,7 +30,8 @@ function isClientError(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
-export const queryClient = new QueryClient({
+export const queryClient: QueryClient = new QueryClient({
+  mutationCache: invalidatingMutationCache(() => queryClient),
   defaultOptions: {
     queries: {
       staleTime: 15_000,

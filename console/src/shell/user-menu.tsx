@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import { ChevronsUpDown, KeyRound, Languages, LogOut } from "lucide-react";
 import { useState } from "react";
 import { logoutMutation } from "@/api/gen/@tanstack/react-query.gen";
@@ -19,6 +18,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "@/ui/menu";
+import { useAction } from "@/api/use-action";
 import { ChangePasswordDialog } from "./change-password-dialog";
 import { isThemePreference, themeIcons, useThemeOptions } from "./preferences";
 
@@ -35,7 +35,7 @@ export function initials(name: string): string {
 
 /** Ends the session here even when the server cannot be reached; the shell then returns to sign-in. */
 export function useSignOut() {
-  const logout = useMutation({ ...logoutMutation(), onSettled: () => endSession() });
+  const logout = useAction({ ...logoutMutation(), meta: { invalidates: false }, onSettled: () => endSession() }, "toast");
   return () => logout.mutate({});
 }
 

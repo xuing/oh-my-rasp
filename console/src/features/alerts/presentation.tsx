@@ -1,10 +1,7 @@
 import type { AlertDeliveryStatus, AlertEventType, AlertRule, Application } from "@/api/gen/types.gen";
-import type { Operation } from "@/api/invalidate";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
 import { Badge, type BadgeTone } from "@/ui/badge";
-
-export const alertQueries = ["listAlertRules", "getAlertRule", "listAlertDeliveries"] as const satisfies readonly Operation[];
 
 export const eventTypeLabel = (t: Catalog, type: AlertEventType) => (type === "dependency" ? t.alerts.dependencyEvent : t.events.type[type]);
 

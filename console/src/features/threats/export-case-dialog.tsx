@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/api/errors";
@@ -14,6 +13,7 @@ import { Input } from "@/ui/input";
 import { Segmented } from "@/ui/segmented";
 import { Notice } from "@/ui/states";
 import { CodeBlock } from "@/ui/text";
+import { useAction } from "@/api/use-action";
 
 type Kind = EventCaseExportRequest["kind"];
 
@@ -23,7 +23,7 @@ export function ExportCaseDialog({ event, open, onOpenChange }: { event: Securit
   const [kind, setKind] = useState<Kind>(event.action === "blocked" ? "attack" : "benign");
   const [caseName, setCaseName] = useState("");
   const [includeToml, setIncludeToml] = useState(false);
-  const build = useMutation(exportEventCaseMutation());
+  const build = useAction({ ...exportEventCaseMutation(), meta: { invalidates: false } }, "inline");
   const result = build.data;
 
   const close = (next: boolean) => {

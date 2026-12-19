@@ -1,8 +1,7 @@
-import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { Download, History } from "lucide-react";
 import { actorName } from "@/api/actor";
-import { errorMessage } from "@/api/errors";
 import { listAuditLogsInfiniteOptions, listUsersOptions } from "@/api/gen/@tanstack/react-query.gen";
 import { exportAuditLogs } from "@/api/gen/sdk.gen";
 import type { Actor, AuditLog } from "@/api/gen/types.gen";
@@ -20,7 +19,7 @@ import { Sheet } from "@/ui/sheet";
 import { EmptyState, ErrorState, Notice } from "@/ui/states";
 import { CodeBlock, Identifier } from "@/ui/text";
 import { DateTime, RelativeTime } from "@/ui/time";
-import { toast } from "@/ui/toaster";
+import { useAction } from "@/api/use-action";
 import type { AuditSearch } from "./search";
 
 const route = getRouteApi("/_app/admin/audit");
@@ -55,11 +54,14 @@ export function AuditPage() {
   const rows = list.data?.pages.flatMap((page) => page.items);
   const selected = rows?.find((entry) => entry.id === search.entry);
   const filtered = Boolean(search.actor || search.action || search.resource || from);
-  const exporter = useMutation({
-    mutationFn: async (_: void) => (await exportAuditLogs({ query: filters, parseAs: "text", throwOnError: true })).data,
-    onSuccess: (csv) => downloadText(`audit-log-${new Date().toISOString().slice(0, 10)}.csv`, csv, "text/csv"),
-    onError: (error) => toast.error(errorMessage(error, t)),
-  });
+  const exporter = useAction(
+    {
+      meta: { invalidates: false },
+      mutationFn: async (_: void) => (await exportAuditLogs({ query: filters, parseAs: "text", throwOnError: true })).data,
+      onSuccess: (csv) => downloadText(`audit-log-${new Date().toISOString().slice(0, 10)}.csv`, csv, "text/csv"),
+    },
+    "toast",
+  );
 
   const columns: Column<AuditLog>[] = [
     { id: "time", header: t.audit.time, className: "w-36", cell: (entry) => <RelativeTime value={entry.created_at} className="text-fg-muted" /> },
@@ -85,7 +87,7 @@ export function AuditPage() {
         title={t.nav.audit}
         description={t.audit.description}
         actions={
-          <Button onClick={() => exporter.mutate()} pending={exporter.isPending}>
+          <Button onClick={() => exporter.run()} pending={exporter.isPending}>
             <Download />
             {t.audit.exportCsv}
           </Button>

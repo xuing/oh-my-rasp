@@ -1,27 +1,27 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { rotateApplicationSecretMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application, ApplicationSecret } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useI18n } from "@/i18n";
 import { Button } from "@/ui/button";
 import { ConfirmDialog, Dialog, DialogContent } from "@/ui/dialog";
 import { Panel } from "@/ui/page";
+import { useAction } from "@/api/use-action";
 import { SecretReveal } from "../applications/secret-reveal";
 
 export function SecretPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t, fmt } = useI18n();
-  const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [rotated, setRotated] = useState<ApplicationSecret | null>(null);
-  const rotate = useMutation({
-    ...rotateApplicationSecretMutation(),
-    onSuccess: (secret) => {
-      setRotated(secret);
-      void invalidateOperations(queryClient, ["listApplications", "getApplication"]);
+  const rotate = useAction(
+    {
+      ...rotateApplicationSecretMutation(),
+      onSuccess: (secret) => {
+        setRotated(secret);
+      },
     },
-  });
+    "inline",
+  );
 
   return (
     <Panel

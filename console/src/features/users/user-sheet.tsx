@@ -1,5 +1,4 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Trash2, UserCheck, UserX } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { type Control, Controller, useForm, useWatch } from "react-hook-form";
@@ -8,7 +7,6 @@ import { errorMessage } from "@/api/errors";
 import { createUserMutation, deleteUserMutation, updateUserMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Role, User, UserPatch } from "@/api/gen/types.gen";
 import { zRole } from "@/api/gen/zod.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
@@ -26,8 +24,9 @@ import { Segmented } from "@/ui/segmented";
 import { Sheet } from "@/ui/sheet";
 import { Notice } from "@/ui/states";
 import { toast } from "@/ui/toaster";
+import { FormError } from "@/ui/form-error";
 import { ResetPasswordDialog } from "./reset-password-dialog";
-import { primaryRole, roles, userQueries } from "./roles";
+import { primaryRole, roles } from "./roles";
 
 const lastAdmin = (t: Catalog) => ({ conflict: t.users.lastAdmin });
 
@@ -56,7 +55,6 @@ export function UserSheet({ open, user, onClose }: { open: boolean; user: User |
 
 function UserForm({ user, onClose }: { user: User | undefined; onClose: () => void }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const { user: me, can } = useMe();
   const applications = useApplications();
   const manage = can("users:manage");
@@ -80,27 +78,34 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
 
   const finish = (message: string) => {
     toast.success(message);
-    void invalidateOperations(queryClient, userQueries);
     form.reset(form.getValues());
     onClose();
   };
-  const create = useAction({
-    ...createUserMutation(),
-    onSuccess: (saved) => finish(t.users.created(saved.name)),
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
-  const update = useAction({
-    ...updateUserMutation(),
-    onSuccess: (saved) => finish(t.users.saved(saved.name)),
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
-  const status = useAction({
-    ...updateUserMutation(),
-    onSuccess: (saved) => finish(saved.disabled_at ? t.users.disabledToast(saved.name) : t.users.enabledToast(saved.name)),
-  });
-  const remove = useAction({ ...deleteUserMutation(), onSuccess: () => user && finish(t.users.deletedToast(user.name)) });
+  const create = useAction(
+    {
+      ...createUserMutation(),
+      onSuccess: (saved) => finish(t.users.created(saved.name)),
+      onError: (error) => applyFieldErrors(form, error, t, lastAdmin(t)),
+    },
+    "inline",
+  );
+  const update = useAction(
+    {
+      ...updateUserMutation(),
+      onSuccess: (saved) => finish(t.users.saved(saved.name)),
+      onError: (error) => applyFieldErrors(form, error, t, lastAdmin(t)),
+    },
+    "inline",
+  );
+  const status = useAction(
+    {
+      ...updateUserMutation(),
+      onSuccess: (saved) => finish(saved.disabled_at ? t.users.disabledToast(saved.name) : t.users.enabledToast(saved.name)),
+    },
+    "inline",
+  );
+  const remove = useAction({ ...deleteUserMutation(), onSuccess: () => user && finish(t.users.deletedToast(user.name)) }, "inline");
   const saving = create.isPending || update.isPending;
-  const failed = create.error ?? update.error;
   const guard = useDiscardGuard(isDirty && !saving);
 
   const submit = form.handleSubmit((values) => {
@@ -173,7 +178,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
               </Button>
             </span>
           ) : null}
-          {failed && !Object.keys(errors).length ? <span className="text-sm text-danger-text">{errorMessage(failed, t, lastAdmin(t))}</span> : null}
+          <FormError errors={errors} inline />
           {status.isError ? <span className="text-sm text-danger-text">{errorMessage(status.error, t, lastAdmin(t))}</span> : null}
           <span className="ml-auto flex gap-2">
             <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>

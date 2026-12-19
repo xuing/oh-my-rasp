@@ -1,10 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { AlertTriangle, BellRing } from "lucide-react";
 import { toast } from "@/ui/toaster";
 import { listAlertRulesOptions, updateAlertRuleMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { AlertRule } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
@@ -14,7 +13,7 @@ import { Select } from "@/ui/select";
 import { EmptyState, ErrorState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { SeverityBadge } from "../events/presentation";
-import { alertQueries, ConditionSummary, DeliveryStatus, eventTypeLabel, scopeLabel, targetHost } from "./presentation";
+import { ConditionSummary, DeliveryStatus, eventTypeLabel, scopeLabel, targetHost } from "./presentation";
 import { RuleSheet } from "./rule-sheet";
 import { type AlertsSearch, organizationScope } from "./search";
 
@@ -25,18 +24,19 @@ export function RulesView() {
   const { t } = useI18n();
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const queryClient = useQueryClient();
   const applications = useApplications();
   const manage = useMe().can("alert_rules:manage");
   const setSearch = (patch: Partial<AlertsSearch>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const rules = useQuery(listAlertRulesOptions());
-  const toggle = useAction({
-    ...updateAlertRuleMutation(),
-    onSuccess: (rule) => {
-      toast.success(rule.enabled ? t.alerts.enabledToast(rule.name) : t.alerts.pausedToast(rule.name));
-      void invalidateOperations(queryClient, alertQueries);
+  const toggle = useAction(
+    {
+      ...updateAlertRuleMutation(),
+      onSuccess: (rule) => {
+        toast.success(rule.enabled ? t.alerts.enabledToast(rule.name) : t.alerts.pausedToast(rule.name));
+      },
     },
-  });
+    "toast",
+  );
 
   const visible = (rules.data?.items ?? []).filter((rule) =>
     search.scope === undefined ? true : search.scope === organizationScope ? !rule.application_id : rule.application_id === search.scope,

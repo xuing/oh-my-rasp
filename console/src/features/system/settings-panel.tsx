@@ -1,13 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { actorName } from "@/api/actor";
-import { errorMessage } from "@/api/errors";
 import { updateSystemSettingsMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { SystemSettings, SystemSettingsPatch } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
@@ -18,6 +15,7 @@ import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Panel } from "@/ui/page";
 import { toast } from "@/ui/toaster";
+import { FormError } from "@/ui/form-error";
 
 const versionPattern = /^v?\d+(\.\d+){0,2}([-+][0-9A-Za-z.-]+)?$/;
 
@@ -56,19 +54,20 @@ const toForm = (settings: SystemSettings): FormValues => ({
 
 export function SettingsPanel({ settings }: { settings: SystemSettings }) {
   const { t, fmt } = useI18n();
-  const queryClient = useQueryClient();
   const schema = useMemo(() => schemaFor(t), [t]);
   const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: toForm(settings) });
   const { errors, isDirty, dirtyFields } = form.formState;
-  const save = useAction({
-    ...updateSystemSettingsMutation(),
-    onSuccess: (saved) => {
-      toast.success(t.system.saved);
-      form.reset(toForm(saved));
-      void invalidateOperations(queryClient, ["getSystemSettings"]);
+  const save = useAction(
+    {
+      ...updateSystemSettingsMutation(),
+      onSuccess: (saved) => {
+        toast.success(t.system.saved);
+        form.reset(toForm(saved));
+      },
+      onError: (error) => applyFieldErrors(form, error, t),
     },
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
+    "inline",
+  );
   const guard = useDiscardGuard(isDirty && !save.isPending);
 
   const submit = form.handleSubmit((values) => {
@@ -83,7 +82,6 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
     save.run({ body: patch });
   });
 
-  const failed = save.isError && Object.keys(errors).length === 0;
   const by = settings.updated_by && actorName(settings.updated_by, "");
   return (
     <Panel title={t.system.settings} description={settings.updated_at && by ? t.system.lastSaved(fmt.dateTime(settings.updated_at), by) : undefined}>
@@ -113,7 +111,7 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
           )}
         </Field>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {failed ? <span className="mr-auto text-sm text-danger-text">{errorMessage(save.error, t)}</span> : null}
+          <FormError errors={errors} inline className="mr-auto" />
           <Button onClick={() => form.reset()} disabled={!isDirty || save.isPending} variant="ghost">
             {t.common.discard}
           </Button>

@@ -1,10 +1,9 @@
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, isStale } from "@/api/errors";
 import { createPolicyAssignmentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { previewPolicyAssignment } from "@/api/gen/sdk.gen";
 import type { PolicyAssignment, PolicyAssignmentDraft, PolicyAssignmentPreview } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { postReadOptions } from "@/api/post-read";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
@@ -14,7 +13,7 @@ import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Spinner } from "@/ui/spinner";
 import { Notice } from "@/ui/states";
-import { policyQueries, scopeName } from "./presentation";
+import { scopeName } from "./presentation";
 
 /**
  * One assignment change, previewed before it is made: the preview runs on the settled draft, and the change is
@@ -22,7 +21,6 @@ import { policyQueries, scopeName } from "./presentation";
  * A stale revision refreshes the preview and asks them to look again.
  */
 export function useAssignmentChange(draft: PolicyAssignmentDraft | undefined, onDone: (assignment: PolicyAssignment) => void) {
-  const queryClient = useQueryClient();
   const debounced = useDebounced(draft, 250);
   const preview = useQuery({
     ...postReadOptions("previewPolicyAssignment", previewPolicyAssignment, debounced.value ?? ({} as PolicyAssignmentDraft)),
@@ -30,18 +28,19 @@ export function useAssignmentChange(draft: PolicyAssignmentDraft | undefined, on
     placeholderData: keepPreviousData,
   });
   const [stale, setStale] = useState(false);
-  const change = useAction({
-    ...createPolicyAssignmentMutation(),
-    onSuccess: (assignment) => {
-      void invalidateOperations(queryClient, [...policyQueries, "previewPolicyAssignment"]);
-      onDone(assignment);
+  const change = useAction(
+    {
+      ...createPolicyAssignmentMutation(),
+      onSuccess: (assignment) => {
+        onDone(assignment);
+      },
+      onError: (error) => {
+        if (!isStale(error)) return;
+        setStale(true);
+      },
     },
-    onError: (error) => {
-      if (!isStale(error)) return;
-      setStale(true);
-      void invalidateOperations(queryClient, ["previewPolicyAssignment", "listPolicyAssignments"]);
-    },
-  });
+    "inline",
+  );
   const ready = draft !== undefined && debounced.settled && preview.isSuccess && !preview.isFetching && !preview.isPlaceholderData;
   const submit = () => {
     if (!ready || !draft || !preview.data) return;

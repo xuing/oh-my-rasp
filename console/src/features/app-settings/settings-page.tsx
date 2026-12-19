@@ -1,10 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { deleteApplicationMutation } from "@/api/gen/@tanstack/react-query.gen";
-import { invalidateOperations } from "@/api/invalidate";
-import { policyQueries } from "../policies/presentation";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { useAppScope } from "@/shell/app-scope";
@@ -12,6 +9,7 @@ import { Button } from "@/ui/button";
 import { ConfirmDialog } from "@/ui/dialog";
 import { Page, PageHeader, Panel } from "@/ui/page";
 import { toast } from "@/ui/toaster";
+import { useAction } from "@/api/use-action";
 import { EnvironmentsPanel } from "./environments-panel";
 import { GeneralPanel } from "./general-panel";
 import { SecretPanel } from "./secret-panel";
@@ -35,16 +33,17 @@ function DangerPanel() {
   const { t } = useI18n();
   const { app } = useAppScope();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
-  const remove = useMutation({
-    ...deleteApplicationMutation(),
-    onSuccess: async () => {
-      toast.success(t.appSettings.deleted(app.name));
-      await navigate({ to: "/applications" });
-      void invalidateOperations(queryClient, ["listApplications", "getApplication", ...policyQueries]);
+  const remove = useAction(
+    {
+      ...deleteApplicationMutation(),
+      onSuccess: async () => {
+        toast.success(t.appSettings.deleted(app.name));
+        await navigate({ to: "/applications" });
+      },
     },
-  });
+    "inline",
+  );
   return (
     <Panel title={t.appSettings.danger} description={t.appSettings.dangerBody} className="border-danger/40">
       <Button variant="danger" onClick={() => setConfirming(true)}>

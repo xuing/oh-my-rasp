@@ -1,5 +1,4 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useEffectEvent, useId, useMemo, useState } from "react";
 import { type Control, Controller, type FieldPath, get, useController, useForm, useFormState, useWatch } from "react-hook-form";
 import { toast } from "@/ui/toaster";
@@ -8,7 +7,6 @@ import { ApiError, errorMessage, isStale } from "@/api/errors";
 import { updateApplicationSettings, updateEnvironmentSettings } from "@/api/gen/sdk.gen";
 import type { DecisionModelInput, ScopeSettings, ScopeSettingsPatch, SettingSource } from "@/api/gen/types.gen";
 import { zAllowlistEntry, zDecisionModelInput, zHardeningMode, zOutsideRequestAction } from "@/api/gen/zod.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
@@ -139,7 +137,6 @@ export function SettingsForm({
   readOnly: boolean;
 }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const schema = useMemo(() => schemaFor(t), [t]);
   const [base, setBase] = useState(settings);
   const [stale, setStale] = useState(false);
@@ -159,33 +156,34 @@ export function SettingsForm({
   });
   useEffect(() => onRevision(settings), [settings]);
 
-  const save = useAction({
-    mutationFn: async (patch: ScopeSettingsPatch) => {
-      const path = { appID: settings.application_id };
-      const result = settings.environment_id
-        ? await updateEnvironmentSettings({ path: { ...path, envID: settings.environment_id }, body: patch, throwOnError: true })
-        : await updateApplicationSettings({ path, body: patch, throwOnError: true });
-      return result.data;
+  const save = useAction(
+    {
+      mutationFn: async (patch: ScopeSettingsPatch) => {
+        const path = { appID: settings.application_id };
+        const result = settings.environment_id
+          ? await updateEnvironmentSettings({ path: { ...path, envID: settings.environment_id }, body: patch, throwOnError: true })
+          : await updateApplicationSettings({ path, body: patch, throwOnError: true });
+        return result.data;
+      },
+      onSuccess: (next) => {
+        load(next);
+        toast.success(t.protection.saved);
+      },
+      onError: (error) => {
+        if (isStale(error)) {
+          setStale(true);
+          return;
+        }
+        if (!(error instanceof ApiError)) return;
+        const messages: Record<string, string> = t.errors.field;
+        for (const field of error.fields) {
+          const name = formField(field.path);
+          if (name) form.setError(name as FieldPath<FormValues>, { type: "server", message: messages[field.code] ?? t.errors.field.invalid });
+        }
+      },
     },
-    onSuccess: (next) => {
-      load(next);
-      toast.success(t.protection.saved);
-      void invalidateOperations(queryClient, ["getApplicationSettings", "getEnvironmentSettings"]);
-    },
-    onError: (error) => {
-      if (isStale(error)) {
-        setStale(true);
-        void invalidateOperations(queryClient, ["getApplicationSettings", "getEnvironmentSettings"]);
-        return;
-      }
-      if (!(error instanceof ApiError)) return;
-      const messages: Record<string, string> = t.errors.field;
-      for (const field of error.fields) {
-        const name = formField(field.path);
-        if (name) form.setError(name as FieldPath<FormValues>, { type: "server", message: messages[field.code] ?? t.errors.field.invalid });
-      }
-    },
-  });
+    "inline",
+  );
 
   const submit = form.handleSubmit((state) => {
     const patch = toPatch(base, level, state);

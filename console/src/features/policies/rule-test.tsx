@@ -51,7 +51,7 @@ export function RuleTest({ rule }: { rule: RuleInput }) {
         ? undefined
         : { rule, event: { type, hook: rule.hook, algorithm: algorithm || undefined, message: message || undefined, attributes } };
   const requestKey = JSON.stringify(request ?? null);
-  const test = useAction(testPolicyRuleMutation());
+  const test = useAction({ ...testPolicyRuleMutation(), meta: { invalidates: false } }, "inline");
   const [ranFor, setRanFor] = useState<string>();
   const run = () => {
     if (!request) return;

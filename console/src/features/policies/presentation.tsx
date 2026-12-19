@@ -1,21 +1,9 @@
 import type { PolicyAssignment, PolicyScopeView, PolicySummary } from "@/api/gen/types.gen";
-import type { Operation } from "@/api/invalidate";
 import type { Catalog } from "@/i18n/catalog";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
 import { eventSeverities, SeverityBadge } from "../events/presentation";
 import { ruleActions } from "./rules";
-
-/** Everything a policy or assignment change can make stale: the policy views, and the agents whose effective policy follows. */
-export const policyQueries: Operation[] = [
-  "listPolicies",
-  "getPolicy",
-  "getPolicyVersion",
-  "listPolicyAssignments",
-  "listPolicyAssignmentHistory",
-  "listAgents",
-  "getAgent",
-];
 
 const actionTones = { block: "danger", log: "neutral", ignore: "outline" } as const;
 

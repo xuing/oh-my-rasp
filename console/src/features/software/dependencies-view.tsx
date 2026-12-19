@@ -39,10 +39,14 @@ export function DependenciesView() {
   const filters = dependencyFilters(search, scope);
   const summary = useQuery({ ...getDependencySummaryOptions({ query: scope }), placeholderData: keepPreviousData });
   const list = useQuery({ ...listDependenciesOptions({ query: { ...filters, limit, offset } }), placeholderData: keepPreviousData });
-  const exporter = useAction({
-    mutationFn: async (_: void) => (await exportDependencies({ query: filters, parseAs: "text", throwOnError: true })).data,
-    onSuccess: (csv) => downloadText(`${app.name.replace(/[^\w.-]+/g, "-")}-dependencies-${new Date().toISOString().slice(0, 10)}.csv`, csv, "text/csv"),
-  });
+  const exporter = useAction(
+    {
+      meta: { invalidates: false },
+      mutationFn: async (_: void) => (await exportDependencies({ query: filters, parseAs: "text", throwOnError: true })).data,
+      onSuccess: (csv) => downloadText(`${app.name.replace(/[^\w.-]+/g, "-")}-dependencies-${new Date().toISOString().slice(0, 10)}.csv`, csv, "text/csv"),
+    },
+    "inline",
+  );
 
   const filtered = hasDependencyFilters(search);
   const totals = summary.data;

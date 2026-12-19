@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { AlertTriangle, Archive, ArchiveRestore, Copy, MoreHorizontal, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -7,7 +7,6 @@ import { getPolicyOptions, getPolicyVersionOptions, restorePolicyDefaultsMutatio
 import { validatePolicyRules } from "@/api/gen/sdk.gen";
 import type { Policy, PolicyVersion, RuleInput } from "@/api/gen/types.gen";
 import { actorName } from "@/api/actor";
-import { invalidateOperations } from "@/api/invalidate";
 import { useMe } from "@/api/me";
 import { postReadOptions } from "@/api/post-read";
 import { useAction } from "@/api/use-action";
@@ -27,7 +26,7 @@ import { Segmented } from "@/ui/segmented";
 import { ErrorState, Notice, Skeleton } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { PolicyDetailsDialog } from "./policy-details-dialog";
-import { OwnerLabel, policyQueries, rolloutText, RuleActionBadge, RuleSeverity, scopeName } from "./presentation";
+import { OwnerLabel, rolloutText, RuleActionBadge, RuleSeverity, scopeName } from "./presentation";
 import { RuleSheet, type RuleSheetMode } from "./rule-sheet";
 import { RulesJson } from "./rules-json";
 import { type DraftRule, diffRules, fromDraft, hasChanges, normalizeRule, type RuleDiff, ruleProblems, toDraft } from "./rules";
@@ -59,7 +58,6 @@ export function PolicyPage() {
 function PolicyDetail({ policy }: { policy: Policy }) {
   const { t } = useI18n();
   const { can } = useMe();
-  const queryClient = useQueryClient();
   const navigate = route.useNavigate();
   const { version: chosen } = route.useSearch();
   const latest = policy.versions[0]?.version;
@@ -74,10 +72,9 @@ function PolicyDetail({ policy }: { policy: Policy }) {
   const editable = can("policies:manage") && !policy.archived_at;
   const shown = version.isPlaceholderData ? undefined : version.data;
   const select = (next: number) => void navigate({ search: { version: next === latest ? undefined : next }, replace: true });
-  const refresh = () => invalidateOperations(queryClient, policyQueries);
 
-  const restore = useAction(restorePolicyDefaultsMutation());
-  const archive = useAction(updatePolicyMutation());
+  const restore = useAction(restorePolicyDefaultsMutation(), "inline");
+  const archive = useAction(updatePolicyMutation(), "inline");
 
   return (
     <Page>
@@ -173,7 +170,6 @@ function PolicyDetail({ policy }: { policy: Policy }) {
         onConfirm={async () => {
           const result = await restore.mutateAsync({ path: { policyID: policy.id } });
           toast.success(latest !== undefined && result.version <= latest ? t.policies.restoredSame(result.version) : t.policies.restoredNew(result.version));
-          await refresh();
           select(result.version);
         }}
       />
@@ -189,7 +185,6 @@ function PolicyDetail({ policy }: { policy: Policy }) {
           const next = !policy.archived_at;
           await archive.mutateAsync({ path: { policyID: policy.id }, body: { archived: next } });
           toast.success(next ? t.policies.archivedToast(policy.name) : t.policies.unarchivedToast(policy.name));
-          await refresh();
         }}
       />
     </Page>

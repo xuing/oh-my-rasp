@@ -1,10 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/api/errors";
 import { deleteAgentMutation, getAgentOptions, updateAgentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Agent } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { useAppScope } from "@/shell/app-scope";
@@ -19,7 +18,8 @@ import { ErrorState, Notice, Skeleton } from "@/ui/states";
 import { Identifier } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
-import { AgentStatus, agentQueries, PolicyStatusBadge } from "./presentation";
+import { useAction } from "@/api/use-action";
+import { AgentStatus, PolicyStatusBadge } from "./presentation";
 
 export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; onClose: () => void }) {
   const { t } = useI18n();
@@ -139,27 +139,30 @@ function AgentDetail({ agent }: { agent: Agent }) {
 
 function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => void }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const canManage = useMe().can("agents:manage");
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const refresh = () => void invalidateOperations(queryClient, agentQueries);
-  const update = useMutation({
-    ...updateAgentMutation(),
-    onSuccess: (_, variables) => {
-      toast.success(variables.body.ignored === undefined ? t.instances.renamed : variables.body.ignored ? t.instances.ignoredDone : t.instances.unignoredDone);
-      refresh();
+  const update = useAction(
+    {
+      ...updateAgentMutation(),
+      onSuccess: (_, variables) => {
+        toast.success(
+          variables.body.ignored === undefined ? t.instances.renamed : variables.body.ignored ? t.instances.ignoredDone : t.instances.unignoredDone,
+        );
+      },
     },
-    onError: (error) => toast.error(errorMessage(error, t)),
-  });
-  const remove = useMutation({
-    ...deleteAgentMutation(),
-    onSuccess: () => {
-      toast.success(t.instances.deleted(1));
-      refresh();
-      onRemoved();
+    "toast",
+  );
+  const remove = useAction(
+    {
+      ...deleteAgentMutation(),
+      onSuccess: () => {
+        toast.success(t.instances.deleted(1));
+        onRemoved();
+      },
     },
-  });
+    "inline",
+  );
   if (!canManage) return null;
   const path = { agentID: agent.id };
 
@@ -173,7 +176,7 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => voi
         size="sm"
         variant="ghost"
         pending={update.isPending && update.variables?.body.ignored !== undefined}
-        onClick={() => update.mutate({ path, body: { ignored: !agent.ignored_at } })}
+        onClick={() => update.run({ path, body: { ignored: !agent.ignored_at } })}
       >
         {agent.ignored_at ? <Eye /> : <EyeOff />}
         <span className="max-sm:sr-only">{agent.ignored_at ? t.instances.unignore : t.instances.ignore}</span>
@@ -196,16 +199,17 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => voi
 
 function RenameDialog({ agent, open, onOpenChange }: { agent: Agent; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const [alias, setAlias] = useState(agent.alias ?? "");
-  const save = useMutation({
-    ...updateAgentMutation(),
-    onSuccess: () => {
-      toast.success(t.instances.renamed);
-      void invalidateOperations(queryClient, agentQueries);
-      onOpenChange(false);
+  const save = useAction(
+    {
+      ...updateAgentMutation(),
+      onSuccess: () => {
+        toast.success(t.instances.renamed);
+        onOpenChange(false);
+      },
     },
-  });
+    "inline",
+  );
   const change = (next: boolean) => {
     if (next) setAlias(agent.alias ?? "");
     else save.reset();
@@ -213,7 +217,7 @@ function RenameDialog({ agent, open, onOpenChange }: { agent: Agent; open: boole
   };
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!save.isPending) save.mutate({ path: { agentID: agent.id }, body: { alias: alias.trim() } });
+    save.run({ path: { agentID: agent.id }, body: { alias: alias.trim() } });
   };
 
   return (

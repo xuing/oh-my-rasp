@@ -1,14 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { z } from "zod";
-import { errorMessage } from "@/api/errors";
 import { createApplicationMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { ApplicationCreated } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors } from "@/lib/form";
@@ -17,14 +14,13 @@ import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { Select } from "@/ui/select";
-import { Notice } from "@/ui/states";
+import { FormError } from "@/ui/form-error";
 import { applicationDescriptionSchema, applicationNameSchema, environmentKinds, environmentSchema } from "./schemas";
 import { SecretReveal } from "./secret-reveal";
 
 export function CreateApplicationDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [created, setCreated] = useState<ApplicationCreated | null>(null);
   const schema = useMemo(
     () =>
@@ -49,14 +45,16 @@ export function CreateApplicationDialog({ open, onOpenChange }: { open: boolean;
   const defaults: Values = { name: "", description: "", environments: [{ name: "production", kind: "production" }] };
   const form = useForm<Values, unknown, z.output<typeof schema>>({ resolver: zodResolver(schema), defaultValues: defaults });
   const environments = useFieldArray({ control: form.control, name: "environments" });
-  const create = useAction({
-    ...createApplicationMutation(),
-    onSuccess: (result) => {
-      setCreated(result);
-      void invalidateOperations(queryClient, ["listApplications"]);
+  const create = useAction(
+    {
+      ...createApplicationMutation(),
+      onSuccess: (result) => {
+        setCreated(result);
+      },
+      onError: (error) => applyFieldErrors(form, error, t),
     },
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
+    "inline",
+  );
 
   const close = (next: boolean) => {
     if (!next) {
@@ -157,7 +155,7 @@ export function CreateApplicationDialog({ open, onOpenChange }: { open: boolean;
               </Button>
             ) : null}
           </fieldset>
-          {create.isError && Object.keys(errors).length === 0 ? <Notice tone="danger">{errorMessage(create.error, t)}</Notice> : null}
+          <FormError errors={errors} />
         </form>
       </DialogContent>
     </Dialog>

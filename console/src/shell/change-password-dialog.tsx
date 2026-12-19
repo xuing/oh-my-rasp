@@ -2,7 +2,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { errorMessage } from "@/api/errors";
 import { changeOwnPasswordMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
@@ -12,8 +11,8 @@ import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
-import { Notice } from "@/ui/states";
 import { toast } from "@/ui/toaster";
+import { FormError } from "@/ui/form-error";
 
 export function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useI18n();
@@ -26,14 +25,17 @@ export function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; on
   );
   type Values = z.infer<typeof schema>;
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { current_password: "", new_password: "", confirm: "" } });
-  const change = useAction({
-    ...changeOwnPasswordMutation(),
-    onSuccess: () => {
-      toast.success(t.shell.passwordChanged);
-      close(false);
+  const change = useAction(
+    {
+      ...changeOwnPasswordMutation(),
+      onSuccess: () => {
+        toast.success(t.shell.passwordChanged);
+        close(false);
+      },
+      onError: (error) => applyFieldErrors(form, error, t),
     },
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
+    "inline",
+  );
 
   function close(next: boolean) {
     if (!next) {
@@ -45,7 +47,6 @@ export function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; on
 
   const submit = form.handleSubmit(({ current_password, new_password }) => change.run({ body: { current_password, new_password } }));
   const { errors } = form.formState;
-  const unmatched = change.isError && Object.keys(errors).length === 0;
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -70,7 +71,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; on
           <Field label={t.shell.confirmPassword} error={errors.confirm?.message}>
             {(control) => <Input {...control} {...form.register("confirm")} type="password" autoComplete="new-password" />}
           </Field>
-          {unmatched ? <Notice tone="danger">{errorMessage(change.error, t)}</Notice> : null}
+          <FormError errors={errors} />
         </form>
       </DialogContent>
     </Dialog>

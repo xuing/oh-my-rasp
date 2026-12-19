@@ -1,10 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "@/ui/toaster";
 import { errorMessage } from "@/api/errors";
 import { createPolicyVersionMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Policy, RuleInput } from "@/api/gen/types.gen";
-import { invalidateOperations } from "@/api/invalidate";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { Button } from "@/ui/button";
@@ -12,7 +10,6 @@ import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Notice } from "@/ui/states";
-import { policyQueries } from "./presentation";
 import type { RuleDiff } from "./rules";
 
 const noteLimit = 200;
@@ -33,19 +30,20 @@ export function SaveVersionDialog({
   onSaved: (version: number) => void;
 }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const [note, setNote] = useState("");
   const latest = policy.versions[0]?.version ?? 0;
-  const save = useAction({
-    ...createPolicyVersionMutation(),
-    onSuccess: async (version) => {
-      toast.success(version.version <= latest ? t.policies.sameAsLatest(version.version) : t.policies.saved(policy.name, version.version));
-      await invalidateOperations(queryClient, policyQueries);
-      setNote("");
-      onOpenChange(false);
-      onSaved(version.version);
+  const save = useAction(
+    {
+      ...createPolicyVersionMutation(),
+      onSuccess: async (version) => {
+        toast.success(version.version <= latest ? t.policies.sameAsLatest(version.version) : t.policies.saved(policy.name, version.version));
+        setNote("");
+        onOpenChange(false);
+        onSaved(version.version);
+      },
     },
-  });
+    "inline",
+  );
   const summary = [
     diff.added && t.policies.added(diff.added),
     diff.removed && t.policies.removed(diff.removed),

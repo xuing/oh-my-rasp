@@ -18,11 +18,23 @@ export default defineConfig(
       "react-hooks/exhaustive-deps": "error",
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
-      "no-restricted-imports": ["error", { paths: [{ name: "sonner", message: "Import toast from @/ui/toaster, which owns the toaster's look." }] }],
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            { name: "sonner", message: "Import toast from @/ui/toaster, which owns the toaster's look." },
+            {
+              name: "@tanstack/react-query",
+              importNames: ["useMutation"],
+              message: "Use useAction from @/api/use-action: it guards double submits and makes the caller say where a refusal shows.",
+            },
+          ],
+        },
+      ],
     },
   },
   {
-    files: ["src/ui/toaster.tsx"],
+    files: ["src/ui/toaster.tsx", "src/api/use-action.ts"],
     rules: { "no-restricted-imports": "off" },
   },
   {

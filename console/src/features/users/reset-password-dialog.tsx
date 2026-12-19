@@ -2,7 +2,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { errorMessage } from "@/api/errors";
 import { resetUserPasswordMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { User } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
@@ -13,21 +12,24 @@ import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
-import { Notice } from "@/ui/states";
 import { toast } from "@/ui/toaster";
+import { FormError } from "@/ui/form-error";
 
 export function ResetPasswordDialog({ user, open, onOpenChange }: { user: User; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useI18n();
   const schema = useMemo(() => z.object({ password: passwordSchema(t) }), [t]);
   const form = useForm<{ password: string }>({ resolver: zodResolver(schema), defaultValues: { password: "" } });
-  const reset = useAction({
-    ...resetUserPasswordMutation(),
-    onSuccess: () => {
-      toast.success(t.users.resetDone(user.name));
-      close(false);
+  const reset = useAction(
+    {
+      ...resetUserPasswordMutation(),
+      onSuccess: () => {
+        toast.success(t.users.resetDone(user.name));
+        close(false);
+      },
+      onError: (error) => applyFieldErrors(form, error, t),
     },
-    onError: (error) => applyFieldErrors(form, error, t),
-  });
+    "inline",
+  );
 
   function close(next: boolean) {
     if (!next) {
@@ -58,7 +60,7 @@ export function ResetPasswordDialog({ user, open, onOpenChange }: { user: User; 
           <Field label={t.users.newPassword} hint={t.shell.passwordHint} error={errors.password?.message}>
             {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="new-password" />}
           </Field>
-          {reset.isError && !errors.password ? <Notice tone="danger">{errorMessage(reset.error, t)}</Notice> : null}
+          <FormError errors={errors} />
         </form>
       </DialogContent>
     </Dialog>
