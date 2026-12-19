@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -40,8 +41,9 @@ type Server struct {
 	loginThrottle   *loginThrottle
 	// bodies counts the request body bytes held at once against
 	// inFlightBodyBytes.
-	bodies  *semaphore.Weighted
-	webhook *webhookSender
+	bodies *semaphore.Weighted
+	// webhook sends alert target tests the way the delivery worker sends.
+	webhook *alerting.Webhook
 }
 
 type RateLimiter interface {
@@ -60,7 +62,7 @@ func NewServer(store control.Store, logger *slog.Logger) *Server {
 		metricsCacheTTL: 10 * time.Second,
 		loginThrottle:   newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout),
 		bodies:          semaphore.NewWeighted(inFlightBodyBytes),
-		webhook:         newWebhookSender(alertDeliveryDefaults),
+		webhook:         alerting.DefaultWebhook(),
 	}
 }
 
@@ -68,6 +70,13 @@ func (s *Server) WithRateLimiter(limiter RateLimiter, limit int64, window time.D
 	s.rateLimiter = limiter
 	s.rateLimit = limit
 	s.rateLimitWindow = window
+	return s
+}
+
+// WithAlertWebhook makes alert target tests send through the delivery
+// worker's own webhook, so a test reaches exactly what a delivery would.
+func (s *Server) WithAlertWebhook(webhook *alerting.Webhook) *Server {
+	s.webhook = webhook
 	return s
 }
 

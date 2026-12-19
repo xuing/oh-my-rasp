@@ -15,6 +15,7 @@ import (
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
 	chstore "github.com/ohmyrasp/control-plane/internal/storage/clickhouse"
@@ -67,7 +68,7 @@ func main() {
 		logger.Error("invalid alert delivery settings", "error", err)
 		os.Exit(1)
 	}
-	server.WithAlertWebhook(alerts)
+	server.WithAlertWebhook(alerts.Webhook)
 	if envBool("OHMYRASP_ALERT_DELIVERY_ENABLED", true) {
 		go alerts.Run(workerCtx)
 		logger.Info("alert delivery worker enabled")
@@ -313,8 +314,8 @@ func envInt(name string, fallback int) int {
 // which alert target tests share. A duration that is set must be a positive
 // one; the worker then refuses settings it cannot run with, as it would use
 // them.
-func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*httpapi.AlertDeliveryWorker, error) {
-	options := httpapi.AlertDeliveryWorkerOptions{BatchSize: envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50)}
+func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*alerting.Worker, error) {
+	options := alerting.Options{BatchSize: envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50)}
 	for _, setting := range []struct {
 		name string
 		into *time.Duration
@@ -333,7 +334,7 @@ func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*httpapi.Ale
 		}
 		*setting.into = parsed
 	}
-	worker, err := httpapi.NewAlertDeliveryWorker(store, logger, options)
+	worker, err := alerting.NewWorker(store, logger, options)
 	if err != nil {
 		return nil, fmt.Errorf("OHMYRASP_ALERT_DELIVERY_TIMEOUT and OHMYRASP_ALERT_DELIVERY_LEASE_TTL: %w", err)
 	}

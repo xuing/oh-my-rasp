@@ -1,9 +1,11 @@
-package httpapi
+package alerting
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -66,7 +68,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	worker := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	worker := newTestWorker(t, store, Options{
 		AllowPrivateTargets: true,
 	})
 	processed, err := worker.ProcessOnce(ctx)
@@ -95,7 +97,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 // Rules saved before targets were validated can still hold one that is not a
 // web address; its deliveries fail at once, whatever the retry budget.
 func TestAlertDeliveryWorkerFailsUnsupportedTargets(t *testing.T) {
-	worker := newTestAlertWorker(t, control.NewMemoryStore(time.Now), AlertDeliveryWorkerOptions{})
+	worker := newTestWorker(t, control.NewMemoryStore(time.Now), Options{})
 	for _, target := range []string{"webhook://security-operations", "security-operations", "ftp://hooks.example.test/a"} {
 		status, lastError, retryAfter := worker.deliver(context.Background(), control.AlertDelivery{ID: "adl_1", Target: target})
 		if status != "failed" || lastError == "" || retryAfter != 0 {
@@ -163,7 +165,7 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 			}
 
 			// Default options strictly block private/loopback targets.
-			worker := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+			worker := newTestWorker(t, store, Options{
 				RequestTimeout: 2 * time.Second,
 			})
 			processed, err := worker.ProcessOnce(ctx)
@@ -223,7 +225,7 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	worker := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{})
+	worker := newTestWorker(t, store, Options{})
 	worker.lookupIPAddr = func(_ context.Context, _ string) ([]net.IPAddr, error) {
 		return []net.IPAddr{
 			{IP: net.ParseIP("93.184.216.34")},
@@ -294,7 +296,7 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	worker := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	worker := newTestWorker(t, store, Options{
 		AllowPrivateTargets: true,
 	})
 	processed, err := worker.ProcessOnce(ctx)
@@ -388,7 +390,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	worker := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	worker := newTestWorker(t, store, Options{
 		AllowPrivateTargets: true,
 		MaxAttempts:         5,
 		RetryBaseDelay:      10 * time.Second,
@@ -457,10 +459,10 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	}
 }
 
-// newTestAlertWorker is a worker with options a test means to be valid.
-func newTestAlertWorker(t *testing.T, store control.Store, opts AlertDeliveryWorkerOptions) *AlertDeliveryWorker {
+// newTestWorker is a worker with options a test means to be valid.
+func newTestWorker(t *testing.T, store control.Store, opts Options) *Worker {
 	t.Helper()
-	worker, err := NewAlertDeliveryWorker(store, discardLogger(), opts)
+	worker, err := NewWorker(store, discardLogger(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,12 +523,12 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	workerA := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	workerA := newTestWorker(t, store, Options{
 		WorkerID:            "worker-a",
 		LeaseTTL:            30 * time.Second,
 		AllowPrivateTargets: true,
 	})
-	workerB := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	workerB := newTestWorker(t, store, Options{
 		WorkerID:            "worker-b",
 		LeaseTTL:            30 * time.Second,
 		AllowPrivateTargets: true,
@@ -630,12 +632,12 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	workerA := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	workerA := newTestWorker(t, store, Options{
 		WorkerID:            "worker-a",
 		LeaseTTL:            10 * time.Second,
 		AllowPrivateTargets: true,
 	})
-	workerB := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	workerB := newTestWorker(t, store, Options{
 		WorkerID:            "worker-b",
 		LeaseTTL:            10 * time.Second,
 		AllowPrivateTargets: true,
@@ -694,8 +696,8 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 		reclaimed bool
 		sends     bool
 	}{
-		"one margin late":                   {alertDispatchMargin, false, true},
-		"a microsecond more":                {alertDispatchMargin + time.Microsecond, false, false},
+		"one margin late":                   {dispatchMargin, false, true},
+		"a microsecond more":                {dispatchMargin + time.Microsecond, false, false},
 		"after another worker reclaimed it": {lease + time.Second, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -706,7 +708,7 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 				defer mu.Unlock()
 				return currentTime
 			}
-			store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{ApplicationID: "app_default"})
+			store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{ApplicationID: "app_default"}))
 			var sent []string
 			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload map[string]any
@@ -725,25 +727,25 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 			if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "m"}); err != nil {
 				t.Fatal(err)
 			}
-			options := func(id string) AlertDeliveryWorkerOptions {
-				return AlertDeliveryWorkerOptions{WorkerID: id, RequestTimeout: requestTimeout, LeaseTTL: lease, AllowPrivateTargets: true, Now: now}
+			options := func(id string) Options {
+				return Options{WorkerID: id, RequestTimeout: requestTimeout, LeaseTTL: lease, AllowPrivateTargets: true, Now: now}
 			}
 			late := &lateDispatch{Store: store, then: func() {
 				mu.Lock()
 				currentTime = currentTime.Add(tc.late)
 				mu.Unlock()
 				if tc.reclaimed {
-					if n, err := newTestAlertWorker(t, store, options("worker-b")).ProcessOnce(ctx); err != nil || n != 1 {
+					if n, err := newTestWorker(t, store, options("worker-b")).ProcessOnce(ctx); err != nil || n != 1 {
 						t.Errorf("worker-b reclaims and sends the delivery: %d %v", n, err)
 					}
 				}
 			}}
 
-			processed, err := newTestAlertWorker(t, late, options("worker-a")).ProcessOnce(ctx)
+			processed, err := newTestWorker(t, late, options("worker-a")).ProcessOnce(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := requestTimeout + 2*alertDispatchMargin; late.sendWithin != want {
+			if want := requestTimeout + 2*dispatchMargin; late.sendWithin != want {
 				t.Errorf("the worker reserves one request and two margins, %s, got %s", want, late.sendWithin)
 			}
 			deliveries, err := store.ListAlertDeliveries(ctx)
@@ -794,16 +796,16 @@ func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
 		EnvironmentKind:   "production",
 	}))
 
-	defaultWorker := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{})
-	if defaultWorker.opts.BatchSize != alertDeliveryDefaults.BatchSize {
-		t.Fatalf("expected default BatchSize=%d, got %d", alertDeliveryDefaults.BatchSize, defaultWorker.opts.BatchSize)
+	defaultWorker := newTestWorker(t, store, Options{})
+	if defaultWorker.opts.BatchSize != defaultOptions.BatchSize {
+		t.Fatalf("expected default BatchSize=%d, got %d", defaultOptions.BatchSize, defaultWorker.opts.BatchSize)
 	}
 	if time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout >= defaultWorker.opts.LeaseTTL {
 		t.Fatalf("default BatchSize*RequestTimeout (%v) must stay < LeaseTTL (%v)",
 			time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout, defaultWorker.opts.LeaseTTL)
 	}
 
-	cappedWorker := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	cappedWorker := newTestWorker(t, store, Options{
 		BatchSize:      50,
 		RequestTimeout: 5 * time.Second,
 		LeaseTTL:       60 * time.Second,
@@ -854,7 +856,7 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	worker := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{
+	worker := newTestWorker(t, store, Options{
 		AllowPrivateTargets: true,
 		MaxAttempts:         5,
 	})
@@ -873,4 +875,71 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	if hits.Load() != 1 {
 		t.Fatalf("expected exactly 1 HTTP attempt, got %d", hits.Load())
 	}
+}
+
+// The worker records why a send failed by what went wrong, naming the target
+// by scheme and host: nothing of a URL's path, query or user information,
+// where webhook credentials live, reaches the error, nor the address a host
+// resolved to inside the network, nor a scheme that is not http or https.
+func TestDeliveryErrorsNameTheTargetByOriginOnly(t *testing.T) {
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer failing.Close()
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://elsewhere.example.test/SECRET", http.StatusFound)
+	}))
+	defer redirecting.Close()
+	release := make(chan struct{})
+	stalling := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer stalling.Close()
+	defer close(release)
+	refusing := httptest.NewServer(nil)
+	refusingHost := strings.TrimPrefix(refusing.URL, "http://")
+	refusing.Close()
+	host := func(server *httptest.Server) string { return strings.TrimPrefix(server.URL, "http://") }
+	const secret = "/services/SECRET?token=SECRET#SECRET"
+	withSecret := func(base string) string {
+		return strings.Replace(base, "http://", "http://user:SECRET@", 1) + secret
+	}
+
+	store := control.NewMemoryStore(time.Now)
+	open := newTestWorker(t, store, Options{AllowPrivateTargets: true, RequestTimeout: 200 * time.Millisecond})
+	guarded := newTestWorker(t, store, Options{})
+	guarded.lookupIPAddr = func(_ context.Context, name string) ([]net.IPAddr, error) {
+		if name == "metadata.example.test" {
+			return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+	}
+	for _, tc := range []struct {
+		worker    *Worker
+		target    string
+		status    string
+		lastError string
+	}{
+		{open, withSecret(failing.URL), "queued", "the http target " + host(failing) + " answered HTTP 502"},
+		{open, withSecret(redirecting.URL), "failed", "the http target " + host(redirecting) + " answered with a redirect (HTTP 302), which is not followed"},
+		{open, withSecret(stalling.URL), "queued", "the http target " + host(stalling) + " did not answer in time"},
+		{open, withSecret("http://" + refusingHost), "queued", "the http target " + refusingHost + " refused the connection"},
+		{guarded, "https://user:SECRET@nowhere.example.test" + secret, "queued", "the https target nowhere.example.test could not be resolved"},
+		{guarded, "https://metadata.example.test:8443" + secret, "failed", "the https target metadata.example.test:8443 is at a blocked address"},
+		{guarded, "http://127.0.0.1:1" + secret, "failed", "the http target 127.0.0.1:1 is at a blocked address"},
+		{guarded, "ftp://user:SECRET@hooks.example.test" + secret, "failed", "alert target must be an http or https webhook URL"},
+		{guarded, "SECRET:hooks.example.test" + secret, "failed", "alert target must be an http or https webhook URL"},
+	} {
+		status, lastError, _ := tc.worker.deliver(t.Context(), control.AlertDelivery{ID: "adl_1", Target: tc.target})
+		if status != tc.status || lastError != tc.lastError {
+			t.Errorf("%s:\n got %s %q\nwant %s %q", tc.target, status, lastError, tc.status, tc.lastError)
+		}
+	}
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }

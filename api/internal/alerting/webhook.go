@@ -1,4 +1,4 @@
-package httpapi
+package alerting
 
 import (
 	"bytes"
@@ -63,20 +63,20 @@ type redirectError struct{ status int }
 
 func (e *redirectError) Error() string { return fmt.Sprintf("redirect (HTTP %d)", e.status) }
 
-// webhookSender posts JSON to webhook targets. Both the delivery worker and
+// Webhook posts JSON to webhook targets. Both the delivery worker and
 // the target test use it, so a test reaches exactly what a delivery would:
 // private addresses are refused when the target is dialled (hostnames are
 // resolved first, so DNS cannot point past the check), redirects are not
 // followed, and one request is bounded by the request timeout.
-type webhookSender struct {
+type Webhook struct {
 	client       *http.Client
 	lookupIPAddr func(ctx context.Context, host string) ([]net.IPAddr, error)
 }
 
-// newWebhookSender builds the sender for options NewAlertDeliveryWorker
-// checked, or for alertDeliveryDefaults.
-func newWebhookSender(opts AlertDeliveryWorkerOptions) *webhookSender {
-	sender := &webhookSender{lookupIPAddr: net.DefaultResolver.LookupIPAddr}
+// newWebhook builds the sender for options NewWorker
+// checked, or for defaultOptions.
+func newWebhook(opts Options) *Webhook {
+	sender := &Webhook{lookupIPAddr: net.DefaultResolver.LookupIPAddr}
 	baseDialer := &net.Dialer{
 		Timeout:   opts.RequestTimeout,
 		KeepAlive: 30 * time.Second,
@@ -112,7 +112,7 @@ func newWebhookSender(opts AlertDeliveryWorkerOptions) *webhookSender {
 // there was none. A 2xx answer is success; every failure is a *webhookError.
 // A redirect or a client error other than 408 and 429 is permanent, since
 // retrying cannot fix it.
-func (w *webhookSender) post(ctx context.Context, target string, payload map[string]any) (int, error) {
+func (w *Webhook) post(ctx context.Context, target string, payload map[string]any) (int, error) {
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.Host == "" {
 		return 0, &webhookError{reason: "the target is not a valid web address", permanent: true}
@@ -179,11 +179,17 @@ func requestFailure(origin string, err error) *webhookError {
 	return &webhookError{reason: "the request to " + origin + " failed"}
 }
 
-// WithAlertWebhook makes alert target tests send through the worker's own
-// sender, so a test reaches exactly what a delivery would.
-func (s *Server) WithAlertWebhook(worker *AlertDeliveryWorker) *Server {
-	s.webhook = worker.webhookSender
-	return s
+// DefaultWebhook is the sender a worker with default options uses.
+func DefaultWebhook() *Webhook { return newWebhook(defaultOptions) }
+
+// SendTest posts a sample notification, marked as a test, to target and
+// returns the answer's status code, 0 when there was none.
+func (w *Webhook) SendTest(ctx context.Context, target string, at time.Time) (int, error) {
+	payload := webhookPayload(control.AlertDelivery{
+		ID: "test", AlertRuleName: "OhMyRASP test notification", EventID: "test", EventType: "attack", Severity: "high", CreatedAt: at,
+	})
+	payload["test"] = true
+	return w.post(ctx, target, payload)
 }
 
 // webhookPayload is the notification a webhook receives.
@@ -218,7 +224,7 @@ func (rt noRedirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 	return resp, nil
 }
 
-func (w *webhookSender) safeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+func (w *Webhook) safeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {

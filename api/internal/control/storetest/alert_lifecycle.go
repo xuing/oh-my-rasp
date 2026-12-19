@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
 // AlertDispatchRefusesWhatCancellationTook checks that a worker which claimed
@@ -307,7 +307,7 @@ func AlertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h AlertHarness) 
 				t.Fatal(err)
 			}
 			f.fire("high")
-			worker := newWorker(t, h.Store, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true, MaxAttempts: 1})
+			worker := newWorker(t, h.Store, alerting.Options{AllowPrivateTargets: true, MaxAttempts: 1})
 			done := make(chan error, 1)
 			go func() {
 				_, err := worker.ProcessOnce(ctx)
@@ -430,7 +430,7 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 	want := []string{f.delivery(rules["first"].ID).ID, f.delivery(rules["second"].ID).ID}
 
 	recorder := &claimRecorder{Store: h.Store}
-	worker := newWorker(t, recorder, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
+	worker := newWorker(t, recorder, alerting.Options{AllowPrivateTargets: true})
 	type outcome struct {
 		processed int
 		err       error
@@ -479,9 +479,9 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 	}
 }
 
-func newWorker(t *testing.T, store control.Store, opts httpapi.AlertDeliveryWorkerOptions) *httpapi.AlertDeliveryWorker {
+func newWorker(t *testing.T, store control.Store, opts alerting.Options) *alerting.Worker {
 	t.Helper()
-	worker, err := httpapi.NewAlertDeliveryWorker(store, nil, opts)
+	worker, err := alerting.NewWorker(store, nil, opts)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -331,6 +332,17 @@ func newID(prefix string) string {
 
 func NewID(prefix string) string {
 	return prefix + "_" + newSecret()[:16]
+}
+
+// WorkerID names a background worker by its kind and host, unique to this
+// process, so the leases it holds say who holds them.
+func WorkerID(kind string) string {
+	host, err := os.Hostname()
+	host = strings.TrimSpace(host)
+	if err != nil || host == "" {
+		host = "api"
+	}
+	return fmt.Sprintf("%s-%s-%s", kind, host, NewID("w"))
 }
 
 func newSecret() string {

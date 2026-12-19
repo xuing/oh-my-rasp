@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
 // EventOutboxDrainer projects events that were persisted to the durable outbox
@@ -57,7 +59,7 @@ func NewEventOutboxWorker(drainer EventOutboxDrainer, logger *slog.Logger, opts 
 		opts.BatchSize = 200
 	}
 	if strings.TrimSpace(opts.WorkerID) == "" {
-		opts.WorkerID = defaultWorkerID("outbox")
+		opts.WorkerID = control.WorkerID("outbox")
 	}
 	if opts.LeaseTTL <= 0 {
 		opts.LeaseTTL = 60 * time.Second

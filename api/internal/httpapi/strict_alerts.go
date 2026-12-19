@@ -123,12 +123,8 @@ func (s *strictServer) TestAlertTarget(ctx context.Context, request generated.Te
 	if err := s.server.store.RecordAuditLog(ctx, userFromContext(ctx).ID, "alert_target.test", redactWebhookTarget(target), nil); err != nil {
 		return nil, err
 	}
-	payload := webhookPayload(control.AlertDelivery{
-		ID: "test", AlertRuleName: "OhMyRASP test notification", EventID: "test", EventType: "attack", Severity: "high", CreatedAt: s.server.now(),
-	})
-	payload["test"] = true
 	started := time.Now()
-	status, err := s.server.webhook.post(ctx, target, payload)
+	status, err := s.server.webhook.SendTest(ctx, target, s.server.now())
 	result := generated.AlertTargetTestResult{Delivered: err == nil, DurationMs: int(time.Since(started).Milliseconds())}
 	if status > 0 {
 		result.StatusCode = &status

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
@@ -295,7 +295,11 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T
 	}
 
 	store := testMemoryStore(func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) })
-	server := NewServer(store, discardLogger()).WithAlertWebhook(newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{AllowPrivateTargets: true}))
+	open, err := alerting.NewWorker(store, discardLogger(), alerting.Options{AllowPrivateTargets: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(store, discardLogger()).WithAlertWebhook(open.Webhook)
 	client := newTestClientWithServer(t, server)
 	token = client.login(t)
 	status, answer = client.call(t, http.MethodPost, "/api/v1/alert-rules/test", token, map[string]any{"target": webhook.URL + "/hook"})
@@ -347,62 +351,6 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T
 	unreachable.Close()
 	if _, answer = client.call(t, http.MethodPost, "/api/v1/alert-rules/test", token, map[string]any{"target": address}); answer["delivered"] != false || answer["error"] == nil || strings.Contains(fmt.Sprint(answer["error"]), address) {
 		t.Fatalf("a target nobody listens on is reported without its URL: %v", answer)
-	}
-}
-
-// The worker records why a send failed by what went wrong, naming the target
-// by scheme and host: nothing of a URL's path, query or user information,
-// where webhook credentials live, reaches the error, nor the address a host
-// resolved to inside the network, nor a scheme that is not http or https.
-func TestDeliveryErrorsNameTheTargetByOriginOnly(t *testing.T) {
-	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
-	defer failing.Close()
-	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "https://elsewhere.example.test/SECRET", http.StatusFound)
-	}))
-	defer redirecting.Close()
-	release := make(chan struct{})
-	stalling := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
-	defer stalling.Close()
-	defer close(release)
-	refusing := httptest.NewServer(nil)
-	refusingHost := strings.TrimPrefix(refusing.URL, "http://")
-	refusing.Close()
-	host := func(server *httptest.Server) string { return strings.TrimPrefix(server.URL, "http://") }
-	const secret = "/services/SECRET?token=SECRET#SECRET"
-	withSecret := func(base string) string {
-		return strings.Replace(base, "http://", "http://user:SECRET@", 1) + secret
-	}
-
-	store := control.NewMemoryStore(time.Now)
-	open := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{AllowPrivateTargets: true, RequestTimeout: 200 * time.Millisecond})
-	guarded := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{})
-	guarded.lookupIPAddr = func(_ context.Context, name string) ([]net.IPAddr, error) {
-		if name == "metadata.example.test" {
-			return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil
-		}
-		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
-	}
-	for _, tc := range []struct {
-		worker    *AlertDeliveryWorker
-		target    string
-		status    string
-		lastError string
-	}{
-		{open, withSecret(failing.URL), "queued", "the http target " + host(failing) + " answered HTTP 502"},
-		{open, withSecret(redirecting.URL), "failed", "the http target " + host(redirecting) + " answered with a redirect (HTTP 302), which is not followed"},
-		{open, withSecret(stalling.URL), "queued", "the http target " + host(stalling) + " did not answer in time"},
-		{open, withSecret("http://" + refusingHost), "queued", "the http target " + refusingHost + " refused the connection"},
-		{guarded, "https://user:SECRET@nowhere.example.test" + secret, "queued", "the https target nowhere.example.test could not be resolved"},
-		{guarded, "https://metadata.example.test:8443" + secret, "failed", "the https target metadata.example.test:8443 is at a blocked address"},
-		{guarded, "http://127.0.0.1:1" + secret, "failed", "the http target 127.0.0.1:1 is at a blocked address"},
-		{guarded, "ftp://user:SECRET@hooks.example.test" + secret, "failed", "alert target must be an http or https webhook URL"},
-		{guarded, "SECRET:hooks.example.test" + secret, "failed", "alert target must be an http or https webhook URL"},
-	} {
-		status, lastError, _ := tc.worker.deliver(t.Context(), control.AlertDelivery{ID: "adl_1", Target: tc.target})
-		if status != tc.status || lastError != tc.lastError {
-			t.Errorf("%s:\n got %s %q\nwant %s %q", tc.target, status, lastError, tc.status, tc.lastError)
-		}
 	}
 }
 

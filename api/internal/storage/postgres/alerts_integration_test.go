@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/httpapi"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
@@ -543,8 +543,8 @@ func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 	f.ingest()
 	slow, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(-time.Hour) })
 	fast, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(time.Hour) })
-	worker := func(store *Store, id string) *httpapi.AlertDeliveryWorker {
-		worker, err := httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{WorkerID: id, LeaseTTL: time.Minute, AllowPrivateTargets: true})
+	worker := func(store *Store, id string) *alerting.Worker {
+		worker, err := alerting.NewWorker(store, nil, alerting.Options{WorkerID: id, LeaseTTL: time.Minute, AllowPrivateTargets: true})
 		if err != nil {
 			t.Fatal(err)
 		}

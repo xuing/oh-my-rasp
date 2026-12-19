@@ -1,4 +1,4 @@
-package httpapi
+package alerting
 
 import (
 	"context"
@@ -8,20 +8,19 @@ import (
 	"math"
 	"net"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// alertDispatchMargin is how long the store may take to answer the worker
+// dispatchMargin is how long the store may take to answer the worker
 // before a request starts, and again to record its outcome after it ends: a
 // send reserves its delivery for one request and two margins.
-const alertDispatchMargin = 5 * time.Second
+const dispatchMargin = 5 * time.Second
 
-// alertDeliveryDefaults are the options a worker takes where it is given none.
-var alertDeliveryDefaults = AlertDeliveryWorkerOptions{
+// defaultOptions are the options a worker takes where it is given none.
+var defaultOptions = Options{
 	Interval:       10 * time.Second,
 	RequestTimeout: 5 * time.Second,
 	BatchSize:      5,
@@ -31,7 +30,7 @@ var alertDeliveryDefaults = AlertDeliveryWorkerOptions{
 	MaxRetryDelay:  5 * time.Minute,
 }
 
-type AlertDeliveryWorkerOptions struct {
+type Options struct {
 	Interval       time.Duration
 	RequestTimeout time.Duration
 	BatchSize      int
@@ -50,31 +49,22 @@ type AlertDeliveryWorkerOptions struct {
 	Now func() time.Time
 }
 
-type AlertDeliveryWorker struct {
-	*webhookSender
+type Worker struct {
+	*Webhook
 	store  control.Store
 	logger *slog.Logger
-	opts   AlertDeliveryWorkerOptions
+	opts   Options
 }
 
-func defaultWorkerID(prefix string) string {
-	host, err := os.Hostname()
-	host = strings.TrimSpace(host)
-	if err != nil || host == "" {
-		host = "api"
-	}
-	return fmt.Sprintf("%s-%s-%s", prefix, host, control.NewID("w"))
-}
-
-// NewAlertDeliveryWorker builds a worker, and the sender it shares with
+// NewWorker builds a worker, and the sender it shares with
 // alert target tests, from options whose zero members take their defaults.
 // It refuses options it cannot run with: a negative duration, a request
 // timeout the lease does not exceed, or one too long to add the margin to.
-func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts AlertDeliveryWorkerOptions) (*AlertDeliveryWorker, error) {
+func NewWorker(store control.Store, logger *slog.Logger, opts Options) (*Worker, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	defaults := alertDeliveryDefaults
+	defaults := defaultOptions
 	for _, duration := range []struct {
 		name          string
 		value         *time.Duration
@@ -93,8 +83,8 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 			*duration.value = duration.defaultsValue
 		}
 	}
-	if opts.RequestTimeout > math.MaxInt64-2*alertDispatchMargin {
-		return nil, fmt.Errorf("the alert delivery request timeout (%s) is too long to add two %s margins to", opts.RequestTimeout, alertDispatchMargin)
+	if opts.RequestTimeout > math.MaxInt64-2*dispatchMargin {
+		return nil, fmt.Errorf("the alert delivery request timeout (%s) is too long to add two %s margins to", opts.RequestTimeout, dispatchMargin)
 	}
 	if opts.RequestTimeout >= opts.LeaseTTL {
 		return nil, fmt.Errorf("the alert delivery request timeout (%s) must be shorter than the lease (%s)", opts.RequestTimeout, opts.LeaseTTL)
@@ -110,20 +100,20 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 		opts.MaxAttempts = defaults.MaxAttempts
 	}
 	if strings.TrimSpace(opts.WorkerID) == "" {
-		opts.WorkerID = defaultWorkerID("alert")
+		opts.WorkerID = control.WorkerID("alert")
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &AlertDeliveryWorker{
-		webhookSender: newWebhookSender(opts),
-		store:         store,
-		logger:        logger,
-		opts:          opts,
+	return &Worker{
+		Webhook: newWebhook(opts),
+		store:   store,
+		logger:  logger,
+		opts:    opts,
 	}, nil
 }
 
-func (w *AlertDeliveryWorker) Run(ctx context.Context) {
+func (w *Worker) Run(ctx context.Context) {
 	ticker := time.NewTicker(w.opts.Interval)
 	defer ticker.Stop()
 	for {
@@ -138,14 +128,14 @@ func (w *AlertDeliveryWorker) Run(ctx context.Context) {
 	}
 }
 
-func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
+func (w *Worker) ProcessOnce(ctx context.Context) (int, error) {
 	claimToken := fmt.Sprintf("%s:%s", w.opts.WorkerID, control.NewID("clm"))
 	deliveries, err := w.store.ClaimAlertDeliveries(ctx, claimToken, w.opts.BatchSize, w.opts.LeaseTTL)
 	if err != nil {
 		return 0, err
 	}
 	processed := 0
-	reservation := w.opts.RequestTimeout + 2*alertDispatchMargin
+	reservation := w.opts.RequestTimeout + 2*dispatchMargin
 	for _, delivery := range deliveries {
 		// The store reserves the delivery from a moment after this one, so on
 		// this worker's clock the reservation lasts at least until
@@ -164,7 +154,7 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 		// reservation does, or another worker may send the delivery too. One
 		// that cannot have its whole timeout is not started: the reservation
 		// runs out unused and the delivery is claimed and sent again.
-		sendFor := reservedUntil.Sub(w.opts.Now()) - alertDispatchMargin
+		sendFor := reservedUntil.Sub(w.opts.Now()) - dispatchMargin
 		if sendFor < w.opts.RequestTimeout {
 			w.logger.Warn("alert delivery was not sent: the store answered too late for the request to fit its reservation", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
 			continue
@@ -188,7 +178,7 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 // status, the error to record, and for a retry how long to wait. The error is
 // recorded as sanitized and shown to readers who may not see the target, so
 // it is only ever a fixed text or a webhookError's reason.
-func (w *AlertDeliveryWorker) deliver(ctx context.Context, delivery control.AlertDelivery) (string, string, time.Duration) {
+func (w *Worker) deliver(ctx context.Context, delivery control.AlertDelivery) (string, string, time.Duration) {
 	target := strings.TrimSpace(delivery.Target)
 	parsed, err := url.Parse(target)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
@@ -212,7 +202,7 @@ func (w *AlertDeliveryWorker) deliver(ctx context.Context, delivery control.Aler
 	return "delivered", "", 0
 }
 
-func (w *AlertDeliveryWorker) retryDelay(attempt int) time.Duration {
+func (w *Worker) retryDelay(attempt int) time.Duration {
 	if attempt < 1 {
 		attempt = 1
 	}
