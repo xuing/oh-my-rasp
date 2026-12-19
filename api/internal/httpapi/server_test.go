@@ -779,7 +779,7 @@ func (c *testClient) createUser(t *testing.T, email string, roles []control.Role
 	if applications != nil {
 		access = control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: applications}
 	}
-	user, err := c.store.CreateUser(t.Context(), c.adminActor(t), control.NewUser{Email: email, Name: email, Password: testUserPassword, Roles: roles, Access: access})
+	user, err := c.store.CreateUser(t.Context(), c.adminActor(t), control.NewUser{Email: email, Name: "Test user", Password: testUserPassword, Roles: roles, Access: access})
 	if err != nil {
 		t.Fatal(err)
 	}

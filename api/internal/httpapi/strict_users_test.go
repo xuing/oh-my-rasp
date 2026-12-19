@@ -101,7 +101,7 @@ func TestListUsersReportsRolesAccessAndDisabledState(t *testing.T) {
 		t.Fatalf("role and search filters: %v", got)
 	}
 	assertErrorBody(t, c.raw(t, http.MethodGet, "/api/v1/users?status=gone", token, nil, nil), http.StatusBadRequest, map[string]any{
-		"error": "invalid_request", "message": "status must be active or disabled.", "fields": fieldError("/status", "invalid_format", "must be active or disabled"),
+		"error": "invalid_request", "message": "status must be one of \"active\", \"disabled\".", "fields": fieldError("/status", "invalid", "must be one of \"active\", \"disabled\""),
 	})
 	viewerToken := c.loginAs(t, nobody.Email)
 	assertErrorBody(t, c.raw(t, http.MethodGet, "/api/v1/users", viewerToken, nil, nil), http.StatusForbidden, forbidden)
@@ -226,7 +226,7 @@ func TestUpdateUser(t *testing.T) {
 	}
 
 	assertErrorBody(t, c.raw(t, http.MethodPatch, path, token, nil, map[string]any{}), http.StatusBadRequest, map[string]any{
-		"error": "invalid_request", "message": "Request body must set at least one of name, roles, disabled or access.", "fields": fieldError("", "required", "must set at least one of name, roles, disabled or access"),
+		"error": "invalid_request", "message": "Request body must have at least 1 member.", "fields": fieldError("", "too_short", "must have at least 1 member"),
 	})
 	assertErrorBody(t, c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"access": accessSelected("app_nowhere")}), http.StatusBadRequest, map[string]any{
 		"error": "invalid_request", "message": "access.application_ids must name existing applications.", "fields": fieldError("/access/application_ids", "not_found", "must name existing applications"),

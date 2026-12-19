@@ -27,18 +27,18 @@ func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
 }
 
 func TestPostgresStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
-	store, adminID := openSeededStore(t)
+	store, admin := openSeededActor(t)
 	checks := &storetest.PasswordChecks{}
-	storetest.MalformedSignInEmails(t, store.WithPasswordCheck(checks.Check), checks, adminID)
+	storetest.MalformedSignInEmails(t, store.WithPasswordCheck(checks.Check), checks, admin)
 }
 
 func TestPostgresStoreNamesAnAccountByItsKey(t *testing.T) {
-	store, adminID := openSeededStore(t)
+	store, admin := openSeededActor(t)
 	checks := &storetest.PasswordChecks{}
-	storetest.AccountIdentity(t, store.WithPasswordCheck(checks.Check), checks, adminID)
+	storetest.AccountIdentity(t, store.WithPasswordCheck(checks.Check), checks, admin)
 }
 
 func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.AccountEmailsHoldNoControlCharacters(t, store, adminID)
+	store, admin := openSeededActor(t)
+	storetest.AccountEmailsHoldNoControlCharacters(t, store, admin)
 }

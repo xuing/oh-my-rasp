@@ -29,7 +29,7 @@ func openScratchStore(t *testing.T) (*Store, control.Actor) {
 // administrator's password of the caller's choosing.
 func openScratchStoreWith(t *testing.T, now func() time.Time, adminPassword string) (*Store, control.Actor) {
 	t.Helper()
-	store := NewStore(openScratchDB(t), now).WithBootstrapAdmin("admin@ohmyrasp.local", adminPassword, "Default Admin")
+	store := must(NewStore(openScratchDB(t), now).WithBootstrapAdmin("admin@ohmyrasp.local", adminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(t.Context()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

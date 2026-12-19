@@ -57,10 +57,10 @@ func newEdgeFixture(t *testing.T, store control.Store) edgeFixture {
 	}
 	f.environmentID = environment.ID
 	password := "scoped-password"
-	scoped, err := store.CreateUser(ctx, f.admin.UserID, control.User{
-		Name: "Scoped", Email: control.NewID("scoped") + "@example.test",
-		Roles: []control.Role{control.RoleSecurityEngineer}, AllowedApplicationIDs: []string{f.app.ID},
-	}, password)
+	scoped, err := store.CreateUser(ctx, control.Actor{UserID: f.admin.UserID, SessionToken: f.admin.Token}, control.NewUser{
+		Name: "Scoped", Email: control.NewID("scoped") + "@example.test", Password: password,
+		Roles: []control.Role{control.RoleSecurityEngineer}, Access: control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{f.app.ID}},
+	})
 	if err != nil {
 		t.Fatalf("create scoped user: %v", err)
 	}
