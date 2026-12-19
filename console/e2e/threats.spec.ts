@@ -41,3 +41,19 @@ test("an event moved to the recycle bin can be restored", async ({ page, seed })
   await page.getByRole("button", { name: t.threats.backToEvents }).click();
   await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
 });
+
+test("a selection belongs to its filter: clearing the filter does not bring a hidden row back selected", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  const checkbox = page
+    .getByRole("row")
+    .filter({ hasText: seed.attack.message })
+    .getByRole("checkbox", { name: t.common.selectRow(seed.attack.message) });
+  await checkbox.check();
+  const search = page.getByRole("searchbox", { name: t.threats.searchPlaceholder });
+  await search.fill(`${seed.tag} matches nothing`);
+  await expect(checkbox).toBeHidden();
+  await search.fill("");
+  await expect(checkbox).toBeVisible();
+  await expect(checkbox).not.toBeChecked();
+  await expect(page.getByRole("button", { name: t.threats.moveToBin })).toHaveCount(0);
+});

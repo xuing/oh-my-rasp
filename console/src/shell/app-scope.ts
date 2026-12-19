@@ -4,13 +4,18 @@ import { useApplications } from "@/api/me";
 import { readLastApp } from "./last-app";
 import { appPages, type AppPagePath } from "./nav";
 
-/** For application pages: the application in the URL and the environment filter, if `env` names one of its environments. */
+/**
+ * For application pages: the application in the URL and its environment filter. An `env` that names none of its
+ * environments (mistyped, or deleted since) is not found, like an unknown application: read as no filter, it would
+ * widen the page to the whole application.
+ */
 export function useAppScope() {
   const { appId } = useParams({ from: "/_app/apps/$appId" });
   const { env } = useSearch({ from: "/_app/apps/$appId" });
   const app = useApplications().find((candidate) => candidate.id === appId);
   if (!app) throw notFound();
   const environment = app.environments.find((candidate) => candidate.id === env);
+  if (env !== undefined && !environment) throw notFound();
   return { app, environment, environmentId: environment?.id };
 }
 

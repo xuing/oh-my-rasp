@@ -127,7 +127,7 @@ export function BaselineView() {
           }
         />
       )}
-      <Pager offset={offset} limit={limit} total={list.data?.total ?? 0} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
+      <Pager offset={offset} limit={limit} total={list.data?.total} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
       <FindingSheet
         app={app}
         finding={list.data?.items.find((finding) => finding.id === search.finding)}

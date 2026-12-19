@@ -38,6 +38,7 @@ export const ja: Catalog = {
     back: "戻る",
     next: "次へ",
     loadMore: "さらに読み込む",
+    clearSelection: "選択を解除",
     selectAll: "すべての行を選択",
     selectRow: (name) => `「${name}」を選択`,
     selected: (count) => `${count} 件選択中`,
@@ -159,6 +160,7 @@ export const ja: Catalog = {
     action: { blocked: "ブロック", logged: "記録のみ", unknown: "不明" },
   },
   threats: {
+    rowName: (name, time) => `${time} の ${name}`,
     description: "このアプリケーションのエージェントが検知したイベント。新しい順。",
     searchPlaceholder: "メッセージ、URI、フックを検索",
     type: "種類",
@@ -218,6 +220,7 @@ export const ja: Catalog = {
     rollout: { full: "全インスタンス", canary: "カナリア", baseline: "ベースライン" },
   },
   instances: {
+    rowName: (name, registered) => `${name}（${registered} 登録）`,
     description: "このアプリケーションのエージェントが動いているホストと、それぞれが適用しているポリシー。",
     searchPlaceholder: "ホスト名またはエイリアスを検索",
     status: "状態",

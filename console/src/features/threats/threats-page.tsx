@@ -40,7 +40,7 @@ const route = getRouteApi("/_app/apps/$appId/threats");
 const countsOf = (counts: KeyCount[] | undefined) => new Map(counts?.map((entry) => [entry.key, entry.count]));
 
 export function ThreatsPage() {
-  const { t } = useI18n();
+  const { t, fmt } = useI18n();
   const queryClient = useQueryClient();
   const search = route.useSearch();
   const navigate = route.useNavigate();
@@ -74,7 +74,7 @@ export function ThreatsPage() {
     reanchor();
   };
 
-  const { selection, ids, clear, overflowed } = useSelection(list.isPlaceholderData ? undefined : rows, (event) => event.id, idListMax);
+  const { selection, ids, clear, overflowed } = useSelection(rows, (event) => event.id, idListMax, filters);
   const [purging, setPurging] = useState<string[] | null>(null);
   const purgingShown = useLastShown(purging);
   const settle = (message: string) => {
@@ -213,12 +213,13 @@ export function ThreatsPage() {
           label={search.bin ? t.threats.recycleBin : t.nav.threats}
           columns={columns}
           rows={rows}
+          stale={list.isPlaceholderData}
           getRowId={(event) => event.id}
           loading={list.isPending}
           rowLink={(event) => ({ to: ".", search: (previous) => ({ ...previous, event: event.id }) })}
           isRowActive={(event) => event.id === search.event}
           selection={canManage ? selection : undefined}
-          rowName={(event) => event.message || t.events.type[event.type]}
+          rowName={(event) => t.threats.rowName(event.message || t.events.type[event.type], fmt.dateTime(event.occurred_at))}
           empty={
             search.bin ? (
               <EmptyState icon={Trash2} title={t.threats.binEmptyTitle} description={t.threats.binEmptyBody} />

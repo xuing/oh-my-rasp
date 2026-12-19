@@ -38,6 +38,7 @@ export const zh: Catalog = {
     back: "返回",
     next: "下一步",
     loadMore: "加载更多",
+    clearSelection: "清除选择",
     selectAll: "选择所有行",
     selectRow: (name) => `选择“${name}”`,
     selected: (count) => `已选 ${count} 项`,
@@ -159,6 +160,7 @@ export const zh: Catalog = {
     action: { blocked: "已拦截", logged: "已记录", unknown: "未知" },
   },
   threats: {
+    rowName: (name, time) => `${time} 的 ${name}`,
     description: "本应用的探针检测到的事件，最新的在前。",
     searchPlaceholder: "搜索消息、URI 或钩子",
     type: "类型",
@@ -218,6 +220,7 @@ export const zh: Catalog = {
     rollout: { full: "全部实例", canary: "灰度", baseline: "基线" },
   },
   instances: {
+    rowName: (name, registered) => `${name}（${registered} 注册）`,
     description: "运行本应用探针的主机，以及各自执行的策略。",
     searchPlaceholder: "搜索主机名或别名",
     status: "状态",

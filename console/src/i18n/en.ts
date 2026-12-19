@@ -36,6 +36,7 @@ export const en = {
     back: "Back",
     next: "Next",
     loadMore: "Load more",
+    clearSelection: "Clear the selection",
     selectAll: "Select all rows",
     selectRow: (name: string) => `Select ${name}`,
     selected: (count: number) => (count === 1 ? "1 selected" : `${count} selected`),
@@ -157,6 +158,7 @@ export const en = {
     action: { blocked: "Blocked", logged: "Logged", unknown: "Unknown" },
   },
   threats: {
+    rowName: (name: string, time: string) => `${name} at ${time}`,
     description: "What the agents of this application detected, newest first.",
     searchPlaceholder: "Search message, URI or hook",
     type: "Type",
@@ -216,6 +218,7 @@ export const en = {
     rollout: { full: "All instances", canary: "Canary", baseline: "Baseline" },
   },
   instances: {
+    rowName: (name: string, registered: string) => `${name}, registered ${registered}`,
     description: "Hosts running the agent for this application, and the policy each one enforces.",
     searchPlaceholder: "Search host name or alias",
     status: "Status",

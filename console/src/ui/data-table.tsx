@@ -21,20 +21,19 @@ export type Column<T> = {
 type Selection = { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void };
 
 /**
- * Row selection for a DataTable. It holds only rows on screen, so a filter, page or scope change drops what it hides
- * and a bulk action reaches only what the operator sees, and at most `max` of them, what one request accepts.
- * Pass no rows while the table shows the previous query's rows as placeholders.
+ * Row selection for a DataTable, belonging to one query: a filter, page or scope change (a new `query`) starts it
+ * empty, so nothing comes back selected when a filter is cleared. A row the query stops returning drops out, so a bulk
+ * action reaches only what the operator sees, and at most `max` rows, what one request accepts.
  */
-export function useSelection<T>(rows: readonly T[] | undefined, getRowId: (row: T) => string, max: number) {
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
-  const [overflowed, setOverflowed] = useState(false);
-  const selected: ReadonlySet<string> = new Set((rows ?? []).map(getRowId).filter((id) => chosen.has(id)));
-  const onChange = (next: Set<string>) => {
-    setOverflowed(next.size > max);
-    setChosen(new Set([...next].slice(0, max)));
-  };
+export function useSelection<T>(rows: readonly T[] | undefined, getRowId: (row: T) => string, max: number, query: unknown) {
+  const key = JSON.stringify(query) ?? "";
+  const [state, setState] = useState<{ key: string; chosen: ReadonlySet<string>; overflowed: boolean }>(() => ({ key, chosen: new Set(), overflowed: false }));
+  const current = state.key === key ? state : { key, chosen: new Set<string>(), overflowed: false };
+  if (current !== state) setState(current);
+  const selected: ReadonlySet<string> = new Set((rows ?? []).map(getRowId).filter((id) => current.chosen.has(id)));
+  const onChange = (next: Set<string>) => setState({ key, chosen: new Set([...next].slice(0, max)), overflowed: next.size > max });
   const clear = () => onChange(new Set());
-  return { selection: { selected, onChange }, ids: [...selected], clear, overflowed };
+  return { selection: { selected, onChange }, ids: [...selected], clear, overflowed: current.overflowed };
 }
 
 /**
@@ -52,6 +51,8 @@ type DataTableProps<T> = RowOpen<T> &
   RowSelect<T> & {
     columns: Column<T>[];
     rows: readonly T[] | undefined;
+    /** The rows are the previous query's, shown while the new one loads: visible, but nothing in them can be used. */
+    stale?: boolean;
     getRowId: (row: T) => string;
     isRowActive?: (row: T) => boolean;
     loading?: boolean;
@@ -76,6 +77,7 @@ function interactiveTarget(event: MouseEvent) {
 export function DataTable<T>({
   columns,
   rows,
+  stale = false,
   getRowId,
   rowLink,
   onRowClick,
@@ -117,13 +119,8 @@ export function DataTable<T>({
   const selectedCount = selection ? ids.filter((id) => selection.selected.has(id)).length : 0;
   const allState = selectedCount === 0 ? false : selectedCount === ids.length ? true : "indeterminate";
 
-  const toggleAll = () => {
-    if (!selection) return;
-    const next = new Set(selection.selected);
-    if (allState === true) ids.forEach((id) => next.delete(id));
-    else ids.forEach((id) => next.add(id));
-    selection.onChange(next);
-  };
+  // With anything selected the header clears it all, so a selection capped short of every row can still be undone.
+  const toggleAll = () => selection?.onChange(allState === false ? new Set(ids) : new Set());
   const toggle = (id: string) => {
     if (!selection) return;
     const next = new Set(selection.selected);
@@ -142,7 +139,12 @@ export function DataTable<T>({
           <tr className="border-b border-border text-left text-xs font-medium text-fg-muted">
             {selection ? (
               <th scope="col" className="w-10 py-2 pl-4">
-                <Checkbox checked={allState} onCheckedChange={toggleAll} aria-label={t.common.selectAll} disabled={ids.length === 0} />
+                <Checkbox
+                  checked={allState}
+                  onCheckedChange={toggleAll}
+                  aria-label={allState === false ? t.common.selectAll : t.common.clearSelection}
+                  disabled={ids.length === 0 || stale}
+                />
               </th>
             ) : null}
             {columns.map((column) => (
@@ -162,7 +164,7 @@ export function DataTable<T>({
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody inert={stale} className={cn(stale && "opacity-60")}>
           {loading && rows === undefined
             ? Array.from({ length: 6 }, (_, index) => (
                 <tr key={index} className="border-b border-border last:border-0">

@@ -173,7 +173,7 @@ export function DependenciesView() {
           }
         />
       )}
-      <Pager offset={offset} limit={limit} total={list.data?.total ?? 0} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
+      <Pager offset={offset} limit={limit} total={list.data?.total} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
       <DependencySheet
         app={app}
         dependency={list.data?.items.find((dependency) => dependency.id === search.dependency)}

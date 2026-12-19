@@ -40,25 +40,24 @@ export function InstancesPage() {
   const offset = search.offset ?? 0;
   const setSearch = (patch: Partial<InstancesSearch>) => navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
 
+  const filters = {
+    application_id: app.id,
+    environment_id: environmentId,
+    q: search.q?.trim() || undefined,
+    status: search.status,
+    version_status: search.version?.length ? search.version : undefined,
+    policy_status: search.policy?.length ? search.policy : undefined,
+    ignored: search.ignored || undefined,
+    limit,
+    offset,
+  };
   const query = useQuery({
-    ...listAgentsOptions({
-      query: {
-        application_id: app.id,
-        environment_id: environmentId,
-        q: search.q?.trim() || undefined,
-        status: search.status,
-        version_status: search.version?.length ? search.version : undefined,
-        policy_status: search.policy?.length ? search.policy : undefined,
-        ignored: search.ignored || undefined,
-        limit,
-        offset,
-      },
-    }),
+    ...listAgentsOptions({ query: filters }),
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   });
 
-  const { selection, ids, clear, overflowed } = useSelection(query.isPlaceholderData ? undefined : query.data?.items, (agent) => agent.id, idListMax);
+  const { selection, ids, clear, overflowed } = useSelection(query.data?.items, (agent) => agent.id, idListMax, filters);
   const [removing, setRemoving] = useState<string[] | null>(null);
   const removingShown = useLastShown(removing);
   const remove = useAction(
@@ -175,12 +174,13 @@ export function InstancesPage() {
               label={t.nav.instances}
               columns={columns}
               rows={query.data?.items}
+              stale={query.isPlaceholderData}
               getRowId={(agent) => agent.id}
               loading={query.isPending || (emptyByDefault && withIgnored.isPending)}
               rowLink={(agent) => ({ to: ".", search: (previous) => ({ ...previous, agent: agent.id }) })}
               isRowActive={(agent) => agent.id === search.agent}
               selection={canManage ? selection : undefined}
-              rowName={(agent) => agent.display_name}
+              rowName={(agent) => t.instances.rowName(agent.display_name, fmt.dateTime(agent.registered_at))}
               empty={
                 <EmptyState
                   icon={filtered ? Search : Server}
@@ -198,7 +198,7 @@ export function InstancesPage() {
               }
             />
           )}
-          <Pager offset={offset} limit={limit} total={total} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
+          <Pager offset={offset} limit={limit} total={query.data?.total} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
         </>
       )}
       <AgentSheet agentId={search.agent} onClose={() => navigate({ search: (previous) => ({ ...previous, agent: undefined }), replace: true })} />

@@ -56,3 +56,9 @@ test("an instance opens from the keyboard, and its alias shows in the list", asy
   await expect(page.getByRole("row").filter({ hasText: alias })).toHaveCount(0);
   await expect(page.getByRole("row").filter({ hasText: seed.agent.hostname })).toBeVisible();
 });
+
+test("an environment the application does not have is not found, never the whole application", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/instances?env=${seed.tag}-missing`);
+  await expect(page.getByText(t.notFound.title)).toBeVisible();
+  await expect(page.getByRole("table")).toHaveCount(0);
+});
