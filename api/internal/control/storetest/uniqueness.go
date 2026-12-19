@@ -5,13 +5,12 @@ package storetest
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// UniqueNames checks that duplicate names and emails are rejected with the
+// UniqueNames checks that duplicate names are rejected with the
 // shared conflicts, that names are compared after trimming, and that a
 // deleted application's name can be used again. Names carry a fresh suffix
 // so the check can rerun against a persistent database.
@@ -47,15 +46,6 @@ func UniqueNames(t *testing.T, store control.Store, actorID string) {
 	}
 	_, err = store.CreatePolicy(ctx, actorID, control.PolicySet{Name: policyName + " "})
 	requireConflict(t, "duplicate policy name", err, control.ErrPolicyNameTaken)
-
-	email := suffix + "@example.test"
-	user := control.User{Name: "Reviewer", Email: email, Roles: []control.Role{control.RoleViewer}}
-	if _, err := store.CreateUser(ctx, actorID, user, "reviewer-password"); err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	user.Email = strings.ToUpper(email)
-	_, err = store.CreateUser(ctx, actorID, user, "reviewer-password")
-	requireConflict(t, "duplicate email in another case", err, control.ErrUserEmailTaken)
 
 	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)

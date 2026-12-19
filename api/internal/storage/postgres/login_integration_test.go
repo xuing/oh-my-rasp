@@ -8,21 +8,22 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func createLoginTestUser(t *testing.T, store *Store, adminID string) control.User {
+func createLoginTestUser(t *testing.T, store *Store, admin control.Actor) control.User {
 	t.Helper()
-	user, err := store.CreateUser(t.Context(), adminID, control.User{
-		Name: "Analyst", Email: control.NewID("analyst") + "@example.test", Roles: []control.Role{control.RoleViewer},
-	}, "analyst-password")
+	user, err := store.CreateUser(t.Context(), admin, control.NewUser{
+		Name: "Analyst", Email: control.NewID("analyst") + "@example.test", Password: "analyst-password",
+		Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll},
+	})
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 	return user
 }
 
-func disableUser(t *testing.T, store *Store, adminID string, user control.User) {
+func disableUser(t *testing.T, store *Store, admin control.Actor, user control.User) {
 	t.Helper()
-	disabledAt := time.Now()
-	if _, err := store.UpdateUser(t.Context(), adminID, user.ID, control.User{Name: user.Name, Roles: user.Roles, DisabledAt: &disabledAt}); err != nil {
+	disabled := true
+	if _, err := store.UpdateUser(t.Context(), admin, user.ID, control.UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
 }
@@ -37,13 +38,13 @@ func countSessions(t *testing.T, store *Store, userID string) int {
 }
 
 func TestPostgresLoginAnswersEveryBadCredentialAlike(t *testing.T) {
-	store, adminID := openSeededStore(t)
+	store, admin := openSeededActor(t)
 	ctx := t.Context()
-	analyst := createLoginTestUser(t, store, adminID)
+	analyst := createLoginTestUser(t, store, admin)
 	if _, user, err := store.Login(ctx, analyst.Email, "analyst-password"); err != nil || user.PasswordHash != "" {
 		t.Fatalf("valid sign-in must succeed without exposing the hash: %v", err)
 	}
-	disableUser(t, store, adminID, analyst)
+	disableUser(t, store, admin, analyst)
 	for _, tc := range []struct{ name, email, password string }{
 		{"unknown email", control.NewID("nobody") + "@example.test", "analyst-password"},
 		{"wrong password", "admin@ohmyrasp.local", "not-the-password"},
@@ -59,9 +60,9 @@ func TestPostgresLoginAnswersEveryBadCredentialAlike(t *testing.T) {
 }
 
 func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
-	store, adminID := openSeededStore(t)
+	store, admin := openSeededActor(t)
 	ctx := t.Context()
-	analyst := createLoginTestUser(t, store, adminID)
+	analyst := createLoginTestUser(t, store, admin)
 	verified, err := store.userByEmail(ctx, analyst.Email)
 	if err != nil {
 		t.Fatalf("load user: %v", err)
