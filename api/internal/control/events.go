@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -40,8 +41,10 @@ var EventActionAliases = map[string]string{"block": "blocked", "log": "logged"}
 
 const eventUnknown = "unknown"
 
-// EventSeverity is the severity a reported one reads as.
-func EventSeverity(reported string) string {
+// NormalizeEventSeverity is the severity a reported one reads as. Ingest,
+// reads, filters and alert conditions all go through it, so an event is the
+// same severity everywhere.
+func NormalizeEventSeverity(reported string) string {
 	if severity, ok := EventSeverityAliases[strings.ToLower(strings.Trim(reported, " "))]; ok {
 		return severity
 	}
@@ -163,8 +166,11 @@ const (
 )
 
 // Normalize enforces the contract's limits on f and returns it in canonical
-// form (lists sorted without repeats, bounds in UTC), so equal filters select,
-// compare and bind cursors alike.
+// form (lists sorted without repeats, bounds in UTC ceiled to the microsecond
+// stored events keep), so equal filters select, compare and bind cursors
+// alike. Both bounds are ceiled: over microsecond timestamps, [from, to)
+// holds the same events whether a bound is written with its sub-microsecond
+// remainder or rounded up past it.
 func (f EventFilter) Normalize() (EventFilter, error) {
 	var fields []FieldError
 	f.Types, fields = vocabularyList(fields, "/type", f.Types, EventTypes)
@@ -179,13 +185,21 @@ func (f EventFilter) Normalize() (EventFilter, error) {
 		return EventFilter{}, ValidationError{Fields: fields}
 	}
 	f.Search = strings.TrimSpace(f.Search)
-	if !f.From.IsZero() {
-		f.From = f.From.UTC()
-	}
-	if !f.To.IsZero() {
-		f.To = f.To.UTC()
-	}
+	f.From, f.To = ceilToMicrosecond(f.From), ceilToMicrosecond(f.To)
 	return f, nil
+}
+
+// ceilToMicrosecond is at in UTC at the next whole microsecond, at itself if
+// it is on one; a zero time stays zero.
+func ceilToMicrosecond(at time.Time) time.Time {
+	if at.IsZero() {
+		return at
+	}
+	at = at.UTC()
+	if floor := at.Truncate(time.Microsecond); !floor.Equal(at) {
+		return floor.Add(time.Microsecond)
+	}
+	return at
 }
 
 // vocabularyList checks a multi-valued filter against the words the contract
@@ -216,7 +230,7 @@ func (f EventFilter) Matches(scope tenancy.Scope, event SecurityEvent) bool {
 	return equal(f.ApplicationID, event.ApplicationID) && equal(f.EnvironmentID, event.EnvironmentID) &&
 		equal(f.AgentID, event.AgentID) && equal(f.PolicyID, event.PolicyID) &&
 		equal(f.Hook, event.Hook) && equal(f.Algorithm, event.Algorithm) &&
-		anyOf(f.Types, event.Type) && anyOf(f.Severities, EventSeverity(event.Severity)) &&
+		anyOf(f.Types, event.Type) && anyOf(f.Severities, NormalizeEventSeverity(event.Severity)) &&
 		anyOf(f.Actions, EventAction(event.Attributes)) &&
 		(f.Search == "" || containsFold(event.Message, f.Search) || containsFold(EventRequestOf(event.Attributes).URI, f.Search)) &&
 		(f.From.IsZero() || !event.OccurredAt.Before(f.From)) && (f.To.IsZero() || event.OccurredAt.Before(f.To))
@@ -259,42 +273,64 @@ func (c EventCursor) Precedes(event SecurityEvent) bool {
 
 // eventCursorToken is what an opaque cursor carries: its format version, the
 // position (occurred_at in Unix microseconds, the precision both stores keep)
-// and a digest of the filter it continues.
+// and a digest of the filter it continues. Pointers tell a missing member
+// from a zero one.
 type eventCursorToken struct {
-	Version int    `json:"v"`
-	At      int64  `json:"t"`
-	ID      string `json:"id"`
-	Filter  string `json:"f"`
+	Version *int    `json:"v"`
+	At      *int64  `json:"t"`
+	ID      *string `json:"id"`
+	Filter  *string `json:"f"`
 }
 
 const eventCursorVersion = 1
 
+var (
+	// eventCursorEarliest and eventCursorLatest bound the positions a cursor
+	// can name: the years events can be reported in, the zero time excluded.
+	eventCursorEarliest = time.Date(1, 1, 2, 0, 0, 0, 0, time.UTC).UnixMicro()
+	eventCursorLatest   = time.Date(9999, 12, 31, 23, 59, 59, 999_999_000, time.UTC).UnixMicro()
+)
+
 // Encode renders the cursor for a list selected by f, which must be
 // normalized.
 func (c EventCursor) Encode(f EventFilter) string {
-	token, err := json.Marshal(eventCursorToken{Version: eventCursorVersion, At: c.OccurredAt.UnixMicro(), ID: c.ID, Filter: f.digest()})
+	version, at, id, digest := eventCursorVersion, c.OccurredAt.UnixMicro(), c.ID, f.digest()
+	token, err := json.Marshal(eventCursorToken{Version: &version, At: &at, ID: &id, Filter: &digest})
 	if err != nil {
 		panic(err)
 	}
 	return base64.RawURLEncoding.EncodeToString(token)
 }
 
-// DecodeEventCursor reads a cursor this server issued for a list selected by
-// f, which must be normalized. A cursor issued for other filters is refused:
+// DecodeEventCursor reads a cursor for a list selected by f, which must be
+// normalized, and checks every member it decodes. A cursor is not signed: the
+// position is only where the list continues, and the filters and the caller's
+// scope bound what the continuation shows, so forging one grants nothing the
+// filters do not already allow. A cursor made for other filters is refused:
 // it names a position in another list.
 func DecodeEventCursor(cursor string, f EventFilter) (EventCursor, error) {
 	if len(cursor) > maxEventCursorLength {
 		return EventCursor{}, InvalidField("/cursor", FieldTooLong, fmt.Sprintf("must be at most %d characters", maxEventCursorLength))
 	}
-	var token eventCursorToken
+	invalid := InvalidField("/cursor", FieldInvalidFormat, "is not a valid cursor")
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil || json.Unmarshal(raw, &token) != nil || token.Version != eventCursorVersion || token.ID == "" {
-		return EventCursor{}, InvalidField("/cursor", FieldInvalidFormat, "is not a cursor this server issued")
+	if err != nil {
+		return EventCursor{}, invalid
 	}
-	if token.Filter != f.digest() {
+	var token eventCursorToken
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&token) != nil || decoder.More() ||
+		token.Version == nil || *token.Version != eventCursorVersion ||
+		token.At == nil || *token.At < eventCursorEarliest || *token.At > eventCursorLatest ||
+		token.ID == nil || *token.ID == "" || !utf8.ValidString(*token.ID) || strings.ContainsRune(*token.ID, 0) ||
+		token.Filter == nil {
+		return EventCursor{}, invalid
+	}
+	if *token.Filter != f.digest() {
 		return EventCursor{}, InvalidField("/cursor", FieldNotAllowed, "continues a list with other filters; start again from the first page")
 	}
-	return EventCursor{OccurredAt: time.UnixMicro(token.At).UTC(), ID: token.ID}, nil
+	return EventCursor{OccurredAt: time.UnixMicro(*token.At).UTC(), ID: *token.ID}, nil
 }
 
 func (f EventFilter) digest() string {
@@ -313,8 +349,13 @@ type EventPage struct {
 	Next *EventCursor
 }
 
+// MaxEventHookFacets is how many hooks EventFacets counts.
+const MaxEventHookFacets = 20
+
 // EventFacets counts the events a filter selects: in total and by type,
-// severity, action and hook. Events without a hook are not counted by hook.
+// severity and action, and by the MaxEventHookFacets busiest hooks (the most
+// events first, ties by hook compared byte by byte). Events without a hook
+// are not counted by hook.
 type EventFacets struct {
 	Total      int
 	Types      map[string]int

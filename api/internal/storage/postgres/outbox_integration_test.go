@@ -27,6 +27,8 @@ func (c *captureAnalytics) IngestEvent(_ context.Context, event control.Security
 	return nil
 }
 
+func (c *captureAnalytics) DeleteEvents(context.Context, []string) error { return nil }
+
 func (c *captureAnalytics) IngestDependency(context.Context, control.Dependency, string) error {
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,10 +44,27 @@ func (a *Analytics) WithAsyncInsert(enabled bool) *Analytics {
 }
 
 func (a *Analytics) insertContext(ctx context.Context) context.Context {
-	if !a.asyncInsert {
+	options := deadlineSettings(ctx)
+	if a.asyncInsert {
+		options = append(options, clickhousego.WithAsync(true))
+	}
+	if len(options) == 0 {
 		return ctx
 	}
-	return clickhousego.Context(ctx, clickhousego.WithAsync(true))
+	return clickhousego.Context(ctx, options...)
+}
+
+// deadlineSettings makes the server enforce the caller's deadline: an insert
+// whose client has given up must not finish later, because a caller that
+// ordered a purge reckons on the deadline when it decides nothing can still
+// land. max_execution_time counts whole seconds, so it is rounded up.
+func deadlineSettings(ctx context.Context) []clickhousego.QueryOption {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+	seconds := max(1, int(math.Ceil(time.Until(deadline).Seconds())))
+	return []clickhousego.QueryOption{clickhousego.WithSettings(clickhousego.Settings{"max_execution_time": seconds})}
 }
 
 func (a *Analytics) IngestEvent(ctx context.Context, event control.SecurityEvent) error {

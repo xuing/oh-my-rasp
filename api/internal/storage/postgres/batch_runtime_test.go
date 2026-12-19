@@ -27,6 +27,9 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 
 	seenIDs := map[string]bool{}
 	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		if rows, ok := stillClaimedRows(query, args); ok {
+			return rows, nil
+		}
 		lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
 		if strings.Contains(lower, "insert into event_ingest_outbox") && strings.Contains(lower, "on conflict (id) do nothing returning id") {
 			id := args[0].Value.(string)

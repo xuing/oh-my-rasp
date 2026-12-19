@@ -294,7 +294,7 @@ func matchAlertClause(clause string, event SecurityEvent) bool {
 	var target string
 	switch left {
 	case "severity", "event.severity":
-		target = event.Severity
+		target = NormalizeEventSeverity(event.Severity)
 	case "event_type", "type", "event.type":
 		target = event.Type
 	case "hook", "event.hook":

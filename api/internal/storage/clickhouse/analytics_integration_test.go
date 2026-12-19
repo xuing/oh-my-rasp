@@ -240,3 +240,56 @@ func assertDependencyObservationMetadata(t *testing.T, ctx context.Context, db *
 		t.Fatalf("expected dependency metadata in ClickHouse, got package_path=%q vulnerabilities=%q", packagePath, vulnerabilitiesJSON)
 	}
 }
+
+// An insert carries its caller's deadline to the server as
+// max_execution_time, so the server gives up where the caller did: a purge
+// reckons on that when it decides no delivery can still land. The settings the
+// server logged for the insert are the proof.
+func TestAnalyticsIntegrationInsertCarriesTheCallersDeadline(t *testing.T) {
+	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	db, err := sql.Open("clickhouse", dsn)
+	if err != nil {
+		t.Fatalf("open clickhouse: %v", err)
+	}
+	defer db.Close()
+	if err := migrations.Apply(ctx, db, migrations.ClickHouse); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	analytics := NewAnalytics(db, time.Now)
+	marker := fmt.Sprintf("evt_deadline_%d", time.Now().UnixNano())
+	event := control.SecurityEvent{ID: marker, Type: "attack", ApplicationID: "app_deadline", EnvironmentID: "env_deadline", AgentID: "agt_deadline",
+		Hook: "sql", Algorithm: "sql_userinput", Severity: "high", Message: "deadline", OccurredAt: time.Now().UTC()}
+
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		want    string
+	}{{"a deadline of about seven seconds", 6500 * time.Millisecond, "7"}, {"a deadline of under a second", 400 * time.Millisecond, "1"}} {
+		insertCtx, cancelInsert := context.WithTimeout(ctx, tc.timeout)
+		event.ID = fmt.Sprintf("%s_%s", marker, tc.want)
+		err := analytics.IngestEvents(insertCtx, []control.SecurityEvent{event})
+		cancelInsert()
+		if err != nil {
+			t.Fatalf("%s: insert: %v", tc.name, err)
+		}
+		if _, err := db.ExecContext(ctx, `SYSTEM FLUSH LOGS`); err != nil {
+			t.Skipf("cannot read the query log: %v", err)
+		}
+		var setting string
+		row := db.QueryRowContext(ctx, `
+			SELECT Settings['max_execution_time'] FROM system.query_log
+			WHERE type = 'QueryFinish' AND query LIKE 'INSERT INTO security_events%' AND event_time > now() - 120
+			ORDER BY event_time_microseconds DESC LIMIT 1`)
+		if err := row.Scan(&setting); err != nil {
+			t.Fatalf("%s: read the logged insert: %v", tc.name, err)
+		}
+		if setting != tc.want {
+			t.Fatalf("%s: expected the server to enforce max_execution_time=%s, it logged %q", tc.name, tc.want, setting)
+		}
+	}
+}

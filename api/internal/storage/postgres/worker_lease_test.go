@@ -54,6 +54,9 @@ func (c *leaseCaptureConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("not implemented")
 }
 func (c *leaseCaptureConn) Close() error { return nil }
+
+// CheckNamedValue lets the statements take any argument, slices included.
+func (c *leaseCaptureConn) CheckNamedValue(*driver.NamedValue) error { return nil }
 func (c *leaseCaptureConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
@@ -143,6 +146,19 @@ func openLeaseCaptureDB(t *testing.T) *sql.DB {
 	return db
 }
 
+// stillClaimedRows answers the statement that checks the claim before a
+// send: every id asked for is still owned, with thirty seconds of lease left.
+func stillClaimedRows(query string, args []driver.NamedValue) (driver.Rows, bool) {
+	if !strings.Contains(query, "lease_until > clock_timestamp()") {
+		return nil, false
+	}
+	rows := &sliceRows{cols: []string{"id", "seconds"}}
+	for _, id := range args[0].Value.([]string) {
+		rows.rows = append(rows.rows, []driver.Value{id, 30.0})
+	}
+	return rows, true
+}
+
 type txStateCheckingAnalytics struct {
 	captureAnalytics
 	drv          *leaseCaptureDriver
@@ -161,7 +177,10 @@ func TestDrainEventOutboxWithLeaseUsesTwoPhaseSkipLockedOutsideTx(t *testing.T) 
 	db := openLeaseCaptureDB(t)
 	now := time.Date(2026, 6, 2, 10, 0, 0, 0, time.UTC)
 
-	capturedLeaseDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		if rows, ok := stillClaimedRows(query, args); ok {
+			return rows, nil
+		}
 		if strings.Contains(query, "FOR UPDATE SKIP LOCKED") {
 			return &sliceRows{
 				cols: []string{
@@ -196,7 +215,7 @@ func TestDrainEventOutboxWithLeaseUsesTwoPhaseSkipLockedOutsideTx(t *testing.T) 
 	var sawSkipLocked, sawComplete bool
 	for _, op := range capturedLeaseDriver.ops {
 		if op.kind == "query" && strings.Contains(op.query, "for update skip locked") &&
-			strings.Contains(op.query, "set claimed_by = $3") && strings.Contains(op.query, "lease_until = $4") {
+			strings.Contains(op.query, "set claimed_by = $2") && strings.Contains(op.query, "lease_until = clock_timestamp() + make_interval") {
 			sawSkipLocked = true
 		}
 		if op.kind == "exec" && strings.Contains(op.query, "set delivered_to_clickhouse_at = $1") &&
@@ -289,14 +308,14 @@ func TestInlineIngestClaimsLeaseAndCompleteRequiresExactOwnerCount(t *testing.T)
 		capturedLeaseDriver.execHandler = func(query string, args []driver.NamedValue) (driver.Result, error) {
 			lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
 			if strings.Contains(lower, "insert into event_ingest_outbox") {
-				if v, ok := args[14].Value.(string); ok {
+				if v, ok := args[15].Value.(string); ok {
 					insertedClaim = v
 				}
-				if _, ok := args[15].Value.(time.Time); !ok {
-					t.Fatalf("expected inline lease_until timestamp arg, got %#v", args[15].Value)
+				if _, ok := args[16].Value.(float64); !ok {
+					t.Fatalf("expected the inline lease as seconds on the database clock, got %#v", args[16].Value)
 				}
 			}
-			if strings.Contains(lower, "update event_ingest_outbox set delivered_to_clickhouse_at = $1") {
+			if strings.Contains(lower, "set delivered_to_clickhouse_at = $1") {
 				if strings.Contains(lower, "or claimed_by is null") {
 					t.Fatalf("CompleteEventOutboxDelivery must strictly require claimed_by = $2, got: %s", lower)
 				}
@@ -306,7 +325,10 @@ func TestInlineIngestClaimsLeaseAndCompleteRequiresExactOwnerCount(t *testing.T)
 			}
 			return driver.RowsAffected(1), nil
 		}
-		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
+		capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			if rows, ok := stillClaimedRows(query, args); ok {
+				return rows, nil
+			}
 			return &sliceRows{cols: []string{"id"}}, nil
 		}
 
@@ -327,17 +349,19 @@ func TestInlineIngestClaimsLeaseAndCompleteRequiresExactOwnerCount(t *testing.T)
 		}
 	})
 
-	t.Run("inline IngestEvent releases lease when ClickHouse fails", func(t *testing.T) {
+	t.Run("inline IngestEvent keeps its claim when ClickHouse fails", func(t *testing.T) {
 		db := openLeaseCaptureDB(t)
-		var released bool
 		capturedLeaseDriver.execHandler = func(query string, _ []driver.NamedValue) (driver.Result, error) {
 			lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
-			if strings.Contains(lower, "update event_ingest_outbox set claimed_by = null, lease_until = null") {
-				released = true
+			if strings.Contains(lower, "set claimed_by = null") || strings.Contains(lower, "set delivered_to_clickhouse_at") {
+				t.Fatalf("a failed insert may still land before its lease ends, so the claim must stay: %s", lower)
 			}
 			return driver.RowsAffected(1), nil
 		}
-		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
+		capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			if rows, ok := stillClaimedRows(query, args); ok {
+				return rows, nil
+			}
 			return &sliceRows{cols: []string{"id"}}, nil
 		}
 
@@ -352,9 +376,6 @@ func TestInlineIngestClaimsLeaseAndCompleteRequiresExactOwnerCount(t *testing.T)
 			Message:       "inline fail",
 		}); err != nil {
 			t.Fatalf("IngestEvent should still persist outbox on analytics error: %v", err)
-		}
-		if !released {
-			t.Fatal("expected inline ingest to release lease promptly when ClickHouse fails")
 		}
 	})
 

@@ -23,8 +23,8 @@ type LeasedEventOutboxDrainer interface {
 }
 
 // EventPurger finishes purges: it deletes purged events from analytics, again
-// after the delivery horizon, and then clears their stored payload. It is
-// implemented by the postgres store.
+// once no delivery that held them can still land, and then clears their stored
+// payload. It is implemented by the postgres store.
 type EventPurger interface {
 	ProcessEventPurges(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error)
 }

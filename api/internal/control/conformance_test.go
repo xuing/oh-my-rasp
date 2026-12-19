@@ -39,3 +39,27 @@ func TestMemoryStoreEventRecycleBin(t *testing.T) {
 func TestMemoryStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
 	storetest.PurgedEventsStayPurgedOnReplay(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
+	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreEventsOfADeletedApplicationShowNoAgent(t *testing.T) {
+	storetest.EventsOfADeletedApplicationShowNoAgent(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreEventTimeBoundsMeanTheSameInBothStores(t *testing.T) {
+	storetest.EventTimeBoundsMeanTheSameInBothStores(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreEventHookFacetsKeepTheBusiestHooks(t *testing.T) {
+	storetest.EventHookFacetsKeepTheBusiestHooks(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreEventsAreCopiedInAndOut(t *testing.T) {
+	storetest.EventsAreCopiedInAndOut(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreEventsKeepTheSeverityTheAgentReported(t *testing.T) {
+	storetest.EventsKeepTheSeverityTheAgentReported(t, control.NewMemoryStore(time.Now), "usr_admin")
+}

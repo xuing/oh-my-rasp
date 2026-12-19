@@ -50,6 +50,10 @@ type queryer interface {
 
 type EventAnalytics interface {
 	IngestEvent(ctx context.Context, event control.SecurityEvent) error
+	// DeleteEvents removes events from analytics. A deletion is part of
+	// delivering events, not an extra: a purge depends on it, so an analytics
+	// connection that cannot delete is not one the store can use.
+	DeleteEvents(ctx context.Context, ids []string) error
 	IngestDependency(ctx context.Context, dep control.Dependency, environmentID string) error
 	EventOverview(ctx context.Context) (control.EventOverview, error)
 	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
@@ -65,10 +69,6 @@ type RuleOverheadAnalytics interface {
 
 type MaintenanceAnalytics interface {
 	CleanupOperationalData(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error)
-}
-
-type EventDeletionAnalytics interface {
-	DeleteEvents(ctx context.Context, ids []string) error
 }
 
 type SessionCache interface {

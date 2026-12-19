@@ -371,3 +371,30 @@ func TestRetiredSelectorsExcludedAndNewlyWiredRulesAuthorable(t *testing.T) {
 		t.Fatalf("expected 37 curated DefaultPolicyAlgorithms, got %d", defaultCount)
 	}
 }
+
+// An alert rule reads an event's severity the way the lists do: a reported
+// fatal is critical, and an unknown or mixed-case one is read the same.
+func TestAlertRulesReadSeverityLikeTheLists(t *testing.T) {
+	rule := func(condition string) AlertRule {
+		return AlertRule{Enabled: true, EventType: "attack", Condition: condition}
+	}
+	for _, tc := range []struct {
+		reported, condition string
+		want                bool
+	}{
+		{"fatal", `severity == "critical"`, true},
+		{"FATAL", `event.severity == "critical"`, true},
+		{"critical", `severity == "critical"`, true},
+		{"fatal", `severity != "critical"`, false},
+		{"warning", `severity == "medium"`, true},
+		{"warning", `severity == "warning"`, false},
+		{"weird", `severity == "unknown"`, true},
+		{"", `severity == "unknown"`, true},
+		{"fatal", `severity == "high"`, false},
+	} {
+		got := MatchAlertRule(rule(tc.condition), SecurityEvent{Type: "attack", Severity: tc.reported})
+		if got != tc.want {
+			t.Errorf("severity %q against %s: expected %v, got %v", tc.reported, tc.condition, tc.want, got)
+		}
+	}
+}

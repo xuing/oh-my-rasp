@@ -122,7 +122,8 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 			rejectItem(idx, clientID, "invalid_type", "event type must be one of attack, hook, performance, crash, error")
 			continue
 		}
-		severity := strings.ToLower(strings.TrimSpace(stringFromPointer(item.Severity)))
+		reportedSeverity := stringFromPointer(item.Severity)
+		severity := strings.ToLower(strings.TrimSpace(reportedSeverity))
 		if severity == "" {
 			rejectItem(idx, clientID, "missing_severity", "severity is required")
 			continue
@@ -144,6 +145,8 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 			Severity:      severity,
 			Message:       message,
 			OccurredAt:    timeFromPointer(item.OccurredAt),
+
+			ReportedSeverity: reportedSeverity,
 		}
 		if item.PolicyVersion != nil {
 			ev.PolicyVersion = *item.PolicyVersion
@@ -485,6 +488,8 @@ func controlSecurityEventFromOpenAPI(event generated.SecurityEventInput, eventTy
 		AgentID:       event.AgentId,
 		Severity:      event.Severity,
 		Message:       event.Message,
+
+		ReportedSeverity: event.Severity,
 	}
 	if event.PolicyId != nil {
 		output.PolicyID = *event.PolicyId

@@ -156,3 +156,50 @@ func TestEventOutboxWorkerFinishesPurges(t *testing.T) {
 		t.Fatalf("expected no purges without a purger, got %d (%v)", finished, err)
 	}
 }
+
+// purgingDrainer is a drainer that also finishes purges and signals each time
+// the worker asks it to.
+type purgingDrainer struct {
+	fakeOutboxDrainer
+	asked chan string
+	err   error
+}
+
+func (p *purgingDrainer) ProcessEventPurges(_ context.Context, workerID string, limit int, _ time.Duration) (int, error) {
+	p.asked <- fmt.Sprintf("%s/%d", workerID, limit)
+	return 0, p.err
+}
+
+// The worker's loop runs purge jobs as well as the outbox drain, on every tick
+// and whether or not the previous purge failed.
+func TestEventOutboxWorkerRunProcessesPurges(t *testing.T) {
+	drainer := &purgingDrainer{asked: make(chan string, 16), err: errors.New("analytics down")}
+	worker := NewEventOutboxWorker(drainer, discardLogger(), EventOutboxWorkerOptions{Interval: time.Millisecond, BatchSize: 7, WorkerID: "worker-x"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		worker.Run(ctx)
+		close(done)
+	}()
+	for range 2 {
+		select {
+		case asked := <-drainer.asked:
+			if asked != "worker-x/7" {
+				t.Fatalf("expected the purge run under the worker's id and batch size, got %q", asked)
+			}
+		case <-time.After(2 * time.Second):
+			cancel()
+			t.Fatal("the run loop did not process purges on two ticks")
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not stop after cancel")
+	}
+	if drainer.callCount() < 2 {
+		t.Fatalf("expected the outbox to be drained on each tick too, got %d drains", drainer.callCount())
+	}
+}

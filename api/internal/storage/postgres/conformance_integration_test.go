@@ -46,3 +46,33 @@ func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
 	store, adminID := openIsolatedStore(t, time.Now)
 	storetest.PurgedEventsStayPurgedOnReplay(t, store, adminID)
 }
+
+func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, store, adminID)
+}
+
+func TestPostgresStoreEventsOfADeletedApplicationShowNoAgent(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventsOfADeletedApplicationShowNoAgent(t, store, adminID)
+}
+
+func TestPostgresStoreEventTimeBoundsMeanTheSameInBothStores(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventTimeBoundsMeanTheSameInBothStores(t, store, adminID)
+}
+
+func TestPostgresStoreEventHookFacetsKeepTheBusiestHooks(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventHookFacetsKeepTheBusiestHooks(t, store, adminID)
+}
+
+func TestPostgresStoreEventsAreCopiedInAndOut(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventsAreCopiedInAndOut(t, store, adminID)
+}
+
+func TestPostgresStoreEventsKeepTheSeverityTheAgentReported(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventsKeepTheSeverityTheAgentReported(t, store, adminID)
+}

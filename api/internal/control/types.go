@@ -1,9 +1,11 @@
 package control
 
 import (
+	"slices"
+	"time"
+
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
-	"time"
 )
 
 type Role string
@@ -32,6 +34,15 @@ type User struct {
 	CreatedAt             time.Time     `json:"created_at"`
 	UpdatedAt             time.Time     `json:"updated_at"`
 	DisabledAt            *time.Time    `json:"disabled_at,omitempty"`
+}
+
+// EntitlementScope is the set of applications the user may see; nil is every
+// application. Administrators always see every application.
+func (u User) EntitlementScope() tenancy.Scope {
+	if slices.Contains(u.Roles, RoleAdmin) {
+		return nil
+	}
+	return u.AllowedApplicationIDs
 }
 
 type UserQuery struct {
@@ -192,8 +203,13 @@ type SecurityEvent struct {
 	Message       string         `json:"message"`
 	OccurredAt    time.Time      `json:"occurred_at"`
 	Attributes    map[string]any `json:"attributes,omitempty"`
-	DeletedAt     *time.Time     `json:"deleted_at,omitempty"`
-	DeletedBy     *EventDeleter  `json:"-"`
+	// ReportedSeverity is the severity exactly as the agent reported it. Only
+	// the ingest edge sets it, which keeps it apart from attributes, which a
+	// producer controls; empty on events stored before it was kept, which
+	// read as their Severity.
+	ReportedSeverity string        `json:"-"`
+	DeletedAt        *time.Time    `json:"deleted_at,omitempty"`
+	DeletedBy        *EventDeleter `json:"-"`
 	// PurgedAt marks a purged event, kept as a tombstone so a replayed batch
 	// cannot recreate it. Stores never return purged events.
 	PurgedAt *time.Time `json:"-"`

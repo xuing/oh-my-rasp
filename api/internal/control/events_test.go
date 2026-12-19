@@ -1,6 +1,8 @@
 package control_test
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -15,7 +17,7 @@ func TestEventSeverityAndActionReadAliasesAndUnknown(t *testing.T) {
 		"critical": "critical", "FATAL": "critical", " error ": "high", "Warning": "medium", "warn": "medium",
 		"notice": "low", "debug": "info", "info": "info", "": "unknown", "weird": "unknown", "unknown": "unknown",
 	} {
-		if got := control.EventSeverity(reported); got != want {
+		if got := control.NormalizeEventSeverity(reported); got != want {
 			t.Errorf("severity %q: expected %s, got %s", reported, want, got)
 		}
 	}
@@ -84,12 +86,111 @@ func TestEventCursorIsBoundToItsFilter(t *testing.T) {
 		_, err := control.DecodeEventCursor(token, normalized)
 		expectFields(t, err, control.FieldError{Path: "/cursor", Code: control.FieldNotAllowed})
 	}
-	for _, forged := range []string{"not-base64!", "e30", strings.Repeat("a", 600)} {
-		_, err := control.DecodeEventCursor(forged, filter)
-		var validation control.ValidationError
-		if !errors.As(err, &validation) || len(validation.Fields) != 1 || validation.Fields[0].Path != "/cursor" {
-			t.Fatalf("cursor %.20q: expected a /cursor error, got %v", forged, err)
+}
+
+// A cursor is not signed, so the server treats the one it gets as input like
+// any other: a well-formed token with another position continues from that
+// position in the same list, a token for other filters is refused whatever
+// its position, and every member it reads is checked.
+func TestEventCursorIsCheckedMemberByMember(t *testing.T) {
+	filter, _ := control.EventFilter{Types: []string{"hook"}}.Normalize()
+	digest := func(f control.EventFilter) string {
+		var token struct {
+			Filter string `json:"f"`
 		}
+		raw, err := base64.RawURLEncoding.DecodeString(control.EventCursor{OccurredAt: time.UnixMicro(1_000_000), ID: "x"}.Encode(f))
+		if err != nil || json.Unmarshal(raw, &token) != nil {
+			t.Fatal(err)
+		}
+		return token.Filter
+	}
+	token := func(body string) string { return base64.RawURLEncoding.EncodeToString([]byte(body)) }
+	good := digest(filter)
+	other, _ := control.EventFilter{Types: []string{"attack"}}.Normalize()
+
+	moved := token(`{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + good + `"}`)
+	if decoded, err := control.DecodeEventCursor(moved, filter); err != nil || decoded.ID != "evt_9" || decoded.OccurredAt.UnixMicro() != 1780304400000000 {
+		t.Fatalf("expected a modified position to continue from there, got %+v (%v)", decoded, err)
+	}
+	foreign := token(`{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + digest(other) + `"}`)
+	_, err := control.DecodeEventCursor(foreign, filter)
+	expectFields(t, err, control.FieldError{Path: "/cursor", Code: control.FieldNotAllowed})
+	tampered := token(`{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + good[:len(good)-1] + `A"}`)
+	_, err = control.DecodeEventCursor(tampered, filter)
+	expectFields(t, err, control.FieldError{Path: "/cursor", Code: control.FieldNotAllowed})
+
+	for name, body := range map[string]string{
+		"no version":      `{"t":1780304400000000,"id":"evt_9","f":"` + good + `"}`,
+		"unknown version": `{"v":2,"t":1780304400000000,"id":"evt_9","f":"` + good + `"}`,
+		"no time":         `{"v":1,"id":"evt_9","f":"` + good + `"}`,
+		"zero time":       `{"v":1,"t":-62135596800000000,"id":"evt_9","f":"` + good + `"}`,
+		"before year 1":   `{"v":1,"t":-62135596800000001,"id":"evt_9","f":"` + good + `"}`,
+		"time too late":   `{"v":1,"t":9223372036854775807,"id":"evt_9","f":"` + good + `"}`,
+		"no id":           `{"v":1,"t":1780304400000000,"f":"` + good + `"}`,
+		"empty id":        `{"v":1,"t":1780304400000000,"id":"","f":"` + good + `"}`,
+		"id with NUL":     `{"v":1,"t":1780304400000000,"id":"a\u0000b","f":"` + good + `"}`,
+		"no digest":       `{"v":1,"t":1780304400000000,"id":"evt_9"}`,
+		"extra member":    `{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + good + `","x":1}`,
+		"trailing data":   `{"v":1,"t":1780304400000000,"id":"evt_9","f":"` + good + `"}{}`,
+		"not an object":   `[1,2]`,
+		"text time":       `{"v":1,"t":"1780304400000000","id":"evt_9","f":"` + good + `"}`,
+	} {
+		_, err := control.DecodeEventCursor(token(body), filter)
+		if verr := (control.ValidationError{}); !errors.As(err, &verr) || len(verr.Fields) != 1 || verr.Fields[0].Code != control.FieldInvalidFormat {
+			t.Fatalf("%s: expected invalid_format, got %v", name, err)
+		}
+	}
+	for _, forged := range []string{"not-base64!", "e30", ""} {
+		_, err := control.DecodeEventCursor(forged, filter)
+		expectFields(t, err, control.FieldError{Path: "/cursor", Code: control.FieldInvalidFormat})
+	}
+	_, err = control.DecodeEventCursor(strings.Repeat("a", 600), filter)
+	expectFields(t, err, control.FieldError{Path: "/cursor", Code: control.FieldTooLong})
+}
+
+// Timestamps have microsecond precision in both stores, so a bound with a
+// finer remainder is rounded up to the next microsecond before it is matched,
+// bound or hashed, and the same instant written in any zone is one filter.
+func TestEventFilterRoundsTimeBoundsUpToTheMicrosecond(t *testing.T) {
+	at := time.Date(2026, 6, 1, 9, 0, 0, 123_456_000, time.UTC)
+	for _, tc := range []struct {
+		name string
+		from time.Time
+		want time.Time
+	}{
+		{"on a microsecond", at, at},
+		{"one nanosecond after", at.Add(1), at.Add(time.Microsecond)},
+		{"999 nanoseconds after", at.Add(999), at.Add(time.Microsecond)},
+	} {
+		normalized, err := control.EventFilter{From: tc.from, To: tc.from}.Normalize()
+		if err != nil || !normalized.From.Equal(tc.want) || !normalized.To.Equal(tc.want) {
+			t.Fatalf("%s: expected %s, got from %s to %s (%v)", tc.name, tc.want, normalized.From, normalized.To, err)
+		}
+		if normalized.From.Nanosecond()%1000 != 0 {
+			t.Fatalf("%s: expected whole microseconds, got %d ns", tc.name, normalized.From.Nanosecond())
+		}
+	}
+
+	event := control.SecurityEvent{ID: "evt_1", OccurredAt: at, Type: "hook"}
+	justAfter, _ := control.EventFilter{From: at.Add(500)}.Normalize()
+	if justAfter.Matches(nil, event) {
+		t.Fatal("expected a lower bound just after the event to exclude it")
+	}
+	upper, _ := control.EventFilter{To: at.Add(500)}.Normalize()
+	if !upper.Matches(nil, event) {
+		t.Fatal("expected an upper bound just after the event to include it")
+	}
+
+	tokyo := time.FixedZone("JST", 9*3600)
+	utc, _ := control.EventFilter{From: at.Add(500)}.Normalize()
+	local, _ := control.EventFilter{From: at.Add(500).In(tokyo)}.Normalize()
+	position := control.EventCursor{OccurredAt: at, ID: "evt_1"}
+	if _, err := control.DecodeEventCursor(position.Encode(utc), local); err != nil {
+		t.Fatalf("expected the same instant in another zone to be the same filter, got %v", err)
+	}
+	next, _ := control.EventFilter{From: at.Add(time.Microsecond)}.Normalize()
+	if _, err := control.DecodeEventCursor(position.Encode(utc), next); err != nil {
+		t.Fatalf("expected a bound just after and the next microsecond to be the same filter, got %v", err)
 	}
 }
 

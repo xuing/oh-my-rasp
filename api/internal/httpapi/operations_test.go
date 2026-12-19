@@ -431,32 +431,102 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 }
 
 // A batch naming one resource outside the caller's applications is refused
-// as a whole; the same batch within scope passes.
+// as a whole, and nothing in it changes; the same batch within scope is
+// answered 200 with exactly the ids it changed.
 func TestBatchesAreAuthorizedAsAWhole(t *testing.T) {
 	f := newScopeFixture(t)
-	for _, tc := range []struct {
-		operation, path string
-		own, other      string
-	}{
-		{"DeleteEvents", "/api/v1/events/recycle-bin/delete", f.ownEvent, f.event},
-		{"PurgeEvents", "/api/v1/events/recycle-bin/purge", f.ownEvent, f.event},
-		{"DeleteAgents", "/api/v1/agents/batch-delete", f.ownAgent, f.agent},
-	} {
-		mixed := f.client.raw(t, http.MethodPost, tc.path, f.token, nil, map[string]any{"ids": []string{tc.own, tc.other}})
-		assertErrorBody(t, mixed, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
-		if f.deniedWrites(t, tc.operation) != 1 {
-			t.Fatalf("%s: expected the refused batch to be audited once", tc.operation)
+	forbidden := map[string]any{"error": "forbidden", "message": "You do not have permission to do this."}
+	store := f.client.store
+	// state reads where an event is: live, in the recycle bin, or gone.
+	state := func(id string) string {
+		t.Helper()
+		event, err := store.GetEvent(t.Context(), id)
+		switch {
+		case errors.Is(err, control.ErrNotFound):
+			return "purged"
+		case err != nil:
+			t.Fatal(err)
+		case event.DeletedAt != nil:
+			return "recycled"
 		}
-		missing := f.client.raw(t, http.MethodPost, tc.path, f.token, nil, map[string]any{"ids": []string{tc.own, "missing_id"}})
-		if missing.Code != http.StatusForbidden {
-			t.Fatalf("%s: expected a batch naming a missing id to be refused, got %d: %s", tc.operation, missing.Code, missing.Body.String())
+		return "live"
+	}
+	expectStates := func(context, own, other string) {
+		t.Helper()
+		if got := state(f.ownEvent); got != own {
+			t.Fatalf("%s: expected the own event %s, got %s", context, own, got)
 		}
-		if own := f.client.raw(t, http.MethodPost, tc.path, f.token, nil, map[string]any{"ids": []string{tc.own}}); own.Code == http.StatusForbidden || own.Code == http.StatusNotFound {
-			t.Fatalf("%s: expected an in-scope batch to pass authorization, got %d: %s", tc.operation, own.Code, own.Body.String())
+		if got := state(f.event); got != other {
+			t.Fatalf("%s: expected the other application's event %s, got %s", context, other, got)
 		}
 	}
-	if foreign, err := f.client.store.GetEvent(t.Context(), f.event); err != nil || foreign.DeletedAt != nil {
-		t.Fatalf("a refused batch changed the other application's event: %#v %v", foreign, err)
+	changedIDs := func(rec *httptest.ResponseRecorder) []string {
+		t.Helper()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var report struct {
+			IDs []string `json:"ids"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report.IDs
+	}
+	post := func(path string, ids ...string) *httptest.ResponseRecorder {
+		return f.client.raw(t, http.MethodPost, path, f.token, nil, map[string]any{"ids": ids})
+	}
+
+	const deletePath, restorePath, purgePath = "/api/v1/events/recycle-bin/delete", "/api/v1/events/recycle-bin/restore", "/api/v1/events/recycle-bin/purge"
+	for _, tc := range []struct {
+		operation, path   string
+		startOwn, startOf string
+		endOwn            string
+	}{
+		{"DeleteEvents", deletePath, "live", "live", "recycled"},
+		{"RestoreEvents", restorePath, "recycled", "recycled", "live"},
+		{"PurgeEvents", purgePath, "recycled", "recycled", "purged"},
+	} {
+		// Put both events where the operation applies to them.
+		for id, want := range map[string]string{f.ownEvent: tc.startOwn, f.event: tc.startOf} {
+			if state(id) == "live" && want == "recycled" {
+				if _, err := store.DeleteEvents(t.Context(), testAdminID, []string{id}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if state(id) == "recycled" && want == "live" {
+				if _, err := store.RestoreEvents(t.Context(), testAdminID, []string{id}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		expectStates(tc.operation+" before", tc.startOwn, tc.startOf)
+
+		assertErrorBody(t, post(tc.path, f.ownEvent, f.event), http.StatusForbidden, forbidden)
+		expectStates(tc.operation+" after a mixed batch", tc.startOwn, tc.startOf)
+		assertErrorBody(t, post(tc.path, f.ownEvent, "missing_id"), http.StatusForbidden, forbidden)
+		expectStates(tc.operation+" after a batch naming a missing id", tc.startOwn, tc.startOf)
+		if got := f.deniedWrites(t, tc.operation); got != 2 {
+			t.Fatalf("%s: expected both refused batches to be audited, got %d", tc.operation, got)
+		}
+
+		if got := changedIDs(post(tc.path, f.ownEvent)); !slices.Equal(got, []string{f.ownEvent}) {
+			t.Fatalf("%s: expected exactly the own event changed, got %v", tc.operation, got)
+		}
+		expectStates(tc.operation+" after the in-scope batch", tc.endOwn, tc.startOf)
+	}
+
+	// Agents: the batch is refused whole before the operation runs.
+	mixed := post("/api/v1/agents/batch-delete", f.ownAgent, f.agent)
+	assertErrorBody(t, mixed, http.StatusForbidden, forbidden)
+	if f.deniedWrites(t, "DeleteAgents") != 1 {
+		t.Fatal("DeleteAgents: expected the refused batch to be audited once")
+	}
+	if missing := post("/api/v1/agents/batch-delete", f.ownAgent, "missing_id"); missing.Code != http.StatusForbidden {
+		t.Fatalf("DeleteAgents: expected a batch naming a missing id to be refused, got %d: %s", missing.Code, missing.Body.String())
+	}
+	if own := post("/api/v1/agents/batch-delete", f.ownAgent); own.Code == http.StatusForbidden || own.Code == http.StatusNotFound {
+		t.Fatalf("DeleteAgents: expected an in-scope batch to pass authorization, got %d: %s", own.Code, own.Body.String())
 	}
 }
 

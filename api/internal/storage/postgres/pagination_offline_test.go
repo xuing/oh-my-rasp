@@ -29,7 +29,10 @@ func TestDrainEventOutboxUsesBatchAnalyticsWhenAvailable(t *testing.T) {
 	db := openLeaseCaptureDB(t)
 	now := time.Date(2026, 6, 2, 10, 0, 0, 0, time.UTC)
 
-	capturedLeaseDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		if rows, ok := stillClaimedRows(query, args); ok {
+			return rows, nil
+		}
 		if strings.Contains(query, "FOR UPDATE SKIP LOCKED") {
 			return &sliceRows{
 				cols: []string{

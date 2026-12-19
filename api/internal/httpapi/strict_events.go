@@ -9,9 +9,6 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
-// maxHookFacets is how many hooks getEventFacets counts: the busiest ones.
-const maxHookFacets = 20
-
 func (s *strictServer) ListEvents(ctx context.Context, request generated.ListEventsRequestObject) (generated.ListEventsResponseObject, error) {
 	filter, err := eventFilter(request.Params)
 	if err != nil {
@@ -59,10 +56,10 @@ func (s *strictServer) GetEventFacets(ctx context.Context, request generated.Get
 	}
 	return generated.GetEventFacets200JSONResponse{
 		Total:      facets.Total,
-		ByType:     keyCounts(facets.Types, 0),
-		BySeverity: keyCounts(facets.Severities, 0),
-		ByAction:   keyCounts(facets.Actions, 0),
-		ByHook:     keyCounts(facets.Hooks, maxHookFacets),
+		ByType:     keyCounts(facets.Types),
+		BySeverity: keyCounts(facets.Severities),
+		ByAction:   keyCounts(facets.Actions),
+		ByHook:     keyCounts(facets.Hooks),
 	}, nil
 }
 
@@ -160,9 +157,8 @@ func enumStrings[T ~string](values *[]T) []string {
 	return out
 }
 
-// keyCounts lists counts largest first, ties by key, keeping the first limit
-// (every one when limit is 0).
-func keyCounts(counts map[string]int, limit int) []generated.KeyCount {
+// keyCounts lists counts largest first, ties by key.
+func keyCounts(counts map[string]int) []generated.KeyCount {
 	out := make([]generated.KeyCount, 0, len(counts))
 	for key, count := range counts {
 		out = append(out, generated.KeyCount{Key: key, Count: count})
@@ -170,9 +166,6 @@ func keyCounts(counts map[string]int, limit int) []generated.KeyCount {
 	slices.SortFunc(out, func(a, b generated.KeyCount) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Key, b.Key))
 	})
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
 	return out
 }
 
@@ -180,7 +173,8 @@ func keyCounts(counts map[string]int, limit int) []generated.KeyCount {
 // action in the contract's words, typed fields derived from the attributes
 // the agent reported, and the reported severity kept when it differs.
 func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
-	severity := control.EventSeverity(event.Severity)
+	reported := cmp.Or(event.ReportedSeverity, event.Severity)
+	severity := control.NormalizeEventSeverity(reported)
 	action := generated.EventAction(control.EventAction(event.Attributes))
 	out := generated.SecurityEvent{
 		Id:            event.ID,
@@ -200,9 +194,12 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 	if event.PolicyVersion != 0 {
 		out.PolicyVersion = &event.PolicyVersion
 	}
+	// reported_severity is the store's to say: whatever a producer put under
+	// that name in the attributes is not what the agent reported.
 	attributes := copyStringAnyMap(event.Attributes)
-	if _, reported := attributes["reported_severity"]; !reported && event.Severity != "" && event.Severity != severity {
-		attributes["reported_severity"] = event.Severity
+	delete(attributes, "reported_severity")
+	if reported != "" && reported != severity {
+		attributes["reported_severity"] = reported
 	}
 	if len(attributes) > 0 {
 		out.Attributes = &attributes

@@ -375,6 +375,12 @@ func (s *Store) deleteCleanupRows(ctx context.Context, q queryer, table string, 
 func cleanupWhere(table string, timeColumn string, request control.MaintenanceCleanupRequest) (string, []any) {
 	args := []any{request.Before}
 	where := fmt.Sprintf(`WHERE t.%s < $1`, timeColumn)
+	if table == "event_ingest_outbox" {
+		// A tombstone whose purge still owes analytics a deletion must stay:
+		// the deletion is by id, and a replay accepted once the tombstone is
+		// gone would be deleted with it.
+		where += ` AND t.id NOT IN (SELECT unnest(event_ids) FROM event_purges)`
+	}
 	if request.ApplicationID == "" {
 		return where, args
 	}

@@ -272,11 +272,7 @@ func (s *Server) denyWrite(ctx context.Context, caller control.User, operation s
 // entitlementScope is the set of applications a user may see; nil is every
 // application. Administrators always see every application.
 func entitlementScope(ctx context.Context) tenancy.Scope {
-	caller := userFromContext(ctx)
-	if slices.Contains(caller.Roles, control.RoleAdmin) {
-		return nil
-	}
-	return caller.AllowedApplicationIDs
+	return userFromContext(ctx).EntitlementScope()
 }
 
 // access is the caller as the scope rules see it.

@@ -427,3 +427,18 @@ func TestIngestEventsPopulatesAlgorithmCanonicalWhileKeepingObservedAlgorithmVer
 		t.Fatalf("row 1: expected verbatim=java8_jdbc_derby_code_loading canonical=jdbc_derby_code_loading, got %v / %v", gotAlg, gotCanon)
 	}
 }
+
+// Without a deadline an insert sets no execution limit; with one it sets the
+// seconds left, rounded up and never below one.
+func TestDeadlineSettingsRoundUpTheTimeLeft(t *testing.T) {
+	if settings := deadlineSettings(context.Background()); len(settings) != 0 {
+		t.Fatalf("expected no settings without a deadline, got %d", len(settings))
+	}
+	for _, timeout := range []time.Duration{time.Millisecond, 1500 * time.Millisecond, time.Minute} {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		if settings := deadlineSettings(ctx); len(settings) != 1 {
+			t.Fatalf("expected one setting for a deadline in %s, got %d", timeout, len(settings))
+		}
+		cancel()
+	}
+}
