@@ -493,6 +493,12 @@ class DiagnosticTest(unittest.TestCase):
             self.assertEqual({5, 6}, set(by_count))
             self.assertIn("每轮 3 条", by_count[6])
             self.assertIn("4 个应用类", by_count[5])
+            self.assertNotIn("包名", by_count[5])
+            db.execute("""UPDATE application_diagnostics SET metrics=json_set(metrics,
+                       '$.package_alerts',2,'$.deployment_alerts',2) WHERE kind='compiled-classes'""")
+            updated = progress_store.project(db)["scenarios"]["app-jetty"]
+            self.assertEqual(11, updated["logged"])
+            self.assertTrue(all("包名含 webapp" in r["reason"] for r in updated["alertReasons"]))
             # Context from the same scope and rule already explains these events.
             groups = {"app-jetty": {"alertReasons": [dict(rule="writeFile_script", scope="components", count=11)]}}
             controls.project(db, groups)

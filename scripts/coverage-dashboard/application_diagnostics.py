@@ -808,6 +808,11 @@ def project(db, groups):
                 rule, title, reason = "xxe_protocol", "地图服务说明中的 XML 引用", MESSAGES[kind]
             else:
                 _, rule, title, reason = alert_evidence.ALERTS[kind]
+                if kind == "compiled-classes" and "package_alerts" in metrics:
+                    title = "类文件路径中的 webapp 触发了网站目录检查"
+                    reason = ("构建目录下有 {main} 个应用类和 {test} 个测试类，开关防护时文件内容相同。"
+                              "单独用相同的 JDK 编译时，普通包名无告警，包名含 webapp 时有 {package_alerts} 条。"
+                              "直接复制也会告警。写入部署目录的两次对照均有告警。原记录无法确认写入者。")
             # Earlier context may already explain this rule. Other selected runs
             # in this table are independent, even when their counts are identical.
             reasons = groups[key].get("alertReasons", [])

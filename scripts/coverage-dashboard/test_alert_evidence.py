@@ -15,6 +15,86 @@ def encoded(row):
     return json.dumps(row).encode()
 
 
+class CompilerOutputsTest(unittest.TestCase):
+    def fixture(self):
+        self.files = {}
+        def store(name, data):
+            self.files[Path(name)] = data
+            return digest(data)
+
+        def stream(paths):
+            return b"\n".join(encoded(dict(event="ohmyrasp-detection", action="log",
+                algorithm="java17_file_script_write", hook="FileOutputStream.open",
+                details=dict(path=p, decision_basis="deployment_artifact"))) for p in paths)
+
+        self.build = "d" * 64
+        run = "20261219T000000Z-123456789abc"
+        source, profile = b"source", b"settings"
+        plan = dict(agent=self.build, parent=run, manifest="manifest", image="jdk17",
+                    source=digest(source), profile=digest(profile))
+        key = digest(encoded(plan))
+        self.root = Path("checks/compiler-outputs") / key
+        store(self.root / "plan.json", encoded(plan))
+        store(self.root / "CompilerOutputs.java", source)
+        store(self.root / "write.jfc", profile)
+        driver = store(self.root / "CompilerOutputs.class", b"driver")
+        outputs = ("target/classes/org/example/model/Report.class", "target/classes/org/example/webapp/Report.class",
+                   "target/test-classes/org/example/webapp/Report.class",
+                   "copy/target/classes/org/example/webapp/Report.class", "webapps/demo/org/example/model/Report.class",
+                   "webapps/demo/org/example/webapp/Report.class")
+        self.phases, controls = {}, {}
+        for arm in evidence.ARMS:
+            runtime = store("jetty/" + arm + "/container.json", encoded(dict(image_id="jdk17", image_manifest="manifest")))
+            self.phases[arm] = {"container.json": runtime}
+            folder = self.root / arm
+            files = {name:store(folder / name, b"model" if "/model/" in name else b"webapp") for name in outputs}
+            files["run.jfr"] = store(folder / "run.jfr", b"recording")
+            if arm == "block":
+                start = encoded(dict(event="ohmyrasp-java17-agent-start", mode="premain",
+                                     startup_mode="block", file_hook="installed"))
+                files["events.jsonl"] = store(folder / "events.jsonl", start + b"\n" + stream("/work/" + p for p in outputs[1:]))
+            receipt = dict(plan=key, driver=driver, arm=arm, files=files, exit=0)
+            controls[arm] = store(folder / "receipt.json", encoded(receipt))
+        result = dict(build=self.build, parent=run, plan=key, phases=controls, compiler_outputs=4, copies=2,
+                      byte_identical=6, alerts=dict(ordinary_package=0, package_named_webapp=2, manual_copy=1, deployment=2))
+        h = digest(encoded(result))
+        store(self.root / ("verified-" + h + ".json"), encoded(result))
+        self.path = Path("jetty/block/events.jsonl")
+        self.row = dict(scope="components", alerts=2, main=1, test=1, compiler=dict(plan=key, receipt=h),
+                        stream=store(self.path, stream("/work/" + p for p in outputs[1:3])))
+
+    def read(self):
+        return evidence.compiler_metrics(Path("checks"), Path("jetty"), self.phases, self.row,
+                                         self.files.__getitem__, self.build)
+
+    def test_compiler_control_does_not_add_alerts_to_the_original_run(self):
+        self.fixture()
+        self.assertEqual(self.read(), dict(package_alerts=2, deployment_alerts=2))
+
+    def test_changed_recording_or_class_is_rejected(self):
+        for name in ("block/target/classes/org/example/webapp/Report.class", "block/run.jfr",
+                     "baseline/run.jfr", "block/events.jsonl", "CompilerOutputs.class"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.fixture()
+                self.files[self.root / name] += b"changed"
+                self.read()
+
+    def test_unrelated_writes_and_different_image_do_not_get_the_explanation(self):
+        for old, new in ((b"/webapp/", b"/other/"), (b"/work/", b"/webapps/demo/"),
+                         (b"/test-classes/", b"/classes/"), (b'"log"', b'"block"')):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                self.fixture()
+                self.files[self.path] = self.files[self.path].replace(old, new)
+                self.row["stream"] = digest(self.files[self.path])
+                self.read()
+        self.fixture()
+        path = Path("jetty/block/container.json")
+        self.files[path] = self.files[path].replace(b"jdk17", b"jdk21")
+        self.phases["block"]["container.json"] = digest(self.files[path])
+        with self.assertRaises(ValueError):
+            self.read()
+
+
 class ControlTest(unittest.TestCase):
     def fixture(self, uploads=True, comparison_alert=False, enabled=True):
         self.folder = Path("control")

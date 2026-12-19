@@ -130,6 +130,88 @@ def control_metrics(folder, row, raw, build, meta, events):
     return dict(comparison=receipt["comparison"]["block"]["passed"])
 
 
+def class_write_paths(stream, *, isolated=False):
+    """Only classify ordinary log events. A block or a different reason defeats this comparison."""
+    paths = Counter()
+    starts = 0
+    for line in stream.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if isolated and event.get("event", "").endswith("-agent-start"):
+            require(event["event"] == "ohmyrasp-java17-agent-start" and event["startup_mode"] == "block"
+                    and event["mode"] == "premain" and event["file_hook"] == "installed")
+            starts += 1
+        if event.get("algorithm") != "java17_file_script_write":
+            require(not isolated or ("action" not in event and event.get("event") != "ohmyrasp-detection"))
+            continue
+        require(event["event"] == "ohmyrasp-detection" and event["action"] == "log"
+                and event["hook"] == "FileOutputStream.open"
+                and event["details"]["decision_basis"] == "deployment_artifact")
+        path = event["details"]["path"]
+        require(isinstance(path, str))
+        paths[path] += 1
+    require(not isolated or starts == 1)
+    return paths
+
+
+def compiler_metrics(checks, directory, phases, row, raw, build):
+    """Match the original output paths and runtime to a separate paired compiler experiment."""
+    def bound(path, digest):
+        data = raw(path)
+        require(hashlib.sha256(data).hexdigest() == digest)
+        return data
+
+    control = row["compiler"]
+    require(row["scope"] == "components" and SHA.fullmatch(control["plan"]) and SHA.fullmatch(control["receipt"]))
+    root = checks / "compiler-outputs" / control["plan"]
+    plan = json.loads(bound(root / "plan.json", control["plan"]))
+    result = json.loads(bound(root / ("verified-" + control["receipt"] + ".json"), control["receipt"]))
+    require(plan["agent"] == result["build"] == build and result["plan"] == control["plan"]
+            and result["parent"] == plan["parent"] and RUN.fullmatch(plan["parent"])
+            and result["compiler_outputs"] == 4 and result["copies"] == 2 and result["byte_identical"] == 6
+            and result["alerts"] == dict(ordinary_package=0, package_named_webapp=2, manual_copy=1, deployment=2))
+    bound(root / "CompilerOutputs.java", plan["source"])
+    bound(root / "write.jfc", plan["profile"])
+    outputs = ("target/classes/org/example/model/Report.class", "target/classes/org/example/webapp/Report.class",
+               "target/test-classes/org/example/webapp/Report.class", "copy/target/classes/org/example/webapp/Report.class",
+               "webapps/demo/org/example/model/Report.class", "webapps/demo/org/example/webapp/Report.class")
+    baseline = None
+    for arm in ARMS:
+        runtime = json.loads(bound(directory / arm / "container.json", phases[arm]["container.json"]))
+        require(runtime["image_manifest"] == plan["manifest"] and runtime["image_id"] == plan["image"])
+        receipt = json.loads(bound(root / arm / "receipt.json", result["phases"][arm]))
+        require(receipt["arm"] == arm and receipt["exit"] == 0 and receipt["plan"] == control["plan"])
+        bound(root / "CompilerOutputs.class", receipt["driver"])
+        files = receipt["files"]
+        bound(root / arm / "run.jfr", files["run.jfr"])
+        classes = [bound(root / arm / name, files[name]) for name in outputs]
+        require(classes[0] == classes[4] and classes[0] != classes[1]
+                and classes[1] == classes[2] == classes[3] == classes[5])
+        if arm == "baseline":
+            baseline = classes
+            require("events.jsonl" not in files)
+        else:
+            require(classes == baseline)
+            events = bound(root / arm / "events.jsonl", files["events.jsonl"])
+            require(class_write_paths(events, isolated=True) == Counter("/work/" + name for name in outputs[1:]))
+    events = bound(directory / "block/events.jsonl", row["stream"])
+    paths = class_write_paths(events)
+    require(len(paths) == row["alerts"] and all(n == 1 for n in paths.values()))
+    locations = Counter()
+    for path in paths:
+        prefix, _, suffix = path.partition("/target/")
+        folder, _, relative = suffix.partition("/")
+        segments = path.lower().split("/")
+        roots = {"webapps", "webapp", "root", "webroot", "wwwroot", "www", "htdocs", "html", "public", "static", "uploads", "upload"}
+        require(prefix and folder in ("classes", "test-classes") and path.count("/target/") == 1
+                and [s for s in segments if s in roots] == ["webapp"] and "webapp" in relative.split("/")[:-1]
+                and path.endswith(".class") and ".." not in segments)
+        locations[folder] += 1
+    require(locations["classes"] == row["main"] and locations["test-classes"] == row["test"])
+    return dict(package_alerts=result["alerts"]["package_named_webapp"], deployment_alerts=result["alerts"]["deployment"])
+
+
 def verified_metrics(row, archive, raw, build):
     """Check the selected JVM receipts and only expose aggregate measurements."""
     kind, run, scope = row["kind"], row["run"], row["scope"]
@@ -196,6 +278,8 @@ def verified_metrics(row, archive, raw, build):
         require(metrics["main"] + metrics["test"] == metrics["alerts"] and row["same_outputs"] is True
                 and SHA.fullmatch(row["recording"]) and any(path.endswith(".jfr") and value == row["recording"]
                     for path, value in phases["block"].items()))
+        if "compiler" in row:
+            metrics.update(compiler_metrics(checks, directory / app, phases, row, raw, build))
     elif kind == "upload-fixtures":
         metrics.update(named=count(row["named"]), fixtures=count(row["fixtures"]), length_only=count(row["length_only"]))
         require(metrics["named"] > 0 and metrics["fixtures"] == count(row["tests"]) > 0 and SHA.fullmatch(row["library"])
