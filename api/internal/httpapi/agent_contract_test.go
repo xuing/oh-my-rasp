@@ -97,20 +97,14 @@ func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 func TestAgentContractAssignedAgentResponsesMatchGoldenFiles(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 	client := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()))
-	token := client.login(t)
 	app := defaultAppHeaders()
 
-	policy := client.request(t, http.MethodPost, "/api/v1/policies", token, map[string]any{"name": "Checkout protection"})
-	policyID := stringValue(t, policy, "id")
-	policyPath := "/api/v1/policies/" + policyID
-	client.request(t, http.MethodPost, policyPath+"/versions", token, map[string]any{
-		"rules": []map[string]any{{
-			"name": "Block SQL user input", "hook": "sql", "algorithm": "sql_userinput",
-			"action": "block", "severity": "high", "expression": `algorithm == "sql_userinput"`,
-		}},
-	})
+	policyID := client.createPolicy(t, "Checkout protection", []control.Rule{{
+		Name: "Block SQL user input", Hook: "sql", Algorithm: "sql_userinput",
+		Action: "block", Severity: "high", Expression: `algorithm == "sql_userinput"`,
+	}})
 	const assignedVersion = 1
-	client.request(t, http.MethodPost, policyPath+"/rollout", token, map[string]any{"version": assignedVersion, "canary_percent": 100, "application_id": "app_default"})
+	client.rollout(t, policyID, control.PolicyRollout{Version: assignedVersion, CanaryPercent: 100, ApplicationID: "app_default"})
 
 	register := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
 		"environment_id": "env_default", "hostname": "checkout-1", "runtime": "java", "version": "1.4.0",
