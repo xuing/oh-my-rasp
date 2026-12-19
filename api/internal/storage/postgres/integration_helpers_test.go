@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,10 @@ import (
 )
 
 const integrationAdminPassword = "postgres-test-admin-password"
+
+// connectionStrings remembers the DSN, with its schema, each integration
+// database was opened with, so a test can open further connections to it.
+var connectionStrings sync.Map // *sql.DB -> string
 
 // openSeededStore connects to the shared integration database, migrates and
 // seeds it, and returns the store with the bootstrap admin's user ID. The
@@ -29,6 +34,7 @@ func openSeededStore(t *testing.T) (*Store, string) {
 		t.Fatalf("open postgres: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	connectionStrings.Store(db, dsn)
 	ctx := t.Context()
 	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
 		t.Fatalf("apply migrations: %v", err)
@@ -87,10 +93,12 @@ func openScratchDB(t *testing.T) *sql.DB {
 	if strings.Contains(dsn, "?") {
 		separator = "&"
 	}
-	db, err := sql.Open("pgx", dsn+separator+"search_path="+schema+",public")
+	scratchDSN := dsn + separator + "search_path=" + schema + ",public"
+	db, err := sql.Open("pgx", scratchDSN)
 	if err != nil {
 		t.Fatalf("open scratch schema: %v", err)
 	}
+	connectionStrings.Store(db, scratchDSN)
 	t.Cleanup(func() { _ = db.Close() })
 	if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
 		t.Fatalf("apply migrations: %v", err)
