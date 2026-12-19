@@ -218,7 +218,8 @@ impl HttpShipperTask {
                     .dead_letter_and_ack(&item, "unparseable event JSON in WAL");
                 continue;
             };
-            let Some(batch_item) = event.to_cloud_batch_item(ident, &item.record.client_event_id)
+            let Some(batch_item) = event
+                .to_cloud_batch_item(item.record.policy.as_ref(), &item.record.client_event_id)
             else {
                 if !prepared.is_empty() {
                     break;

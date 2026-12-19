@@ -1,16 +1,19 @@
 //! What the daemon keeps on disk about itself between runs: the agent identity it registered
-//! under and the policy it last installed, and how the cloud names a policy document.
+//! under, and how the cloud names a policy document. Which policy is installed, and whether this
+//! deployment installed it, is [`crate::installed_policy`].
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::config::CloudConfig;
 use crate::util;
 
-/// Persisted agent identity + installed policy metadata written atomically
-/// (`0600`) to `<buffer_dir>/agent-identity.json` so restarts reuse the existing
-/// `agent_id` and know which policy version is installed in `control.json`.
+/// Persisted agent identity written atomically (`0600`) to `<buffer_dir>/agent-identity.json` so
+/// restarts reuse the existing `agent_id`. The installed policy it also names is what daemons
+/// before the installation record kept: it vouches for a control file only while no record
+/// exists.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct PersistedIdentity {
     pub(crate) agent_id: String,
@@ -23,13 +26,21 @@ pub(crate) struct PersistedIdentity {
     pub(crate) installed_policy_version: i64,
 }
 
+/// Where the agent identity of a daemon with this buffer directory lives.
+pub(crate) fn identity_path(buffer_dir: &Path) -> PathBuf {
+    buffer_dir.join("agent-identity.json")
+}
+
+/// More than any identity file the daemon writes; a bigger one is not its own.
+pub(crate) const MAX_IDENTITY_BYTES: u64 = 64 * 1024;
+
 pub(crate) fn load_persisted_identity(
     path: &Path,
     expected_backend_url: &str,
     expected_app_id: &str,
     expected_env_id: &str,
 ) -> Option<PersistedIdentity> {
-    let text = util::read_to_string_nofollow(path).ok()?;
+    let text = util::read_trusted_file(path, MAX_IDENTITY_BYTES).ok()?;
     let saved: PersistedIdentity = serde_json::from_str(&text).ok()?;
     if saved.agent_id.trim().is_empty() {
         return None;
@@ -70,18 +81,15 @@ pub(crate) struct Deployment {
     pub(crate) environment_id: String,
 }
 
-/// The policy this daemon last wrote to `control.json` and the deployment it came from, kept in
-/// `<buffer_dir>/installed-policy.json`. The control file names no deployment, and the agent
-/// identity file that does can be lost on its own, so this is what vouches for the document.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct InstalledRecord {
-    #[serde(flatten)]
-    pub(crate) deployment: Deployment,
-    pub(crate) policy: PolicyRef,
-}
-
-pub(crate) fn load_installed_record(path: &Path) -> Option<InstalledRecord> {
-    serde_json::from_str(&util::read_to_string_nofollow(path).ok()?).ok()
+impl Deployment {
+    /// The deployment `cfg` configures, reached at `backend_url` (as the client normalizes it).
+    pub(crate) fn of(backend_url: &str, cfg: &CloudConfig) -> Self {
+        Self {
+            backend_url: backend_url.to_string(),
+            app_id: cfg.app_id.clone(),
+            environment_id: cfg.environment_id.clone(),
+        }
+    }
 }
 
 /// A policy assignment as the cloud reports it.
@@ -135,41 +143,5 @@ pub(crate) fn reported_policy(
         installed.cloned().unwrap_or_default()
     } else {
         assigned
-    }
-}
-
-/// The policy installed in the control file when the daemon starts. `control_policy` is the
-/// document in the file (none when it holds none), `has_control_file` whether the daemon manages
-/// one at all.
-///
-/// A document that names its policy is that policy's identity, but only for a daemon that can
-/// tell the file is its own: either the saved agent identity is valid for this deployment, or
-/// the record of the last install matches the deployment and the very policy the document
-/// names. A document without a name falls back to what the saved identity remembers.
-pub(crate) fn startup_installed_policy(
-    control_policy: Option<&str>,
-    has_control_file: bool,
-    saved: Option<&PersistedIdentity>,
-    record: Option<&InstalledRecord>,
-    deployment: &Deployment,
-) -> Option<PolicyRef> {
-    let document = control_policy.map(document_policy);
-    let control_has_policy = !has_control_file || document.is_some();
-    match document {
-        Some(DocumentPolicy::Named(named)) => {
-            let vouched = saved.is_some()
-                || record.is_some_and(|r| r.deployment == *deployment && r.policy == named);
-            vouched.then_some(named)
-        }
-        Some(DocumentPolicy::Empty) => None,
-        _ => saved
-            .filter(|s| {
-                control_has_policy
-                    && (s.installed_policy_id.is_some() || s.installed_policy_version > 0)
-            })
-            .map(|s| PolicyRef {
-                id: s.installed_policy_id.clone(),
-                version: s.installed_policy_version,
-            }),
     }
 }
