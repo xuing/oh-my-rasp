@@ -357,6 +357,20 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"assignment to the organization", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "organization"}}, refusedWrite},
 		{"assignment preview reads", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"scope": map[string]any{"kind": "environment", "application_id": f.app, "environment_id": f.env}}, hiddenRead},
 		{"own assignment", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "environment", "application_id": "app_default", "environment_id": "env_default"}}, inScope},
+		{"assignment of another application's policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.policy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, refusedWrite},
+		{"assignment of a missing policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": "pol_missing", "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, refusedWrite},
+		{"assignment preview of another application's policy", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"action": "assign", "policy_id": f.policy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, hiddenRead},
+		{"assignment of an organization policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.orgPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, inScope},
+		{"assignment of an own policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.ownPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, inScope},
+		{"agent filter read", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.agent, nil, hiddenRead},
+		{"missing agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=agt_missing", nil, hiddenRead},
+		{"own agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.ownAgent, nil, inScope},
+		{"policy filter read", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.policy, nil, hiddenRead},
+		{"organization policy filter", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.orgPolicy, nil, inScope},
+		{"agent and policy filters of facets", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?agent_id=" + f.agent + "&policy_id=" + f.ownPolicy, nil, hiddenRead},
+		{"policy filter of events", "ListEvents", http.MethodGet, "/api/v1/events?policy_id=" + f.policy, nil, hiddenRead},
+		{"alert rule filter read", "ListAlertDeliveries", http.MethodGet, "/api/v1/alert-deliveries?rule_id=" + f.rule, nil, hiddenRead},
+		{"organization alert rule filter", "ListAlertDeliveries", http.MethodGet, "/api/v1/alert-deliveries?rule_id=" + f.orgRule, nil, hiddenRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := f.deniedWrites(t, tc.operation)
