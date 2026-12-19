@@ -136,7 +136,7 @@ type AttackCounts struct {
 // Add counts n attacks whose reported action is action.
 func (c *AttackCounts) Add(action string, n int) {
 	c.Total += n
-	switch AttackActionClass(action) {
+	switch EventActionClass(action) {
 	case "blocked":
 		c.Blocked += n
 	case "logged":
@@ -144,26 +144,6 @@ func (c *AttackCounts) Add(action string, n int) {
 	default:
 		c.Unknown += n
 	}
-}
-
-// actionClasses maps each spelling of an agent's action to its class.
-var actionClasses = map[string]string{
-	"block": "blocked", "blocked": "blocked",
-	"log": "logged", "logged": "logged",
-}
-
-// AttackActionClass folds the action an agent reports into blocked, logged or
-// unknown, ignoring ASCII case and padding.
-func AttackActionClass(action string) string {
-	if class, ok := actionClasses[asciiLowerTrim(action)]; ok {
-		return class
-	}
-	return "unknown"
-}
-
-// AttackAction reads the action out of an attack's attributes.
-func AttackAction(attributes map[string]any) string {
-	return stringAttribute(attributes, "action")
 }
 
 // TrendPoint is one bucket of the attack trend. Total includes attacks whose
@@ -204,38 +184,16 @@ func (c *SeverityCounts) Add(severity string, n int) {
 	}
 }
 
-// severityClasses maps each spelling of an event severity to the class the API
-// reports (the EventSeverity schema in openapi.yaml). Historical rows keep the
-// spelling their agent sent, so reads normalize.
-var severityClasses = map[string]string{
-	"critical": "critical", "fatal": "critical",
-	"high": "high", "error": "high",
-	"medium": "medium", "warning": "medium", "warn": "medium",
-	"low": "low", "notice": "low",
-	"info": "info", "debug": "info",
-}
-
-// NormalizeEventSeverity returns critical, high, medium, low, info or unknown
-// for any spelling of an event severity, ignoring ASCII case and padding.
-func NormalizeEventSeverity(severity string) string {
-	if class, ok := severityClasses[asciiLowerTrim(severity)]; ok {
-		return class
-	}
-	return "unknown"
-}
-
 // Spelling is one recognized spelling of a value and the class it belongs to.
 type Spelling struct {
 	Name  string
 	Class string
 }
 
-// SeveritySpellings, ActionSpellings and AlgorithmSpellings list what the
-// functions above recognize, so a store that classifies in SQL reads the same
-// tables the memory store does and the two cannot drift. Names are lowercase;
-// anything unlisted is unknown (or, for algorithms, its own lowercase name).
-func SeveritySpellings() []Spelling  { return spellingsOf(severityClasses) }
-func ActionSpellings() []Spelling    { return spellingsOf(actionClasses) }
+// AlgorithmSpellings lists what CanonicalAlgorithm recognizes, so a store
+// that classifies in SQL reads the same table the memory store does and the
+// two cannot drift. Names are lowercase; anything unlisted is its own
+// lowercase name.
 func AlgorithmSpellings() []Spelling { return spellingsOf(canonicalAlgorithmByLower) }
 
 func spellingsOf(classes map[string]string) []Spelling {
@@ -307,7 +265,7 @@ func (t *OverviewTally) AddAttack(at time.Time, action string, n int) {
 		t.overview.Attacks.Add(action, n)
 		point := &t.overview.AttackTrend[int(at.Sub(t.window.From)/t.window.Bucket.Width())]
 		point.Total += n
-		switch AttackActionClass(action) {
+		switch EventActionClass(action) {
 		case "blocked":
 			point.Blocked += n
 		case "logged":

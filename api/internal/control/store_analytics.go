@@ -46,7 +46,7 @@ func (s *MemoryStore) Overview(_ context.Context, query OverviewQuery) (Overview
 		at := event.OccurredAt.UTC()
 		switch event.Type {
 		case "attack":
-			tally.AddAttack(at, AttackAction(event.Attributes), 1)
+			tally.AddAttack(at, EventAction(event.Attributes), 1)
 			if query.Window.Contains(at) {
 				tally.AddSeverity(event.Severity, 1)
 				tally.AddHook(event.Hook, 1)
@@ -85,23 +85,6 @@ func incrementIfPresent(target map[string]int, value string) {
 		return
 	}
 	target[value]++
-}
-
-// stringAttribute reads an attribute as the text the stores classify. It does
-// not trim: AttackActionClass strips padding once, the way the SQL side does.
-func stringAttribute(attributes map[string]any, key string) string {
-	value, ok := attributes[key]
-	if !ok {
-		return ""
-	}
-	switch typed := value.(type) {
-	case string:
-		return typed
-	case fmt.Stringer:
-		return typed.String()
-	default:
-		return fmt.Sprint(typed)
-	}
 }
 
 // observabilityRows is how many rows each dataset keeps, most costly first.

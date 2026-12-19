@@ -21,7 +21,11 @@ func TestEventSeverityAndActionReadAliasesAndUnknown(t *testing.T) {
 			t.Errorf("severity %q: expected %s, got %s", reported, want, got)
 		}
 	}
-	for reported, want := range map[any]string{"block": "blocked", "log": "logged", "observe": "unknown", 1: "unknown"} {
+	for reported, want := range map[any]string{
+		"block": "blocked", "log": "logged", "observe": "unknown", 1: "unknown",
+		// One fold for every reader: ASCII case and padding, and the past tense.
+		" BLOCK\t": "blocked", "\x01Logged\x1f": "logged", "\u00a0block": "unknown", "blocking": "unknown",
+	} {
 		if got := control.EventAction(map[string]any{"action": reported}); got != want {
 			t.Errorf("action %v: expected %s, got %s", reported, want, got)
 		}

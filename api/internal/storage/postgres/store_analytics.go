@@ -60,9 +60,9 @@ func asciiLowerTrimSQL(expr string) string {
 //
 // Every figure is read in one snapshot, so the totals, the trend and the
 // rankings describe the same events however much is ingested meanwhile. The
-// action, severity, hook and algorithm of each event are folded into their
-// classes in SQL, so no query returns more rows than there are classes, buckets
-// or ranks, whatever spellings the stored events carry.
+// action, hook and algorithm of each event are folded into their classes in
+// SQL, so no query returns more rows than there are classes, buckets or ranks,
+// whatever spellings the stored events carry; severity is stored folded.
 func (s *Store) Overview(ctx context.Context, query control.OverviewQuery) (control.Overview, error) {
 	return s.overview(ctx, query, nil)
 }
@@ -104,16 +104,11 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 	// Attacks of the window and of the one before, per bucket and action class.
 	var args argList
 	step := args.add(int64(window.Bucket.Width() / time.Second))
-	join := args.joinSpellings(control.ActionSpellings())
 	where := args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.Previous().From), "occurred_at < "+args.add(window.To))
 	err = run("trend", fmt.Sprintf(`
-		SELECT a.bucket, COALESCE(m.class, 'unknown'), COUNT(*)
-		FROM (
-			SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / %[1]s::bigint) * %[1]s::bigint)::double precision) AS bucket,
-				%[2]s AS name
-			FROM event_ingest_outbox%[3]s
-		) a %[4]s
-		GROUP BY 1, 2`, step, asciiLowerTrimSQL("COALESCE(attributes->>'action', '')"), where, join), args, func(rows *sql.Rows) error {
+		SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / %[1]s::bigint) * %[1]s::bigint)::double precision), %[2]s, COUNT(*)
+		FROM event_ingest_outbox e%[3]s
+		GROUP BY 1, 2`, step, eventActionSQL, where), args, func(rows *sql.Rows) error {
 		var bucket time.Time
 		var class string
 		var count int
@@ -144,11 +139,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 	}
 
 	args = nil
-	join = args.joinSpellings(control.SeveritySpellings())
-	err = run("severity", fmt.Sprintf(`
-		SELECT COALESCE(m.class, 'unknown'), COUNT(*)
-		FROM (SELECT %s AS name FROM event_ingest_outbox%s) a %s
-		GROUP BY 1`, asciiLowerTrimSQL("severity"), inWindow(&args), join), args, scanNamed(tally.AddSeverity))
+	err = run("severity", `SELECT severity, COUNT(*) FROM event_ingest_outbox`+inWindow(&args)+` GROUP BY 1`, args, scanNamed(tally.AddSeverity))
 	if err != nil {
 		return control.Overview{}, err
 	}
@@ -167,7 +158,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 		return control.Overview{}, err
 	}
 	args = nil
-	join = args.joinSpellings(control.AlgorithmSpellings())
+	join := args.joinSpellings(control.AlgorithmSpellings())
 	err = run("algorithms", fmt.Sprintf(`
 		SELECT name, count FROM (
 			SELECT COALESCE(m.class, a.name) AS name, COUNT(*) AS count

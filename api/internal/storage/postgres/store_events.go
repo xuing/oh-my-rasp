@@ -209,10 +209,10 @@ func (s *Store) EventFreshness(ctx context.Context) (map[string]time.Time, error
 
 // eventSeveritySQL is the severity every reader uses, which ingest stores;
 // eventActionSQL reads a stored row the way control.EventAction reads an
-// event, rendered from the same alias table.
+// event, with the same fold and alias table.
 var (
 	eventSeveritySQL = "e.severity"
-	eventActionSQL   = aliasCaseSQL("e.attributes->>'action'", control.EventActionAliases)
+	eventActionSQL   = aliasCaseSQL(asciiLowerTrimSQL("e.attributes->>'action'"), control.EventActionAliases)
 )
 
 // eventRequestURISQL reads the request URI the way control.EventRequestOf

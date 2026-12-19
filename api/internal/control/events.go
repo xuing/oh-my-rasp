@@ -36,9 +36,14 @@ var EventSeverityAliases = map[string]string{
 	"info": "info", "debug": "info",
 }
 
-// EventActionAliases maps the action attribute an agent reported to the
-// action it reads as; anything else, or none, reads as "unknown".
-var EventActionAliases = map[string]string{"block": "blocked", "log": "logged"}
+// EventActionAliases maps the action attribute an agent reported, folded by
+// asciiLowerTrim, to the action it reads as; anything else, or none, reads as
+// "unknown". Postgres renders the same table and fold as SQL, so the event
+// list, its filters and facets, and the overview's counts classify alike.
+var EventActionAliases = map[string]string{
+	"block": "blocked", "blocked": "blocked",
+	"log": "logged", "logged": "logged",
+}
 
 const eventUnknown = "unknown"
 
@@ -110,7 +115,14 @@ func IngestedEvent(reported SecurityEvent, now time.Time) (SecurityEvent, error)
 // EventAction is the action an event's attributes report.
 func EventAction(attributes map[string]any) string {
 	reported, _ := attributes["action"].(string)
-	if action, ok := EventActionAliases[reported]; ok {
+	return EventActionClass(reported)
+}
+
+// EventActionClass is the action a reported one reads as: blocked, logged or
+// unknown, ignoring ASCII case and the control characters and spaces around
+// it, as agents' rule ids are read.
+func EventActionClass(reported string) string {
+	if action, ok := EventActionAliases[asciiLowerTrim(reported)]; ok {
 		return action
 	}
 	return eventUnknown

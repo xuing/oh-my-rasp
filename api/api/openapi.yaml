@@ -4238,7 +4238,7 @@ components:
     EventAction:
       type: string
       enum: [blocked, logged, unknown]
-      description: "From the agent's action: block→blocked, log→logged, anything else or missing→unknown."
+      description: "From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way."
     EventAgentRef:
       type: object
       required: [id, display_name]
