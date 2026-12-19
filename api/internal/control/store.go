@@ -52,9 +52,12 @@ type Store interface {
 	SoftDeleteEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
 	RestoreDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
 	PurgeDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
-	ListDependencies(ctx context.Context, query DependencyQuery) ([]Dependency, error)
-	DependencySummary(ctx context.Context, queries ...DependencyQuery) (DependencySummary, error)
-	ListBaselineFindings(ctx context.Context, query BaselineFindingQuery) ([]BaselineFinding, error)
+	ListDependencies(ctx context.Context, query DependencyQuery) (DependencyPage, error)
+	// StreamDependencies visits every dependency the query selects, in list
+	// order and without paging; an error from visit stops it.
+	StreamDependencies(ctx context.Context, query DependencyQuery, visit func(Dependency) error) error
+	DependencySummary(ctx context.Context, query DependencyQuery) (DependencySummary, error)
+	ListBaselineFindings(ctx context.Context, query BaselineFindingQuery) (BaselineFindingPage, error)
 	Overview(ctx context.Context, queries ...OverviewQuery) (Overview, error)
 	Observability(ctx context.Context, query ObservabilityQuery) (ObservabilityReport, error)
 	ListSystemSettings(ctx context.Context) ([]SystemSetting, error)

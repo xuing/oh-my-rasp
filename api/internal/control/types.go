@@ -1,6 +1,7 @@
 package control
 
 import (
+	"cmp"
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"time"
@@ -234,9 +235,14 @@ type EventRecycleBinReport struct {
 	Count int      `json:"count"`
 }
 
+// Dependency is a package an application reported, observed in one
+// environment (empty when the report could not be attributed to one).
+// MaxSeverity and KnownExploited are computed from every vulnerability, which
+// are held highest severity first.
 type Dependency struct {
 	ID              string                    `json:"id"`
 	ApplicationID   string                    `json:"application_id"`
+	EnvironmentID   string                    `json:"environment_id,omitempty"`
 	AgentID         string                    `json:"agent_id"`
 	Name            string                    `json:"name"`
 	Version         string                    `json:"version"`
@@ -244,6 +250,8 @@ type Dependency struct {
 	PackagePath     string                    `json:"package_path,omitempty"`
 	Licenses        []string                  `json:"licenses,omitempty"`
 	Vulnerabilities []DependencyVulnerability `json:"vulnerabilities,omitempty"`
+	MaxSeverity     string                    `json:"max_severity,omitempty"`
+	KnownExploited  bool                      `json:"known_exploited,omitempty"`
 	ObservedAt      time.Time                 `json:"observed_at"`
 }
 
@@ -255,31 +263,53 @@ type DependencyVulnerability struct {
 	FixedVersion   string  `json:"fixed_version,omitempty"`
 }
 
+// DependencyQuery is the one filter set list, summary and export share. The
+// caller's applications come from the context (tenancy.FromContext).
 type DependencyQuery struct {
-	tenancy.Scope         `json:"-"`
-	ApplicationID         string    `json:"application_id,omitempty"`
-	AgentID               string    `json:"agent_id,omitempty"`
-	Name                  string    `json:"name,omitempty"`
-	Ecosystem             string    `json:"ecosystem,omitempty"`
-	VulnerabilitySeverity string    `json:"vulnerability_severity,omitempty"`
-	ObservedAfter         time.Time `json:"observed_after,omitempty"`
-	ObservedBefore        time.Time `json:"observed_before,omitempty"`
-	Limit                 int       `json:"limit,omitempty"`
+	ApplicationID string
+	EnvironmentID string
+	// Q matches the package name, ignoring case.
+	Q         string
+	Ecosystem string
+	// MinSeverity keeps dependencies whose worst vulnerability is at least
+	// this severe.
+	MinSeverity    string
+	Vulnerable     *bool
+	KnownExploited *bool
+	// Limit and Offset page a list; summary and export ignore them.
+	Limit  int
+	Offset int
+}
+
+type DependencyPage struct {
+	Items []Dependency
+	Total int
 }
 
 type DependencySummary struct {
-	DependencyCount           int            `json:"dependency_count"`
-	VulnerableDependencyCount int            `json:"vulnerable_dependency_count"`
-	KnownExploitedCount       int            `json:"known_exploited_count"`
-	DependenciesByEcosystem   map[string]int `json:"dependencies_by_ecosystem"`
-	VulnerabilitiesBySeverity map[string]int `json:"vulnerabilities_by_severity"`
+	DependencyCount     int
+	VulnerableCount     int
+	KnownExploitedCount int
+	// BySeverity counts vulnerable dependencies by their worst severity; it
+	// always holds critical, high, medium, low and unknown.
+	BySeverity map[string]int
+	// ByEcosystem is ordered by count, then name.
+	ByEcosystem []DependencyEcosystemCount
+}
+
+type DependencyEcosystemCount struct {
+	Ecosystem string
+	Count     int
 }
 
 type BaselineFinding struct {
-	ID            string         `json:"id"`
-	ApplicationID string         `json:"application_id"`
-	EnvironmentID string         `json:"environment_id"`
-	AgentID       string         `json:"agent_id"`
+	ID            string `json:"id"`
+	ApplicationID string `json:"application_id"`
+	EnvironmentID string `json:"environment_id"`
+	AgentID       string `json:"agent_id"`
+	// AgentHostname and AgentAlias are filled when findings are listed.
+	AgentHostname string         `json:"-"`
+	AgentAlias    string         `json:"-"`
 	CheckID       string         `json:"check_id"`
 	Title         string         `json:"title"`
 	Category      string         `json:"category"`
@@ -291,17 +321,28 @@ type BaselineFinding struct {
 	ObservedAt    time.Time      `json:"observed_at"`
 }
 
+// AgentDisplayName is how people name the reporting agent: its alias, else
+// its hostname, else its id.
+func (f BaselineFinding) AgentDisplayName() string {
+	return cmp.Or(f.AgentAlias, f.AgentHostname, f.AgentID)
+}
+
+// BaselineFindingQuery filters findings; the caller's applications come from
+// the context (tenancy.FromContext).
 type BaselineFindingQuery struct {
-	tenancy.Scope  `json:"-"`
-	ApplicationID  string    `json:"application_id,omitempty"`
-	EnvironmentID  string    `json:"environment_id,omitempty"`
-	AgentID        string    `json:"agent_id,omitempty"`
-	Severity       string    `json:"severity,omitempty"`
-	Status         string    `json:"status,omitempty"`
-	Category       string    `json:"category,omitempty"`
-	ObservedAfter  time.Time `json:"observed_after,omitempty"`
-	ObservedBefore time.Time `json:"observed_before,omitempty"`
-	Limit          int       `json:"limit,omitempty"`
+	ApplicationID string
+	EnvironmentID string
+	Severity      string
+	Status        string
+	// Q matches the title, check id or resource, ignoring case.
+	Q      string
+	Limit  int
+	Offset int
+}
+
+type BaselineFindingPage struct {
+	Items []BaselineFinding
+	Total int
 }
 
 type AuditLog struct {

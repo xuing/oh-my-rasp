@@ -403,17 +403,6 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Pol
 	return version, err
 }
 
-func (s *Store) agentEnvironmentID(ctx context.Context, agentID string) (string, error) {
-	var environmentID string
-	if err := s.db.QueryRowContext(ctx, `SELECT environment_id FROM agents WHERE id = $1 AND `+liveApplicationOf("agents", 2), agentID, s.organizationID).Scan(&environmentID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", control.ErrNotFound
-		}
-		return "", err
-	}
-	return environmentID, nil
-}
-
 func scanAgent(row interface {
 	Scan(...any) error
 }) (control.Agent, error) {

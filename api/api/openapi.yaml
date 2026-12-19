@@ -3226,7 +3226,7 @@ components:
         severity:
           type: string
           enum: [critical, high, medium, low]
-        cvss: {type: number}
+        cvss: {type: number, format: double}
         known_exploited: {type: boolean}
         fixed_version: {type: string}
     DependencyList:

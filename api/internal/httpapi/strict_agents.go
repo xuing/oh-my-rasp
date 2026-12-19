@@ -629,7 +629,7 @@ func controlDependencyVulnerabilitiesFromOpenAPI(vulnerabilities []generated.Dep
 			Severity: string(vulnerability.Severity),
 		}
 		if vulnerability.Cvss != nil {
-			output.CVSS = float64(*vulnerability.Cvss)
+			output.CVSS = *vulnerability.Cvss
 		}
 		if vulnerability.KnownExploited != nil {
 			output.KnownExploited = *vulnerability.KnownExploited
@@ -650,7 +650,7 @@ func openAPIDependencyVulnerabilities(vulnerabilities []control.DependencyVulner
 			Severity: generated.DependencyVulnerabilitySeverity(vulnerability.Severity),
 		}
 		if vulnerability.CVSS != 0 {
-			cvss := float32(vulnerability.CVSS)
+			cvss := vulnerability.CVSS
 			output.Cvss = &cvss
 		}
 		if vulnerability.KnownExploited {

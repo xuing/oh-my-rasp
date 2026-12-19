@@ -198,12 +198,12 @@ if [[ "$(json_get "$tmp_dir/event-recycle-restore.json" count)" != "1" ]]; then
   exit 1
 fi
 request_json POST /api/v1/dependencies "$tmp_dir/dependency.json" '{"application_id":"'"$app_id"'","agent_id":"'"$agent_id"'","name":"smoke-lib","version":"1.0.0","ecosystem":"maven","package_path":"com/example/smoke-lib/1.0.0/smoke-lib-1.0.0.jar","licenses":["Apache-2.0"],"vulnerabilities":[{"id":"CVE-2026-SMOKE","severity":"critical","cvss":9.1,"known_exploited":true,"fixed_version":"1.0.1"}]}' "${app_auth[@]}"
-request_json GET "/api/v1/dependencies?application_id=$app_id&agent_id=$agent_id&name=smoke-lib&ecosystem=maven&vulnerability_severity=critical&limit=1" "$tmp_dir/dependency-filtered.json" "" "${auth[@]}"
+request_json GET "/api/v1/dependencies?application_id=$app_id&environment_id=$env_id&q=smoke-lib&ecosystem=maven&min_severity=critical&limit=1" "$tmp_dir/dependency-filtered.json" "" "${auth[@]}"
 require_non_empty "filtered dependency" "$(json_get "$tmp_dir/dependency-filtered.json" items.0.id)"
 require_non_empty "filtered dependency package path" "$(json_get "$tmp_dir/dependency-filtered.json" items.0.package_path)"
 require_non_empty "filtered dependency vulnerability" "$(json_get "$tmp_dir/dependency-filtered.json" items.0.vulnerabilities.0.id)"
 request_json POST /api/v1/baseline-findings "$tmp_dir/baseline.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","check_id":"jvm.security_manager","title":"JVM security manager disabled","category":"runtime","severity":"medium","status":"warning","resource":"'"$agent_id"'","remediation":"Enable explicit policy controls before production rollout.","attributes":{"runtime":"java"}}' "${app_auth[@]}"
-request_json GET "/api/v1/baseline-findings?application_id=$app_id&environment_id=$env_id&agent_id=$agent_id&severity=medium&status=warning&category=runtime&limit=1" "$tmp_dir/baseline-filtered.json" "" "${auth[@]}"
+request_json GET "/api/v1/baseline-findings?application_id=$app_id&environment_id=$env_id&severity=medium&status=warning&q=jvm.security&limit=1" "$tmp_dir/baseline-filtered.json" "" "${auth[@]}"
 require_non_empty "filtered baseline finding" "$(json_get "$tmp_dir/baseline-filtered.json" items.0.id)"
 require_non_empty "filtered baseline check" "$(json_get "$tmp_dir/baseline-filtered.json" items.0.check_id)"
 request_json GET "/api/v1/analytics/observability?application_id=$app_id&policy_id=$policy_id" "$tmp_dir/observability-filtered.json" "" "${auth[@]}"

@@ -17,8 +17,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 42 {
-		t.Fatalf("expected 42 postgres migrations, got %d", len(got))
+	if len(got) != 43 {
+		t.Fatalf("expected 43 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -399,6 +399,25 @@ func TestClickHouseMigrationsRunWithoutTransactions(t *testing.T) {
 	for _, ev := range migDriver.events {
 		if ev.query == "begin" {
 			t.Fatal("ClickHouse migrations must not open a transaction")
+		}
+	}
+}
+
+// The dependency move is found by its descriptive name whatever number it has
+// when slices merge.
+func TestDependencyInventoryMigrationIsFoundByNameNotNumber(t *testing.T) {
+	const name = "_move_dependencies_to_environment_inventory.sql"
+	for _, tc := range []struct {
+		prefix string
+		all    []Migration
+		want   int
+	}{
+		{"007", []Migration{{Name: "001_create.sql"}, {Name: "007" + name}, {Name: "008_after.sql"}}, 1},
+		{"041", []Migration{{Name: "040_unrelated.sql"}, {Name: "041" + name}, {Name: "042_after.sql"}}, 1},
+		{"123", []Migration{{Name: "122_before.sql"}, {Name: "040_other.sql"}, {Name: "123" + name}}, 2},
+	} {
+		if got := dependencyInventoryMigration(t, tc.all); got != tc.want {
+			t.Errorf("prefix %s: found index %d, want %d", tc.prefix, got, tc.want)
 		}
 	}
 }

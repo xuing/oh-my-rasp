@@ -1821,7 +1821,7 @@ type DependencySummary struct {
 
 // DependencyVulnerability defines model for DependencyVulnerability.
 type DependencyVulnerability struct {
-	Cvss           *float32                        `json:"cvss,omitempty"`
+	Cvss           *float64                        `json:"cvss,omitempty"`
 	FixedVersion   *string                         `json:"fixed_version,omitempty"`
 	Id             string                          `json:"id"`
 	KnownExploited *bool                           `json:"known_exploited,omitempty"`

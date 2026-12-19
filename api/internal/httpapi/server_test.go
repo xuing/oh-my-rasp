@@ -332,8 +332,8 @@ func TestAgentReportRoutesDecodeAuthenticateAndStore(t *testing.T) {
 	if len(arrayValue(t, dependency, "licenses")) != 1 || len(arrayValue(t, dependency, "vulnerabilities")) != 1 {
 		t.Fatalf("expected dependency metadata in response: %#v", dependency)
 	}
-	summary, err := client.store.DependencySummary(ctx)
-	if err != nil || summary.DependencyCount != 1 || summary.VulnerableDependencyCount != 1 || summary.KnownExploitedCount != 1 || summary.DependenciesByEcosystem["maven"] != 1 || summary.VulnerabilitiesBySeverity["critical"] != 1 {
+	summary, err := client.store.DependencySummary(ctx, control.DependencyQuery{})
+	if err != nil || summary.DependencyCount != 1 || summary.VulnerableCount != 1 || summary.KnownExploitedCount != 1 || len(summary.ByEcosystem) != 1 || summary.ByEcosystem[0].Ecosystem != "maven" || summary.BySeverity["critical"] != 1 {
 		t.Fatalf("expected the reported dependency to be stored, got %#v (%v)", summary, err)
 	}
 
@@ -369,8 +369,8 @@ func TestAgentReportRoutesDecodeAuthenticateAndStore(t *testing.T) {
 	if baseline["check_id"] != "jvm.security_manager" || baseline["status"] != "warning" {
 		t.Fatalf("unexpected baseline finding response: %#v", baseline)
 	}
-	findings, err := client.store.ListBaselineFindings(ctx, control.BaselineFindingQuery{AgentID: agentID})
-	if err != nil || len(findings) != 1 || findings[0].Category != "runtime" {
+	findings, err := client.store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: "app_default"})
+	if err != nil || len(findings.Items) != 1 || findings.Items[0].Category != "runtime" || findings.Items[0].AgentID != agentID {
 		t.Fatalf("expected the reported baseline finding to be stored, got %#v (%v)", findings, err)
 	}
 	for _, eventType := range []string{"hook", "performance", "crash"} {
