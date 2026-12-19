@@ -52,7 +52,6 @@ type EventAnalytics interface {
 	IngestEvent(ctx context.Context, event control.SecurityEvent) error
 	IngestDependency(ctx context.Context, dep control.Dependency, environmentID string) error
 	ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error)
-	EventOverview(ctx context.Context) (control.EventOverview, error)
 	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
 }
 

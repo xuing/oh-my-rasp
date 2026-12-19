@@ -35,10 +35,6 @@ func (c *captureAnalytics) ListEvents(context.Context, control.SecurityEventQuer
 	return nil, nil
 }
 
-func (c *captureAnalytics) EventOverview(context.Context) (control.EventOverview, error) {
-	return control.EventOverview{}, nil
-}
-
 func (c *captureAnalytics) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	return control.ObservabilityReport{}, nil
 }

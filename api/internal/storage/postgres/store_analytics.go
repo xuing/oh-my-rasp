@@ -4,138 +4,183 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func (s *Store) Overview(ctx context.Context, queries ...control.OverviewQuery) (control.Overview, error) {
-	query := control.NormalizeOverviewQuery(first(queries))
-	overview := control.Overview{
-		EventsByType:       map[string]int{},
-		EventsBySeverity:   map[string]int{},
-		AttackTrend:        []control.TrendPoint{},
-		AttacksByHook:      map[string]int{},
-		AttacksByAlgorithm: map[string]int{},
-		AttacksByUserAgent: map[string]int{},
-	}
-	appFilters, applicationArgs := query.Scope.PostgreSQL("id", []string{"organization_id = $1", "deleted_at IS NULL"}, []any{s.organizationID})
-	applicationWhere := "WHERE " + strings.Join(appFilters, " AND ")
+// rawGroupLimit bounds the distinct raw hook and algorithm spellings read
+// before they merge into canonical names, so a flood of invented names cannot
+// make the overview unbounded.
+const rawGroupLimit = 500
+
+// Overview counts events in the outbox, the system of record, so a new event
+// shows at once and the numbers do not depend on analytics storage. The recycle
+// bin is counted: analytics hide only purged events.
+func (s *Store) Overview(ctx context.Context, query control.OverviewQuery) (control.Overview, error) {
+	window := query.Window
+	tally := control.NewOverviewTally(window)
+	filters, args := query.Scope.PostgreSQL("application_id", nil, nil)
 	if query.ApplicationID != "" {
-		applicationArgs = append(applicationArgs, query.ApplicationID)
-		applicationWhere += fmt.Sprintf(" AND id = $%d", len(applicationArgs))
+		args = append(args, query.ApplicationID)
+		filters = append(filters, fmt.Sprintf("application_id = $%d", len(args)))
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM applications `+applicationWhere, applicationArgs...).Scan(&overview.ApplicationCount); err != nil {
-		return control.Overview{}, err
+	if query.EnvironmentID != "" {
+		args = append(args, query.EnvironmentID)
+		filters = append(filters, fmt.Sprintf("environment_id = $%d", len(args)))
 	}
-	scopeWhere, scopeArgs := overviewScopeWhere(query)
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+scopeWhere, scopeArgs...).Scan(&overview.AgentCount); err != nil {
-		return control.Overview{}, err
+	scoped := func(extra ...string) string {
+		return " WHERE " + strings.Join(append(append([]string{}, filters...), extra...), " AND ")
 	}
-	onlineCutoff := s.now().UTC().Add(-s.offlineTTL())
-	onlineArgs := append(append([]any(nil), scopeArgs...), onlineCutoff)
-	onlineCondition := fmt.Sprintf("LOWER(status) = 'online' AND last_seen_at >= $%d", len(onlineArgs))
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+whereClauseWith(scopeWhere, onlineCondition), onlineArgs...).Scan(&overview.OnlineAgents); err != nil {
-		return control.Overview{}, err
-	}
-	activeEventWhere := whereClauseWith(scopeWhere, "deleted_at IS NULL")
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox`+activeEventWhere, scopeArgs...).Scan(&overview.EventCount); err != nil {
-		return control.Overview{}, err
-	}
-	if err := scanCounts(ctx, s.db, `SELECT type, COUNT(*) FROM event_ingest_outbox`+activeEventWhere+` GROUP BY type`, overview.EventsByType, scopeArgs...); err != nil {
-		return control.Overview{}, err
-	}
-	if err := scanCounts(ctx, s.db, `SELECT severity, COUNT(*) FROM event_ingest_outbox`+activeEventWhere+` GROUP BY severity`, overview.EventsBySeverity, scopeArgs...); err != nil {
-		return control.Overview{}, err
-	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox`+whereClauseWith(activeEventWhere, "type = 'crash'"), scopeArgs...).Scan(&overview.CrashCount); err != nil {
-		return control.Overview{}, err
-	}
-	attackTrend, err := scanTrendPoints(ctx, s.db, `
-		SELECT date_trunc('day', occurred_at) AS bucket_start, COUNT(*)
-		FROM event_ingest_outbox
-	`+whereClauseWith(activeEventWhere, "type = 'attack'")+`
-		GROUP BY bucket_start
-		ORDER BY bucket_start ASC
-	`, scopeArgs...)
+	argsFrom := func(bounds ...any) []any { return append(append([]any{}, args...), bounds...) }
+	next := len(args)
+	from := fmt.Sprintf("occurred_at >= $%d AND occurred_at < $%d", next+1, next+2)
+
+	// Attacks of the window and of the one before, per bucket and action.
+	step := int64(window.Bucket.Width() / time.Second)
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / $%d::bigint) * $%d::bigint)::double precision),
+			lower(btrim(COALESCE(attributes->>'action', ''))), COUNT(*)
+		FROM event_ingest_outbox`, next+3, next+3)+scoped("type = 'attack'", from)+`
+		GROUP BY 1, 2`, argsFrom(window.Previous().From, window.To, step)...)
 	if err != nil {
 		return control.Overview{}, err
 	}
-	overview.AttackTrend = attackTrend
-	if err := scanCounts(ctx, s.db, `
-		SELECT hook, COUNT(*)
-		FROM event_ingest_outbox
-	`+whereClauseWith(activeEventWhere, "type = 'attack' AND hook <> ''")+`
-		GROUP BY hook
-		ORDER BY COUNT(*) DESC, hook ASC
-		LIMIT 10
-	`, overview.AttacksByHook, scopeArgs...); err != nil {
-		return control.Overview{}, err
-	}
-	if err := scanCounts(ctx, s.db, `
-		SELECT algorithm, COUNT(*)
-		FROM event_ingest_outbox
-	`+whereClauseWith(activeEventWhere, "type = 'attack' AND algorithm <> ''")+`
-		GROUP BY algorithm
-		ORDER BY COUNT(*) DESC, algorithm ASC
-		LIMIT 10
-	`, overview.AttacksByAlgorithm, scopeArgs...); err != nil {
-		return control.Overview{}, err
-	}
-	if err := scanCounts(ctx, s.db, `
-		SELECT user_agent, COUNT(*)
-		FROM (
-			SELECT COALESCE(
-				NULLIF(attributes->>'user_agent', ''),
-				NULLIF(attributes->>'userAgent', ''),
-				NULLIF(attributes->>'User-Agent', ''),
-				NULLIF(attributes->>'user-agent', ''),
-				NULLIF(attributes#>>'{request,user_agent}', ''),
-				NULLIF(attributes#>>'{request,userAgent}', ''),
-				NULLIF(attributes#>>'{request,headers,User-Agent}', ''),
-				NULLIF(attributes#>>'{request,headers,user-agent}', ''),
-				NULLIF(attributes#>>'{headers,User-Agent}', ''),
-				NULLIF(attributes#>>'{headers,user-agent}', ''),
-				'unknown'
-			) AS user_agent
-			FROM event_ingest_outbox
-	`+whereClauseWith(activeEventWhere, "type = 'attack'")+`
-		) AS user_agents
-		GROUP BY user_agent
-		ORDER BY COUNT(*) DESC, user_agent ASC
-		LIMIT 10
-	`, overview.AttacksByUserAgent, scopeArgs...); err != nil {
-		return control.Overview{}, err
-	}
-	if s.analytics != nil && query.Scope == nil && query.ApplicationID == "" && query.EnvironmentID == "" {
-		var deletedCount int
-		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox WHERE deleted_at IS NOT NULL`).Scan(&deletedCount); err != nil {
+	for rows.Next() {
+		var bucket time.Time
+		var action string
+		var count int
+		if err := rows.Scan(&bucket, &action, &count); err != nil {
+			rows.Close()
 			return control.Overview{}, err
 		}
-		if deletedCount == 0 {
-			eventOverview, err := s.analytics.EventOverview(ctx)
-			if err == nil {
-				overview.EventCount = eventOverview.EventCount
-				overview.EventsByType = eventOverview.EventsByType
-				overview.EventsBySeverity = eventOverview.EventsBySeverity
+		tally.AddAttack(bucket.UTC(), action, count)
+	}
+	if err := closeRows(rows); err != nil {
+		return control.Overview{}, err
+	}
+
+	inWindow := argsFrom(window.From, window.To)
+	rankings := []struct {
+		column string
+		add    func(string, int)
+	}{
+		{"lower(btrim(severity))", tally.AddSeverity},
+		{"hook", tally.AddHook},
+		{"algorithm", tally.AddAlgorithm},
+	}
+	for _, ranking := range rankings {
+		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
+			SELECT %s AS name, COUNT(*)
+			FROM event_ingest_outbox`, ranking.column)+scoped("type = 'attack'", from)+fmt.Sprintf(`
+			GROUP BY name ORDER BY COUNT(*) DESC, name ASC LIMIT %d`, rawGroupLimit), inWindow...)
+		if err != nil {
+			return control.Overview{}, err
+		}
+		for rows.Next() {
+			var name string
+			var count int
+			if err := rows.Scan(&name, &count); err != nil {
+				rows.Close()
+				return control.Overview{}, err
 			}
+			ranking.add(name, count)
+		}
+		if err := closeRows(rows); err != nil {
+			return control.Overview{}, err
 		}
 	}
-	return overview, nil
+
+	var errorCount int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox`+scoped("type = 'error'", from), inWindow...).Scan(&errorCount); err != nil {
+		return control.Overview{}, err
+	}
+	tally.AddErrors(errorCount)
+	return tally.Overview(), nil
 }
 
+func closeRows(rows interface {
+	Close() error
+	Err() error
+}) error {
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	return rows.Close()
+}
+
+// EventTotals counts the caller's applications and every event that is not
+// purged, by type and by severity.
+func (s *Store) EventTotals(ctx context.Context, scope tenancy.Scope) (control.EventTotals, error) {
+	totals := control.EventTotals{ByType: map[string]int{}, BySeverity: map[string]int{}}
+	appFilters, appArgs := scope.PostgreSQL("id", []string{"organization_id = $1", "deleted_at IS NULL"}, []any{s.organizationID})
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM applications WHERE `+strings.Join(appFilters, " AND "), appArgs...).Scan(&totals.ApplicationCount); err != nil {
+		return control.EventTotals{}, err
+	}
+	filters, args := scope.PostgreSQL("application_id", nil, nil)
+	where := ""
+	if len(filters) > 0 {
+		where = " WHERE " + strings.Join(filters, " AND ")
+	}
+	if err := scanCounts(ctx, s.db, `SELECT type, COUNT(*) FROM event_ingest_outbox`+where+` GROUP BY type`, totals.ByType, args...); err != nil {
+		return control.EventTotals{}, err
+	}
+	if err := scanCounts(ctx, s.db, `SELECT severity, COUNT(*) FROM event_ingest_outbox`+where+` GROUP BY severity`, totals.BySeverity, args...); err != nil {
+		return control.EventTotals{}, err
+	}
+	return totals, nil
+}
+
+// Observability reads runtime cost from analytics storage. Without it, or when
+// a read fails, the affected datasets say they are unavailable rather than
+// empty.
 func (s *Store) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	if s.analytics != nil {
-		report, err := s.analytics.Observability(ctx, query)
-		if err == nil {
-			return report, nil
+	if s.analytics == nil {
+		return control.NewObservabilityReport(), nil
+	}
+	report, err := s.analytics.Observability(ctx, query)
+	if err != nil {
+		return control.ObservabilityReport{}, err
+	}
+	if err := s.namePolicies(ctx, report.RuleOverhead.Items); err != nil {
+		return control.ObservabilityReport{}, err
+	}
+	return report, nil
+}
+
+// namePolicies sets the name of every policy that rule overhead is attributed to.
+func (s *Store) namePolicies(ctx context.Context, items []control.RuleOverhead) error {
+	var ids []string
+	for _, item := range items {
+		if item.PolicyID != "" {
+			ids = append(ids, item.PolicyID)
 		}
 	}
-	return control.ObservabilityReport{
-		RuleOverhead:      []control.RuleOverhead{},
-		HookLatency:       []control.HookLatency{},
-		AgentOverhead:     []control.AgentOverhead{},
-		PolicyPerformance: []control.PolicyPerformance{},
-	}, nil
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name FROM policies WHERE organization_id = $1 AND id = ANY($2::text[])`, s.organizationID, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		names[id] = name
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].PolicyName = names[items[i].PolicyID]
+	}
+	return nil
 }
 
 // RecordRuleOverhead writes per-rule timing rollups directly to ClickHouse
@@ -150,38 +195,4 @@ func (s *Store) RecordRuleOverhead(ctx context.Context, samples []control.RuleOv
 		return nil
 	}
 	return recorder.RecordRuleOverheads(ctx, samples)
-}
-
-func overviewScopeWhere(query control.OverviewQuery) (string, []any) {
-	clauses, args := query.Scope.PostgreSQL("application_id", nil, nil)
-	if query.ApplicationID != "" {
-		args = append(args, query.ApplicationID)
-		clauses = append(clauses, fmt.Sprintf("application_id = $%d", len(args)))
-	}
-	if query.EnvironmentID != "" {
-		args = append(args, query.EnvironmentID)
-		clauses = append(clauses, fmt.Sprintf("environment_id = $%d", len(args)))
-	}
-	if len(clauses) == 0 {
-		return "", args
-	}
-	return " WHERE " + strings.Join(clauses, " AND "), args
-}
-
-func scanTrendPoints(ctx context.Context, q queryer, query string, args ...any) ([]control.TrendPoint, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	points := []control.TrendPoint{}
-	for rows.Next() {
-		var point control.TrendPoint
-		if err := rows.Scan(&point.BucketStart, &point.Count); err != nil {
-			return nil, err
-		}
-		point.BucketStart = point.BucketStart.UTC()
-		points = append(points, point)
-	}
-	return points, rows.Err()
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 type Store interface {
@@ -48,7 +50,8 @@ type Store interface {
 	ListDependencies(ctx context.Context, query DependencyQuery) ([]Dependency, error)
 	DependencySummary(ctx context.Context, queries ...DependencyQuery) (DependencySummary, error)
 	ListBaselineFindings(ctx context.Context, query BaselineFindingQuery) ([]BaselineFinding, error)
-	Overview(ctx context.Context, queries ...OverviewQuery) (Overview, error)
+	Overview(ctx context.Context, query OverviewQuery) (Overview, error)
+	EventTotals(ctx context.Context, scope tenancy.Scope) (EventTotals, error)
 	Observability(ctx context.Context, query ObservabilityQuery) (ObservabilityReport, error)
 	ListSystemSettings(ctx context.Context) ([]SystemSetting, error)
 	UpsertSystemSetting(ctx context.Context, actorID string, setting SystemSetting) (SystemSetting, error)
@@ -89,6 +92,8 @@ type MemoryStore struct {
 	alertRules          map[string]AlertRule
 	alertDeliveries     map[string]AlertDelivery
 	auditLogs           []AuditLog
+
+	analyticsState
 }
 
 type MemorySeed struct {

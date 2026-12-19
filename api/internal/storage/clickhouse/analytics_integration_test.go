@@ -181,46 +181,84 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 			t.Fatalf("scoped ID lookup: %v %v", rows, err)
 		}
 	}
-	overview, err := analytics.EventOverview(ctx)
-	if err != nil {
-		t.Fatalf("overview: %v", err)
-	}
-	if overview.EventCount < len(events) || overview.EventsByType["performance"] < 1 || overview.EventsBySeverity["critical"] < 1 {
-		t.Fatalf("unexpected overview: %#v", overview)
-	}
 	assertTableHasID(t, ctx, db, "hook_events", events[1].ID)
 	assertTableHasID(t, ctx, db, "performance_events", events[2].ID)
 	assertTableHasID(t, ctx, db, "crash_events", events[3].ID)
 	assertTableHasID(t, ctx, db, "dependency_observations", fmt.Sprintf("dep_ch_%d", suffix))
 	assertDependencyObservationMetadata(t, ctx, db, fmt.Sprintf("dep_ch_%d", suffix))
 
-	overhead, err := analytics.RuleOverhead(ctx, appID, policyID)
-	if err != nil {
-		t.Fatalf("rule overhead: %v", err)
-	}
-	if len(overhead) != 1 || overhead[0].RuleID != "rul_sql" || overhead[0].AverageLatencyUS != 42.5 || overhead[0].MaxLatencyUS != 900 {
-		t.Fatalf("unexpected overhead: %#v", overhead)
-	}
-
-	report, err := analytics.Observability(ctx, control.ObservabilityQuery{
-		ApplicationID: appID,
-		PolicyID:      policyID,
-	})
+	window := control.ObservabilityQuery{ApplicationID: appID, EnvironmentID: envID, From: now().Add(-time.Hour), To: now().Add(time.Hour)}
+	report, err := analytics.Observability(ctx, window)
 	if err != nil {
 		t.Fatalf("observability: %v", err)
 	}
-	if len(report.RuleOverhead) != 1 || report.RuleOverhead[0].RuleID != "rul_sql" {
-		t.Fatalf("unexpected rule observability: %#v", report.RuleOverhead)
+	if !report.RuleOverhead.Available || !report.DetectionLatency.Available || !report.AgentOverhead.Available || !report.PolicyPerformance.Available {
+		t.Fatalf("expected every dataset available: %#v", report)
 	}
-	if len(report.HookLatency) != 1 || report.HookLatency[0].Hook != "command" || report.HookLatency[0].P50LatencyUS != 731 || report.HookLatency[0].P95LatencyUS != 731 {
-		t.Fatalf("unexpected hook observability: %#v", report.HookLatency)
+	overhead := report.RuleOverhead.Items
+	if len(overhead) != 1 || overhead[0].Algorithm != "rul_sql" || overhead[0].PolicyID != policyID || overhead[0].PolicyVersion != 3 ||
+		overhead[0].Executions != 1000 || overhead[0].Blocked != 12 || overhead[0].AverageLatencyUS != 42.5 || overhead[0].MaxLatencyUS != 900 {
+		t.Fatalf("unexpected rule overhead: %#v", overhead)
 	}
-	if len(report.AgentOverhead) != 1 || report.AgentOverhead[0].AgentID != agentID || report.AgentOverhead[0].HookLatencyP95US != 240 {
-		t.Fatalf("unexpected agent observability: %#v", report.AgentOverhead)
+	latency := report.DetectionLatency.Items
+	if len(latency) != 1 || latency[0].Hook != "command" || latency[0].Samples != 1 || latency[0].P50LatencyUS != 731 || latency[0].P95LatencyUS != 731 {
+		t.Fatalf("unexpected detection latency: %#v", latency)
 	}
-	if len(report.PolicyPerformance) != 1 || report.PolicyPerformance[0].PolicyID != policyID || report.PolicyPerformance[0].RuleEvalP95US != 120 {
-		t.Fatalf("unexpected policy observability: %#v", report.PolicyPerformance)
+	if items := report.AgentOverhead.Items; len(items) != 1 || items[0].AgentID != agentID || items[0].HookLatencyP95US != 240 {
+		t.Fatalf("unexpected agent overhead: %#v", items)
 	}
+	if items := report.PolicyPerformance.Items; len(items) != 1 || items[0].PolicyID != policyID || items[0].RuleEvalP95US != 120 {
+		t.Fatalf("unexpected policy performance: %#v", items)
+	}
+
+	// The window is [from, to) and the environment filter reaches every dataset.
+	for name, narrowed := range map[string]control.ObservabilityQuery{
+		"window ends before the samples": {ApplicationID: appID, From: now().Add(-2 * time.Hour), To: now()},
+		"window starts after the events": {ApplicationID: appID, From: now().Add(10 * time.Second), To: now().Add(time.Hour)},
+		"another environment":            {ApplicationID: appID, EnvironmentID: "env_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
+		"another application":            {ApplicationID: appID + "_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
+	} {
+		empty, err := analytics.Observability(ctx, narrowed)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := len(empty.RuleOverhead.Items) + len(empty.DetectionLatency.Items) + len(empty.AgentOverhead.Items) + len(empty.PolicyPerformance.Items); got != 0 {
+			t.Fatalf("%s: expected no rows, got %#v", name, empty)
+		}
+		if !empty.RuleOverhead.Available || !empty.AgentOverhead.Available {
+			t.Fatalf("%s: an empty window is still available: %#v", name, empty)
+		}
+	}
+	// Samples that start exactly at "to" are outside the window.
+	if exclusive, err := analytics.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID, From: now().Add(-time.Hour), To: now()}); err != nil || len(exclusive.RuleOverhead.Items) != 0 {
+		t.Fatalf("a sample at the exclusive end counted: %#v %v", exclusive.RuleOverhead.Items, err)
+	}
+	// Scope applies without an application filter.
+	if scoped, err := analytics.Observability(ctx, control.ObservabilityQuery{Scope: []string{"app_unrelated"}, From: now().Add(-time.Hour), To: now().Add(time.Hour)}); err != nil || len(scoped.RuleOverhead.Items)+len(scoped.DetectionLatency.Items) != 0 {
+		t.Fatalf("scoped query leaked rows: %#v %v", scoped, err)
+	}
+
+	// A failing source makes its dataset unavailable, not empty.
+	broken := NewAnalytics(brokenDB(t), now)
+	down, err := broken.Observability(ctx, window)
+	if err != nil {
+		t.Fatalf("broken observability: %v", err)
+	}
+	if down.RuleOverhead.Available || down.DetectionLatency.Available || down.AgentOverhead.Available || down.PolicyPerformance.Available ||
+		down.RuleOverhead.Items == nil || down.MaxAgentCPUOverheadPCT != nil {
+		t.Fatalf("expected every dataset unavailable with empty items: %#v", down)
+	}
+}
+
+// brokenDB is a ClickHouse connection whose queries all fail.
+func brokenDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("clickhouse", "clickhouse://nobody:nothing@127.0.0.1:1?dial_timeout=1s")
+	if err != nil {
+		t.Fatalf("open broken clickhouse: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
 func containsEvent(events []control.SecurityEvent, id string) bool {

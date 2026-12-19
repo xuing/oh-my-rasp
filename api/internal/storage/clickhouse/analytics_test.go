@@ -347,8 +347,8 @@ func TestRecordRuleOverheadsAndWeightedAverageQuery(t *testing.T) {
 		t.Fatalf("expected 2 rows in batch, got %d", chDriver.stmtExecs[chDriver.prepared[0]])
 	}
 
-	if _, err := analytics.RuleOverhead(context.Background(), "app_1", "pol_1"); err != nil {
-		t.Fatalf("RuleOverhead query: %v", err)
+	if _, err := analytics.ruleOverhead(context.Background(), control.ObservabilityQuery{ApplicationID: "app_1"}); err != nil {
+		t.Fatalf("rule overhead query: %v", err)
 	}
 	if len(chDriver.queries) != 1 {
 		t.Fatalf("expected 1 read query, got %d", len(chDriver.queries))

@@ -128,11 +128,11 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 		renderAgentMetrics(b, agents)
 	}
 
-	overview, err := store.Overview(ctx, control.OverviewQuery{Scope: scope})
+	totals, err := store.EventTotals(ctx, scope)
 	if err != nil {
 		scrapeErrors["overview"] = 1
 	} else {
-		renderOverviewMetrics(b, overview)
+		renderEventTotalMetrics(b, totals)
 	}
 
 	latestByType, err := store.EventFreshness(ctx)
@@ -250,15 +250,15 @@ func canonicalMetricAgentStatus(raw string) string {
 	}
 }
 
-func renderOverviewMetrics(b *strings.Builder, overview control.Overview) {
+func renderEventTotalMetrics(b *strings.Builder, totals control.EventTotals) {
 	writeMetricHeader(b, "ohmyrasp_applications_total", "Application count", "gauge")
 	writeMetricHeader(b, "ohmyrasp_events_total", "Security events accepted by type and severity", "counter")
-	writeMetric(b, "ohmyrasp_applications_total", nil, float64(overview.ApplicationCount))
-	for _, eventType := range sortedKeys(overview.EventsByType) {
-		writeMetric(b, "ohmyrasp_events_total", labels{"type": eventType, "severity": ""}, float64(overview.EventsByType[eventType]))
+	writeMetric(b, "ohmyrasp_applications_total", nil, float64(totals.ApplicationCount))
+	for _, eventType := range sortedKeys(totals.ByType) {
+		writeMetric(b, "ohmyrasp_events_total", labels{"type": eventType, "severity": ""}, float64(totals.ByType[eventType]))
 	}
-	for _, severity := range sortedKeys(overview.EventsBySeverity) {
-		writeMetric(b, "ohmyrasp_events_total", labels{"type": "", "severity": severity}, float64(overview.EventsBySeverity[severity]))
+	for _, severity := range sortedKeys(totals.BySeverity) {
+		writeMetric(b, "ohmyrasp_events_total", labels{"type": "", "severity": severity}, float64(totals.BySeverity[severity]))
 	}
 }
 
@@ -283,10 +283,10 @@ func renderObservabilityMetrics(b *strings.Builder, report control.Observability
 	writeMetricHeader(b, "ohmyrasp_hook_latency_p95_seconds", "Hook latency p95 by hook", "gauge")
 	writeMetricHeader(b, "ohmyrasp_rule_eval_latency_p95_seconds", "Policy rule evaluation latency p95 by policy version", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agent_cpu_overhead_percent", "Max reported Agent CPU overhead percent", "gauge")
-	for _, item := range report.HookLatency {
+	for _, item := range report.DetectionLatency.Items {
 		writeMetric(b, "ohmyrasp_hook_latency_p95_seconds", labels{"hook": item.Hook}, microsecondsToSeconds(item.P95LatencyUS))
 	}
-	for _, item := range report.PolicyPerformance {
+	for _, item := range report.PolicyPerformance.Items {
 		writeMetric(b, "ohmyrasp_rule_eval_latency_p95_seconds", labels{
 			"policy_id":      item.PolicyID,
 			"policy_version": strconv.Itoa(item.PolicyVersion),
@@ -294,9 +294,9 @@ func renderObservabilityMetrics(b *strings.Builder, report control.Observability
 	}
 	if report.MaxAgentCPUOverheadPCT != nil {
 		writeMetric(b, "ohmyrasp_agent_cpu_overhead_percent", nil, *report.MaxAgentCPUOverheadPCT)
-	} else if len(report.AgentOverhead) > 0 {
-		maxCPU := report.AgentOverhead[0].CPUOverheadPCT
-		for _, item := range report.AgentOverhead[1:] {
+	} else if len(report.AgentOverhead.Items) > 0 {
+		maxCPU := report.AgentOverhead.Items[0].CPUOverheadPCT
+		for _, item := range report.AgentOverhead.Items[1:] {
 			if item.CPUOverheadPCT > maxCPU {
 				maxCPU = item.CPUOverheadPCT
 			}
