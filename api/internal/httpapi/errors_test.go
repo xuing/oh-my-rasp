@@ -157,13 +157,15 @@ func TestRequestBodyDecodeErrorsNameTheMember(t *testing.T) {
 		want   map[string]any
 	}{
 		{"string", http.MethodPost, "/api/v1/applications", `{"name":5}`, typeError("/name", "must be a string")},
-		{"nested array member", http.MethodPost, "/api/v1/policies/validate", `{"rules":[{"name":"a","hook":"sql","algorithm":"x","action":"block"},{"hook":5}]}`, typeError("/rules/1/hook", "must be a string")},
-		{"integer", http.MethodPost, "/api/v1/policy-assignments", `{"version":"two"}`, typeError("/version", "must be an integer")},
+		{"nested array member", http.MethodPost, "/api/v1/policies/validate", `{"rules":[{"name":"a","hook":"sql","expression":"true"},{"name":"b","hook":5,"expression":"true"}]}`, typeError("/rules/1/hook", "must be a string")},
+		{"integer", http.MethodPost, "/api/v1/policy-assignments", `{"action":"assign","scope":{"kind":"organization"},"expected_revision":0,"version":"two"}`, typeError("/version", "must be an integer")},
 		{"boolean", http.MethodPatch, "/api/v1/alert-rules/alr_missing", `{"enabled":"yes"}`, typeError("/enabled", "must be true or false")},
-		{"array", http.MethodPost, "/api/v1/users", `{"roles":"admin"}`, typeError("/roles", "must be an array")},
+		{"array", http.MethodPost, "/api/v1/users", `{"email":"a@example.test","name":"N","password":"long-enough","roles":"admin","access":{"mode":"all","application_ids":[]}}`, typeError("/roles", "must be an array")},
 		{"whole body", http.MethodPost, "/api/v1/applications", `[1]`, typeError("", "must be an object")},
-		{"member decoder", http.MethodPost, "/api/v1/users", `{"email":"not-an-email","name":"N","password":"long-enough","roles":["viewer"]}`,
-			map[string]any{"error": "invalid_request", "message": "Request body contains a value in the wrong format."}},
+		{"a format the binder parses", http.MethodPost, "/api/v1/users", `{"email":"not-an-email","name":"N","password":"long-enough","roles":["viewer"],"access":{"mode":"all","application_ids":[]}}`,
+			map[string]any{"error": "invalid_request", "message": "email must be an email address.", "fields": []any{
+				map[string]any{"path": "/email", "code": "invalid_format", "message": "must be an email address"},
+			}}},
 		{"empty body", http.MethodPost, "/api/v1/applications", ``, map[string]any{"error": "invalid_json", "message": "Request body is required."}},
 		{"truncated", http.MethodPost, "/api/v1/applications", `{"name":"a"`, map[string]any{"error": "invalid_json", "message": "Request body is not valid JSON."}},
 		{"syntax", http.MethodPost, "/api/v1/applications", `{"name" "a"}`, map[string]any{"error": "invalid_json", "message": "Request body is not valid JSON."}},
@@ -199,10 +201,12 @@ func TestConsoleErrorResponsesUseTheSharedEnvelope(t *testing.T) {
 	}
 }
 
-// Every failed sign-in gets the same answer, including an empty or malformed
-// email, after exactly one password comparison, against the dummy hash when
+// Every failed sign-in with an email the contract allows gets the same
+// answer after exactly one password comparison, against the dummy hash when
 // no enabled account has the email, so neither the answer nor the work tells
-// which emails exist.
+// which emails exist. An email the contract refuses (an empty one) or no
+// store can hold (NUL, bytes that are not UTF-8) is refused at /email before
+// anything is looked up, the same way whichever account it would name.
 func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	checks := &storetest.PasswordChecks{}
 	store := testMemoryStore(time.Now).WithPasswordCheck(checks.Check)
@@ -215,23 +219,37 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	checks.Take()
 	want := map[string]any{"error": "invalid_credentials", "message": "Email or password is incorrect."}
 	for _, tc := range []struct {
-		body  string
-		dummy bool
+		credentials map[string]any
+		dummy       bool
 	}{
-		{`{"email":"nobody@example.test","password":"change-me"}`, true},
-		{`{"email":"admin@ohmyrasp.local","password":"not-the-password"}`, false},
-		{`{"email":"leaver@example.test","password":"` + testUserPassword + `"}`, true},
-		{`{"email":"","password":"change-me"}`, true},
-		{`{"email":"not an email","password":"change-me"}`, true},
-		{`{"email":"admin@ohmyrasp.local\u0000","password":"change-me"}`, true},
-		{`{"email":"admin@ohmyrasp.local\u001b","password":"change-me"}`, true},
-		{`{"email":"admin@ohmyrasp.local\ufffd","password":"change-me"}`, true},
-		// Invalid UTF-8 reaches the store as U+FFFD, which names no account.
-		{"{\"email\":\"admin@ohmyrasp.local\xff\",\"password\":\"change-me\"}", true},
+		{map[string]any{"email": "nobody@example.test", "password": "change-me"}, true},
+		{map[string]any{"email": "admin@ohmyrasp.local", "password": "not-the-password"}, false},
+		{map[string]any{"email": "leaver@example.test", "password": testUserPassword}, true},
+		{map[string]any{"email": "not an email", "password": "change-me"}, true},
+		{map[string]any{"email": "admin@ohmyrasp.local\u001b", "password": "change-me"}, true},
+		{map[string]any{"email": "admin@ohmyrasp.local\ufffd", "password": "change-me"}, true},
 	} {
-		assertErrorBody(t, client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, tc.body), http.StatusUnauthorized, want)
+		assertErrorBody(t, client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, tc.credentials), http.StatusUnauthorized, want)
 		if hashes := checks.Take(); len(hashes) != 1 || (hashes[0] == control.DummyPasswordHash) != tc.dummy {
-			t.Errorf("sign-in with %q: expected one comparison (against the dummy hash: %v), got %d", tc.body, tc.dummy, len(hashes))
+			t.Errorf("sign-in with %#v: expected one comparison (against the dummy hash: %v), got %d", tc.credentials, tc.dummy, len(hashes))
+		}
+	}
+	unstorable := map[string]any{"error": "invalid_request", "message": "email must be UTF-8 text without NUL characters.", "fields": []any{
+		map[string]any{"path": "/email", "code": "invalid_format", "message": "must be UTF-8 text without NUL characters"},
+	}}
+	for _, tc := range []struct {
+		body string
+		want map[string]any
+	}{
+		{`{"email":"","password":"change-me"}`, map[string]any{"error": "invalid_request", "message": "email must be at least 1 character.", "fields": []any{
+			map[string]any{"path": "/email", "code": "too_short", "message": "must be at least 1 character"},
+		}}},
+		{`{"email":"admin@ohmyrasp.local\u0000","password":"change-me"}`, unstorable},
+		{"{\"email\":\"admin@ohmyrasp.local\xff\",\"password\":\"change-me\"}", unstorable},
+	} {
+		assertErrorBody(t, client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, tc.body), http.StatusBadRequest, tc.want)
+		if hashes := checks.Take(); len(hashes) != 0 {
+			t.Errorf("sign-in with %q: expected no comparison, got %d", tc.body, len(hashes))
 		}
 	}
 }

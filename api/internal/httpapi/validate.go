@@ -1,0 +1,274 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/go-chi/chi/v5"
+	openapi_types "github.com/oapi-codegen/runtime/types"
+	"github.com/ohmyrasp/control-plane/internal/control"
+)
+
+// contractFormats checks each format the contract names the way the
+// generated binder parses it, so the edge accepts exactly the values the
+// handler can bind.
+var contractFormats = []openapi3.SchemaValidationOption{
+	openapi3.WithStringFormatValidator("date-time", openapi3.NewCallbackValidator(func(value string) error {
+		_, err := time.Parse(time.RFC3339, value)
+		return err
+	})),
+	openapi3.WithStringFormatValidator("email", openapi3.NewCallbackValidator(func(value string) error {
+		quoted, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		return new(openapi_types.Email).UnmarshalJSON(quoted)
+	})),
+	openapi3.WithStringFormatValidator("uri", openapi3.NewCallbackValidator(func(value string) error {
+		if parsed, err := url.Parse(value); err != nil || !parsed.IsAbs() {
+			return errors.New("not an absolute URL")
+		}
+		return nil
+	})),
+}
+
+// validateRequest checks a canonical console request against the contract
+// of its operation, every declared parameter and then the body, and reports
+// every member that breaks it, sorted by pointer. The contract is checked
+// with the schema engine OpenAPI 3.0 documents use: no request schema uses a
+// keyword only JSON Schema 2020-12 knows (TestRequestSchemasNeedNoJSONSchema2020),
+// and this engine reports each missing member at its own pointer. An error
+// that is not a verdict on the request, such as a pattern the engine cannot
+// compile, is returned as it is, a server fault.
+func validateRequest(r *http.Request, contract routeContract, query url.Values) error {
+	var fields []control.FieldError
+	input := &openapi3filter.RequestValidationInput{
+		Request:     r,
+		PathParams:  pathParameters(r),
+		QueryParams: query,
+		Options: &openapi3filter.Options{
+			MultiError:              true,
+			SkipSettingDefaults:     true,
+			SchemaValidationOptions: contractFormats,
+		},
+	}
+	for _, parameter := range contract.parameters {
+		err := openapi3filter.ValidateParameter(r.Context(), input, parameter.Value)
+		if err == nil {
+			continue
+		}
+		parameterFields, err := describeParameterViolation(parameter.Value, err)
+		if err != nil {
+			return err
+		}
+		fields = append(fields, parameterFields...)
+	}
+	if body, ok := r.Body.(*document); ok {
+		options := append([]openapi3.SchemaValidationOption{openapi3.VisitAsRequest(), openapi3.MultiErrors()}, contractFormats...)
+		if err := contract.body.VisitJSON(body.value, options...); err != nil {
+			if err := describeSchemaViolations(err, "", &fields); err != nil {
+				return err
+			}
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return control.ValidationError{Fields: sortedFields(fields)}
+}
+
+func pathParameters(r *http.Request) map[string]string {
+	route := chi.RouteContext(r.Context())
+	if route == nil {
+		return nil
+	}
+	parameters := make(map[string]string, len(route.URLParams.Keys))
+	for i, key := range route.URLParams.Keys {
+		parameters[key] = route.URLParams.Values[i]
+	}
+	return parameters
+}
+
+// describeParameterViolation explains why parameter breaks the contract, at
+// /<name>, in the words the binder's own errors use.
+func describeParameterViolation(parameter *openapi3.Parameter, err error) ([]control.FieldError, error) {
+	var refused *openapi3filter.RequestError
+	if !errors.As(err, &refused) {
+		return nil, err
+	}
+	pointer := "/" + jsonPointerEscaper.Replace(parameter.Name)
+	var malformed *openapi3filter.ParseError
+	switch {
+	case errors.Is(refused.Err, openapi3filter.ErrInvalidRequired):
+		return []control.FieldError{{Path: pointer, Code: control.FieldRequired, Message: "is required"}}, nil
+	case errors.Is(refused.Err, openapi3filter.ErrInvalidEmptyValue), errors.As(refused.Err, &malformed):
+		return []control.FieldError{{Path: pointer, Code: control.FieldInvalidType, Message: "must be " + typeName(parameter.Schema.Value)}}, nil
+	}
+	var fields []control.FieldError
+	if err := describeSchemaViolations(refused.Err, pointer, &fields); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
+// describeSchemaViolations adds to fields every member err, a schema
+// engine's verdict, says breaks the contract, each pointer under base. The
+// causes of a failed allOf are its own violations.
+func describeSchemaViolations(err error, base string, fields *[]control.FieldError) error {
+	switch violation := err.(type) {
+	case openapi3.MultiError:
+		for _, each := range violation {
+			if err := describeSchemaViolations(each, base, fields); err != nil {
+				return err
+			}
+		}
+		return nil
+	case *openapi3.SchemaError:
+		var causes openapi3.MultiError
+		if violation.Origin != nil && errors.As(violation.Origin, &causes) {
+			return describeSchemaViolations(causes, base, fields)
+		}
+		*fields = append(*fields, describeSchemaViolation(violation, base)...)
+		return nil
+	}
+	return err
+}
+
+// describeSchemaViolation maps one failed keyword to its field code: a
+// missing member is required; a value of the wrong type, null included, is
+// invalid_type; a length or count over or under its bound is too_long or
+// too_short; a number outside its bounds is out_of_range; a pattern or
+// format it does not match is invalid_format; a member the schema does not
+// allow is not_allowed; any other keyword, enum among them, is invalid.
+func describeSchemaViolation(violation *openapi3.SchemaError, base string) []control.FieldError {
+	pointer := base
+	for _, token := range violation.JSONPointer() {
+		pointer += "/" + jsonPointerEscaper.Replace(token)
+	}
+	schema := violation.Schema
+	refuse := func(code string, format string, args ...any) []control.FieldError {
+		return []control.FieldError{{Path: pointer, Code: code, Message: fmt.Sprintf(format, args...)}}
+	}
+	switch violation.SchemaField {
+	case "required":
+		return refuse(control.FieldRequired, "is required")
+	case "properties":
+		// A member additionalProperties: false refuses: the engine reports
+		// it at the object, so each member the schema does not name is.
+		object, _ := violation.Value.(map[string]any)
+		var fields []control.FieldError
+		for name := range object {
+			if _, named := schema.Properties[name]; !named {
+				fields = append(fields, control.FieldError{Path: pointer + "/" + jsonPointerEscaper.Replace(name), Code: control.FieldNotAllowed, Message: "is not allowed"})
+			}
+		}
+		return fields
+	}
+	if violation.Value == nil {
+		return refuse(control.FieldInvalidType, "must not be null")
+	}
+	switch violation.SchemaField {
+	case "type", "nullable":
+		return refuse(control.FieldInvalidType, "must be %s", typeName(schema))
+	case "minLength":
+		return refuse(control.FieldTooShort, "must be at least %s", count(schema.MinLength, "character"))
+	case "maxLength":
+		return refuse(control.FieldTooLong, "must be at most %s", count(*schema.MaxLength, "character"))
+	case "minItems":
+		return refuse(control.FieldTooShort, "must have at least %s", count(schema.MinItems, "item"))
+	case "maxItems":
+		return refuse(control.FieldTooLong, "must have at most %s", count(*schema.MaxItems, "item"))
+	case "minProperties":
+		return refuse(control.FieldTooShort, "must have at least %s", count(schema.MinProps, "member"))
+	case "maxProperties":
+		return refuse(control.FieldTooLong, "must have at most %s", count(*schema.MaxProps, "member"))
+	case "minimum":
+		return refuse(control.FieldOutOfRange, "must be at least %s", number(*schema.Min))
+	case "maximum":
+		return refuse(control.FieldOutOfRange, "must be at most %s", number(*schema.Max))
+	case "exclusiveMinimum":
+		return refuse(control.FieldOutOfRange, "must be greater than %s", number(exclusiveBound(schema.ExclusiveMin, schema.Min)))
+	case "exclusiveMaximum":
+		return refuse(control.FieldOutOfRange, "must be less than %s", number(exclusiveBound(schema.ExclusiveMax, schema.Max)))
+	case "pattern":
+		return refuse(control.FieldInvalidFormat, "is not in the expected format")
+	case "format":
+		return refuse(describeFormat(schema.Format, violation.Value))
+	case "enum":
+		allowed := make([]string, 0, len(schema.Enum))
+		for _, value := range schema.Enum {
+			encoded, _ := json.Marshal(value)
+			allowed = append(allowed, string(encoded))
+		}
+		return refuse(control.FieldInvalid, "must be one of %s", strings.Join(allowed, ", "))
+	case "uniqueItems":
+		return refuse(control.FieldInvalid, "must not repeat an item")
+	case "multipleOf":
+		return refuse(control.FieldInvalid, "must be a multiple of %s", number(*schema.MultipleOf))
+	}
+	return refuse(control.FieldInvalid, "is invalid")
+}
+
+func describeFormat(format string, value any) (string, string) {
+	if _, text := value.(string); !text {
+		// The numeric formats bound a number's size.
+		return control.FieldOutOfRange, "is out of range"
+	}
+	switch format {
+	case "date-time":
+		return control.FieldInvalidFormat, "must be an RFC 3339 date-time"
+	case "email":
+		return control.FieldInvalidFormat, "must be an email address"
+	case "uri":
+		return control.FieldInvalidFormat, "must be an absolute URL"
+	}
+	return control.FieldInvalidFormat, "is not in the expected format"
+}
+
+// typeName names the JSON type a schema asks for, as the binder's errors do.
+func typeName(schema *openapi3.Schema) string {
+	types := schema.Type.Slice()
+	if i := slices.Index(types, openapi3.TypeNull); i >= 0 {
+		types = slices.Delete(slices.Clone(types), i, i+1)
+	}
+	if len(types) != 1 {
+		return "of another type"
+	}
+	return map[string]string{
+		openapi3.TypeString:  "a string",
+		openapi3.TypeInteger: "an integer",
+		openapi3.TypeNumber:  "a number",
+		openapi3.TypeBoolean: "true or false",
+		openapi3.TypeArray:   "an array",
+		openapi3.TypeObject:  "an object",
+	}[types[0]]
+}
+
+func count(n uint64, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.FormatUint(n, 10) + " " + noun + "s"
+}
+
+func number(value float64) string {
+	return strconv.FormatFloat(value, 'f', -1, 64)
+}
+
+// exclusiveBound is the bound an exclusiveMinimum or exclusiveMaximum sets:
+// its own value (OpenAPI 3.1) or, as a flag, the inclusive one (3.0).
+func exclusiveBound(exclusive openapi3.ExclusiveBound, inclusive *float64) float64 {
+	if exclusive.Value != nil {
+		return *exclusive.Value
+	}
+	return *inclusive
+}

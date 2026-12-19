@@ -64,16 +64,27 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 	writeErrorResponse(w, http.StatusInternalServerError, "internal_error", "The server could not complete the request.", nil)
 }
 
-// writeRequestError answers a request whose body could not be decoded.
-// Agent clients keep the frozen agent contract, where every undecodable body
-// is invalid_json.
+// writeRequestError answers a request whose body the edge could not read as
+// one document, or the binder could not decode. Agent clients keep the
+// frozen agent contract, where every such body is invalid_json.
 func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err error) {
 	var maxBytes *http.MaxBytesError
 	if errors.As(err, &maxBytes) {
 		writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "Request body exceeds the maximum size.", nil)
 		return
 	}
-	code, message, fields := describeDecodeError(err)
+	var code, message string
+	var fields []control.FieldError
+	var malformed bodyError
+	var unstorable control.ValidationError
+	switch {
+	case errors.As(err, &malformed):
+		code, message = "invalid_json", string(malformed)
+	case errors.As(err, &unstorable):
+		code, message, fields = "invalid_request", sentence(unstorable.Error()), unstorable.Fields
+	default:
+		code, message, fields = describeDecodeError(err)
+	}
 	if isAgentClient(r.Context()) {
 		code = "invalid_json"
 	}
@@ -131,7 +142,7 @@ func describeParameterError(err error) control.FieldError {
 }
 
 func parameterField(name string, code string, message string) control.FieldError {
-	return control.FieldError{Path: "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(name), Code: code, Message: message}
+	return control.FieldError{Path: "/" + jsonPointerEscaper.Replace(name), Code: code, Message: message}
 }
 
 // describeDecodeError explains a JSON decoding failure without decoder or Go

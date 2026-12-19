@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -13,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -56,13 +58,9 @@ func TestEveryStrictOperationHasARegistryEntry(t *testing.T) {
 // a role with a scope (any but administrator) holds its capability, and any
 // operation addressing an environment by its application's path.
 func TestOperationsThatHideResourcesDeclareNotFound(t *testing.T) {
-	doc, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, item := range doc.Paths.Map() {
+	for path, item := range spec.Paths.Map() {
 		for method, operation := range item.Operations() {
-			name := strings.ToUpper(operation.OperationID[:1]) + operation.OperationID[1:]
+			name := strictName(operation.OperationID)
 			op := operations[name]
 			if op.principal != principalUser {
 				continue
@@ -85,12 +83,8 @@ func TestOperationsThatHideResourcesDeclareNotFound(t *testing.T) {
 }
 
 func TestPermissionsAreTheContractCapabilities(t *testing.T) {
-	doc, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var declared []string
-	for _, value := range doc.Components.Schemas["Capability"].Value.Enum {
+	for _, value := range spec.Components.Schemas["Capability"].Value.Enum {
 		declared = append(declared, value.(string))
 	}
 	var matrix []string
@@ -225,36 +219,105 @@ func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
 	}
 }
 
-// The edge picks each route's checks by the operation the generated router
-// binds it to, so every route must name a registry entry.
-func TestTheEdgeNamesTheOperationOfEveryRoute(t *testing.T) {
+// The router Routes returns serves exactly the spec's operations: each
+// method and pattern the spec declares, behind the edge of the operation the
+// spec names for it, which has a registry entry, and nothing else.
+func TestTheRouterServesExactlyTheSpecsOperations(t *testing.T) {
 	routes, ok := NewServer(testMemoryStore(time.Now), discardLogger()).Routes().(chi.Routes)
 	if !ok {
 		t.Fatal("expected the routes to be a chi router")
 	}
-	named := map[string]bool{}
-	err := chi.Walk(routes, func(method string, route string, endpoint http.Handler, _ ...func(http.Handler) http.Handler) error {
-		name, err := operationName(endpoint)
-		if err != nil {
-			t.Errorf("%s %s: %v", method, route, err)
+	served := map[string]string{}
+	err := chi.Walk(routes, func(method string, pattern string, handler http.Handler, _ ...func(http.Handler) http.Handler) error {
+		route, behindEdge := handler.(*edgeRoute)
+		if !behindEdge {
+			return fmt.Errorf("%s %s is served without the edge", method, pattern)
 		}
-		if _, known := operations[name]; !known {
-			t.Errorf("%s %s: the edge names its operation %q, which has no registry entry", method, route, name)
+		if _, known := operations[route.operation]; !known {
+			return fmt.Errorf("%s %s serves %s, which has no registry entry", method, pattern, route.operation)
 		}
-		named[name] = true
+		served[method+" "+pattern] = route.operation
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(named) != len(operations) {
-		t.Fatalf("expected the routes to serve all %d operations, they serve %d", len(operations), len(named))
+	declared := map[string]string{}
+	for pattern, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
+			declared[method+" "+pattern] = strictName(op.OperationID)
+		}
+	}
+	if !maps.Equal(served, declared) {
+		t.Fatalf("the router serves %v, the spec declares %v", served, declared)
+	}
+	if len(declared) != len(operations) {
+		t.Fatalf("the spec declares %d operations, the registry %d", len(declared), len(operations))
 	}
 }
 
-// The edge fails closed: a route whose operation it cannot name, or whose
-// operation has no registry entry, stops the router from being built, so the
-// server never serves a route without knowing its checks.
+// The router is checked as it is served, after every registration: a route
+// added after the edge, one served without it, behind a middleware of its
+// own or at another route's pattern, or a declared operation left out stops
+// the server from serving it.
+func TestTheServedRouterIsCheckedAgainstTheSpec(t *testing.T) {
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	wrapper := generated.ServerInterfaceWrapper{Handler: server.openAPIStrictHandler()}
+	contract := func() chi.Router {
+		operationRoutes := chi.NewRouter()
+		generated.HandlerWithOptions(server.openAPIStrictHandler(), generated.ChiServerOptions{BaseRouter: operationRoutes, ErrorHandlerFunc: server.writeParameterError})
+		router := chi.NewRouter()
+		router.Use(middleware.RequestID)
+		server.serveBehindEdge(router, operationRoutes)
+		return router
+	}
+	if err := servesTheContract(contract()); err != nil {
+		t.Fatalf("expected the whole contract to be served, got %v", err)
+	}
+	me := func() *edgeRoute { return server.edge(http.MethodGet, "/api/v1/me", http.HandlerFunc(wrapper.GetMe)) }
+	for _, tc := range []struct {
+		name  string
+		build func() chi.Router
+		want  string
+	}{
+		{"a route registered after the edge", func() chi.Router {
+			router := contract()
+			router.Get("/internal/example", func(http.ResponseWriter, *http.Request) {})
+			return router
+		}, "edge: GET /internal/example is served without the edge"},
+		{"a declared route registered again after the edge", func() chi.Router {
+			router := contract()
+			router.Get("/api/v1/me", wrapper.GetMe)
+			return router
+		}, "edge: GET /api/v1/me is served without the edge"},
+		{"a middleware of its own before the edge", func() chi.Router {
+			router := contract()
+			router.With(middleware.NoCache).Method(http.MethodGet, "/api/v1/me", me())
+			return router
+		}, "edge: GET /api/v1/me: 1 middleware run before the edge"},
+		{"an edge served at another pattern", func() chi.Router {
+			router := contract()
+			router.Method(http.MethodGet, "/api/v1/whoami", me())
+			return router
+		}, "edge: GET /api/v1/whoami serves the edge of GET /api/v1/me"},
+		{"declared operations left out", func() chi.Router {
+			router := chi.NewRouter()
+			router.Method(http.MethodGet, "/api/v1/me", me())
+			return router
+		}, "edge: the router does not serve "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := servesTheContract(tc.build()); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// The edge fails closed: a route whose operation it cannot name, that serves
+// another operation than the spec declares for it, or whose operation has no
+// registry entry, stops the router from being built, so the server never
+// serves a route without knowing its checks.
 func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 	server := NewServer(testMemoryStore(time.Now), discardLogger())
 	wrapper := generated.ServerInterfaceWrapper{Handler: server.openAPIStrictHandler()}
@@ -275,6 +338,12 @@ func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 		{"a generated endpoint wrapped by hand", func(r chi.Router) {
 			r.Get("/api/v1/me", inner(http.HandlerFunc(wrapper.GetMe)).ServeHTTP)
 		}, "edge: GET /api/v1/me: the endpoint "},
+		{"a generated endpoint at another operation's route", func(r chi.Router) {
+			r.Get("/api/v1/me", wrapper.ListUsers)
+		}, "edge: GET /api/v1/me: the endpoint serves ListUsers, the spec GetMe"},
+		{"a generated endpoint under a method the spec does not declare", func(r chi.Router) {
+			r.Post("/api/v1/me", wrapper.GetMe)
+		}, "edge: POST /api/v1/me: the spec declares no operation POST /api/v1/me"},
 		{"an operation without a registry entry", func(r chi.Router) {
 			r.Get("/api/v1/me", wrapper.GetMe)
 			entry := operations["GetMe"]
@@ -428,9 +497,9 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		want      int
 	}{
 		{"application path read", "GetApplication", http.MethodGet, "/api/v1/applications/" + f.app, nil, hiddenRead},
-		{"application path write", "UpdateApplication", http.MethodPatch, "/api/v1/applications/" + f.app, map[string]any{}, refusedWrite},
+		{"application path write", "UpdateApplication", http.MethodPatch, "/api/v1/applications/" + f.app, map[string]any{"description": "d"}, refusedWrite},
 		{"own application", "GetApplication", http.MethodGet, "/api/v1/applications/app_default", nil, inScope},
-		{"application body write", "CreateAlertRule", http.MethodPost, "/api/v1/alert-rules", map[string]any{"application_id": f.app}, refusedWrite},
+		{"application body write", "CreateAlertRule", http.MethodPost, "/api/v1/alert-rules", map[string]any{"application_id": f.app, "name": "r", "enabled": true, "event_type": "attack", "severity": "high", "conditions": []any{}, "target": "https://example.test/hook"}, refusedWrite},
 		{"organization policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Global"}, refusedWrite},
 		{"own application policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Mine", "application_id": "app_default"}, inScope},
 		{"application filter read", "ListAlertRules", http.MethodGet, "/api/v1/alert-rules?application_id=" + f.app, nil, hiddenRead},
@@ -438,27 +507,27 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"environment filter read", "ListEvents", http.MethodGet, "/api/v1/events?application_id=" + f.app + "&environment_id=" + f.env, nil, hiddenRead},
 		{"own environment filter", "ListEvents", http.MethodGet, "/api/v1/events?application_id=app_default&environment_id=env_default", nil, inScope},
 		{"environment path read", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", nil, hiddenRead},
-		{"environment path write", "UpdateEnvironmentSettings", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", map[string]any{}, refusedWrite},
+		{"environment path write", "UpdateEnvironmentSettings", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", map[string]any{"expected_revision": "0"}, refusedWrite},
 		{"own environment path", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/app_default/environments/env_default/settings", nil, inScope},
 		{"agent read", "GetAgent", http.MethodGet, "/api/v1/agents/" + f.agent, nil, hiddenRead},
-		{"agent write", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.agent, map[string]any{}, refusedWrite},
+		{"agent write", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.agent, map[string]any{"alias": "a"}, refusedWrite},
 		{"own agent", "DeleteAgent", http.MethodDelete, "/api/v1/agents/" + f.ownAgent, nil, inScope},
 		{"event read", "GetEvent", http.MethodGet, "/api/v1/events/" + f.event, nil, hiddenRead},
 		{"event export reads", "ExportEventCase", http.MethodPost, "/api/v1/events/" + f.event + "/export-case", map[string]any{"kind": "benign"}, hiddenRead},
-		{"rule test against an event reads", "TestPolicyRule", http.MethodPost, "/api/v1/policies/test", map[string]any{"event_id": f.event}, hiddenRead},
+		{"rule test against an event reads", "TestPolicyRule", http.MethodPost, "/api/v1/policies/test", map[string]any{"event_id": f.event, "rule": map[string]any{"name": "r", "hook": "sql", "expression": "true"}}, hiddenRead},
 		{"own event", "GetEvent", http.MethodGet, "/api/v1/events/" + f.ownEvent, nil, inScope},
 		{"policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.policy, nil, hiddenRead},
-		{"policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.policy, map[string]any{}, refusedWrite},
+		{"policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.policy, map[string]any{"description": "d"}, refusedWrite},
 		{"organization policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.orgPolicy, nil, inScope},
-		{"organization policy write", "CreatePolicyVersion", http.MethodPost, "/api/v1/policies/" + f.orgPolicy + "/versions", map[string]any{}, refusedWrite},
-		{"own policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.ownPolicy, map[string]any{}, inScope},
+		{"organization policy write", "CreatePolicyVersion", http.MethodPost, "/api/v1/policies/" + f.orgPolicy + "/versions", map[string]any{"rules": []any{map[string]any{"name": "r", "hook": "sql", "expression": "true"}}}, refusedWrite},
+		{"own policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.ownPolicy, map[string]any{"description": "d"}, inScope},
 		{"alert rule read", "GetAlertRule", http.MethodGet, "/api/v1/alert-rules/" + f.rule, nil, hiddenRead},
 		{"alert rule write", "DeleteAlertRule", http.MethodDelete, "/api/v1/alert-rules/" + f.rule, nil, refusedWrite},
 		{"organization alert rule read", "GetAlertRule", http.MethodGet, "/api/v1/alert-rules/" + f.orgRule, nil, hiddenRead},
 		{"organization write", "CreateApplication", http.MethodPost, "/api/v1/applications", map[string]any{"name": "Another"}, refusedWrite},
 		{"assignment to another application", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "application", "application_id": f.app}}, refusedWrite},
 		{"assignment to the organization", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "organization"}}, refusedWrite},
-		{"assignment preview reads", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"scope": map[string]any{"kind": "environment", "application_id": f.app, "environment_id": f.env}}, hiddenRead},
+		{"assignment preview reads", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"action": "unassign", "scope": map[string]any{"kind": "environment", "application_id": f.app, "environment_id": f.env}}, hiddenRead},
 		{"own assignment", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "environment", "application_id": "app_default", "environment_id": "env_default"}}, inScope},
 		{"assignment of another application's policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.policy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, refusedWrite},
 		{"assignment of a missing policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": "pol_missing", "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, refusedWrite},
@@ -540,14 +609,15 @@ func TestWritesRefusedForACapabilityAreAudited(t *testing.T) {
 	forbidden := map[string]any{"error": "forbidden", "message": "You do not have permission to do this."}
 	for _, tc := range []struct {
 		operation, method, path string
+		body                    any
 		denied                  int
 	}{
-		{"DeleteApplication", http.MethodDelete, "/api/v1/applications/" + f.app, 1},
-		{"UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, 1},
-		{"ListAuditLogs", http.MethodGet, "/api/v1/audit-logs", 0},
+		{"DeleteApplication", http.MethodDelete, "/api/v1/applications/" + f.app, nil, 1},
+		{"UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"alias": "a"}, 1},
+		{"ListAuditLogs", http.MethodGet, "/api/v1/audit-logs", nil, 0},
 	} {
 		before := f.deniedWrites(t, tc.operation)
-		assertErrorBody(t, f.client.raw(t, tc.method, tc.path, f.token, nil, map[string]any{}), http.StatusForbidden, forbidden)
+		assertErrorBody(t, f.client.raw(t, tc.method, tc.path, f.token, nil, tc.body), http.StatusForbidden, forbidden)
 		if denied := f.deniedWrites(t, tc.operation) - before; denied != tc.denied {
 			t.Fatalf("%s: expected %d access.denied entries, got %d", tc.operation, tc.denied, denied)
 		}
@@ -617,9 +687,9 @@ func TestEnvironmentReferencesNeedTheirApplication(t *testing.T) {
 
 func TestOnlyAdministratorsChangeOtherUsers(t *testing.T) {
 	f := newScopeFixture(t)
-	refused := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+testAdminID, f.token, nil, map[string]any{})
+	refused := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+testAdminID, f.token, nil, map[string]any{"name": "Renamed"})
 	assertErrorBody(t, refused, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
-	if allowed := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+f.user.ID, f.client.login(t), nil, map[string]any{}); allowed.Code != http.StatusNotImplemented {
+	if allowed := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+f.user.ID, f.client.login(t), nil, map[string]any{"name": "Renamed"}); allowed.Code != http.StatusNotImplemented {
 		t.Fatalf("expected an administrator to pass authorization, got %d: %s", allowed.Code, allowed.Body.String())
 	}
 }

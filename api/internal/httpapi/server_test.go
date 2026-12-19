@@ -414,14 +414,14 @@ func TestPermissionMatrixEnforcesHumanRoles(t *testing.T) {
 	}{
 		{"viewer reads applications", viewerToken, http.MethodGet, "/api/v1/applications", nil, true},
 		{"viewer creates an application", viewerToken, http.MethodPost, "/api/v1/applications", map[string]any{"name": "Viewer Attempt"}, false},
-		{"viewer rotates a secret", viewerToken, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{}, false},
+		{"viewer rotates a secret", viewerToken, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{"expected_secret_version": 1}, false},
 		{"viewer reads system settings", viewerToken, http.MethodGet, "/api/v1/system-settings", nil, true},
 		{"security engineer creates an application", securityToken, http.MethodPost, "/api/v1/applications", map[string]any{"name": "Security Managed App"}, true},
-		{"security engineer rotates a secret", securityToken, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{}, true},
+		{"security engineer rotates a secret", securityToken, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{"expected_secret_version": 1}, true},
 		{"security engineer reads users", securityToken, http.MethodGet, "/api/v1/users", nil, false},
 		{"security engineer reads audit logs", securityToken, http.MethodGet, "/api/v1/audit-logs", nil, false},
-		{"security engineer changes system settings", securityToken, http.MethodPatch, "/api/v1/system-settings", map[string]any{}, false},
-		{"security engineer cleans up data", securityToken, http.MethodPost, "/api/v1/maintenance/cleanup", map[string]any{"before": "2026-05-01T00:00:00Z"}, false},
+		{"security engineer changes system settings", securityToken, http.MethodPatch, "/api/v1/system-settings", map[string]any{"agent_minimum_version": "1.0.0"}, false},
+		{"security engineer cleans up data", securityToken, http.MethodPost, "/api/v1/maintenance/cleanup", map[string]any{"before": "2026-05-01T00:00:00Z", "scope": "organization", "classes": []string{"events"}, "dry_run": true}, false},
 	} {
 		response := client.raw(t, tc.method, tc.path, tc.token, nil, tc.body)
 		if tc.allowed && (response.Code == http.StatusUnauthorized || response.Code == http.StatusForbidden) {

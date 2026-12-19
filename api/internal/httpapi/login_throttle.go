@@ -1,10 +1,7 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -21,8 +18,6 @@ const (
 	defaultLoginMaxFailures = 5
 	defaultLoginLockout     = 15 * time.Minute
 	defaultLoginMaxEntries  = 10000
-
-	maxLoginBodyPeek = 1 << 20 // 1 MiB
 )
 
 // LoginThrottleStore backs failed-login lockout tracking in a shared store
@@ -209,7 +204,7 @@ func (s *Server) throttleLogin(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		key := loginThrottleKey(s.clientIP(r), peekLoginEmail(r))
+		key := loginThrottleKey(s.clientIP(r), loginEmail(r))
 		if retry, ok := s.loginThrottle.check(r.Context(), key, s.clock()); !ok {
 			s.writeLoginLocked(w, retry)
 			return
@@ -241,23 +236,12 @@ func loginThrottleKey(ip string, email string) string {
 	return "ip:" + ip + "|acct:" + email
 }
 
-// peekLoginEmail extracts the login account from the request body without
-// consuming it: the body is restored so the downstream handler can decode it.
-func peekLoginEmail(r *http.Request) string {
-	if r.Body == nil {
-		return ""
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxLoginBodyPeek))
-	_ = r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	if err != nil {
-		return ""
-	}
-	var payload struct {
-		Email string `json:"email"`
-	}
-	_ = json.Unmarshal(body, &payload)
-	return normalizeLoginEmail(payload.Email)
+// loginEmail is the account a sign-in names: the email member of the
+// document the edge read, which is exactly the member the handler binds.
+func loginEmail(r *http.Request) string {
+	document, _ := requestDocument(r).(map[string]any)
+	email, _ := document["email"].(string)
+	return normalizeLoginEmail(email)
 }
 
 func normalizeLoginEmail(raw string) string {

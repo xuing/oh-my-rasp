@@ -1,19 +1,18 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -138,16 +137,10 @@ const (
 	appSecretHeader = "X-OhMyRasp-App-Secret"
 )
 
-// agentBodyLimits caps, by operation, the bodies agents fill in batches,
-// before they are decoded.
-var agentBodyLimits = map[string]int64{
-	"IngestEventBatch":   2 << 20,
-	"IngestRuleOverhead": 2 << 20,
-}
-
 // Routes serves the contract: the router generated from api/openapi.yaml binds
 // every operation to the strict handler, and each of its routes is served
-// behind the edge checks of its operation.
+// behind the edge checks of its operation. The router it returns serves the
+// spec's operations, each behind its edge, and nothing else, or it panics.
 func (s *Server) Routes() http.Handler {
 	operationRoutes := chi.NewRouter()
 	generated.HandlerWithOptions(s.openAPIStrictHandler(), generated.ChiServerOptions{
@@ -159,6 +152,9 @@ func (s *Server) Routes() http.Handler {
 	router.Use(s.logRequests)
 	router.Use(middleware.Recoverer)
 	s.serveBehindEdge(router, operationRoutes)
+	if err := servesTheContract(router); err != nil {
+		panic(err)
+	}
 	return router
 }
 
@@ -168,11 +164,11 @@ func (s *Server) Routes() http.Handler {
 // middleware between the edge and the endpoint would run before the edge
 // checks and hide which operation the route serves, so it panics.
 func (s *Server) serveBehindEdge(router chi.Router, routes chi.Routes) {
-	err := chi.Walk(routes, func(method string, route string, endpoint http.Handler, middlewares ...func(http.Handler) http.Handler) error {
+	err := chi.Walk(routes, func(method string, pattern string, endpoint http.Handler, middlewares ...func(http.Handler) http.Handler) error {
 		if len(middlewares) > 0 {
-			panic(fmt.Sprintf("edge: %s %s: %d middleware wrap the generated endpoint", method, route, len(middlewares)))
+			panic(fmt.Sprintf("edge: %s %s: %d middleware wrap the generated endpoint", method, pattern, len(middlewares)))
 		}
-		router.With(s.edge(method, route)).Method(method, route, endpoint)
+		router.Method(method, pattern, s.edge(method, pattern, endpoint))
 		return nil
 	})
 	if err != nil {
@@ -180,46 +176,98 @@ func (s *Server) serveBehindEdge(router chi.Router, routes chi.Routes) {
 	}
 }
 
-// edge runs a route's transport checks before the generated router binds its
-// parameters. chi builds it once, when the route is registered, with the
-// route's endpoint as next; the edge names the operation there and takes its
-// checks from the registry. An endpoint it cannot name, or an operation
-// without an entry, panics, so the server never starts with a route whose
-// checks are unknown. Probes pass untouched; everything else is rate limited
-// by client IP; every operation that serves an agent or a user authenticates
-// that kind of caller first, so a caller without its credentials learns
-// nothing about which parameters, or which agents, would have been accepted.
-func (s *Server) edge(method string, route string) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		name, err := operationName(next)
-		if err != nil {
-			panic(fmt.Sprintf("edge: %s %s: %v", method, route, err))
-		}
-		op, known := operations[name]
-		if !known {
-			panic(fmt.Sprintf("edge: %s %s: operation %s has no registry entry", method, route, name))
-		}
+// edgeRoute is a route served behind its edge: the handler chi serves at
+// the route's method and pattern, naming the operation it serves.
+type edgeRoute struct {
+	method, pattern, operation string
+	http.Handler
+}
+
+// servesTheContract checks that router serves exactly the spec's operations,
+// each at its own method and pattern behind its edge, with nothing but the
+// router's own middleware before the edge.
+func servesTheContract(router chi.Router) error {
+	served := map[[3]string]bool{}
+	err := chi.Walk(router, func(method string, pattern string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
+		route, behindEdge := handler.(*edgeRoute)
 		switch {
-		case name == "GetHealth" || name == "GetReadiness":
-			return next
-		case name == "GetMetrics":
-			return s.limitByClientIP(s.authorizeMetrics(next))
-		case name == "Login":
-			return s.limitByClientIP(s.throttleLogin(next.ServeHTTP))
+		case !behindEdge:
+			return fmt.Errorf("edge: %s %s is served without the edge", method, pattern)
+		case route.method != method || route.pattern != pattern:
+			return fmt.Errorf("edge: %s %s serves the edge of %s %s", method, pattern, route.method, route.pattern)
+		case len(middlewares) != len(router.Middlewares()):
+			return fmt.Errorf("edge: %s %s: %d middleware run before the edge", method, pattern, len(middlewares)-len(router.Middlewares()))
 		}
-		switch op.principal {
-		case principalPublic:
-			return s.limitByClientIP(next)
-		case principalAgent:
-			if limit, ok := agentBodyLimits[name]; ok {
-				next = maxBodyBytes(limit)(next)
-			}
-			return s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(next)))
-		case principalUser:
-			return s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(s.refuseUnstorableText(next))))
-		}
-		panic(fmt.Sprintf("edge: %s %s: operation %s serves no known principal", method, route, name))
+		served[[3]string{method, pattern, route.operation}] = true
+		return nil
+	})
+	if err != nil {
+		return err
 	}
+	var missing []string
+	for pattern, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
+			if !served[[3]string{method, pattern, strictName(op.OperationID)}] {
+				missing = append(missing, method+" "+pattern)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return fmt.Errorf("edge: the router does not serve %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// edge serves endpoint, the generated endpoint of the route at method and
+// pattern, behind its operation's checks, which it takes from the spec and
+// the registry when the route is registered. An endpoint it cannot name, one
+// that serves an operation other than the spec's for the route, or an
+// operation without a registry entry panics, so the server never starts with
+// a route whose checks are unknown. Every request is canonical before any
+// check reads it (canonicalPath, canonicalInputs). Probes pass unchecked;
+// everything else is rate limited by client IP; every operation that serves
+// an agent or a user authenticates that kind of caller before anything else
+// reads the request, so a caller without its credentials learns nothing
+// about which inputs, or which agents, would have been accepted.
+func (s *Server) edge(method string, pattern string, endpoint http.Handler) *edgeRoute {
+	fail := func(format string, args ...any) {
+		panic(fmt.Sprintf("edge: %s %s: ", method, pattern) + fmt.Sprintf(format, args...))
+	}
+	name, err := operationName(endpoint)
+	if err != nil {
+		fail("%v", err)
+	}
+	contract, err := contractFor(method, pattern)
+	if err != nil {
+		fail("%v", err)
+	}
+	if contract.operation != name {
+		fail("the endpoint serves %s, the spec %s", name, contract.operation)
+	}
+	op, known := operations[name]
+	if !known {
+		fail("operation %s has no registry entry", name)
+	}
+	console := s.canonicalInputs(contract, consoleBodyLimit, true)
+	var checked http.Handler
+	switch {
+	case name == "GetHealth" || name == "GetReadiness":
+		checked = console(endpoint)
+	case name == "GetMetrics":
+		checked = s.limitByClientIP(s.authorizeMetrics(console(endpoint)))
+	case name == "Login":
+		checked = s.limitByClientIP(console(s.throttleLogin(endpoint.ServeHTTP)))
+	case op.principal == principalPublic:
+		checked = s.limitByClientIP(console(endpoint))
+	case op.principal == principalAgent:
+		checked = s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(s.canonicalInputs(contract, agentBodyLimit, false)(endpoint))))
+	case op.principal == principalUser:
+		checked = s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(console(endpoint))))
+	default:
+		fail("operation %s serves no known principal", name)
+	}
+	return &edgeRoute{method: method, pattern: pattern, operation: name, Handler: canonicalPath(checked)}
 }
 
 // wrapperMethodPrefix starts the function name of every generated endpoint,
@@ -538,42 +586,4 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
-}
-
-func maxBodyBytes(limit int64) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.ContentLength > limit {
-				writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "Request body exceeds the maximum size.", nil)
-				return
-			}
-			limited := http.MaxBytesReader(w, r.Body, limit)
-			raw, err := io.ReadAll(limited)
-			if err != nil {
-				var maxBytesErr *http.MaxBytesError
-				if errors.As(err, &maxBytesErr) {
-					writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "Request body exceeds the maximum size.", nil)
-					return
-				}
-				writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "Request body could not be read.", nil)
-				return
-			}
-			if len(bytes.TrimSpace(raw)) > 0 {
-				dec := json.NewDecoder(bytes.NewReader(raw))
-				var first json.RawMessage
-				if err := dec.Decode(&first); err != nil {
-					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "Request body is not valid JSON.", nil)
-					return
-				}
-				var trailing any
-				if err := dec.Decode(&trailing); err != io.EOF {
-					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "Request body must contain a single JSON value.", nil)
-					return
-				}
-			}
-			r.Body = io.NopCloser(bytes.NewReader(raw))
-			r.ContentLength = int64(len(raw))
-			next.ServeHTTP(w, r)
-		})
-	}
 }
