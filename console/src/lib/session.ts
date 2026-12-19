@@ -22,20 +22,28 @@ type Listener = (next: SessionState, previous: SessionState) => void;
 const storageKey = "ohmyrasp.session";
 const listeners = new Set<Listener>();
 
+function parse(raw: string): Session | undefined {
+  try {
+    const parsed = storedSession.safeParse(JSON.parse(raw));
+    if (parsed.success && Date.parse(parsed.data.expiresAt) > Date.now()) return parsed.data;
+  } catch {
+    // Not JSON: the same as an expired session.
+  }
+  return undefined;
+}
+
+/** The stored session, if it is still usable. An expired or unreadable one is removed, so no stale token stays behind. */
 function load(): SessionState {
   const raw = readStored(storageKey);
   if (!raw) return { kind: "anonymous" };
-  try {
-    const parsed = storedSession.safeParse(JSON.parse(raw));
-    if (parsed.success && Date.parse(parsed.data.expiresAt) > Date.now()) {
-      return { kind: "active", session: parsed.data };
-    }
-  } catch {
-    // Unreadable value: treated as signed out and overwritten on next sign-in.
-  }
+  const session = parse(raw);
+  if (session) return { kind: "active", session };
+  writeStored(storageKey, null);
   return { kind: "anonymous" };
 }
 
+// The previous console kept its bearer token under this key; signing out of this one must not leave it behind.
+writeStored("ohmyrasp.console.session", null);
 let state: SessionState = load();
 
 function set(next: SessionState, persist: boolean) {
