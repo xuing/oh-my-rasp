@@ -20,6 +20,7 @@ import layer_view
 import rule_retention
 import handoff_outcomes
 import application_observations
+import output_review
 import junit_failures
 import junit_retries
 import pair_receipts
@@ -570,6 +571,7 @@ class DashboardData:
         self.junit_inputs = set()
         self.junit_seals = {}
         self.failure_counts = {}
+        self.output_review = output_review.OutputReview()
         self.retries = junit_retries.RetryReports()
         self.observations = application_observations.Observations()
         self.handoff = handoff_outcomes.Handoff()
@@ -1413,6 +1415,9 @@ class DashboardData:
                         "offline": review,
                         "candidateMatched": candidate_matched,
                         "retryCounts": retries,
+                        "outputReview": self.output_review.read(directory, app, manifest, junit_inputs, stamp)
+                        if sha == selected_sha and state == "complete" and paired and candidate_matched
+                        and protected == "block" and current and not current.get("conflict") else None,
                         "failureCounts": self.failure_summary(
                             directory, app, manifest, {"baseline": base, "block": block}, junit_inputs
                         ) if sha == selected_sha and state == "complete" and paired and candidate_matched else {},

@@ -68,7 +68,7 @@ const overview = (() => {
     : row.goal === "applications" ? appName(row.product) : row.explanation?.title || row.title;
   const shortTitle = (row) => row.goal === "vulnerabilities" ? [appName(row.product), cves(row)[0] || title(row)].join(" · ")
     : row.sharedTitle ? title(row) + " · " + row.id : title(row);
-  const isIssue = (row) => issues.has(row.status) || row.stages.some((s) => s.status === "changed");
+  const isIssue = (row) => row.outputReview > 0 || issues.has(row.status) || row.stages.some((s) => s.status === "changed");
   const stage = (row, name) => row.stages.find((s) => s.stage === name);
   const tags = () => D.progress.tags || {};
   const tagName = (id) => tags()[id]?.label || id;
@@ -359,7 +359,8 @@ const overview = (() => {
     if (goal === "vulnerabilities" && n) return `共 ${fmt(n.cves)} 个不同的 CVE，其中 ${fmt(n.detected_cves)} 个有单独检出记录。多项合测的结果只归入该场景。` +
       (n.complete ? "" : "尚无完整实测结果，无法判断检出率和拦截率。");
     if (goal === "applications" && n) return `完整对比中 ${fmt(n.matched)} 个应用结果一致。仅做局部测试 ${fmt(n.partial)} 个，缺少对比结果 ${fmt(n.unmeasured)} 个。` +
-      (n.alerted_apps ? `告警涉及 ${fmt(n.alerted_apps)} 个应用。` : "");
+      (n.alerted_apps ? `告警涉及 ${fmt(n.alerted_apps)} 个应用。` : "") +
+      (n.outputReview ? `另有 ${fmt(n.outputReview)} 条测试输出记录在事件文件中找不到，待核对。` : "");
     return "关联可能来自测试代码、历史数据或局部测试。只有本版日志中的告警、拦截和监控记录计入实际触发。经过同类检查位置不代表触发了规则。";
   }
   function elapsed(seconds) {

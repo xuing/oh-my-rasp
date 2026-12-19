@@ -491,6 +491,13 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                     _experiment(db, key, item, scope, item["run"] in selected_ids)
                 for selected in chosen:
                     _store_timing(db, key, scope, selected, layer)
+                    output = selected.get("outputReview")
+                    if output:
+                        count = _number(output["distinct"])
+                        if not count or not re.fullmatch("[0-9a-f]{64}", output["phase"]):
+                            raise ValueError("Unbound output observation")
+                        db.execute("INSERT INTO application_diagnostics VALUES(?,?,?,?,?,?,NULL)",
+                                   (key, selected["run"], scope, "output-review", json.dumps({"distinct": count}), output["phase"]))
                     for hit in selected["rules"]:
                         db.execute("INSERT INTO application_events VALUES(?,?,?,?,?,?) "
                                    "ON CONFLICT DO UPDATE SET occurrences=occurrences+excluded.occurrences",
@@ -686,6 +693,17 @@ def project(db, locations=None):
                                    f"关闭防护时重试 {before} 次，开启后重试 {after} 次。原始记录包含每次尝试。")
     if db.execute("PRAGMA user_version").fetchone()[0] >= 14:
         application_diagnostics.project(db, groups)
+        missing = 0
+        for scenario, count in db.execute("""
+                SELECT scenario, SUM(json_extract(metrics, '$.distinct')) FROM application_diagnostics
+                WHERE kind='output-review' GROUP BY scenario"""):
+            missing += count
+            groups[scenario]["outputReview"] = count
+            groups[scenario]["limitations"].append(
+                f"控制台和 JUnit 报告中有 {count} 条相同的防护记录未出现在事件文件中。"
+                "这些记录需要核对，未计入告警或拦截。")
+        if missing:
+            totals[APPLICATIONS]["outputReview"] = missing
     for item in db.execute("""SELECT scenario,checked_utc,question,rule,seconds,case_count,stage,stage_status,result
                               FROM latest_checks_by_question ORDER BY scenario,seq"""):
         row = groups[item["scenario"]]

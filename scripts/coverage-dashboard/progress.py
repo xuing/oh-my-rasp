@@ -200,6 +200,8 @@ def main():
             continue
         print(f"{title}　完整测试 {counts['complete']} / {counts['total']}")
         if goal == "applications":
+            if counts.get("outputReview"):
+                print(f"  另有 {counts['outputReview']} 条测试输出记录在事件文件中找不到，待核对。")
             print(f"  仅局部测试 {counts['partial']}　拦截 {counts['blocks']} 次　告警 {counts['alerts']} 次　结果有差异 {counts['changed']} 个")
             if counts.get("active") or counts.get("queued"):
                 print(f"  正在测试 {counts['active']} 个　排队 {counts['queued']} 个")

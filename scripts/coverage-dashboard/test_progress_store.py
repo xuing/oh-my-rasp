@@ -44,6 +44,18 @@ def read(data):
 
 
 class ProgressTest(unittest.TestCase):
+    def test_missing_output_is_review_only_and_requires_a_selected_pair(self):
+        data = view()
+        result = data["builds"][BUILD][APP][0]
+        result["outputReview"] = dict(distinct=1, phase="c"*64)
+        projected = read(data)
+        card = projected["scenarios"][SCENARIO]
+        self.assertEqual((card["logged"], card["blocked"], card["outputReview"]), (0, 0, 1))
+        self.assertEqual(1, projected["totals"]["applications"]["outputReview"])
+        self.assertTrue(any("事件文件" in line for line in card["limitations"]))
+        result["candidateMatched"] = False
+        self.assertNotIn("outputReview", read(data)["scenarios"][SCENARIO])
+
     def test_no_junit_results_do_not_read_as_zero_failures(self):
         data = view()
         data["supplemental"] = {BUILD: {APP: [
