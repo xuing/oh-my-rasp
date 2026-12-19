@@ -471,6 +471,33 @@ class DiagnosticTest(unittest.TestCase):
             self.assertFalse(self.collect(invalid=1))
             record[key] = good
 
+    def test_same_rule_in_separate_selected_runs_keeps_every_explained_alert(self):
+        app, seal = "jetty", "f" * 64
+        samples, phases, diagnostics = [], [], []
+        # The first run was superseded. Two current runs have identical metrics,
+        # and another records a different set of class writes.
+        for i, (recipe, main) in enumerate([("server", 9), ("server", 2), ("client", 2), ("http", 4)]):
+            run = RUN[:-1] + str(i)
+            count = main + 1
+            samples.append(pair(run, recipe=recipe, verdict="recorded-only", events=count,
+                                rules=[dict(id="writeFile_script", action="log", count=count)]))
+            phases.extend((run, app, arm, 4, 5, 5, 0, 0, j, j * count, 0, 1, 1, None, seal)
+                          for j, arm in enumerate(controls.ARMS))
+            diagnostics.append(controls.Diagnostic(app, run, seal, self.record.stem, "compiled-classes",
+                               dict(alerts=count, main=main, test=1), {}, {}, scope="components"))
+        view = dict(default=BUILD, apps=[app], updated=self.view["updated"], supplemental={BUILD: {app: samples}})
+        with closing(progress_store.build_database(view, phases=phases, diagnostics=[diagnostics])) as db:
+            card = progress_store.project(db)["scenarios"]["app-jetty"]
+            self.assertEqual(11, card["logged"])
+            by_count = {item["count"]: item["reason"] for item in card["alertReasons"]}
+            self.assertEqual({5, 6}, set(by_count))
+            self.assertIn("每轮 3 条", by_count[6])
+            self.assertIn("4 个应用类", by_count[5])
+            # Context from the same scope and rule already explains these events.
+            groups = {"app-jetty": {"alertReasons": [dict(rule="writeFile_script", scope="components", count=11)]}}
+            controls.project(db, groups)
+            self.assertEqual(1, len(groups["app-jetty"]["alertReasons"]))
+
     def test_deployment_writes_need_matching_worker_and_stream(self):
         app = "tomcat9"
         worker = "org.apache.catalina.startup.TestHostConfigAutomaticDeploymentExample"

@@ -797,7 +797,9 @@ def store(db, reports):
 
 
 def project(db, groups):
-    for key, kind, values, scope in db.execute("SELECT scenario,kind,metrics,scope FROM application_diagnostics ORDER BY scenario,kind,scope"):
+    explanations = Counter()
+    for key, kind, values, scope in db.execute("""
+            SELECT scenario,kind,metrics,scope FROM application_diagnostics ORDER BY scenario,kind,scope,run"""):
         metrics = json.loads(values)
         if not all(type(n) is int for n in metrics.values()):
             continue
@@ -806,10 +808,11 @@ def project(db, groups):
                 rule, title, reason = "xxe_protocol", "地图服务说明中的 XML 引用", MESSAGES[kind]
             else:
                 _, rule, title, reason = alert_evidence.ALERTS[kind]
-            reasons = groups[key].setdefault("alertReasons", [])
+            # Earlier context may already explain this rule. Other selected runs
+            # in this table are independent, even when their counts are identical.
+            reasons = groups[key].get("alertReasons", [])
             if not any(r["rule"] == rule and r["scope"] == scope for r in reasons):
-                reasons.append(dict(rule=rule, scope=scope, title=title, count=metrics["alerts"],
-                                    reason=reason.format(**metrics)))
+                explanations[key, rule, scope, title, metrics["alerts"], reason.format(**metrics)] += 1
         if kind == "retested":
             groups[key]["retest"] = metrics
         elif kind == "client-methods":
@@ -829,3 +832,8 @@ def project(db, groups):
                 metrics["seconds"] = round(metrics["start_ms"] / 1000, 1)
             if kind != "local-resolution" or "localHttpRecheck" not in groups[key]:
                 groups[key]["limitations"].append(MESSAGES[kind].format(**metrics))
+    for (key, rule, scope, title, count, reason), runs in explanations.items():
+        if runs > 1:
+            reason = f"共 {runs} 轮测试，每轮 {count} 条告警。" + reason
+        groups[key].setdefault("alertReasons", []).append(
+            dict(rule=rule, scope=scope, title=title, count=count * runs, reason=reason))
