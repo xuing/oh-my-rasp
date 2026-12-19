@@ -8,11 +8,13 @@ import { ConfirmDialog, Dialog, DialogContent } from "@/ui/dialog";
 import { Panel } from "@/ui/page";
 import { useAction } from "@/api/use-action";
 import { SecretReveal } from "../applications/secret-reveal";
+import { useLastShown } from "@/ui/overlay";
 
 export function SecretPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t, fmt } = useI18n();
   const [confirming, setConfirming] = useState(false);
   const [rotated, setRotated] = useState<ApplicationSecret | null>(null);
+  const shown = useLastShown(rotated);
   const rotate = useAction(
     {
       ...rotateApplicationSecretMutation(),
@@ -61,7 +63,7 @@ export function SecretPanel({ app, canManage }: { app: Application; canManage: b
             </Button>
           }
         >
-          {rotated ? <SecretReveal app={app} secret={rotated.secret} /> : null}
+          {shown ? <SecretReveal app={app} secret={shown.secret} /> : null}
         </DialogContent>
       </Dialog>
     </Panel>

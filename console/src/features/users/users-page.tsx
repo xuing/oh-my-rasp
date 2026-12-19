@@ -126,7 +126,6 @@ export function UsersPage() {
         />
       )}
       <UserSheet
-        key={search.create ? "new" : (selected?.id ?? "none")}
         open={Boolean(search.create || selected)}
         user={search.create ? undefined : selected}
         onClose={() => setSearch({ user: undefined, create: undefined })}

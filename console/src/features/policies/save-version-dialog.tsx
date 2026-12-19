@@ -14,21 +14,17 @@ import type { RuleDiff } from "./rules";
 
 const noteLimit = 200;
 
-export function SaveVersionDialog({
-  open,
-  onOpenChange,
-  policy,
-  rules,
-  diff,
-  onSaved,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  policy: Policy;
-  rules: RuleInput[];
-  diff: RuleDiff;
-  onSaved: (version: number) => void;
-}) {
+type SaveProps = { policy: Policy; rules: RuleInput[]; diff: RuleDiff; onSaved: (version: number) => void };
+
+export function SaveVersionDialog({ open, onOpenChange, ...save }: SaveProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <SaveVersion {...save} close={() => onOpenChange(false)} />
+    </Dialog>
+  );
+}
+
+function SaveVersion({ policy, rules, diff, onSaved, close }: SaveProps & { close: () => void }) {
   const { t } = useI18n();
   const [note, setNote] = useState("");
   const latest = policy.versions[0]?.version ?? 0;
@@ -37,8 +33,7 @@ export function SaveVersionDialog({
       ...createPolicyVersionMutation(),
       onSuccess: async (version) => {
         toast.success(version.version <= latest ? t.policies.sameAsLatest(version.version) : t.policies.saved(policy.name, version.version));
-        setNote("");
-        onOpenChange(false);
+        close();
         onSaved(version.version);
       },
     },
@@ -55,36 +50,35 @@ export function SaveVersionDialog({
   const tooLong = note.trim().length > noteLimit;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !save.isPending && onOpenChange(next)}>
-      <DialogContent
-        title={t.policies.saveTitle}
-        description={summary}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={save.isPending}>
-              {t.common.cancel}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={tooLong}
-              pending={save.isPending}
-              onClick={() => save.run({ path: { policyID: policy.id }, body: { rules, note: note.trim() || undefined } })}
-            >
-              {t.policies.saveVersion}
-            </Button>
-          </>
-        }
-      >
-        <div className="grid gap-4">
-          <Field label={t.policies.note} error={tooLong ? t.validation.atMost(noteLimit) : undefined}>
-            {(control) => (
-              <Input {...control} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t.policies.notePlaceholder} autoComplete="off" />
-            )}
-          </Field>
-          <p className="text-sm text-fg-muted">{t.policies.saveBody}</p>
-          {save.isError ? <Notice tone="danger">{errorMessage(save.error, t)}</Notice> : null}
-        </div>
-      </DialogContent>
-    </Dialog>
+    <DialogContent
+      title={t.policies.saveTitle}
+      description={summary}
+      busy={save.isPending}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close} disabled={save.isPending}>
+            {t.common.cancel}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={tooLong}
+            pending={save.isPending}
+            onClick={() => save.run({ path: { policyID: policy.id }, body: { rules, note: note.trim() || undefined } })}
+          >
+            {t.policies.saveVersion}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-4">
+        <Field label={t.policies.note} error={tooLong ? t.validation.atMost(noteLimit) : undefined}>
+          {(control) => (
+            <Input {...control} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t.policies.notePlaceholder} autoComplete="off" />
+          )}
+        </Field>
+        <p className="text-sm text-fg-muted">{t.policies.saveBody}</p>
+        {save.isError ? <Notice tone="danger">{errorMessage(save.error, t)}</Notice> : null}
+      </div>
+    </DialogContent>
   );
 }

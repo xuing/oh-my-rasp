@@ -31,10 +31,14 @@ export function AssignDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  return open ? <AssignForm scope={scope} current={current} onOpenChange={onOpenChange} /> : null;
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <AssignForm scope={scope} current={current} close={() => onOpenChange(false)} />
+    </Dialog>
+  );
 }
 
-function AssignForm({ scope, current, onOpenChange }: { scope: PolicyScopeView; current?: PolicyAssignment; onOpenChange: (open: boolean) => void }) {
+function AssignForm({ scope, current, close }: { scope: PolicyScopeView; current?: PolicyAssignment; close: () => void }) {
   const { t, fmt } = useI18n();
   const label = scopeName(t, scope);
   const policies = useQuery(listPoliciesOptions());
@@ -65,94 +69,93 @@ function AssignForm({ scope, current, onOpenChange }: { scope: PolicyScopeView; 
   const state = useAssignmentChange(draft, (assignment) => {
     const target = assignment.target;
     if (target) toast.success(t.policies.assignedToast(target.policy_name, target.version, label));
-    onOpenChange(false);
+    close();
   });
 
   return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent
-        className="max-w-xl"
-        title={t.policies.assignTitle(label)}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => onOpenChange(false)}>
-              {t.common.cancel}
-            </Button>
-            <Button variant="primary" onClick={state.submit} disabled={!state.ready} pending={state.change.isPending}>
-              {t.policies.assignAction}
-            </Button>
-          </>
-        }
-      >
-        {policies.isSuccess && assignable.length === 0 ? (
-          <Notice>{t.policies.noAssignable}</Notice>
-        ) : (
-          <div className="grid gap-4">
-            <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
-              <Field label={t.policies.policy}>
-                {(control) => (
-                  <Select
-                    {...control}
-                    value={chosen?.id ?? ""}
-                    onValueChange={(value) => {
-                      setPolicyId(value);
-                      setVersionChoice(undefined);
-                    }}
-                    options={assignable.map((policy) => ({ value: policy.id, label: policy.name, hint: policy.application_name }))}
-                  />
-                )}
-              </Field>
-              <Field label={t.policies.versionLabel}>
-                {(control) => (
-                  <Select
-                    {...control}
-                    value={version === undefined ? "" : String(version)}
-                    onValueChange={(value) => setVersionChoice(Number(value))}
-                    options={versions.map((candidate) => ({
-                      value: String(candidate.version),
-                      label: `v${candidate.version}`,
-                      hint: t.policies.ruleCount(candidate.rule_count, fmt.number(candidate.rule_count)),
-                    }))}
-                  />
-                )}
-              </Field>
-            </div>
-            <Field label={t.policies.rollout} hint={rollout === "canary" ? t.policies.canaryHint : undefined}>
-              {() => (
-                <div className="flex flex-wrap items-center gap-3">
-                  <Segmented
-                    label={t.policies.rollout}
-                    value={rollout}
-                    onValueChange={setRollout}
-                    options={[
-                      { value: "full", label: t.policies.rolloutFullOption },
-                      { value: "canary", label: t.policies.rolloutCanaryOption },
-                    ]}
-                  />
-                  {rollout === "canary" ? (
-                    <span className="flex items-center gap-2 text-sm text-fg-muted">
-                      <Input
-                        type="number"
-                        inputMode="numeric"
-                        min={1}
-                        max={99}
-                        step={1}
-                        value={percentText}
-                        onChange={(event) => setPercentText(event.target.value)}
-                        aria-label={t.policies.canaryShare}
-                        aria-invalid={!percentValid || undefined}
-                        className="w-20 text-right tnum"
-                      />
-                      %
-                    </span>
-                  ) : null}
-                </div>
+    <DialogContent
+      className="max-w-xl"
+      title={t.policies.assignTitle(label)}
+      busy={state.change.isPending}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close} disabled={state.change.isPending}>
+            {t.common.cancel}
+          </Button>
+          <Button variant="primary" onClick={state.submit} disabled={!state.ready} pending={state.change.isPending}>
+            {t.policies.assignAction}
+          </Button>
+        </>
+      }
+    >
+      {policies.isSuccess && assignable.length === 0 ? (
+        <Notice>{t.policies.noAssignable}</Notice>
+      ) : (
+        <div className="grid gap-4">
+          <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
+            <Field label={t.policies.policy}>
+              {(control) => (
+                <Select
+                  {...control}
+                  value={chosen?.id ?? ""}
+                  onValueChange={(value) => {
+                    setPolicyId(value);
+                    setVersionChoice(undefined);
+                  }}
+                  options={assignable.map((policy) => ({ value: policy.id, label: policy.name, hint: policy.application_name }))}
+                />
               )}
             </Field>
-            <ChangePreview state={state} />
+            <Field label={t.policies.versionLabel}>
+              {(control) => (
+                <Select
+                  {...control}
+                  value={version === undefined ? "" : String(version)}
+                  onValueChange={(value) => setVersionChoice(Number(value))}
+                  options={versions.map((candidate) => ({
+                    value: String(candidate.version),
+                    label: `v${candidate.version}`,
+                    hint: t.policies.ruleCount(candidate.rule_count, fmt.number(candidate.rule_count)),
+                  }))}
+                />
+              )}
+            </Field>
           </div>
-        )}
-      </DialogContent>
-    </Dialog>
+          <Field label={t.policies.rollout} hint={rollout === "canary" ? t.policies.canaryHint : undefined}>
+            {() => (
+              <div className="flex flex-wrap items-center gap-3">
+                <Segmented
+                  label={t.policies.rollout}
+                  value={rollout}
+                  onValueChange={setRollout}
+                  options={[
+                    { value: "full", label: t.policies.rolloutFullOption },
+                    { value: "canary", label: t.policies.rolloutCanaryOption },
+                  ]}
+                />
+                {rollout === "canary" ? (
+                  <span className="flex items-center gap-2 text-sm text-fg-muted">
+                    <Input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={99}
+                      step={1}
+                      value={percentText}
+                      onChange={(event) => setPercentText(event.target.value)}
+                      aria-label={t.policies.canaryShare}
+                      aria-invalid={!percentValid || undefined}
+                      className="w-20 text-right tnum"
+                    />
+                    %
+                  </span>
+                ) : null}
+              </div>
+            )}
+          </Field>
+          <ChangePreview state={state} />
+        </div>
+      )}
+    </DialogContent>
   );
 }

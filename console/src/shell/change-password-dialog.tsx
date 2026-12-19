@@ -15,6 +15,14 @@ import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 
 export function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <ChangePasswordForm close={() => onOpenChange(false)} />
+    </Dialog>
+  );
+}
+
+function ChangePasswordForm({ close }: { close: () => void }) {
   const { t } = useI18n();
   const schema = useMemo(
     () =>
@@ -30,50 +38,43 @@ export function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; on
       ...changeOwnPasswordMutation(),
       onSuccess: () => {
         toast.success(t.shell.passwordChanged);
-        close(false);
+        close();
       },
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
   );
 
-  function close(next: boolean) {
-    if (!next) {
-      form.reset();
-      change.reset();
-    }
-    onOpenChange(next);
-  }
-
   const submit = form.handleSubmit(({ current_password, new_password }) => change.run({ body: { current_password, new_password } }));
   const { errors } = form.formState;
 
   return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent
-        title={t.shell.changePassword}
-        footer={
-          <>
-            <Button onClick={() => close(false)}>{t.common.cancel}</Button>
-            <Button type="submit" form="change-password" variant="primary" pending={change.isPending}>
-              {t.common.saveChanges}
-            </Button>
-          </>
-        }
-      >
-        <form id="change-password" onSubmit={submit} noValidate className="grid gap-4">
-          <Field label={t.shell.currentPassword} error={errors.current_password?.message}>
-            {(control) => <Input {...control} {...form.register("current_password")} type="password" autoComplete="current-password" />}
-          </Field>
-          <Field label={t.shell.newPassword} hint={t.shell.passwordHint} error={errors.new_password?.message}>
-            {(control) => <Input {...control} {...form.register("new_password")} type="password" autoComplete="new-password" />}
-          </Field>
-          <Field label={t.shell.confirmPassword} error={errors.confirm?.message}>
-            {(control) => <Input {...control} {...form.register("confirm")} type="password" autoComplete="new-password" />}
-          </Field>
-          <FormError errors={errors} />
-        </form>
-      </DialogContent>
-    </Dialog>
+    <DialogContent
+      title={t.shell.changePassword}
+      busy={change.isPending}
+      footer={
+        <>
+          <Button onClick={close} disabled={change.isPending}>
+            {t.common.cancel}
+          </Button>
+          <Button type="submit" form="change-password" variant="primary" pending={change.isPending}>
+            {t.common.saveChanges}
+          </Button>
+        </>
+      }
+    >
+      <form id="change-password" onSubmit={submit} noValidate className="grid gap-4">
+        <Field label={t.shell.currentPassword} error={errors.current_password?.message}>
+          {(control) => <Input {...control} {...form.register("current_password")} type="password" autoComplete="current-password" />}
+        </Field>
+        <Field label={t.shell.newPassword} hint={t.shell.passwordHint} error={errors.new_password?.message}>
+          {(control) => <Input {...control} {...form.register("new_password")} type="password" autoComplete="new-password" />}
+        </Field>
+        <Field label={t.shell.confirmPassword} error={errors.confirm?.message}>
+          {(control) => <Input {...control} {...form.register("confirm")} type="password" autoComplete="new-password" />}
+        </Field>
+        <FormError errors={errors} />
+      </form>
+    </DialogContent>
   );
 }

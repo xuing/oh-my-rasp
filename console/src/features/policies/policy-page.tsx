@@ -369,7 +369,7 @@ function DraftEditor({
   const indexOf = new Map(rules.map((entry, index) => [entry.key, index]));
   const checking = !debounced.settled || validation.isFetching;
 
-  const guard = useDiscardGuard(dirty && !saving, t.policies.leaveBody);
+  const guard = useDiscardGuard(dirty, { busy: saving, description: t.policies.leaveBody });
 
   const replace = (index: number, rule: RuleInput) => onChange(rules.map((entry, position) => (position === index ? { ...entry, rule } : entry)));
   const remove = (index: number) => onChange(rules.filter((_, position) => position !== index));

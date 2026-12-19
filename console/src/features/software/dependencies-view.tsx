@@ -177,7 +177,7 @@ export function DependenciesView() {
       <DependencySheet
         app={app}
         dependency={list.data?.items.find((dependency) => dependency.id === search.dependency)}
-        onClose={() => void navigate({ search: (previous) => ({ ...previous, dependency: undefined }) })}
+        onClose={() => void navigate({ search: (previous) => ({ ...previous, dependency: undefined }), replace: true })}
       />
     </>
   );

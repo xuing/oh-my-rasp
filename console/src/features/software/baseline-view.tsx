@@ -131,7 +131,7 @@ export function BaselineView() {
       <FindingSheet
         app={app}
         finding={list.data?.items.find((finding) => finding.id === search.finding)}
-        onClose={() => void navigate({ search: (previous) => ({ ...previous, finding: undefined }) })}
+        onClose={() => void navigate({ search: (previous) => ({ ...previous, finding: undefined }), replace: true })}
       />
     </>
   );

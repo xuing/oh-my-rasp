@@ -26,6 +26,7 @@ import { ConnectInstance } from "../applications/connect-instance";
 import { AgentSheet } from "./agent-sheet";
 import { AgentStatus, EffectivePolicyCell } from "./presentation";
 import { hasFilters, type InstancesSearch } from "./search";
+import { useLastShown } from "@/ui/overlay";
 
 const route = getRouteApi("/_app/apps/$appId/instances");
 const limit = 50;
@@ -59,6 +60,7 @@ export function InstancesPage() {
 
   const { selection, ids, clear, overflowed } = useSelection(query.isPlaceholderData ? undefined : query.data?.items, (agent) => agent.id, idListMax);
   const [removing, setRemoving] = useState<string[] | null>(null);
+  const removingShown = useLastShown(removing);
   const remove = useAction(
     {
       ...deleteAgentsMutation(),
@@ -188,11 +190,11 @@ export function InstancesPage() {
           <Pager offset={offset} limit={limit} total={total} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
         </>
       )}
-      <AgentSheet agentId={search.agent} onClose={() => void navigate({ search: (previous) => ({ ...previous, agent: undefined }) })} />
+      <AgentSheet agentId={search.agent} onClose={() => void navigate({ search: (previous) => ({ ...previous, agent: undefined }), replace: true })} />
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
-        title={t.instances.deleteTitle(removing?.length ?? 0)}
+        title={t.instances.deleteTitle(removingShown?.length ?? 0)}
         description={t.instances.deleteBody}
         confirmLabel={t.instances.delete}
         onConfirm={() => remove.mutateAsync({ body: { ids: removing ?? [] } })}

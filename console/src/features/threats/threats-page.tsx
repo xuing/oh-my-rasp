@@ -31,6 +31,7 @@ import { idListMax } from "@/api/limits";
 import { ActionBadge, detectionSite, eventActions, eventSeverities, eventTypes, SeverityBadge } from "../events/presentation";
 import { EventSheet } from "./event-sheet";
 import { clearedFilters, eventFilters, hasFilters, type ThreatsSearch } from "./search";
+import { useLastShown } from "@/ui/overlay";
 
 const route = getRouteApi("/_app/apps/$appId/threats");
 
@@ -74,6 +75,7 @@ export function ThreatsPage() {
 
   const { selection, ids, clear, overflowed } = useSelection(list.isPlaceholderData ? undefined : rows, (event) => event.id, idListMax);
   const [purging, setPurging] = useState<string[] | null>(null);
+  const purgingShown = useLastShown(purging);
   const settle = (message: string) => {
     toast.success(message);
     clear();
@@ -237,11 +239,11 @@ export function ThreatsPage() {
         </Button>
       ) : null}
 
-      <EventSheet eventId={search.event} onClose={() => void navigate({ search: (previous) => ({ ...previous, event: undefined }) })} />
+      <EventSheet eventId={search.event} onClose={() => void navigate({ search: (previous) => ({ ...previous, event: undefined }), replace: true })} />
       <ConfirmDialog
         open={purging !== null}
         onOpenChange={(open) => !open && setPurging(null)}
-        title={t.threats.purgeTitle(purging?.length ?? 0)}
+        title={t.threats.purgeTitle(purgingShown?.length ?? 0)}
         description={t.threats.purgeBody}
         confirmLabel={t.threats.purge}
         onConfirm={() => purge.mutateAsync({ body: { ids: purging ?? [] } })}

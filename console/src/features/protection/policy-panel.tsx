@@ -4,7 +4,7 @@ import { History, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "@/ui/toaster";
 import { listPolicyAssignmentHistoryOptions, listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
-import type { PolicyAssignment, PolicyAssignmentDraft, PolicyScope, PolicyScopeView } from "@/api/gen/types.gen";
+import type { PolicyAssignment, PolicyScope, PolicyScopeView } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
@@ -13,7 +13,7 @@ import { Panel } from "@/ui/page";
 import { ErrorState, Skeleton } from "@/ui/states";
 import { DateTime } from "@/ui/time";
 import { AssignDialog } from "../policies/assign-dialog";
-import { ChangeConfirmDialog } from "../policies/assignment-change";
+import { type ChangeRequest, ChangeConfirmDialog } from "../policies/assignment-change";
 import { rolloutText, scopeName } from "../policies/presentation";
 
 const sameScope = (a: PolicyScope, b: PolicyScope) =>
@@ -40,7 +40,7 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
   const { can } = useMe();
   const manage = can("policies:manage");
   const [assigning, setAssigning] = useState(false);
-  const [change, setChange] = useState<{ draft: PolicyAssignmentDraft; title: string; description: string; confirm: string; toast: string } | null>(null);
+  const [change, setChange] = useState<(ChangeRequest & { toast: string }) | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const assignments = useQuery(listPolicyAssignmentsOptions({ query: { application_id: scope.application_id } }));
   const { kind, application_id, environment_id } = scope;
@@ -66,7 +66,7 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
                   draft: { scope: bare, action: "unassign" },
                   title: t.protection.unassignTitle(label),
                   description: t.protection.unassignBody,
-                  confirm: t.protection.unassign,
+                  confirmLabel: t.protection.unassign,
                   toast: t.protection.unassignedToast(label),
                 })
               }
@@ -119,7 +119,7 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
                     draft: { scope: bare, action: "restore", assignment_id: row.id },
                     title: t.protection.restoreTitle(row.target.policy_name, row.target.version),
                     description: t.protection.restoreBody,
-                    confirm: t.protection.restore,
+                    confirmLabel: t.protection.restore,
                     toast: t.protection.restoredToast(label),
                   })
               : undefined
@@ -127,14 +127,7 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
         />
       ) : null}
       <AssignDialog scope={scope} current={own} open={assigning} onOpenChange={setAssigning} />
-      <ChangeConfirmDialog
-        draft={change?.draft ?? null}
-        title={change?.title ?? ""}
-        description={change?.description ?? ""}
-        confirmLabel={change?.confirm ?? ""}
-        onOpenChange={(open) => !open && setChange(null)}
-        onDone={() => change && toast.success(change.toast)}
-      />
+      <ChangeConfirmDialog request={change} onOpenChange={(open) => !open && setChange(null)} onDone={() => change && toast.success(change.toast)} />
     </Panel>
   );
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type FieldValues, get, type Path, type Resolver, useForm, type UseFormReturn } from "react-hook-form";
+import { type FieldValues, get, type Path, type Resolver, useForm, type UseFormSetError } from "react-hook-form";
 import { type ErrorOverrides, errorMessage, fieldErrorMap } from "@/api/errors";
 import type { Catalog } from "@/i18n/catalog";
 
@@ -9,7 +9,7 @@ import type { Catalog } from "@/i18n/catalog";
  * the next submit clears, so a refused submit always says why.
  */
 export function applyFieldErrors<T extends FieldValues>(
-  form: Pick<UseFormReturn<T>, "getValues" | "setError">,
+  form: { getValues: () => T; setError: UseFormSetError<T> },
   error: unknown,
   t: Catalog,
   overrides?: ErrorOverrides,

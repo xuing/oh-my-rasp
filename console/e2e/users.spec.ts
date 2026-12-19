@@ -37,12 +37,18 @@ test("a user is added, reset, disabled, enabled and deleted", async ({ page, see
   let sheet = await open();
   await expect(sheet.getByRole("radio", { name: t.users.roles.security_engineer })).toBeChecked();
   await expect(sheet.getByRole("checkbox", { name: seed.application.name, exact: true })).toBeChecked();
+  // Submitting the reset dialog submits only the reset, never the role still being edited in the sheet behind it.
+  const userWrites: string[] = [];
+  page.on("request", (request) => request.method() === "PATCH" && request.url().includes("/users/") && userWrites.push(request.url()));
+  await sheet.getByRole("radio", { name: t.users.roles.admin }).check();
   await sheet.getByRole("button", { name: t.users.resetPassword }).click();
   const resetting = page.getByRole("dialog", { name: t.users.resetTitle(name) });
   await resetting.getByLabel(t.users.newPassword, { exact: true }).fill(reset);
   await resetting.getByRole("button", { name: t.users.resetPassword }).click();
   await expect(page.getByText(t.users.resetDone(name))).toBeVisible();
   await expect(resetting).toBeHidden();
+  expect(userWrites).toEqual([]);
+  await sheet.getByRole("radio", { name: t.users.roles.security_engineer }).check();
   const stale = await login({ client: anonymous, body: { email, password } });
   expect(stale.response?.status).toBe(401);
   await login({ client: anonymous, body: { email, password: reset }, throwOnError: true });

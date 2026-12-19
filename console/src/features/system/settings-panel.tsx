@@ -69,7 +69,7 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
     },
     "inline",
   );
-  const guard = useDiscardGuard(dirty && !save.isPending);
+  const guard = useDiscardGuard(dirty, { busy: save.isPending });
 
   const submit = form.handleSubmit((values) => {
     const edits = changedFields(server, values);

@@ -11,6 +11,7 @@ import { cn } from "@/lib/cn";
 import { useDebounced } from "@/lib/use-debounced";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
+import { useLastShown } from "@/ui/overlay";
 import { Spinner } from "@/ui/spinner";
 import { Notice } from "@/ui/states";
 import { scopeName } from "./presentation";
@@ -105,25 +106,25 @@ function PreviewSummary({ preview, pending }: { preview: PolicyAssignmentPreview
   );
 }
 
+/** An unassign or restore, with the words that describe it to the operator. */
+export type ChangeRequest = { draft: PolicyAssignmentDraft; title: string; description: string; confirmLabel: string };
+
 /** Unassign or restore: no choices to make, only the blast radius to read before confirming. */
 export function ChangeConfirmDialog({
-  draft,
-  title,
-  description,
-  confirmLabel,
+  request,
   onOpenChange,
   onDone,
 }: {
-  draft: PolicyAssignmentDraft | null;
-  title: string;
-  description: string;
-  confirmLabel: string;
+  request: ChangeRequest | null;
   onOpenChange: (open: boolean) => void;
   onDone: (assignment: PolicyAssignment) => void;
 }) {
-  return draft ? (
-    <ChangeConfirm draft={draft} title={title} description={description} confirmLabel={confirmLabel} onOpenChange={onOpenChange} onDone={onDone} />
-  ) : null;
+  const shown = useLastShown(request);
+  return (
+    <Dialog open={request !== null} onOpenChange={onOpenChange}>
+      {shown ? <ChangeConfirm {...shown} close={() => onOpenChange(false)} onDone={onDone} /> : null}
+    </Dialog>
+  );
 }
 
 function ChangeConfirm({
@@ -131,41 +132,33 @@ function ChangeConfirm({
   title,
   description,
   confirmLabel,
-  onOpenChange,
+  close,
   onDone,
-}: {
-  draft: PolicyAssignmentDraft;
-  title: string;
-  description: string;
-  confirmLabel: string;
-  onOpenChange: (open: boolean) => void;
-  onDone: (assignment: PolicyAssignment) => void;
-}) {
+}: ChangeRequest & { close: () => void; onDone: (assignment: PolicyAssignment) => void }) {
   const { t } = useI18n();
   const state = useAssignmentChange(draft, (assignment) => {
     onDone(assignment);
-    onOpenChange(false);
+    close();
   });
   return (
-    <Dialog open onOpenChange={(open) => !state.change.isPending && onOpenChange(open)}>
-      <DialogContent
-        title={title}
-        description={description}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={state.change.isPending}>
-              {t.common.cancel}
-            </Button>
-            <Button variant="danger" onClick={state.submit} disabled={!state.ready} pending={state.change.isPending}>
-              {confirmLabel}
-            </Button>
-          </>
-        }
-      >
-        <div className="grid gap-3">
-          <ChangePreview state={state} />
-        </div>
-      </DialogContent>
-    </Dialog>
+    <DialogContent
+      title={title}
+      description={description}
+      busy={state.change.isPending}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close} disabled={state.change.isPending}>
+            {t.common.cancel}
+          </Button>
+          <Button variant="danger" onClick={state.submit} disabled={!state.ready} pending={state.change.isPending}>
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3">
+        <ChangePreview state={state} />
+      </div>
+    </DialogContent>
   );
 }

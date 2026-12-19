@@ -15,6 +15,14 @@ import { Input, Textarea } from "@/ui/input";
 import { FormError } from "@/ui/form-error";
 
 export function PolicyDetailsDialog({ policy, open, onOpenChange }: { policy: Policy; open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <PolicyDetails policy={policy} close={() => onOpenChange(false)} />
+    </Dialog>
+  );
+}
+
+function PolicyDetails({ policy, close }: { policy: Policy; close: () => void }) {
   const { t } = useI18n();
   const schema = useMemo(() => z.object({ name: nameSchema(t), description: textSchema(t, 500) }), [t]);
   type Values = z.input<typeof schema>;
@@ -25,7 +33,7 @@ export function PolicyDetailsDialog({ policy, open, onOpenChange }: { policy: Po
       ...updatePolicyMutation(),
       onSuccess: (updated) => {
         toast.success(t.policies.detailsSaved(updated.name));
-        onOpenChange(false);
+        close();
       },
       onError: (error) => applyFieldErrors(form, error, t),
     },
@@ -36,42 +44,35 @@ export function PolicyDetailsDialog({ policy, open, onOpenChange }: { policy: Po
     const body: PolicyPatch = {};
     if (edits.has("name")) body.name = next.name;
     if (edits.has("description")) body.description = next.description;
-    if (Object.keys(body).length === 0) return onOpenChange(false);
+    if (Object.keys(body).length === 0) return close();
     save.run({ path: { policyID: policy.id }, body });
   });
   const { errors } = form.formState;
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) form.reset(server);
-        onOpenChange(next);
-      }}
+    <DialogContent
+      title={t.policies.detailsTitle}
+      busy={save.isPending}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close} disabled={save.isPending}>
+            {t.common.cancel}
+          </Button>
+          <Button type="submit" form="policy-details" variant="primary" pending={save.isPending}>
+            {t.common.saveChanges}
+          </Button>
+        </>
+      }
     >
-      <DialogContent
-        title={t.policies.detailsTitle}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => onOpenChange(false)}>
-              {t.common.cancel}
-            </Button>
-            <Button type="submit" form="policy-details" variant="primary" pending={save.isPending}>
-              {t.common.saveChanges}
-            </Button>
-          </>
-        }
-      >
-        <form id="policy-details" onSubmit={(event) => void submit(event)} noValidate className="grid gap-4">
-          <Field label={t.policies.name} error={errors.name?.message}>
-            {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
-          </Field>
-          <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
-            {(control) => <Textarea {...control} {...form.register("description")} rows={3} />}
-          </Field>
-          <FormError errors={errors} />
-        </form>
-      </DialogContent>
-    </Dialog>
+      <form id="policy-details" onSubmit={(event) => void submit(event)} noValidate className="grid gap-4">
+        <Field label={t.policies.name} error={errors.name?.message}>
+          {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
+        </Field>
+        <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
+          {(control) => <Textarea {...control} {...form.register("description")} rows={3} />}
+        </Field>
+        <FormError errors={errors} />
+      </form>
+    </DialogContent>
   );
 }

@@ -31,7 +31,7 @@ export function GeneralPanel({ app, canManage }: { app: Application; canManage: 
     },
     "inline",
   );
-  const guard = useDiscardGuard(changed.size > 0 && !save.isPending);
+  const guard = useDiscardGuard(changed.size > 0, { busy: save.isPending });
   const submit = form.handleSubmit((next) => {
     const edits = changedFields(server, next);
     const body = {

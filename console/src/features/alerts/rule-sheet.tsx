@@ -27,6 +27,7 @@ import { CodeBlock } from "@/ui/text";
 import { FormError } from "@/ui/form-error";
 import { blankCondition, eventTypes, operatorOptions, valuesFor, withField } from "./conditions";
 import { conditionValueLabel, eventTypeLabel, scopeLabel } from "./presentation";
+import { useLastShown } from "@/ui/overlay";
 
 const organization = "*";
 
@@ -81,9 +82,15 @@ function toForm(rule: AlertRule | undefined, defaultScope: string): FormValues {
 /** Create a rule, or read and edit one. Readers see the same form, disabled. */
 export function RuleSheet({ open, rule, onClose }: { open: boolean; rule: AlertRule | undefined; onClose: () => void }) {
   const { t } = useI18n();
+  const shown = useLastShown(open ? { rule } : null);
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={rule?.name ?? t.alerts.newRule} description={rule ? t.alerts.editRule : undefined}>
-      {open ? <RuleForm rule={rule} onClose={onClose} /> : null}
+    <Sheet
+      open={open}
+      onOpenChange={(next) => !next && onClose()}
+      title={shown?.rule?.name ?? t.alerts.newRule}
+      description={shown?.rule ? t.alerts.editRule : undefined}
+    >
+      {shown ? <RuleForm key={shown.rule?.id ?? "new"} rule={shown.rule} onClose={onClose} /> : null}
     </Sheet>
   );
 }
@@ -129,7 +136,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const remove = useAction({ ...deleteAlertRuleMutation() }, "inline");
   const test = useAction({ ...testAlertTargetMutation(), meta: { invalidates: false } }, "inline");
   const saving = create.isPending || update.isPending;
-  const guard = useDiscardGuard((changed.size > 0 || replacing) && !saving);
+  const guard = useDiscardGuard(changed.size > 0 || replacing, { busy: saving });
 
   const submit = form.handleSubmit((values) => {
     const { scope: chosen, description, ...rest } = values;

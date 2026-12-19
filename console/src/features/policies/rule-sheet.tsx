@@ -2,7 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useEffect, useMemo } from "react";
-import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
+import { Controller, useFieldArray, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { listPolicyAlgorithmsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { RuleInput } from "@/api/gen/types.gen";
@@ -22,6 +22,9 @@ import { CodeBlock } from "@/ui/text";
 import { RuleActionBadge, RuleSeverity } from "./presentation";
 import { RuleTest } from "./rule-test";
 import { maxPredicates, predicateFields, predicateOps, type RuleProblem, ruleActions, ruleSeverities, splitPredicateField } from "./rules";
+import { useEditForm } from "@/lib/form";
+import { useDiscardGuard } from "@/ui/discard-guard";
+import { useLastShown } from "@/ui/overlay";
 
 const hookDefault = "default";
 const namedFields = new Set<string>(["request.header.", "request.param."]);
@@ -104,18 +107,19 @@ export type RuleSheetMode = { kind: "view"; rule: RuleInput } | { kind: "edit"; 
 
 export function RuleSheet({ mode, onClose, onApply }: { mode: RuleSheetMode | null; onClose: () => void; onApply: (rule: RuleInput) => void }) {
   const { t } = useI18n();
-  const title = mode?.kind === "new" ? t.policies.newRule : mode?.kind === "edit" ? t.policies.editRule : t.policies.viewRule;
+  const shown = useLastShown(mode);
+  const title = shown?.kind === "new" ? t.policies.newRule : shown?.kind === "edit" ? t.policies.editRule : t.policies.viewRule;
   return (
     <Sheet
       open={mode !== null}
       onOpenChange={(open) => !open && onClose()}
-      title={mode?.kind === "view" ? mode.rule.name : title}
-      description={mode?.kind === "view" ? title : undefined}
+      title={shown?.kind === "view" ? shown.rule.name : title}
+      description={shown?.kind === "view" ? title : undefined}
     >
-      {mode === null ? null : mode.kind === "view" ? (
-        <RuleView rule={mode.rule} />
+      {shown === undefined ? null : shown.kind === "view" ? (
+        <RuleView rule={shown.rule} />
       ) : (
-        <RuleEditor key={mode.kind === "edit" ? (mode.rule.id ?? mode.rule.name) : "new"} mode={mode} onCancel={onClose} onApply={onApply} />
+        <RuleEditor key={shown.kind === "edit" ? (shown.rule.id ?? shown.rule.name) : "new"} mode={shown} onCancel={onClose} onApply={onApply} />
       )}
     </Sheet>
   );
@@ -189,7 +193,8 @@ function RuleEditor({
   const catalog = useQuery(listPolicyAlgorithmsOptions());
   const schema = useMemo(() => formSchema(t), [t]);
   const original = mode.kind === "edit" ? mode.rule : undefined;
-  const form = useForm<RuleForm, unknown, z.output<typeof schema>>({ resolver: zodResolver(schema), defaultValues: toForm(original) });
+  const { form, changed } = useEditForm(toForm(original), zodResolver(schema));
+  const guard = useDiscardGuard(changed.size > 0);
   const when = useFieldArray({ control: form.control, name: "when" });
   const values = useWatch({ control: form.control }) as RuleForm;
   const hooks = catalog.data?.items ?? [];
@@ -423,13 +428,14 @@ function RuleEditor({
         </div>
       ) : null}
       <footer className="sticky bottom-0 flex justify-end gap-2 border-t bg-surface px-5 py-3">
-        <Button type="button" variant="ghost" onClick={onCancel}>
+        <Button type="button" variant="ghost" onClick={() => guard.confirm(onCancel)}>
           {t.common.cancel}
         </Button>
         <Button type="submit" form="rule-form" variant="primary">
           {t.policies.apply}
         </Button>
       </footer>
+      {guard.dialog}
     </div>
   );
 }

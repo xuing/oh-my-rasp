@@ -21,6 +21,7 @@ import { CodeBlock, Identifier } from "@/ui/text";
 import { DateTime, RelativeTime } from "@/ui/time";
 import { useAction } from "@/api/use-action";
 import type { AuditSearch } from "./search";
+import { useLastShown } from "@/ui/overlay";
 
 const route = getRouteApi("/_app/admin/audit");
 const anyone = "*";
@@ -53,6 +54,7 @@ export function AuditPage() {
   const users = useQuery({ ...listUsersOptions(), enabled: can("users:read") });
   const rows = list.data?.pages.flatMap((page) => page.items);
   const selected = rows?.find((entry) => entry.id === search.entry);
+  const selectedShown = useLastShown(selected);
   const filtered = Boolean(search.actor || search.action || search.resource || from);
   const exporter = useAction(
     {
@@ -142,8 +144,8 @@ export function AuditPage() {
           {t.common.loadMore}
         </Button>
       ) : null}
-      <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSearch({ entry: undefined })} title={selected?.action ?? ""}>
-        {selected ? <AuditEntry entry={selected} /> : null}
+      <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSearch({ entry: undefined })} title={selectedShown?.action ?? ""}>
+        {selectedShown ? <AuditEntry entry={selectedShown} /> : null}
       </Sheet>
     </Page>
   );

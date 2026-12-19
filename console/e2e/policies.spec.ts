@@ -39,6 +39,20 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
 
   await expect(page.getByRole("row").filter({ hasText: rule })).toBeVisible();
   await expect(page.getByText(t.policies.added(1))).toBeVisible();
+
+  // Escape asks before an edit that was not applied is thrown away, and keeping it keeps the sheet as it was.
+  await page.getByRole("row").filter({ hasText: rule }).click();
+  const editing = page.getByRole("dialog", { name: t.policies.editRule });
+  await editing.getByLabel(t.policies.name, { exact: true }).fill(`${rule} renamed`);
+  await page.keyboard.press("Escape");
+  const discard = page.getByRole("dialog", { name: t.common.discardTitle });
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: t.common.cancel }).click();
+  await expect(editing.getByLabel(t.policies.name, { exact: true })).toHaveValue(`${rule} renamed`);
+  await page.keyboard.press("Escape");
+  await discard.getByRole("button", { name: t.common.discard }).click();
+  await expect(editing).toBeHidden();
+  await expect(page.getByRole("row").filter({ hasText: `${rule} renamed` })).toHaveCount(0);
   await expect(page.getByText(t.policies.allValid)).toBeVisible();
 
   const saveVersion = page.getByRole("button", { name: t.policies.saveVersion });

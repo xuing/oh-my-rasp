@@ -142,7 +142,6 @@ export function RulesView() {
         />
       )}
       <RuleSheet
-        key={search.create ? "new" : (selected?.id ?? "none")}
         open={Boolean(search.create || selected)}
         rule={search.create ? undefined : selected}
         onClose={() => setSearch({ rule: undefined, create: undefined })}

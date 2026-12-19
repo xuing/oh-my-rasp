@@ -190,7 +190,7 @@ export function SettingsForm({
     if (patch) save.run(patch);
     else form.reset(original);
   });
-  const guard = useDiscardGuard(isDirty && !save.isPending);
+  const guard = useDiscardGuard(isDirty, { busy: save.isPending });
   const scope: Scope = {
     control: form.control,
     original,

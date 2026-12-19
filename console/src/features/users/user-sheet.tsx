@@ -27,6 +27,7 @@ import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 import { ResetPasswordDialog } from "./reset-password-dialog";
 import { primaryRole, roles } from "./roles";
+import { useLastShown } from "@/ui/overlay";
 
 const lastAdmin = (t: Catalog) => ({ conflict: t.users.lastAdmin });
 
@@ -46,9 +47,10 @@ type FormValues = z.infer<ReturnType<typeof schemaFor>>;
 /** Add a user, or read and change one. The caller's own row edits only the name: the server refuses the rest. */
 export function UserSheet({ open, user, onClose }: { open: boolean; user: User | undefined; onClose: () => void }) {
   const { t } = useI18n();
+  const shown = useLastShown(open ? { user } : null);
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={user?.name ?? t.users.addUser} description={user?.email}>
-      {open ? <UserForm user={user} onClose={onClose} /> : null}
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={shown?.user?.name ?? t.users.addUser} description={shown?.user?.email}>
+      {shown ? <UserForm key={shown.user?.id ?? "new"} user={shown.user} onClose={onClose} /> : null}
     </Sheet>
   );
 }
@@ -103,7 +105,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
   );
   const remove = useAction({ ...deleteUserMutation(), onSuccess: () => user && finish(t.users.deletedToast(user.name)) }, "inline");
   const saving = create.isPending || update.isPending;
-  const guard = useDiscardGuard(changed.size > 0 && !saving);
+  const guard = useDiscardGuard(changed.size > 0, { busy: saving });
 
   const submit = form.handleSubmit((values) => {
     const access =

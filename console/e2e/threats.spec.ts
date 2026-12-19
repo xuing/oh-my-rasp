@@ -1,6 +1,6 @@
 import { expect, t, test } from "./fixtures";
 
-test("an attack opens from the keyboard and shows what the agent reported", async ({ page, seed }) => {
+test("an attack opens from the keyboard, shows what the agent reported, and closes back to its row", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
   const row = page.getByRole("row").filter({ hasText: seed.attack.message });
   await expect(row).toBeVisible();
@@ -14,6 +14,12 @@ test("an attack opens from the keyboard and shows what the agent reported", asyn
 
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
+  await expect(page).not.toHaveURL(/[?&]event=/);
+  await expect(row.getByRole("link")).toBeFocused();
+
+  // Closing replaced the sheet's history entry, so Back does not open it again.
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).not.toHaveURL(/[?&]event=/);
 });
 

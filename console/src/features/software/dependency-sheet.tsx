@@ -9,16 +9,18 @@ import { CopyButton } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { SeverityBadge } from "../events/presentation";
 import { KevBadge } from "./presentation";
+import { useLastShown } from "@/ui/overlay";
 
 export function DependencySheet({ app, dependency, onClose }: { app: Application; dependency: Dependency | undefined; onClose: () => void }) {
+  const shown = useLastShown(dependency);
   return (
     <Sheet
       open={dependency !== undefined}
       onOpenChange={(open) => !open && onClose()}
-      title={dependency?.name ?? ""}
-      description={dependency ? `${dependency.version} · ${dependency.ecosystem}` : undefined}
+      title={shown?.name ?? ""}
+      description={shown ? `${shown.version} · ${shown.ecosystem}` : undefined}
     >
-      {dependency ? <DependencyDetail app={app} dependency={dependency} /> : null}
+      {shown ? <DependencyDetail app={app} dependency={shown} /> : null}
     </Sheet>
   );
 }

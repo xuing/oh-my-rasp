@@ -30,6 +30,17 @@ test("an instance opens from the keyboard, and its alias shows in the list", asy
     await expect(dialog).toBeHidden();
   };
 
+  // A cancelled rename leaves nothing behind for the next one.
+  await page.getByRole("button", { name: t.instances.rename }).click();
+  let renaming = page.getByRole("dialog", { name: t.instances.rename });
+  await renaming.getByLabel(t.instances.alias).fill(`${seed.tag}-discarded`);
+  await renaming.getByRole("button", { name: t.common.cancel }).click();
+  await expect(renaming).toBeHidden();
+  await page.getByRole("button", { name: t.instances.rename }).click();
+  renaming = page.getByRole("dialog", { name: t.instances.rename });
+  await expect(renaming.getByLabel(t.instances.alias)).toHaveValue("");
+  await renaming.getByRole("button", { name: t.common.cancel }).click();
+
   await rename(alias);
   await expect(page.getByRole("dialog", { name: alias })).toBeVisible();
   await page.keyboard.press("Escape");

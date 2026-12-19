@@ -19,12 +19,12 @@ import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
 import { ActionBadge, detectionSite, SeverityBadge } from "../events/presentation";
 import { ExportCaseDialog } from "./export-case-dialog";
+import { useLastShown } from "@/ui/overlay";
 
 /** The event named in the URL. It keeps showing the last event while the sheet animates closed. */
 export function EventSheet({ eventId, onClose }: { eventId: string | undefined; onClose: () => void }) {
   const { t } = useI18n();
-  const [shown, setShown] = useState(eventId);
-  if (eventId && eventId !== shown) setShown(eventId);
+  const shown = useLastShown(eventId);
   const query = useQuery({ ...getEventOptions({ path: { eventID: shown ?? "" } }), enabled: shown !== undefined });
   const event = scoped(query.data, useAppScope());
 

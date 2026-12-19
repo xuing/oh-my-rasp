@@ -16,6 +16,14 @@ import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 
 export function ResetPasswordDialog({ user, open, onOpenChange }: { user: User; open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <ResetPasswordForm user={user} close={() => onOpenChange(false)} />
+    </Dialog>
+  );
+}
+
+function ResetPasswordForm({ user, close }: { user: User; close: () => void }) {
   const { t } = useI18n();
   const schema = useMemo(() => z.object({ password: passwordSchema(t) }), [t]);
   const form = useForm<{ password: string }>({ resolver: zodResolver(schema), defaultValues: { password: "" } });
@@ -24,45 +32,38 @@ export function ResetPasswordDialog({ user, open, onOpenChange }: { user: User; 
       ...resetUserPasswordMutation(),
       onSuccess: () => {
         toast.success(t.users.resetDone(user.name));
-        close(false);
+        close();
       },
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
   );
 
-  function close(next: boolean) {
-    if (!next) {
-      form.reset();
-      reset.reset();
-    }
-    onOpenChange(next);
-  }
-
   const submit = form.handleSubmit(({ password }) => reset.run({ path: { userID: user.id }, body: { password } }));
   const { errors } = form.formState;
   const id = `reset-password-${user.id}`;
   return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent
-        title={t.users.resetTitle(user.name)}
-        description={t.users.resetBody}
-        footer={
-          <>
-            <Button onClick={() => close(false)}>{t.common.cancel}</Button>
-            <Button type="submit" form={id} variant="primary" pending={reset.isPending}>
-              {t.users.resetPassword}
-            </Button>
-          </>
-        }
-      >
-        <form id={id} onSubmit={(event) => void submit(event)} noValidate className="grid gap-4">
-          <Field label={t.users.newPassword} hint={t.shell.passwordHint} error={errors.password?.message}>
-            {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="new-password" />}
-          </Field>
-          <FormError errors={errors} />
-        </form>
-      </DialogContent>
-    </Dialog>
+    <DialogContent
+      title={t.users.resetTitle(user.name)}
+      description={t.users.resetBody}
+      busy={reset.isPending}
+      footer={
+        <>
+          <Button onClick={close} disabled={reset.isPending}>
+            {t.common.cancel}
+          </Button>
+          <Button type="submit" form={id} variant="primary" pending={reset.isPending}>
+            {t.users.resetPassword}
+          </Button>
+        </>
+      }
+    >
+      <form id={id} onSubmit={(event) => void submit(event)} noValidate className="grid gap-4">
+        <Field label={t.users.newPassword} hint={t.shell.passwordHint} error={errors.password?.message}>
+          {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="new-password" />}
+        </Field>
+        <FormError errors={errors} />
+      </form>
+    </DialogContent>
   );
 }

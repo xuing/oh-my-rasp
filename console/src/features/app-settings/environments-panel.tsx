@@ -19,11 +19,13 @@ import { RelativeTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 import { environmentKinds, environmentSchema } from "../applications/schemas";
+import { useLastShown } from "@/ui/overlay";
 
 export function EnvironmentsPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState<Environment | "new" | null>(null);
   const [deleting, setDeleting] = useState<Environment | null>(null);
+  const deletingShown = useLastShown(deleting);
   const remove = useAction(
     {
       ...deleteEnvironmentMutation(),
@@ -105,7 +107,7 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-        title={t.appSettings.deleteEnvTitle(deleting?.name ?? "")}
+        title={t.appSettings.deleteEnvTitle(deletingShown?.name ?? "")}
         description={t.appSettings.deleteEnvBody}
         confirmLabel={t.appSettings.deleteEnvironment}
         errors={{ conflict: t.appSettings.deleteEnvBody }}
@@ -116,6 +118,15 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
 }
 
 function EnvironmentDialog({ app, environment, onClose }: { app: Application; environment: Environment | "new" | null; onClose: () => void }) {
+  const shown = useLastShown(environment);
+  return (
+    <Dialog open={environment !== null} onOpenChange={(open) => !open && onClose()}>
+      {shown ? <EnvironmentForm app={app} environment={shown} close={onClose} /> : null}
+    </Dialog>
+  );
+}
+
+function EnvironmentForm({ app, environment, close }: { app: Application; environment: Environment | "new"; close: () => void }) {
   const { t } = useI18n();
   const schema = useMemo(() => environmentSchema(t), [t]);
   const existing = environment === "new" ? null : environment;
@@ -123,7 +134,7 @@ function EnvironmentDialog({ app, environment, onClose }: { app: Application; en
   const { form } = useEditForm(server, zodResolver(schema));
   const done = (message: string) => {
     toast.success(message);
-    onClose();
+    close();
   };
   const create = useAction(
     {
@@ -147,47 +158,42 @@ function EnvironmentDialog({ app, environment, onClose }: { app: Application; en
     if (!existing) return create.run({ path: { appID: app.id }, body: next });
     const edits = changedFields(server, next);
     const body = { ...(edits.has("name") ? { name: next.name } : {}), ...(edits.has("kind") ? { kind: next.kind } : {}) };
-    if (Object.keys(body).length === 0) return onClose();
+    if (Object.keys(body).length === 0) return close();
     update.run({ path: { appID: app.id, envID: existing.id }, body });
   });
-  const close = (open: boolean) => {
-    if (open) return;
-    create.reset();
-    update.reset();
-    onClose();
-  };
   const { errors } = form.formState;
 
   return (
-    <Dialog open={environment !== null} onOpenChange={close}>
-      <DialogContent
-        title={existing ? t.appSettings.editEnvironment : t.applications.addEnvironment}
-        footer={
-          <>
-            <Button onClick={() => close(false)}>{t.common.cancel}</Button>
-            <Button type="submit" form="environment" variant="primary" pending={action.isPending}>
-              {existing ? t.common.save : t.common.create}
-            </Button>
-          </>
-        }
-      >
-        <form id="environment" onSubmit={submit} noValidate className="grid gap-4">
-          <Field label={t.applications.envName} hint={t.applications.envNameHint} error={errors.name?.message}>
-            {(control) => <Input {...control} {...form.register("name")} maxLength={40} spellCheck={false} autoCapitalize="none" />}
-          </Field>
-          <Field label={t.applications.envKind}>
-            {(control) => (
-              <Select
-                {...control}
-                value={form.watch("kind")}
-                onValueChange={(kind) => form.setValue("kind", kind, { shouldDirty: true })}
-                options={environmentKinds.map((kind) => ({ value: kind, label: t.environmentKind[kind] }))}
-              />
-            )}
-          </Field>
-          <FormError errors={errors} />
-        </form>
-      </DialogContent>
-    </Dialog>
+    <DialogContent
+      title={existing ? t.appSettings.editEnvironment : t.applications.addEnvironment}
+      busy={action.isPending}
+      footer={
+        <>
+          <Button onClick={close} disabled={action.isPending}>
+            {t.common.cancel}
+          </Button>
+          <Button type="submit" form="environment" variant="primary" pending={action.isPending}>
+            {existing ? t.common.save : t.common.create}
+          </Button>
+        </>
+      }
+    >
+      <form id="environment" onSubmit={submit} noValidate className="grid gap-4">
+        <Field label={t.applications.envName} hint={t.applications.envNameHint} error={errors.name?.message}>
+          {(control) => <Input {...control} {...form.register("name")} maxLength={40} spellCheck={false} autoCapitalize="none" />}
+        </Field>
+        <Field label={t.applications.envKind}>
+          {(control) => (
+            <Select
+              {...control}
+              value={form.watch("kind")}
+              onValueChange={(kind) => form.setValue("kind", kind, { shouldDirty: true })}
+              options={environmentKinds.map((kind) => ({ value: kind, label: t.environmentKind[kind] }))}
+            />
+          )}
+        </Field>
+        <FormError errors={errors} />
+      </form>
+    </DialogContent>
   );
 }

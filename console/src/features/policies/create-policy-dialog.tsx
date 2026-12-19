@@ -2,15 +2,15 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller } from "react-hook-form";
 import { toast } from "@/ui/toaster";
 import { z } from "zod";
-import { errorMessage } from "@/api/errors";
-import { createPolicyMutation, getPolicyVersionOptions, listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { getPolicyVersionOptions, listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { createPolicy } from "@/api/gen/sdk.gen";
 import { useApplications } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors } from "@/lib/form";
+import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
@@ -18,18 +18,26 @@ import { Field } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
-import { Notice } from "@/ui/states";
 import { FormError } from "@/ui/form-error";
+import { useDiscardGuard } from "@/ui/discard-guard";
 import { normalizeRule } from "./rules";
 
 const organization = "*";
 
 export function CreatePolicyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <CreatePolicyForm close={() => onOpenChange(false)} />
+    </Dialog>
+  );
+}
+
+function CreatePolicyForm({ close }: { close: () => void }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const applications = useApplications();
-  const policies = useQuery({ ...listPoliciesOptions(), enabled: open });
+  const policies = useQuery(listPoliciesOptions());
   const copyable = policies.data?.items.filter((policy) => policy.latest_version !== undefined) ?? [];
   const schema = useMemo(
     () =>
@@ -46,68 +54,56 @@ export function CreatePolicyDialog({ open, onOpenChange }: { open: boolean; onOp
   );
   type Values = z.input<typeof schema>;
   const defaults: Values = { name: "", description: "", owner: organization, start: "defaults", copyFrom: "" };
-  const form = useForm<Values, unknown, z.output<typeof schema>>({ resolver: zodResolver(schema), defaultValues: defaults });
+  const { form, changed } = useEditForm(defaults, zodResolver(schema));
+  // Copying reads the source's latest version and creates the policy as one action, so Cancel cannot fall between
+  // the read and the create, and the dialog stays open until both are done.
   const create = useAction(
     {
-      ...createPolicyMutation(),
+      mutationFn: async (values: z.output<typeof schema>) => {
+        const source = values.start === "copy" ? copyable.find((policy) => policy.id === values.copyFrom) : undefined;
+        const version =
+          source?.latest_version === undefined
+            ? undefined
+            : await queryClient.fetchQuery(getPolicyVersionOptions({ path: { policyID: source.id, version: source.latest_version } }));
+        const { data } = await createPolicy({
+          body: {
+            name: values.name,
+            description: values.description || undefined,
+            application_id: values.owner === organization ? undefined : values.owner,
+            rules: version?.rules.map((rule) => {
+              const { id: _id, ...copy } = normalizeRule(rule);
+              return copy;
+            }),
+          },
+          throwOnError: true,
+        });
+        return data;
+      },
       onSuccess: (policy) => {
         toast.success(t.policies.created(policy.name));
-        onOpenChange(false);
+        close();
         void navigate({ to: "/policies/$policyId", params: { policyId: policy.id } });
       },
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
   );
-  const copying = useAction(
-    {
-      meta: { invalidates: false },
-      mutationFn: async (policyId: string) => {
-        const source = copyable.find((policy) => policy.id === policyId);
-        if (source?.latest_version === undefined) return undefined;
-        const version = await queryClient.fetchQuery(getPolicyVersionOptions({ path: { policyID: source.id, version: source.latest_version } }));
-        return version.rules.map((rule) => {
-          const { id: _id, ...copy } = normalizeRule(rule);
-          return copy;
-        });
-      },
-    },
-    "inline",
-  );
-
-  const close = (next: boolean) => {
-    if (!next) {
-      form.reset(defaults);
-      create.reset();
-      copying.reset();
-    }
-    onOpenChange(next);
-  };
-  const submit = form.handleSubmit(async (values) => {
-    const rules = values.start === "copy" ? await copying.mutateAsync(values.copyFrom).catch(() => undefined) : undefined;
-    if (values.start === "copy" && !rules?.length) return;
-    create.run({
-      body: {
-        name: values.name,
-        description: values.description || undefined,
-        application_id: values.owner === organization ? undefined : values.owner,
-        rules,
-      },
-    });
-  });
+  const guard = useDiscardGuard(changed.size > 0, { busy: create.isPending });
+  const submit = form.handleSubmit((values) => create.run(values));
   const { errors } = form.formState;
   const start = form.watch("start");
 
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <>
       <DialogContent
         title={t.policies.create}
+        busy={create.isPending}
         footer={
           <>
-            <Button variant="ghost" onClick={() => close(false)}>
+            <Button variant="ghost" onClick={() => guard.confirm(close)} disabled={create.isPending}>
               {t.common.cancel}
             </Button>
-            <Button type="submit" form="create-policy" variant="primary" pending={create.isPending || copying.isPending}>
+            <Button type="submit" form="create-policy" variant="primary" pending={create.isPending}>
               {t.policies.create}
             </Button>
           </>
@@ -174,10 +170,10 @@ export function CreatePolicyDialog({ open, onOpenChange }: { open: boolean; onOp
               )}
             </Field>
           ) : null}
-          {copying.isError ? <Notice tone="danger">{errorMessage(copying.error, t)}</Notice> : null}
           <FormError errors={errors} />
         </form>
       </DialogContent>
-    </Dialog>
+      {guard.dialog}
+    </>
   );
 }

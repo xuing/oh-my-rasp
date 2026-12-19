@@ -20,11 +20,11 @@ import { DateTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
 import { AgentStatus, PolicyStatusBadge } from "./presentation";
+import { useLastShown } from "@/ui/overlay";
 
 export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; onClose: () => void }) {
   const { t } = useI18n();
-  const [shown, setShown] = useState(agentId);
-  if (agentId && agentId !== shown) setShown(agentId);
+  const shown = useLastShown(agentId);
   const query = useQuery({ ...getAgentOptions({ path: { agentID: shown ?? "" } }), enabled: shown !== undefined });
   const agent = scoped(query.data, useAppScope());
 
@@ -200,6 +200,14 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => voi
 }
 
 function RenameDialog({ agent, open, onOpenChange }: { agent: Agent; open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <Rename agent={agent} close={() => onOpenChange(false)} />
+    </Dialog>
+  );
+}
+
+function Rename({ agent, close }: { agent: Agent; close: () => void }) {
   const { t } = useI18n();
   const [alias, setAlias] = useState(agent.alias ?? "");
   const save = useAction(
@@ -207,40 +215,36 @@ function RenameDialog({ agent, open, onOpenChange }: { agent: Agent; open: boole
       ...updateAgentMutation(),
       onSuccess: () => {
         toast.success(t.instances.renamed);
-        onOpenChange(false);
+        close();
       },
     },
     "inline",
   );
-  const change = (next: boolean) => {
-    if (next) setAlias(agent.alias ?? "");
-    else save.reset();
-    onOpenChange(next);
-  };
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     save.run({ path: { agentID: agent.id }, body: { alias: alias.trim() } });
   };
 
   return (
-    <Dialog open={open} onOpenChange={change}>
-      <DialogContent
-        title={t.instances.rename}
-        footer={
-          <>
-            <Button onClick={() => change(false)}>{t.common.cancel}</Button>
-            <Button type="submit" form="rename-agent" variant="primary" pending={save.isPending}>
-              {t.common.save}
-            </Button>
-          </>
-        }
-      >
-        <form id="rename-agent" onSubmit={submit} className="grid gap-4">
-          <Field label={t.instances.alias} hint={t.instances.aliasHint} error={save.isError ? errorMessage(save.error, t) : undefined}>
-            {(control) => <Input {...control} value={alias} onChange={(event) => setAlias(event.target.value)} maxLength={80} placeholder={agent.hostname} />}
-          </Field>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <DialogContent
+      title={t.instances.rename}
+      busy={save.isPending}
+      footer={
+        <>
+          <Button onClick={close} disabled={save.isPending}>
+            {t.common.cancel}
+          </Button>
+          <Button type="submit" form="rename-agent" variant="primary" pending={save.isPending}>
+            {t.common.save}
+          </Button>
+        </>
+      }
+    >
+      <form id="rename-agent" onSubmit={submit} className="grid gap-4">
+        <Field label={t.instances.alias} hint={t.instances.aliasHint} error={save.isError ? errorMessage(save.error, t) : undefined}>
+          {(control) => <Input {...control} value={alias} onChange={(event) => setAlias(event.target.value)} maxLength={80} placeholder={agent.hostname} />}
+        </Field>
+      </form>
+    </DialogContent>
   );
 }

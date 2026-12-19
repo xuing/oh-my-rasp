@@ -7,11 +7,13 @@ import { CodeBlock } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { SeverityBadge } from "../events/presentation";
 import { FindingStatus } from "./presentation";
+import { useLastShown } from "@/ui/overlay";
 
 export function FindingSheet({ app, finding, onClose }: { app: Application; finding: BaselineFinding | undefined; onClose: () => void }) {
+  const shown = useLastShown(finding);
   return (
-    <Sheet open={finding !== undefined} onOpenChange={(open) => !open && onClose()} title={finding?.title ?? ""} description={finding?.check_id}>
-      {finding ? <FindingDetail app={app} finding={finding} /> : null}
+    <Sheet open={finding !== undefined} onOpenChange={(open) => !open && onClose()} title={shown?.title ?? ""} description={shown?.check_id}>
+      {shown ? <FindingDetail app={app} finding={shown} /> : null}
     </Sheet>
   );
 }

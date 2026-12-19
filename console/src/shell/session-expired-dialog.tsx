@@ -17,38 +17,43 @@ const schema = z.object({ password: z.string().min(1) });
 
 /** Shown over the current page when the server ends the session; signing in again keeps the page and its unsaved input. */
 export function SessionExpiredDialog() {
+  return (
+    <Dialog open={useSession().kind === "expired"}>
+      <SignInAgain />
+    </Dialog>
+  );
+}
+
+function SignInAgain() {
   const { t } = useI18n();
-  const session = useSession();
   const email = useQueryClient().getQueryData(meQuery().queryKey)?.user.email ?? "";
   const form = useForm({ resolver: zodResolver(schema), defaultValues: { password: "" } });
-  const signIn = useSignIn(() => form.reset());
+  const signIn = useSignIn();
   const submit = form.handleSubmit(({ password }) => signIn.run({ body: { email, password } }));
 
   return (
-    <Dialog open={session.kind === "expired"}>
-      <DialogContent
-        dismissible={false}
-        title={t.auth.expiredTitle}
-        description={`${t.auth.expiredBody} ${t.shell.signedInAs(email)}`}
-        footer={
-          <>
-            <Button variant="ghost" onClick={endSession}>
-              {t.auth.otherAccount}
-            </Button>
-            <Button type="submit" form="session-expired" variant="primary" pending={signIn.isPending}>
-              {t.auth.signIn}
-            </Button>
-          </>
-        }
-      >
-        <form id="session-expired" onSubmit={submit} noValidate className="grid gap-4">
-          <input type="email" value={email} readOnly hidden autoComplete="username" />
-          <Field label={t.auth.password} error={form.formState.errors.password && t.auth.passwordRequired}>
-            {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="current-password" />}
-          </Field>
-          {signIn.isError ? <Notice tone="danger">{errorMessage(signIn.error, t)}</Notice> : null}
-        </form>
-      </DialogContent>
-    </Dialog>
+    <DialogContent
+      dismissible={false}
+      title={t.auth.expiredTitle}
+      description={`${t.auth.expiredBody} ${t.shell.signedInAs(email)}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={endSession}>
+            {t.auth.otherAccount}
+          </Button>
+          <Button type="submit" form="session-expired" variant="primary" pending={signIn.isPending}>
+            {t.auth.signIn}
+          </Button>
+        </>
+      }
+    >
+      <form id="session-expired" onSubmit={submit} noValidate className="grid gap-4">
+        <input type="email" value={email} readOnly hidden autoComplete="username" />
+        <Field label={t.auth.password} error={form.formState.errors.password && t.auth.passwordRequired}>
+          {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="current-password" />}
+        </Field>
+        {signIn.isError ? <Notice tone="danger">{errorMessage(signIn.error, t)}</Notice> : null}
+      </form>
+    </DialogContent>
   );
 }

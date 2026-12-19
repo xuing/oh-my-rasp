@@ -1,0 +1,68 @@
+// What dialogs and sheets share: how they are dismissed, what they show while closing, where focus returns, and
+// that a form inside submits only itself.
+import { createContext, type FormEvent, type RefObject, useContext, useEffect, useRef, useState } from "react";
+
+/** Runs `dismiss` once the operator agrees (at once when there is nothing to lose). */
+export type ConfirmDismiss = (dismiss: () => void) => void;
+
+/**
+ * Provided by a Dialog or Sheet to what it holds. Content registers how to ask before the container is dismissed by
+ * Escape, the backdrop or the close button: useDiscardGuard asks about unsaved edits, DialogContent holds a busy dialog
+ * open. So every guarded form is guarded however its container closes.
+ */
+export const DismissSlot = createContext<Set<ConfirmDismiss> | null>(null);
+
+export function useConfirmDismiss(confirm: ConfirmDismiss) {
+  const slot = useContext(DismissSlot);
+  useEffect(() => {
+    if (!slot) return;
+    slot.add(confirm);
+    return () => void slot.delete(confirm);
+  });
+}
+
+/** Dismisses once everything registered agrees, asking one after another. */
+export function useDismissal(dismiss: () => void) {
+  const [slot] = useState(() => new Set<ConfirmDismiss>());
+  const request = () => [...slot].reduceRight<() => void>((next, confirm) => () => confirm(next), dismiss)();
+  return { slot, request };
+}
+
+/**
+ * Counts openings, for keying what a dialog or sheet holds: each opening mounts it afresh, so nothing typed or chosen
+ * in an earlier opening (or a write's outcome) is left behind, and no component has to reset its own state on close.
+ * The count changes only when opening, so the content stays mounted while its closing animation plays.
+ */
+export function useOpening(open: boolean): number {
+  const [seen, setSeen] = useState({ open, count: 0 });
+  if (seen.open !== open) setSeen({ open, count: open ? seen.count + 1 : seen.count });
+  return seen.count;
+}
+
+/**
+ * The latest non-null value: what a dialog or sheet opened for a subject keeps showing while it animates closed after
+ * the subject is cleared. Any value works, including an object built during render.
+ */
+export function useLastShown<T>(value: T | null | undefined): T | undefined {
+  const last = useRef(value ?? undefined);
+  if (value != null) last.current = value;
+  return last.current;
+}
+
+/**
+ * Props for the content element. Focus goes back to the element that had it when the dialog or sheet opened (if it is
+ * still there). A form inside submits only itself: React carries submit events through portals, so without this a
+ * dialog's form would also submit the page form it was opened from.
+ */
+export function overlayContent(opener: RefObject<HTMLElement | null>) {
+  return {
+    onSubmit: (event: FormEvent) => event.stopPropagation(),
+    onOpenAutoFocus: () => {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    },
+    onCloseAutoFocus: (event: Event) => {
+      event.preventDefault();
+      (opener.current?.isConnected ? opener.current : document.getElementById("main"))?.focus();
+    },
+  };
+}
