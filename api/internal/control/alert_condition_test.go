@@ -135,8 +135,6 @@ func TestSubmittedConditionsAreCheckedAgainstTheContract(t *testing.T) {
 		"conjunction in value":  {AlertCondition{"hook", "equals", "a && b"}, "/conditions/1/value", FieldInvalidFormat},
 		"line break":            {AlertCondition{"hook", "equals", "a\nb"}, "/conditions/1/value", FieldInvalidFormat},
 		"too long":              {AlertCondition{"hook", "equals", long}, "/conditions/1/value", FieldTooLong},
-		"quoted":                {AlertCondition{"hook", "equals", `"sql"`}, "/conditions/1/value", FieldInvalidFormat},
-		"edge space":            {AlertCondition{"hook", "equals", " sql"}, "/conditions/1/value", FieldInvalidFormat},
 		"bad regular expr":      {AlertCondition{"hook", "matches", "(sql"}, "/conditions/1/value", FieldInvalidFormat},
 		"at_least on hook":      {AlertCondition{"hook", "at_least", "high"}, "/conditions/1/operator", FieldNotAllowed},
 		"at_least bad severity": {AlertCondition{"severity", "at_least", "urgent"}, "/conditions/1/value", FieldInvalidFormat},
@@ -153,12 +151,65 @@ func TestSubmittedConditionsAreCheckedAgainstTheContract(t *testing.T) {
 	if _, problems := CompileAlertConditions(tooMany); len(problems) != 1 || problems[0].Path != "/conditions" || problems[0].Code != FieldTooLong {
 		t.Errorf("more conditions than the contract allows: %v", problems)
 	}
-	// A value that reads back unchanged, whatever it contains inside.
-	odd := AlertCondition{"hook", "matches", `a"b'c==d`}
-	text, problems = CompileAlertConditions([]AlertCondition{odd})
-	parsed, err := ParseAlertConditions(text)
-	if len(problems) != 0 || err != nil || len(parsed) != 1 || parsed[0] != odd {
-		t.Errorf("round trip of %q: %q %v %v %v", odd.Value, text, problems, parsed, err)
+}
+
+// Every value the contract allows is stored and read back as it was written,
+// quotes and surrounding whitespace included, and matches as written.
+func TestSubmittedConditionValuesRoundTripLosslessly(t *testing.T) {
+	for _, value := range []string{
+		`a"b'c==d`, " sql", "sql ", "  sql  ", `"sql"`, `'sql'`, `"`, `""`, `'`, `"sql`, `sql"`, `\`, `\"`, `"\"`, `a\b`, `C:\dir\`, `\"x\"`,
+		"\u00a0sql", `"a" "b"`, " ", `\d+"`, `'"`, "\u3000全角\u3000",
+	} {
+		for _, operator := range []string{AlertOpEquals, AlertOpContains, AlertOpStartsWith} {
+			condition := AlertCondition{AlertFieldHook, operator, value}
+			text, problems := CompileAlertConditions([]AlertCondition{{AlertFieldType, AlertOpEquals, "attack"}, condition})
+			parsed, err := ParseAlertConditions(text)
+			if len(problems) != 0 || err != nil || len(parsed) != 2 || parsed[1] != condition {
+				t.Errorf("round trip of %q (%s): stored %q, problems %v, read back %v %v", value, operator, text, problems, parsed, err)
+			}
+			again, _ := CompileAlertConditions(parsed)
+			if again != text {
+				t.Errorf("%q is not stable: %q then %q", value, text, again)
+			}
+		}
+	}
+	rule := AlertRule{Enabled: true, EventType: "attack"}
+	rule.Condition, _ = CompileAlertConditions([]AlertCondition{{AlertFieldHook, AlertOpContains, " sql"}})
+	if !MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "raw sql"}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "rawsql"}) {
+		t.Errorf("the leading space is part of the value: %q", rule.Condition)
+	}
+	rule.Condition, _ = CompileAlertConditions([]AlertCondition{{AlertFieldHook, AlertOpMatches, `x"$`}})
+	if !MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: `ax"`}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "ax"}) {
+		t.Errorf("a regular expression may end with a quote: %q", rule.Condition)
+	}
+}
+
+// Rules stored before values could keep their quotes and spaces read as they
+// always did: the legacy reader dropped the quotes and spaces around a value.
+// The one difference is a value in double quotes whose only quotes and
+// backslashes are escaped: that is how a value with spaces at its ends is
+// stored now, so its spaces are part of the value.
+func TestLegacyStoredValuesReadAsBefore(t *testing.T) {
+	for stored, want := range map[string]string{
+		`hook == sql`:        "sql",
+		`hook == "sql"`:      "sql",
+		`hook == 'sql'`:      "sql",
+		`hook ==   sql   `:   "sql",
+		`hook == " sql "`:    " sql ",
+		`hook == "a\"b"`:     `a"b`,
+		`hook == "a\\b"`:     `a\b`,
+		`hook == "a"b"`:      `a"b`,
+		`hook == ""sql""`:    "sql",
+		`hook matches "\d+"`: `\d+`,
+		`hook matches \d+`:   `\d+`,
+		`hook == "C:\dir"`:   `C:\dir`,
+		`hook == "a\"`:       `a\`,
+		`hook == 'a" `:       `a`,
+	} {
+		parsed, err := ParseAlertConditions(stored)
+		if err != nil || len(parsed) != 1 || parsed[0].Value != want {
+			t.Errorf("%s: expected %q, got %v %v", stored, want, parsed, err)
+		}
 	}
 }
 

@@ -129,7 +129,7 @@ func parseAlertClauses(stored string) ([]alertClause, error) {
 		if !ok {
 			return nil, AlertConditionError{Clause: i + 1, Message: fmt.Sprintf("names the unknown field %q.", matches[1])}
 		}
-		condition := AlertCondition{Field: field, Operator: storedOperatorNames[matches[2]], Value: declarative.Unquote(matches[3])}
+		condition := AlertCondition{Field: field, Operator: storedOperatorNames[matches[2]], Value: readStoredValue(matches[3])}
 		clause, fault := compileAlertCondition(condition, false)
 		if fault != nil {
 			return nil, AlertConditionError{Clause: i + 1, Message: "has a value that " + fault.message + "."}
@@ -154,9 +154,51 @@ func FormatAlertConditions(conditions []AlertCondition) string {
 		case AlertOpNotEquals:
 			operator = "!="
 		}
-		parts[i] = c.Field + " " + operator + " " + c.Value
+		parts[i] = c.Field + " " + operator + " " + writeStoredValue(c.Value)
 	}
 	return strings.Join(parts, " && ")
+}
+
+// writeStoredValue spells a value so that readStoredValue returns it as it is.
+// Most values are written bare. One the legacy reader would trim (spaces or
+// quotes at its ends) is written in double quotes, with backslash and double
+// quote escaped, which the legacy reader strips and the reader below undoes.
+func writeStoredValue(value string) string {
+	if declarative.Unquote(value) == value {
+		return value
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
+}
+
+// readStoredValue is the value a stored clause carries. A double-quoted value
+// whose content escapes every backslash and double quote is written by
+// writeStoredValue and read back whole. Anything else is a legacy value, which
+// loses its surrounding spaces and quotes.
+func readStoredValue(raw string) string {
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		if value, ok := unescapeStoredValue(raw[1 : len(raw)-1]); ok {
+			return value
+		}
+	}
+	return declarative.Unquote(raw)
+}
+
+func unescapeStoredValue(content string) (string, bool) {
+	var value strings.Builder
+	for i := 0; i < len(content); i++ {
+		switch c := content[i]; {
+		case c == '"':
+			return "", false
+		case c == '\\':
+			if i++; i == len(content) || content[i] != '\\' && content[i] != '"' {
+				return "", false
+			}
+			value.WriteByte(content[i])
+		default:
+			value.WriteByte(c)
+		}
+	}
+	return value.String(), true
 }
 
 // CompileAlertConditions checks conditions a caller submits and returns them
@@ -178,9 +220,8 @@ func CompileAlertConditions(conditions []AlertCondition) (string, []FieldError) 
 }
 
 // compileAlertCondition checks one condition and prepares it for matching.
-// Submitted conditions are held to the limits the API declares and to values
-// the stored text reads back unchanged; stored ones only to what the matcher
-// needs.
+// Submitted conditions are held to the limits the API declares; stored ones
+// only to what the matcher needs.
 func compileAlertCondition(c AlertCondition, submitted bool) (alertClause, *conditionFault) {
 	clause := alertClause{AlertCondition: c, rank: -1}
 	if !slices.Contains(alertFields, c.Field) {
@@ -200,8 +241,6 @@ func compileAlertCondition(c AlertCondition, submitted bool) (alertClause, *cond
 			return clause, &conditionFault{"/value", FieldInvalidFormat, "must not contain &&"}
 		case strings.IndexFunc(c.Value, unicode.IsControl) >= 0:
 			return clause, &conditionFault{"/value", FieldInvalidFormat, "must not contain line breaks or control characters"}
-		case declarative.Unquote(c.Value) != c.Value:
-			return clause, &conditionFault{"/value", FieldInvalidFormat, "must not start or end with a space or a quote"}
 		}
 	}
 	switch c.Operator {
