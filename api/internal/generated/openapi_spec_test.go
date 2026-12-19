@@ -68,7 +68,7 @@ func TestSpecErrorResponsesUseTheSharedComponents(t *testing.T) {
 			if operation.Security == nil {
 				required = append(required, "401", "403", "429", "500")
 			}
-			if operation.RequestBody != nil {
+			if operation.RequestBody != nil || bindingCanReject(append(item.Parameters, operation.Parameters...)) {
 				required = append(required, "400")
 			}
 			for _, status := range required {
@@ -78,6 +78,30 @@ func TestSpecErrorResponsesUseTheSharedComponents(t *testing.T) {
 			}
 		}
 	}
+}
+
+// bindingCanReject reports whether the generated router can refuse a request
+// while binding these path and query parameters: one is required, or its
+// value must parse as a number, a boolean or a date.
+func bindingCanReject(parameters openapi3.Parameters) bool {
+	for _, ref := range parameters {
+		parameter := ref.Value
+		if parameter.In != openapi3.ParameterInPath && parameter.In != openapi3.ParameterInQuery {
+			continue
+		}
+		if parameter.In == openapi3.ParameterInQuery && parameter.Required {
+			return true
+		}
+		schema := parameter.Schema.Value
+		if schema.Type.Is(openapi3.TypeArray) {
+			schema = schema.Items.Value
+		}
+		if schema.Type.Includes(openapi3.TypeInteger) || schema.Type.Includes(openapi3.TypeNumber) || schema.Type.Includes(openapi3.TypeBoolean) ||
+			schema.Format == "date-time" || schema.Format == "date" {
+			return true
+		}
+	}
+	return false
 }
 
 func loadSpec(t *testing.T) *openapi3.T {

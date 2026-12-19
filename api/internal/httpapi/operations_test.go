@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,6 +47,39 @@ func TestEveryStrictOperationHasARegistryEntry(t *testing.T) {
 	for name := range operations {
 		if !served[name] {
 			t.Errorf("registry entry %s names no strict operation", name)
+		}
+	}
+}
+
+// An operation whose scope rule can hide a resource from its caller with 404
+// declares that answer: a read through any rule that checks a reference, when
+// a role with a scope (any but administrator) holds its capability, and any
+// operation addressing an environment by its application's path.
+func TestOperationsThatHideResourcesDeclareNotFound(t *testing.T) {
+	doc, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, item := range doc.Paths.Map() {
+		for method, operation := range item.Operations() {
+			name := strings.ToUpper(operation.OperationID[:1]) + operation.OperationID[1:]
+			op := operations[name]
+			if op.principal != principalUser {
+				continue
+			}
+			read := method == http.MethodGet || op.reads
+			scoped := slices.ContainsFunc(permissionMatrix[op.permission], func(role control.Role) bool { return role != control.RoleAdmin })
+			var hides bool
+			switch op.scope.name {
+			case "unscoped", "administrators":
+			case "environment":
+				hides = true
+			default:
+				hides = read && scoped
+			}
+			if hides && operation.Responses.Value("404") == nil {
+				t.Errorf("%s %s (%s) can answer 404 but does not declare it", method, path, name)
+			}
 		}
 	}
 }

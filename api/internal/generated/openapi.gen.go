@@ -8059,6 +8059,20 @@ func (response ListAgents403JSONResponse) VisitListAgentsResponse(w http.Respons
 	return err
 }
 
+type ListAgents404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListAgents404JSONResponse) VisitListAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListAgents429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response ListAgents429JSONResponse) VisitListAgentsResponse(w http.ResponseWriter) error {
@@ -8866,6 +8880,20 @@ func (response ListAlertDeliveries403JSONResponse) VisitListAlertDeliveriesRespo
 	return err
 }
 
+type ListAlertDeliveries404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListAlertDeliveries404JSONResponse) VisitListAlertDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListAlertDeliveries429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response ListAlertDeliveries429JSONResponse) VisitListAlertDeliveriesResponse(w http.ResponseWriter) error {
@@ -8949,6 +8977,20 @@ func (response ListAlertRules403JSONResponse) VisitListAlertRulesResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertRules404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListAlertRules404JSONResponse) VisitListAlertRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9568,6 +9610,20 @@ func (response GetObservabilityAnalytics403JSONResponse) VisitGetObservabilityAn
 	return err
 }
 
+type GetObservabilityAnalytics404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetObservabilityAnalytics404JSONResponse) VisitGetObservabilityAnalyticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetObservabilityAnalytics429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response GetObservabilityAnalytics429JSONResponse) VisitGetObservabilityAnalyticsResponse(w http.ResponseWriter) error {
@@ -9665,6 +9721,20 @@ func (response GetOverviewAnalytics403JSONResponse) VisitGetOverviewAnalyticsRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewAnalytics404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetOverviewAnalytics404JSONResponse) VisitGetOverviewAnalyticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11665,6 +11735,20 @@ func (response ListBaselineFindings403JSONResponse) VisitListBaselineFindingsRes
 	return err
 }
 
+type ListBaselineFindings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListBaselineFindings404JSONResponse) VisitListBaselineFindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListBaselineFindings429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response ListBaselineFindings429JSONResponse) VisitListBaselineFindingsResponse(w http.ResponseWriter) error {
@@ -11864,6 +11948,20 @@ func (response ListDependencies403JSONResponse) VisitListDependenciesResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDependencies404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListDependencies404JSONResponse) VisitListDependenciesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12077,6 +12175,20 @@ func (response ExportDependencies403JSONResponse) VisitExportDependenciesRespons
 	return err
 }
 
+type ExportDependencies404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ExportDependencies404JSONResponse) VisitExportDependenciesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ExportDependencies429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response ExportDependencies429JSONResponse) VisitExportDependenciesResponse(w http.ResponseWriter) error {
@@ -12178,6 +12290,20 @@ func (response GetDependencySummary403JSONResponse) VisitGetDependencySummaryRes
 	return err
 }
 
+type GetDependencySummary404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetDependencySummary404JSONResponse) VisitGetDependencySummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetDependencySummary429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response GetDependencySummary429JSONResponse) VisitGetDependencySummaryResponse(w http.ResponseWriter) error {
@@ -12275,6 +12401,20 @@ func (response ListEvents403JSONResponse) VisitListEventsResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEvents404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListEvents404JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12784,6 +12924,20 @@ func (response GetEventFacets403JSONResponse) VisitGetEventFacetsResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEventFacets404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetEventFacets404JSONResponse) VisitGetEventFacetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13853,6 +14007,20 @@ func (response ListPolicies200JSONResponse) VisitListPoliciesResponse(w http.Res
 	return err
 }
 
+type ListPolicies400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListPolicies400JSONResponse) VisitListPoliciesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPolicies401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response ListPolicies401JSONResponse) VisitListPoliciesResponse(w http.ResponseWriter) error {
@@ -14179,6 +14347,20 @@ func (response TestPolicyRule403JSONResponse) VisitTestPolicyRuleResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestPolicyRule404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response TestPolicyRule404JSONResponse) VisitTestPolicyRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -14848,6 +15030,20 @@ func (response GetPolicyVersion200JSONResponse) VisitGetPolicyVersionResponse(w 
 	return err
 }
 
+type GetPolicyVersion400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetPolicyVersion400JSONResponse) VisitGetPolicyVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetPolicyVersion401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response GetPolicyVersion401JSONResponse) VisitGetPolicyVersionResponse(w http.ResponseWriter) error {
@@ -14973,6 +15169,20 @@ func (response ListPolicyAssignments403JSONResponse) VisitListPolicyAssignmentsR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPolicyAssignments404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListPolicyAssignments404JSONResponse) VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15203,6 +15413,20 @@ func (response ListPolicyAssignmentHistory403JSONResponse) VisitListPolicyAssign
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPolicyAssignmentHistory404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListPolicyAssignmentHistory404JSONResponse) VisitListPolicyAssignmentHistoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
