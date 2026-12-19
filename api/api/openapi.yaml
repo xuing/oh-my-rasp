@@ -2630,9 +2630,13 @@ components:
         message: {type: string, description: A sentence for people; never parse it.}
         fields:
           type: array
-          description: Present when the error concerns specific request members.
+          description: "Present when the error concerns specific request members: each member once, sorted by path. It lists at most 100\
+            \ members, and at most 16 KiB of path text."
           items:
             $ref: "#/components/schemas/FieldError"
+        fields_truncated:
+          type: boolean
+          description: "Present, and true, when more members are invalid than fields lists."
     FieldError:
       type: object
       required: [path, code, message]

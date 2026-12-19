@@ -52,8 +52,10 @@ type FieldError struct {
 }
 
 // ValidationError reports invalid request members. It is ErrInvalid.
+// Truncated says more members are invalid than Fields lists.
 type ValidationError struct {
-	Fields []FieldError
+	Fields    []FieldError
+	Truncated bool
 }
 
 // StorableText reports whether text can be stored: Postgres refuses NUL and

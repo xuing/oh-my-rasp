@@ -1,18 +1,23 @@
 package httpapi
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
@@ -61,47 +66,110 @@ func TestOperationsWithoutABodyNeverReadOne(t *testing.T) {
 	}
 }
 
-// Every body an operation declares is bounded before it is read: console
-// bodies by consoleBodyLimit, agent reports by agentBodyLimit, whether the
-// length is declared or the body is chunked.
+// Every body an operation declares is bounded by its operation's budget,
+// all 41 of them: a body over its bytes is refused before it is read,
+// whether its length is declared or it is chunked, and one at its bytes is
+// read; a document with one value too many, or nested one level too deep,
+// is refused once, without the rest of it parsed.
 func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
-	tooLarge := map[string]any{"error": "batch_too_large", "message": "Request body exceeds the maximum size."}
-	padded := func(document string, size int) []byte {
-		return append([]byte(document), bytes.Repeat([]byte(" "), size-len(document))...)
+	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "bounded")
+	refusal := func(message string) map[string]any {
+		return map[string]any{"error": "batch_too_large", "message": message}
 	}
-	for _, tc := range []struct {
-		name, path string
-		headers    map[string]string
-		body       []byte
-		chunked    bool
-		wantStatus int
-	}{
-		{"console, declared length", "/api/v1/applications", authHeaders(token), padded(`{"name":"bounded"}`, consoleBodyLimit+1), false, http.StatusBadRequest},
-		{"console, chunked", "/api/v1/applications", authHeaders(token), padded(`{"name":"bounded"}`, consoleBodyLimit+1), true, http.StatusBadRequest},
-		{"console, at the limit", "/api/v1/applications", authHeaders(token), padded(`{"name":"bounded"}`, consoleBodyLimit), true, 0},
-		{"agent, declared length", "/api/v1/events/attack", defaultAppHeaders(), padded(`{}`, agentBodyLimit+1), false, http.StatusBadRequest},
-		{"agent, chunked", "/api/v1/agents/register", defaultAppHeaders(), padded(`{}`, agentBodyLimit+1), true, http.StatusBadRequest},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(tc.body))
-			if tc.chunked {
-				request.ContentLength = -1
+	bodies := 0
+	for pattern, item := range spec.Paths.Map() {
+		for method := range item.Operations() {
+			contract, err := contractFor(method, pattern)
+			if err != nil {
+				t.Fatal(err)
 			}
-			for key, value := range tc.headers {
-				request.Header.Set(key, value)
+			if contract.body == nil {
+				continue
 			}
-			rec := httptest.NewRecorder()
-			client.handler.ServeHTTP(rec, request)
-			if tc.wantStatus == 0 {
-				if rec.Code == http.StatusBadRequest {
-					t.Fatalf("expected a body at the limit to pass the edge, got %d: %s", rec.Code, rec.Body.String())
+			bodies++
+			op := operations[contract.operation]
+			target, headers := strings.Replace(pattern, "{agentID}", agentID, 1), defaultAppHeaders()
+			for _, parameter := range contract.parameters {
+				if parameter.Value.In == openapi3.ParameterInPath {
+					target = strings.Replace(target, "{"+parameter.Value.Name+"}", strings.Trim(string(mustJSON(t, minimalValue(t, parameter.Value.Schema.Value))), `"`), 1)
 				}
-				return
 			}
-			assertErrorBody(t, rec, http.StatusBadRequest, tooLarge)
-		})
+			if op.principal != principalAgent {
+				headers = authHeaders(token)
+			}
+			budget := op.body
+			padded := func(document string, size int64) []byte {
+				return append([]byte(document), bytes.Repeat([]byte(" "), int(size)-len(document))...)
+			}
+			for _, tc := range []struct {
+				name    string
+				body    []byte
+				chunked bool
+				want    map[string]any
+			}{
+				{"over its bytes, declared", padded(`{}`, budget.bytes+1), false, refusal("Request body exceeds the maximum size.")},
+				{"over its bytes, chunked", padded(`{}`, budget.bytes+1), true, refusal("Request body exceeds the maximum size.")},
+				{"at its bytes, chunked", padded(`{}`, budget.bytes), true, nil},
+				{"one value too many", []byte(`{"x":[` + strings.Repeat("0,", budget.values-2) + `0]}`), false, refusal("Request body holds more JSON values than this operation takes.")},
+				{"one level too deep", []byte(`{"x":` + strings.Repeat("[", budget.depth) + `0` + strings.Repeat("]", budget.depth) + `}`), false, refusal("Request body nests deeper than this operation takes.")},
+			} {
+				request := httptest.NewRequest(method, target, bytes.NewReader(tc.body))
+				if tc.chunked {
+					request.ContentLength = -1
+				}
+				request.Header.Set("Content-Type", "application/json")
+				for key, value := range headers {
+					request.Header.Set(key, value)
+				}
+				rec := httptest.NewRecorder()
+				client.handler.ServeHTTP(rec, request)
+				if tc.want != nil {
+					var got map[string]any
+					if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusBadRequest || err != nil || !reflect.DeepEqual(got, tc.want) {
+						t.Errorf("%s %s: expected 400 %v, got %d: %s", contract.operation, tc.name, tc.want, rec.Code, rec.Body.String())
+					}
+				} else if strings.Contains(rec.Body.String(), "batch_too_large") {
+					t.Errorf("%s %s: expected the body read, got %d: %s", contract.operation, tc.name, rec.Code, rec.Body.String())
+				}
+			}
+		}
+	}
+	if bodies != 41 {
+		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
+	}
+}
+
+// A body sent chunked over a real connection, its length unknown until it
+// ends, is read within its budget and refused past it.
+func TestAChunkedBodyIsBoundedOnTheWire(t *testing.T) {
+	client := newTestClient(t)
+	server := httptest.NewServer(client.handler)
+	defer server.Close()
+	signIn := func(body io.Reader) (*http.Response, map[string]any) {
+		request, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/login", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.TransferEncoding = []string{"chunked"}
+		response, err := server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var answer map[string]any
+		_ = json.NewDecoder(response.Body).Decode(&answer)
+		return response, answer
+	}
+	credentials := `{"email":"admin@ohmyrasp.local","password":"change-me"}`
+	if response, answer := signIn(io.MultiReader(strings.NewReader(credentials), strings.NewReader(strings.Repeat(" ", int(smallForm.bytes)-len(credentials))))); response.StatusCode != http.StatusOK {
+		t.Fatalf("expected a chunked sign-in at its budget to succeed, got %d: %v", response.StatusCode, answer)
+	}
+	response, answer := signIn(io.MultiReader(strings.NewReader(credentials), strings.NewReader(strings.Repeat(" ", int(smallForm.bytes)-len(credentials)+1))))
+	if want := map[string]any{"error": "batch_too_large", "message": "Request body exceeds the maximum size."}; response.StatusCode != http.StatusBadRequest || !reflect.DeepEqual(answer, want) {
+		t.Fatalf("expected a chunked sign-in over its budget refused with %v, got %d: %v", want, response.StatusCode, answer)
 	}
 }
 
@@ -279,5 +347,166 @@ func TestSignInThrottleCountsTheAccountSignInChecks(t *testing.T) {
 	rec := client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, map[string]any{"email": "admin@ohmyrasp.local", "password": "change-me"})
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected the admin account locked after %d failures, got %d: %s", defaultLoginMaxFailures, rec.Code, rec.Body.String())
+	}
+}
+
+// A body sent slower than bodyReadTimeout allows is cut off: the server
+// answers that it could not read it, without waiting on the client, and
+// gives back the body's share of inFlightBodyBytes.
+func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
+	defer func(timeout time.Duration) { bodyReadTimeout = timeout }(bodyReadTimeout)
+	bodyReadTimeout = 200 * time.Millisecond
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	listener := httptest.NewServer(server.Routes())
+	defer listener.Close()
+	conn, err := net.Dial("tcp", listener.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"email\":"); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	start := time.Now()
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("expected an answer before the client gave up after 5s, got %v", err)
+	}
+	defer response.Body.Close()
+	var answer map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"error": "invalid_json", "message": "Request body could not be read."}
+	if response.StatusCode != http.StatusBadRequest || !reflect.DeepEqual(answer, want) {
+		t.Fatalf("expected 400 %v, got %d %v", want, response.StatusCode, answer)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("expected the body cut off near its %v deadline, took %v", bodyReadTimeout, elapsed)
+	}
+	if !server.bodies.TryAcquire(inFlightBodyBytes) {
+		t.Fatal("expected the trickling body's share of inFlightBodyBytes given back")
+	}
+}
+
+// Request bodies wait for room among the bytes the server holds
+// (inFlightBodyBytes), each counted at its declared length or, chunked, at
+// its operation's whole budget, and are refused as a rate limit when no
+// room comes within bodyAdmissionWait.
+func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
+	defer func(wait time.Duration) { bodyAdmissionWait = wait }(bodyAdmissionWait)
+	bodyAdmissionWait = 50 * time.Millisecond
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	client := newTestClientWithServer(t, server)
+	credentials := `{"email":"admin@ohmyrasp.local","password":"change-me"}`
+	signIn := func(chunked bool) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(credentials))
+		request.Header.Set("Content-Type", "application/json")
+		if chunked {
+			request.ContentLength = -1
+		}
+		rec := httptest.NewRecorder()
+		client.handler.ServeHTTP(rec, request)
+		return rec
+	}
+	held := int64(inFlightBodyBytes - len(credentials))
+	if !server.bodies.TryAcquire(held) {
+		t.Fatal("expected the server to hold no bodies")
+	}
+	if rec := signIn(false); rec.Code != http.StatusOK {
+		t.Fatalf("expected a body that fits the room left read, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec := signIn(true)
+	assertErrorBody(t, rec, http.StatusTooManyRequests, map[string]any{"error": "rate_limited", "message": "The server is busy with other requests. Try again shortly."})
+	if got := rec.Header().Get("Retry-After"); got != "1" {
+		t.Fatalf("expected Retry-After 1, got %q", got)
+	}
+	server.bodies.Release(held)
+	if rec := signIn(true); rec.Code != http.StatusOK {
+		t.Fatalf("expected a chunked body read once there is room for its budget, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A refusal lists the failing members up to its bounds, 100 members and
+// 16 KiB of pointer text, and says when it lists only some.
+func TestARefusalSaysWhenItListsOnlySomeMembers(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	type refusal struct {
+		Fields []struct {
+			Path string `json:"path"`
+		} `json:"fields"`
+		Truncated *bool `json:"fields_truncated"`
+	}
+	ids := make([]string, 150)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("agt_%d\u0000", i)
+	}
+	rec := client.raw(t, http.MethodPost, "/api/v1/agents/batch-delete", token, nil, map[string]any{"ids": ids})
+	var many refusal
+	if err := json.Unmarshal(rec.Body.Bytes(), &many); rec.Code != http.StatusBadRequest || err != nil || len(many.Fields) != maxReportedFields || many.Truncated == nil || !*many.Truncated {
+		t.Fatalf("150 failing ids: expected 400 listing %d and fields_truncated, got %d: %.300s", maxReportedFields, rec.Code, rec.Body.String())
+	}
+	listed := map[string]bool{}
+	for _, field := range many.Fields {
+		listed[field.Path] = true
+	}
+	for i := range maxReportedFields {
+		if !listed[fmt.Sprintf("/ids/%d", i)] {
+			t.Errorf("150 failing ids: expected the first %d listed, /ids/%d is not", maxReportedFields, i)
+		}
+	}
+
+	contract, err := contractFor(http.MethodPost, "/api/v1/alert-rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := minimalValue(t, contract.body).(map[string]any)
+	for i := range 5 {
+		rule[strings.Repeat("n", 4000)+strconv.Itoa(i)] = "\u0000"
+	}
+	rec = client.raw(t, http.MethodPost, "/api/v1/alert-rules", token, nil, rule)
+	var long refusal
+	if err := json.Unmarshal(rec.Body.Bytes(), &long); rec.Code != http.StatusBadRequest || err != nil || len(long.Fields) != 4 || long.Truncated == nil || !*long.Truncated {
+		t.Fatalf("5 failing members of 4,001-byte pointers: expected 400 listing the 4 that fit 16 KiB and fields_truncated, got %d: %.300s", rec.Code, rec.Body.String())
+	}
+	rec = client.raw(t, http.MethodPost, "/api/v1/agents/batch-delete", token, nil, map[string]any{"ids": ids[:3]})
+	if strings.Contains(rec.Body.String(), "fields_truncated") {
+		t.Fatalf("3 failing ids: expected every one listed and no fields_truncated, got %s", rec.Body.String())
+	}
+}
+
+// Every member a request breaks is reported, whichever check finds it: the
+// text a store can hold, then the contract. A member broken several ways is
+// reported once, by the first check that finds it and, within a check, by
+// its most basic failure.
+func TestEveryBrokenMemberIsReportedOnce(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	for _, tc := range []struct {
+		name, method, target, body string
+		want                       []any
+	}{
+		{"stored text and the contract, in one body", http.MethodPatch, "/api/v1/applications/app_default",
+			`{"name":"\u0000` + strings.Repeat("a", 80) + ` ","description":5}`, []any{
+				map[string]any{"path": "/description", "code": "invalid_type", "message": "must be a string"},
+				map[string]any{"path": "/name", "code": "invalid_format", "message": "must be UTF-8 text without NUL characters"},
+			}},
+		{"too long before the wrong format", http.MethodPatch, "/api/v1/applications/app_default",
+			`{"name":"` + strings.Repeat("a", 80) + ` "}`, []any{
+				map[string]any{"path": "/name", "code": "too_long", "message": "must be at most 80 characters"},
+			}},
+		{"stored text and the contract, in a query", http.MethodGet, "/api/v1/events?q=%00&limit=0&from=yesterday", "", []any{
+			map[string]any{"path": "/from", "code": "invalid_format", "message": "must be an RFC 3339 date-time"},
+			map[string]any{"path": "/limit", "code": "out_of_range", "message": "must be at least 1"},
+			map[string]any{"path": "/q", "code": "invalid_format", "message": "must be UTF-8 text without NUL characters"},
+		}},
+	} {
+		rec := client.rawBody(t, tc.method, tc.target, token, nil, tc.body)
+		var answer map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); rec.Code != http.StatusBadRequest || err != nil || !reflect.DeepEqual(answer["fields"], tc.want) {
+			t.Errorf("%s: expected 400 with fields %v, got %d: %s", tc.name, tc.want, rec.Code, rec.Body.String())
+		}
 	}
 }

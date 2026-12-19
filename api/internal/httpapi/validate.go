@@ -38,15 +38,15 @@ var contractFormats = []openapi3.SchemaValidationOption{
 }
 
 // validateRequest checks a canonical console request against the contract
-// of its operation, every declared parameter and then the body, and reports
-// every member that breaks it, sorted by pointer. The contract is checked
+// of its operation, every declared parameter and then the body, and adds
+// every member that breaks it to report. The contract is checked
 // with the schema engine OpenAPI 3.0 documents use: no request schema uses a
 // keyword only JSON Schema 2020-12 knows (TestRequestSchemasNeedNoJSONSchema2020),
 // and this engine reports each missing member at its own pointer. An error
 // that is not a verdict on the request, such as a pattern the engine cannot
 // compile, is returned as it is, a server fault.
-func validateRequest(r *http.Request, contract routeContract, query url.Values) error {
-	var fields []control.FieldError
+func validateRequest(r *http.Request, contract routeContract, query url.Values, report *fieldReport) error {
+	report.nextCheck()
 	input := &openapi3filter.RequestValidationInput{
 		Request:     r,
 		PathParams:  pathParameters(r),
@@ -62,24 +62,17 @@ func validateRequest(r *http.Request, contract routeContract, query url.Values) 
 		if err == nil {
 			continue
 		}
-		parameterFields, err := describeParameterViolation(parameter.Value, err)
-		if err != nil {
+		if err := describeParameterViolation(parameter.Value, err, report); err != nil {
 			return err
 		}
-		fields = append(fields, parameterFields...)
 	}
 	if body, ok := r.Body.(*document); ok {
 		options := append([]openapi3.SchemaValidationOption{openapi3.VisitAsRequest(), openapi3.MultiErrors()}, contractFormats...)
 		if err := contract.body.VisitJSON(body.value, options...); err != nil {
-			if err := describeSchemaViolations(err, "", &fields); err != nil {
-				return err
-			}
+			return describeSchemaViolations(err, "", report)
 		}
 	}
-	if len(fields) == 0 {
-		return nil
-	}
-	return control.ValidationError{Fields: sortedFields(fields)}
+	return nil
 }
 
 func pathParameters(r *http.Request) map[string]string {
@@ -94,36 +87,34 @@ func pathParameters(r *http.Request) map[string]string {
 	return parameters
 }
 
-// describeParameterViolation explains why parameter breaks the contract, at
+// describeParameterViolation reports why parameter breaks the contract, at
 // /<name>, in the words the binder's own errors use.
-func describeParameterViolation(parameter *openapi3.Parameter, err error) ([]control.FieldError, error) {
+func describeParameterViolation(parameter *openapi3.Parameter, err error, report *fieldReport) error {
 	var refused *openapi3filter.RequestError
 	if !errors.As(err, &refused) {
-		return nil, err
+		return err
 	}
-	pointer := "/" + jsonPointerEscaper.Replace(parameter.Name)
+	pointer := parameterPointer(parameter.Name)
 	var malformed *openapi3filter.ParseError
 	switch {
 	case errors.Is(refused.Err, openapi3filter.ErrInvalidRequired):
-		return []control.FieldError{{Path: pointer, Code: control.FieldRequired, Message: "is required"}}, nil
+		report.add(pointer, control.FieldRequired, "is required")
+		return nil
 	case errors.Is(refused.Err, openapi3filter.ErrInvalidEmptyValue), errors.As(refused.Err, &malformed):
-		return []control.FieldError{{Path: pointer, Code: control.FieldInvalidType, Message: "must be " + typeName(parameter.Schema.Value)}}, nil
+		report.add(pointer, control.FieldInvalidType, "must be "+typeName(parameter.Schema.Value))
+		return nil
 	}
-	var fields []control.FieldError
-	if err := describeSchemaViolations(refused.Err, pointer, &fields); err != nil {
-		return nil, err
-	}
-	return fields, nil
+	return describeSchemaViolations(refused.Err, pointer, report)
 }
 
-// describeSchemaViolations adds to fields every member err, a schema
+// describeSchemaViolations adds to report every member err, a schema
 // engine's verdict, says breaks the contract, each pointer under base. The
 // causes of a failed allOf are its own violations.
-func describeSchemaViolations(err error, base string, fields *[]control.FieldError) error {
+func describeSchemaViolations(err error, base string, report *fieldReport) error {
 	switch violation := err.(type) {
 	case openapi3.MultiError:
 		for _, each := range violation {
-			if err := describeSchemaViolations(each, base, fields); err != nil {
+			if err := describeSchemaViolations(each, base, report); err != nil {
 				return err
 			}
 		}
@@ -131,9 +122,11 @@ func describeSchemaViolations(err error, base string, fields *[]control.FieldErr
 	case *openapi3.SchemaError:
 		var causes openapi3.MultiError
 		if violation.Origin != nil && errors.As(violation.Origin, &causes) {
-			return describeSchemaViolations(causes, base, fields)
+			return describeSchemaViolations(causes, base, report)
 		}
-		*fields = append(*fields, describeSchemaViolation(violation, base)...)
+		for _, field := range describeSchemaViolation(violation, base, report) {
+			report.add(field.Path, field.Code, field.Message)
+		}
 		return nil
 	}
 	return err
@@ -145,13 +138,32 @@ func describeSchemaViolations(err error, base string, fields *[]control.FieldErr
 // too_short; a number outside its bounds is out_of_range; a pattern or
 // format it does not match is invalid_format; a member the schema does not
 // allow is not_allowed; any other keyword, enum among them, is invalid.
-func describeSchemaViolation(violation *openapi3.SchemaError, base string) []control.FieldError {
-	pointer := base
-	for _, token := range violation.JSONPointer() {
-		pointer += "/" + jsonPointerEscaper.Replace(token)
+//
+// A pointer is rendered only when report has room to list it: a body within
+// its budget can hold many failing members under one long name.
+func describeSchemaViolation(violation *openapi3.SchemaError, base string, report *fieldReport) []control.FieldError {
+	tokens := violation.JSONPointer()
+	member := func(name ...string) (string, bool) {
+		path := slices.Concat(tokens, name)
+		length := len(base)
+		for _, token := range path {
+			length += 1 + len(token) + strings.Count(token, "~") + strings.Count(token, "/")
+		}
+		if !report.room(length) {
+			return "", false
+		}
+		pointer := base
+		for _, token := range path {
+			pointer += "/" + jsonPointerEscaper.Replace(token)
+		}
+		return pointer, true
 	}
 	schema := violation.Schema
 	refuse := func(code string, format string, args ...any) []control.FieldError {
+		pointer, listed := member()
+		if !listed {
+			return nil
+		}
 		return []control.FieldError{{Path: pointer, Code: code, Message: fmt.Sprintf(format, args...)}}
 	}
 	switch violation.SchemaField {
@@ -164,7 +176,9 @@ func describeSchemaViolation(violation *openapi3.SchemaError, base string) []con
 		var fields []control.FieldError
 		for name := range object {
 			if _, named := schema.Properties[name]; !named {
-				fields = append(fields, control.FieldError{Path: pointer + "/" + jsonPointerEscaper.Replace(name), Code: control.FieldNotAllowed, Message: "is not allowed"})
+				if pointer, listed := member(name); listed {
+					fields = append(fields, control.FieldError{Path: pointer, Code: control.FieldNotAllowed, Message: "is not allowed"})
+				}
 			}
 		}
 		return fields

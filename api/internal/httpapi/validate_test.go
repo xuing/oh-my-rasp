@@ -87,15 +87,19 @@ func TestEveryKeywordAnswersWithItsFieldCode(t *testing.T) {
 			field("/count", control.FieldOutOfRange, "must be at least 1"), field("/kind", control.FieldInvalid, `must be one of "a", "b"`), field("/name", control.FieldInvalidType, "must be a string"),
 		}},
 	} {
-		document, err := parseDocument([]byte(tc.document))
+		report := newFieldReport()
+		document, err := parseDocument([]byte(tc.document), rules, report)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var fields []control.FieldError
-		if err := describeSchemaViolations(schema.VisitJSON(document, append([]openapi3.SchemaValidationOption{openapi3.VisitAsRequest(), openapi3.MultiErrors()}, contractFormats...)...), "", &fields); err != nil {
+		if err := describeSchemaViolations(schema.VisitJSON(document, append([]openapi3.SchemaValidationOption{openapi3.VisitAsRequest(), openapi3.MultiErrors()}, contractFormats...)...), "", report); err != nil {
 			t.Fatalf("%s: %v", tc.document, err)
 		}
-		if fields = sortedFields(fields); !reflect.DeepEqual(fields, tc.want) {
+		var fields []control.FieldError
+		if err := report.err(); err != nil {
+			fields = err.(control.ValidationError).Fields
+		}
+		if !reflect.DeepEqual(fields, tc.want) {
 			t.Errorf("%s: expected %v, got %v", tc.document, tc.want, fields)
 		}
 	}
@@ -105,9 +109,9 @@ func TestEveryKeywordAnswersWithItsFieldCode(t *testing.T) {
 // as it is rather than reported as a member the caller got wrong.
 func TestAnEngineFaultIsNotAFieldError(t *testing.T) {
 	fault := errors.New("the engine could not apply the schema")
-	var fields []control.FieldError
-	if err := describeSchemaViolations(fault, "", &fields); err != fault || len(fields) != 0 {
-		t.Fatalf("expected the fault returned and no field, got %v and %v", err, fields)
+	report := newFieldReport()
+	if err := describeSchemaViolations(fault, "", report); err != fault || report.err() != nil {
+		t.Fatalf("expected the fault returned and no field, got %v and %v", err, report.err())
 	}
 }
 

@@ -39,7 +39,12 @@ var errorClasses = []struct {
 func (s *Server) writeError(w http.ResponseWriter, err error) {
 	var validation control.ValidationError
 	if errors.As(err, &validation) && len(validation.Fields) > 0 {
-		writeErrorResponse(w, http.StatusBadRequest, "invalid_request", sentence(validation.Error()), validation.Fields)
+		writeValidationError(w, "invalid_request", validation)
+		return
+	}
+	if errors.Is(err, errBodiesBusy) {
+		w.Header().Set("Retry-After", "1")
+		writeErrorResponse(w, http.StatusTooManyRequests, "rate_limited", "The server is busy with other requests. Try again shortly.", nil)
 		return
 	}
 	var conflict control.ConflictError
@@ -68,20 +73,29 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 // one document, or the binder could not decode. Agent clients keep the
 // frozen agent contract, where every such body is invalid_json.
 func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err error) {
-	var maxBytes *http.MaxBytesError
-	if errors.As(err, &maxBytes) {
-		writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "Request body exceeds the maximum size.", nil)
+	var tooLarge overBudget
+	if errors.As(err, &tooLarge) {
+		writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", string(tooLarge), nil)
+		return
+	}
+	if errors.Is(err, errBodiesBusy) {
+		s.writeError(w, err)
 		return
 	}
 	var code, message string
 	var fields []control.FieldError
 	var malformed bodyError
-	var unstorable control.ValidationError
+	var invalid control.ValidationError
 	switch {
 	case errors.As(err, &malformed):
 		code, message = "invalid_json", string(malformed)
-	case errors.As(err, &unstorable):
-		code, message, fields = "invalid_request", sentence(unstorable.Error()), unstorable.Fields
+	case errors.As(err, &invalid):
+		code = "invalid_request"
+		if isAgentClient(r.Context()) {
+			code = "invalid_json"
+		}
+		writeValidationError(w, code, invalid)
+		return
 	default:
 		code, message, fields = describeDecodeError(err)
 	}
@@ -218,6 +232,20 @@ func sentence(text string) string {
 }
 
 func writeErrorResponse(w http.ResponseWriter, status int, code string, message string, fields []control.FieldError) {
+	writeJSON(w, status, errorBody(code, message, fields))
+}
+
+// writeValidationError answers the invalid members validation lists, saying
+// when it lists only some.
+func writeValidationError(w http.ResponseWriter, code string, validation control.ValidationError) {
+	body := errorBody(code, sentence(validation.Error()), validation.Fields)
+	if validation.Truncated {
+		body.FieldsTruncated = &validation.Truncated
+	}
+	writeJSON(w, http.StatusBadRequest, body)
+}
+
+func errorBody(code string, message string, fields []control.FieldError) generated.Error {
 	body := generated.Error{Error: code, Message: message}
 	if len(fields) > 0 {
 		wire := make([]generated.FieldError, 0, len(fields))
@@ -226,5 +254,5 @@ func writeErrorResponse(w http.ResponseWriter, status int, code string, message 
 		}
 		body.Fields = &wire
 	}
-	writeJSON(w, status, body)
+	return body
 }

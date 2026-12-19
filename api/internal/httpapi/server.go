@@ -22,6 +22,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
+	"golang.org/x/sync/semaphore"
 )
 
 type Server struct {
@@ -36,6 +37,9 @@ type Server struct {
 	metricsToken    string
 	metricsCacheTTL time.Duration
 	loginThrottle   *loginThrottle
+	// bodies counts the request body bytes held at once against
+	// inFlightBodyBytes.
+	bodies *semaphore.Weighted
 }
 
 type RateLimiter interface {
@@ -53,6 +57,7 @@ func NewServer(store control.Store, logger *slog.Logger) *Server {
 		now:             time.Now,
 		metricsCacheTTL: 10 * time.Second,
 		loginThrottle:   newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout),
+		bodies:          semaphore.NewWeighted(inFlightBodyBytes),
 	}
 }
 
@@ -222,9 +227,10 @@ func servesTheContract(router chi.Router) error {
 // edge serves endpoint, the generated endpoint of the route at method and
 // pattern, behind its operation's checks, which it takes from the spec and
 // the registry when the route is registered. An endpoint it cannot name, one
-// that serves an operation other than the spec's for the route, or an
-// operation without a registry entry panics, so the server never starts with
-// a route whose checks are unknown. Every request is canonical before any
+// that serves an operation other than the spec's for the route, an
+// operation without a registry entry, or one whose body budget does not
+// match its declared body panics, so the server never starts with a route
+// whose checks are unknown. Every request is canonical before any
 // check reads it (canonicalPath, canonicalInputs). Probes pass unchecked;
 // everything else is rate limited by client IP; every operation that serves
 // an agent or a user authenticates that kind of caller before anything else
@@ -249,7 +255,10 @@ func (s *Server) edge(method string, pattern string, endpoint http.Handler) *edg
 	if !known {
 		fail("operation %s has no registry entry", name)
 	}
-	console := s.canonicalInputs(contract, consoleBodyLimit, true)
+	if (op.body != bodyBudget{}) != (contract.body != nil) {
+		fail("operation %s declares a body: %v, has a body budget: %v", name, contract.body != nil, op.body != bodyBudget{})
+	}
+	console := s.canonicalInputs(contract, op.body, true)
 	var checked http.Handler
 	switch {
 	case name == "GetHealth" || name == "GetReadiness":
@@ -261,7 +270,7 @@ func (s *Server) edge(method string, pattern string, endpoint http.Handler) *edg
 	case op.principal == principalPublic:
 		checked = s.limitByClientIP(console(endpoint))
 	case op.principal == principalAgent:
-		checked = s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(s.canonicalInputs(contract, agentBodyLimit, false)(endpoint))))
+		checked = s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(s.canonicalInputs(contract, op.body, false)(endpoint))))
 	case op.principal == principalUser:
 		checked = s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(console(endpoint))))
 	default:

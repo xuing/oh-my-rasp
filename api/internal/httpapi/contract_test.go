@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -244,53 +244,147 @@ func mustJSON(t *testing.T, value any) []byte {
 	return encoded
 }
 
-// The largest console request is a policy version at its maximum rule
-// count, built here from the spec's limits: as many rules as rules.maxItems
-// allows, each with the longest members of the built-in catalogue and as
-// many predicates as when.maxItems allows, each predicate value a regex at
-// the length the agents accept (declarative.MaxRegexLen) made of the
-// character JSON escapes at the most cost a browser pays, a backslash, and
-// the longest note. consoleBodyLimit holds it, and the edge reads it whole.
-func TestConsoleBodyLimitHoldsTheLargestPolicyVersion(t *testing.T) {
-	body := spec.Components.Schemas["PolicyVersionCreate"].Value
-	ruleSchema := body.Properties["rules"].Value
-	predicates := *ruleSchema.Items.Value.Properties["when"].Value.MaxItems
-	longest := map[string]any{}
-	for _, rule := range control.DefaultPolicyRules() {
-		var members map[string]any
-		if err := json.Unmarshal(mustJSON(t, rule), &members); err != nil {
-			t.Fatal(err)
-		}
-		for name, value := range members {
-			if _, declared := ruleSchema.Items.Value.Properties[name]; declared && len(mustJSON(t, value)) > len(mustJSON(t, longest[name])) {
-				longest[name] = value
+// Each operation's body budget holds the largest body its schema allows,
+// derived here from the schema's own bounds (largestBody), so no budget
+// refuses a body the contract accepts. A member the schema leaves unbounded
+// is bounded by the budget alone; agentReport also holds the daemon's
+// largest batch.
+func TestEveryBodyBudgetHoldsTheLargestBodyItsSchemaAllows(t *testing.T) {
+	bodies := 0
+	for pattern, item := range spec.Paths.Map() {
+		for method := range item.Operations() {
+			contract, err := contractFor(method, pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if contract.body == nil {
+				continue
+			}
+			bodies++
+			budget, largest := operations[contract.operation].body, largestBody(contract.body, 0)
+			t.Logf("%-26s %8d bytes %6d values depth %d, of %8d %6d %2d", contract.operation, largest.bytes, largest.values, largest.depth, budget.bytes, budget.values, budget.depth)
+			if largest.bytes > budget.bytes || largest.values > budget.values || largest.depth > budget.depth {
+				t.Errorf("%s: its schema allows a body of %d bytes, %d values and depth %d; its budget takes %d, %d and %d", contract.operation, largest.bytes, largest.values, largest.depth, budget.bytes, budget.values, budget.depth)
 			}
 		}
 	}
-	when := make([]any, predicates)
-	for i := range when {
-		when[i] = map[string]any{"field": "request.correlated", "op": "not_contains", "value": strings.Repeat(`\\`, 256)}
+	if bodies != 41 {
+		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
 	}
-	longest["when"] = when
-	rules := make([]any, *ruleSchema.MaxItems)
-	for i := range rules {
-		rules[i] = longest
+	const daemonBatchBytes = 2<<20 - 4096 // MAX_BATCH_PAYLOAD_BYTES, daemon/src/uploader/shipper.rs
+	if agentReport.bytes < daemonBatchBytes {
+		t.Errorf("agentReport takes %d bytes, the daemon sends batches of up to %d", agentReport.bytes, daemonBatchBytes)
 	}
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(map[string]any{"rules": rules, "note": strings.Repeat(`\`, int(*body.Properties["note"].Value.MaxLength))}); err != nil {
-		t.Fatal(err)
+}
+
+// bodyBound is the size of a JSON body: its bytes, its values and how deeply
+// they nest, the document's own members at depth 1.
+type bodyBound struct {
+	bytes         int64
+	values, depth int
+}
+
+// largestBody is the largest body schema allows by its own bounds, at
+// depth, written by encoding/json: every string at its maxLength, each
+// character escaped as six bytes (encoding/json writes <, > and & so, the
+// longest any encoder writes a character), every array at its maxItems,
+// every optional member present. A string, array or map the schema leaves
+// unbounded counts at its least.
+func largestBody(schema *openapi3.Schema, depth int) bodyBound {
+	bound := bodyBound{values: 1, depth: depth}
+	switch {
+	case len(schema.Enum) > 0:
+		for _, value := range schema.Enum {
+			encoded, _ := json.Marshal(value)
+			bound.bytes = max(bound.bytes, int64(len(encoded)))
+		}
+	case len(schema.AllOf) > 0:
+		merged := *schema
+		merged.AllOf, merged.Properties = nil, openapi3.Schemas{}
+		for name, property := range schema.Properties {
+			merged.Properties[name] = property
+		}
+		for _, part := range schema.AllOf {
+			for name, property := range part.Value.Properties {
+				merged.Properties[name] = property
+			}
+		}
+		return largestBody(&merged, depth)
+	case schema.Type.Is(openapi3.TypeString):
+		bound.bytes = 2
+		if schema.MaxLength != nil {
+			bound.bytes += 6 * int64(*schema.MaxLength)
+		}
+	case schema.Type.Is(openapi3.TypeInteger):
+		bound.bytes = int64(len("-9223372036854775808"))
+	case schema.Type.Is(openapi3.TypeNumber):
+		bound.bytes = int64(len("-1.7976931348623157e+308"))
+	case schema.Type.Is(openapi3.TypeBoolean):
+		bound.bytes = int64(len("false"))
+	case schema.Type.Is(openapi3.TypeArray):
+		bound.bytes = 2
+		if schema.MaxItems != nil {
+			item := largestBody(schema.Items.Value, depth+1)
+			items := int64(*schema.MaxItems)
+			bound.bytes += items * (item.bytes + 1)
+			bound.values += int(items) * item.values
+			bound.depth = max(bound.depth, item.depth)
+		}
+	default:
+		bound.bytes = 2
+		for name, property := range schema.Properties {
+			member := largestBody(property.Value, depth+1)
+			bound.bytes += int64(len(name)) + 4 + member.bytes
+			bound.values += member.values
+			bound.depth = max(bound.depth, member.depth)
+		}
 	}
-	t.Logf("the largest policy version is %d bytes of %d (%d rules of %d predicates)", encoded.Len(), consoleBodyLimit, len(rules), predicates)
-	if encoded.Len() > consoleBodyLimit {
-		t.Fatalf("the largest policy version, %d bytes, exceeds consoleBodyLimit, %d", encoded.Len(), consoleBodyLimit)
+	return bound
+}
+
+// The rules budget holds a policy version at the encoded-size limit: 500
+// rules, the most the contract allows, from the built-in catalogue, each
+// with its own id and name and a description long enough that their
+// encoding is just under 512 KiB. The rule validator accepts them, and the
+// edge passes them to the handler written compactly, as the console sends
+// them, and indented with HTML escaped, as another client may.
+func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
+	const encodedRulesLimit = 512 << 10
+	catalogue := control.DefaultPolicyRules()
+	ruleSchema := spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["rules"].Value
+	ruleSet := make([]control.Rule, *ruleSchema.MaxItems)
+	for i := range ruleSet {
+		ruleSet[i] = catalogue[i%len(catalogue)]
+		ruleSet[i].ID = fmt.Sprintf("rul_largest_%03d", i)
+		ruleSet[i].Name = fmt.Sprintf("%s (%03d)", ruleSet[i].Name, i)
+	}
+	pad := (encodedRulesLimit - len(mustJSON(t, ruleSet)) - 64) / len(ruleSet)
+	for i := range ruleSet {
+		ruleSet[i].Description += strings.Repeat(" Padding to the encoded-size limit.", pad/35+1)[:pad]
+	}
+	encoded := len(mustJSON(t, ruleSet))
+	if encoded > encodedRulesLimit || encoded < encodedRulesLimit-1024 {
+		t.Fatalf("expected rules just under %d bytes encoded, built %d", encodedRulesLimit, encoded)
+	}
+	if validation := control.ValidateRules(ruleSet); !validation.Valid {
+		t.Fatalf("expected the rule validator to accept the rules, got %v", validation.Errors[:min(3, len(validation.Errors))])
+	}
+	version := map[string]any{"rules": ruleSet, "note": strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))}
+	var compact, indented bytes.Buffer
+	compactEncoder := json.NewEncoder(&compact)
+	compactEncoder.SetEscapeHTML(false)
+	indentedEncoder := json.NewEncoder(&indented)
+	indentedEncoder.SetIndent("", "\t")
+	if compactEncoder.Encode(version) != nil || indentedEncoder.Encode(version) != nil {
+		t.Fatal("encode the policy version")
 	}
 	client := newTestClient(t)
-	start := time.Now()
-	rec := client.rawBody(t, http.MethodPost, "/api/v1/policies/pol_largest/versions", client.login(t), nil, encoded.String())
-	if rec.Code == http.StatusBadRequest {
-		t.Fatalf("expected the largest policy version to pass the edge, got %d: %s", rec.Code, rec.Body.String())
+	token := client.login(t)
+	for _, body := range []*bytes.Buffer{&compact, &indented} {
+		t.Logf("a policy version of %d bytes with rules of %d, of a budget of %d", body.Len(), encoded, rules.bytes)
+		for _, target := range []string{"/api/v1/policies/pol_largest/versions", "/api/v1/policies/validate"} {
+			rec := client.rawBody(t, http.MethodPost, target, token, nil, body.String())
+			assertErrorBody(t, rec, http.StatusNotImplemented, map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."})
+		}
 	}
-	t.Logf("the edge read, checked and validated it in %v", time.Since(start))
 }
