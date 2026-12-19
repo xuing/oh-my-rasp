@@ -129,7 +129,7 @@ func (r *sliceRows) Next(dest []driver.Value) error {
 
 var (
 	registerCaptureDriver sync.Once
-	capturedDriver = &captureDriver{}
+	capturedDriver        = &captureDriver{}
 )
 
 func openCaptureDB(t *testing.T) *sql.DB {
