@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
@@ -77,6 +78,11 @@ func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestPostgresStoreLastSeenNeverGoesBack(t *testing.T) {
+	store, adminID := openFreshStore(t)
+	storetest.LastSeenNeverGoesBack(t, store, adminID, func(at time.Time) { store.now = func() time.Time { return at } })
 }
 
 func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {

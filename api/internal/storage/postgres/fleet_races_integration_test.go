@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -482,5 +484,45 @@ func TestHeartbeatResolvesUnderTheAgentRowLock(t *testing.T) {
 	}
 	if gone := requireFinished(t, "the deletion", deletion); gone.err != nil || gone.value.Count != 1 {
 		t.Fatalf("the deletion follows the heartbeat: %#v, %v", gone.value, gone.err)
+	}
+}
+
+// Two heartbeats of one agent take their timestamps in the order they commit.
+// The first is held inside its clock, which a heartbeat reads only once it has
+// the agent row, so the second cannot start its own before the first has
+// finished: the agent's last-seen time ends at the second's, never at the
+// first's, which a heartbeat that read its clock before its row would write
+// over it.
+func TestHeartbeatsOfOneAgentTakeTheirTimeUnderTheRowLock(t *testing.T) {
+	f := newFleetFixture(t)
+	agent := f.agent("racing")
+	first, second := time.Now().Add(time.Hour).Truncate(time.Microsecond), time.Now().Add(2*time.Hour).Truncate(time.Microsecond)
+	var reads atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	clock := func() time.Time {
+		if reads.Add(1) == 1 {
+			close(entered)
+			<-release
+			return first
+		}
+		return second
+	}
+	slow, quick := newWorker(t, f.store), newWorker(t, f.store)
+	slow.now, quick.now = clock, clock
+
+	slowDone := pending(func() (control.Agent, error) { return slow.HeartbeatAgent(t.Context(), agent.ID, "online") })
+	<-entered
+	quickDone := pending(func() (control.Agent, error) { return quick.HeartbeatAgent(t.Context(), agent.ID, "degraded") })
+	requireBlocked(t, f.store, "the second heartbeat", heldLock{pid: slow.pid}, quick, quickDone)
+	close(release)
+
+	for what, done := range map[string]chan outcome[control.Agent]{"the first heartbeat": slowDone, "the second heartbeat": quickDone} {
+		if got := requireFinished(t, what, done); got.err != nil {
+			t.Fatalf("%s: %v", what, got.err)
+		}
+	}
+	view, err := f.store.GetAgent(t.Context(), agent.ID)
+	if err != nil || !view.LastSeenAt.Equal(second) || view.Status != "degraded" {
+		t.Fatalf("the agent was last seen at %s with status %q after heartbeats stamped %s then %s (%v)", view.LastSeenAt, view.Status, first, second, err)
 	}
 }

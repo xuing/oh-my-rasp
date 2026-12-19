@@ -556,16 +556,20 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 		return control.Agent{}, err
 	}
 	defer rollback(tx)
-	// The agent row is locked while its placement is read, and stays locked until
-	// the assignments are resolved, so a deletion cannot slip between.
+	// The agent row is locked before the time is read, so the heartbeats of one
+	// agent take their timestamps in the order they commit, and the latest
+	// arrival replaces status and state whole: a report carries nothing the
+	// server could order it by but its arrival. The timestamp is also held at
+	// its stored value, so that a clock that steps back cannot make an agent
+	// that just reported look as if it stopped.
 	if _, err := s.placedAgent(ctx, tx, agentID, ` FOR NO KEY UPDATE OF g`); err != nil {
 		return control.Agent{}, err
 	}
 	agent, err := scanAgent(tx.QueryRowContext(ctx, `
 		UPDATE agents g
 		SET status = $2,
-			last_seen_at = $3,
-			updated_at = $3,
+			last_seen_at = GREATEST(g.last_seen_at, $3),
+			updated_at = GREATEST(g.updated_at, $3),
 			labels = CASE WHEN NOT $5::boolean THEN g.labels WHEN $4::jsonb IS NULL THEN g.labels - 'runtime_state'
 				ELSE COALESCE(g.labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb) END
 		WHERE g.id = $1

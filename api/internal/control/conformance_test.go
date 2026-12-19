@@ -51,3 +51,9 @@ func TestMemoryStoreMisplacedAgentsAreUnavailable(t *testing.T) {
 	store := control.NewMemoryStore(time.Now)
 	storetest.MisplacedAgentsAreUnavailable(t, store, "usr_admin", store.MoveAgent)
 }
+
+func TestMemoryStoreLastSeenNeverGoesBack(t *testing.T) {
+	var now time.Time
+	store := control.NewMemoryStore(func() time.Time { return now })
+	storetest.LastSeenNeverGoesBack(t, store, "usr_admin", func(at time.Time) { now = at })
+}

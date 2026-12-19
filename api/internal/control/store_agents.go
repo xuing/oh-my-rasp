@@ -258,7 +258,11 @@ func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status s
 		return Agent{}, err
 	}
 	agent.Status = status
-	agent.LastSeenAt = s.now()
+	// Reports carry nothing the server could order them by but the order they
+	// arrive in, which the lock fixes, so the latest arrival replaces status and
+	// state whole. Only the timestamp is held back, so that a clock that steps
+	// back cannot make an agent that just reported look as if it stopped.
+	agent.LastSeenAt = latest(agent.LastSeenAt, s.now())
 	if len(runtimeState) > 0 && runtimeState[0] != nil {
 		agent.RuntimeState = runtimeState[0].Normalized()
 	}
@@ -287,6 +291,14 @@ func (s *MemoryStore) GetAgentPolicy(_ context.Context, agentID string) (AgentPo
 	document.PolicyID, document.Version, document.AssignedAt = effective.PolicyID, effective.Version, effective.AssignedAt
 	document.Rules, document.CreatedAt = CloneRules(version.Rules), version.CreatedAt
 	return document, nil
+}
+
+// latest is the later of two instants.
+func latest(a time.Time, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func NormalizeAgentIDs(ids []string) []string { return normalizedIDs(ids) }
