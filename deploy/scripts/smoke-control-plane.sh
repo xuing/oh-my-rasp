@@ -181,13 +181,17 @@ if [[ "$(json_get "$tmp_dir/agent-policy.json" policy_id)" != "$policy_id" || "$
 fi
 
 echo "Ingesting event and dependency telemetry"
-request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"sql","algorithm":"sql_userinput","severity":"critical","message":"Smoke SQL tautology blocked","attributes":{"path":"/smoke"}}' "${app_auth[@]}"
-request_json POST /api/v1/events/hook "$tmp_dir/hook-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"servlet","algorithm":"request_trace","severity":"low","message":"Smoke Hook event","attributes":{"latency_us":1200}}' "${app_auth[@]}"
-request_json POST /api/v1/events/performance "$tmp_dir/performance-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"sql","algorithm":"overhead_sample","severity":"low","message":"Smoke performance sample","attributes":{"cpu_overhead_pct":1.2}}' "${app_auth[@]}"
-request_json POST /api/v1/events/crash "$tmp_dir/crash-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"transform","algorithm":"crash_report","severity":"high","message":"Smoke crash report","attributes":{"exception":"SmokeException"}}' "${app_auth[@]}"
+request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"sql","algorithm":"sql_userinput","severity":"critical","message":"Smoke SQL tautology blocked","attributes":{"path":"/smoke"}}' "${app_auth[@]}"
+request_json POST /api/v1/events/hook "$tmp_dir/hook-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"servlet","algorithm":"request_trace","severity":"low","message":"Smoke Hook event","attributes":{"latency_us":1200}}' "${app_auth[@]}"
+request_json POST /api/v1/events/performance "$tmp_dir/performance-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"sql","algorithm":"overhead_sample","severity":"low","message":"Smoke performance sample","attributes":{"cpu_overhead_pct":1.2}}' "${app_auth[@]}"
+request_json POST /api/v1/events/crash "$tmp_dir/crash-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"transform","algorithm":"crash_report","severity":"high","message":"Smoke crash report","attributes":{"exception":"SmokeException"}}' "${app_auth[@]}"
 request_json GET "/api/v1/events/attack?application_id=$app_id&environment_id=$env_id&agent_id=$agent_id&policy_id=$policy_id&severity=critical&hook=sql&limit=1" "$tmp_dir/event-filtered.json" "" "${auth[@]}"
 attack_event_id="$(json_get "$tmp_dir/event-filtered.json" items.0.id)"
 require_non_empty "filtered attack event" "$attack_event_id"
+if [[ "$(json_get "$tmp_dir/event-filtered.json" items.0.policy_id)" != "$policy_id" || "$(json_get "$tmp_dir/event-filtered.json" items.0.policy_version)" != "$policy_version" ]]; then
+  echo "the attack event was not attributed to the assigned policy version $policy_version" >&2
+  exit 1
+fi
 request_json POST /api/v1/events/recycle-bin/delete "$tmp_dir/event-recycle-delete.json" '{"ids":["'"$attack_event_id"'"]}' "${auth[@]}"
 if [[ "$(json_get "$tmp_dir/event-recycle-delete.json" count)" != "1" ]]; then
   echo "event recycle delete did not affect one event" >&2

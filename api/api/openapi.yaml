@@ -807,10 +807,10 @@ paths:
     post:
       operationId: restorePolicyDefaults
       tags: [policies]
-      description: "Creates a version holding the default rules, or returns the latest version with 200 if it already does."
+      description: "Creates a version holding the default rules, or returns the newest existing version whose stored rules are the defaults, whichever version that is, with 200."
       responses:
         '200':
-          description: Latest version already holds the defaults
+          description: An existing version already holds the defaults
           content:
             application/json:
               schema:
@@ -839,9 +839,9 @@ paths:
     post:
       operationId: createPolicyVersion
       tags: [policies]
-      description: "Versions are immutable. Rules identical to the latest version (after normalization, before ids are minted) return that version\
-        \ with 200 instead of creating one.\n The rules' encoded size is limited to 512 KiB, so the daemon's control file stays under its 1 MiB\
-        \ limit."
+      description: "Versions are immutable. Rules identical to those of any existing version, compared as stored (after normalization, with ids\
+        \ minted), return the newest such version with 200 instead of creating one.\n The rules' encoded size, measured as stored, is limited to\
+        \ 512 KiB, so the daemon's control file stays under its 1 MiB limit."
       requestBody:
         required: true
         content:
@@ -850,7 +850,7 @@ paths:
               $ref: "#/components/schemas/PolicyVersionCreate"
       responses:
         '200':
-          description: Identical to the latest version; nothing created
+          description: Identical to an existing version; nothing created
           content:
             application/json:
               schema:

@@ -77,9 +77,8 @@ func New(addr string, username string, password string) (*Cache, error) {
 	return &Cache{client: client, keyPrefix: keyRoot}, nil
 }
 
-// WithKeyNamespace scopes every key this cache reads or writes (sessions,
-// cached agent policies, the policy invalidation epoch and rate-limit
-// counters) under "ohmyrasp:<namespace>:", so independent users of one Valkey
+// WithKeyNamespace scopes every key this cache reads or writes (sessions and
+// rate-limit counters) under "ohmyrasp:<namespace>:", so independent users of one Valkey
 // (e.g. concurrently running integration-test packages) cannot observe each
 // other's invalidations. An empty namespace keeps the default "ohmyrasp:" keys.
 func (c *Cache) WithKeyNamespace(namespace string) *Cache {

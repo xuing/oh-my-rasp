@@ -62,29 +62,33 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/agents` | Bearer | List agents (`application_id`, `environment_id` filters) |
+| `GET` | `/api/v1/agents` | Bearer | List agent views, one page at a time (`application_id`, `environment_id`, `connectivity`, `version_status`, `policy_status`, `q`, `ignored` filters); each view carries the effective policy and its derived states |
+| `GET` | `/api/v1/agents/{agentID}` | Bearer | Get one agent view |
+| `PATCH` | `/api/v1/agents/{agentID}` | Bearer (`admin`, `security_engineer`) | Update the operator alias and the ignored state |
 | `POST` | `/api/v1/agents/batch-delete` | Bearer (`admin`, `security_engineer`) | Batch-delete agents from active inventory |
 | `DELETE` | `/api/v1/agents/{agentID}` | Bearer (`admin`, `security_engineer`) | Delete single agent |
-| `PUT` | `/api/v1/agents/{agentID}/alias` | Bearer (`admin`, `security_engineer`) | Update agent operator alias/remark |
-| `POST` | `/api/v1/agents/{agentID}/ignore` | Bearer (`admin`, `security_engineer`) | Toggle agent ignored state |
 | `POST` | `/api/v1/agents/register` | App headers | Register Java Agent (`201`) |
-| `POST` | `/api/v1/agents/{agentID}/heartbeat` | App headers | Report agent heartbeat |
-| `GET` | `/api/v1/agents/{agentID}/policy` | App headers | Fetch active or canary policy for agent (Valkey-cached) |
+| `POST` | `/api/v1/agents/{agentID}/heartbeat` | App headers | Report agent heartbeat; the response carries the assigned policy id and version |
+| `GET` | `/api/v1/agents/{agentID}/policy` | App headers | Fetch the policy and configuration assigned to the agent as one snapshot, read from PostgreSQL (`503` while stored assignments are inconsistent) |
 
 ### Policies
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/policies` | Bearer | List policy sets |
-| `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create policy set (`201`) |
+| `GET` | `/api/v1/policies` | Bearer | List policies visible to the caller, with their latest version and assignment count |
+| `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`) |
 | `GET` | `/api/v1/policies/algorithms` | Bearer | List supported hook and detection algorithm catalog |
-| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Restore default algorithms as a new draft version |
-| `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create policy version (`201`) |
-| `PUT` | `/api/v1/policies/{policyID}/versions/{version}/rules` | Bearer (`admin`, `security_engineer`) | Update draft policy version rules |
+| `GET` | `/api/v1/policies/{policyID}` | Bearer | Get a policy with its versions and the assignments that use it |
+| `PATCH` | `/api/v1/policies/{policyID}` | Bearer (`admin`, `security_engineer`) | Rename, describe or archive a policy (`409` while an assignment uses it) |
+| `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create an immutable version; rules whose stored form matches an existing version return that version (`200`) |
+| `GET` | `/api/v1/policies/{policyID}/versions/{version}` | Bearer | Get one version with its rules |
+| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules, or return the existing one that holds them (`200`) |
 | `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rule syntax (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates) |
 | `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event |
-| `POST` | `/api/v1/policies/{policyID}/rollout` | Bearer (`admin`, `security_engineer`) | Apply canary or full rollout (invalidates Valkey policy cache) |
-| `POST` | `/api/v1/policies/{policyID}/rollback` | Bearer (`admin`, `security_engineer`) | Roll back active policy version |
+| `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the organization's assignment revision |
+| `GET` | `/api/v1/policy-assignments/history` | Bearer | Page one scope's assignment history |
+| `POST` | `/api/v1/policy-assignments/preview` | Bearer | Count the agents a change would affect, at the current revision |
+| `POST` | `/api/v1/policy-assignments` | Bearer (`admin`, `security_engineer`) | Assign, unassign or restore at `expected_revision`; a stale revision is `409` |
 
 ### Events and Recycle Bin
 
