@@ -126,8 +126,11 @@ test("an unknown page, however deep, is not found inside the shell, with navigat
 test("an application or environment the URL names but that does not exist is not found inside the shell", async ({ page, seed }) => {
   await page.goto("/apps/app_does_not_exist/overview");
   await expectNotFoundInShell(page);
-  await page.goto(`/apps/${seed.application.id}/overview?env=env_does_not_exist`);
-  await expectNotFoundInShell(page);
+  // A value the router reads as something other than text names no environment either; it never means "all of them".
+  for (const env of ["env_does_not_exist", "123", "true", "", "%7B%7D"]) {
+    await page.goto(`/apps/${seed.application.id}/protection?env=${env}`);
+    await expectNotFoundInShell(page);
+  }
 });
 
 test("an application deleted elsewhere while its page is open turns not found inside the shell at the next refresh", async ({ page, seed, api }) => {
