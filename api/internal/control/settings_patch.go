@@ -103,15 +103,19 @@ func PrepareSettingsPatch(patch SettingsPatch) (SettingsChange, error) {
 	change.set = change.set.clone()
 	named := map[string]bool{}
 	for i, name := range patch.Clear {
-		path := "/clear/" + strconv.Itoa(i)
 		index := slices.IndexFunc(settingFields, func(f settingField) bool { return f.name == name })
+		if index < 0 {
+			problems.add("/clear/"+strconv.Itoa(i), FieldInvalidFormat, "is not a setting")
+			continue
+		}
+		// A conflict is the setting's own: the form shows it beside the field
+		// that was both set and cleared, not beside a list index nobody sees.
+		path := settingPointer(name)
 		switch {
-		case index < 0:
-			problems.add(path, FieldInvalidFormat, "is not a setting")
 		case named[name]:
-			problems.add(path, FieldInvalid, "names a setting twice")
+			problems.add(path, FieldInvalid, "is cleared twice")
 		case settingFields[index].isSet(&change.set):
-			problems.add(path, FieldConflict, "names a setting this request also sets")
+			problems.add(path, FieldConflict, "is both set and cleared by this request")
 		default:
 			change.clear = append(change.clear, settingFields[index])
 		}
@@ -121,6 +125,12 @@ func PrepareSettingsPatch(patch SettingsPatch) (SettingsChange, error) {
 		problems.add("", FieldRequired, "must set or clear at least one setting")
 	}
 	return change, problems.err()
+}
+
+// settingPointer is where a setting lives in a request: "hardening.mode" is
+// /hardening/mode, "decision_model" is /decision_model.
+func settingPointer(name string) string {
+	return "/" + strings.ReplaceAll(name, ".", "/")
 }
 
 // AuditDetails records which fields a change sets and clears.

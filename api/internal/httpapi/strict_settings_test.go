@@ -119,7 +119,24 @@ func TestSettingsPatchesAreRefusedWithPointersTheConsoleMaps(t *testing.T) {
 	}{
 		{"set and clear the same field", appSettingsPath,
 			map[string]any{"expected_revision": "0", "hardening": map[string]any{"mode": "enforce"}, "clear": []string{"hardening.mode"}},
-			[]any{field("/clear/0", "conflict", "names a setting this request also sets")}},
+			[]any{field("/hardening/mode", "conflict", "is both set and cleared by this request")}},
+		{"clear the same setting twice", appSettingsPath,
+			map[string]any{"expected_revision": "0", "clear": []string{"allowlist.entries", "allowlist.entries"}},
+			[]any{field("/allowlist/entries", "invalid", "is cleared twice")}},
+		{"decision model with a missing member, a wrong type and an invalid value", appSettingsPath,
+			map[string]any{"expected_revision": "0", "decision_model": func() map[string]any {
+				model := settingsDecisionModel("http://scorer.example.com/v1")
+				delete(model, "provider")
+				model["enabled"] = "yes"
+				model["timeout_ms"] = 50
+				return model
+			}()},
+			[]any{
+				field("/decision_model/enabled", "invalid_type", "must be true or false"),
+				field("/decision_model/provider", "required", "is required"),
+				field("/decision_model/endpoint", "invalid_format", "must be an https:// URL"),
+				field("/decision_model/timeout_ms", "out_of_range", "must be between 100 and 15000"),
+			}},
 		{"empty nested object", envSettingsPath,
 			map[string]any{"expected_revision": "0.0", "allowlist": map[string]any{}},
 			[]any{field("/allowlist", "invalid", "must set at least one field")}},

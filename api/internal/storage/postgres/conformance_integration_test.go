@@ -45,3 +45,8 @@ func TestPostgresStoreSerializesConcurrentSettingsWrites(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.ConcurrentSettingsWrites(t, store, adminID)
 }
+
+func TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.SettingsEndpointIsCanonical(t, store, adminID)
+}

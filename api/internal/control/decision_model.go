@@ -13,21 +13,19 @@ import (
 )
 
 const (
-	SettingKeyDecisionModel             = "protection.decision_model"
-	DefaultDecisionModelProvider        = "jev"
-	DefaultDecisionModelEndpoint        = "https://api.typesafe.ai/v1/systemone"
-	DefaultDecisionModelModel           = "jev-latest"
-	DefaultOpenAIDecisionsModelEndpoint = "https://api.openai.com/v1/decisions"
-	DefaultOpenAIDecisionsModelName     = "gpt-6-luna"
-	DefaultBlockThreshold               = 0.85
-	DefaultLogThreshold                 = 0.50
-	DefaultDecisionTimeoutMs            = 1500
-	MinDecisionTimeoutMs                = 100
-	MaxDecisionTimeoutMs                = 15000
-	MaxDecisionListEntries              = 128
-	MaxDecisionPatternBytes             = 256
-	MaxDecisionEndpointLength           = 2048
-	MaxDecisionModelLength              = 200
+	SettingKeyDecisionModel      = "protection.decision_model"
+	DefaultDecisionModelProvider = "jev"
+	DefaultDecisionModelEndpoint = "https://api.typesafe.ai/v1/systemone"
+	DefaultDecisionModelModel    = "jev-latest"
+	DefaultBlockThreshold        = 0.85
+	DefaultLogThreshold          = 0.50
+	DefaultDecisionTimeoutMs     = 1500
+	MinDecisionTimeoutMs         = 100
+	MaxDecisionTimeoutMs         = 15000
+	MaxDecisionListEntries       = 128
+	MaxDecisionPatternBytes      = 256
+	MaxDecisionEndpointLength    = 2048
+	MaxDecisionModelLength       = 200
 )
 
 // SemanticDecisionHooks lists every hook entry point suited for optional semantic
@@ -310,58 +308,66 @@ func (m DecisionModel) clone() DecisionModel {
 }
 
 func validateDecisionModel(m DecisionModel) fieldProblems {
-	return append(validateDecisionValues(m), validateDecisionLists(m)...)
+	return validateDecisionMembers(wholeDecisionModel(m))
 }
 
-// validateDecisionValues checks the members that are not lists.
-func validateDecisionValues(m DecisionModel) fieldProblems {
+// validateDecisionMembers checks each member that is set, on its own, and the
+// rules that tie members together only when every member they need is set and
+// valid: a log threshold above the block threshold, an enabled model without
+// an endpoint. Lengths are of the values as sent, before any trimming.
+func validateDecisionMembers(f DecisionModelFields) fieldProblems {
 	var problems fieldProblems
 	at := func(member string) string { return "/decision_model/" + member }
-	if !slices.Contains(decisionModelProviders, m.Provider) {
+	if f.Provider != nil && !slices.Contains(decisionModelProviders, *f.Provider) {
 		problems.add(at("provider"), FieldInvalidFormat, "must be one of "+strings.Join(decisionModelProviders, ", "))
 	}
-	switch {
-	case m.Endpoint == "":
-		if m.Enabled {
-			problems.add(at("endpoint"), FieldRequired, "is required when the decision model is enabled")
-		}
-	case utf8.RuneCountInString(m.Endpoint) > MaxDecisionEndpointLength:
-		problems.add(at("endpoint"), FieldTooLong, fmt.Sprintf("must be at most %d characters", MaxDecisionEndpointLength))
-	default:
-		if problem := endpointProblem(m.Endpoint); problem != "" {
-			problems.add(at("endpoint"), FieldInvalidFormat, problem)
+	if endpoint := f.Endpoint; endpoint != nil {
+		switch trimmed := strings.TrimSpace(*endpoint); {
+		case utf8.RuneCountInString(*endpoint) > MaxDecisionEndpointLength:
+			problems.add(at("endpoint"), FieldTooLong, fmt.Sprintf("must be at most %d characters", MaxDecisionEndpointLength))
+		case trimmed == "":
+			if f.Enabled != nil && *f.Enabled {
+				problems.add(at("endpoint"), FieldRequired, "is required when the decision model is enabled")
+			}
+		default:
+			if problem := endpointProblem(trimmed); problem != "" {
+				problems.add(at("endpoint"), FieldInvalidFormat, problem)
+			}
 		}
 	}
-	if utf8.RuneCountInString(m.Model) > MaxDecisionModelLength {
+	if f.Model != nil && utf8.RuneCountInString(*f.Model) > MaxDecisionModelLength {
 		problems.add(at("model"), FieldTooLong, fmt.Sprintf("must be at most %d characters", MaxDecisionModelLength))
 	}
-	if !(m.BlockThreshold > 0 && m.BlockThreshold <= 1) {
+	blockValid := f.BlockThreshold != nil && *f.BlockThreshold > 0 && *f.BlockThreshold <= 1
+	if f.BlockThreshold != nil && !blockValid {
 		problems.add(at("block_threshold"), FieldOutOfRange, "must be greater than 0 and at most 1")
 	}
-	switch {
-	case !(m.LogThreshold >= 0 && m.LogThreshold <= 1):
-		problems.add(at("log_threshold"), FieldOutOfRange, "must be between 0 and 1")
-	case m.LogThreshold > m.BlockThreshold:
-		problems.add(at("log_threshold"), FieldOutOfRange, "must not exceed block_threshold")
+	if f.LogThreshold != nil {
+		switch log := *f.LogThreshold; {
+		case !(log >= 0 && log <= 1):
+			problems.add(at("log_threshold"), FieldOutOfRange, "must be between 0 and 1")
+		case blockValid && log > *f.BlockThreshold:
+			problems.add(at("log_threshold"), FieldOutOfRange, "must not exceed block_threshold")
+		}
 	}
-	if m.TimeoutMs < MinDecisionTimeoutMs || m.TimeoutMs > MaxDecisionTimeoutMs {
+	if f.TimeoutMs != nil && (*f.TimeoutMs < MinDecisionTimeoutMs || *f.TimeoutMs > MaxDecisionTimeoutMs) {
 		problems.add(at("timeout_ms"), FieldOutOfRange, fmt.Sprintf("must be between %d and %d", MinDecisionTimeoutMs, MaxDecisionTimeoutMs))
 	}
-	if m.FailMode != "open" && m.FailMode != "closed" {
+	if f.FailMode != nil && *f.FailMode != "open" && *f.FailMode != "closed" {
 		problems.add(at("fail_mode"), FieldInvalidFormat, "must be open or closed")
 	}
-	if !slices.Contains(decisionTriggerModes, m.TriggerMode) {
+	if f.TriggerMode != nil && !slices.Contains(decisionTriggerModes, *f.TriggerMode) {
 		problems.add(at("trigger_mode"), FieldInvalidFormat, "must be one of "+strings.Join(decisionTriggerModes, ", "))
 	}
-	return problems
-}
-
-// validateDecisionLists checks the hook and URI pattern lists.
-func validateDecisionLists(m DecisionModel) fieldProblems {
-	at := func(member string) string { return "/decision_model/" + member }
-	problems := validateHooks(m.EnabledHooks)
-	problems = append(problems, validatePatterns(at("uri_allowlist"), m.URIAllowlist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)
-	problems = append(problems, validatePatterns(at("uri_excludelist"), m.URIExcludelist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)
+	if f.EnabledHooks != nil {
+		problems = append(problems, validateHooks(*f.EnabledHooks)...)
+	}
+	if f.URIAllowlist != nil {
+		problems = append(problems, validatePatterns(at("uri_allowlist"), *f.URIAllowlist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)
+	}
+	if f.URIExcludelist != nil {
+		problems = append(problems, validatePatterns(at("uri_excludelist"), *f.URIExcludelist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)
+	}
 	return problems
 }
 
@@ -409,16 +415,22 @@ func endpointProblem(endpoint string) string {
 	return ""
 }
 
-// decisionModelMembers are the members DecisionModelInput requires.
+// decisionModelMembers are the members a decision model must set when it is
+// written: the API replaces the whole model, so none is left to a default.
 var decisionModelMembers = []string{"enabled", "provider", "endpoint", "model", "block_threshold", "log_threshold", "timeout_ms",
 	"fail_mode", "trigger_mode", "require_suspicious", "enabled_hooks", "uri_allowlist", "uri_excludelist"}
 
-// parseDecisionModelInput reads a DecisionModelInput from its raw JSON, so a
-// member that is missing is reported instead of read as its zero value. Once
-// every member decodes, all value problems are reported together: lists are
-// checked as sent, so pointers index the client's own entries, and the other
-// members after normalizing (trimmed, provider defaults for an empty endpoint
-// or model, URI patterns without blanks or repeats, hooks sorted).
+// parseDecisionModelInput reads a DecisionModelInput from its raw JSON. Every
+// member is decoded on its own, so one response reports everything wrong with
+// the request: members that are missing, members of the wrong type, and, for
+// the members that did decode, values that are not valid. Rules that tie
+// members together are applied only when the members they need decoded.
+// Values are checked as sent, so pointers index the client's own entries;
+// only a model with no problem is normalized: text trimmed, the endpoint
+// written canonically (see canonicalEndpoint), URI patterns without blanks or
+// repeats, hooks sorted. Nothing is filled in with a provider's defaults: an
+// enabled model names its endpoint, and a disabled one may leave endpoint and
+// model empty.
 func parseDecisionModelInput(raw json.RawMessage) (DecisionModel, fieldProblems) {
 	var problems fieldProblems
 	var members map[string]json.RawMessage
@@ -433,58 +445,60 @@ func parseDecisionModelInput(raw json.RawMessage) (DecisionModel, fieldProblems)
 			problems.add(at("api_key"), FieldNotAllowed, "must be configured on each host daemon (OHMYRASP_DECISION_MODEL_API_KEY), never here")
 		}
 	}
-	for _, member := range decisionModelMembers {
-		if value, present := members[member]; !present || bytes.Equal(value, []byte("null")) {
-			problems.add(at(member), FieldRequired, "is required")
-		}
-	}
+	var f DecisionModelFields
+	f.Enabled = decodeMember[bool](members, "enabled", "true or false", &problems)
+	f.Provider = decodeMember[string](members, "provider", "a string", &problems)
+	f.Endpoint = decodeMember[string](members, "endpoint", "a string", &problems)
+	f.Model = decodeMember[string](members, "model", "a string", &problems)
+	f.BlockThreshold = decodeMember[float64](members, "block_threshold", "a number", &problems)
+	f.LogThreshold = decodeMember[float64](members, "log_threshold", "a number", &problems)
+	f.TimeoutMs = decodeMember[int](members, "timeout_ms", "an integer", &problems)
+	f.FailMode = decodeMember[string](members, "fail_mode", "a string", &problems)
+	f.TriggerMode = decodeMember[string](members, "trigger_mode", "a string", &problems)
+	f.RequireSuspicious = decodeMember[bool](members, "require_suspicious", "true or false", &problems)
+	f.EnabledHooks = decodeMember[[]string](members, "enabled_hooks", "an array of strings", &problems)
+	f.URIAllowlist = decodeMember[[]string](members, "uri_allowlist", "an array of strings", &problems)
+	f.URIExcludelist = decodeMember[[]string](members, "uri_excludelist", "an array of strings", &problems)
+	problems = append(problems, validateDecisionMembers(f)...)
 	if len(problems) > 0 {
 		return DecisionModel{}, problems
 	}
-	var m DecisionModel
-	decode := func(member string, target any, kind string) {
-		if json.Unmarshal(members[member], target) != nil {
-			problems.add(at(member), FieldInvalidType, "must be "+kind)
-		}
-	}
-	decode("enabled", &m.Enabled, "true or false")
-	decode("provider", &m.Provider, "a string")
-	decode("endpoint", &m.Endpoint, "a string")
-	decode("model", &m.Model, "a string")
-	decode("block_threshold", &m.BlockThreshold, "a number")
-	decode("log_threshold", &m.LogThreshold, "a number")
-	decode("timeout_ms", &m.TimeoutMs, "an integer")
-	decode("fail_mode", &m.FailMode, "a string")
-	decode("trigger_mode", &m.TriggerMode, "a string")
-	decode("require_suspicious", &m.RequireSuspicious, "true or false")
-	decode("enabled_hooks", &m.EnabledHooks, "an array of strings")
-	decode("uri_allowlist", &m.URIAllowlist, "an array of strings")
-	decode("uri_excludelist", &m.URIExcludelist, "an array of strings")
-	if len(problems) > 0 {
-		return DecisionModel{}, problems
-	}
-	lists := validateDecisionLists(m)
-	m.Endpoint = strings.TrimSpace(m.Endpoint)
+	m := f.Over(DecisionModel{})
+	m.Endpoint = canonicalEndpoint(m.Endpoint)
 	m.Model = strings.TrimSpace(m.Model)
-	if m.Endpoint == "" {
-		m.Endpoint = providerDefaults[m.Provider].endpoint
-	}
-	if m.Model == "" {
-		m.Model = providerDefaults[m.Provider].model
-	}
-	m.EnabledHooks = slices.Clone(m.EnabledHooks)
 	slices.Sort(m.EnabledHooks)
 	m.URIAllowlist = normalizePatterns(m.URIAllowlist)
 	m.URIExcludelist = normalizePatterns(m.URIExcludelist)
-	if problems = append(validateDecisionValues(m), lists...); len(problems) > 0 {
-		return DecisionModel{}, problems
-	}
 	return m, nil
 }
 
-var providerDefaults = map[string]struct{ endpoint, model string }{
-	"jev":              {DefaultDecisionModelEndpoint, DefaultDecisionModelModel},
-	"openai_decisions": {DefaultOpenAIDecisionsModelEndpoint, DefaultOpenAIDecisionsModelName},
+// decodeMember decodes one member of the request, recording why it cannot be:
+// it is missing or null, or of the wrong type.
+func decodeMember[T any](members map[string]json.RawMessage, name, kind string, problems *fieldProblems) *T {
+	path := "/decision_model/" + name
+	raw, present := members[name]
+	if !present || bytes.Equal(raw, []byte("null")) {
+		problems.add(path, FieldRequired, "is required")
+		return nil
+	}
+	var value T
+	if json.Unmarshal(raw, &value) != nil {
+		problems.add(path, FieldInvalidType, "must be "+kind)
+		return nil
+	}
+	return &value
+}
+
+// canonicalEndpoint is the one spelling a valid endpoint is stored and
+// compared in: trimmed, and written the way net/url writes the URL it parses
+// (scheme in lower case, host as sent). An endpoint a client sends twice in
+// different spellings is then the same value, and agents receive it unchanged.
+func canonicalEndpoint(endpoint string) string {
+	endpoint = strings.TrimSpace(endpoint)
+	if parsed, err := url.Parse(endpoint); err == nil {
+		return parsed.String()
+	}
+	return endpoint
 }
 
 func normalizePatterns(patterns []string) []string {
