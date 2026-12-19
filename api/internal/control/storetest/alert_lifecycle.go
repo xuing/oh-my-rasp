@@ -108,40 +108,58 @@ func AlertClaimHoldsUntilItsLeaseRunsOut(t *testing.T, h AlertHarness) {
 	}
 }
 
-// AlertDispatchExtendsTheLeaseOverTheSend checks that a send's lease lasts as
-// long as the worker asked for when the send began, however little of the
-// claim was left, and that asking for less never shortens it.
+// AlertDispatchExtendsTheLeaseOverTheSend checks that a send's lease lasts
+// exactly as long as the worker asked for when the send began, however little
+// of the claim was left: a second before that it still holds, and a second
+// after it the send's outcome is refused and the delivery is claimed again.
+// Asking for less than the claim has left never shortens the claim.
 func AlertDispatchExtendsTheLeaseOverTheSend(t *testing.T, h AlertHarness) {
 	t.Helper()
 	ctx := t.Context()
 	store := h.Store
 	f := newAlertFixture(t, h)
-	short := f.rule(f.app.ID, "Short claim", "hook == short")
-	long := f.rule(f.app.ID, "Long claim", "hook == long")
-	f.fireHook("short", "high")
-	shortID := f.delivery(short.ID).ID
-	claimAs(t, store, "worker-a", 10*time.Second)
-	h.Elapse(t, 5*time.Second)
-	if err := store.BeginAlertDispatch(ctx, "worker-a", shortID, 2*time.Minute); err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	h.Elapse(t, time.Minute)
-	if got := claimAs(t, store, "worker-b", time.Minute); len(got) != 0 {
-		t.Fatalf("a send in progress is not reclaimed while its extended lease holds: %#v", got)
-	}
-	if got, err := store.CompleteAlertDelivery(ctx, "worker-a", shortID, "delivered", "", 0); err != nil || got.Status != "delivered" {
-		t.Fatalf("the send records its outcome under the extended lease: %#v %v", got, err)
+	const sendWithin = 2 * time.Minute
+	begun := func(hook string) string {
+		t.Helper()
+		rule := f.rule(f.app.ID, hook, "hook == "+hook)
+		f.fireHook(hook, "high")
+		id := f.delivery(rule.ID).ID
+		claimAs(t, store, "worker-a", 10*time.Second)
+		h.Elapse(t, 5*time.Second)
+		if err := store.BeginAlertDispatch(ctx, "worker-a", id, sendWithin); err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		return id
 	}
 
+	before := begun("before")
+	h.Elapse(t, sendWithin-time.Second)
+	if got := claimAs(t, store, "worker-b", time.Minute); len(got) != 0 {
+		t.Fatalf("a second before the extended lease runs out, the send is not reclaimed: %s", brief(slices.Collect(maps.Values(got))))
+	}
+	if got, err := store.CompleteAlertDelivery(ctx, "worker-a", before, "delivered", "", 0); err != nil || got.Status != "delivered" {
+		t.Fatalf("a second before the extended lease runs out, the send records its outcome: %#v %v", got, err)
+	}
+
+	after := begun("after")
+	h.Elapse(t, sendWithin+time.Second)
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", after, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a second after the extended lease ran out, the send's outcome is refused: %v", err)
+	}
+	if got := claimAs(t, store, "worker-b", time.Minute); len(got) != 1 || got[after].ID != after {
+		t.Fatalf("a second after the extended lease ran out, the delivery is claimed again: %s", brief(slices.Collect(maps.Values(got))))
+	}
+
+	rule := f.rule(f.app.ID, "Long claim", "hook == long")
 	f.fireHook("long", "high")
-	longID := f.delivery(long.ID).ID
+	long := f.delivery(rule.ID).ID
 	claimAs(t, store, "worker-a", 2*time.Minute)
-	if err := store.BeginAlertDispatch(ctx, "worker-a", longID, time.Second); err != nil {
+	if err := store.BeginAlertDispatch(ctx, "worker-a", long, time.Second); err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	h.Elapse(t, time.Minute)
-	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", longID, "delivered", "", 0); err != nil {
-		t.Fatalf("a short send window leaves the longer claim in place: %v", err)
+	h.Elapse(t, 2*time.Minute-time.Second)
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", long, "delivered", "", 0); err != nil {
+		t.Fatalf("a short send window leaves the longer claim in place to its end: %v", err)
 	}
 }
 
