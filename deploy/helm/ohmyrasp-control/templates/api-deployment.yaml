@@ -6,6 +6,10 @@ metadata:
     app.kubernetes.io/name: ohmyrasp-api
 spec:
   replicas: {{ .Values.api.replicas }}
+  {{- with .Values.api.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: ohmyrasp-api

@@ -157,8 +157,23 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
 
 When `migrations.enabled=true`, `deploy/ohmyrasp-api` runs `/ohmyrasp-migrate` in a `migrate` initContainer before starting the API container (so the release ServiceAccount and Secret are already present on fresh installs).
 
+### Releases that retire tables
+
+Some releases migrate data into a new shape and drop the old tables or columns in the same migration. API pods of the previous release still running during a rolling update would then fail on every request that touches them. The release's `CHANGELOG.md` entry says so under its upgrade notes. For such a release, stop the old API pods before the new ones migrate by upgrading with the `Recreate` strategy:
+
+```bash
+helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
+  -n ohmyrasp \
+  --set api.image.tag=<target-api-tag> \
+  --set web.image.tag=<target-web-tag> \
+  --set api.strategy.type=Recreate \
+  --wait
+```
+
+The API is unavailable from the moment the old pods stop until a new pod is ready; agents keep enforcing their last policy and buffer events meanwhile. Later upgrades can drop the flag, which returns to the chart default `RollingUpdate`.
+
 > [!WARNING]
-> PostgreSQL migration `035_drop_legacy_daemon_and_plaintext_secret.sql` drops the legacy `daemon_workloads` and `daemon_settings` tables and removes the plaintext `applications.agent_secret_value` column. Older API revisions reference `agent_secret_value` on application creation and secret rotation. When upgrading across migration `035`, either take a brief maintenance window (stop old API replicas before running migrations) or roll out the new API image with `migrations.enabled=false` first and run `/ohmyrasp-migrate` only after all old API replicas have terminated.
+> PostgreSQL migration `035_drop_legacy_daemon_and_plaintext_secret.sql` drops the legacy `daemon_workloads` and `daemon_settings` tables and removes the plaintext `applications.agent_secret_value` column. Older API revisions reference `agent_secret_value` on application creation and secret rotation. When upgrading across migration `035`, either upgrade with `--set api.strategy.type=Recreate` as described above or roll out the new API image with `migrations.enabled=false` first and run `/ohmyrasp-migrate` only after all old API replicas have terminated.
 
 Verify rollout and health:
 

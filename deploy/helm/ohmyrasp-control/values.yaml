@@ -25,6 +25,11 @@ api:
     repository: ghcr.io/xuing/control-api
     tag: 0.4.0
   replicas: 2
+  # RollingUpdate keeps the API serving through ordinary upgrades. Recreate stops every old pod before the new ones
+  # migrate and start; use it for a release whose migrations retire tables that older pods still use
+  # (docs/runbooks/upgrade-downgrade.md, "Helm Upgrade").
+  strategy:
+    type: RollingUpdate
   podAnnotations: {}
   podLabels: {}
   nodeSelector: {}
