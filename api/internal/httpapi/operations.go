@@ -189,7 +189,7 @@ var operations = map[string]operation{
 	"ListAlertRules": userOp(permissionReadAlertRules, filters(func(r generated.ListAlertRulesRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId}
 	})),
-	"GetAlertRule":    userOp(permissionReadAlertRules, owned(control.ResourceAlertRule, func(r generated.GetAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
+	"GetAlertRule":    userOp(permissionReadAlertRules, alertRule(func(r generated.GetAlertRuleRequestObject) string { return r.AlertRuleID })),
 	"UpdateAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.UpdateAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
 	"DeleteAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.DeleteAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
 	"CreateAlertRule": userOp(permissionManageAlertRules, application(func(r generated.CreateAlertRuleRequestObject) string {
@@ -364,8 +364,10 @@ func filters[R any](named func(R) filterSet) scopeRule {
 		if err := a.ownedByScope(ctx, control.ResourceAgent, optionalID(stringFromPointer(f.agent))); err != nil {
 			return err
 		}
-		if err := a.ownedByScope(ctx, control.ResourceAlertRule, optionalID(stringFromPointer(f.alertRule))); err != nil {
-			return err
+		if id := stringFromPointer(f.alertRule); id != "" {
+			if err := a.visibleAlertRule(ctx, id); err != nil {
+				return err
+			}
 		}
 		if policyID := stringFromPointer(f.policy); policyID != "" {
 			_, err := a.visiblePolicy(ctx, policyID)
