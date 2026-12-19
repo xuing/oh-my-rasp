@@ -4,6 +4,10 @@
 -- current row of a scope has no superseded_at, and the organization's
 -- assignment_revision counts the changes.
 
+-- Old replicas write the tables copied and dropped below; with the tables
+-- locked their writes fail loudly instead of landing in what is copied away.
+LOCK TABLE organizations, applications, environments, agents, policies, policy_versions IN ACCESS EXCLUSIVE MODE;
+
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS assignment_revision BIGINT NOT NULL DEFAULT 0;
 
 -- Versions are immutable. rules_digest identifies a version's rules so the
@@ -12,6 +16,33 @@ ALTER TABLE organizations ADD COLUMN IF NOT EXISTS assignment_revision BIGINT NO
 ALTER TABLE policy_versions
 	ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '',
 	ADD COLUMN IF NOT EXISTS rules_digest TEXT;
+
+-- A version's rule count without reading its rules, for the checks that only
+-- need to know whether a version is empty.
+ALTER TABLE policy_versions
+	ADD COLUMN IF NOT EXISTS rule_count INTEGER GENERATED ALWAYS AS (
+		CASE WHEN jsonb_typeof(rules) = 'array' THEN jsonb_array_length(rules) ELSE 0 END) STORED;
+
+-- The agents' canary bucket, FNV-1a 32-bit over the UTF-8 bytes of the id
+-- modulo 100, so a count of the agents inside a canary can be made where the
+-- agents are. control.CanaryBucket is the same function.
+CREATE OR REPLACE FUNCTION ohmyrasp_canary_bucket(agent_id TEXT) RETURNS INTEGER
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE
+	hash BIGINT := 2166136261;
+	octets BYTEA := convert_to(agent_id, 'UTF8');
+BEGIN
+	FOR i IN 0 .. length(octets) - 1 LOOP
+		hash := ((hash # get_byte(octets, i)) * 16777619) & 4294967295;
+	END LOOP;
+	RETURN (hash % 100)::integer;
+END
+$$;
+
+-- A heartbeat reports its status as sent; what it means is derived from it.
+ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_status_check;
+ALTER TABLE agents ADD CONSTRAINT agents_status_check
+	CHECK (lower(btrim(status, E' \t\r\n\f\v')) IN ('online', 'offline', 'degraded', 'disabled'));
 
 -- The author of a version stays named after the account is deleted, like the
 -- author of an assignment.
@@ -55,31 +86,44 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_policy_assignments_current
 CREATE INDEX IF NOT EXISTS idx_policy_assignments_history
 	ON policy_assignments (organization_id, scope_key, revision DESC);
 
--- Each pointer of a live scope whose version exists becomes one full
--- assignment. A canary loses its percentage: the new model has no canary
--- without the baseline it started from, which pointers never recorded.
+-- Each pointer that meets the invariants of an assignment becomes one full
+-- assignment: a live scope, a version with rules, a policy that is not
+-- archived and that the scope may run. A canary loses its percentage: the new
+-- model has no canary without the baseline it started from, which pointers
+-- never recorded. The others are recorded and their scope inherits.
 CREATE TEMPORARY TABLE policy_pointers ON COMMIT DROP AS
-SELECT p.*,
-	p.policy_id IS NOT NULL AND p.live AND v.policy_id IS NOT NULL AS carried,
-	v.status AS version_status,
-	v.canary_percent AS version_canary_percent,
-	row_number() OVER (PARTITION BY p.organization_id ORDER BY p.rank, p.scope_key) AS position
+SELECT q.*,
+	q.policy_id IS NOT NULL AND q.skipped_because IS NULL AS carried,
+	row_number() OVER (PARTITION BY q.organization_id ORDER BY q.rank, q.scope_key) AS position
 FROM (
-	SELECT o.id AS organization_id, 'organization' AS scope_kind, 'organization' AS scope_key,
-		NULL::text AS application_id, NULL::text AS environment_id, o.policy_id, o.policy_version, true AS live, 0 AS rank
-	FROM organizations o
-	WHERE o.policy_id IS NOT NULL
-	UNION ALL
-	SELECT a.organization_id, 'application', 'application:' || a.id, a.id, NULL, a.policy_id, a.policy_version, a.deleted_at IS NULL, 1
-	FROM applications a
-	WHERE a.policy_id IS NOT NULL
-	UNION ALL
-	SELECT a.organization_id, 'environment', 'environment:' || e.id, a.id, e.id, e.policy_id, e.policy_version, a.deleted_at IS NULL, 2
-	FROM environments e
-	JOIN applications a ON a.id = e.application_id
-	WHERE e.policy_id IS NOT NULL
-) p
-LEFT JOIN policy_versions v ON v.policy_id = p.policy_id AND v.version = p.policy_version;
+	SELECT p.*, v.status AS version_status, v.canary_percent AS version_canary_percent,
+		CASE
+			WHEN NOT p.live THEN 'The scope was deleted, so its policy was not carried over.'
+			WHEN v.policy_id IS NULL THEN 'The assigned policy version no longer exists, so nothing was carried over.'
+			WHEN COALESCE(v.rule_count, 0) = 0 THEN 'The assigned policy version has no rules, so nothing was carried over.'
+			WHEN pol.organization_id IS DISTINCT FROM p.organization_id THEN 'The assigned policy belongs to another organization, so nothing was carried over.'
+			WHEN pol.archived_at IS NOT NULL THEN 'The assigned policy is archived, so nothing was carried over.'
+			WHEN pol.application_id IS NOT NULL AND pol.application_id IS DISTINCT FROM p.application_id
+				THEN 'The assigned policy belongs to an application this scope is not part of, so nothing was carried over.'
+		END AS skipped_because
+	FROM (
+		SELECT o.id AS organization_id, 'organization' AS scope_kind, 'organization' AS scope_key,
+			NULL::text AS application_id, NULL::text AS environment_id, o.policy_id, o.policy_version, true AS live, 0 AS rank
+		FROM organizations o
+		WHERE o.policy_id IS NOT NULL
+		UNION ALL
+		SELECT a.organization_id, 'application', 'application:' || a.id, a.id, NULL, a.policy_id, a.policy_version, a.deleted_at IS NULL, 1
+		FROM applications a
+		WHERE a.policy_id IS NOT NULL
+		UNION ALL
+		SELECT a.organization_id, 'environment', 'environment:' || e.id, a.id, e.id, e.policy_id, e.policy_version, a.deleted_at IS NULL, 2
+		FROM environments e
+		JOIN applications a ON a.id = e.application_id
+		WHERE e.policy_id IS NOT NULL
+	) p
+	LEFT JOIN policy_versions v ON v.policy_id = p.policy_id AND v.version = p.policy_version
+	LEFT JOIN policies pol ON pol.id = p.policy_id
+) q;
 
 INSERT INTO policy_assignments (id, organization_id, revision, scope_kind, scope_key, application_id, environment_id,
 	policy_id, policy_version, canary_percent, created_at)
@@ -96,14 +140,10 @@ WHERE counted.organization_id = o.id;
 
 INSERT INTO audit_logs (id, actor_id, action, resource, details, created_at)
 SELECT 'aud_' || substr(md5(random()::text || clock_timestamp()::text || p.scope_key), 1, 16), NULL,
-	CASE WHEN p.carried THEN 'policy.assignment.migrate' ELSE 'policy.assignment.migrate_skip' END,
+	CASE WHEN p.carried THEN 'policy.assignment.migrate' ELSE 'policy.assignment.migration_skipped' END,
 	COALESCE(a.id, p.scope_key),
 	jsonb_build_object('scope', p.scope_key, 'policy_id', p.policy_id, 'version', p.policy_version, 'note',
-		CASE
-			WHEN NOT p.live THEN 'The scope was deleted, so its policy was not carried over.'
-			WHEN NOT p.carried THEN 'The assigned policy version no longer exists, so nothing was carried over.'
-			ELSE 'A canary of ' || p.version_canary_percent || '% now covers every agent of the scope.'
-		END),
+		COALESCE(p.skipped_because, 'A canary of ' || p.version_canary_percent || '% now covers every agent of the scope.')),
 	now()
 FROM policy_pointers p
 LEFT JOIN policy_assignments a ON a.scope_key = p.scope_key AND a.organization_id = p.organization_id

@@ -140,9 +140,10 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 }
 
 // The assignment model replaces the policy pointers in the same transaction
-// that creates it: each pointer of a live scope whose version exists becomes
-// one full assignment, the others are recorded in the audit log, and the
-// pointer columns are gone.
+// that creates it: each pointer that meets the invariants of an assignment
+// becomes one full assignment, the others are recorded in the audit log with
+// the old pointer and leave their scope inheriting, and the pointer columns are
+// gone.
 func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	all, err := List(Postgres)
 	if err != nil {
@@ -160,21 +161,42 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 		t.Fatalf("apply migrations before the upgrade: %v", err)
 	}
 	if _, err := conn.ExecContext(ctx, `
-		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
+		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization'), ('org_two', 'Second Organization');
 		INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES
 			('app_live', 'org_default', 'Live', 'hash', 'preview'),
-			('app_gone', 'org_default', 'Gone', 'hash', 'preview');
+			('app_gone', 'org_default', 'Gone', 'hash', 'preview'),
+			('app_other', 'org_default', 'Other', 'hash', 'preview'),
+			('app_empty', 'org_default', 'Empty', 'hash', 'preview'),
+			('app_archived', 'org_default', 'Archived', 'hash', 'preview'),
+			('app_two', 'org_two', 'Two', 'hash', 'preview');
 		UPDATE applications SET deleted_at = now() WHERE id = 'app_gone';
 		INSERT INTO environments (id, application_id, name, kind) VALUES
 			('env_live', 'app_live', 'production', 'production'),
-			('env_dangling', 'app_live', 'staging', 'staging');
-		INSERT INTO policies (id, organization_id, name) VALUES ('pol_a', 'org_default', 'A');
+			('env_dangling', 'app_live', 'staging', 'staging'),
+			('env_foreign', 'app_live', 'testing', 'staging'),
+			('env_own', 'app_other', 'production', 'production');
+		INSERT INTO policies (id, organization_id, name, application_id, archived_at) VALUES
+			('pol_a', 'org_default', 'A', NULL, NULL),
+			('pol_other', 'org_default', 'Other application', 'app_other', NULL),
+			('pol_empty', 'org_default', 'Empty', NULL, NULL),
+			('pol_archived', 'org_default', 'Archived', NULL, now()),
+			('pol_two', 'org_two', 'Two', 'app_two', NULL);
 		INSERT INTO policy_versions (policy_id, version, status, rules, canary_percent) VALUES
 			('pol_a', 1, 'active', '[{"name": "r"}]', 100),
-			('pol_a', 2, 'canary', '[{"name": "r2"}]', 25);
-		UPDATE organizations SET policy_id = 'pol_a', policy_version = 1;
+			('pol_a', 2, 'canary', '[{"name": "r2"}]', 25),
+			('pol_other', 1, 'active', '[{"name": "o"}]', 100),
+			('pol_empty', 1, 'active', '[]', 100),
+			('pol_archived', 1, 'active', '[{"name": "x"}]', 100),
+			('pol_two', 1, 'active', '[{"name": "t"}]', 100);
+		UPDATE organizations SET policy_id = 'pol_a', policy_version = 1 WHERE id = 'org_default';
+		UPDATE organizations SET policy_id = 'pol_two', policy_version = 1 WHERE id = 'org_two';
 		UPDATE applications SET policy_id = 'pol_a', policy_version = 2 WHERE id IN ('app_live', 'app_gone');
+		UPDATE applications SET policy_id = 'pol_empty', policy_version = 1 WHERE id = 'app_empty';
+		UPDATE applications SET policy_id = 'pol_archived', policy_version = 1 WHERE id = 'app_archived';
+		UPDATE applications SET policy_id = 'pol_other', policy_version = 1 WHERE id = 'app_other';
 		UPDATE environments SET policy_id = 'pol_a', policy_version = 9 WHERE id = 'env_dangling';
+		UPDATE environments SET policy_id = 'pol_other', policy_version = 1 WHERE id = 'env_foreign';
+		UPDATE environments SET policy_id = 'pol_other', policy_version = 1 WHERE id = 'env_own';
 	`); err != nil {
 		t.Fatalf("create pointers: %v", err)
 	}
@@ -183,8 +205,8 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	}
 
 	rows, err := conn.QueryContext(ctx, `
-		SELECT revision, scope_key, policy_id, policy_version, canary_percent, baseline_policy_id IS NULL, superseded_at IS NULL
-		FROM policy_assignments ORDER BY revision`)
+		SELECT organization_id, revision, scope_key, policy_id, policy_version, canary_percent, baseline_policy_id IS NULL, superseded_at IS NULL
+		FROM policy_assignments ORDER BY organization_id, revision`)
 	if err != nil {
 		t.Fatalf("read assignments: %v", err)
 	}
@@ -192,49 +214,60 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	var got []string
 	for rows.Next() {
 		var revision, version, percent int
-		var scope, policy string
+		var organization, scope, policy string
 		var noBaseline, current bool
-		if err := rows.Scan(&revision, &scope, &policy, &version, &percent, &noBaseline, &current); err != nil {
+		if err := rows.Scan(&organization, &revision, &scope, &policy, &version, &percent, &noBaseline, &current); err != nil {
 			t.Fatal(err)
 		}
 		if !noBaseline || !current {
 			t.Fatalf("%s: carried assignments are full and current", scope)
 		}
-		got = append(got, fmt.Sprintf("%d %s %s@%d %d%%", revision, scope, policy, version, percent))
+		got = append(got, fmt.Sprintf("%s %d %s %s@%d %d%%", organization, revision, scope, policy, version, percent))
 	}
-	want := []string{"1 organization pol_a@1 100%", "2 application:app_live pol_a@2 100%"}
+	want := []string{
+		"org_default 1 organization pol_a@1 100%", "org_default 2 application:app_live pol_a@2 100%",
+		"org_default 3 application:app_other pol_other@1 100%", "org_default 4 environment:env_own pol_other@1 100%",
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("assignments %v, want %v", got, want)
 	}
 	var revision int
-	if err := conn.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations`).Scan(&revision); err != nil || revision != 2 {
+	if err := conn.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = 'org_default'`).Scan(&revision); err != nil || revision != 4 {
 		t.Fatalf("organization revision %d, %v", revision, err)
 	}
 
 	audits := map[string]string{}
-	auditRows, err := conn.QueryContext(ctx, `SELECT details->>'scope', action FROM audit_logs`)
+	auditRows, err := conn.QueryContext(ctx, `SELECT details->>'scope' || ' ' || (details->>'policy_id'), action FROM audit_logs`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer auditRows.Close()
 	for auditRows.Next() {
-		var scope, action string
-		if err := auditRows.Scan(&scope, &action); err != nil {
+		var key, action string
+		if err := auditRows.Scan(&key, &action); err != nil {
 			t.Fatal(err)
 		}
-		audits[scope] = action
+		audits[key] = action
 	}
-	for scope, action := range map[string]string{
-		"application:app_live":     "policy.assignment.migrate",
-		"application:app_gone":     "policy.assignment.migrate_skip",
-		"environment:env_dangling": "policy.assignment.migrate_skip",
+	for key, action := range map[string]string{
+		"application:app_live pol_a":            "policy.assignment.migrate",
+		"application:app_gone pol_a":            "policy.assignment.migration_skipped",
+		"environment:env_dangling pol_a":        "policy.assignment.migration_skipped",
+		"application:app_empty pol_empty":       "policy.assignment.migration_skipped",
+		"application:app_archived pol_archived": "policy.assignment.migration_skipped",
+		"environment:env_foreign pol_other":     "policy.assignment.migration_skipped",
+		"organization pol_two":                  "policy.assignment.migration_skipped",
 	} {
-		if audits[scope] != action {
-			t.Fatalf("audit of %s: %q, want %q (all: %v)", scope, audits[scope], action, audits)
+		if audits[key] != action {
+			t.Fatalf("audit of %s: %q, want %q (all: %v)", key, audits[key], action, audits)
 		}
 	}
-	if len(audits) != 3 {
-		t.Fatalf("a full pointer needs no note: %v", audits)
+	if len(audits) != 7 {
+		t.Fatalf("a full pointer needs no note, a skipped one exactly one: %v", audits)
+	}
+	var note string
+	if err := conn.QueryRowContext(ctx, `SELECT details->>'note' FROM audit_logs WHERE details->>'scope' = 'application:app_empty'`).Scan(&note); err != nil || !strings.Contains(note, "no rules") {
+		t.Fatalf("an empty version says why it was skipped: %q, %v", note, err)
 	}
 
 	for table, column := range map[string]string{"organizations": "policy_id", "applications": "policy_version", "environments": "policy_id", "agents": "policy_id", "policy_versions": "canary_percent"} {
@@ -244,5 +277,12 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 			table, column).Scan(&exists); err != nil || exists {
 			t.Fatalf("%s.%s survived the upgrade (%v)", table, column, err)
 		}
+	}
+	var empty, full int
+	if err := conn.QueryRowContext(ctx, `SELECT rule_count FROM policy_versions WHERE policy_id = 'pol_empty'`).Scan(&empty); err != nil || empty != 0 {
+		t.Fatalf("rule_count of an empty version: %d, %v", empty, err)
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT rule_count FROM policy_versions WHERE policy_id = 'pol_a' AND version = 1`).Scan(&full); err != nil || full != 1 {
+		t.Fatalf("rule_count of a version with one rule: %d, %v", full, err)
 	}
 }
