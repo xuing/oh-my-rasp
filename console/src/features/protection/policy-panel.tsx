@@ -1,14 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { History, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "@/ui/toaster";
-import { listPolicyAssignmentHistoryOptions, listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { listPolicyAssignmentHistoryInfiniteOptions, listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { PolicyAssignment, PolicyScope, PolicyScopeView } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
+import { cursorPaging } from "@/api/paging";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
+import { LoadMore } from "@/ui/load-more";
 import { Panel } from "@/ui/page";
 import { ErrorState, Skeleton } from "@/ui/states";
 import { DateTime } from "@/ui/time";
@@ -134,20 +136,17 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
 
 function AssignmentHistory({ scope, onRestore }: { scope: PolicyScope; onRestore?: (row: PolicyAssignment) => void }) {
   const { t, fmt } = useI18n();
-  const history = useQuery(
-    listPolicyAssignmentHistoryOptions({
-      query: { scope_kind: scope.kind, application_id: scope.application_id, environment_id: scope.environment_id, limit: 20 },
-    }),
-  );
+  const query = { scope_kind: scope.kind, application_id: scope.application_id, environment_id: scope.environment_id, limit: 20 };
+  const history = useInfiniteQuery({ ...listPolicyAssignmentHistoryInfiniteOptions({ query }), ...cursorPaging(query) });
   if (history.isPending) return <Skeleton className="mt-4 h-24" />;
   if (history.isLoadingError) return <ErrorState error={history.error} onRetry={() => void history.refetch()} className="py-2" />;
-  const rows = history.data.items;
+  const rows = history.data.pages.flatMap((page) => page.items);
   return (
     <div className="mt-4 border-t pt-3">
       {rows.length === 0 ? (
         <p className="text-sm text-fg-subtle">{t.protection.noHistory}</p>
       ) : (
-        <ol className="grid gap-2">
+        <ol aria-label={t.protection.history} className="grid gap-2">
           {rows.map((row) => (
             <li key={row.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
               <span className="min-w-0 font-medium">
@@ -174,6 +173,7 @@ function AssignmentHistory({ scope, onRestore }: { scope: PolicyScope; onRestore
           ))}
         </ol>
       )}
+      <LoadMore list={history} className="mt-3" />
     </div>
   );
 }

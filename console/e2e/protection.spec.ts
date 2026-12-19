@@ -1,3 +1,5 @@
+import { createEnvironment, createPolicyAssignment, previewPolicyAssignment } from "../src/api/gen/sdk.gen";
+import { adminClient } from "./api";
 import { expect, t, test } from "./fixtures";
 
 test("the effective policy is the seeded one, assigned to the application", async ({ page, seed }) => {
@@ -35,4 +37,37 @@ test("a changed setting is saved, survives a reload, and is restored", async ({ 
 
   await flip(!original);
   await flip(original);
+});
+
+test("history pages past its first twenty changes, and a failed page can be retried", async ({ page, seed }) => {
+  const { client } = await adminClient();
+  const options = { client, throwOnError: true } as const;
+  const { data: environment } = await createEnvironment({
+    ...options,
+    path: { appID: seed.application.id },
+    body: { name: `${seed.tag}-history`, kind: "development" },
+  });
+  const scope = { kind: "environment" as const, application_id: seed.application.id, environment_id: environment.id };
+  for (let change = 0; change < 21; change++) {
+    const draft =
+      change % 2 === 0
+        ? { scope, action: "assign" as const, policy_id: seed.policy.id, version: 1, canary_percent: 100 }
+        : { scope, action: "unassign" as const };
+    const { data: preview } = await previewPolicyAssignment({ ...options, body: draft });
+    await createPolicyAssignment({ ...options, body: { ...draft, expected_revision: preview.revision } });
+  }
+
+  let failing = true;
+  await page.route(/\/policy-assignments\/history\?.*cursor=/, (route) => (failing ? route.abort("failed") : route.continue()));
+  await page.goto(`/apps/${seed.application.id}/protection?env=${environment.id}`);
+  await page.getByRole("button", { name: t.protection.history }).click();
+  const history = page.getByRole("list", { name: t.protection.history });
+  await expect(history.getByRole("listitem")).toHaveCount(20);
+
+  await page.getByRole("button", { name: t.common.loadMore }).click();
+  await expect(page.getByRole("alert").filter({ hasText: t.common.loadFailed })).toBeVisible({ timeout: 15_000 });
+  failing = false;
+  await page.getByRole("button", { name: t.common.retry }).click();
+  await expect(history.getByRole("listitem")).toHaveCount(21);
+  await expect(page.getByRole("button", { name: t.common.loadMore })).toHaveCount(0);
 });
