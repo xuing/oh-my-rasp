@@ -1,5 +1,8 @@
-import type { Agent, AgentPolicyStatus } from "@/api/gen/types.gen";
+import { useQuery } from "@tanstack/react-query";
+import { getSystemSettingsOptions } from "@/api/gen/@tanstack/react-query.gen";
+import type { Agent, AgentPolicyStatus, AgentStatus as Status } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
+import type { Catalog } from "@/i18n/catalog";
 import { Badge, type BadgeTone, StatusDot } from "@/ui/badge";
 import { RelativeTime } from "@/ui/time";
 
@@ -42,3 +45,18 @@ export function EffectivePolicyCell({ agent }: { agent: Agent }) {
     </span>
   );
 }
+
+/**
+ * How an instance's version compares with the configured minimum, naming the minimum when it lags, so "below" says
+ * below what. Nothing for a version that meets it.
+ */
+export function VersionStatusBadge({ status }: { status: Agent["version_status"] }) {
+  const { t } = useI18n();
+  const minimum = useQuery({ ...getSystemSettingsOptions(), enabled: status === "outdated", select: (settings) => settings.agent_minimum_version });
+  if (status === "current") return null;
+  if (status === "unknown") return <Badge tone="outline">{t.agents.versionStatus.unknown}</Badge>;
+  return <Badge tone="warn">{minimum.data ? t.agents.below(minimum.data) : t.agents.versionStatus.outdated}</Badge>;
+}
+
+/** A status the daemon reported, in the reader's language when it is one the console knows. */
+export const reportedStatusLabel = (t: Catalog, reported: string) => (reported in t.agents.status ? t.agents.status[reported as Status] : reported);

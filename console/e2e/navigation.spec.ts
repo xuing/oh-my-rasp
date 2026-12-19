@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { ja } from "../src/i18n/ja";
 import { zh } from "../src/i18n/zh";
 import { adminPages, appPages, organizationPages } from "../src/shell/nav";
 import { expect, t, test } from "./fixtures";
@@ -92,4 +93,20 @@ test("switching the theme changes the document's theme class", async ({ page, se
 
   await chooseTheme(t.shell.themeLight);
   await expect(page.locator("html")).not.toHaveClass(/(^|\s)dark(\s|$)/);
+});
+
+test("in Japanese, enum labels, times and a failure all read in Japanese", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  await page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) }).click();
+  await page.getByRole("menuitem", { name: t.shell.language }).click();
+  await page.getByRole("menuitemradio", { name: "日本語" }).click();
+
+  const row = page.getByRole("row").filter({ hasText: seed.attack.message });
+  await expect(row).toContainText(ja.events.severity.critical);
+  await expect(row).not.toContainText(/ ago|just now/);
+
+  // A read that fails explains itself in the reader's language too.
+  await page.route(/\/api\/v1\/events\?/, (route) => route.fulfill({ status: 500, json: { error: "internal_error", message: "boom" } }));
+  await page.reload();
+  await expect(page.getByText(ja.errors.server)).toBeVisible();
 });

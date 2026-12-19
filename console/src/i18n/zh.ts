@@ -224,12 +224,14 @@ export const zh: Catalog = {
     download: "下载 JSON",
   },
   agents: {
+    below: (minimum) => `低于 ${minimum}`,
     status: { online: "在线", offline: "离线" },
     versionStatus: { current: "符合最低版本", outdated: "低于最低版本", unknown: "版本未知" },
     policyStatus: { in_sync: "已同步", drift: "不一致", refused: "写入被拒", unknown: "未上报", unassigned: "无策略" },
     rollout: { full: "全部实例", canary: "灰度", baseline: "基线" },
   },
   instances: {
+    hookMissesWithSuppressed: (count, suppressed) => `${count}（另有 ${suppressed} 次未逐条上报）`,
     rowName: (name, registered) => `${name}（${registered} 注册）`,
     description: "运行本应用探针的主机，以及各自执行的策略。",
     searchPlaceholder: "搜索主机名或别名",

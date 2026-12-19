@@ -24,7 +24,7 @@ import { useAction } from "@/api/use-action";
 import { idListMax } from "@/api/limits";
 import { ConnectInstance } from "../applications/connect-instance";
 import { AgentSheet } from "./agent-sheet";
-import { AgentStatus, EffectivePolicyCell } from "./presentation";
+import { AgentStatus, EffectivePolicyCell, VersionStatusBadge } from "./presentation";
 import { hasFilters, type InstancesSearch } from "./search";
 import { useLastShown } from "@/ui/overlay";
 
@@ -82,12 +82,21 @@ export function InstancesPage() {
             {agent.display_name}
             {agent.ignored_at ? <Badge>{t.instances.ignoredBadge}</Badge> : null}
           </span>
-          <span className="truncate text-xs text-fg-subtle">
-            {[agent.alias ? agent.hostname : null, environmentId ? null : environmentName(agent.environment_id)].filter(Boolean).join(" · ")}
-          </span>
+          {agent.alias ? <span className="truncate text-xs text-fg-subtle">{agent.hostname}</span> : null}
         </span>
       ),
     },
+    ...(environmentId
+      ? []
+      : [
+          {
+            id: "environment",
+            header: t.instances.environment,
+            className: "w-36",
+            hideBelow: "md" as const,
+            cell: (agent: Agent) => <span className="block truncate text-fg-muted">{environmentName(agent.environment_id)}</span>,
+          },
+        ]),
     { id: "status", header: t.instances.status, className: "w-36", cell: (agent) => <AgentStatus agent={agent} /> },
     {
       id: "version",
@@ -97,7 +106,7 @@ export function InstancesPage() {
       cell: (agent) => (
         <span className="flex items-center gap-2">
           <span className="truncate font-mono text-[13px]">{agent.version}</span>
-          {agent.version_status === "outdated" ? <Badge tone="warn">{t.agents.versionStatus.outdated}</Badge> : null}
+          {agent.version_status === "outdated" ? <VersionStatusBadge status={agent.version_status} /> : null}
         </span>
       ),
     },

@@ -15,11 +15,11 @@ import { Input } from "@/ui/input";
 import { DescriptionList } from "@/ui/page";
 import { Sheet } from "@/ui/sheet";
 import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
-import { Identifier } from "@/ui/text";
+import { CopyButton, Identifier } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
-import { AgentStatus, PolicyStatusBadge } from "./presentation";
+import { AgentStatus, PolicyStatusBadge, reportedStatusLabel, VersionStatusBadge } from "./presentation";
 import { useLastShown } from "@/ui/overlay";
 
 export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; onClose: () => Promise<void> }) {
@@ -74,21 +74,27 @@ function AgentDetail({ agent }: { agent: Agent }) {
             value: (
               <span className="grid gap-0.5">
                 <AgentStatus agent={agent} />
-                {reported ? <span className="text-xs text-fg-subtle">{t.instances.reportedStatus(reported)}</span> : null}
+                {reported ? <span className="text-xs text-fg-subtle">{t.instances.reportedStatus(reportedStatusLabel(t, reported))}</span> : null}
               </span>
             ),
           },
           { label: t.instances.lastSeen, value: <DateTime value={agent.last_seen_at} /> },
           { label: t.instances.environment, value: environment?.name ?? <Identifier value={agent.environment_id} name={t.instances.environment} /> },
-          { label: t.instances.hostname, value: agent.hostname },
+          {
+            label: t.instances.hostname,
+            value: (
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="min-w-0 break-all">{agent.hostname}</span>
+                <CopyButton value={agent.hostname} name={t.instances.hostname} className="size-6 shrink-0 [&_svg]:size-3.5" />
+              </span>
+            ),
+          },
           {
             label: t.instances.version,
             value: (
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[13px]">{agent.version}</span>
-                {agent.version_status !== "current" ? (
-                  <Badge tone={agent.version_status === "outdated" ? "warn" : "outline"}>{t.agents.versionStatus[agent.version_status]}</Badge>
-                ) : null}
+                <VersionStatusBadge status={agent.version_status} />
               </span>
             ),
           },
@@ -131,7 +137,16 @@ function AgentDetail({ agent }: { agent: Agent }) {
             },
             ...(state?.mode ? [{ label: t.instances.mode, value: state.mode }] : []),
             ...(state?.outside_request ? [{ label: t.instances.outsideRequest, value: state.outside_request }] : []),
-            ...(misses !== undefined ? [{ label: t.instances.hookMisses, value: fmt.number(misses) }] : []),
+            ...(misses !== undefined
+              ? [
+                  {
+                    label: t.instances.hookMisses,
+                    value: state?.hook_misses_suppressed
+                      ? t.instances.hookMissesWithSuppressed(fmt.number(misses), fmt.number(state.hook_misses_suppressed))
+                      : fmt.number(misses),
+                  },
+                ]
+              : []),
           ]}
         />
       </section>

@@ -222,12 +222,14 @@ export const en = {
     download: "Download JSON",
   },
   agents: {
+    below: (minimum: string) => `Below ${minimum}`,
     status: { online: "Online", offline: "Offline" },
     versionStatus: { current: "Meets minimum", outdated: "Below minimum", unknown: "Unknown version" },
     policyStatus: { in_sync: "In sync", drift: "Drift", refused: "Write refused", unknown: "Not reported", unassigned: "No policy" },
     rollout: { full: "All instances", canary: "Canary", baseline: "Baseline" },
   },
   instances: {
+    hookMissesWithSuppressed: (count: string, suppressed: string) => `${count} (${suppressed} more not reported one by one)`,
     rowName: (name: string, registered: string) => `${name}, registered ${registered}`,
     description: "Hosts running the agent for this application, and the policy each one enforces.",
     searchPlaceholder: "Search host name or alias",

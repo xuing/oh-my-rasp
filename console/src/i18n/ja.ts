@@ -224,12 +224,14 @@ export const ja: Catalog = {
     download: "JSON をダウンロード",
   },
   agents: {
+    below: (minimum) => `${minimum} 未満`,
     status: { online: "オンライン", offline: "オフライン" },
     versionStatus: { current: "最低要件を満たす", outdated: "最低要件未満", unknown: "バージョン不明" },
     policyStatus: { in_sync: "同期済み", drift: "不一致", refused: "書き込み拒否", unknown: "未報告", unassigned: "ポリシーなし" },
     rollout: { full: "全インスタンス", canary: "カナリア", baseline: "ベースライン" },
   },
   instances: {
+    hookMissesWithSuppressed: (count, suppressed) => `${count}（ほかに ${suppressed} 件は個別に報告されていません）`,
     rowName: (name, registered) => `${name}（${registered} 登録）`,
     description: "このアプリケーションのエージェントが動いているホストと、それぞれが適用しているポリシー。",
     searchPlaceholder: "ホスト名またはエイリアスを検索",
