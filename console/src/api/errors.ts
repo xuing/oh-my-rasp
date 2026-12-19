@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import type { Catalog } from "@/i18n/catalog";
 
 /** One invalid field, addressed by JSON pointer into the request body ("/rules/0/hook"). */
