@@ -1,21 +1,19 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { History, RotateCcw } from "lucide-react";
+import { History } from "lucide-react";
 import { useState } from "react";
 import { toast } from "@/ui/toaster";
-import { listPolicyAssignmentHistoryInfiniteOptions, listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { PolicyAssignment, PolicyScope, PolicyScopeView } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
-import { cursorPaging } from "@/api/paging";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
-import { LoadMore } from "@/ui/load-more";
 import { Panel } from "@/ui/page";
 import { ErrorState, Skeleton } from "@/ui/states";
-import { DateTime } from "@/ui/time";
 import { AssignDialog } from "../policies/assign-dialog";
 import { type ChangeRequest, ChangeConfirmDialog } from "../policies/assignment-change";
+import { AssignmentHistory } from "../policies/assignment-history";
 import { rolloutText, scopeName } from "../policies/presentation";
 
 const sameScope = (a: PolicyScope, b: PolicyScope) =>
@@ -110,70 +108,9 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
       ) : (
         <p className="text-sm text-warn-text">{t.protection.nothingRuns}</p>
       )}
-      {showHistory ? (
-        <AssignmentHistory
-          scope={bare}
-          onRestore={
-            manage
-              ? (row) =>
-                  row.target &&
-                  setChange({
-                    draft: { scope: bare, action: "restore", assignment_id: row.id },
-                    title: t.protection.restoreTitle(row.target.policy_name, row.target.version),
-                    description: t.protection.restoreBody,
-                    confirmLabel: t.protection.restore,
-                    toast: t.protection.restoredToast(label),
-                  })
-              : undefined
-          }
-        />
-      ) : null}
+      {showHistory ? <AssignmentHistory scope={bare} label={label} /> : null}
       <AssignDialog scope={scope} current={own} open={assigning} onOpenChange={setAssigning} />
       <ChangeConfirmDialog request={change} onOpenChange={(open) => !open && setChange(null)} onDone={() => change && toast.success(change.toast)} />
     </Panel>
-  );
-}
-
-function AssignmentHistory({ scope, onRestore }: { scope: PolicyScope; onRestore?: (row: PolicyAssignment) => void }) {
-  const { t, fmt } = useI18n();
-  const query = { scope_kind: scope.kind, application_id: scope.application_id, environment_id: scope.environment_id, limit: 20 };
-  const history = useInfiniteQuery({ ...listPolicyAssignmentHistoryInfiniteOptions({ query }), ...cursorPaging(query) });
-  if (history.isPending) return <Skeleton className="mt-4 h-24" />;
-  if (history.isLoadingError) return <ErrorState error={history.error} onRetry={() => void history.refetch()} className="py-2" />;
-  const rows = history.data.pages.flatMap((page) => page.items);
-  return (
-    <div className="mt-4 border-t pt-3">
-      {rows.length === 0 ? (
-        <p className="text-sm text-fg-subtle">{t.protection.noHistory}</p>
-      ) : (
-        <ol aria-label={t.protection.history} className="grid gap-2">
-          {rows.map((row) => (
-            <li key={row.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              <span className="min-w-0 font-medium">
-                {row.target ? (
-                  <>
-                    {row.target.policy_name} <span className="font-normal text-fg-muted">v{row.target.version}</span>
-                  </>
-                ) : (
-                  <span className="font-normal text-fg-muted">{t.protection.unassignedRow}</span>
-                )}
-              </span>
-              {row.target ? <span className="text-fg-muted">{rolloutText(t, row)}</span> : null}
-              <span className="text-xs text-fg-subtle">
-                <DateTime value={row.created_at} />
-                {row.superseded_at ? ` · ${t.protection.until(fmt.dateTime(row.superseded_at))}` : null}
-              </span>
-              {onRestore && row.superseded_at && row.target ? (
-                <Button size="sm" variant="ghost" className="ml-auto" onClick={() => onRestore(row)}>
-                  <RotateCcw />
-                  {t.protection.restore}
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ol>
-      )}
-      <LoadMore list={history} className="mt-3" />
-    </div>
   );
 }

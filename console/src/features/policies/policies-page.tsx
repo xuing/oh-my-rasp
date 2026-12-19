@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { Plus, ShieldCheck } from "lucide-react";
+import { History, Plus, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { listPoliciesOptions, listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
-import type { PolicySummary } from "@/api/gen/types.gen";
+import type { PolicyScope, PolicySummary } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
@@ -15,6 +15,7 @@ import { Segmented } from "@/ui/segmented";
 import { EmptyState, ErrorState, Skeleton } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { AssignDialog } from "./assign-dialog";
+import { AssignmentHistory } from "./assignment-history";
 import { CreatePolicyDialog } from "./create-policy-dialog";
 import { OwnerLabel, rolloutText } from "./presentation";
 
@@ -135,10 +136,13 @@ export function PoliciesPage() {
   );
 }
 
+const organization: PolicyScope = { kind: "organization" };
+
 function OrganizationDefault() {
   const { t } = useI18n();
   const { can } = useMe();
   const [assigning, setAssigning] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const assignments = useQuery(listPolicyAssignmentsOptions());
   const current = assignments.data?.items.find((assignment) => assignment.scope.kind === "organization");
   const target = current?.target;
@@ -147,11 +151,17 @@ function OrganizationDefault() {
       title={t.policies.orgDefault}
       description={t.policies.orgDefaultHint}
       actions={
-        can("policies:manage") ? (
-          <Button size="sm" onClick={() => setAssigning(true)}>
-            {target ? t.policies.change : t.policies.assign}
+        <>
+          <Button size="sm" variant="ghost" onClick={() => setShowHistory((shown) => !shown)} aria-expanded={showHistory}>
+            <History />
+            {t.protection.history}
           </Button>
-        ) : null
+          {can("policies:manage") ? (
+            <Button size="sm" onClick={() => setAssigning(true)}>
+              {target ? t.policies.change : t.policies.assign}
+            </Button>
+          ) : null}
+        </>
       }
     >
       {assignments.isPending ? (
@@ -173,7 +183,8 @@ function OrganizationDefault() {
       ) : (
         <p className="text-sm text-fg-muted">{t.policies.orgNone}</p>
       )}
-      <AssignDialog scope={{ kind: "organization" }} current={current} open={assigning} onOpenChange={setAssigning} />
+      {showHistory ? <AssignmentHistory scope={organization} label={t.policies.scopeOrganization} /> : null}
+      <AssignDialog scope={organization} current={current} open={assigning} onOpenChange={setAssigning} />
     </Panel>
   );
 }

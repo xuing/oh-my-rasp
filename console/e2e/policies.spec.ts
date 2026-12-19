@@ -209,3 +209,39 @@ test("a draft changed while offline is never shown as checked, and checks once b
   await expect(page.getByText(t.policies.allValid)).toBeVisible();
   await expect(saveVersion).toBeEnabled();
 });
+
+test("an earlier organization default is listed and restoring it asks first", async ({ page, seed }) => {
+  // The organization default reaches every instance of the shared stack, so this test reads a routed history and
+  // cancels the restore instead of changing it.
+  const target = { policy_id: seed.policy.id, policy_name: seed.policy.name, version: 1 };
+  const organization = { kind: "organization" };
+  await page.route(/\/policy-assignments\/history\?.*scope_kind=organization/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: "pa_current", scope: organization, created_at: "2026-12-18T09:00:00Z" },
+          { id: "pa_earlier", scope: organization, target, canary_percent: 100, created_at: "2026-12-17T09:00:00Z", superseded_at: "2026-12-18T09:00:00Z" },
+        ],
+      },
+    }),
+  );
+  await page.route(/\/policy-assignments\/preview$/, (route) =>
+    route.fulfill({ json: { revision: 7, target, canary_percent: 100, affected_agents: 3, target_agents: 3, baseline_agents: 0 } }),
+  );
+  const changes: string[] = [];
+  page.on("request", (request) => request.method() === "POST" && /\/policy-assignments$/.test(request.url()) && changes.push(request.url()));
+
+  await page.goto("/policies");
+  const panel = page.getByRole("region", { name: t.policies.orgDefault });
+  await panel.getByRole("button", { name: t.protection.history }).click();
+  const history = panel.getByRole("list", { name: t.protection.history });
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(history.getByRole("listitem").first()).toContainText(t.protection.unassignedRow);
+
+  await history.getByRole("listitem").nth(1).getByRole("button", { name: t.protection.restore }).click();
+  const confirm = page.getByRole("dialog", { name: t.protection.restoreTitle(seed.policy.name, 1) });
+  await expect(confirm.getByRole("button", { name: t.protection.restore })).toBeEnabled();
+  await confirm.getByRole("button", { name: t.common.cancel }).click();
+  await expect(confirm).toBeHidden();
+  expect(changes).toEqual([]);
+});

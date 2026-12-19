@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useId } from "react";
 import { cn } from "@/lib/cn";
 
 export function PageHeader({
@@ -41,13 +41,23 @@ type PanelProps = Omit<ComponentProps<"section">, "title"> & {
   flush?: boolean;
 };
 
+/** A titled panel is a region named by its heading, so it can be reached from the landmark list. */
 export function Panel({ title, description, actions, flush = false, className, children, ...props }: PanelProps) {
+  const titleId = useId();
   return (
-    <section className={cn("min-w-0 rounded-xl border border-border bg-surface shadow-raise", className)} {...props}>
+    <section
+      aria-labelledby={title ? titleId : undefined}
+      className={cn("min-w-0 rounded-xl border border-border bg-surface shadow-raise", className)}
+      {...props}
+    >
       {title || actions ? (
         <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-3">
           <div className="grid min-w-0 gap-0.5">
-            {title ? <h2 className="text-sm font-semibold text-fg">{title}</h2> : null}
+            {title ? (
+              <h2 id={titleId} className="text-sm font-semibold text-fg">
+                {title}
+              </h2>
+            ) : null}
             {description ? <p className="text-xs text-fg-muted">{description}</p> : null}
           </div>
           {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
