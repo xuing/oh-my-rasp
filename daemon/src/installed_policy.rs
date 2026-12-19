@@ -137,6 +137,8 @@ pub(crate) struct InstalledPolicy {
     record_path: Option<PathBuf>,
     /// The record as last saved. Held for a whole install.
     record: Mutex<Record>,
+    /// Held for writing from the moment an install may replace the control file until it says
+    /// what the file holds, so that nothing is stamped with the policy the file no longer holds.
     current: RwLock<Option<PolicyRef>>,
     /// Whether the policy text in the control file at start-up may be acted on.
     vouched: bool,
@@ -230,6 +232,7 @@ impl InstalledPolicy {
             .and_then(|p| p.id.as_ref().map(|id| format!("{id}@{}", p.version)));
 
         let mut record = self.record.lock().expect("installed policy record");
+        let mut current = self.current.write().expect("installed policy lock");
         let from = record
             .explains(controller.snapshot().policy.as_deref())
             .cloned();
@@ -256,7 +259,8 @@ impl InstalledPolicy {
         if !replaced {
             return written;
         }
-        *self.current.write().expect("installed policy lock") = policy.clone();
+        *current = policy.clone();
+        drop(current);
         if written.is_ok() {
             let committed = match controller.snapshot().policy {
                 Some(text) => Record::Committed {

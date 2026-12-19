@@ -938,3 +938,53 @@ async fn a_policy_renamed_into_place_is_installed_even_when_its_directory_sync_f
     let (restarted, _) = life(dir.path(), &cloud, None).await;
     assert_eq!(reported(&restarted), named("pol_a", 1), "A came back");
 }
+
+/// An event the daemon receives once the control file holds B is stamped B. The install of B
+/// is held right after its rename, an event arrives on another thread, and the install is then
+/// let go.
+#[tokio::test]
+async fn an_event_received_once_the_control_file_holds_a_policy_is_stamped_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = Cloud::new("app").await;
+    cloud.serve_once(&[policy_doc("pol_a", 1), policy_doc("pol_b", 2)]);
+    let mut process = start(dir.path(), &cloud);
+    process.control.ensure_registered().await;
+    assert_eq!(process.control.installed.current(), named("pol_a", 1));
+
+    let (renamed_tx, renamed_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    crash::after_rename(Some(move |path: &Path| {
+        if is_control_file(path) {
+            renamed_tx.send(()).unwrap();
+            go_rx.recv().unwrap();
+        }
+    }));
+    let outbox = process.outbox.clone();
+    let installed = process.control.installed.clone();
+    let receiver = std::thread::spawn(move || {
+        renamed_rx.recv().unwrap();
+        // The control file holds B from here on.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let ingest = std::thread::spawn(move || {
+            receive(&outbox, &installed, 7);
+            done_tx.send(()).unwrap();
+        });
+        // A daemon that stamps events while B is not yet published stamps this one A by now.
+        let _ = done_rx.recv_timeout(Duration::from_millis(300));
+        go_tx.send(()).unwrap();
+        ingest.join().unwrap();
+    });
+    process.control.heartbeat().await;
+    crash::after_rename(None::<fn(&Path)>);
+    receiver.join().unwrap();
+
+    assert_eq!(control_file_policy(dir.path()), named("pol_b", 2));
+    let stamped: Vec<_> = process
+        .outbox
+        .peek_batch(10)
+        .unwrap()
+        .into_iter()
+        .map(|item| item.record.policy)
+        .collect();
+    assert_eq!(stamped, vec![named("pol_b", 2)]);
+}
