@@ -70,14 +70,6 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 			t.Fatalf("expected seeded application setting %s in %#v", key, defaultApplicationSettings)
 		}
 	}
-	defaultAlertRules, err := store.ListAlertRules(ctx)
-	if err != nil {
-		t.Fatalf("list default alert rules: %v", err)
-	}
-	if !containsAlertRule(defaultAlertRules, "alr_critical_attack") {
-		t.Fatalf("expected seeded alert rules in %#v", defaultAlertRules)
-	}
-
 	session, admin, err := store.Login(ctx, "admin@ohmyrasp.local", "postgres-test-admin-password")
 	if err != nil {
 		t.Fatalf("login: %v", err)
@@ -290,6 +282,18 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		}
 	}
 
+	criticalAttackRule, err := store.CreateAlertRule(ctx, admin.ID, control.AlertRule{
+		ApplicationID: app.ID,
+		Name:          "Critical attack event",
+		Enabled:       true,
+		EventType:     "attack",
+		Severity:      "critical",
+		Condition:     "severity == critical",
+		Target:        "security-operations",
+	})
+	if err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
 	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: app.ID,
@@ -352,7 +356,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
-	if !containsAlertDelivery(deliveries, "alr_critical_attack") {
+	if !containsAlertDelivery(deliveries, criticalAttackRule.ID) {
 		t.Fatalf("expected critical attack alert delivery in %#v", deliveries)
 	}
 	if _, err := store.IngestDependency(ctx, control.Dependency{

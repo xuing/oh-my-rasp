@@ -139,88 +139,103 @@ func (s *Store) WithBootstrapAdmin(email string, password string, name string) *
 	return s
 }
 
+// EnsureSeedData creates the bootstrap organization, admin, default
+// application and environment the first time the database is initialized, and
+// adds default system settings missing from it on every start. Initialization
+// is recorded in installation_state, so a bootstrap record deleted later is not
+// created again.
 func (s *Store) EnsureSeedData(ctx context.Context) error {
 	if s.db == nil {
 		return errors.New("database is required")
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	// Replicas starting together queue on this row; only the one whose insert
+	// lands seeds, and the others see the bootstrap records once it commits.
+	claim, err := tx.ExecContext(ctx, `INSERT INTO installation_state (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	claimed, err := claim.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if claimed == 1 {
+		if err := s.seedInstallation(ctx, tx); err != nil {
+			return err
+		}
+	}
+	// Defaults have no author: a NULL updated_by keeps a later release's new
+	// setting from depending on the bootstrap admin still existing.
+	for _, setting := range control.DefaultSystemSettings(s.now().UTC()) {
+		body, err := json.Marshal(setting.Value)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO system_settings (key, value, updated_by, updated_at)
+			VALUES ($1, $2::jsonb, NULL, $3)
+			ON CONFLICT (key) DO NOTHING
+		`, setting.Key, string(body), setting.UpdatedAt.UTC()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 	if s.bootstrapAdminPass == "" {
-		return errors.New("bootstrap admin password is required")
+		return errors.New("bootstrap admin password is required to initialize the database")
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(s.bootstrapAdminPass), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO organizations (id, name)
 		VALUES ($1, $2)
 		ON CONFLICT (id) DO NOTHING
-	`, s.organizationID, "Default Organization")
-	if err != nil {
+	`, s.organizationID, "Default Organization"); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO users (id, organization_id, email, name, password_hash, roles)
 		VALUES ($1, $2, $3, $4, $5, ARRAY['admin', 'security_engineer'])
 		ON CONFLICT (email) DO NOTHING
-	`, defaultAdminID, s.organizationID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash))
-	if err != nil {
+	`, defaultAdminID, s.organizationID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
 		return err
 	}
 	defaultAppSecret, err := generatedBootstrapSecret()
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id) DO NOTHING
-	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), secretPreview(defaultAppSecret))
-	if err != nil {
+	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), secretPreview(defaultAppSecret)); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO environments (id, application_id, name, kind)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (id) DO NOTHING
-	`, defaultEnvironmentID, defaultAppID, "production", "production")
-	if err != nil {
+	`, defaultEnvironmentID, defaultAppID, "production", "production"); err != nil {
 		return err
-	}
-	for _, setting := range control.DefaultSystemSettings(s.now().UTC()) {
-		body, err := json.Marshal(setting.Value)
-		if err != nil {
-			return err
-		}
-		if _, err := s.db.ExecContext(ctx, `
-			INSERT INTO system_settings (key, value, updated_by, updated_at)
-			VALUES ($1, $2::jsonb, $3, $4)
-			ON CONFLICT (key) DO NOTHING
-		`, setting.Key, string(body), defaultAdminID, setting.UpdatedAt.UTC()); err != nil {
-			return err
-		}
 	}
 	for _, setting := range control.DefaultApplicationSettings(defaultAppID, "", s.now().UTC()) {
 		body, err := json.Marshal(setting.Value)
 		if err != nil {
 			return err
 		}
-		if _, err := s.db.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO application_settings (application_id, environment_id, key, value, updated_by, updated_at)
 			VALUES ($1, NULLIF($2, ''), $3, $4::jsonb, $5, $6)
 			ON CONFLICT (application_id, key) WHERE environment_id IS NULL DO NOTHING
 		`, setting.ApplicationID, setting.EnvironmentID, setting.Key, string(body), defaultAdminID, setting.UpdatedAt.UTC()); err != nil {
-			return err
-		}
-	}
-	for _, alertRule := range control.DefaultAlertRules(s.now().UTC()) {
-		if _, err := s.db.ExecContext(ctx, `
-			INSERT INTO alert_rules (
-				id, organization_id, name, description, enabled, event_type, severity,
-				condition, target, created_by, created_at, updated_at
-			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
-			ON CONFLICT (id) DO NOTHING
-		`, alertRule.ID, s.organizationID, alertRule.Name, alertRule.Description, alertRule.Enabled, alertRule.EventType, alertRule.Severity, alertRule.Condition, alertRule.Target, defaultAdminID, alertRule.CreatedAt.UTC()); err != nil {
 			return err
 		}
 	}

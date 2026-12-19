@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,11 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-func TestPostgresMigrationLeavesNoTraceWhenItsRecordFails(t *testing.T) {
+// scratchConn returns a connection whose search_path is a fresh schema of the
+// integration database, dropped when the test ends. Extensions resolve from
+// public.
+func scratchConn(t *testing.T) *sql.Conn {
+	t.Helper()
 	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
@@ -35,11 +40,16 @@ func TestPostgresMigrationLeavesNoTraceWhenItsRecordFails(t *testing.T) {
 		t.Fatalf("acquire connection: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if _, err := conn.ExecContext(ctx, `SET search_path TO `+schema); err != nil {
+	if _, err := conn.ExecContext(ctx, `SET search_path TO `+schema+`, public`); err != nil {
 		t.Fatalf("set search_path: %v", err)
 	}
+	return conn
+}
 
-	err = applyPostgresMigrations(ctx, conn, []Migration{
+func TestPostgresMigrationLeavesNoTraceWhenItsRecordFails(t *testing.T) {
+	conn := scratchConn(t)
+	ctx := t.Context()
+	err := applyPostgresMigrations(ctx, conn, []Migration{
 		{Version: 1, Name: "001_create_kept.sql", Path: "test/001_create_kept.sql", SQL: `CREATE TABLE kept (id INT)`},
 		// The migration records itself, so the runner's own record collides
 		// after the migration's DDL has run.
@@ -66,5 +76,49 @@ func TestPostgresMigrationLeavesNoTraceWhenItsRecordFails(t *testing.T) {
 		if name.Valid != wantExists {
 			t.Fatalf("table %s exists=%v, want %v", table, name.Valid, wantExists)
 		}
+	}
+}
+
+func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T) {
+	all, err := List(Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := slices.IndexFunc(all, func(m Migration) bool { return strings.HasPrefix(m.Name, "039_") })
+	if marker < 0 {
+		t.Fatal("installation marker migration not found")
+	}
+	for _, tc := range []struct {
+		name         string
+		existingUser bool
+	}{
+		{"existing installation", true},
+		{"fresh database", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := scratchConn(t)
+			ctx := t.Context()
+			if err := applyPostgresMigrations(ctx, conn, all[:marker]); err != nil {
+				t.Fatalf("apply migrations before the marker: %v", err)
+			}
+			if tc.existingUser {
+				if _, err := conn.ExecContext(ctx, `
+					INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
+					INSERT INTO users (id, organization_id, email, name, password_hash)
+					VALUES ('usr_existing', 'org_default', 'existing@example.test', 'Existing', 'hash')`); err != nil {
+					t.Fatalf("create existing user: %v", err)
+				}
+			}
+			if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+				t.Fatalf("apply the marker migration: %v", err)
+			}
+			var initialized bool
+			if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM installation_state)`).Scan(&initialized); err != nil {
+				t.Fatalf("read installation state: %v", err)
+			}
+			if initialized != tc.existingUser {
+				t.Fatalf("initialized=%v, want %v", initialized, tc.existingUser)
+			}
+		})
 	}
 }

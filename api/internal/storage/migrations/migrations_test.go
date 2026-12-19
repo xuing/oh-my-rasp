@@ -17,8 +17,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 38 {
-		t.Fatalf("expected 38 postgres migrations, got %d", len(got))
+	if len(got) != 39 {
+		t.Fatalf("expected 39 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -87,6 +87,7 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"idx_applications_organization_name_active",
 		"WHERE deleted_at IS NULL",
 		"DROP CONSTRAINT IF EXISTS applications_organization_id_name_key",
+		"CREATE TABLE IF NOT EXISTS installation_state",
 	}
 	for _, fragment := range required {
 		if !strings.Contains(combined, fragment) {

@@ -215,35 +215,6 @@ func (s *MemoryStore) RecordAlertDeliveryAttempt(_ context.Context, deliveryID s
 	return delivery, nil
 }
 
-func DefaultAlertRules(now time.Time) []AlertRule {
-	return []AlertRule{
-		{
-			ID:          "alr_critical_attack",
-			Name:        "Critical attack event",
-			Description: "Notify security owners when critical attack events are ingested.",
-			Enabled:     true,
-			EventType:   "attack",
-			Severity:    "critical",
-			Condition:   "severity == critical",
-			Target:      "security-operations",
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		},
-		{
-			ID:          "alr_agent_crash",
-			Name:        "Agent crash",
-			Description: "Open an operational alert when an Agent crash is reported.",
-			Enabled:     true,
-			EventType:   "crash",
-			Severity:    "high",
-			Condition:   "event_type == crash",
-			Target:      "platform-operations",
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		},
-	}
-}
-
 func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
 	input.ApplicationID = strings.TrimSpace(input.ApplicationID)
 	input.Name = strings.TrimSpace(input.Name)

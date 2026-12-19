@@ -866,6 +866,14 @@ func TestPolicyValidationRejectsUnsafeRule(t *testing.T) {
 func TestEventAggregationAndAuditLog(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
+	attackRule := client.request(t, http.MethodPost, "/api/v1/alert-rules", token, map[string]any{
+		"name": "Critical attack event", "enabled": true, "event_type": "attack", "severity": "critical",
+		"condition": "severity == critical", "target": "security-operations",
+	})
+	crashRule := client.request(t, http.MethodPost, "/api/v1/alert-rules", token, map[string]any{
+		"name": "Agent crash", "enabled": true, "event_type": "crash", "severity": "high",
+		"condition": "event_type == crash", "target": "platform-operations",
+	})
 
 	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
 		"environment_id": "env_default",
@@ -977,7 +985,7 @@ func TestEventAggregationAndAuditLog(t *testing.T) {
 		delivery := item.(map[string]any)
 		deliveryStatus[delivery["alert_rule_id"].(string)] = delivery["status"]
 	}
-	if deliveryStatus["alr_critical_attack"] != "queued" || deliveryStatus["alr_agent_crash"] != "queued" {
+	if deliveryStatus[stringValue(t, attackRule, "id")] != "queued" || deliveryStatus[stringValue(t, crashRule, "id")] != "queued" {
 		t.Fatalf("expected queued attack and crash deliveries, got %#v", deliveries)
 	}
 
@@ -1402,9 +1410,8 @@ func TestAlertRulesCanBeManagedAndAudited(t *testing.T) {
 	}
 
 	listed := client.request(t, http.MethodGet, "/api/v1/alert-rules", token, nil)
-	defaults := arrayValue(t, listed, "items")
-	if len(defaults) == 0 {
-		t.Fatalf("expected default alert rules, got %#v", listed)
+	if items := arrayValue(t, listed, "items"); len(items) != 0 {
+		t.Fatalf("a fresh installation has no alert rules, got %#v", listed)
 	}
 
 	created := client.request(t, http.MethodPost, "/api/v1/alert-rules", token, map[string]any{

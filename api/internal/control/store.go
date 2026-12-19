@@ -161,9 +161,6 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore 
 		store.settings[setting.Key] = setting
 	}
 	store.seedApplicationSettings(app.ID, "", now())
-	for _, alertRule := range DefaultAlertRules(now()) {
-		store.alertRules[alertRule.ID] = alertRule
-	}
 	return store
 }
 
