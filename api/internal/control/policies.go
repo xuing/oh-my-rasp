@@ -498,13 +498,18 @@ func (f AssignmentFacts) restoreSource(scope PolicyScope) (*PolicyAssignment, er
 }
 
 // PlanAssignment decides the row an assignment change writes, or why it
-// cannot be made. The row has no id, revision or author yet.
+// cannot be made. The row has no id, revision or author yet. Whatever the
+// scope's agents would fall back to, a canary's baseline or the enclosing
+// assignment an unassigned scope inherits, must resolve: a stored reference
+// that does not is never copied into a new row nor made to decide more
+// agents. A full assignment needs no fallback, so it, or unassigning the
+// broken row itself, repairs one.
 func PlanAssignment(draft AssignmentDraft, facts AssignmentFacts) (PolicyAssignment, error) {
 	row := PolicyAssignment{Scope: facts.Scope}
 	current := facts.Current[draft.Scope.Key()]
 	switch draft.Action {
 	case UnassignPolicy:
-		return row, requireOwnTarget(current)
+		return row, facts.planUnassign(current)
 	case AssignPolicy:
 		if err := facts.Target.assignableTo(draft.Scope, "/policy_id", "/version"); err != nil {
 			return PolicyAssignment{}, err
@@ -521,7 +526,7 @@ func PlanAssignment(draft AssignmentDraft, facts AssignmentFacts) (PolicyAssignm
 		}
 		row.RestoredFrom = source.ID
 		if source.Target == nil {
-			return row, requireOwnTarget(current)
+			return row, facts.planUnassign(current)
 		}
 		if err := facts.Target.assignableTo(draft.Scope, "/assignment_id", "/assignment_id"); err != nil {
 			return PolicyAssignment{}, err
@@ -553,9 +558,16 @@ func (v AssignableVersion) assignableTo(scope PolicyScope, policyPath string, ve
 	return nil
 }
 
-func requireOwnTarget(current PolicyAssignment) error {
+// planUnassign checks that the scope runs a policy of its own and that what
+// its agents would inherit instead resolves.
+func (f AssignmentFacts) planUnassign(current PolicyAssignment) error {
 	if current.Target == nil {
 		return assignmentConflict("This scope runs no policy of its own to unassign.")
+	}
+	for _, key := range f.Scope.enclosingKeys() {
+		if row := f.Current[key]; row.Target != nil {
+			return row.consistent()
+		}
 	}
 	return nil
 }
@@ -575,6 +587,9 @@ func (f AssignmentFacts) planTarget(row PolicyAssignment, percent int, restored 
 	}
 	if restored != nil && !restored.same(fallback) {
 		return PolicyAssignment{}, assignmentConflict("The canary to restore fell back to a version this scope no longer runs. Review the scope and start the canary again.")
+	}
+	if fallback.RuleCount == 0 {
+		return PolicyAssignment{}, ErrInconsistentAssignment
 	}
 	row.Baseline = fallback
 	return row, nil

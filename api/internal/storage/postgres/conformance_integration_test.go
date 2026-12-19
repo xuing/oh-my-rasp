@@ -37,12 +37,29 @@ func TestPostgresStoreFleet(t *testing.T) {
 
 func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 	store, adminID := openFreshStore(t)
-	storetest.InconsistentAssignmentsAreUnavailable(t, store, adminID, func(policyID string, version int) {
-		if _, err := store.db.ExecContext(t.Context(), `UPDATE policy_versions SET rules = '[]' WHERE policy_id = $1 AND version = $2`, policyID, version); err != nil {
+	exec := func(statement string, args ...any) {
+		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
 			t.Fatal(err)
 		}
-	})
-}
+	}
+	// A version can only go missing once the foreign keys that protect it are
+	// gone, which only this scratch schema allows.
+	exec(`DO $$
+	DECLARE fk record;
+	BEGIN
+		FOR fk IN SELECT conname FROM pg_constraint
+			WHERE conrelid = 'policy_assignments'::regclass AND confrelid = 'policy_versions'::regclass LOOP
+			EXECUTE format('ALTER TABLE policy_assignments DROP CONSTRAINT %I', fk.conname);
+		END LOOP;
+	END $$`)
+	storetest.InconsistentAssignmentsAreUnavailable(t, store, adminID, map[string]storetest.Corruption{
+		"emptied": func(policyID string, version int) {
+			exec(`UPDATE policy_versions SET rules = '[]' WHERE policy_id = $1 AND version = $2`, policyID, version)
+		},
+		"deleted": func(policyID string, version int) {
+			exec(`DELETE FROM policy_versions WHERE policy_id = $1 AND version = $2`, policyID, version)
+		},
+	})}
 
 func TestPostgresStoreOrganizationsKeepTheirAgents(t *testing.T) {
 	store, adminID := openFreshStore(t)

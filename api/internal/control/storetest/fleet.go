@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -706,50 +707,99 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 	}
 }
 
-// InconsistentAssignmentsAreUnavailable checks what every read does when a
-// stored assignment names a version that holds no rules, which no write can
-// make: the store is unavailable for each agent, whatever its canary bucket,
-// and never answers with a guess. corrupt empties a stored version.
-func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, actorID string, corrupt func(policyID string, version int)) {
+// Corruption makes a stored version unusable in a way no write can, so tests
+// can see what reads and changes do with an assignment that names it.
+type Corruption func(policyID string, version int)
+
+// InconsistentAssignmentsAreUnavailable checks what the store does when a
+// stored assignment names a version that holds no rules or no longer exists,
+// on either side of a canary. Every read is unavailable for each agent,
+// whatever its canary bucket, and never answers with a guess; a heartbeat
+// is still recorded. A change that would copy the broken reference or make
+// it decide more agents is refused alike in preview and apply. A valid full
+// replacement, or unassigning the broken row, repairs it.
+func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, actorID string, corruptions map[string]Corruption) {
 	f := newFleet(t, store, actorID)
 	ctx := t.Context()
-	for _, emptied := range []string{"baseline", "target"} {
-		app, env := f.application("Broken " + emptied)
-		target, baseline := f.policy("Target", "", logRule("target")), f.policy("Baseline", "", logRule("baseline"))
-		f.assign(full(organization, baseline.ID, 1))
-		f.assign(canary(applicationScope(app), target.ID, 1, 50))
-		var inTarget, inBaseline *control.Agent
-		for i := 0; (inTarget == nil || inBaseline == nil) && i < 64; i++ {
-			agent := f.agent(app, env, fmt.Sprintf("broken-%d", i))
-			if control.CanaryBucket(agent.ID) < 50 && inTarget == nil {
-				inTarget = &agent
-			} else if control.CanaryBucket(agent.ID) >= 50 && inBaseline == nil {
-				inBaseline = &agent
+	seen, refused := 7, true
+	reported := &control.AgentRuntimeState{InstalledPolicyID: "pol_seen", InstalledPolicyVersion: seen, ControlWriteRefused: &refused}
+	kinds := slices.Sorted(maps.Keys(corruptions))
+	for _, kind := range kinds {
+		for _, side := range []string{"baseline", "target"} {
+			what := side + " " + kind
+			app, env := f.application("Broken " + what)
+			canaryEnv := f.environment(app, "canary")
+			target, baseline := f.policy("Target", "", logRule("target")), f.policy("Baseline", "", logRule("baseline"))
+			f.assign(full(applicationScope(app), baseline.ID, 1))
+			f.assign(canary(environmentScope(canaryEnv), target.ID, 1, 50))
+			var inTarget, inBaseline *control.Agent
+			for i := 0; (inTarget == nil || inBaseline == nil) && i < 64; i++ {
+				agent := f.agent(app, canaryEnv, fmt.Sprintf("broken-%d", i))
+				if control.CanaryBucket(agent.ID) < 50 && inTarget == nil {
+					inTarget = &agent
+				} else if control.CanaryBucket(agent.ID) >= 50 && inBaseline == nil {
+					inBaseline = &agent
+				}
 			}
-		}
-		if inTarget == nil || inBaseline == nil {
-			t.Fatal("no agent fell in each bucket")
-		}
+			if inTarget == nil || inBaseline == nil {
+				t.Fatal("no agent fell in each bucket")
+			}
 
-		if emptied == "baseline" {
-			corrupt(baseline.ID, 1)
-		} else {
-			corrupt(target.ID, 1)
-		}
-		for _, agent := range []*control.Agent{inTarget, inBaseline} {
-			what := fmt.Sprintf("%s emptied, agent in bucket %d", emptied, control.CanaryBucket(agent.ID))
-			if _, err := store.GetAgentPolicy(ctx, agent.ID); !errors.Is(err, control.ErrInconsistentAssignment) {
-				t.Fatalf("%s: pull: %v", what, err)
+			broken := map[string]string{"baseline": baseline.ID, "target": target.ID}[side]
+			corruptions[kind](broken, 1)
+			for _, agent := range []*control.Agent{inTarget, inBaseline} {
+				label := fmt.Sprintf("%s, agent in bucket %d", what, control.CanaryBucket(agent.ID))
+				if _, err := store.GetAgentPolicy(ctx, agent.ID); !errors.Is(err, control.ErrInconsistentAssignment) {
+					t.Fatalf("%s: pull: %v", label, err)
+				}
+				if _, err := store.HeartbeatAgent(ctx, agent.ID, " Degraded ", reported); !errors.Is(err, control.ErrInconsistentAssignment) {
+					t.Fatalf("%s: heartbeat: %v", label, err)
+				}
+				if _, err := store.GetAgent(ctx, agent.ID); !errors.Is(err, control.ErrInconsistentAssignment) {
+					t.Fatalf("%s: view: %v", label, err)
+				}
 			}
-			if heartbeat, err := store.HeartbeatAgent(ctx, agent.ID, "online"); !errors.Is(err, control.ErrInconsistentAssignment) || heartbeat.ID != agent.ID {
-				t.Fatalf("%s: heartbeat: %#v, %v", what, heartbeat, err)
+			if _, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID}); !errors.Is(err, control.ErrInconsistentAssignment) {
+				t.Fatalf("%s: list: %v", what, err)
 			}
-			if _, err := store.GetAgent(ctx, agent.ID); !errors.Is(err, control.ErrInconsistentAssignment) {
-				t.Fatalf("%s: view: %v", what, err)
+
+			refusals := map[string]control.AssignmentDraft{
+				"a new percentage of the broken canary": canary(environmentScope(canaryEnv), target.ID, 1, 30),
 			}
-		}
-		if _, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID}); !errors.Is(err, control.ErrInconsistentAssignment) {
-			t.Fatalf("%s emptied: list: %v", emptied, err)
+			if side == "baseline" {
+				refusals["a canary over the broken full assignment"] = canary(environmentScope(env), target.ID, 1, 50)
+				refusals["unassigning onto the broken full assignment"] = control.AssignmentDraft{Scope: environmentScope(canaryEnv), Action: control.UnassignPolicy}
+			}
+			for label, draft := range refusals {
+				prepared := f.revision()
+				_, previewErr := store.PreviewPolicyAssignment(ctx, draft)
+				_, applyErr := store.ChangePolicyAssignment(ctx, actorID, draft, prepared)
+				if previewErr == nil || applyErr == nil || previewErr.Error() != applyErr.Error() || f.revision() != prepared {
+					t.Fatalf("%s: %s must be refused alike: preview %v, apply %v, revision %d after %d", what, label, previewErr, applyErr, f.revision(), prepared)
+				}
+				if side == "baseline" && !errors.Is(applyErr, control.ErrInconsistentAssignment) {
+					t.Fatalf("%s: %s: expected the inconsistency, got %v", what, label, applyErr)
+				}
+			}
+
+			if side == "baseline" {
+				// The full assignment is replaced; the canary that captured it
+				// is then unassigned onto the replacement.
+				f.assign(full(applicationScope(app), f.policy("Repair", "").ID, 1))
+				f.assign(control.AssignmentDraft{Scope: environmentScope(canaryEnv), Action: control.UnassignPolicy})
+			} else {
+				f.assign(full(environmentScope(canaryEnv), baseline.ID, 1))
+			}
+			for _, agent := range []*control.Agent{inTarget, inBaseline} {
+				view, err := store.GetAgent(ctx, agent.ID)
+				if err != nil {
+					t.Fatalf("%s: after the repair: %v", what, err)
+				}
+				if view.Status != " Degraded " || view.RuntimeState == nil || view.RuntimeState.InstalledPolicyID != "pol_seen" ||
+					view.RuntimeState.InstalledPolicyVersion != seen || view.PolicyStatus != control.PolicyRefused {
+					t.Fatalf("%s: the heartbeat sent while inconsistent was not recorded: status %q, state %#v, policy status %q", what, view.Status, view.RuntimeState, view.PolicyStatus)
+				}
+			}
 		}
 	}
 }

@@ -310,6 +310,9 @@ func (s *MemoryStore) assignmentView(row PolicyAssignment) (PolicyAssignment, bo
 		if ref == nil {
 			continue
 		}
+		// Names and counts are derived from what exists now, never kept: a
+		// reference to a missing version holds no rules.
+		ref.PolicyName, ref.RuleCount = "", 0
 		if policy := s.policy(ref.PolicyID); policy != nil {
 			ref.PolicyName = policy.Name
 		}

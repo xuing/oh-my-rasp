@@ -32,7 +32,10 @@ func TestMemoryStoreFleet(t *testing.T) {
 
 func TestMemoryStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 	store := control.NewMemoryStore(time.Now)
-	storetest.InconsistentAssignmentsAreUnavailable(t, store, "usr_admin", store.EmptyPolicyVersion)
+	storetest.InconsistentAssignmentsAreUnavailable(t, store, "usr_admin", map[string]storetest.Corruption{
+		"emptied": store.EmptyPolicyVersion,
+		"deleted": store.DeletePolicyVersion,
+	})
 }
 
 func TestMemoryStoreOrganizationsKeepTheirAgents(t *testing.T) {
