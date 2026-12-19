@@ -144,21 +144,12 @@ func OverviewCounts(t *testing.T, store control.Store, actorID string) {
 func OverviewFoldsSpellings(t *testing.T, store control.Store, actorID string) (applicationID string) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Spellings " + control.NewID("app")})
-	if err != nil {
-		t.Fatalf("create application: %v", err)
-	}
-	prod, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "prod", Kind: "production"})
-	if err != nil {
-		t.Fatalf("create environment: %v", err)
-	}
-	from := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
-	window := control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}
+	app, prod, window := overviewApplication(t, store, actorID, "Spellings")
 	ingest := func(severity, hook, algorithm, action string) {
 		t.Helper()
 		if _, err := store.IngestEvent(ctx, control.SecurityEvent{
 			Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: severity, Hook: hook,
-			Algorithm: algorithm, Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: from.Add(time.Minute),
+			Algorithm: algorithm, Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: window.From.Add(time.Minute),
 		}); err != nil {
 			t.Fatalf("ingest: %v", err)
 		}
@@ -198,6 +189,107 @@ func OverviewFoldsSpellings(t *testing.T, store control.Store, actorID string) (
 	}
 	if !reflect.DeepEqual(overview.AttacksByAlgorithm, wantAlgorithms) {
 		t.Errorf("algorithms:\nwant %+v\ngot  %+v", wantAlgorithms, overview.AttacksByAlgorithm)
+	}
+	return app.ID
+}
+
+// overviewApplication is an application with a production environment and a
+// two-hour window of the overview, for the scenarios that feed one kind of
+// attack through a store.
+func overviewApplication(t *testing.T, store control.Store, actorID, label string) (control.Application, control.Environment, control.AnalyticsWindow) {
+	t.Helper()
+	app, err := store.CreateApplication(t.Context(), actorID, control.Application{Name: label + " " + control.NewID("app")})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+	prod, err := store.CreateEnvironment(t.Context(), actorID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create environment: %v", err)
+	}
+	from := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
+	return app, prod, control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}
+}
+
+// OverviewFoldsActionPadding checks that an action is classified after one
+// ASCII trim, the same in every store: padding of control characters and spaces
+// goes, but a no-break or ideographic space is part of the value and makes the
+// action unknown. The window before gets one padded attack too. It returns the
+// application it ingested for, like OverviewFoldsSpellings.
+func OverviewFoldsActionPadding(t *testing.T, store control.Store, actorID string) (applicationID string) {
+	t.Helper()
+	app, prod, window := overviewApplication(t, store, actorID, "Padding")
+	ingest := func(action string, at time.Time) {
+		t.Helper()
+		if _, err := store.IngestEvent(t.Context(), control.SecurityEvent{
+			Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: "low", Message: "m",
+			Attributes: map[string]any{"action": action}, OccurredAt: at,
+		}); err != nil {
+			t.Fatalf("ingest %q: %v", action, err)
+		}
+	}
+	in := window.From.Add(time.Minute)
+	for _, action := range []string{
+		"\u00a0BLOCK\u00a0", // no-break space
+		"\u3000log\u3000",   // ideographic space
+		"block\u00a0",
+		"\x01block\x1f", // ASCII control padding
+		"\tLOG\n",
+		"  Blocked  ",
+	} {
+		ingest(action, in)
+	}
+	ingest("\u00a0BLOCK\u00a0", window.From.Add(-time.Minute))
+
+	overview, err := store.Overview(t.Context(), control.OverviewQuery{ApplicationID: app.ID, Window: window})
+	if err != nil {
+		t.Fatalf("overview: %v", err)
+	}
+	if want := (control.AttackCounts{Total: 6, Blocked: 2, Logged: 1, Unknown: 3}); overview.Attacks != want {
+		t.Errorf("attacks: want %+v, got %+v", want, overview.Attacks)
+	}
+	if want := (control.AttackCounts{Total: 1, Unknown: 1}); overview.PreviousAttacks != want {
+		t.Errorf("previous attacks: want %+v, got %+v", want, overview.PreviousAttacks)
+	}
+	return app.ID
+}
+
+// OverviewFoldsAlgorithmAliases ingests attacks under two genuine aliases of one
+// algorithm. Twelve other algorithms have three attacks each and the aliases
+// two each, so neither spelling reaches the top ten alone and the folded
+// algorithm, with four, ranks first. It returns the application it ingested for.
+func OverviewFoldsAlgorithmAliases(t *testing.T, store control.Store, actorID string) (applicationID string) {
+	t.Helper()
+	const alias, canonical = "command_execution_shell_meta", "command_userinput"
+	if control.CanonicalAlgorithm(alias) != canonical {
+		t.Fatalf("%s is no longer an alias of %s", alias, canonical)
+	}
+	app, prod, window := overviewApplication(t, store, actorID, "Aliases")
+	ingest := func(algorithm string, count int) {
+		t.Helper()
+		for range count {
+			if _, err := store.IngestEvent(t.Context(), control.SecurityEvent{
+				Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: "low", Algorithm: algorithm, Message: "m", OccurredAt: window.From.Add(time.Minute),
+			}); err != nil {
+				t.Fatalf("ingest %s: %v", algorithm, err)
+			}
+		}
+	}
+	for i := range 12 {
+		ingest(fmt.Sprintf("filler%02d", i), 3)
+	}
+	ingest(alias, 2)
+	ingest(canonical, 2)
+
+	overview, err := store.Overview(t.Context(), control.OverviewQuery{ApplicationID: app.ID, Window: window})
+	if err != nil {
+		t.Fatalf("overview: %v", err)
+	}
+	want := []control.KeyCount{{Key: canonical, Count: 4}}
+	for i := range control.OverviewTopCount - 1 {
+		want = append(want, control.KeyCount{Key: fmt.Sprintf("filler%02d", i), Count: 3})
+	}
+	if !reflect.DeepEqual(overview.AttacksByAlgorithm, want) {
+		t.Errorf("algorithms:\nwant %+v\ngot  %+v", want, overview.AttacksByAlgorithm)
 	}
 	return app.ID
 }

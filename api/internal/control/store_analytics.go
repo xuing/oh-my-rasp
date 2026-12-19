@@ -87,21 +87,20 @@ func incrementIfPresent(target map[string]int, value string) {
 	target[value]++
 }
 
+// stringAttribute reads an attribute as the text the stores classify. It does
+// not trim: AttackActionClass strips padding once, the way the SQL side does.
 func stringAttribute(attributes map[string]any, key string) string {
-	if attributes == nil {
-		return ""
-	}
 	value, ok := attributes[key]
 	if !ok {
 		return ""
 	}
 	switch typed := value.(type) {
 	case string:
-		return strings.TrimSpace(typed)
+		return typed
 	case fmt.Stringer:
-		return strings.TrimSpace(typed.String())
+		return typed.String()
 	default:
-		return strings.TrimSpace(fmt.Sprint(typed))
+		return fmt.Sprint(typed)
 	}
 }
 
@@ -300,14 +299,15 @@ func sortRuleOverhead(items []RuleOverhead) {
 }
 
 // matches reports whether a record of the given application, environment and
-// time belongs to the query. Times compare at millisecond precision, which is
-// what the ClickHouse tables hold, so both stores cut a window at the same place.
+// time belongs to the query's window [From, To). Records keep whole
+// milliseconds, as the ClickHouse tables do, and are compared with the window's
+// bounds as given.
 func (q ObservabilityQuery) matches(applicationID, environmentID string, at time.Time) bool {
 	if !q.Scope.Matches(applicationID, q.ApplicationID) || (q.EnvironmentID != "" && q.EnvironmentID != environmentID) {
 		return false
 	}
 	at = at.Truncate(time.Millisecond)
-	return (q.From.IsZero() || !at.Before(q.From.Truncate(time.Millisecond))) && (q.To.IsZero() || at.Before(q.To.Truncate(time.Millisecond)))
+	return (q.From.IsZero() || !at.Before(q.From)) && (q.To.IsZero() || at.Before(q.To))
 }
 
 type latencyAccumulator struct {
@@ -390,17 +390,10 @@ func (a *performanceAccumulator) averageMemory() int64 {
 	return a.memoryTotal / int64(a.samples)
 }
 
+// intAttribute reads a latency as a whole number, saturating where int is
+// narrower than the value, as ClickHouse's rows are when they are read.
 func intAttribute(attributes map[string]any, key string) int {
-	value := int64Attribute(attributes, key)
-	// Observability metrics are portable 32-bit values. Keeping the explicit
-	// bounds here avoids architecture-dependent narrowing from int64 to int.
-	if value > 2147483647 {
-		return 2147483647
-	}
-	if value < -2147483648 {
-		return -2147483648
-	}
-	return int(value)
+	return int(max(min(int64Attribute(attributes, key), math.MaxInt), math.MinInt))
 }
 
 func int64Attribute(attributes map[string]any, key string) int64 {

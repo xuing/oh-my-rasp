@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math/rand/v2"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
@@ -392,39 +394,112 @@ func TestClickHouseObservabilityWindowsCutAtMilliseconds(t *testing.T) {
 	storetest.ObservabilityWindowsCutAtMilliseconds(t, clickHouseTelemetry(t))
 }
 
+func TestClickHouseObservabilityWindowsBeforeTheEpoch(t *testing.T) {
+	storetest.ObservabilityWindowsBeforeTheEpoch(t, clickHouseTelemetry(t))
+}
+
+func TestClickHouseDetectionLatencyQuantiles(t *testing.T) {
+	storetest.DetectionLatencyQuantiles(t, clickHouseTelemetry(t))
+}
+
 func TestClickHouseRuleOverheadRowsAreOrderedCompletely(t *testing.T) {
 	storetest.RuleOverheadRowsAreOrderedCompletely(t, clickHouseTelemetry(t))
 }
 
-// A dataset whose table cannot be read is unavailable while the others, and
-// the maximum CPU that rides on agent overhead, keep answering.
-func TestClickHouseObservabilityDatasetsFailIndependently(t *testing.T) {
-	base := openTestDB(t)
+// openScratchDatabase creates a database of its own, named at random, and opens
+// a connection to it that cannot fall back to the database of the test DSN
+// whichever way the DSN names it (in the path or as a parameter). It checks
+// the connection's current database before returning, so nothing the test then
+// migrates, inserts or drops can land anywhere else, and drops the database
+// when the test ends.
+func openScratchDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
+	}
+	options, err := clickhouse.ParseDSN(dsn)
+	if err != nil {
+		t.Fatalf("parse the test DSN: %v", err)
+	}
+	owner := clickhouse.OpenDB(options)
+	t.Cleanup(func() { _ = owner.Close() })
+
+	name := fmt.Sprintf("analytics_scratch_%016x", rand.Uint64())
+	if _, err := owner.ExecContext(t.Context(), "CREATE DATABASE "+name); err != nil {
+		t.Fatalf("create database: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := owner.ExecContext(context.Background(), "DROP DATABASE "+name); err != nil {
+			t.Errorf("drop database %s: %v", name, err)
+		}
+	})
+
+	scratch := *options
+	scratch.Auth.Database = name
+	db := clickhouse.OpenDB(&scratch)
+	t.Cleanup(func() { _ = db.Close() })
 	var current string
-	if err := base.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&current); err != nil {
+	if err := db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&current); err != nil {
+		t.Fatalf("current database: %v", err)
+	}
+	if current != name {
+		t.Fatalf("the scratch connection is on database %q, not %q: refusing to migrate or drop anything", current, name)
+	}
+	return db
+}
+
+func TestClickHouseScratchDatabaseIsNotTheTestDatabase(t *testing.T) {
+	db := openScratchDatabase(t)
+	var current string
+	if err := db.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&current); err != nil {
 		t.Fatal(err)
 	}
+	options, err := clickhouse.ParseDSN(os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current == options.Auth.Database {
+		t.Fatalf("the scratch connection is on the test database %q", current)
+	}
+}
+
+// A dataset whose table cannot be read is unavailable while the others, and
+// the maximum CPU that rides on agent overhead, keep answering with their own
+// rows.
+func TestClickHouseObservabilityDatasetsFailIndependently(t *testing.T) {
+	rules := []control.RuleOverhead{{Hook: "sql", Algorithm: "sql_userinput", Executions: 1, AverageLatencyUS: 1, MaxLatencyUS: 1}}
+	latency := []control.HookLatency{{Hook: "sql", Samples: 1, AverageLatencyUS: 42, P50LatencyUS: 42, P95LatencyUS: 42, MaxLatencyUS: 42}}
+	agents := []control.AgentOverhead{{AgentID: "agt", Samples: 1, CPUOverheadPCT: 5}}
+	policies := []control.PolicyPerformance{{PolicyID: "pol", PolicyVersion: 1, Samples: 1, CPUOverheadPCT: 5}}
+	cpu := 5.0
 	for _, tc := range []struct {
-		dropped               string
-		rules, latency, agent bool
-		policy, maxCPU        bool
+		dropped string
+		want    control.ObservabilityReport
 	}{
-		{"rule_overhead_rollups_v2", false, true, true, true, true},
-		{"performance_events", true, true, false, false, false},
-		{"security_events", true, false, true, true, true},
+		{"rule_overhead_rollups_v2", control.ObservabilityReport{
+			RuleOverhead:           control.Dataset[control.RuleOverhead]{Items: []control.RuleOverhead{}},
+			DetectionLatency:       control.Dataset[control.HookLatency]{Available: true, Items: latency},
+			AgentOverhead:          control.Dataset[control.AgentOverhead]{Available: true, Items: agents},
+			PolicyPerformance:      control.Dataset[control.PolicyPerformance]{Available: true, Items: policies},
+			MaxAgentCPUOverheadPCT: &cpu,
+		}},
+		{"performance_events", control.ObservabilityReport{
+			RuleOverhead:      control.Dataset[control.RuleOverhead]{Available: true, Items: rules},
+			DetectionLatency:  control.Dataset[control.HookLatency]{Available: true, Items: latency},
+			AgentOverhead:     control.Dataset[control.AgentOverhead]{Items: []control.AgentOverhead{}},
+			PolicyPerformance: control.Dataset[control.PolicyPerformance]{Items: []control.PolicyPerformance{}},
+		}},
+		{"security_events", control.ObservabilityReport{
+			RuleOverhead:           control.Dataset[control.RuleOverhead]{Available: true, Items: rules},
+			DetectionLatency:       control.Dataset[control.HookLatency]{Items: []control.HookLatency{}},
+			AgentOverhead:          control.Dataset[control.AgentOverhead]{Available: true, Items: agents},
+			PolicyPerformance:      control.Dataset[control.PolicyPerformance]{Available: true, Items: policies},
+			MaxAgentCPUOverheadPCT: &cpu,
+		}},
 	} {
 		t.Run(tc.dropped, func(t *testing.T) {
-			name := fmt.Sprintf("%s_%s_%d", current, tc.dropped, time.Now().UnixNano())
-			if _, err := base.ExecContext(t.Context(), "CREATE DATABASE "+name); err != nil {
-				t.Fatalf("create database: %v", err)
-			}
-			t.Cleanup(func() { _, _ = base.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name) })
-			dsn := strings.Replace(os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN"), "database="+current, "database="+name, 1)
-			db, err := sql.Open("clickhouse", dsn)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = db.Close() })
+			db := openScratchDatabase(t)
 			if err := migrations.Apply(t.Context(), db, migrations.ClickHouse); err != nil {
 				t.Fatalf("apply migrations: %v", err)
 			}
@@ -447,38 +522,9 @@ func TestClickHouseObservabilityDatasetsFailIndependently(t *testing.T) {
 			if err != nil {
 				t.Fatalf("one unreadable table must not fail the report: %v", err)
 			}
-			for name, got := range map[string][2]bool{
-				"rule_overhead":      {report.RuleOverhead.Available, tc.rules},
-				"detection_latency":  {report.DetectionLatency.Available, tc.latency},
-				"agent_overhead":     {report.AgentOverhead.Available, tc.agent},
-				"policy_performance": {report.PolicyPerformance.Available, tc.policy},
-			} {
-				if got[0] != got[1] {
-					t.Errorf("%s available = %v, want %v", name, got[0], got[1])
-				}
-			}
-			// A dataset that is available shows its rows; an unavailable one shows none.
-			rows := map[string][2]int{
-				"rule_overhead":      {len(report.RuleOverhead.Items), b2i(tc.rules)},
-				"detection_latency":  {len(report.DetectionLatency.Items), b2i(tc.latency)},
-				"agent_overhead":     {len(report.AgentOverhead.Items), b2i(tc.agent)},
-				"policy_performance": {len(report.PolicyPerformance.Items), b2i(tc.policy)},
-			}
-			for name, got := range rows {
-				if got[0] != got[1] {
-					t.Errorf("%s has %d rows, want %d", name, got[0], got[1])
-				}
-			}
-			if (report.MaxAgentCPUOverheadPCT != nil) != tc.maxCPU {
-				t.Errorf("max agent cpu = %v, want present %v", report.MaxAgentCPUOverheadPCT, tc.maxCPU)
+			if !reflect.DeepEqual(report, tc.want) {
+				t.Errorf("report:\nwant %+v\ngot  %+v", tc.want, report)
 			}
 		})
 	}
-}
-
-func b2i(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }

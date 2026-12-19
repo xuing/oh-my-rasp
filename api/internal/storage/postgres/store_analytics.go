@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -65,10 +67,11 @@ func (s *Store) Overview(ctx context.Context, query control.OverviewQuery) (cont
 	return s.overview(ctx, query, nil)
 }
 
-// overview is Overview with a hook run after each query, given the number of
-// rows it returned, so a test can commit an event between two queries and see
-// that no query returns more rows than its class, bucket or rank count.
-func (s *Store) overview(ctx context.Context, query control.OverviewQuery, afterQuery func(rows int)) (control.Overview, error) {
+// overview is Overview with a hook run after each query, given the query's name
+// (trend, severity, hooks, algorithms or errors) and the number of rows it
+// returned, so a test can commit an event between two queries and see that no
+// query returns more rows than its class, bucket or rank count.
+func (s *Store) overview(ctx context.Context, query control.OverviewQuery, afterQuery func(name string, rows int)) (control.Overview, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return control.Overview{}, err
@@ -77,7 +80,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 
 	window := query.Window
 	tally := control.NewOverviewTally(window)
-	run := func(statement string, args argList, scan func(*sql.Rows) error) error {
+	run := func(name, statement string, args argList, scan func(*sql.Rows) error) error {
 		rows, err := tx.QueryContext(ctx, statement, args...)
 		if err != nil {
 			return err
@@ -94,7 +97,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 			return err
 		}
 		if afterQuery != nil {
-			afterQuery(returned)
+			afterQuery(name, returned)
 		}
 		return nil
 	}
@@ -103,7 +106,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 	step := args.add(int64(window.Bucket.Width() / time.Second))
 	join := args.joinSpellings(control.ActionSpellings())
 	where := args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.Previous().From), "occurred_at < "+args.add(window.To))
-	err = run(fmt.Sprintf(`
+	err = run("trend", fmt.Sprintf(`
 		SELECT a.bucket, COALESCE(m.class, 'unknown'), COUNT(*)
 		FROM (
 			SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / %[1]s::bigint) * %[1]s::bigint)::double precision) AS bucket,
@@ -142,7 +145,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 
 	args = nil
 	join = args.joinSpellings(control.SeveritySpellings())
-	err = run(fmt.Sprintf(`
+	err = run("severity", fmt.Sprintf(`
 		SELECT COALESCE(m.class, 'unknown'), COUNT(*)
 		FROM (SELECT %s AS name FROM event_ingest_outbox%s) a %s
 		GROUP BY 1`, asciiLowerTrimSQL("severity"), inWindow(&args), join), args, scanNamed(tally.AddSeverity))
@@ -152,7 +155,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 
 	// Rankings group first and cut afterwards; ties break by bytes, as in Go.
 	args = nil
-	err = run(fmt.Sprintf(`
+	err = run("hooks", fmt.Sprintf(`
 		SELECT name, count FROM (
 			SELECT name, COUNT(*) AS count
 			FROM (SELECT %s AS name FROM event_ingest_outbox%s) a
@@ -165,7 +168,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 	}
 	args = nil
 	join = args.joinSpellings(control.AlgorithmSpellings())
-	err = run(fmt.Sprintf(`
+	err = run("algorithms", fmt.Sprintf(`
 		SELECT name, count FROM (
 			SELECT COALESCE(m.class, a.name) AS name, COUNT(*) AS count
 			FROM (SELECT %s AS name FROM event_ingest_outbox%s) a %s
@@ -179,7 +182,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 
 	args = nil
 	where = args.where(query, "type = 'error'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
-	err = run(`SELECT COUNT(*) FROM event_ingest_outbox`+where, args, func(rows *sql.Rows) error {
+	err = run("errors", `SELECT COUNT(*) FROM event_ingest_outbox`+where, args, func(rows *sql.Rows) error {
 		var count int
 		if err := rows.Scan(&count); err != nil {
 			return err
@@ -228,7 +231,8 @@ func (s *Store) EventTotals(ctx context.Context, scope tenancy.Scope) (control.E
 
 // Observability reads runtime cost from analytics storage. Without it, or when
 // a read fails, the affected datasets say they are unavailable rather than
-// empty.
+// empty. Policy names are an extra: only a cancelled request fails the report
+// because of them.
 func (s *Store) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	if s.analytics == nil {
 		return control.NewObservabilityReport(), nil
@@ -238,7 +242,10 @@ func (s *Store) Observability(ctx context.Context, query control.ObservabilityQu
 		return control.ObservabilityReport{}, err
 	}
 	if err := s.namePolicies(ctx, query.Scope, report.RuleOverhead.Items); err != nil {
-		return control.ObservabilityReport{}, err
+		slog.WarnContext(ctx, "analytics: policy names unavailable", "error", err)
+		if ctx.Err() != nil {
+			return control.ObservabilityReport{}, ctx.Err()
+		}
 	}
 	return report, nil
 }
@@ -246,11 +253,12 @@ func (s *Store) Observability(ctx context.Context, query control.ObservabilityQu
 // namePolicies sets the name of every policy that rule overhead is attributed
 // to, but only where the caller may see the policy: an agent supplies the id
 // with its telemetry, so an id of another application's policy must stay
-// anonymous.
+// anonymous. An id that text cannot hold (a NUL byte, invalid UTF-8) names no
+// policy and is left out of the lookup, which would otherwise fail on it.
 func (s *Store) namePolicies(ctx context.Context, scope tenancy.Scope, items []control.RuleOverhead) error {
 	var ids []string
 	for _, item := range items {
-		if item.PolicyID != "" {
+		if item.PolicyID != "" && utf8.ValidString(item.PolicyID) && !strings.ContainsRune(item.PolicyID, 0) {
 			ids = append(ids, item.PolicyID)
 		}
 	}

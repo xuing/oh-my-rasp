@@ -77,6 +77,7 @@ func (a *Analytics) IngestEvents(ctx context.Context, events []control.SecurityE
 		if event.OccurredAt.IsZero() {
 			event.OccurredAt = ingestedAt
 		}
+		event.OccurredAt = wholeMilliseconds(event.OccurredAt)
 		attributes, err := marshalAttributes(event.Attributes)
 		if err != nil {
 			return err
@@ -693,7 +694,7 @@ func (a *Analytics) RecordRuleOverheads(ctx context.Context, samples []control.R
 			bucket = defaultBucket
 		}
 		_, err := stmt.ExecContext(insertCtx,
-			bucket.UTC(), s.ApplicationID, s.EnvironmentID, s.PolicyID, s.PolicyVersion,
+			wholeMilliseconds(bucket), s.ApplicationID, s.EnvironmentID, s.PolicyID, s.PolicyVersion,
 			s.RuleID, s.Hook, s.Executions, s.Blocked, s.TotalNS, s.MaxNS,
 		)
 		return err
@@ -814,7 +815,9 @@ func attrFloat64(attributes map[string]any, key string) float64 {
 // conditions): the scope, the application and environment filters, and the
 // window on timeColumn. An unset end of the range stays open. The driver binds
 // a time.Time at second precision, so the bounds travel as milliseconds, which
-// is the precision the tables hold.
+// is the precision the tables hold, and each bound is rounded up to the next
+// millisecond: a stored time is a whole millisecond, and it is inside [from, to)
+// exactly when from <= it < to.
 func observabilityWhere(query control.ObservabilityQuery, timeColumn string) (string, []any) {
 	clauses, args := query.Scope.ClickHouse("application_id", []string{"1"}, nil)
 	if query.ApplicationID != "" {
@@ -827,13 +830,30 @@ func observabilityWhere(query control.ObservabilityQuery, timeColumn string) (st
 	}
 	if !query.From.IsZero() {
 		clauses = append(clauses, timeColumn+" >= fromUnixTimestamp64Milli(?)")
-		args = append(args, query.From.UnixMilli())
+		args = append(args, ceilUnixMilli(query.From))
 	}
 	if !query.To.IsZero() {
 		clauses = append(clauses, timeColumn+" < fromUnixTimestamp64Milli(?)")
-		args = append(args, query.To.UnixMilli())
+		args = append(args, ceilUnixMilli(query.To))
 	}
 	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+// wholeMilliseconds rounds t down to a millisecond, the precision of the
+// tables. The driver writes a DateTime64(3) by dividing UnixNano, which rounds
+// toward zero, so a time before the epoch would otherwise be stored in the
+// millisecond after it.
+func wholeMilliseconds(t time.Time) time.Time {
+	return t.UTC().Truncate(time.Millisecond)
+}
+
+// ceilUnixMilli is t in Unix milliseconds, rounded up.
+func ceilUnixMilli(t time.Time) int64 {
+	millis := t.UnixMilli()
+	if t.Nanosecond()%int(time.Millisecond) != 0 {
+		millis++
+	}
+	return millis
 }
 
 func (a *Analytics) countCleanupRows(ctx context.Context, table string, timeColumn string, request control.MaintenanceCleanupRequest) (int, error) {

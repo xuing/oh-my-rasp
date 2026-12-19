@@ -33,6 +33,14 @@ func TestMemoryStoreOverviewFoldsSpellings(t *testing.T) {
 	storetest.OverviewFoldsSpellings(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
+func TestMemoryStoreOverviewFoldsActionPadding(t *testing.T) {
+	storetest.OverviewFoldsActionPadding(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreOverviewFoldsAlgorithmAliases(t *testing.T) {
+	storetest.OverviewFoldsAlgorithmAliases(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
 func TestMemoryStoreRuleOverheadNamesOnlyVisiblePolicies(t *testing.T) {
 	store := control.NewMemoryStore(time.Now)
 	storetest.RuleOverheadPolicyNames(t, store, "usr_admin", func(applicationID string, policyIDs []string) {
@@ -67,6 +75,14 @@ func TestMemoryStoreObservabilityDatasets(t *testing.T) {
 
 func TestMemoryStoreObservabilityWindowsCutAtMilliseconds(t *testing.T) {
 	storetest.ObservabilityWindowsCutAtMilliseconds(t, memoryTelemetry(control.NewMemoryStore(time.Now)))
+}
+
+func TestMemoryStoreObservabilityWindowsBeforeTheEpoch(t *testing.T) {
+	storetest.ObservabilityWindowsBeforeTheEpoch(t, memoryTelemetry(control.NewMemoryStore(time.Now)))
+}
+
+func TestMemoryStoreDetectionLatencyQuantiles(t *testing.T) {
+	storetest.DetectionLatencyQuantiles(t, memoryTelemetry(control.NewMemoryStore(time.Now)))
 }
 
 func TestMemoryStoreRuleOverheadRowsAreOrderedCompletely(t *testing.T) {

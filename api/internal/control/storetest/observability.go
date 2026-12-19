@@ -1,7 +1,9 @@
 package storetest
 
 import (
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -144,62 +146,163 @@ func ObservabilityDatasets(t *testing.T, tel Telemetry) {
 	}
 }
 
-// ObservabilityWindowsCutAtMilliseconds checks that a window's bounds keep
-// their fraction of a second: samples at .200 and 1.200 seconds, and the window
-// [.500, 1.500) holds only the second. A bound finer than a millisecond is read
-// as the millisecond it falls in.
-func ObservabilityWindowsCutAtMilliseconds(t *testing.T, tel Telemetry) {
+// seedEarlyAndLate stores one sample of every dataset at .200 seconds ("early")
+// and another half a microsecond past 1.200 seconds ("late", held at its
+// millisecond) after telemetryEpoch, told apart by
+// their rule, agent, hook and policy names and by their CPU overhead, 1.0 and
+// 7.5. It returns the application they belong to.
+func (tel Telemetry) seedEarlyAndLate(t *testing.T) (applicationID string) {
 	t.Helper()
 	app := control.NewID("app")
 	env := control.NewID("env")
 	at := func(offset time.Duration) time.Time { return telemetryEpoch.Add(offset) }
-	for i, offset := range []time.Duration{200 * time.Millisecond, 1200 * time.Millisecond} {
-		agent := []string{"agt_early", "agt_late"}[i]
-		tel.event(t, control.SecurityEvent{Type: "performance", ApplicationID: app, EnvironmentID: env, AgentID: agent, OccurredAt: at(offset),
-			Attributes: map[string]any{"cpu_overhead_pct": 1.0}})
-		tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: agent, OccurredAt: at(offset), Attributes: map[string]any{"latency_us": 10}})
-	}
-	if err := tel.Record([]control.RuleOverheadSample{
-		{BucketStart: at(200 * time.Millisecond), ApplicationID: app, EnvironmentID: env, RuleID: "early_rule", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000},
-		{BucketStart: at(1200 * time.Millisecond), ApplicationID: app, EnvironmentID: env, RuleID: "late_rule", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000},
-	}); err != nil {
-		t.Fatalf("record rule overhead: %v", err)
-	}
-	names := func(report control.ObservabilityReport) (rules, agents, hooks []string) {
-		for _, item := range report.RuleOverhead.Items {
-			rules = append(rules, item.Algorithm)
+	for _, sample := range []struct {
+		name   string
+		offset time.Duration
+		cpu    float64
+	}{{"early", 200 * time.Millisecond, 1.0}, {"late", 1200*time.Millisecond + 500*time.Microsecond, 7.5}} {
+		tel.event(t, control.SecurityEvent{Type: "performance", ApplicationID: app, EnvironmentID: env, AgentID: "agt_" + sample.name, PolicyID: "pol_" + sample.name, PolicyVersion: 1,
+			OccurredAt: at(sample.offset), Attributes: map[string]any{"cpu_overhead_pct": sample.cpu}})
+		tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: sample.name, OccurredAt: at(sample.offset), Attributes: map[string]any{"latency_us": 10}})
+		if err := tel.Record([]control.RuleOverheadSample{{BucketStart: at(sample.offset), ApplicationID: app, EnvironmentID: env, RuleID: sample.name + "_rule", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000}}); err != nil {
+			t.Fatalf("record rule overhead: %v", err)
 		}
-		for _, item := range report.AgentOverhead.Items {
-			agents = append(agents, item.AgentID)
-		}
-		for _, item := range report.DetectionLatency.Items {
-			hooks = append(hooks, item.Hook)
-		}
-		return
 	}
+	return app
+}
+
+// requireSamples checks that a report holds exactly the early and late samples
+// named in want (each of "early" and "late"), in every dataset and in the
+// maximum agent CPU.
+func requireSamples(t *testing.T, name string, report control.ObservabilityReport, want ...string) {
+	t.Helper()
+	var rules, hooks, agents, policies []string
+	maxCPU := map[string]float64{"early": 1.0, "late": 7.5}
+	var wantMax *float64
+	for _, sample := range want {
+		rules, hooks = append(rules, sample+"_rule"), append(hooks, sample)
+		agents, policies = append(agents, "agt_"+sample), append(policies, "pol_"+sample)
+		if wantMax == nil || maxCPU[sample] > *wantMax {
+			cpu := maxCPU[sample]
+			wantMax = &cpu
+		}
+	}
+	var gotRules, gotHooks, gotAgents, gotPolicies []string
+	for _, item := range report.RuleOverhead.Items {
+		gotRules = append(gotRules, item.Algorithm)
+	}
+	for _, item := range report.DetectionLatency.Items {
+		gotHooks = append(gotHooks, item.Hook)
+	}
+	for _, item := range report.AgentOverhead.Items {
+		gotAgents = append(gotAgents, item.AgentID)
+	}
+	for _, item := range report.PolicyPerformance.Items {
+		gotPolicies = append(gotPolicies, item.PolicyID)
+	}
+	for dataset, names := range map[string][2][]string{
+		"rule overhead": {gotRules, rules}, "detection latency": {gotHooks, hooks},
+		"agent overhead": {gotAgents, agents}, "policy performance": {gotPolicies, policies},
+	} {
+		got, want := names[0], names[1]
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %s %v, want %v", name, dataset, got, want)
+		}
+	}
+	show := func(cpu *float64) string {
+		if cpu == nil {
+			return "none"
+		}
+		return fmt.Sprint(*cpu)
+	}
+	if show(report.MaxAgentCPUOverheadPCT) != show(wantMax) {
+		t.Errorf("%s: maximum agent CPU %s, want %s", name, show(report.MaxAgentCPUOverheadPCT), show(wantMax))
+	}
+}
+
+// ObservabilityWindowsCutAtMilliseconds checks the window [from, to) against
+// samples stored at whole milliseconds: one at .200 seconds, one at 1.200 (given
+// half a microsecond more, which the store drops). A
+// bound finer than a millisecond keeps its fraction, so a sample is in the
+// window when from <= its millisecond < to, in every dataset and the maximum CPU.
+func ObservabilityWindowsCutAtMilliseconds(t *testing.T, tel Telemetry) {
+	t.Helper()
+	app := tel.seedEarlyAndLate(t)
+	at := func(offset time.Duration) time.Time { return telemetryEpoch.Add(offset) }
 	for _, tc := range []struct {
 		name     string
 		from, to time.Time
-		want     string // early, late or none
+		want     []string
 	}{
-		{"fractional bounds keep their fraction", at(500 * time.Millisecond), at(1500 * time.Millisecond), "late"},
-		{"a bound inside a millisecond reads as that millisecond", at(200*time.Millisecond + 500*time.Microsecond), at(300 * time.Millisecond), "early"},
-		{"the end is exclusive to the millisecond", at(0), at(200 * time.Millisecond), "none"},
+		{"fractional bounds keep their fraction", at(500 * time.Millisecond), at(1500 * time.Millisecond), []string{"late"}},
+		{"a start inside the millisecond excludes it", at(200*time.Millisecond + 500*time.Microsecond), at(300 * time.Millisecond), nil},
+		{"an end inside the millisecond includes it", at(100 * time.Millisecond), at(200*time.Millisecond + 500*time.Microsecond), []string{"early"}},
+		{"a window shorter than a millisecond holds the millisecond it starts on", at(200 * time.Millisecond), at(200*time.Millisecond + 500*time.Microsecond), []string{"early"}},
+		{"a window inside a millisecond holds nothing", at(200*time.Millisecond + 100*time.Microsecond), at(200*time.Millisecond + 200*time.Microsecond), nil},
+		{"a sample is held at its millisecond, before a start inside it", at(1200*time.Millisecond + 200*time.Microsecond), at(2 * time.Second), nil},
+		{"a sample is held at its millisecond, inside an end inside it", at(time.Second), at(1200*time.Millisecond + 200*time.Microsecond), []string{"late"}},
+		{"the end is exclusive to the millisecond", at(0), at(200 * time.Millisecond), nil},
+		{"both samples", at(0), at(2 * time.Second), []string{"early", "late"}},
 	} {
-		rules, agents, hooks := names(tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: tc.from, To: tc.to}))
-		var want []string
-		if tc.want != "none" {
-			want = []string{tc.want + "_rule"}
+		requireSamples(t, tc.name, tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: tc.from, To: tc.to}), tc.want...)
+	}
+}
+
+// ObservabilityWindowsBeforeTheEpoch places every dataset's sample half a
+// millisecond before the Unix epoch, which is the millisecond before it, and
+// reads it with windows ending and starting at the epoch.
+func ObservabilityWindowsBeforeTheEpoch(t *testing.T, tel Telemetry) {
+	t.Helper()
+	app, env := control.NewID("app"), control.NewID("env")
+	epoch := time.Unix(0, 0).UTC()
+	at := epoch.Add(-500 * time.Microsecond)
+	tel.event(t, control.SecurityEvent{Type: "performance", ApplicationID: app, EnvironmentID: env, AgentID: "agt_early", PolicyID: "pol_early", PolicyVersion: 1, OccurredAt: at, Attributes: map[string]any{"cpu_overhead_pct": 1.0}})
+	tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: "early", OccurredAt: at, Attributes: map[string]any{"latency_us": 10}})
+	if err := tel.Record([]control.RuleOverheadSample{{BucketStart: at, ApplicationID: app, EnvironmentID: env, RuleID: "early_rule", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000}}); err != nil {
+		t.Fatalf("record rule overhead: %v", err)
+	}
+	requireSamples(t, "a window ending at the epoch", tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: epoch.Add(-time.Second), To: epoch}), "early")
+	requireSamples(t, "a window starting at the epoch", tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: epoch, To: epoch.Add(time.Second)}))
+}
+
+// DetectionLatencyQuantiles holds the stores to ClickHouse's quantile on the
+// samples that expose a difference of method: two samples, tied samples (whose
+// interpolation must not lose a unit to rounding) and latencies beyond 32 bits,
+// which a store must report as they are. The expected values are what
+// ClickHouse answers.
+func DetectionLatencyQuantiles(t *testing.T, tel Telemetry) {
+	t.Helper()
+	app, env := control.NewID("app"), control.NewID("env")
+	samples := map[string][]int{
+		"pair":       {200, 100},
+		"tied pair":  {9, 9},
+		"ties":       {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7},
+		"tied mixed": {20, 10, 10, 20, 10},
+		"large":      {3_000_000_000},
+		"large pair": {3_000_000_000, 4_000_000_000},
+	}
+	for hook, latencies := range samples {
+		for i, latency := range latencies {
+			tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: hook, OccurredAt: telemetryEpoch.Add(time.Duration(i) * time.Millisecond), Attributes: map[string]any{"latency_us": latency}})
 		}
-		if !reflect.DeepEqual(rules, want) {
-			t.Errorf("%s: rule overhead %v, want %v", tc.name, rules, want)
-		}
-		wantAgents, wantHooks := []string(nil), []string(nil)
-		if tc.want != "none" {
-			wantAgents, wantHooks = []string{"agt_" + tc.want}, []string{"agt_" + tc.want}
-		}
-		if !reflect.DeepEqual(agents, wantAgents) || !reflect.DeepEqual(hooks, wantHooks) {
-			t.Errorf("%s: agents %v hooks %v, want %v", tc.name, agents, hooks, wantAgents)
+	}
+	report := tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)})
+	got := map[string]control.HookLatency{}
+	for _, item := range report.DetectionLatency.Items {
+		got[item.Hook] = item
+	}
+	for hook, want := range map[string]control.HookLatency{
+		"pair":       {Hook: "pair", Samples: 2, AverageLatencyUS: 150, P50LatencyUS: 150, P95LatencyUS: 195, MaxLatencyUS: 200},
+		"tied pair":  {Hook: "tied pair", Samples: 2, AverageLatencyUS: 9, P50LatencyUS: 9, P95LatencyUS: 9, MaxLatencyUS: 9},
+		"ties":       {Hook: "ties", Samples: 20, AverageLatencyUS: 7, P50LatencyUS: 7, P95LatencyUS: 7, MaxLatencyUS: 7},
+		"tied mixed": {Hook: "tied mixed", Samples: 5, AverageLatencyUS: 14, P50LatencyUS: 10, P95LatencyUS: 20, MaxLatencyUS: 20},
+		"large":      {Hook: "large", Samples: 1, AverageLatencyUS: 3e9, P50LatencyUS: 3_000_000_000, P95LatencyUS: 3_000_000_000, MaxLatencyUS: 3_000_000_000},
+		"large pair": {Hook: "large pair", Samples: 2, AverageLatencyUS: 3.5e9, P50LatencyUS: 3_500_000_000, P95LatencyUS: 3_950_000_000, MaxLatencyUS: 4_000_000_000},
+	} {
+		if got[hook] != want {
+			t.Errorf("%s:\nwant %+v\ngot  %+v", hook, want, got[hook])
 		}
 	}
 }

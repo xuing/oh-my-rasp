@@ -33,10 +33,11 @@ func TestPostgresStoreOverviewCounts(t *testing.T) {
 	storetest.OverviewCounts(t, store, adminID)
 }
 
-func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	// Hundreds of events would leave the shared outbox undrained for the tests
-	// that count on it, so they go when the test ends.
+// withOutboxCleanup removes the events of the application a scenario ingested
+// when the test ends: hundreds of events would leave the shared outbox undrained
+// for the tests that count on it.
+func withOutboxCleanup(t *testing.T, store *Store, scenario func() (applicationID string)) {
+	t.Helper()
 	var applicationID string
 	t.Cleanup(func() {
 		for _, statement := range []string{`DELETE FROM alert_deliveries WHERE application_id = $1`, `DELETE FROM event_ingest_outbox WHERE application_id = $1`} {
@@ -45,7 +46,22 @@ func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
 			}
 		}
 	})
-	applicationID = storetest.OverviewFoldsSpellings(t, store, adminID)
+	applicationID = scenario()
+}
+
+func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsSpellings(t, store, adminID) })
+}
+
+func TestPostgresStoreOverviewFoldsActionPadding(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsActionPadding(t, store, adminID) })
+}
+
+func TestPostgresStoreOverviewFoldsAlgorithmAliases(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsAlgorithmAliases(t, store, adminID) })
 }
 
 func TestPostgresStoreRuleOverheadNamesOnlyVisiblePolicies(t *testing.T) {
