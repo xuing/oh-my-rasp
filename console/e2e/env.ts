@@ -22,9 +22,11 @@ function rootEnv(name: string) {
 }
 
 export function adminCredentials() {
-  const email = process.env.OHMYRASP_E2E_ADMIN_EMAIL ?? rootEnv("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL") ?? "admin@ohmyrasp.local";
-  const password = process.env.OHMYRASP_E2E_ADMIN_PASSWORD ?? rootEnv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD");
-  if (!password) throw new Error("Set OHMYRASP_E2E_ADMIN_PASSWORD, or OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD in ../.env, to run the live suite.");
+  const setting = (name: string) =>
+    process.env[`OHMYRASP_E2E_ADMIN_${name}`] ?? process.env[`OHMYRASP_BOOTSTRAP_ADMIN_${name}`] ?? rootEnv(`OHMYRASP_BOOTSTRAP_ADMIN_${name}`);
+  const email = setting("EMAIL") ?? "admin@ohmyrasp.local";
+  const password = setting("PASSWORD");
+  if (!password) throw new Error("Set OHMYRASP_E2E_ADMIN_PASSWORD or OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD (environment or ../.env) to run the live suite.");
   return { email, password };
 }
 
