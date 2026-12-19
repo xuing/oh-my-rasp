@@ -166,6 +166,7 @@ func (e AlertConditionOperator) Valid() bool {
 
 // Defines values for AlertDeliveryStatus.
 const (
+	AlertDeliveryStatusCancelled AlertDeliveryStatus = "cancelled"
 	AlertDeliveryStatusDelivered AlertDeliveryStatus = "delivered"
 	AlertDeliveryStatusFailed    AlertDeliveryStatus = "failed"
 	AlertDeliveryStatusQueued    AlertDeliveryStatus = "queued"
@@ -174,6 +175,8 @@ const (
 // Valid indicates whether the value is a known member of the AlertDeliveryStatus enum.
 func (e AlertDeliveryStatus) Valid() bool {
 	switch e {
+	case AlertDeliveryStatusCancelled:
+		return true
 	case AlertDeliveryStatusDelivered:
 		return true
 	case AlertDeliveryStatusFailed:
@@ -1299,20 +1302,24 @@ type AlertConditionOperator string
 // AlertDelivery defines model for AlertDelivery.
 type AlertDelivery struct {
 	// AlertRuleId Absent once the rule is deleted
-	AlertRuleId   *string               `json:"alert_rule_id,omitempty"`
-	AlertRuleName string                `json:"alert_rule_name"`
-	ApplicationId *string               `json:"application_id,omitempty"`
-	Attempts      int                   `json:"attempts"`
-	CreatedAt     time.Time             `json:"created_at"`
-	DeliveredAt   *time.Time            `json:"delivered_at,omitempty"`
-	EventId       string                `json:"event_id"`
-	EventType     AlertEventType        `json:"event_type"`
-	Id            string                `json:"id"`
-	LastError     *string               `json:"last_error,omitempty"`
-	Severity      VulnerabilitySeverity `json:"severity"`
-	Status        AlertDeliveryStatus   `json:"status"`
+	AlertRuleId   *string        `json:"alert_rule_id,omitempty"`
+	AlertRuleName string         `json:"alert_rule_name"`
+	ApplicationId *string        `json:"application_id,omitempty"`
+	Attempts      int            `json:"attempts"`
+	CreatedAt     time.Time      `json:"created_at"`
+	DeliveredAt   *time.Time     `json:"delivered_at,omitempty"`
+	EventId       string         `json:"event_id"`
+	EventType     AlertEventType `json:"event_type"`
+	Id            string         `json:"id"`
 
-	// Target Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials.
+	// LastError The reason of the latest failed attempt. Callers who may not see the full target get every URL in it replaced by scheme://host/….
+	LastError *string               `json:"last_error,omitempty"`
+	Severity  VulnerabilitySeverity `json:"severity"`
+
+	// Status cancelled: the rule was disabled or deleted before the notification was sent.
+	Status AlertDeliveryStatus `json:"status"`
+
+	// Target Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an organization-wide rule needs access to every application). Everyone else gets scheme://host/….
 	Target string `json:"target"`
 }
 
@@ -1322,7 +1329,7 @@ type AlertDeliveryPage struct {
 	NextCursor *string         `json:"next_cursor,omitempty"`
 }
 
-// AlertDeliveryStatus defines model for AlertDeliveryStatus.
+// AlertDeliveryStatus cancelled: the rule was disabled or deleted before the notification was sent.
 type AlertDeliveryStatus string
 
 // AlertEventType defines model for AlertEventType.
@@ -1344,7 +1351,9 @@ type AlertRule struct {
 	EventType    AlertEventType   `json:"event_type"`
 	Id           string           `json:"id"`
 	LastDelivery *struct {
-		At     time.Time           `json:"at"`
+		At time.Time `json:"at"`
+
+		// Status cancelled: the rule was disabled or deleted before the notification was sent.
 		Status AlertDeliveryStatus `json:"status"`
 	} `json:"last_delivery,omitempty"`
 	Name string `json:"name"`
@@ -1355,7 +1364,7 @@ type AlertRule struct {
 	// Severity Label sent with each notification
 	Severity VulnerabilitySeverity `json:"severity"`
 
-	// Target Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials.
+	// Target Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes this rule's application (an organization-wide rule therefore needs access to every application). Everyone else gets scheme://host/….
 	Target string `json:"target"`
 
 	// TargetError Set when the stored target is not an http(s) URL

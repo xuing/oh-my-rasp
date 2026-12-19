@@ -2286,7 +2286,7 @@ paths:
     post:
       operationId: testAlertTarget
       tags: [alerts]
-      description: Sends a sample notification to the target through the same restricted transport as real deliveries. Nothing is stored.
+      description: Sends a sample notification to the target through the same restricted transport as real deliveries. No delivery is stored; the test is recorded in the audit log with the target's scheme and host only.
       requestBody:
         required: true
         content:
@@ -3304,7 +3304,7 @@ components:
             saved again}
         target:
           type: string
-          description: "Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials."
+          description: "Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes this rule's application (an organization-wide rule therefore needs access to every application). Everyone else gets scheme://host/…."
         target_error: {type: string, description: Set when the stored target is not an http(s) URL}
         last_delivery:
           type: object
@@ -3333,11 +3333,11 @@ components:
           $ref: "#/components/schemas/VulnerabilitySeverity"
         target:
           type: string
-          description: "Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials."
+          description: "Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an organization-wide rule needs access to every application). Everyone else gets scheme://host/…."
         status:
           $ref: "#/components/schemas/AlertDeliveryStatus"
         attempts: {type: integer}
-        last_error: {type: string}
+        last_error: {type: string, description: "The reason of the latest failed attempt. Callers who may not see the full target get every URL in it replaced by scheme://host/…."}
         created_at: {type: string, format: date-time}
         delivered_at: {type: string, format: date-time}
     ObservabilityReport:
@@ -4271,7 +4271,8 @@ components:
         duration_ms: {type: integer}
     AlertDeliveryStatus:
       type: string
-      enum: [queued, delivered, failed]
+      description: "cancelled: the rule was disabled or deleted before the notification was sent."
+      enum: [queued, delivered, failed, cancelled]
     AlertDeliveryPage:
       type: object
       required: [items]
