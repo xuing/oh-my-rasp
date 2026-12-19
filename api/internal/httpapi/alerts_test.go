@@ -2,10 +2,13 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -335,13 +338,55 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T
 	}
 }
 
-func TestDeliveryErrorsNeverCarryTheTargetURL(t *testing.T) {
-	store := control.NewMemoryStore(func() time.Time { return time.Now() })
-	worker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{})
-	for _, target := range []string{"https://hooks.example.test/services/SECRET", "http://127.0.0.1:1/services/SECRET", "http://169.254.169.254/services/SECRET"} {
-		_, lastError, _ := worker.deliver(t.Context(), control.AlertDelivery{ID: "adl_1", Target: target})
-		if lastError == "" || strings.Contains(lastError, "SECRET") || strings.Contains(lastError, "/services") {
-			t.Errorf("%s: the recorded error would leak the target: %q", target, lastError)
+// The worker records why a send failed by what went wrong, naming the target
+// by scheme and host: nothing of a URL's path, query or user information,
+// where webhook credentials live, reaches the error.
+func TestDeliveryErrorsNameTheTargetByOriginOnly(t *testing.T) {
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer failing.Close()
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://elsewhere.example.test/SECRET", http.StatusFound)
+	}))
+	defer redirecting.Close()
+	release := make(chan struct{})
+	stalling := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer stalling.Close()
+	defer close(release)
+	refusing := httptest.NewServer(nil)
+	refusingHost := strings.TrimPrefix(refusing.URL, "http://")
+	refusing.Close()
+	host := func(server *httptest.Server) string { return strings.TrimPrefix(server.URL, "http://") }
+	const secret = "/services/SECRET?token=SECRET#SECRET"
+	withSecret := func(base string) string {
+		return strings.Replace(base, "http://", "http://user:SECRET@", 1) + secret
+	}
+
+	store := control.NewMemoryStore(time.Now)
+	open := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{AllowPrivateTargets: true, RequestTimeout: 200 * time.Millisecond})
+	guarded := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{})
+	guarded.lookupIPAddr = func(_ context.Context, name string) ([]net.IPAddr, error) {
+		if name == "metadata.example.test" {
+			return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+	}
+	for _, tc := range []struct {
+		worker    *AlertDeliveryWorker
+		target    string
+		status    string
+		lastError string
+	}{
+		{open, withSecret(failing.URL), "queued", "the http target " + host(failing) + " answered HTTP 502"},
+		{open, withSecret(redirecting.URL), "failed", "the http target " + host(redirecting) + " answered with a redirect (HTTP 302), which is not followed"},
+		{open, withSecret(stalling.URL), "queued", "the http target " + host(stalling) + " did not answer in time"},
+		{open, withSecret("http://" + refusingHost), "queued", "the http target " + refusingHost + " refused the connection"},
+		{guarded, "https://user:SECRET@nowhere.example.test" + secret, "queued", "the https target nowhere.example.test could not be resolved"},
+		{guarded, "https://metadata.example.test:8443" + secret, "failed", "the https target metadata.example.test:8443 is at blocked address 169.254.169.254"},
+		{guarded, "http://127.0.0.1:1" + secret, "failed", "the http target 127.0.0.1:1 is at blocked address 127.0.0.1"},
+	} {
+		status, lastError, _ := tc.worker.deliver(t.Context(), control.AlertDelivery{ID: "adl_1", Target: tc.target})
+		if status != tc.status || lastError != tc.lastError {
+			t.Errorf("%s:\n got %s %q\nwant %s %q", tc.target, status, lastError, tc.status, tc.lastError)
 		}
 	}
 }
@@ -587,41 +632,90 @@ func TestScopedSecurityEngineersDoNotReadOrganizationWebhookSecrets(t *testing.T
 	}
 }
 
-// Deliveries stored before the worker stopped writing request URLs into their
-// errors can still carry a webhook secret.
-func TestHistoricalDeliveryErrorsAreRedactedForCallersWhoCannotSeeTheTarget(t *testing.T) {
+// Deliveries recorded by an earlier version can hold the target's URL in
+// their error, in any shape the HTTP client or a target produced. A caller who
+// may not see the target gets none of those errors, whatever the formatting,
+// and is told one was withheld; an error without a URL is shown to everyone.
+func TestDeliveryErrorsThatMayHoldATargetAreWithheld(t *testing.T) {
 	client := newTestClient(t)
 	admin := client.login(t)
+	recorded := []string{
+		`Post "https://hooks.example.test/services/T0/B0/SECRET?token=abc": dial tcp 192.0.2.1:443: connect: connection refused`,
+		`Post 'https://hooks.example.test/it's/SECRET': EOF`,
+		`Post "https://hooks.example.test/a\"b/SECRET": EOF`,
+		`Post "https://hooks.example.test/a b/SECRET": EOF`,
+		`parse "https://[::1/SECRET": missing ']' in host`,
+		`Post "https://a.example.test/SECRET": redirect to http://b.example.test/SECRET`,
+		`callback=https%3A%2F%2Fhooks.example.test%2Fservices%2FSECRET`,
+		`callback=HTTPS%3a%2F%2Fhooks.example.test%2fSECRET`,
+		`Post "HTTPS://HOOKS.EXAMPLE.TEST/SECRET": EOF`,
+	}
+	const plain = "the https target hooks.example.test answered HTTP 500"
 	client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"conditions": []any{}}))
-	client.ingestAttack(t, "sql", "high")
-	claimed, err := client.store.ClaimAlertDeliveries(t.Context(), "worker-a", 10, time.Minute)
-	if err != nil || len(claimed) != 1 {
-		t.Fatalf("claim: %v %v", claimed, err)
+	for range len(recorded) + 1 {
+		client.ingestAttack(t, "sql", "high")
 	}
-	const historical = `Post "https://hooks.example.test/services/T0/B0/secret?token=abc": dial tcp 192.0.2.1:443: connect: connection refused; retrying http://hooks.example.test/services/T0/B0/secret`
-	if err := client.store.BeginAlertDispatch(t.Context(), "worker-a", claimed[0].ID, time.Minute); err != nil {
-		t.Fatal(err)
+	claimed, err := client.store.ClaimAlertDeliveries(t.Context(), "worker-a", 100, time.Minute)
+	if err != nil || len(claimed) != len(recorded)+1 {
+		t.Fatalf("claim: %d %v", len(claimed), err)
 	}
-	if _, err := client.store.CompleteAlertDelivery(t.Context(), "worker-a", claimed[0].ID, "failed", historical, 0); err != nil {
-		t.Fatal(err)
+	for i, delivery := range claimed {
+		message := plain
+		if i < len(recorded) {
+			message = recorded[i]
+		}
+		if err := client.store.BeginAlertDispatch(t.Context(), "worker-a", delivery.ID, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.store.CompleteAlertDelivery(t.Context(), "worker-a", delivery.ID, "failed", message, 0); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
 	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})
 	_, unrestricted := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, nil)
-	lastError := func(token string) string {
-		_, deliveries := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?status=failed", token, nil)
-		return arrayValue(t, deliveries, "items")[0].(map[string]any)["last_error"].(string)
-	}
-	const redacted = `Post "https://hooks.example.test/…": dial tcp 192.0.2.1:443: connect: connection refused; retrying http://hooks.example.test/…`
+
 	// The scoped engineer manages rules, but not this organization-wide one.
 	for name, token := range map[string]string{"viewer": viewer, "scoped engineer": scoped} {
-		if got := lastError(token); got != redacted {
-			t.Errorf("%s: expected the error without the secret:\n got %q\nwant %q", name, got, redacted)
+		response := client.raw(t, http.MethodGet, "/api/v1/alert-deliveries?status=failed", token, nil, nil)
+		if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "SECRET") {
+			t.Fatalf("%s: the response must not hold the secret in any form: %d %s", name, response.Code, response.Body.String())
+		}
+		var page struct {
+			Items []map[string]any `json:"items"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		var shown, withheld int
+		for _, item := range page.Items {
+			switch {
+			case item["last_error"] == plain && item["last_error_withheld"] == nil:
+				shown++
+			case item["last_error"] == nil && item["last_error_withheld"] == true:
+				withheld++
+			default:
+				t.Errorf("%s: unexpected error fields %v", name, item)
+			}
+		}
+		if shown != 1 || withheld != len(recorded) {
+			t.Errorf("%s: %d errors shown and %d withheld, want 1 and %d", name, shown, withheld, len(recorded))
 		}
 	}
 	for name, token := range map[string]string{"admin": admin, "unrestricted engineer": unrestricted} {
-		if got := lastError(token); got != historical {
-			t.Errorf("%s may see the target, so the error as stored: %q", name, got)
+		_, page := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?status=failed", token, nil)
+		var got []string
+		for _, item := range arrayValue(t, page, "items") {
+			if item.(map[string]any)["last_error_withheld"] != nil {
+				t.Errorf("%s may see the target, so nothing is withheld: %v", name, item)
+			}
+			got = append(got, item.(map[string]any)["last_error"].(string))
+		}
+		want := append([]string{plain}, recorded...)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s reads every error as recorded:\n got %q\nwant %q", name, got, want)
 		}
 	}
 }

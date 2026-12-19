@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -135,7 +134,7 @@ func (s *strictServer) TestAlertTarget(ctx context.Context, request generated.Te
 		result.StatusCode = &status
 	}
 	if err != nil {
-		reason := describeWebhookError(err)
+		reason := err.Error()
 		result.Error = &reason
 	}
 	return generated.TestAlertTarget200JSONResponse(result), nil
@@ -307,8 +306,12 @@ func openAPIAlertDelivery(delivery control.AlertDelivery, access alertTargetAcce
 		result.AlertRuleId = &delivery.AlertRuleID
 	}
 	if delivery.LastError != "" {
-		lastError := access.lastError(delivery.LastError, delivery.RuleApplicationID)
-		result.LastError = &lastError
+		if access.mayRead(delivery.LastError, delivery.RuleApplicationID) {
+			result.LastError = &delivery.LastError
+		} else {
+			withheld := true
+			result.LastErrorWithheld = &withheld
+		}
 	}
 	return result
 }
@@ -341,17 +344,17 @@ func (a alertTargetAccess) target(target string, ruleApplicationID string) strin
 	return redactWebhookTarget(target)
 }
 
-// lastError is a delivery's error as the caller may see it. Errors stored
-// before the worker stopped writing request URLs into them can carry a
-// target, so a caller who may not see the target gets every URL redacted.
-func (a alertTargetAccess) lastError(message string, ruleApplicationID string) string {
+// mayRead reports whether the caller may read a delivery's error. Errors name
+// the target by scheme and host only, but one recorded by an earlier version
+// can hold the whole target URL, so a caller who may not see the target reads
+// no error that holds anything like a URL, plain or percent-encoded.
+func (a alertTargetAccess) mayRead(lastError string, ruleApplicationID string) bool {
 	if a.full(ruleApplicationID) {
-		return message
+		return true
 	}
-	return urlInText.ReplaceAllStringFunc(message, redactWebhookTarget)
+	lower := strings.ToLower(lastError)
+	return !strings.Contains(lower, "://") && !strings.Contains(lower, "%3a%2f%2f")
 }
-
-var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
 func redactWebhookTarget(target string) string {
 	parsed, err := url.Parse(target)

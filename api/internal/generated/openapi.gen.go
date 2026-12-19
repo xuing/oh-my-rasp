@@ -1314,9 +1314,12 @@ type AlertDelivery struct {
 	// Id Also the id of the webhook body, and the same on every attempt
 	Id string `json:"id"`
 
-	// LastError The reason of the latest failed attempt. Callers who may not see the full target get every URL in it replaced by scheme://host/….
-	LastError *string               `json:"last_error,omitempty"`
-	Severity  VulnerabilitySeverity `json:"severity"`
+	// LastError The reason of the latest failed attempt, which names the target by scheme and host only. One recorded by an earlier version can hold the whole target URL; callers who may not see the full target then get no last_error and last_error_withheld instead.
+	LastError *string `json:"last_error,omitempty"`
+
+	// LastErrorWithheld True when the delivery has an error that is left out because it may hold the target's URL, which the caller may not see
+	LastErrorWithheld *bool                 `json:"last_error_withheld,omitempty"`
+	Severity          VulnerabilitySeverity `json:"severity"`
 
 	// Status cancelled: the rule was disabled or deleted before the notification was sent.
 	Status AlertDeliveryStatus `json:"status"`

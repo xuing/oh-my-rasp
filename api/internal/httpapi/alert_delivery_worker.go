@@ -160,9 +160,7 @@ func (w *AlertDeliveryWorker) deliver(ctx context.Context, delivery control.Aler
 		return "failed", fmt.Sprintf("unsupported alert target scheme %q", parsed.Scheme), 0
 	}
 	if _, err := w.post(ctx, target, webhookPayload(delivery)); err != nil {
-		// Deliveries are listed to people who may not see the target, so the
-		// stored error never carries the URL the HTTP client puts in its own.
-		reason := describeWebhookError(err)
+		reason := err.Error()
 		if isPermanentDeliveryError(err) {
 			return "failed", reason, 0
 		}

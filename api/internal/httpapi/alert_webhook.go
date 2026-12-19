@@ -3,6 +3,8 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"syscall"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -32,17 +35,31 @@ var blockedWebhookPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),       // IPv6 multicast
 }
 
-type permanentDeliveryError struct {
-	err error
+// webhookError is why a request to a webhook failed, worded for delivery
+// history, which people who may not see the target read: it names the target
+// by scheme and host only, because the rest of a webhook URL often carries a
+// credential. Permanent failures are not retried.
+type webhookError struct {
+	reason    string
+	permanent bool
 }
 
-func (e *permanentDeliveryError) Error() string { return e.err.Error() }
-func (e *permanentDeliveryError) Unwrap() error { return e.err }
+func (e *webhookError) Error() string { return e.reason }
 
 func isPermanentDeliveryError(err error) bool {
-	var perm *permanentDeliveryError
-	return errors.As(err, &perm)
+	var failure *webhookError
+	return errors.As(err, &failure) && failure.permanent
 }
+
+// blockedAddressError is the dialer refusing an address webhooks may not reach.
+type blockedAddressError struct{ addr netip.Addr }
+
+func (e *blockedAddressError) Error() string { return "blocked address " + e.addr.String() }
+
+// redirectError is a redirect answer, which webhooks do not follow.
+type redirectError struct{ status int }
+
+func (e *redirectError) Error() string { return fmt.Sprintf("redirect (HTTP %d)", e.status) }
 
 // webhookSender posts JSON to webhook targets. Both the delivery worker and
 // the target test use it, so a test reaches exactly what a delivery would:
@@ -91,34 +108,74 @@ func newWebhookSender(opts AlertDeliveryWorkerOptions) *webhookSender {
 }
 
 // post sends the payload and returns the status code of the answer, 0 when
-// there was none. A 2xx answer is success; a redirect or a client error other
-// than 408 and 429 is a permanentDeliveryError, which retrying cannot fix.
+// there was none. A 2xx answer is success; every failure is a *webhookError.
+// A redirect or a client error other than 408 and 429 is permanent, since
+// retrying cannot fix it.
 func (w *webhookSender) post(ctx context.Context, target string, payload map[string]any) (int, error) {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Host == "" {
+		return 0, &webhookError{reason: "the target is not a valid web address", permanent: true}
+	}
+	origin := "the " + parsed.Scheme + " target " + parsed.Host
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return 0, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return 0, &permanentDeliveryError{err: err}
+		return 0, &webhookError{reason: origin + " is not a valid web address", permanent: true}
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "ohmyrasp-alert-delivery")
 	response, err := w.client.Do(request)
 	if err != nil {
-		return 0, err
+		return 0, requestFailure(origin, err)
 	}
 	defer response.Body.Close()
 	status := response.StatusCode
 	switch {
 	case status >= 200 && status <= 299:
 		return status, nil
-	case status >= 300 && status <= 399:
-		return status, &permanentDeliveryError{err: fmt.Errorf("webhook redirect blocked (HTTP %d)", status)}
 	case status >= 400 && status <= 499 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests:
-		return status, &permanentDeliveryError{err: fmt.Errorf("webhook returned HTTP %d", status)}
+		return status, &webhookError{reason: fmt.Sprintf("%s answered HTTP %d", origin, status), permanent: true}
 	}
-	return status, fmt.Errorf("webhook returned HTTP %d", status)
+	return status, &webhookError{reason: fmt.Sprintf("%s answered HTTP %d", origin, status)}
+}
+
+// requestFailure words a request that got no usable answer by what went wrong,
+// never by the error text: net/http writes the whole URL into its errors.
+func requestFailure(origin string, err error) *webhookError {
+	var (
+		redirect   *redirectError
+		blocked    *blockedAddressError
+		dnsErr     *net.DNSError
+		timeout    interface{ Timeout() bool }
+		verify     *tls.CertificateVerificationError
+		header     tls.RecordHeaderError
+		alert      tls.AlertError
+		unknownCA  x509.UnknownAuthorityError
+		wrongHost  x509.HostnameError
+		badCert    x509.CertificateInvalidError
+		connection *net.OpError
+	)
+	switch {
+	case errors.As(err, &redirect):
+		return &webhookError{reason: fmt.Sprintf("%s answered with a redirect (HTTP %d), which is not followed", origin, redirect.status), permanent: true}
+	case errors.As(err, &blocked):
+		return &webhookError{reason: origin + " is at blocked address " + blocked.addr.String(), permanent: true}
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout():
+		return &webhookError{reason: origin + " did not answer in time"}
+	case errors.As(err, &dnsErr):
+		return &webhookError{reason: origin + " could not be resolved"}
+	case errors.As(err, &verify) || errors.As(err, &header) || errors.As(err, &alert) ||
+		errors.As(err, &unknownCA) || errors.As(err, &wrongHost) || errors.As(err, &badCert):
+		return &webhookError{reason: origin + " failed the TLS handshake"}
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return &webhookError{reason: origin + " refused the connection"}
+	case errors.As(err, &connection) && connection.Op == "dial":
+		return &webhookError{reason: origin + " could not be reached"}
+	}
+	return &webhookError{reason: "the request to " + origin + " failed"}
 }
 
 // WithAlertWebhook configures the transport that alert target tests use with
@@ -141,22 +198,6 @@ func webhookPayload(delivery control.AlertDelivery) map[string]any {
 	}
 }
 
-// describeWebhookError words a failed request without the target URL, which
-// net/http puts in its errors and which may carry a credential.
-func describeWebhookError(err error) string {
-	var timeout interface{ Timeout() bool }
-	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
-		return "the target did not answer in time"
-	}
-	for {
-		var urlErr *url.Error
-		if !errors.As(err, &urlErr) {
-			return err.Error()
-		}
-		err = urlErr.Err
-	}
-}
-
 // noRedirectRoundTripper intercepts 3xx responses before net/http's Client
 // attempts to parse the Location header, ensuring even malformed Location
 // headers on 3xx responses fail immediately as permanent redirect blocks.
@@ -171,7 +212,7 @@ func (rt noRedirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode <= 399 {
 		_ = resp.Body.Close()
-		return nil, &permanentDeliveryError{err: fmt.Errorf("webhook redirect blocked (HTTP %d)", resp.StatusCode)}
+		return nil, &redirectError{status: resp.StatusCode}
 	}
 	return resp, nil
 }
@@ -180,20 +221,20 @@ func (w *webhookSender) safeDialContext(dialer *net.Dialer) func(ctx context.Con
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
-			return nil, &permanentDeliveryError{err: fmt.Errorf("invalid webhook address %q: %w", addr, err)}
+			return nil, err
 		}
 		if parsed, err := netip.ParseAddr(host); err == nil {
 			if isBlockedWebhookIP(parsed) {
-				return nil, &permanentDeliveryError{err: fmt.Errorf("webhook target IP %s is blocked", parsed.Unmap())}
+				return nil, &blockedAddressError{addr: parsed.Unmap()}
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort(parsed.Unmap().String(), port))
 		}
 		resolved, err := w.lookupIPAddr(ctx, host)
 		if err != nil {
-			return nil, fmt.Errorf("resolve webhook host %q: %w", host, err)
+			return nil, err
 		}
 		if len(resolved) == 0 {
-			return nil, fmt.Errorf("resolve webhook host %q: no addresses returned", host)
+			return nil, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
 		}
 		allowed := make([]netip.Addr, 0, len(resolved))
 		for _, ipAddr := range resolved {
@@ -203,12 +244,12 @@ func (w *webhookSender) safeDialContext(dialer *net.Dialer) func(ctx context.Con
 			}
 			addr = addr.Unmap()
 			if isBlockedWebhookIP(addr) {
-				return nil, &permanentDeliveryError{err: fmt.Errorf("webhook target %q resolved to blocked IP %s", host, addr)}
+				return nil, &blockedAddressError{addr: addr}
 			}
 			allowed = append(allowed, addr)
 		}
 		if len(allowed) == 0 {
-			return nil, fmt.Errorf("resolve webhook host %q: no valid IP addresses", host)
+			return nil, &net.DNSError{Err: "no valid addresses", Name: host, IsNotFound: true}
 		}
 		var lastErr error
 		for _, ip := range allowed {
