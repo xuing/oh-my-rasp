@@ -3,8 +3,8 @@ package postgres
 import (
 	"testing"
 
-	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
 func TestPostgresStoreRejectsDuplicateNames(t *testing.T) {
@@ -28,18 +28,16 @@ func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
 }
 
 func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
-	for name, check := range map[string]func(*testing.T, control.Store, string){
-		"rules of a deleted application are absent":           storetest.AlertRulesOfDeletedApplicationsAreAbsent,
-		"deleting a rule keeps its history":                   storetest.AlertRuleDeleteKeepsHistory,
-		"disabling a rule cancels queued deliveries":          storetest.DisablingAnAlertRuleCancelsQueuedDeliveries,
-		"deliveries filter and page":                          storetest.AlertDeliveriesFilterAndPage,
-		"organization rules are read-only to scoped callers":  storetest.AlertRulesOfTheOrganizationAreReadOnlyToScopedCallers,
-		"the contract's event types and severities are saved": storetest.AlertRulesStoreWhatTheContractAllows,
-	} {
+	for name, check := range storetest.AlertScenarios {
 		t.Run(name, func(t *testing.T) {
-			store, adminID := openSeededStore(t)
-			forgetAlertFootprint(t, store)
+			store, adminID := openScratchStore(t)
 			check(t, store, adminID)
 		})
 	}
+}
+
+func TestPostgresStoreNeverSendsACancelledAlertDelivery(t *testing.T) {
+	store, adminID := openScratchStore(t)
+	worker := httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
+	storetest.AlertCancelledDeliveryIsNeverSent(t, store, adminID, worker.ProcessOnce)
 }

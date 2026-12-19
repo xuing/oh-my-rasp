@@ -124,6 +124,15 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 	}
 	processed := 0
 	for _, delivery := range deliveries {
+		// The delivery may have been cancelled or reclaimed since the claim; only
+		// the store knows, and it refuses from here on to cancel what we send.
+		if err := w.store.BeginAlertDispatch(ctx, claimToken, delivery.ID); err != nil {
+			if errors.Is(err, control.ErrLeaseLost) {
+				w.logger.Info("alert delivery was cancelled or reclaimed before it was sent", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
+				continue
+			}
+			return processed, err
+		}
 		status, lastError, deliveredAt, nextAttemptAt := w.deliver(ctx, delivery)
 		if _, err := w.store.CompleteAlertDelivery(ctx, claimToken, delivery.ID, status, lastError, deliveredAt, nextAttemptAt); err != nil {
 			if errors.Is(err, control.ErrLeaseLost) {

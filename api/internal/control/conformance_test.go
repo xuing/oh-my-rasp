@@ -6,6 +6,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
 func TestMemoryStoreRejectsDuplicateNames(t *testing.T) {
@@ -25,16 +26,13 @@ func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
 }
 
 func TestMemoryStoreAlertRulesAndDeliveries(t *testing.T) {
-	for name, check := range alertConformance {
+	for name, check := range storetest.AlertScenarios {
 		t.Run(name, func(t *testing.T) { check(t, control.NewMemoryStore(time.Now), "usr_admin") })
 	}
 }
 
-var alertConformance = map[string]func(*testing.T, control.Store, string){
-	"rules of a deleted application are absent":           storetest.AlertRulesOfDeletedApplicationsAreAbsent,
-	"deleting a rule keeps its history":                   storetest.AlertRuleDeleteKeepsHistory,
-	"disabling a rule cancels queued deliveries":          storetest.DisablingAnAlertRuleCancelsQueuedDeliveries,
-	"deliveries filter and page":                          storetest.AlertDeliveriesFilterAndPage,
-	"organization rules are read-only to scoped callers":  storetest.AlertRulesOfTheOrganizationAreReadOnlyToScopedCallers,
-	"the contract's event types and severities are saved": storetest.AlertRulesStoreWhatTheContractAllows,
+func TestMemoryStoreNeverSendsACancelledAlertDelivery(t *testing.T) {
+	store := control.NewMemoryStore(time.Now)
+	worker := httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
+	storetest.AlertCancelledDeliveryIsNeverSent(t, store, "usr_admin", worker.ProcessOnce)
 }

@@ -127,7 +127,7 @@ func TestAlertRuleLifecycleThroughTheAPI(t *testing.T) {
 		t.Fatalf("a deleted rule is not listed: %v", got)
 	}
 	_, deliveries := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?rule_id="+id, token, nil)
-	if got := arrayValue(t, deliveries, "items"); len(got) != 1 || got[0].(map[string]any)["alert_rule_name"] != "Critical SQL" || got[0].(map[string]any)["status"] != "failed" {
+	if got := arrayValue(t, deliveries, "items"); len(got) != 1 || got[0].(map[string]any)["alert_rule_name"] != "Critical SQL" || got[0].(map[string]any)["status"] != "cancelled" {
 		t.Fatalf("history stays, cancelled by the delete: %v", deliveries)
 	}
 	for _, action := range []string{"alert_rule.create", "alert_rule.update", "alert_rule.delete"} {
@@ -141,8 +141,8 @@ func TestEveryEventTypeTheContractAllowsIsAccepted(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 	for _, eventType := range []string{"attack", "hook", "performance", "crash", "error", "dependency"} {
-		status, answer := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"name": "On " + eventType, "event_type": eventType, "severity": "info", "conditions": []any{}}))
-		if status != http.StatusCreated || answer["event_type"] != eventType || answer["severity"] != "info" {
+		status, answer := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"name": "On " + eventType, "event_type": eventType, "severity": "low", "conditions": []any{}}))
+		if status != http.StatusCreated || answer["event_type"] != eventType || answer["severity"] != "low" {
 			t.Errorf("%s: %d %v", eventType, status, answer)
 		}
 	}
@@ -164,6 +164,7 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 		"missing conditions":      {map[string]any{"conditions": nil}, map[string]string{"/conditions": "required"}},
 		"missing severity":        {map[string]any{"severity": ""}, map[string]string{"/severity": "required"}},
 		"unknown event type":      {map[string]any{"event_type": "audit"}, map[string]string{"/event_type": "invalid_format"}},
+		"severity info":           {map[string]any{"severity": "info"}, map[string]string{"/severity": "invalid_format"}},
 		"ftp target":              {map[string]any{"target": "ftp://hooks.example.test/a"}, map[string]string{"/target": "invalid_format"}},
 		"target without a scheme": {map[string]any{"target": "security-operations"}, map[string]string{"/target": "invalid_format"}},
 		"target with credentials": {map[string]any{"target": "https://user:pass@hooks.example.test/a"}, map[string]string{"/target": "invalid_format"}},
@@ -206,7 +207,7 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 // A rule saved before conditions and targets were validated is described,
 // not hidden: the console shows what is wrong and the rule never fires.
 func TestLegacyAlertRulesCarryTheirErrors(t *testing.T) {
-	legacy := openAPIAlertRule(control.AlertRule{ID: "alr_old", Name: "Old", EventType: "attack", Severity: "high", Condition: "colour == red", Target: "security-operations"}, true)
+	legacy := openAPIAlertRule(control.AlertRule{ID: "alr_old", Name: "Old", EventType: "attack", Severity: "high", Condition: "colour == red", Target: "security-operations"}, alertTargetAccess{canManage: true})
 	if legacy.ConditionError == nil || *legacy.ConditionError != `Condition 1 names the unknown field "colour".` ||
 		legacy.RawCondition == nil || *legacy.RawCondition != "colour == red" || legacy.Conditions == nil || len(legacy.Conditions) != 0 {
 		t.Fatalf("condition: %+v", legacy)
@@ -214,7 +215,7 @@ func TestLegacyAlertRulesCarryTheirErrors(t *testing.T) {
 	if legacy.TargetError == nil || *legacy.TargetError != "The target must be an http or https URL." || legacy.Target != "security-operations" {
 		t.Fatalf("target: %+v", legacy)
 	}
-	readable := openAPIAlertRule(control.AlertRule{Condition: "hook prefix sq && event_type == attack", Target: "https://hooks.example.test/a"}, true)
+	readable := openAPIAlertRule(control.AlertRule{Condition: "hook prefix sq && event_type == attack", Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true})
 	if readable.ConditionError != nil || readable.RawCondition != nil || readable.TargetError != nil || len(readable.Conditions) != 2 ||
 		readable.Conditions[0] != (generated.AlertCondition{Field: "hook", Operator: "starts_with", Value: "sq"}) ||
 		readable.Conditions[1] != (generated.AlertCondition{Field: "type", Operator: "equals", Value: "attack"}) {
@@ -249,7 +250,7 @@ func TestWebhookTargetsAreRedactedWithoutManageAlertRules(t *testing.T) {
 	}
 }
 
-func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNothing(t *testing.T) {
+func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T) {
 	var mu sync.Mutex
 	var received []map[string]any
 	statusToReturn := http.StatusOK
@@ -304,6 +305,21 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNothing(t *testing.T) {
 	}
 	if deliveries, err := client.store.ListAlertDeliveries(t.Context()); err != nil || len(deliveries) != 0 {
 		t.Fatalf("a test is not a delivery: %v %v", deliveries, err)
+	}
+	// The test is audited, with the scheme and host of the target only.
+	logs, err := client.store.ListAuditLogs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var audited []string
+	for _, entry := range logs {
+		if entry.Action == "alert_target.test" {
+			audited = append(audited, entry.Resource)
+		}
+	}
+	host := strings.TrimPrefix(webhook.URL, "http://")
+	if len(audited) != 3 || audited[0] != "http://"+host+"/…" || audited[1] != audited[0] || audited[2] != audited[0] {
+		t.Fatalf("each test is audited with the target's host only: %v", audited)
 	}
 
 	for name, target := range map[string]string{"ftp": "ftp://hooks.example.test", "credentials": "https://u:p@hooks.example.test", "blank": ""} {
@@ -428,13 +444,11 @@ func TestDisablingOrDeletingARuleThroughTheAPICancelsQueuedDeliveries(t *testing
 	if len(items) != 2 {
 		t.Fatalf("neither rule may fire after it was disabled or deleted: %v", items)
 	}
-	reasons := map[string]string{}
 	for _, item := range items {
 		delivery := item.(map[string]any)
-		reasons[delivery["alert_rule_name"].(string)] = fmt.Sprint(delivery["status"], ": ", delivery["last_error"])
-	}
-	if reasons["Paused"] != "failed: "+control.AlertDeliveryCancelledDisabled || reasons["Removed"] != "failed: "+control.AlertDeliveryCancelledDeleted {
-		t.Fatalf("queued deliveries are cancelled with the reason: %v", reasons)
+		if delivery["status"] != "cancelled" || delivery["last_error"] != nil {
+			t.Fatalf("queued deliveries are cancelled, without an English reason: %v", delivery)
+		}
 	}
 	if item := items[0].(map[string]any); item["alert_rule_name"] == "Removed" && item["alert_rule_id"] != nil {
 		t.Fatalf("a deleted rule's deliveries do not name its id: %v", item)
@@ -503,5 +517,178 @@ func TestScopedUsersSeeOrganizationAlertRulesButChangeOnlyTheirOwn(t *testing.T)
 	}
 	if rec := f.client.raw(t, http.MethodGet, "/api/v1/alert-rules/"+f.orgRule, f.token, nil, nil); !bytes.Contains(rec.Body.Bytes(), []byte(`"Organization alert"`)) {
 		t.Fatalf("the organization rule is readable: %s", rec.Body.String())
+	}
+}
+
+// A webhook URL is shown in full only to a caller who may manage alert rules
+// and whose scope allows the rule's application, so a security engineer limited
+// to one application never reads an organization-wide rule's secret, not from
+// the rule, not from its deliveries, not after the rule was deleted.
+func TestScopedSecurityEngineersDoNotReadOrganizationWebhookSecrets(t *testing.T) {
+	client := newTestClient(t)
+	admin := client.login(t)
+	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})
+	_, unrestricted := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, nil)
+	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
+	const orgSecret, ownSecret = "https://hooks.example.test/services/ORG-SECRET", "https://hooks.example.test/services/OWN-SECRET"
+	_, org := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"name": "Organization", "conditions": []any{}, "target": orgSecret}))
+	_, own := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"name": "Own", "application_id": "app_default", "conditions": []any{}, "target": ownSecret}))
+	orgID, ownID := org["id"].(string), own["id"].(string)
+	client.ingestAttack(t, "sql", "high")
+
+	const redacted = "https://hooks.example.test/…"
+	targets := func(token string, rules ...string) map[string]string {
+		got := map[string]string{}
+		for _, id := range rules {
+			_, one := client.call(t, http.MethodGet, "/api/v1/alert-rules/"+id, token, nil)
+			got["get "+one["name"].(string)] = one["target"].(string)
+		}
+		_, list := client.call(t, http.MethodGet, "/api/v1/alert-rules", token, nil)
+		for _, item := range arrayValue(t, list, "items") {
+			rule := item.(map[string]any)
+			got["list "+rule["name"].(string)] = rule["target"].(string)
+		}
+		_, deliveries := client.call(t, http.MethodGet, "/api/v1/alert-deliveries", token, nil)
+		for _, item := range arrayValue(t, deliveries, "items") {
+			delivery := item.(map[string]any)
+			got["delivery of "+delivery["alert_rule_name"].(string)] = delivery["target"].(string)
+		}
+		return got
+	}
+	full := map[string]string{"get Organization": orgSecret, "list Organization": orgSecret, "delivery of Organization": orgSecret, "get Own": ownSecret, "list Own": ownSecret, "delivery of Own": ownSecret}
+	hidden := map[string]string{"get Organization": redacted, "list Organization": redacted, "delivery of Organization": redacted, "get Own": redacted, "list Own": redacted, "delivery of Own": redacted}
+	scopedWants := map[string]string{"get Organization": redacted, "list Organization": redacted, "delivery of Organization": redacted, "get Own": ownSecret, "list Own": ownSecret, "delivery of Own": ownSecret}
+	for name, tc := range map[string]struct {
+		token string
+		want  map[string]string
+	}{"admin": {admin, full}, "unrestricted engineer": {unrestricted, full}, "scoped engineer": {scoped, scopedWants}, "viewer": {viewer, hidden}} {
+		if got := targets(tc.token, orgID, ownID); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%s:\n got %v\nwant %v", name, got, tc.want)
+		}
+	}
+
+	// History outlives its rule and keeps the rule's owner.
+	for _, id := range []string{orgID, ownID} {
+		if status, _ := client.call(t, http.MethodDelete, "/api/v1/alert-rules/"+id, admin, nil); status != http.StatusNoContent {
+			t.Fatalf("delete %s: %d", id, status)
+		}
+	}
+	for name, tc := range map[string]struct {
+		token string
+		want  map[string]string
+	}{
+		"admin":           {admin, map[string]string{"delivery of Organization": orgSecret, "delivery of Own": ownSecret}},
+		"scoped engineer": {scoped, map[string]string{"delivery of Organization": redacted, "delivery of Own": ownSecret}},
+		"viewer":          {viewer, map[string]string{"delivery of Organization": redacted, "delivery of Own": redacted}},
+	} {
+		if got := targets(tc.token); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%s after the rules were deleted:\n got %v\nwant %v", name, got, tc.want)
+		}
+	}
+}
+
+// Deliveries stored before the worker stopped writing request URLs into their
+// errors can still carry a webhook secret.
+func TestHistoricalDeliveryErrorsAreRedactedForCallersWhoCannotSeeTheTarget(t *testing.T) {
+	client := newTestClient(t)
+	admin := client.login(t)
+	client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"conditions": []any{}}))
+	client.ingestAttack(t, "sql", "high")
+	claimed, err := client.store.ClaimAlertDeliveries(t.Context(), "worker-a", 10, time.Minute)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	const historical = `Post "https://hooks.example.test/services/T0/B0/secret?token=abc": dial tcp 192.0.2.1:443: connect: connection refused; retrying http://hooks.example.test/services/T0/B0/secret`
+	if _, err := client.store.CompleteAlertDelivery(t.Context(), "worker-a", claimed[0].ID, "failed", historical, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
+	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})
+	_, unrestricted := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, nil)
+	lastError := func(token string) string {
+		_, deliveries := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?status=failed", token, nil)
+		return arrayValue(t, deliveries, "items")[0].(map[string]any)["last_error"].(string)
+	}
+	const redacted = `Post "https://hooks.example.test/…": dial tcp 192.0.2.1:443: connect: connection refused; retrying http://hooks.example.test/…`
+	// The scoped engineer manages rules, but not this organization-wide one.
+	for name, token := range map[string]string{"viewer": viewer, "scoped engineer": scoped} {
+		if got := lastError(token); got != redacted {
+			t.Errorf("%s: expected the error without the secret:\n got %q\nwant %q", name, got, redacted)
+		}
+	}
+	for name, token := range map[string]string{"admin": admin, "unrestricted engineer": unrestricted} {
+		if got := lastError(token); got != historical {
+			t.Errorf("%s may see the target, so the error as stored: %q", name, got)
+		}
+	}
+}
+
+func TestDeliveryStatusFilterKnowsCancelledAndRefusesOtherValues(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"conditions": []any{}}))
+	client.ingestAttack(t, "sql", "high")
+	client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+created["id"].(string), token, map[string]any{"enabled": false})
+	for status, want := range map[string]int{"cancelled": 1, "queued": 0, "failed": 0, "delivered": 0} {
+		code, answer := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?status="+status, token, nil)
+		if got := len(arrayValue(t, answer, "items")); code != http.StatusOK || got != want {
+			t.Errorf("status=%s: expected %d deliveries, got %d (%d)", status, want, got, code)
+		}
+	}
+	for _, status := range []string{"sent", "CANCELLED", "dispatching"} {
+		code, answer := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?status="+status, token, nil)
+		if code != http.StatusBadRequest || fieldProblems(t, answer)["/status"] != "invalid_format" {
+			t.Errorf("status=%s must be refused with a field error, got %d %v", status, code, answer)
+		}
+	}
+}
+
+// Filters are trimmed once, before the store and before the cursor binds them,
+// so both stores and every spelling of a filter see the same list.
+func TestDeliveryFiltersAreTrimmedBeforeStoresAndCursors(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"application_id": "app_default", "conditions": []any{}}))
+	id := created["id"].(string)
+	for i := 0; i < 3; i++ {
+		client.ingestAttack(t, "sql", "high")
+	}
+	padded := "?rule_id=%20" + id + "%20&application_id=%20app_default%20&limit=2"
+	_, page := client.call(t, http.MethodGet, "/api/v1/alert-deliveries"+padded, token, nil)
+	if got := len(arrayValue(t, page, "items")); got != 2 {
+		t.Fatalf("padded filters match like trimmed ones: %d deliveries", got)
+	}
+	cursor := page["next_cursor"].(string)
+	for name, query := range map[string]string{"trimmed": "?rule_id=" + id + "&application_id=app_default&limit=2&cursor=" + cursor, "padded": padded + "&cursor=" + cursor} {
+		code, next := client.call(t, http.MethodGet, "/api/v1/alert-deliveries"+query, token, nil)
+		if got := len(arrayValue(t, next, "items")); code != http.StatusOK || got != 1 {
+			t.Errorf("a cursor from the padded list continues the %s one: %d %d %v", name, code, got, next)
+		}
+	}
+	_, rules := client.call(t, http.MethodGet, "/api/v1/alert-rules?application_id=%20app_default%20", token, nil)
+	if got := len(arrayValue(t, rules, "items")); got != 1 {
+		t.Fatalf("the rule list trims its application filter: %d", got)
+	}
+}
+
+// The contract lets a condition value carry quotes and spaces at its ends, and
+// what is stored reads back, and fires, exactly as submitted.
+func TestConditionValuesWithQuotesAndSpacesSurviveTheAPI(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	for _, value := range []string{" sql", "sql ", `"sql"`, `'sql'`, `ends with a quote"`, `back\slash\`} {
+		condition := []any{map[string]any{"field": "hook", "operator": "contains", "value": value}}
+		status, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"name": "Value " + value, "conditions": condition}))
+		if status != http.StatusCreated {
+			t.Fatalf("%q: %d %v", value, status, created)
+		}
+		_, fetched := client.call(t, http.MethodGet, "/api/v1/alert-rules/"+created["id"].(string), token, nil)
+		if fmt.Sprint(fetched["conditions"]) != fmt.Sprint(condition) || fetched["condition_error"] != nil {
+			t.Errorf("%q: expected the value back as submitted, got %v", value, fetched)
+		}
+		client.ingestAttack(t, "x"+value+"x", "high")
+		if _, answer := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?rule_id="+created["id"].(string), token, nil); len(arrayValue(t, answer, "items")) != 1 {
+			t.Errorf("%q: an event that contains the value fires the rule", value)
+		}
 	}
 }

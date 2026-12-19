@@ -1,15 +1,35 @@
 package storetest
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
+
+// AlertScenarios are the alert rule and delivery scenarios every store passes.
+var AlertScenarios = map[string]func(*testing.T, control.Store, string){
+	"rules of a deleted application are absent":           AlertRulesOfDeletedApplicationsAreAbsent,
+	"deleting a rule keeps its history":                   AlertRuleDeleteKeepsHistory,
+	"disabling a rule cancels queued deliveries":          DisablingAnAlertRuleCancelsQueuedDeliveries,
+	"deliveries filter and page":                          AlertDeliveriesFilterAndPage,
+	"organization rules are read-only to scoped callers":  AlertRulesOfTheOrganizationAreReadOnlyToScopedCallers,
+	"the contract's event types and severities are saved": AlertRulesStoreWhatTheContractAllows,
+	"dispatch refuses what cancellation took":             AlertDispatchRefusesWhatCancellationTook,
+	"a disabled rule's retry is cancelled, not sent":      AlertRetryOfADisabledRuleIsCancelledNotSent,
+	"dispatch refuses a claim that expired":               AlertDispatchRefusesAClaimThatExpired,
+	"a rule changed before ingest queues nothing":         AlertRuleChangedBeforeIngestQueuesNothing,
+	"the last delivery shows only what the caller sees":   AlertLastDeliveryShowsOnlyWhatTheCallerMaySee,
+}
 
 // alertFixture is an application with an environment and an agent, from which
 // events fire alert rules.
@@ -52,13 +72,48 @@ func (f alertFixture) rule(applicationID string, name string, condition string) 
 	return rule
 }
 
-func (f alertFixture) fire(severity string) {
+func (f alertFixture) fire(severity string) { f.fireHook("sql", severity) }
+
+// fireHook ingests one attack event; deliveries of successive events are
+// created in order, which the claim order and "newest first" lists rely on.
+func (f alertFixture) fireHook(hook string, severity string) {
 	f.t.Helper()
-	if _, err := f.store.IngestEvent(f.t.Context(), control.SecurityEvent{
-		Type: "attack", ApplicationID: f.app.ID, EnvironmentID: f.env.ID, AgentID: f.agent.ID, Hook: "sql", Severity: severity, Message: "probe",
-	}); err != nil {
+	if _, err := f.store.IngestEvent(f.t.Context(), f.event(hook, severity)); err != nil {
 		f.t.Fatalf("ingest event: %v", err)
 	}
+	time.Sleep(2 * time.Millisecond)
+}
+
+// fireBatch ingests one attack event through the batch endpoint's path.
+func (f alertFixture) fireBatch(hook string, severity string) {
+	f.t.Helper()
+	event := f.event(hook, severity)
+	event.ID = control.NewID("client")
+	if result, err := f.store.IngestEventsBatch(f.t.Context(), []control.SecurityEvent{event}); err != nil || result.Accepted != 1 {
+		f.t.Fatalf("ingest batch: %+v %v", result, err)
+	}
+	time.Sleep(2 * time.Millisecond)
+}
+
+func (f alertFixture) event(hook string, severity string) control.SecurityEvent {
+	return control.SecurityEvent{Type: "attack", ApplicationID: f.app.ID, EnvironmentID: f.env.ID, AgentID: f.agent.ID, Hook: hook, Severity: severity, Message: "probe"}
+}
+
+func (f alertFixture) disable(ruleID string) {
+	f.t.Helper()
+	disabled := false
+	if _, err := f.store.UpdateAlertRule(f.t.Context(), f.actor, ruleID, control.AlertRulePatch{Enabled: &disabled}); err != nil {
+		f.t.Fatalf("disable rule: %v", err)
+	}
+}
+
+func (f alertFixture) delivery(ruleID string) control.AlertDelivery {
+	f.t.Helper()
+	deliveries := f.deliveries(control.AlertDeliveryQuery{RuleID: ruleID})
+	if len(deliveries) != 1 {
+		f.t.Fatalf("expected one delivery of rule %s, got %s", ruleID, brief(deliveries))
+	}
+	return deliveries[0]
 }
 
 func (f alertFixture) deliveries(query control.AlertDeliveryQuery) []control.AlertDelivery {
@@ -92,6 +147,21 @@ func markDelivered(t *testing.T, store control.Store, deliveryID string) {
 		}
 	}
 	t.Fatalf("delivery %s was not claimable", deliveryID)
+}
+
+// claimAs claims every claimable delivery for one worker, the way a worker's
+// tick does.
+func claimAs(t *testing.T, store control.Store, worker string, leaseTTL time.Duration) map[string]control.AlertDelivery {
+	t.Helper()
+	claimed, err := store.ClaimAlertDeliveries(t.Context(), worker, 500, leaseTTL)
+	if err != nil {
+		t.Fatalf("claim as %s: %v", worker, err)
+	}
+	byID := map[string]control.AlertDelivery{}
+	for _, delivery := range claimed {
+		byID[delivery.ID] = delivery
+	}
+	return byID
 }
 
 func mustClaim(t *testing.T, store control.Store) []control.AlertDelivery {
@@ -197,8 +267,13 @@ func AlertRuleDeleteKeepsHistory(t *testing.T, store control.Store, actorID stri
 	if statuses["delivered"].ID != sent.ID {
 		t.Fatalf("the delivered one must stay delivered: %s", brief(history))
 	}
-	if cancelled := statuses["failed"]; cancelled.LastError != control.AlertDeliveryCancelledDeleted {
-		t.Fatalf("the queued one must be cancelled with a reason: %s", brief(history))
+	if cancelled := statuses["cancelled"]; cancelled.ID == "" || cancelled.LastError != "" {
+		t.Fatalf("the queued one must be cancelled, without an English reason: %s", brief(history))
+	}
+	for _, delivery := range f.deliveries(control.AlertDeliveryQuery{ApplicationID: f.app.ID}) {
+		if delivery.RuleApplicationID == nil || *delivery.RuleApplicationID != f.app.ID {
+			t.Fatalf("a delivery names the application of the rule that owns it, deleted rule included: %#v", delivery)
+		}
 	}
 	for _, claimed := range mustClaim(t, store) {
 		if claimed.AlertRuleName == "Doomed" {
@@ -221,14 +296,14 @@ func DisablingAnAlertRuleCancelsQueuedDeliveries(t *testing.T, store control.Sto
 	if err != nil || updated.Enabled {
 		t.Fatalf("disable: %#v %v", updated, err)
 	}
-	if updated.LastDelivery == nil || updated.LastDelivery.Status != "failed" {
+	if updated.LastDelivery == nil || updated.LastDelivery.Status != "cancelled" {
 		t.Fatalf("the rule's last delivery must show the cancellation: %#v", updated.LastDelivery)
 	}
 	f.fire("high")
 	for _, delivery := range f.deliveries(control.AlertDeliveryQuery{ApplicationID: f.app.ID}) {
 		switch delivery.AlertRuleID {
 		case rule.ID:
-			if delivery.Status != "failed" || delivery.LastError != control.AlertDeliveryCancelledDisabled {
+			if delivery.Status != "cancelled" || delivery.LastError != "" {
 				t.Fatalf("expected a cancelled delivery, got %#v", delivery)
 			}
 		case other.ID:
@@ -246,6 +321,9 @@ func DisablingAnAlertRuleCancelsQueuedDeliveries(t *testing.T, store control.Sto
 	}
 	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID, Status: "queued"}); len(got) != 0 {
 		t.Fatalf("enabling must not revive cancelled deliveries: %s", brief(got))
+	}
+	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID, Status: "cancelled"}); len(got) != 1 {
+		t.Fatalf("the status filter finds cancelled deliveries: %s", brief(got))
 	}
 }
 
@@ -363,7 +441,7 @@ func AlertRulesStoreWhatTheContractAllows(t *testing.T, store control.Store, act
 	ctx := t.Context()
 	f := newAlertFixture(t, store, actorID)
 	for _, eventType := range []string{"attack", "hook", "performance", "crash", "error", "dependency"} {
-		for _, severity := range []string{"critical", "high", "medium", "low", "info"} {
+		for _, severity := range []string{"critical", "high", "medium", "low"} {
 			rule, err := store.CreateAlertRule(ctx, actorID, control.AlertRule{
 				ApplicationID: f.app.ID, Name: eventType + "/" + severity, EventType: eventType, Severity: severity, Target: "https://hooks.example.test/a",
 			})
@@ -373,12 +451,12 @@ func AlertRulesStoreWhatTheContractAllows(t *testing.T, store control.Store, act
 		}
 	}
 	rule := f.rule(f.app.ID, "Patched", "hook == sql && severity at_least high")
-	description, severity := "pages the on-call", "info"
+	description, severity := "pages the on-call", "low"
 	updated, err := store.UpdateAlertRule(ctx, actorID, rule.ID, control.AlertRulePatch{Description: &description, Severity: &severity})
 	if err != nil {
 		t.Fatalf("patch: %v", err)
 	}
-	if updated.Name != "Patched" || updated.Description != description || updated.Severity != "info" || updated.Condition != rule.Condition || updated.Target != rule.Target || !updated.Enabled {
+	if updated.Name != "Patched" || updated.Description != description || updated.Severity != "low" || updated.Condition != rule.Condition || updated.Target != rule.Target || !updated.Enabled {
 		t.Fatalf("members the patch leaves out must stay: %#v", updated)
 	}
 	if updated.UpdatedAt.Before(rule.UpdatedAt) {
@@ -386,6 +464,13 @@ func AlertRulesStoreWhatTheContractAllows(t *testing.T, store control.Store, act
 	}
 	if _, err := store.UpdateAlertRule(ctx, actorID, rule.ID, control.AlertRulePatch{}); !errors.Is(err, control.ErrInvalid) {
 		t.Fatalf("an empty patch is invalid, got %v", err)
+	}
+	info := "info"
+	if _, err := store.UpdateAlertRule(ctx, actorID, rule.ID, control.AlertRulePatch{Severity: &info}); !errors.Is(err, control.ErrInvalid) {
+		t.Fatalf("info is not a notification label, got %v", err)
+	}
+	if _, err := store.CreateAlertRule(ctx, actorID, control.AlertRule{ApplicationID: f.app.ID, Name: "info", EventType: "attack", Severity: "info", Target: "https://hooks.example.test/a"}); !errors.Is(err, control.ErrInvalid) {
+		t.Fatalf("a created rule's severity is a notification label too, got %v", err)
 	}
 	badTarget := "ftp://hooks.example.test"
 	if _, err := store.UpdateAlertRule(ctx, actorID, rule.ID, control.AlertRulePatch{Target: &badTarget}); !errors.Is(err, control.ErrInvalid) {
@@ -405,9 +490,278 @@ func AlertRulesStoreWhatTheContractAllows(t *testing.T, store control.Store, act
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
+	var seen int
 	for _, listedRule := range listed {
-		if listedRule.ID == rule.ID && (listedRule.LastDelivery == nil || listedRule.LastDelivery.Status != "queued") {
+		if listedRule.ID != rule.ID {
+			continue
+		}
+		if seen++; listedRule.LastDelivery == nil || listedRule.LastDelivery.Status != "queued" {
 			t.Fatalf("a rule that fired shows its last delivery: %#v", listedRule)
 		}
+	}
+	if seen != 1 {
+		t.Fatalf("the patched rule must be listed once, found %d times in %v", seen, ruleIDs(listed))
+	}
+}
+
+// AlertDispatchRefusesWhatCancellationTook checks that a worker which claimed
+// several deliveries may send one only while it is still queued: a delivery
+// cancelled after the claim refuses the send and every completion, a delivery
+// being sent is left to finish, and a send cannot begin twice.
+func AlertDispatchRefusesWhatCancellationTook(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newAlertFixture(t, store, actorID)
+	first := f.rule(f.app.ID, "First", "hook == first")
+	second := f.rule(f.app.ID, "Second", "hook == second")
+	f.fireHook("first", "high")
+	f.fireHook("second", "high")
+	claimed := claimAs(t, store, "worker-a", 30*time.Second)
+	firstID, secondID := f.delivery(first.ID).ID, f.delivery(second.ID).ID
+	if len(claimed) != 2 {
+		t.Fatalf("the worker claims both deliveries, got %d", len(claimed))
+	}
+
+	if err := store.BeginAlertDispatch(ctx, "worker-a", firstID); err != nil {
+		t.Fatalf("the first delivery is queued under the claim: %v", err)
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-a", firstID); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a send cannot begin twice, got %v", err)
+	}
+	if err := store.DeleteAlertRule(ctx, actorID, second.ID); err != nil {
+		t.Fatalf("delete the second rule while the first is being sent: %v", err)
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-a", secondID); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a cancelled delivery must not be sent, got %v", err)
+	}
+	for _, status := range []string{"delivered", "queued"} {
+		if _, err := store.CompleteAlertDelivery(ctx, "worker-a", secondID, status, "", nil, nil); !errors.Is(err, control.ErrLeaseLost) {
+			t.Fatalf("completing a cancelled delivery as %s must lose the lease, got %v", status, err)
+		}
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-b", firstID); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("another worker cannot begin a send it did not claim, got %v", err)
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-a", "adl_missing"); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a missing delivery must not be sent, got %v", err)
+	}
+
+	// Cancellation leaves a delivery that is being sent alone, so it records what happened.
+	f.disable(first.ID)
+	if got := f.delivery(first.ID); got.Status != "queued" {
+		t.Fatalf("a delivery being sent must survive the cancellation, got %s", got.Status)
+	}
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", firstID, "delivered", "", nil, nil); err != nil {
+		t.Fatalf("the send completes and records its outcome: %v", err)
+	}
+	if got, cancelled := f.delivery(first.ID), f.delivery(second.ID); got.Status != "delivered" || cancelled.Status != "cancelled" {
+		t.Fatalf("expected delivered and cancelled, got %s", brief([]control.AlertDelivery{got, cancelled}))
+	}
+}
+
+// AlertRetryOfADisabledRuleIsCancelledNotSent checks the send that was in
+// flight when its rule was disabled: if it fails and would be retried, the
+// next claim cancels the retry instead of taking it.
+func AlertRetryOfADisabledRuleIsCancelledNotSent(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newAlertFixture(t, store, actorID)
+	rule := f.rule(f.app.ID, "Flaky", "true")
+	f.fire("high")
+	id := f.delivery(rule.ID).ID
+	claimAs(t, store, "worker-a", 30*time.Second)
+	if err := store.BeginAlertDispatch(ctx, "worker-a", id); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	f.disable(rule.ID)
+	retryAt := time.Now().Add(-time.Second)
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", id, "queued", "the target did not answer in time", nil, &retryAt); err != nil {
+		t.Fatalf("complete as a retry: %v", err)
+	}
+	if got := f.delivery(rule.ID); got.Status != "queued" {
+		t.Fatalf("the retry is queued until the next claim, got %s", got.Status)
+	}
+	if claimed := claimAs(t, store, "worker-b", 30*time.Second); len(claimed) != 0 {
+		t.Fatalf("a disabled rule's retry must not be claimed, got %d", len(claimed))
+	}
+	if got := f.delivery(rule.ID); got.Status != "cancelled" || got.LastError != "the target did not answer in time" {
+		t.Fatalf("the retry is cancelled and keeps the real error, got %#v", got)
+	}
+}
+
+// AlertDispatchRefusesAClaimThatExpired checks that the worker holding a stale
+// copy of a delivery cannot send it: its lease ran out, and once another worker
+// reclaimed the delivery, the claim token no longer matches either.
+func AlertDispatchRefusesAClaimThatExpired(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newAlertFixture(t, store, actorID)
+	rule := f.rule(f.app.ID, "Reclaimed", "true")
+	f.fire("high")
+	id := f.delivery(rule.ID).ID
+	claimAs(t, store, "worker-a", 40*time.Millisecond)
+	time.Sleep(80 * time.Millisecond)
+	if err := store.BeginAlertDispatch(ctx, "worker-a", id); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("an expired lease must not begin a send, got %v", err)
+	}
+	if got := claimAs(t, store, "worker-b", 30*time.Second); len(got) != 1 {
+		t.Fatalf("the delivery is reclaimed, got %d", len(got))
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-a", id); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("the first worker's claim is gone, got %v", err)
+	}
+	if err := store.BeginAlertDispatch(ctx, "worker-b", id); err != nil {
+		t.Fatalf("the new owner may send: %v", err)
+	}
+}
+
+// AlertRuleChangedBeforeIngestQueuesNothing checks that an event ingested after
+// a rule was disabled or deleted queues nothing for it, through both ingest
+// paths, and that an event ingested before is cancelled with the rule.
+func AlertRuleChangedBeforeIngestQueuesNothing(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newAlertFixture(t, store, actorID)
+	disabled := f.rule(f.app.ID, "Disabled first", "true")
+	deleted := f.rule(f.app.ID, "Deleted first", "true")
+	live := f.rule(f.app.ID, "Cancelled later", "true")
+	f.disable(disabled.ID)
+	if err := store.DeleteAlertRule(ctx, actorID, deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.fire("high")
+	f.fireBatch("sql", "high")
+	for _, rule := range []control.AlertRule{disabled, deleted} {
+		if got := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 0 {
+			t.Fatalf("%s must queue nothing: %s", rule.Name, brief(got))
+		}
+	}
+	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: live.ID, Status: "queued"}); len(got) != 2 {
+		t.Fatalf("the live rule queues one delivery per ingest path: %s", brief(got))
+	}
+	f.disable(live.ID)
+	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: live.ID, Status: "cancelled"}); len(got) != 2 {
+		t.Fatalf("disabling cancels what both paths queued: %s", brief(f.deliveries(control.AlertDeliveryQuery{RuleID: live.ID})))
+	}
+}
+
+// AlertLastDeliveryShowsOnlyWhatTheCallerMaySee checks that an organization-wide
+// rule's last delivery is the newest one the caller may see: within its scope,
+// within the application filter and within live applications.
+func AlertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	a := newAlertFixture(t, store, actorID)
+	b := newAlertFixture(t, store, actorID)
+	c := newAlertFixture(t, store, actorID)
+	rule := a.rule("", "Everywhere", "true")
+	a.fire("high")
+	aDelivery := a.delivery(rule.ID)
+	markDelivered(t, store, aDelivery.ID)
+	b.fire("high")
+
+	last := func(ctx context.Context, applicationID string) *control.AlertRuleLastDelivery {
+		t.Helper()
+		got, err := store.GetAlertRule(ctx, rule.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		query := control.AlertRuleQuery{Scope: tenancy.FromContext(ctx), ApplicationID: applicationID}
+		listed, err := store.ListAlertRules(ctx, query)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		for _, candidate := range listed {
+			if candidate.ID == rule.ID {
+				if applicationID == "" && fmt.Sprint(candidate.LastDelivery) != fmt.Sprint(got.LastDelivery) {
+					t.Fatalf("the list and the detail disagree: %v and %v", candidate.LastDelivery, got.LastDelivery)
+				}
+				return candidate.LastDelivery
+			}
+		}
+		t.Fatalf("the organization rule is missing from the list")
+		return nil
+	}
+	if got := last(ctx, ""); got == nil || got.Status != "queued" {
+		t.Fatalf("an unrestricted caller sees the newest delivery, of application b: %v", got)
+	}
+	if got := last(tenancy.WithScope(ctx, tenancy.Scope{a.app.ID}), ""); got == nil || got.Status != "delivered" || !got.At.Equal(aDelivery.CreatedAt) {
+		t.Fatalf("a caller limited to application a must not see application b's delivery: %v", got)
+	}
+	if got := last(tenancy.WithScope(ctx, tenancy.Scope{c.app.ID}), ""); got != nil {
+		t.Fatalf("a caller limited to an application the rule never fired for sees no delivery: %v", got)
+	}
+	if got := last(ctx, a.app.ID); got == nil || got.Status != "delivered" {
+		t.Fatalf("the application filter narrows the last delivery too: %v", got)
+	}
+	if err := store.DeleteApplication(ctx, actorID, b.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(ctx, ""); got == nil || got.Status != "delivered" {
+		t.Fatalf("a deleted application's delivery is no longer the last: %v", got)
+	}
+}
+
+// AlertCancelledDeliveryIsNeverSent runs the delivery worker, through process,
+// against a webhook that stalls: while it is blocked on the first target, the
+// rule of a delivery it claimed in the same batch is deleted, and that target
+// must receive nothing.
+func AlertCancelledDeliveryIsNeverSent(t *testing.T, store control.Store, actorID string, process func(context.Context) (int, error)) {
+	t.Helper()
+	ctx := t.Context()
+	f := newAlertFixture(t, store, actorID)
+	var firstHits, secondHits atomic.Int32
+	reached, release := make(chan struct{}), make(chan struct{})
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if firstHits.Add(1) == 1 {
+			close(reached)
+		}
+		<-release
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { secondHits.Add(1) }))
+	defer second.Close()
+	rules := map[string]control.AlertRule{}
+	for name, server := range map[string]*httptest.Server{"first": first, "second": second} {
+		rule, err := store.CreateAlertRule(ctx, actorID, control.AlertRule{
+			ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Condition: "hook == " + name, Target: server.URL,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules[name] = rule
+	}
+	f.fireHook("first", "high")
+	f.fireHook("second", "high")
+
+	processed := make(chan int, 1)
+	go func() {
+		n, err := process(ctx)
+		if err != nil {
+			t.Errorf("process: %v", err)
+		}
+		processed <- n
+	}()
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the worker never reached the first webhook")
+	}
+	if err := store.DeleteAlertRule(ctx, actorID, rules["second"].ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	close(release)
+	if n := <-processed; n != 1 {
+		t.Fatalf("the worker completes the one delivery it sent, got %d", n)
+	}
+	if hits := secondHits.Load(); hits != 0 {
+		t.Fatalf("a cancelled delivery's target received %d requests", hits)
+	}
+	if got := f.delivery(rules["first"].ID); got.Status != "delivered" {
+		t.Fatalf("the first delivery was sent: %s", brief([]control.AlertDelivery{got}))
+	}
+	if got := f.deliveries(control.AlertDeliveryQuery{ApplicationID: f.app.ID, Status: "cancelled"}); len(got) != 1 || got[0].AlertRuleName != "second" {
+		t.Fatalf("the second delivery is cancelled: %s", brief(got))
 	}
 }

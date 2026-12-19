@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -19,15 +21,15 @@ const defaultAlertDeliveryPageSize = 50
 func (s *strictServer) ListAlertRules(ctx context.Context, request generated.ListAlertRulesRequestObject) (generated.ListAlertRulesResponseObject, error) {
 	rules, err := s.server.store.ListAlertRules(ctx, control.AlertRuleQuery{
 		Scope:         tenancy.FromContext(ctx),
-		ApplicationID: stringFromPointer(request.Params.ApplicationId),
+		ApplicationID: strings.TrimSpace(stringFromPointer(request.Params.ApplicationId)),
 	})
 	if err != nil {
 		return nil, err
 	}
-	canManage := userHasPermission(userFromContext(ctx), permissionManageAlertRules)
+	access := alertTargetAccessOf(ctx)
 	items := make([]generated.AlertRule, len(rules))
 	for i, rule := range rules {
-		items[i] = openAPIAlertRule(rule, canManage)
+		items[i] = openAPIAlertRule(rule, access)
 	}
 	return generated.ListAlertRules200JSONResponse{Items: items}, nil
 }
@@ -60,7 +62,7 @@ func (s *strictServer) CreateAlertRule(ctx context.Context, request generated.Cr
 	if err != nil {
 		return nil, err
 	}
-	return generated.CreateAlertRule201JSONResponse(openAPIAlertRule(created, true)), nil
+	return generated.CreateAlertRule201JSONResponse(openAPIAlertRule(created, alertTargetAccessOf(ctx))), nil
 }
 
 func (s *strictServer) GetAlertRule(ctx context.Context, request generated.GetAlertRuleRequestObject) (generated.GetAlertRuleResponseObject, error) {
@@ -68,7 +70,7 @@ func (s *strictServer) GetAlertRule(ctx context.Context, request generated.GetAl
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetAlertRule200JSONResponse(openAPIAlertRule(rule, userHasPermission(userFromContext(ctx), permissionManageAlertRules))), nil
+	return generated.GetAlertRule200JSONResponse(openAPIAlertRule(rule, alertTargetAccessOf(ctx))), nil
 }
 
 func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.UpdateAlertRuleRequestObject) (generated.UpdateAlertRuleResponseObject, error) {
@@ -99,7 +101,7 @@ func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.Up
 	if err != nil {
 		return nil, err
 	}
-	return generated.UpdateAlertRule200JSONResponse(openAPIAlertRule(updated, true)), nil
+	return generated.UpdateAlertRule200JSONResponse(openAPIAlertRule(updated, alertTargetAccessOf(ctx))), nil
 }
 
 func (s *strictServer) DeleteAlertRule(ctx context.Context, request generated.DeleteAlertRuleRequestObject) (generated.DeleteAlertRuleResponseObject, error) {
@@ -142,10 +144,13 @@ func (s *strictServer) TestAlertTarget(ctx context.Context, request generated.Te
 func (s *strictServer) ListAlertDeliveries(ctx context.Context, request generated.ListAlertDeliveriesRequestObject) (generated.ListAlertDeliveriesResponseObject, error) {
 	params := request.Params
 	filter := alertDeliveryFilter{
-		Application: stringFromPointer(params.ApplicationId),
-		Rule:        stringFromPointer(params.RuleId),
+		Application: strings.TrimSpace(stringFromPointer(params.ApplicationId)),
+		Rule:        strings.TrimSpace(stringFromPointer(params.RuleId)),
 	}
 	if params.Status != nil {
+		if !params.Status.Valid() {
+			return nil, control.InvalidField("/status", control.FieldInvalidFormat, "must be one of queued, delivered, failed, cancelled")
+		}
 		filter.Status = string(*params.Status)
 	}
 	limit := defaultAlertDeliveryPageSize
@@ -174,9 +179,9 @@ func (s *strictServer) ListAlertDeliveries(ctx context.Context, request generate
 		cursor := filter.encodeCursor(deliveries[limit-1])
 		page.NextCursor = &cursor
 	}
-	canManage := userHasPermission(userFromContext(ctx), permissionManageAlertRules)
+	access := alertTargetAccessOf(ctx)
 	for _, delivery := range deliveries {
-		page.Items = append(page.Items, openAPIAlertDelivery(delivery, canManage))
+		page.Items = append(page.Items, openAPIAlertDelivery(delivery, access))
 	}
 	return generated.ListAlertDeliveries200JSONResponse(page), nil
 }
@@ -242,7 +247,7 @@ func mergeFieldProblems(err error, extra []control.FieldError) error {
 	return control.ValidationError{Fields: fields}
 }
 
-func openAPIAlertRule(rule control.AlertRule, canManage bool) generated.AlertRule {
+func openAPIAlertRule(rule control.AlertRule, access alertTargetAccess) generated.AlertRule {
 	result := generated.AlertRule{
 		Id:          rule.ID,
 		Name:        rule.Name,
@@ -251,7 +256,7 @@ func openAPIAlertRule(rule control.AlertRule, canManage bool) generated.AlertRul
 		EventType:   generated.AlertEventType(rule.EventType),
 		Severity:    generated.VulnerabilitySeverity(rule.Severity),
 		Conditions:  []generated.AlertCondition{},
-		Target:      alertTargetView(rule.Target, canManage),
+		Target:      access.target(rule.Target, &rule.ApplicationID),
 		CreatedAt:   rule.CreatedAt,
 		UpdatedAt:   rule.UpdatedAt,
 	}
@@ -282,7 +287,7 @@ func openAPIAlertRule(rule control.AlertRule, canManage bool) generated.AlertRul
 	return result
 }
 
-func openAPIAlertDelivery(delivery control.AlertDelivery, canManage bool) generated.AlertDelivery {
+func openAPIAlertDelivery(delivery control.AlertDelivery, access alertTargetAccess) generated.AlertDelivery {
 	result := generated.AlertDelivery{
 		Id:            delivery.ID,
 		AlertRuleName: delivery.AlertRuleName,
@@ -293,7 +298,7 @@ func openAPIAlertDelivery(delivery control.AlertDelivery, canManage bool) genera
 		EventType:     generated.AlertEventType(delivery.EventType),
 		Severity:      generated.VulnerabilitySeverity(delivery.Severity),
 		Status:        generated.AlertDeliveryStatus(delivery.Status),
-		Target:        alertTargetView(delivery.Target, canManage),
+		Target:        access.target(delivery.Target, delivery.RuleApplicationID),
 	}
 	if delivery.ApplicationID != "" {
 		result.ApplicationId = &delivery.ApplicationID
@@ -302,20 +307,52 @@ func openAPIAlertDelivery(delivery control.AlertDelivery, canManage bool) genera
 		result.AlertRuleId = &delivery.AlertRuleID
 	}
 	if delivery.LastError != "" {
-		result.LastError = &delivery.LastError
+		lastError := access.lastError(delivery.LastError, delivery.RuleApplicationID)
+		result.LastError = &lastError
 	}
 	return result
 }
 
-// alertTargetView is the target as the caller may see it: webhook URLs often
-// carry a secret in the path or query, so callers who cannot manage alert
-// rules get scheme://host/… only.
-func alertTargetView(target string, canManage bool) string {
-	if canManage {
+// alertTargetAccess is who is looking at alert rules and deliveries. Webhook
+// URLs often carry a secret in the path or query, so only a caller who may
+// manage alert rules and whose scope allows the rule's application sees one in
+// full; an organization-wide rule therefore needs unrestricted access. A
+// delivery follows the rule that owns it, even a deleted one.
+type alertTargetAccess struct {
+	canManage bool
+	scope     tenancy.Scope
+}
+
+func alertTargetAccessOf(ctx context.Context) alertTargetAccess {
+	return alertTargetAccess{canManage: userHasPermission(userFromContext(ctx), permissionManageAlertRules), scope: tenancy.FromContext(ctx)}
+}
+
+// full reports whether the caller sees the target of a rule of ruleApplicationID
+// ("" for an organization-wide rule); nil means the owner is unknown, and then
+// nobody does.
+func (a alertTargetAccess) full(ruleApplicationID *string) bool {
+	return a.canManage && ruleApplicationID != nil && a.scope.Allows(*ruleApplicationID)
+}
+
+// target is the target as the caller may see it: scheme://host/… when not in full.
+func (a alertTargetAccess) target(target string, ruleApplicationID *string) string {
+	if a.full(ruleApplicationID) {
 		return target
 	}
 	return redactWebhookTarget(target)
 }
+
+// lastError is a delivery's error as the caller may see it. Errors stored
+// before the worker stopped writing request URLs into them can carry a
+// target, so a caller who may not see the target gets every URL redacted.
+func (a alertTargetAccess) lastError(message string, ruleApplicationID *string) string {
+	if a.full(ruleApplicationID) {
+		return message
+	}
+	return urlInText.ReplaceAllStringFunc(message, redactWebhookTarget)
+}
+
+var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
 func redactWebhookTarget(target string) string {
 	parsed, err := url.Parse(target)

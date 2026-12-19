@@ -409,6 +409,13 @@ type AlertDelivery struct {
 	ClaimedBy     string     `json:"-"`
 	LeaseUntil    *time.Time `json:"-"`
 	NextAttemptAt *time.Time `json:"-"`
+	// DispatchingAt is when the claiming worker began the send; a delivery in
+	// flight under a live lease can no longer be cancelled.
+	DispatchingAt *time.Time `json:"-"`
+	// RuleApplicationID is the application of the rule that owns the delivery
+	// ("" for an organization-wide rule), kept for deleted rules too. Nil when
+	// the owner cannot be established; lists fill it, claims do not.
+	RuleApplicationID *string `json:"-"`
 }
 
 // AlertDeliveryQuery lists deliveries newest first. After, when set, resumes

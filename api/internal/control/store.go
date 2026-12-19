@@ -64,6 +64,11 @@ type Store interface {
 	DeleteAlertRule(ctx context.Context, actorID string, alertRuleID string) error
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
 	ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error)
+	// BeginAlertDispatch is the last step before a webhook is sent: it succeeds
+	// only for the current claim, under a live lease, on a delivery that is
+	// still queued and not yet dispatching, and then no cancellation can recall
+	// the send. Any other state is ErrLeaseLost and the worker must not send.
+	BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string) error
 	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)
