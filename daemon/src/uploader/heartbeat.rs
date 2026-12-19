@@ -212,8 +212,6 @@ impl ControlHeartbeatTask {
             backend_url: self.client.base_url().to_string(),
             app_id: self.cfg.app_id.clone(),
             environment_id: self.cfg.environment_id.clone(),
-            installed_policy_id: self.identity.policy_id.clone(),
-            installed_policy_version: self.identity.policy_version,
         };
         if let Err(err) = save_private_json(&self.identity_path, &persisted) {
             tracing::warn!(
@@ -343,21 +341,9 @@ impl ControlHeartbeatTask {
                     self.ensure_registered().await;
                     return;
                 }
-                let prev_policy = (
-                    self.identity.policy_id.clone(),
-                    self.identity.policy_version,
-                );
                 if self.controller.is_some() || reported.id.is_some() {
                     self.identity.policy_id = reported.id.clone();
                     self.identity.policy_version = reported.version;
-                }
-                if prev_policy
-                    != (
-                        self.identity.policy_id.clone(),
-                        self.identity.policy_version,
-                    )
-                {
-                    self.persist_identity();
                 }
                 self.status.update(|s| {
                     s.connected = true;
@@ -421,19 +407,18 @@ impl ControlHeartbeatTask {
         }
         match self.client.pull_policy(&self.identity.agent_id).await {
             Ok(document) => {
-                match self
-                    .installed
-                    .install(&controller, Some(document.text), assigned)
-                {
+                match self.installed.install(&controller, document, assigned) {
                     Ok(changed) => {
                         if changed {
                             tracing::info!("distributed updated policy to the control file");
                         }
                     }
-                    Err(err)
-                        if err
-                            .downcast_ref::<crate::control::ControlTooLarge>()
-                            .is_some() => {}
+                    Err(err) if err.is::<crate::control::ControlTooLarge>() => {}
+                    Err(err) if err.is::<crate::control::ControlNotDurable>() => tracing::warn!(
+                        %err,
+                        "installed the policy; a power loss can still bring the previous file \
+                         back, and the installed-policy record explains either"
+                    ),
                     Err(err) => tracing::warn!(%err, "failed to write policy to control file"),
                 }
                 false

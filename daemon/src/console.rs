@@ -630,6 +630,15 @@ fn render_metrics(status: &CloudStatus, control: &ControlStatus) -> String {
         "Detection events buffered awaiting upload.",
         status.pending as i64,
     );
+    gauge(
+        "ohmyrasp_events_held",
+        "Events found at start-up waiting for another deployment (or for none known), which this daemon does not upload.",
+        status
+            .held_events
+            .iter()
+            .map(|held| held.pending as i64)
+            .sum(),
+    );
 
     let mut counter = |name: &str, help: &str, value: u64| {
         let _ = writeln!(out, "# HELP {name} {help}");
@@ -895,6 +904,25 @@ mod tests {
         assert!(
             render_metrics(&status, &ControlStatus::default())
                 .contains("ohmyrasp_control_write_refused 0")
+        );
+        assert!(text.contains("ohmyrasp_events_held 0"));
+        let held = CloudStatus {
+            held_events: vec![
+                crate::deployment::HeldEvents {
+                    deployment: None,
+                    dir: "/b".into(),
+                    pending: 2,
+                },
+                crate::deployment::HeldEvents {
+                    deployment: None,
+                    dir: "/b/deployments/x".into(),
+                    pending: 5,
+                },
+            ],
+            ..status.clone()
+        };
+        assert!(
+            render_metrics(&held, &ControlStatus::default()).contains("ohmyrasp_events_held 7")
         );
         assert!(text.contains("# TYPE ohmyrasp_events_dropped_total counter"));
         assert!(text.contains("ohmyrasp_events_dropped_total 7"));

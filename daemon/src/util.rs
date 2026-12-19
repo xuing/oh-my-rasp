@@ -505,7 +505,8 @@ impl From<ReplaceError> for io::Error {
 /// Lets a test decide the fate of each durable write of one thread: made whole, refused while
 /// the process goes on, renamed into place with its directory sync failing, or never made
 /// because the process is gone (every write before the cut is on disk whole, none after it
-/// happened).
+/// happened). A test can also hold a write right after its rename, when the new file is
+/// visible and nothing else has happened yet.
 #[cfg(test)]
 pub(crate) mod crash {
     use std::cell::{Cell, RefCell};
@@ -525,9 +526,11 @@ pub(crate) mod crash {
     }
 
     type Plan = Box<dyn FnMut(&Path, usize) -> Fate>;
+    type Hook = Box<dyn FnMut(&Path)>;
 
     thread_local! {
         static PLAN: RefCell<Option<Plan>> = RefCell::new(None);
+        static AFTER_RENAME: RefCell<Option<Hook>> = RefCell::new(None);
         static MADE: Cell<usize> = const { Cell::new(0) };
         static GONE: Cell<bool> = const { Cell::new(false) };
         /// The write under way renames its file into place and then fails to sync.
@@ -559,6 +562,11 @@ pub(crate) mod crash {
                 });
             }
         }
+    }
+
+    /// Runs `hook` on this thread right after each durable write is renamed into place.
+    pub(crate) fn after_rename(hook: Option<impl FnMut(&Path) + 'static>) {
+        AFTER_RENAME.set(hook.map(|h| Box::new(h) as Hook));
     }
 
     /// The durable writes made (whole or not) on this thread since the last [`reset_count`].
@@ -594,7 +602,12 @@ pub(crate) mod crash {
         }
     }
 
-    pub(super) fn renamed(_path: &Path) -> io::Result<()> {
+    pub(super) fn renamed(path: &Path) -> io::Result<()> {
+        AFTER_RENAME.with_borrow_mut(|hook| {
+            if let Some(hook) = hook.as_mut() {
+                hook(path);
+            }
+        });
         if UNSYNCED.replace(false) {
             return Err(io::Error::other(
                 "injected failure syncing the directory after the rename",

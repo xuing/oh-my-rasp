@@ -79,7 +79,7 @@ When the agent and host daemon run together, they communicate solely through two
 
 A change to either format is made by regenerating those examples and reviewing the diff, as the [fixtures' README](../java-agent/contracts/agent-daemon/README.md) describes: the other side's tests then show what else has to change.
 
-When the cloud uplink is unreachable or disabled, `outbox.rs` persists detections immediately into bounded `0600` segmented WAL files (`<buffer.dir>/outbox/seg-*.ndjson`) with atomic ack checkpoints (`outbox.ack.json`) and a bounded `deadletter.ndjson` for permanently rejected payloads, while a separate HTTP shipper task drains batches without blocking tailing. If the daemon is absent, the agent continues protecting the JVM and appending to its local log.
+When the cloud uplink is unreachable or disabled, `outbox.rs` persists detections immediately into bounded `0600` segmented WAL files (`outbox/seg-*.ndjson` in the state directory of the deployment that received them, `<buffer.dir>/deployments/<key>/`) with atomic ack checkpoints (`outbox.ack.json`) and a bounded `deadletter.ndjson` for permanently rejected payloads, while a separate HTTP shipper task drains batches without blocking tailing. If the daemon is absent, the agent continues protecting the JVM and appending to its local log.
 
 ## Storage Boundaries
 

@@ -10,25 +10,19 @@ use serde::{Deserialize, Serialize};
 use crate::config::CloudConfig;
 use crate::util;
 
-/// Persisted agent identity written atomically (`0600`) to `<buffer_dir>/agent-identity.json` so
-/// restarts reuse the existing `agent_id`. The installed policy it also names is what daemons
-/// before the installation record kept: it vouches for a control file only while no record
-/// exists.
+/// Persisted agent identity written atomically (`0600`) to `agent-identity.json` in the
+/// deployment's directory ([`crate::deployment`]) so restarts reuse the existing `agent_id`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct PersistedIdentity {
     pub(crate) agent_id: String,
     pub(crate) backend_url: String,
     pub(crate) app_id: String,
     pub(crate) environment_id: String,
-    #[serde(default)]
-    pub(crate) installed_policy_id: Option<String>,
-    #[serde(default)]
-    pub(crate) installed_policy_version: i64,
 }
 
-/// Where the agent identity of a daemon with this buffer directory lives.
-pub(crate) fn identity_path(buffer_dir: &Path) -> PathBuf {
-    buffer_dir.join("agent-identity.json")
+/// Where the agent identity kept in `dir` lives.
+pub(crate) fn identity_path(dir: &Path) -> PathBuf {
+    dir.join("agent-identity.json")
 }
 
 /// More than any identity file the daemon writes; a bigger one is not its own.

@@ -364,6 +364,12 @@ function renderCloud(cloud, spool, control){
     ['dropped', '<span class="mono">'+fmt(cloud.dropped_total)+'</span>'],
     ['dead-lettered', '<span class="mono">'+fmt(cloud.dead_lettered_total)+'</span>'],
   ];
+  for(const held of (cloud.held_events || [])){
+    const d = held.deployment;
+    const owner = d ? d.app_id + ' / ' + d.environment_id + ' at ' + d.backend_url : 'no deployment known';
+    rows.push(['held (not uploaded)', '<span class="mono" style="color:var(--warn)">'+fmt(held.pending)
+      +' for '+esc(owner)+'</span>']);
+  }
   if(cloud.last_error) rows.push(['last error', '<span class="mono" style="color:var(--bad)">'+esc(cloud.last_error)+'</span>']);
   kv.innerHTML = rows.map(r => `<div class="kv"><span class="k">${r[0]}</span><span class="v">${r[1]}</span></div>`).join('');
 }

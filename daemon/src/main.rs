@@ -23,6 +23,7 @@ mod contract_tests;
 mod control;
 mod decision;
 mod declarative;
+mod deployment;
 mod identity_store;
 mod installed_policy;
 mod model;
@@ -32,6 +33,7 @@ mod tailer;
 mod uploader;
 mod util;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -41,7 +43,7 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use crate::cli::Cli;
 use crate::cloud::CloudClient;
-use crate::config::Config;
+use crate::config::{BufferConfig, Config};
 use crate::console::AppState;
 use crate::control::Controller;
 use crate::identity_store::{Deployment, identity_path};
@@ -77,11 +79,6 @@ async fn main() -> Result<()> {
         None => None,
     };
 
-    // Shared state (persist bounded 64-entry forwarded HookMiss dedup keys across restarts).
-    let store = Arc::new(EventStore::with_hook_miss_cache(
-        config.store.capacity,
-        config.buffer.dir.join("hook-misses.json"),
-    ));
     let default_mode = config.control.mode()?;
     let control_file_mode = config.control.effective_file_mode()?;
     let controller = Arc::new(Controller::load_or_init_with_mode(
@@ -132,20 +129,24 @@ async fn main() -> Result<()> {
         }
         None
     };
-    // Which policy the control file holds and whether this deployment installed it, settled
-    // before anything acts on the file or stamps an event.
-    let installed = Arc::new(match &client {
-        Some(client) => InstalledPolicy::recover(
-            &identity_path(&config.buffer.dir),
-            Deployment::of(client.base_url(), &config.cloud),
-            controller.snapshot().policy.as_deref(),
-            true,
-        ),
-        None => InstalledPolicy::standalone(),
-    });
-    // Restore any previously saved trusted cloud overlay before publishing the initial
-    // control projection so daemon restarts keep cloud semantic settings while offline.
-    restore_cloud_overlay(&decision_broker, &installed, &controller);
+    // Settled before anything acts on the control file or receives an event, and before the
+    // initial control projection is published, so that a restart keeps the cloud's semantic
+    // settings while offline.
+    let deployment = client
+        .as_ref()
+        .map(|client| Deployment::of(client.base_url(), &config.cloud));
+    let persisted = open_persisted(
+        &config.buffer,
+        deployment.as_ref(),
+        &controller,
+        &decision_broker,
+    )?;
+    let installed = persisted.installed.clone();
+    // Shared state (persist bounded 64-entry forwarded HookMiss dedup keys across restarts).
+    let store = Arc::new(EventStore::with_hook_miss_cache(
+        config.store.capacity,
+        persisted.dir.join("hook-misses.json"),
+    ));
     let decision_bootstrap_cleanup = if decision_broker.evaluate_endpoint().is_some()
         || decision_broker.evaluate_unix_socket().is_some()
     {
@@ -189,9 +190,10 @@ async fn main() -> Result<()> {
     );
 
     // Durable segmented WAL outbox (never deleted on startup).
-    let outbox = Arc::new(Outbox::open(&config.buffer)?);
+    let outbox = persisted.outbox.clone();
     let wal_notify = Arc::new(Notify::new());
     let cloud_status = CloudStatusHandle::with_outbox(config.cloud.enabled, outbox.clone());
+    cloud_status.update(|s| s.held_events = persisted.held.clone());
     // Single shared monotonic event sequence counter across spool ingestion AND async observe
     // so dashboard row keys and EventStore ordering never move backwards or collide.
     let shared_event_seq = Arc::new(std::sync::atomic::AtomicU64::new(1));
@@ -217,7 +219,7 @@ async fn main() -> Result<()> {
     // Tasks 2 & 3: HTTP Shipper + Control / Heartbeat.
     let cloud_joins = uploader::spawn_cloud_tasks(
         config.cloud.clone(),
-        config.buffer.dir.clone(),
+        identity_path(&persisted.dir),
         client,
         installed.clone(),
         Some(controller.clone()),
@@ -476,14 +478,59 @@ fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::Jo
     (tx, join)
 }
 
-/// Restores the decision-model overlay of the cloud policy saved in the control file, unless
-/// another deployment installed that policy: its settings are not this deployment's.
-fn restore_cloud_overlay(
-    broker: &decision::DecisionBroker,
-    installed: &InstalledPolicy,
+/// What the daemon keeps between runs for the deployment it is configured for.
+struct Persisted {
+    /// Where the outbox and the hook-miss reports are: the deployment's directory, or the top of
+    /// the buffer directory for a standalone daemon.
+    dir: PathBuf,
+    installed: Arc<InstalledPolicy>,
+    outbox: Arc<Outbox>,
+    /// The events waiting in outboxes this daemon does not upload from.
+    held: Vec<deployment::HeldEvents>,
+}
+
+/// Opens what the daemon keeps for `deployment` (none: it runs standalone) under `buffer`, and
+/// restores the decision-model overlay of the cloud policy in the control file unless another
+/// deployment installed that policy: its settings are not this deployment's.
+fn open_persisted(
+    buffer: &BufferConfig,
+    deployment: Option<&Deployment>,
     controller: &Controller,
-) {
-    broker.restore_saved_cloud_policy(installed.vouched(controller.snapshot().policy.as_deref()));
+    broker: &decision::DecisionBroker,
+) -> Result<Persisted> {
+    let control_policy = controller.snapshot().policy;
+    let (dir, installed) = match deployment {
+        Some(deployment) => {
+            let dir = deployment::open(&buffer.dir, deployment, control_policy.as_deref())?;
+            let record = installed_policy::record_path(&dir);
+            (
+                dir,
+                InstalledPolicy::recover(record, control_policy.as_deref()),
+            )
+        }
+        None => (buffer.dir.clone(), InstalledPolicy::standalone()),
+    };
+    broker.restore_saved_cloud_policy(installed.vouched(control_policy.as_deref()));
+    let outbox = Outbox::open(&BufferConfig {
+        dir: dir.clone(),
+        ..buffer.clone()
+    })?;
+    let held = deployment::held_events(&buffer.dir, &dir);
+    for held in &held {
+        tracing::warn!(
+            pending = held.pending,
+            dir = %held.dir.display(),
+            deployment = ?held.deployment,
+            "events this daemon does not upload are waiting: they go out from a daemon configured \
+             for the deployment that received them (none named: nothing says which)"
+        );
+    }
+    Ok(Persisted {
+        dir,
+        installed: Arc::new(installed),
+        outbox: Arc::new(outbox),
+        held,
+    })
 }
 
 /// Process one tailer batch: parse lines, stage detections and each *new*
@@ -1157,10 +1204,14 @@ mod tests {
 
     #[test]
     fn a_cloud_overlay_that_another_deployment_installed_is_not_restored() {
-        use crate::identity_store::PolicyRef;
+        use crate::identity_store::{PolicyDocument, PolicyRef};
 
         let dir = tempfile::tempdir().unwrap();
-        let identity_path = identity_path(dir.path());
+        let buffer = BufferConfig {
+            dir: dir.path().join("buffer"),
+            max_pending: 100,
+            max_pending_bytes: 1 << 20,
+        };
         let deployment = |app: &str| Deployment {
             backend_url: "http://cp".into(),
             app_id: app.into(),
@@ -1178,25 +1229,25 @@ mod tests {
             0o600,
         )
         .unwrap();
-        let ours = InstalledPolicy::recover(&identity_path, deployment("app_a"), None, true);
-        ours.install(&controller, Some(enabling), &PolicyRef::default())
-            .unwrap();
-
         let restart = |app: &str| {
             let broker = decision::DecisionBroker::disabled();
             broker.set_bound_addr("127.0.0.1:19801".parse().unwrap());
-            let installed = InstalledPolicy::recover(
-                &identity_path,
-                deployment(app),
-                controller.snapshot().policy.as_deref(),
-                true,
-            );
-            restore_cloud_overlay(&broker, &installed, &controller);
-            broker.agent_control()
+            let persisted =
+                open_persisted(&buffer, Some(&deployment(app)), &controller, &broker).unwrap();
+            (persisted, broker.agent_control())
         };
-        assert!(restart("app_a").expect("the overlay is restored").enabled);
+        let (ours, _) = restart("app_a");
+        ours.installed
+            .install(
+                &controller,
+                PolicyDocument::parse(enabling).unwrap(),
+                &PolicyRef::default(),
+            )
+            .unwrap();
+
+        assert!(restart("app_a").1.expect("the overlay is restored").enabled);
         assert_eq!(
-            restart("app_b"),
+            restart("app_b").1,
             None,
             "another deployment's settings must not shape this one"
         );

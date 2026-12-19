@@ -860,6 +860,37 @@ fn parse_segment_id(file_name: &str) -> Option<u64> {
         .and_then(|digits| digits.parse::<u64>().ok())
 }
 
+/// The records waiting to be uploaded from the outbox under `buffer_dir` (and in the
+/// `outbox.ndjson` of a daemon from before segments), counted without opening it: opening
+/// repairs and migrates it, which is for the daemon that uploads from it.
+pub fn pending_records(buffer_dir: &Path) -> Result<usize> {
+    let wal_dir = buffer_dir.join("outbox");
+    let mut pending = 0;
+    if std::fs::symlink_metadata(&wal_dir).is_ok_and(|meta| meta.is_dir()) {
+        let ack = load_ack(&wal_dir.join("outbox.ack.json"))?;
+        for segment in list_segments(&wal_dir)? {
+            let start = match ack {
+                Some(ack) if segment < ack.segment => continue,
+                Some(ack) if segment == ack.segment => ack.offset,
+                _ => 0,
+            };
+            pending += count_unacked_from(&segment_path(&wal_dir, segment), start)?.0;
+        }
+    }
+    match util::read_to_string_nofollow(&buffer_dir.join("outbox.ndjson")) {
+        Ok(text) => {
+            pending += text
+                .lines()
+                .filter_map(|line| AgentEvent::parse_line(0, String::new(), line))
+                .filter(AgentEvent::is_detection)
+                .count();
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err).context("reading outbox.ndjson"),
+    }
+    Ok(pending)
+}
+
 fn list_segments(wal_dir: &Path) -> Result<Vec<u64>> {
     let mut ids = Vec::new();
     for entry in std::fs::read_dir(wal_dir)
