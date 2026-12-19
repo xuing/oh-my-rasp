@@ -12,25 +12,13 @@ import (
 )
 
 func (s *Store) ListPolicies(ctx context.Context) ([]control.PolicySet, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	ids, err := queryStrings(ctx, s.db, `
 		SELECT id
 		FROM policies
 		WHERE organization_id = $1
 		ORDER BY name
 	`, s.organizationID)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	policies := make([]control.PolicySet, 0, len(ids))

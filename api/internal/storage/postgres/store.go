@@ -404,3 +404,21 @@ func mapConstraintError(err error) error {
 func rollback(tx *sql.Tx) {
 	_ = tx.Rollback()
 }
+
+// queryStrings returns the single text column of every row query selects.
+func queryStrings(ctx context.Context, q queryer, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var values []string
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}

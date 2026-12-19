@@ -473,3 +473,32 @@ func TestPostgresCleanupKeepsTombstonesWithARetractionOwed(t *testing.T) {
 		t.Fatal("expected the tombstone to go once its retraction ended")
 	}
 }
+
+// Cleanup that reaches an event while a purge of it is still uncommitted waits
+// for the purge and then sees the retraction it committed: the tombstone stays.
+func TestPostgresCleanupWaitingBehindAPurgeKeepsItsTombstone(t *testing.T) {
+	ctx := t.Context()
+	r := openEventReplicas(t)
+	ids := r.recycled(t, 3)
+	purging := beginEventLockHolder(t, r.plain.db)
+	if purged, _, err := r.plain.markEventsPurged(ctx, purging.tx, ids[1:2], time.Now()); err != nil || len(purged) != 1 {
+		t.Fatalf("purge: %v (%v)", purged, err)
+	}
+	cleaner := r.named(t, "cleaner", false)
+	var report control.MaintenanceCleanupReport
+	cleanup := inBackground(func() (err error) {
+		report, err = cleaner.MaintenanceCleanup(ctx, r.adminID, control.MaintenanceCleanupRequest{Before: time.Now().Add(time.Hour), IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"})
+		return err
+	})
+	awaitWaiting(t, r.plain.db, purging.pid, []string{"cleaner"}, cleanup)
+	purging.commit(t)
+	if err := cleanup.wait(t); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if !r.eventExists(t, ids[1]) || r.eventExists(t, ids[0]) || r.eventExists(t, ids[2]) {
+		t.Fatalf("expected only the tombstone the purge committed to stay: %v", []bool{r.eventExists(t, ids[0]), r.eventExists(t, ids[1]), r.eventExists(t, ids[2])})
+	}
+	if report.Counts["events"] != 2 {
+		t.Fatalf("expected the report to count the two events removed, got %d", report.Counts["events"])
+	}
+}
