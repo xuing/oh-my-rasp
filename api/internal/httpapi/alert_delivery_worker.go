@@ -15,8 +15,9 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// alertDispatchMargin is how much longer than one request a send's lease
-// lasts, for the store to record the outcome before the lease runs out.
+// alertDispatchMargin is how long the store may take to answer the worker
+// before a request starts, and again to record its outcome after it ends: a
+// send reserves its delivery for one request and two margins.
 const alertDispatchMargin = 5 * time.Second
 
 // alertDeliveryDefaults are the options a worker takes where it is given none.
@@ -44,6 +45,9 @@ type AlertDeliveryWorkerOptions struct {
 	AllowPrivateTargets bool
 	// DialContext overrides the transport dialer when non-nil (for tests).
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Now is the clock the worker times its sends by, time.Now when nil (tests
+	// share the store's).
+	Now func() time.Time
 }
 
 type AlertDeliveryWorker struct {
@@ -89,8 +93,8 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 			*duration.value = duration.defaultsValue
 		}
 	}
-	if opts.RequestTimeout > math.MaxInt64-alertDispatchMargin {
-		return nil, fmt.Errorf("the alert delivery request timeout (%s) is too long to add the %s margin to", opts.RequestTimeout, alertDispatchMargin)
+	if opts.RequestTimeout > math.MaxInt64-2*alertDispatchMargin {
+		return nil, fmt.Errorf("the alert delivery request timeout (%s) is too long to add two %s margins to", opts.RequestTimeout, alertDispatchMargin)
 	}
 	if opts.RequestTimeout >= opts.LeaseTTL {
 		return nil, fmt.Errorf("the alert delivery request timeout (%s) must be shorter than the lease (%s)", opts.RequestTimeout, opts.LeaseTTL)
@@ -107,6 +111,9 @@ func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts Alert
 	}
 	if strings.TrimSpace(opts.WorkerID) == "" {
 		opts.WorkerID = defaultWorkerID("alert")
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
 	}
 	return &AlertDeliveryWorker{
 		webhookSender: newWebhookSender(opts),
@@ -138,17 +145,33 @@ func (w *AlertDeliveryWorker) ProcessOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	processed := 0
+	reservation := w.opts.RequestTimeout + 2*alertDispatchMargin
 	for _, delivery := range deliveries {
+		// The store reserves the delivery from a moment after this one, so on
+		// this worker's clock the reservation lasts at least until
+		// reservedUntil, however long the store takes to answer.
+		reservedUntil := w.opts.Now().Add(reservation)
 		// The delivery may have been cancelled or reclaimed since the claim; only
 		// the store knows, and it refuses from here on to cancel what we send.
-		if err := w.store.BeginAlertDispatch(ctx, claimToken, delivery.ID, w.opts.RequestTimeout+alertDispatchMargin); err != nil {
+		if err := w.store.BeginAlertDispatch(ctx, claimToken, delivery.ID, reservation); err != nil {
 			if errors.Is(err, control.ErrLeaseLost) {
 				w.logger.Info("alert delivery was cancelled or reclaimed before it was sent", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
 				continue
 			}
 			return processed, err
 		}
-		status, lastError, retryAfter := w.deliver(ctx, delivery)
+		// The request has to end, and its outcome be recorded, before the
+		// reservation does, or another worker may send the delivery too. One
+		// that cannot have its whole timeout is not started: the reservation
+		// runs out unused and the delivery is claimed and sent again.
+		sendFor := reservedUntil.Sub(w.opts.Now()) - alertDispatchMargin
+		if sendFor < w.opts.RequestTimeout {
+			w.logger.Warn("alert delivery was not sent: the store answered too late for the request to fit its reservation", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
+			continue
+		}
+		sendCtx, cancel := context.WithTimeout(ctx, sendFor)
+		status, lastError, retryAfter := w.deliver(sendCtx, delivery)
+		cancel()
 		if _, err := w.store.CompleteAlertDelivery(ctx, claimToken, delivery.ID, status, lastError, retryAfter); err != nil {
 			if errors.Is(err, control.ErrLeaseLost) {
 				w.logger.Warn("alert delivery lease lost before completion", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)

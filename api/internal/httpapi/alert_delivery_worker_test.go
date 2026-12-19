@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -647,6 +648,109 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	if delivery.Status != "delivered" || delivery.Attempts != 1 || delivery.LastError != "" {
 		t.Fatalf("expected worker B's delivered status preserved, got %#v", delivery)
 	}
+}
+
+// A worker begins a send and the store's answer reaches it late. The store
+// reserved the delivery from no earlier than the worker's call, so the worker
+// starts the request only if its whole timeout, and the margin to record the
+// outcome, still fit in that reservation: answered one margin late it sends,
+// a microsecond later it sends nothing, and after another worker reclaimed
+// and sent the delivery meanwhile it sends nothing either.
+func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.T) {
+	const requestTimeout, lease = time.Second, time.Minute
+	for name, tc := range map[string]struct {
+		late      time.Duration
+		reclaimed bool
+		sends     bool
+	}{
+		"one margin late":                   {alertDispatchMargin, false, true},
+		"a microsecond more":                {alertDispatchMargin + time.Microsecond, false, false},
+		"after another worker reclaimed it": {lease + time.Second, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			currentTime := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+			now := func() time.Time {
+				mu.Lock()
+				defer mu.Unlock()
+				return currentTime
+			}
+			store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{ApplicationID: "app_default"})
+			var sent []string
+			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&payload)
+				mu.Lock()
+				sent = append(sent, payload["id"].(string))
+				mu.Unlock()
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			defer webhook.Close()
+			ctx := context.Background()
+			rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{Name: "Late", Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "m"}); err != nil {
+				t.Fatal(err)
+			}
+			options := func(id string) AlertDeliveryWorkerOptions {
+				return AlertDeliveryWorkerOptions{WorkerID: id, RequestTimeout: requestTimeout, LeaseTTL: lease, AllowPrivateTargets: true, Now: now}
+			}
+			late := &lateDispatch{Store: store, then: func() {
+				mu.Lock()
+				currentTime = currentTime.Add(tc.late)
+				mu.Unlock()
+				if tc.reclaimed {
+					if n, err := newTestAlertWorker(t, store, options("worker-b")).ProcessOnce(ctx); err != nil || n != 1 {
+						t.Errorf("worker-b reclaims and sends the delivery: %d %v", n, err)
+					}
+				}
+			}}
+
+			processed, err := newTestAlertWorker(t, late, options("worker-a")).ProcessOnce(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := requestTimeout + 2*alertDispatchMargin; late.sendWithin != want {
+				t.Errorf("the worker reserves one request and two margins, %s, got %s", want, late.sendWithin)
+			}
+			deliveries, err := store.ListAlertDeliveries(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			delivery := alertDeliveryForRule(t, deliveries, rule.ID)
+			wantSent := []string{}
+			if tc.sends || tc.reclaimed {
+				wantSent = []string{delivery.ID}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if fmt.Sprint(sent) != fmt.Sprint(wantSent) || (processed == 1) != tc.sends {
+				t.Fatalf("worker-a sends: %v; the webhook received %v, want %v; worker-a processed %d", tc.sends, sent, wantSent, processed)
+			}
+			if tc.reclaimed && (delivery.Status != "delivered" || delivery.Attempts != 1) {
+				t.Fatalf("worker-b's send is the one recorded: %#v", delivery)
+			}
+		})
+	}
+}
+
+// lateDispatch is a store whose successful dispatch answers the worker only
+// once then has run, and which records the reservation the worker asked for.
+type lateDispatch struct {
+	control.Store
+	then       func()
+	sendWithin time.Duration
+}
+
+func (s *lateDispatch) BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string, sendWithin time.Duration) error {
+	s.sendWithin = sendWithin
+	err := s.Store.BeginAlertDispatch(ctx, workerID, deliveryID, sendWithin)
+	if err == nil {
+		s.then()
+	}
+	return err
 }
 
 func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
