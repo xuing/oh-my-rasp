@@ -564,6 +564,20 @@ func (panickingSignIn) Login(context.Context, string, string) (control.Session, 
 	panic("the store broke")
 }
 
+// The costliest body any operation takes, chunked to its whole budget, is
+// charged less than the room, so every request the contract allows is
+// admitted once the room is free, and none waits for room that cannot come.
+func TestTheCostliestBodyFitsTheRoom(t *testing.T) {
+	for name, op := range operations {
+		if op.body == (bodyBudget{}) {
+			continue
+		}
+		if cost := charge(op.body.bytes, int64(op.body.values)); cost > admissionPool {
+			t.Errorf("%s: its costliest body is charged %d bytes, more than the room of %d", name, cost, admissionPool)
+		}
+	}
+}
+
 // Request bodies wait for room among the bodies the server holds, each
 // charged for its declared length or, chunked, for its operation's whole
 // budget (8 KiB and 128 values to sign in). One that finds no room within
