@@ -1132,6 +1132,12 @@ async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale
         store: store.clone(),
         wal_notify: notify.clone(),
         next_seq: Arc::new(AtomicU64::new(100)),
+        installed: Arc::new(crate::installed_policy::InstalledPolicy::standalone_under(
+            crate::identity_store::PolicyRef {
+                id: Some("pol_a".into()),
+                version: 4,
+            },
+        )),
     });
 
     let app = evaluate_router(broker.clone());
@@ -1273,6 +1279,14 @@ async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale
         observe_client_event_id("host-a", "obs_1234567890abcdef")
     );
     assert_eq!(wal_items[0].record.raw["action"], "log");
+    // Recorded under the policy installed at the time, whatever is installed when it ships.
+    assert_eq!(
+        wal_items[0].record.policy,
+        Some(crate::identity_store::PolicyRef {
+            id: Some("pol_a".into()),
+            version: 4,
+        })
+    );
     assert_eq!(wal_items[0].record.raw["latency_us"], 0);
     assert!(wal_items[0].record.raw["details"]["scoring_latency_ms"].is_string());
     assert_eq!(

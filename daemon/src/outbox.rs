@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::BufferConfig;
+use crate::identity_store::PolicyRef;
 use crate::model::AgentEvent;
 use crate::util::{self, now_rfc3339};
 
@@ -43,6 +44,12 @@ pub struct WalRecord {
     pub client_event_id: String,
     pub received_at: String,
     pub raw: Value,
+    /// The policy installed in the control file when the daemon received the event, and so the
+    /// one the event is uploaded under whatever is installed by then. A record without it (one
+    /// written before the daemon kept it, or received with no policy installed) is uploaded
+    /// with no policy attribution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<PolicyRef>,
 }
 
 /// Persisted read checkpoint in `outbox/outbox.ack.json`.
@@ -489,6 +496,7 @@ impl Outbox {
                             client_event_id: format!("corrupt_{seg_id}_{cursor_offset}"),
                             received_at: now_rfc3339(),
                             raw: json!({ "corrupt_wal_line": trimmed }),
+                            policy: None,
                         };
                         if !inner.dead_lettered_acks.contains(&next_ack)
                             && inner
@@ -596,6 +604,7 @@ impl Outbox {
                     client_event_id: client_event_id("legacy", 0, 0, idx as u64),
                     received_at: event.received_at,
                     raw: event.raw,
+                    policy: None,
                 });
             }
         }
@@ -1029,6 +1038,7 @@ mod tests {
                 "action": "block",
                 "seq": seq,
             }),
+            policy: None,
         }
     }
 
@@ -1041,6 +1051,54 @@ mod tests {
         assert_ne!(id1, id3);
         assert!(id1.starts_with("evt_"));
         assert_eq!(id1.len(), 28, "evt_ + 24 hex chars: {id1}");
+    }
+
+    #[test]
+    fn a_record_keeps_the_policy_it_was_received_under_and_an_older_record_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let under_a = WalRecord {
+            policy: Some(PolicyRef {
+                id: Some("pol_a".into()),
+                version: 4,
+            }),
+            ..wal_record(1)
+        };
+        {
+            let ob = Outbox::open(&cfg).unwrap();
+            ob.append_batch(&[under_a.clone(), wal_record(2)]).unwrap();
+        }
+        // A record written before the daemon kept the policy: no such member on the line.
+        let segment = std::fs::read_dir(dir.path().join("outbox"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "ndjson"))
+            .unwrap();
+        let mut lines: Vec<String> = std::fs::read_to_string(&segment)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert!(lines[0].contains("\"policy\""), "{}", lines[0]);
+        assert!(!lines[1].contains("policy"), "{}", lines[1]);
+        lines.push(
+            json!({ "client_event_id": "evt_legacy", "received_at": "2026-06-06T00:00:00Z", "raw": {"seq": 3} })
+                .to_string(),
+        );
+        std::fs::write(&segment, lines.join("\n") + "\n").unwrap();
+
+        let ob = Outbox::open(&cfg).unwrap();
+        let read: Vec<_> = ob
+            .peek_batch(10)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.record.policy)
+            .collect();
+        assert_eq!(read, vec![under_a.policy, None, None]);
     }
 
     #[test]

@@ -17,11 +17,15 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::{BatchMock, fleet_controller, installed_for, mock_batch_control_plane, policy_doc};
+use super::{
+    BatchMock, fleet_controller, installed_for, make_harness, mock_batch_control_plane, policy_doc,
+    wal_event,
+};
 use crate::cloud::CloudClient;
 use crate::config::CloudConfig;
 use crate::control::Controller;
 use crate::identity_store::{DocumentPolicy, PolicyRef, document_policy};
+use crate::installed_policy::InstalledPolicy;
 use crate::model::CloudIdentity;
 use crate::uploader::heartbeat::ControlHeartbeatTask;
 use crate::uploader::{CloudStatusHandle, ReregisterSignal};
@@ -332,4 +336,86 @@ async fn the_files_that_vouch_for_the_policy_are_trusted_only_when_private() {
         .await;
         assert_eq!(after, None, "identity file alone, mode {mode:o}");
     }
+}
+
+/// Receives one detection under whatever policy is installed now, as the tailer does.
+fn receive(outbox: &crate::outbox::Outbox, installed: &InstalledPolicy, offset: u64) {
+    let store = crate::store::EventStore::new(10);
+    let notify = tokio::sync::Notify::new();
+    let seq = std::sync::atomic::AtomicU64::new(1);
+    let line = crate::tailer::TailLine {
+        dev: 1,
+        ino: 2,
+        line_offset: offset,
+        text: json!({
+            "hook": "sql",
+            "algorithm": "sqli",
+            "action": "block",
+            "confidence": 95,
+            "message": format!("event-{offset}"),
+        })
+        .to_string(),
+    };
+    assert!(crate::ingest_tail_lines(
+        &[line],
+        "host",
+        &seq,
+        &store,
+        outbox,
+        &notify,
+        installed,
+        None,
+    ));
+}
+
+fn uploaded_policies(cloud: &Cloud) -> Vec<(String, Option<String>, Option<i64>)> {
+    let m = cloud.mock.lock().unwrap();
+    m.batch_requests
+        .iter()
+        .flat_map(|b| b["events"].as_array().unwrap().iter())
+        .map(|e| {
+            (
+                e["message"].as_str().unwrap().to_string(),
+                e["policy_id"].as_str().map(str::to_string),
+                e["policy_version"].as_i64(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_event_keeps_the_policy_it_was_received_under_across_a_restart_that_installs_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = Cloud::new("app").await;
+    cloud.serve_once(&[policy_doc("pol_a", 1)]);
+
+    // Received under A, then the daemon stops before it uploads anything.
+    {
+        let (mut control, _shipper, outbox, _status) =
+            make_harness(dir.path(), cloud.addr, Some(fleet_controller(dir.path())));
+        control.ensure_registered().await;
+        assert_eq!(reported(&control.identity), named("pol_a", 1));
+        receive(&outbox, &control.installed, 0);
+        // A record written before the daemon attributed events: no policy is known for it.
+        outbox.append_batch(&[wal_event(9, "legacy")]).unwrap();
+    }
+
+    // The restart installs B before anything is shipped.
+    cloud.serve_once(&[policy_doc("pol_b", 2)]);
+    let (mut control, mut shipper, outbox, _status) =
+        make_harness(dir.path(), cloud.addr, Some(fleet_controller(dir.path())));
+    control.ensure_registered().await;
+    assert_eq!(reported(&control.identity), named("pol_b", 2));
+    receive(&outbox, &control.installed, 100);
+    let ident = control.identity.clone();
+    let _ = shipper.flush_once(&ident).await;
+
+    assert_eq!(
+        uploaded_policies(&cloud),
+        vec![
+            ("event-0".to_string(), Some("pol_a".to_string()), Some(1)),
+            ("legacy".to_string(), None, None),
+            ("event-100".to_string(), Some("pol_b".to_string()), Some(2)),
+        ]
+    );
 }

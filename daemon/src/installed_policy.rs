@@ -167,6 +167,14 @@ impl InstalledPolicy {
         }
     }
 
+    /// A standalone handle that says `policy` is installed, for the tests of what stamps it.
+    #[cfg(test)]
+    pub(crate) fn standalone_under(policy: PolicyRef) -> Self {
+        let handle = Self::standalone();
+        *handle.current.write().expect("installed policy lock") = Some(policy);
+        handle
+    }
+
     /// Reads what an earlier run left: the record next to `identity_path` and the agent identity
     /// at it, set against the policy text now in the control file. A start that finds the
     /// install of the last run complete in the control file but not in the record finishes the

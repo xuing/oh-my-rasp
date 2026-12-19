@@ -15,6 +15,14 @@ use crate::outbox::{WalRecord, client_event_id};
 use axum::http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
+/// A record the daemon received while `installed` held the policy it holds now.
+fn wal_event_under(installed: &InstalledPolicy, seq: u64, tag: &str) -> WalRecord {
+    WalRecord {
+        policy: installed.current(),
+        ..wal_event(seq, tag)
+    }
+}
+
 /// What `main` makes of the buffer directory and the control file at start-up.
 fn installed_for(
     identity_path: &Path,
@@ -48,6 +56,7 @@ fn wal_event(seq: u64, tag: &str) -> WalRecord {
             "message": tag,
             "seq": seq,
         }),
+        policy: None,
     }
 }
 
@@ -313,7 +322,9 @@ async fn a_refused_policy_is_not_reported_as_the_active_version() {
     assert_eq!(status.snapshot().policy_id.as_deref(), Some("p1"));
     assert!(controller.policy_refused());
 
-    outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+    outbox
+        .append_batch(&[wal_event_under(&control.installed, 1, "ev1")])
+        .unwrap();
     let ident = control.identity.clone();
     let _ = shipper.flush_once(&ident).await;
     let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
@@ -355,7 +366,9 @@ async fn a_failed_policy_pull_after_a_new_assignment_still_reports_the_installed
     assert_eq!(status.snapshot().policy_version, 1);
     assert_eq!(status.snapshot().policy_id.as_deref(), Some("p1"));
 
-    outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+    outbox
+        .append_batch(&[wal_event_under(&control.installed, 1, "ev1")])
+        .unwrap();
     let ident = control.identity.clone();
     let _ = shipper.flush_once(&ident).await;
     let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
@@ -395,7 +408,9 @@ async fn a_console_write_clearing_a_refusal_does_not_make_the_refused_version_ac
     mock.lock().unwrap().fail_policy = true;
     control.heartbeat().await;
     assert_eq!(status.snapshot().policy_version, 1);
-    outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+    outbox
+        .append_batch(&[wal_event_under(&control.installed, 1, "ev1")])
+        .unwrap();
     let ident = control.identity.clone();
     let _ = shipper.flush_once(&ident).await;
     let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
@@ -1872,6 +1887,7 @@ async fn batch_fallback_on_404_and_405_routes_to_single_event_and_preserves_dead
                 "class": "org.example.Jdbc",
                 "reason": "no_agent_call",
             }),
+            policy: None,
         };
         outbox
             .append_batch(&[wal_event(1, "ok-attack"), wal_event(2, "bad-422"), hm])
@@ -2087,6 +2103,7 @@ async fn hook_miss_uploads_via_batch_as_error_diagnostic_never_attack() {
             "looked_for": ["prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;"],
             "found": ["prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;"]
         }),
+        policy: None,
     };
     let backport_hm = WalRecord {
         client_event_id: client_event_id("host-1", 1, 2, 20),
@@ -2099,6 +2116,7 @@ async fn hook_miss_uploads_via_batch_as_error_diagnostic_never_attack() {
             "reason": "transform_failed",
             "exception": "IllegalStateException"
         }),
+        policy: None,
     };
     outbox.append_batch(&[primary_hm, backport_hm]).unwrap();
 

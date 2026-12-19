@@ -203,6 +203,7 @@ async fn main() -> Result<()> {
         store: store.clone(),
         wal_notify: wal_notify.clone(),
         next_seq: shared_event_seq.clone(),
+        installed: installed.clone(),
     });
 
     // Two-phase shutdown fan-out:
@@ -239,6 +240,7 @@ async fn main() -> Result<()> {
     let notify_for_tail = wal_notify.clone();
     let hostname = config.cloud.hostname.clone();
     let seq_for_tail = shared_event_seq.clone();
+    let installed_for_tail = installed.clone();
     let spool_cfg = config.spool.clone();
     let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
     let tail_shutdown = ingest_shutdown_rx.clone();
@@ -252,6 +254,7 @@ async fn main() -> Result<()> {
                 &store_for_tail,
                 &outbox_for_tail,
                 &notify_for_tail,
+                &installed_for_tail,
                 Some(&diag_tx),
             )
         })
@@ -488,6 +491,7 @@ fn restore_cloud_overlay(
 /// mutating [`EventStore`], commit to WAL, update local state, and notify the
 /// HTTP shipper. Returns `false` if WAL persistence fails so the tailer defers
 /// `spool.cursor.json` and retries cleanly.
+#[allow(clippy::too_many_arguments)]
 fn ingest_tail_lines(
     lines: &[tailer::TailLine],
     hostname: &str,
@@ -495,9 +499,13 @@ fn ingest_tail_lines(
     store: &EventStore,
     outbox: &Outbox,
     wal_notify: &Notify,
+    installed: &InstalledPolicy,
     diag_tx: Option<&mpsc::Sender<DiagnosticNotice>>,
 ) -> bool {
     let received_at = now_rfc3339();
+    // The policy these events are received under stays with them in the WAL, however long they
+    // wait there and whatever is installed when they are uploaded.
+    let policy = installed.current();
     let mut parsed = Vec::with_capacity(lines.len());
     let mut wal_batch = Vec::new();
     let mut batch_new_misses: Vec<HookMiss> = Vec::new();
@@ -514,6 +522,7 @@ fn ingest_tail_lines(
                         ),
                         received_at: event.received_at.clone(),
                         raw: event.raw.clone(),
+                        policy: policy.clone(),
                     });
                 }
                 EventClass::Diagnostic => {
@@ -530,6 +539,7 @@ fn ingest_tail_lines(
                             ),
                             received_at: event.received_at.clone(),
                             raw: event.raw.clone(),
+                            policy: policy.clone(),
                         });
                     }
                 }
@@ -835,6 +845,7 @@ mod tests {
                             ),
                             received_at: ev.received_at,
                             raw: ev.raw,
+                            policy: None,
                         })
                     })
                     .collect();
@@ -935,7 +946,14 @@ mod tests {
         ];
 
         assert!(ingest_tail_lines(
-            &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
 
         // 1 detection + 2 distinct new HookMiss = 3 WAL records.
@@ -956,7 +974,14 @@ mod tests {
             r#"{"kind":"diagnostic","diagnostic":"hook_miss","unit":"U1","class":"a.C1","reason":"no_agent_call","code_source":"x.jar"}"#.into(),
         )];
         assert!(ingest_tail_lines(
-            &dup_batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &dup_batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
         assert_eq!(outbox.stats().pending, 3);
 
@@ -972,7 +997,14 @@ mod tests {
             })
             .collect();
         assert!(ingest_tail_lines(
-            &many, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &many,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
         assert_eq!(store.stats().hook_misses.len(), 64);
         assert_eq!(
@@ -1017,7 +1049,14 @@ mod tests {
         ];
 
         assert!(ingest_tail_lines(
-            &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
 
         // Only the 1 detection enters the WAL outbox (never rule_timing or hook_latency).
@@ -1060,7 +1099,14 @@ mod tests {
             let next_seq = std::sync::atomic::AtomicU64::new(1);
             let batch = vec![mk_line(0, "a.One"), mk_line(200, "a.Two")];
             assert!(ingest_tail_lines(
-                &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+                &batch,
+                "host-1",
+                &next_seq,
+                &store,
+                &outbox,
+                &notify,
+                &InstalledPolicy::standalone(),
+                None,
             ));
             assert_eq!(outbox.stats().pending, 2);
             // Simulate uploading & acking both before restart.
@@ -1089,7 +1135,14 @@ mod tests {
                 mk_line(800, "a.Three"),
             ];
             assert!(ingest_tail_lines(
-                &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+                &batch,
+                "host-1",
+                &next_seq,
+                &store,
+                &outbox,
+                &notify,
+                &InstalledPolicy::standalone(),
+                None,
             ));
             assert_eq!(
                 outbox.stats().pending,

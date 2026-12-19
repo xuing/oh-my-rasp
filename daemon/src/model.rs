@@ -45,6 +45,8 @@
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::identity_store::PolicyRef;
+
 /// What a line is, as far as the daemon is concerned. Only a [`Detection`](Self::Detection) is
 /// recorded as an attack and offered to the uploader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -452,19 +454,22 @@ impl AgentEvent {
     ///   `algorithm: "hook_miss"` (never `type: "attack"`).
     /// - All other event classes (`Telemetry`, `Lifecycle`, `Ignored`, and
     ///   `hook_miss_suppressed`) return `None` and are never uploaded via `/events/batch`.
+    ///
+    /// `policy` is the policy the event is reported under: the one installed when it was
+    /// received, which is not necessarily the one installed now.
     pub fn to_cloud_batch_item(
         &self,
-        ident: &CloudIdentity,
+        policy: Option<&PolicyRef>,
         client_event_id: &str,
     ) -> Option<BatchEventItem> {
         let trimmed_id = client_event_id.trim();
         let client_event_id =
             (!trimmed_id.is_empty()).then(|| truncate_to(trimmed_id, MAX_CLIENT_EVENT_ID_CHARS));
-        let (policy_id, policy_version) = match &ident.policy_id {
-            Some(pid) if !pid.is_empty() => (
-                Some(pid.clone()),
-                (ident.policy_version > 0).then_some(ident.policy_version),
-            ),
+        let (policy_id, policy_version) = match policy {
+            Some(PolicyRef {
+                id: Some(pid),
+                version,
+            }) if !pid.is_empty() => (Some(pid.clone()), (*version > 0).then_some(*version)),
             _ => (None, None),
         };
         let occurred_at = if self.timestamp.is_empty() {
@@ -1092,13 +1097,17 @@ mod tests {
             policy_id: Some("pol1".into()),
             policy_version: 3,
         };
+        let policy = PolicyRef {
+            id: Some("pol1".into()),
+            version: 3,
+        };
 
         // 1. Detection -> type "attack", and single-event conversion matches to_cloud_attack_with_id.
         let det = parse(
             r#"{"timestamp":"2026-06-06T12:00:00Z","hook":"sql","algorithm":"sqli","action":"block","confidence":92,"message":"sqli","latency_us":17,"details":{"q":"1=1"},"request":{"method":"GET","uri":"/x","query":"a=1"}}"#,
         );
         let item = det
-            .to_cloud_batch_item(&ident, "evt_123")
+            .to_cloud_batch_item(Some(&policy), "evt_123")
             .expect("detection batch item");
         assert_eq!(item.event_type, "attack");
         assert_eq!(item.client_event_id.as_deref(), Some("evt_123"));
@@ -1117,7 +1126,7 @@ mod tests {
         ] {
             let ev = parse(line);
             let item = ev
-                .to_cloud_batch_item(&ident, "evt_hm")
+                .to_cloud_batch_item(Some(&policy), "evt_hm")
                 .expect("hook_miss batch item");
             assert_eq!(item.event_type, "error");
             assert_ne!(item.event_type, "attack");
@@ -1137,7 +1146,7 @@ mod tests {
         ] {
             let ev = parse(non_batch);
             assert!(
-                ev.to_cloud_batch_item(&ident, "evt_skip").is_none(),
+                ev.to_cloud_batch_item(Some(&policy), "evt_skip").is_none(),
                 "{non_batch} must not produce a batch item"
             );
         }
@@ -1163,10 +1172,7 @@ mod tests {
         let ev = parse(rt_line);
         assert_eq!(ev.class(), EventClass::Telemetry);
         assert!(!ev.is_detection());
-        assert!(
-            ev.to_cloud_batch_item(&CloudIdentity::default(), "evt_rt")
-                .is_none()
-        );
+        assert!(ev.to_cloud_batch_item(None, "evt_rt").is_none());
 
         let batch = ev.rule_timing().expect("parsed rule_timing batch");
         assert_eq!(batch.window_ms, 30_000);
