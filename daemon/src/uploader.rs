@@ -113,18 +113,6 @@ pub struct CloudStatusHandle {
 }
 
 impl CloudStatusHandle {
-    #[cfg(test)]
-    pub fn new(enabled: bool) -> Self {
-        let status = CloudStatus {
-            enabled,
-            ..Default::default()
-        };
-        Self {
-            inner: Arc::new(Mutex::new(status)),
-            outbox: None,
-        }
-    }
-
     pub fn with_outbox(enabled: bool, outbox: Arc<Outbox>) -> Self {
         let status = CloudStatus {
             enabled,
@@ -171,15 +159,6 @@ impl Default for BackoffPolicy {
 }
 
 impl BackoffPolicy {
-    #[cfg(test)]
-    pub fn new(base: Duration, max: Duration) -> Self {
-        Self {
-            base,
-            max,
-            attempts: 0,
-        }
-    }
-
     pub fn reset(&mut self) {
         self.attempts = 0;
     }

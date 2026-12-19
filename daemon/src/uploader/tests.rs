@@ -3266,5 +3266,27 @@ async fn rule_overhead_clamps_i64_continues_after_chunk_reject_preserves_bucket_
     }
 }
 
-mod budget;
-mod provenance;
+impl CloudStatusHandle {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(CloudStatus {
+                enabled,
+                ..Default::default()
+            })),
+            outbox: None,
+        }
+    }
+}
+
+impl BackoffPolicy {
+    pub fn new(base: Duration, max: Duration) -> Self {
+        Self {
+            base,
+            max,
+            attempts: 0,
+        }
+    }
+}
+
+mod budget_test;
+mod provenance_test;
