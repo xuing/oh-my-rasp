@@ -54,15 +54,21 @@ func TestSystemSettingsRefuseWhatTheyCannotHold(t *testing.T) {
 		body   string
 		fields []string
 	}{
-		"a query":            {`{"public_url":"https://rasp.example.test/?a=1"}`, []string{"/public_url invalid_format"}},
-		"a fragment":         {`{"public_url":"https://rasp.example.test/#x"}`, []string{"/public_url invalid_format"}},
-		"a port too high":    {`{"public_url":"https://rasp.example.test:70000"}`, []string{"/public_url invalid_format"}},
-		"user info":          {`{"public_url":"https://operator@rasp.example.test"}`, []string{"/public_url invalid_format"}},
-		"not a version":      {`{"agent_minimum_version":"1.2"}`, []string{"/agent_minimum_version invalid_format"}},
-		"a v prefix":         {`{"agent_minimum_version":"v1.2.3"}`, []string{"/agent_minimum_version invalid_format"}},
-		"set and cleared":    {`{"public_url":"https://rasp.example.test","clear":["public_url"]}`, []string{"/public_url not_allowed"}},
-		"nothing":            {`{}`, []string{" too_short"}},
-		"both members wrong": {`{"public_url":"ftp://x","agent_minimum_version":"x"}`, []string{"/agent_minimum_version invalid_format", "/public_url invalid_format"}},
+		"a query":          {`{"public_url":"https://rasp.example.test/?a=1"}`, []string{"/public_url invalid_format"}},
+		"a fragment":       {`{"public_url":"https://rasp.example.test/#x"}`, []string{"/public_url invalid_format"}},
+		"a port too high":  {`{"public_url":"https://rasp.example.test:70000"}`, []string{"/public_url invalid_format"}},
+		"user info":        {`{"public_url":"https://operator@rasp.example.test"}`, []string{"/public_url invalid_format"}},
+		"not a version":    {`{"agent_minimum_version":"1.2"}`, []string{"/agent_minimum_version invalid_format"}},
+		"a v prefix":       {`{"agent_minimum_version":"v1.2.3"}`, []string{"/agent_minimum_version invalid_format"}},
+		"set and cleared":  {`{"public_url":"https://rasp.example.test","clear":["public_url"]}`, []string{"/public_url not_allowed"}},
+		"nothing":          {`{}`, []string{" too_short"}},
+		"an empty clear":   {`{"clear":[]}`, []string{"/clear too_short"}},
+		"a clear twice":    {`{"clear":["public_url","public_url"]}`, []string{"/clear invalid"}},
+		"an unknown clear": {`{"clear":["retention"]}`, []string{"/clear/0 invalid"}},
+		// The edge answers a request that breaks the schema before the
+		// domain rules see it, so the port is reported once the version is fixed.
+		"a schema fault hides a domain fault":    {`{"public_url":"https://rasp.example.test:70000","agent_minimum_version":"nope"}`, []string{"/agent_minimum_version invalid_format"}},
+		"the domain fault once the schema holds": {`{"public_url":"https://rasp.example.test:70000","agent_minimum_version":"1.4.0"}`, []string{"/public_url invalid_format"}},
 	} {
 		rec := client.rawBody(t, http.MethodPatch, "/api/v1/system-settings", admin, nil, tc.body)
 		if rec.Code != http.StatusBadRequest {
@@ -107,4 +113,32 @@ func TestTheMinimumVersionPatternInTheContractIsTheGrammarTheAPIEnforces(t *test
 	if got := patch.Properties["agent_minimum_version"].Value.Pattern; got != control.AgentVersionGrammar {
 		t.Errorf("the contract says %q, the API enforces %q", got, control.AgentVersionGrammar)
 	}
+}
+
+// A change that names no setting changes nothing: a misspelled member, however
+// the edge comes to answer it, leaves the settings and the audit log as they
+// were.
+func TestSystemSettingsChangeNamingNoSettingChangesNothing(t *testing.T) {
+	client := newTestClient(t)
+	admin := client.login(t)
+	client.request(t, http.MethodPatch, "/api/v1/system-settings", admin, map[string]any{"agent_minimum_version": "1.2.0"})
+	before := client.auditCount(t, "system_settings.update")
+	for _, body := range []string{`{"agent_minimun_version":"1.4.0"}`, `{"unknown":true,"public_url":null}`} {
+		client.rawBody(t, http.MethodPatch, "/api/v1/system-settings", admin, nil, body)
+	}
+	if got := client.request(t, http.MethodGet, "/api/v1/system-settings", admin, nil); got["agent_minimum_version"] != "1.2.0" || got["public_url"] != nil {
+		t.Fatalf("expected the settings as they were, got %v", got)
+	}
+	if after := client.auditCount(t, "system_settings.update"); after != before {
+		t.Fatalf("expected no audit entry, got %d after %d", after, before)
+	}
+}
+
+func (c *testClient) auditCount(t *testing.T, action string) int {
+	t.Helper()
+	page, err := c.store.ListAuditLogs(t.Context(), control.AuditFilter{Action: action}, nil, control.MaxAuditPageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(page.Items)
 }
