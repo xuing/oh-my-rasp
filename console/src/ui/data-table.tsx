@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { Checkbox } from "./controls";
 import { useLastShown } from "./overlay";
 import { Skeleton } from "./states";
+import { distinctNames } from "./distinct-names";
 
 export type Column<T> = {
   id: string;
@@ -126,6 +127,7 @@ export function DataTable<T>({
   className,
 }: DataTableProps<T>) {
   const { t } = useI18n();
+  const names = rowName && rows ? distinctNames(rows, rowName) : [];
   const primaryId = (columns.find((column) => column.primary) ?? columns.find((column) => !column.hideBelow))?.id;
   const opens = rowLink !== undefined || onRowClick !== undefined;
   // A click anywhere on the row goes through its opener, so focus sits on a control the sheet can give it back to.
@@ -228,7 +230,7 @@ export function DataTable<T>({
                   ))}
                 </tr>
               ))
-            : rows?.map((row) => {
+            : rows?.map((row, index) => {
                 const id = getRowId(row);
                 const active = isRowActive?.(row) ?? false;
                 const selected = selection?.selected.has(id) ?? false;
@@ -248,7 +250,7 @@ export function DataTable<T>({
                   >
                     {selection ? (
                       <td role="cell" className={cn("py-2 pl-4", stackedCheckbox)}>
-                        <Checkbox checked={selected} onCheckedChange={() => toggle(id)} aria-label={t.common.selectRow(rowName(row))} />
+                        <Checkbox checked={selected} onCheckedChange={() => toggle(id)} aria-label={t.common.selectRow(names[index] ?? "")} />
                       </td>
                     ) : null}
                     {columns.map((column) => (
