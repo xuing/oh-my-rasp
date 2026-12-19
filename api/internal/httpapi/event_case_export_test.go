@@ -198,20 +198,39 @@ func TestExportRedactsCredentialsInEveryRepresentation(t *testing.T) {
 		{"oauth code in the uri", map[string]any{"request.uri": "/callback?code=private-code"}, "private-code", "attributes.request.uri"},
 		{"signature in the uri", map[string]any{"request.uri": "/file?sig=private-sig&x=1"}, "private-sig", "attributes.request.uri"},
 		{"token in a json payload", map[string]any{"detail.payload": `{"access-token": "private-token"}`}, "private-token", "attributes.detail.payload"},
-		{"cookie header in the payload", map[string]any{"detail.payload": "Cookie: sid=private-session; theme=dark"}, "", ""},
+		{"cookie header in the payload", map[string]any{"detail.payload": "Cookie: sid=private-session; theme=dark"}, "private-session", "attributes.detail.payload"},
+		{"cookie header in a raw request", map[string]any{"detail.payload": "GET / HTTP/1.1\r\nHost: example.test\r\nCookie: sid=private-session"}, "private-session", "attributes.detail.payload"},
+		{"escaped raw request", map[string]any{"detail.payload": `GET / HTTP/1.1\r\nX-Trace: private-trace`}, "private-trace", "attributes.detail.payload"},
+		{"raw response", map[string]any{"detail.output": "HTTP/1.1 302 Found\nLocation: /home\nX-Session: private-session"}, "private-session", "attributes.detail.output"},
+		{"set-cookie header in text", map[string]any{"detail.output": "Set-Cookie: sid=private-session; Path=/"}, "private-session", "attributes.detail.output"},
+		{"digest authorization in a command", map[string]any{"detail.command": "Authorization: Digest username=alice, response=private-response"}, "private-response", "attributes.detail.command"},
+		{"digest credentials without a header name", map[string]any{"detail.command": "curl --header Digest username=alice, response=private-response"}, "private-response", "attributes.detail.command"},
+		{"proxy authorization in text", map[string]any{"message.text": "Proxy-Authorization: Negotiate private-negotiate"}, "private-negotiate", "attributes.message.text"},
+		{"api key header in text", map[string]any{"detail.payload": "X-Api-Key: private-key"}, "private-key", "attributes.detail.payload"},
+		{"api key header spelled another way", map[string]any{"detail.payload": "x_api_key : private-key"}, "private-key", "attributes.detail.payload"},
+		{"authorization member of serialized json", map[string]any{"detail.payload": `{"Authorization": "Negotiate private-negotiate", "Accept": "*/*"}`}, "private-negotiate", "attributes.detail.payload"},
+		{"cookie after another header on one line", map[string]any{"detail.payload": "Accept: */* Cookie: sid=private-session"}, "private-session", "attributes.detail.payload"},
+		{"oauth code in the uri fragment", map[string]any{"request.uri": "/callback#code=private-code"}, "private-code", "attributes.request.uri"},
+		{"implicit grant token in the fragment", map[string]any{"detail.url": "https://app.test/cb#state=1&access_token=private-token"}, "private-token", "attributes.detail.url"},
+		{"secret behind percent-encoding", map[string]any{"request.uri": "/go?next=%2Flogin%3Ftoken%3Dprivate-token"}, "private-token", "attributes.request.uri"},
+		{"raw request attribute", map[string]any{"request.raw": "POST /x private-raw"}, "private-raw", "attributes.request.raw"},
+		{"object under an allowed header", map[string]any{"request.headers": map[string]any{"User-Agent": map[string]any{"sid": "private-session"}}}, "private-session", "attributes.request.headers.User-Agent"},
+		{"object inside an allowed header list", map[string]any{"request.headers": map[string]any{"Accept": []any{"text/html", map[string]any{"sid": "private-session"}}}}, "private-session", "attributes.request.headers.Accept"},
+		{"header whose name contains an allowed one", map[string]any{"request.headers": map[string]any{"X-Header-Host": "private-internal-value"}}, "private-internal-value", "attributes.request.headers.X-Header-Host"},
+		{"dotted header whose name contains an allowed one", map[string]any{"request.headers.X-Header-Host": "private-internal-value"}, "private-internal-value", "attributes.request.headers.X-Header-Host"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exported, encoded := exportJSON(t, tc.attributes)
-			if tc.secret != "" && strings.Contains(encoded, tc.secret) {
+			if strings.Contains(encoded, tc.secret) {
 				t.Fatalf("export leaked %q: %s", tc.secret, encoded)
 			}
-			if tc.receipt != "" && !slices.Contains(exported.RedactedFields, tc.receipt) {
+			if !slices.Contains(exported.RedactedFields, tc.receipt) {
 				t.Fatalf("expected the receipt %q, got %v", tc.receipt, exported.RedactedFields)
 			}
 			if exported.TomlPreview == nil || strings.Contains(*exported.TomlPreview, "verified secret-free") {
 				t.Fatalf("expected a TOML preview that makes no claim to be verified, got %v", exported.TomlPreview)
 			}
-			if tc.secret != "" && strings.Contains(*exported.TomlPreview, tc.secret) {
+			if strings.Contains(*exported.TomlPreview, tc.secret) {
 				t.Fatalf("TOML leaked %q:\n%s", tc.secret, *exported.TomlPreview)
 			}
 		})
@@ -300,5 +319,77 @@ func TestExportReplacesEveryAddressWithAPlaceholder(t *testing.T) {
 	again, _ := exportJSON(t, attributes)
 	if mustJSON(t, again.SanitizedCase["attributes"]) != mustJSON(t, got) {
 		t.Fatal("expected the same export every time")
+	}
+}
+
+// What carries no credential is kept as it was: allowed headers as a scalar
+// or a list of strings, header-like text whose name holds no secret, the
+// start line of a raw request, a fragment that is not parameters, and a
+// percent-encoded value that needs no change.
+func TestExportKeepsWhatCarriesNoCredential(t *testing.T) {
+	attributes := map[string]any{
+		"request.headers": map[string]any{"Accept": []any{"text/html", "application/json"}, "Content-Length": float64(12), "Host": "example.test"},
+		"detail.payload":  "GET /a HTTP/1.1\r\nCookie: sid=private-session",
+		"detail.note":     "Host: example.test; see /docs#section-2 and /go?next=%2Fhome",
+	}
+	exported, _ := exportJSON(t, attributes)
+	got := exported.SanitizedCase["attributes"].(map[string]any)
+	want := map[string]any{
+		"request.headers": map[string]any{"Accept": []any{"text/html", "application/json"}, "Content-Length": float64(12), "Host": "example.test"},
+		"detail.payload":  "GET /a HTTP/1.1\r\n<REDACTED>",
+		"detail.note":     "Host: example.test; see /docs#section-2 and /go?next=%2Fhome",
+	}
+	if g, w := mustJSON(t, got), mustJSON(t, want); g != w {
+		t.Fatalf("sanitized attributes\n got: %s\nwant: %s", g, w)
+	}
+	for _, path := range []string{"attributes.request.headers.Accept", "attributes.detail.note"} {
+		if slices.Contains(exported.RedactedFields, path) {
+			t.Fatalf("expected no receipt for the unchanged %s, got %v", path, exported.RedactedFields)
+		}
+	}
+}
+
+// Addresses are found inside longer runs of address characters and behind
+// percent-encoding, in values and in keys; receipts name sanitized keys only.
+// Public addresses are numbered in the order the case reads; text the input
+// writes in the placeholder namespace is shown as ‹name›; keys that sanitize
+// alike are kept apart.
+func TestExportFindsEveryAddressAndKeepsPlaceholdersUnambiguous(t *testing.T) {
+	attributes := map[string]any{
+		"detail.payload":     "peer:203.0.113.7:443 and addr:2001:db8::42, java 1.8.0.292 at 12:30:45",
+		"detail.203.0.113.9": "keyed by an address",
+		"request.uri":        "http://203.0.113.1/?client_ip=198.51.100.2&next=2001%3Adb8%3A%3A42",
+		"detail.literal":     "<public-1> and <REDACTED> and <public-#7> were in the input",
+		"peers":              map[string]any{"10.0.0.1": "a", "10.0.0.2": "b", "10.0.0.3~2": "c", "<private>": "d"},
+	}
+	exported, encoded := exportJSON(t, attributes)
+	for _, literal := range []string{"203.0.113.7", "2001:db8::42", "203.0.113.9", "203.0.113.1", "198.51.100.2", "2001%3Adb8%3A%3A42", "10.0.0.1", "10.0.0.2", "10.0.0.3"} {
+		if strings.Contains(encoded, literal) {
+			t.Fatalf("export kept %q: %s", literal, encoded)
+		}
+	}
+	got := exported.SanitizedCase["attributes"].(map[string]any)
+	want := map[string]any{
+		"detail.<public-1>": "keyed by an address",
+		"detail.literal":    "‹public-1› and ‹REDACTED› and ‹public-#7› were in the input",
+		"detail.payload":    "peer:<public-2>:443 and addr:<public-3>, java 1.8.0.292 at 12:30:45",
+		"peers":             map[string]any{"<private>": "a", "<private>~3": "b", "<private>~2": "c", "‹private›": "d"},
+		"request.uri":       "http://<public-4>/?client_ip=<public-5>&next=<public-3>",
+	}
+	if g, w := mustJSON(t, got), mustJSON(t, want); g != w {
+		t.Fatalf("sanitized attributes\n got: %s\nwant: %s", g, w)
+	}
+	for _, path := range []string{"attributes.detail.<public-1>", "attributes.detail.literal", "attributes.detail.payload", "attributes.request.uri", "attributes.peers.<private>", "attributes.peers.<private>~2", "attributes.peers.<private>~3", "attributes.peers.‹private›"} {
+		if !slices.Contains(exported.RedactedFields, path) {
+			t.Fatalf("expected the receipt %q, got %v", path, exported.RedactedFields)
+		}
+	}
+	for _, path := range exported.RedactedFields {
+		if strings.Contains(path, "#") {
+			t.Fatalf("expected receipts to carry numbered placeholders only, got %q", path)
+		}
+	}
+	if !strings.Contains(*exported.TomlPreview, `payload = "peer:<public-2>:443 and addr:<public-3>, java 1.8.0.292 at 12:30:45"`) {
+		t.Fatalf("expected the numbered placeholders in the TOML:\n%s", *exported.TomlPreview)
 	}
 }

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -22,11 +23,12 @@ const redactedMarker = "<REDACTED>"
 
 // secretNames are the names, as they appear in text, of values that grant
 // access. A name matches with anything around it ("access_token", "x-api-key").
-const secretNames = `password|passwd|secret|token|api[-_]?key|apikey|jsessionid|session[-_]?id|signature|credential`
+const secretNames = `password|passwd|secret|token|api[-_]?key|apikey|jsessionid|session[-_]?id|signature|credential|cookie|authorization`
 
 var (
 	exportPemPattern             = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
 	exportBearerPattern          = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+`)
+	exportDigestPattern          = regexp.MustCompile(`(?i)\b(digest\s+)(?:[^\r\n\\]|\\[^rn])+`)
 	exportUrlCredPattern         = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@:]+:[^/\s@]*@`)
 	exportQueryAssignmentPattern = regexp.MustCompile(`(?i)([?&][a-z0-9_-]*(?:` + secretNames + `)[a-z0-9_-]*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s&;,"'<>}\]]+)`)
 	exportAssignmentPattern      = regexp.MustCompile(`(?i)\b([a-z0-9_-]*(?:` + secretNames + `)[a-z0-9_-]*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s;,"'<>}\]]+)`)
@@ -34,10 +36,22 @@ var (
 	exportAwsKeyPattern          = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
 	exportEmailPattern           = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)
 	exportQuerySegmentPattern    = regexp.MustCompile(`\?[^\s"'<>#]+`)
-	exportForwardedNodePattern   = regexp.MustCompile(`(?i)\b(?:for|by)=(?:"[^"]*"|[^;,\s]*)`)
-	exportCaseSlugPattern        = regexp.MustCompile(`[^a-z0-9_-]+`)
-	tomlBareKeyPattern           = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	exportDottedQuadPattern      = regexp.MustCompile(`^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$`)
+	exportFragmentPattern        = regexp.MustCompile(`#[^\s"'<>#]*=[^\s"'<>#]*`)
+	exportHeaderFieldPattern     = regexp.MustCompile(`[A-Za-z0-9_-]+["']?[ \t]*:`)
+	// A serialized HTTP message: its start line is kept, its headers and body
+	// are not, whatever they look like.
+	exportRawMessagePattern = regexp.MustCompile(`(?s)(\b[A-Z]{3,10} \S+ HTTP/\d(?:\.\d)?|\bHTTP/\d(?:\.\d)? \d{3}(?:[^\r\n\\]|\\[^rn])*)(\r?\n|\\r\\n|\\n).*`)
+	// exportReservedPattern is the placeholder namespace: text the input
+	// writes in it is shown as ‹name› so that only the export writes <name>.
+	exportReservedPattern = regexp.MustCompile(`<(REDACTED|loopback|link-local|private|unique-local|unspecified|multicast|public-#?[0-9]+)>`)
+	// exportGeneratedPattern finds what the export wrote: markers and address
+	// placeholders, public ones still carrying the order they were met in.
+	exportGeneratedPattern     = regexp.MustCompile(`<(?:REDACTED|loopback|link-local|private|unique-local|unspecified|multicast|public-#[0-9]+)>`)
+	exportPublicPattern        = regexp.MustCompile(`<public-#([0-9]+)>`)
+	exportForwardedNodePattern = regexp.MustCompile(`(?i)\b(?:for|by)=(?:"[^"]*"|[^;,\s]*)`)
+	exportCaseSlugPattern      = regexp.MustCompile(`[^a-z0-9_-]+`)
+	tomlBareKeyPattern         = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	exportDottedQuadPattern    = regexp.MustCompile(`^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$`)
 )
 
 // exportName is a header, parameter or attribute name in the one form every
@@ -137,7 +151,7 @@ func isRawRepresentation(key string, value any) bool {
 	if len(words) == 0 {
 		return false
 	}
-	if slices.Contains(words, "body") {
+	if slices.Contains(words, "body") || slices.Contains(words, "raw") {
 		return true
 	}
 	if last := words[len(words)-1]; last == "headers" || last == "header" {
@@ -148,19 +162,38 @@ func isRawRepresentation(key string, value any) bool {
 }
 
 // headerName is the header an attribute holds, when it holds one: the member
-// of a headers object (key is the header) or a dotted key under "headers"
-// ("request.headers.Referer"). ok is false for any other attribute.
+// of a headers object, whose whole key is the header's name, or a dotted key
+// with a "headers" segment ("request.headers.Referer"), whose name is what
+// follows it. ok is false for any other attribute.
 func headerName(key string, inHeaders bool) (name string, ok bool) {
-	words := keyWords(key)
-	for i, word := range words {
-		if (word == "headers" || word == "header") && i+1 < len(words) {
-			return strings.Join(words[i+1:], ""), true
-		}
-	}
 	if inHeaders {
 		return exportName(key), true
 	}
+	segments := strings.Split(key, ".")
+	for i, segment := range segments[:len(segments)-1] {
+		if exportName(segment) == "headers" || exportName(segment) == "header" {
+			return exportName(strings.Join(segments[i+1:], ".")), true
+		}
+	}
 	return "", false
+}
+
+// isHeaderValue reports the shapes a kept header may have: a scalar, or the
+// list of strings a repeated header becomes. Anything nested is not a header
+// value the allowlist vouches for.
+func isHeaderValue(value any) bool {
+	switch typed := value.(type) {
+	case nil, string, bool, float64, int, int64, json.Number:
+		return true
+	case []any:
+		for _, item := range typed {
+			if _, ok := item.(string); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // namesHeaders reports a key whose map value is a set of headers.
@@ -178,8 +211,10 @@ func unescape(component string) string {
 
 // caseSanitizer redacts an event for export and records the path of every
 // value it changed. Every IP address it meets becomes a placeholder naming
-// its category, with public addresses numbered in the order they are first
-// met, so one address is one placeholder throughout the export.
+// its category; one address is one placeholder throughout the export. Public
+// addresses are numbered once the case is complete (numberPublicAddresses),
+// so their numbers follow the case as it reads, not the order the sanitizer
+// happened to visit them in.
 type caseSanitizer struct {
 	redacted  map[string]struct{}
 	addresses map[netip.Addr]string
@@ -192,20 +227,36 @@ func newCaseSanitizer() *caseSanitizer {
 
 func (c *caseSanitizer) mark(path string) { c.redacted[path] = struct{}{} }
 
-// text scrubs secrets and addresses that can appear inside any string.
+// reserve shows text the input writes in the placeholder namespace as ‹name›.
+// Applying it twice changes nothing more.
+func reserve(text string) string {
+	return exportReservedPattern.ReplaceAllString(text, "‹$1›")
+}
+
+// text sanitizes a string taken from the event and records path if it
+// changed.
 func (c *caseSanitizer) text(value string, path string) string {
-	scrubbed, changed := c.scrub(value)
-	if changed {
+	scrubbed := c.clean(reserve(value))
+	if scrubbed != value {
 		c.mark(path)
 	}
 	return scrubbed
 }
 
-func (c *caseSanitizer) scrub(value string) (string, bool) {
-	// Query strings first: their parameters are judged by name, and what
-	// they leave is not an assignment the patterns below could mistake.
-	out := exportQuerySegmentPattern.ReplaceAllStringFunc(value, func(segment string) string {
+// clean scrubs secrets and addresses that can appear inside any string. Its
+// input has been through reserve, so every placeholder in its output is one
+// the export wrote.
+func (c *caseSanitizer) clean(value string) string {
+	out := exportRawMessagePattern.ReplaceAllString(value, "${1}${2}"+redactedMarker)
+	out = serializedHeaders(out)
+	// Query strings and fragments next: their parameters are judged by name,
+	// and what they leave is not an assignment the patterns below could
+	// mistake.
+	out = exportQuerySegmentPattern.ReplaceAllStringFunc(out, func(segment string) string {
 		return "?" + c.query(segment[1:])
+	})
+	out = exportFragmentPattern.ReplaceAllStringFunc(out, func(fragment string) string {
+		return "#" + c.query(fragment[1:])
 	})
 	for _, rule := range []struct {
 		pattern     *regexp.Regexp
@@ -213,6 +264,7 @@ func (c *caseSanitizer) scrub(value string) (string, bool) {
 	}{
 		{exportPemPattern, redactedMarker},
 		{exportBearerPattern, "${1}" + redactedMarker},
+		{exportDigestPattern, "${1}" + redactedMarker},
 		{exportUrlCredPattern, "${1}" + redactedMarker + "@"},
 		{exportQueryAssignmentPattern, "${1}" + redactedMarker},
 		{exportAssignmentPattern, "${1}" + redactedMarker},
@@ -222,28 +274,131 @@ func (c *caseSanitizer) scrub(value string) (string, bool) {
 	} {
 		out = rule.pattern.ReplaceAllString(out, rule.replacement)
 	}
-	out = c.replaceAddresses(out)
-	return out, out != value
+	return c.replaceAddresses(out)
+}
+
+// serializedHeaders redacts the value of every header written out in text
+// ("Cookie: sid=1", `"Authorization": "Digest …"`) whose name holds a
+// credential, to its closing quote or the end of its line. A value that runs
+// past where the header really ended loses more than it must, never less.
+func serializedHeaders(text string) string {
+	var out strings.Builder
+	for {
+		loc := exportHeaderFieldPattern.FindStringIndex(text)
+		if loc == nil {
+			out.WriteString(text)
+			return out.String()
+		}
+		name := strings.TrimRight(text[loc[0]:loc[1]], " \t:\"'")
+		out.WriteString(text[:loc[1]])
+		text = text[loc[1]:]
+		if !isSensitiveExportKey(name) {
+			continue
+		}
+		value := strings.TrimLeft(text, " \t")
+		out.WriteString(text[:len(text)-len(value)])
+		end := headerValueEnd(value)
+		switch {
+		case end == 0:
+		case value[0] == '"' || value[0] == '\'':
+			out.WriteString(value[:1] + redactedMarker + value[:1])
+		default:
+			out.WriteString(redactedMarker)
+		}
+		text = value[end:]
+	}
+}
+
+// headerValueEnd is where a serialized header value that starts value ends:
+// after its closing quote when it is quoted, else at a line break, real or
+// escaped.
+func headerValueEnd(value string) int {
+	if value == "" {
+		return 0
+	}
+	if quote := value[0]; quote == '"' || quote == '\'' {
+		for i := 1; i < len(value); i++ {
+			switch value[i] {
+			case '\\':
+				i++
+			case quote:
+				return i + 1
+			}
+		}
+		return len(value)
+	}
+	for i := 0; i < len(value); i++ {
+		switch {
+		case value[i] == '\r' || value[i] == '\n':
+			return i
+		case value[i] == '\\' && i+1 < len(value) && (value[i+1] == 'r' || value[i+1] == 'n'):
+			return i
+		}
+	}
+	return len(value)
 }
 
 // query redacts the values of sensitive parameters in a query string and
-// keeps everything else byte for byte. A parameter named for an address keeps
-// its value only as address placeholders.
+// scrubs the rest in decoded form, so an address or secret cannot hide behind
+// percent-encoding. A parameter named for an address keeps its value only as
+// address placeholders. A component that needs no change keeps its bytes.
 func (c *caseSanitizer) query(query string) string {
 	parameters := strings.Split(query, "&")
 	for i, parameter := range parameters {
 		name, value, hasValue := strings.Cut(parameter, "=")
 		if !hasValue {
+			parameters[i] = c.component(parameter)
 			continue
 		}
 		switch decoded := unescape(name); {
 		case isSensitiveQueryParameter(decoded):
-			parameters[i] = name + "=" + redactedMarker
+			parameters[i] = c.component(name) + "=" + redactedMarker
 		case isIPKey(decoded):
-			parameters[i] = name + "=" + c.addressValue(unescape(value))
+			parameters[i] = c.component(name) + "=" + c.addressComponent(value)
+		default:
+			parameters[i] = c.component(name) + "=" + c.component(value)
 		}
 	}
 	return strings.Join(parameters, "&")
+}
+
+// component scrubs one query name or value as the text it decodes to. It is
+// written back as it came: unchanged, as is when it was not encoded, and
+// encoded again when it was.
+func (c *caseSanitizer) component(raw string) string {
+	decoded := unescape(raw)
+	scrubbed := c.clean(reserve(decoded))
+	switch {
+	case scrubbed == decoded:
+		return raw
+	case decoded == raw:
+		return scrubbed
+	}
+	return escapeAround(scrubbed)
+}
+
+// addressComponent is the query value of a parameter named for an address.
+func (c *caseSanitizer) addressComponent(raw string) string {
+	decoded := unescape(raw)
+	replaced := c.addressValue(reserve(decoded))
+	if decoded == raw {
+		return replaced
+	}
+	return escapeAround(replaced)
+}
+
+// escapeAround percent-encodes text for a query, except the placeholders the
+// export wrote, which stay readable.
+func escapeAround(text string) string {
+	var out strings.Builder
+	last := 0
+	for _, loc := range exportGeneratedPattern.FindAllStringIndex(text, -1) {
+		out.WriteString(url.QueryEscape(text[last:loc[0]]))
+		out.WriteString(text[loc[0]:loc[1]])
+		last = loc[1]
+	}
+	out.WriteString(url.QueryEscape(text[last:]))
+	return out.String()
 }
 
 // addressValue is the value of an attribute named for an address, with its
@@ -257,13 +412,15 @@ func (c *caseSanitizer) addressValue(value string) string {
 	return replaced
 }
 
+func isAddressByte(b byte) bool {
+	return b == ':' || b == '.' || '0' <= b && b <= '9' || 'a' <= b && b <= 'f' || 'A' <= b && b <= 'F'
+}
+
 // replaceAddresses replaces every IP address in text, however it is written:
 // bare, with a port, in brackets, in a URL host or a Forwarded header, as
-// IPv4-mapped IPv6, or as dotted quads with leading zeros.
+// IPv4-mapped IPv6, as dotted quads with leading zeros, or run together with
+// a label or port by a colon or dot ("peer:203.0.113.7:443").
 func (c *caseSanitizer) replaceAddresses(text string) string {
-	isAddressByte := func(b byte) bool {
-		return b == ':' || b == '.' || '0' <= b && b <= '9' || 'a' <= b && b <= 'f' || 'A' <= b && b <= 'F'
-	}
 	var out strings.Builder
 	for i := 0; i < len(text); {
 		if !isAddressByte(text[i]) {
@@ -275,28 +432,46 @@ func (c *caseSanitizer) replaceAddresses(text string) string {
 		for j < len(text) && isAddressByte(text[j]) {
 			j++
 		}
-		out.WriteString(c.addressRun(text[i:j]))
+		out.WriteString(c.addressSpans(text[i:j]))
 		i = j
 	}
 	return out.String()
 }
 
-// addressRun replaces the address in a run of address characters, if the run
-// is one, keeping a port and sentence punctuation after it.
-func (c *caseSanitizer) addressRun(run string) string {
-	if addr, ok := parseExportAddr(run); ok {
-		return c.placeholder(addr)
+// maxAddressLength is the longest an address can be written:
+// "0000:0000:0000:0000:0000:ffff:255.255.255.255".
+const maxAddressLength = 45
+
+// addressSpans replaces the addresses in a run of address characters. An
+// address starts where the run does or after a dot or colon, ends where the
+// run does or before one, and is the longest such span that parses, so a
+// dotted version number or a time of day is not cut into an address.
+func (c *caseSanitizer) addressSpans(run string) string {
+	var out strings.Builder
+	for i := 0; i < len(run); {
+		if i == 0 || run[i-1] == '.' || run[i-1] == ':' {
+			if addr, end, ok := longestAddress(run, i); ok {
+				out.WriteString(c.placeholder(addr))
+				i = end
+				continue
+			}
+		}
+		out.WriteByte(run[i])
+		i++
 	}
-	core := strings.TrimRight(run, ".:")
-	if addr, ok := parseExportAddr(core); ok {
-		return c.placeholder(addr) + run[len(core):]
-	}
-	if host, port, found := strings.Cut(core, ":"); found && port != "" && strings.Trim(port, "0123456789") == "" {
-		if addr, ok := parseExportAddr(host); ok && addr.Is4() {
-			return c.placeholder(addr) + core[len(host):] + run[len(core):]
+	return out.String()
+}
+
+func longestAddress(run string, start int) (netip.Addr, int, bool) {
+	for end := min(len(run), start+maxAddressLength); end > start; end-- {
+		if end < len(run) && run[end] != '.' && run[end] != ':' {
+			continue
+		}
+		if addr, ok := parseExportAddr(run[start:end]); ok {
+			return addr, end, true
 		}
 	}
-	return run
+	return netip.Addr{}, 0, false
 }
 
 // parseExportAddr reads an IPv4 address with or without leading zeros, which
@@ -342,7 +517,7 @@ func (c *caseSanitizer) placeholder(addr netip.Addr) string {
 		name = "<multicast>"
 	default:
 		c.public++
-		name = fmt.Sprintf("<public-%d>", c.public)
+		name = fmt.Sprintf("<public-#%d>", c.public)
 	}
 	c.addresses[addr] = name
 	return name
@@ -363,14 +538,32 @@ func (c *caseSanitizer) forwarded(value string) string {
 }
 
 // object sanitizes the members of an attribute object at path, in key order
-// so the export is the same every time. A key that itself holds a secret is
-// scrubbed, and the member is recorded under the scrubbed key.
+// so the export is the same every time. Keys are sanitized like any text and
+// each member is recorded under its sanitized key. Keys that sanitize to the
+// same text (two private addresses are both <private>) would overwrite each
+// other; the later ones get a ~2, ~3… suffix that no other key has.
 func (c *caseSanitizer) object(members map[string]any, path string, depth int, inHeaders bool) map[string]any {
+	keys := slices.Sorted(maps.Keys(members))
+	sanitized := make([]string, len(keys))
+	taken := make(map[string]bool, len(keys))
+	for i, key := range keys {
+		sanitized[i] = c.clean(reserve(key))
+		taken[sanitized[i]] = true
+	}
 	out := make(map[string]any, len(members))
-	for _, key := range slices.Sorted(maps.Keys(members)) {
-		safeKey, changed := c.scrub(key)
+	for i, key := range keys {
+		safeKey := sanitized[i]
+		if _, used := out[safeKey]; used {
+			for n := 2; ; n++ {
+				candidate := fmt.Sprintf("%s~%d", sanitized[i], n)
+				if _, used := out[candidate]; !used && !taken[candidate] {
+					safeKey = candidate
+					break
+				}
+			}
+		}
 		childPath := path + "." + safeKey
-		if changed {
+		if safeKey != key {
 			c.mark(childPath)
 		}
 		out[safeKey] = c.attribute(key, members[key], childPath, depth+1, inHeaders)
@@ -392,13 +585,14 @@ func (c *caseSanitizer) attribute(key string, value any, path string, depth int,
 		c.mark(path)
 		return redactedMarker
 	}
-	if name, isHeader := headerName(key, inHeaders); isHeader && !slices.Contains(exportSafeHeaders, name) {
+	if name, isHeader := headerName(key, inHeaders); isHeader && (!slices.Contains(exportSafeHeaders, name) || !isHeaderValue(value)) {
 		c.mark(path)
 		return redactedMarker
 	}
 	switch typed := value.(type) {
 	case string:
 		original := typed
+		typed = reserve(typed)
 		switch words := keyWords(key); {
 		case isIPKey(key) && strings.HasSuffix(strings.Join(words, ""), "forwarded"):
 			typed = c.forwarded(typed)
@@ -407,10 +601,11 @@ func (c *caseSanitizer) attribute(key string, value any, path string, depth int,
 		case len(words) > 0 && (words[len(words)-1] == "query" || strings.HasSuffix(strings.Join(words, ""), "querystring")):
 			typed = c.query(typed)
 		}
+		typed = c.clean(typed)
 		if typed != original {
 			c.mark(path)
 		}
-		return c.text(typed, path)
+		return typed
 	case map[string]any:
 		return c.object(typed, path, depth, namesHeaders(key))
 	case []any:
@@ -458,28 +653,29 @@ func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseEx
 		return generated.EventCaseExportResponse{}, control.InvalidField("/kind", control.FieldInvalidFormat, "must be benign or attack")
 	}
 	sanitizer := newCaseSanitizer()
-	attributes := sanitizer.object(event.Attributes, "attributes", 0, false)
-	hook := sanitizer.text(event.Hook, "hook")
-	algorithm := sanitizer.text(event.Algorithm, "algorithm")
-	caseName := sanitizeCaseName(sanitizer.text(stringFromPointer(req.CaseName), "case_name"), event.ID, kind)
-	ruleFamily := canonicalRuleFamily(algorithm)
 	sanitizedCase := map[string]any{
 		"schema_version": 1,
 		"source":         "control_plane",
 		"kind":           kind,
 		"event_id":       event.ID,
-		"case_name":      caseName,
-		"hook":           hook,
-		"algorithm":      algorithm,
-		"rule_family":    ruleFamily,
+		"case_name":      sanitizer.text(stringFromPointer(req.CaseName), "case_name"),
+		"hook":           sanitizer.text(event.Hook, "hook"),
+		"algorithm":      sanitizer.text(event.Algorithm, "algorithm"),
 		"severity":       sanitizer.text(event.Severity, "severity"),
 		"message":        sanitizer.text(event.Message, "message"),
-		"attributes":     attributes,
+		"attributes":     sanitizer.object(event.Attributes, "attributes", 0, false),
 		"exported_at":    time.Now().UTC().Format(time.RFC3339),
 	}
+	numbers := map[string]string{}
+	sanitizedCase = numberPublicAddresses(sanitizedCase, numbers).(map[string]any)
+	hook, _ := sanitizedCase["hook"].(string)
+	algorithm, _ := sanitizedCase["algorithm"].(string)
+	caseName := sanitizeCaseName(sanitizedCase["case_name"].(string), event.ID, kind)
+	ruleFamily := canonicalRuleFamily(algorithm)
+	sanitizedCase["case_name"], sanitizedCase["rule_family"] = caseName, ruleFamily
 	redactedFields := make([]string, 0, len(sanitizer.redacted))
 	for path := range sanitizer.redacted {
-		redactedFields = append(redactedFields, path)
+		redactedFields = append(redactedFields, numberText(path, numbers))
 	}
 	slices.Sort(redactedFields)
 	response := generated.EventCaseExportResponse{
@@ -497,6 +693,49 @@ func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseEx
 		response.TomlPreview = &preview
 	}
 	return response, nil
+}
+
+// numberPublicAddresses gives the public-address placeholders in a sanitized
+// case their numbers, in the order the case reads: members in key order, each
+// key before its value, list items in order. Keys are ordered as if their
+// placeholders had no number, so the order does not depend on the numbers
+// being given.
+func numberPublicAddresses(value any, numbers map[string]string) any {
+	switch typed := value.(type) {
+	case string:
+		return numberText(typed, numbers)
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = numberPublicAddresses(item, numbers)
+		}
+		return out
+	case map[string]any:
+		keys := slices.Collect(maps.Keys(typed))
+		unnumbered := func(key string) string { return exportPublicPattern.ReplaceAllString(key, "<public->") }
+		slices.SortFunc(keys, func(a, b string) int {
+			return cmp.Or(strings.Compare(unnumbered(a), unnumbered(b)), strings.Compare(a, b))
+		})
+		out := make(map[string]any, len(typed))
+		for _, key := range keys {
+			numbered := numberText(key, numbers)
+			out[numbered] = numberPublicAddresses(typed[key], numbers)
+		}
+		return out
+	}
+	return value
+}
+
+// numberText replaces public-address placeholders in text with their numbers,
+// giving the next number to each one met for the first time.
+func numberText(text string, numbers map[string]string) string {
+	return exportPublicPattern.ReplaceAllStringFunc(text, func(placeholder string) string {
+		if numbered, ok := numbers[placeholder]; ok {
+			return numbered
+		}
+		numbers[placeholder] = fmt.Sprintf("<public-%d>", len(numbers)+1)
+		return numbers[placeholder]
+	})
 }
 
 // legacyCaseDetailKeys are top-level attributes other producers send for
