@@ -46,7 +46,11 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 	if errors.As(err, &conflict) && conflict.Message != "" {
 		var fields []control.FieldError
 		if conflict.Field != "" {
-			fields = []control.FieldError{{Path: conflict.Field, Code: control.FieldConflict, Message: "is already in use"}}
+			message := "is already in use"
+			if strings.HasPrefix(conflict.Field, "/expected_") {
+				message = "no longer matches the current state"
+			}
+			fields = []control.FieldError{{Path: conflict.Field, Code: control.FieldConflict, Message: message}}
 		}
 		writeErrorResponse(w, http.StatusConflict, "conflict", conflict.Message, fields)
 		return

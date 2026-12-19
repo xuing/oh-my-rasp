@@ -416,7 +416,7 @@ const (
 // Each resolver kind hides another application's resource from a read with
 // 404 and refuses a write with 403 and an access.denied audit entry. In
 // scope, the request passes authorization and reaches the operation, which
-// answers 501 until its slice lands.
+// succeeds, or answers 501 until its slice lands.
 func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	for _, tc := range []struct {
@@ -480,7 +480,7 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 			rec := f.client.raw(t, tc.method, tc.path, f.token, nil, tc.body)
 			switch tc.want {
 			case inScope:
-				if rec.Code != http.StatusNotImplemented {
+				if rec.Code != http.StatusNotImplemented && rec.Code != http.StatusOK {
 					t.Fatalf("expected the request to pass authorization, got %d: %s", rec.Code, rec.Body.String())
 				}
 			case hiddenRead:
