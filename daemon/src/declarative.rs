@@ -32,8 +32,7 @@ impl fmt::Display for ControlTooLarge {
 
 impl std::error::Error for ControlTooLarge {}
 
-/// The write the daemon last refused, for the status views. Cleared by the next write that
-/// succeeds.
+/// A write the daemon refused, for the status views.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WriteRefused {
     pub change: &'static str,
@@ -60,6 +59,12 @@ pub struct OversizedFileReplaced {
 /// What the daemon reports about writing the control file, next to the document itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ControlStatus {
+    /// The cloud policy the daemon refused to write, for as long as the cloud asks for it: kept
+    /// until a policy installs or the policy asked for is the one installed, whatever else is
+    /// written meanwhile. This is what the heartbeat reports as `control_write_refused`.
+    pub policy_refused: Option<WriteRefused>,
+    /// The console change, or the start-up rewrite, the daemon last refused to write: kept until
+    /// the next of them is written.
     pub write_refused: Option<WriteRefused>,
     pub oversized_file_replaced: Option<OversizedFileReplaced>,
 }

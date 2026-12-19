@@ -610,26 +610,26 @@ impl Controller {
         Ok(true)
     }
 
-    /// Whether the last refusal was a policy the cloud assigned.
+    /// Whether a policy the cloud asks for is refused.
     #[cfg(test)]
     pub fn policy_refused(&self) -> bool {
         self.status
             .lock()
             .expect("control status mutex")
-            .write_refused
-            .as_ref()
-            .is_some_and(|r| r.change == "policy")
+            .policy_refused
+            .is_some()
     }
 
     /// The refusal of a policy is over once the policy the cloud wants is the installed one.
     fn clear_policy_refusal(&self) {
-        let mut status = self.status.lock().expect("control status mutex");
-        if status
-            .write_refused
-            .as_ref()
-            .is_some_and(|r| r.change == "policy")
+        if self
+            .status
+            .lock()
+            .expect("control status mutex")
+            .policy_refused
+            .take()
+            .is_some()
         {
-            status.write_refused = None;
             tracing::info!(
                 "the cloud no longer assigns the policy that was refused; the control file holds \
                  the policy it wants"
@@ -670,7 +670,7 @@ impl Controller {
         }
         before_write()?;
         self.persist(&json)?;
-        self.clear_refusal();
+        self.written(change);
         Ok(())
     }
 
@@ -697,7 +697,7 @@ impl Controller {
             return Err(self.refuse("existing", json.len(), message, None).into());
         }
         self.persist(&json)?;
-        self.clear_refusal();
+        self.written("existing");
         if let Some(found) = found_oversized {
             let message = format!(
                 "the control file found at start-up was {found} bytes, more than the \
@@ -726,18 +726,25 @@ impl Controller {
         Ok(())
     }
 
-    fn clear_refusal(&self) {
-        let previous = self
-            .status
-            .lock()
-            .expect("control status mutex")
-            .write_refused
-            .take();
-        if previous.is_some() {
+    /// A write of `change` succeeded. A refused console change or start-up file is settled by
+    /// any write; a refused policy only by a policy (see [`ControlStatus`]), but the file it
+    /// left is now one the agents read.
+    fn written(&self, change: &'static str) {
+        let mut status = self.status.lock().expect("control status mutex");
+        if change == "policy" && status.policy_refused.take().is_some() {
+            tracing::info!("the policy the cloud asks for is installed; its refusal is over");
+        }
+        if status.write_refused.take().is_some() {
             tracing::info!("control file written again; the refused change no longer applies");
+        }
+        if let Some(refused) = status.policy_refused.as_mut() {
+            refused.agents_apply_state = true;
         }
     }
 
+    /// Records that `change` was not written because the document would be `size_bytes` long.
+    /// A policy refusal and the refusal of anything else are kept apart (see
+    /// [`ControlStatus`]).
     fn refuse(
         &self,
         change: &'static str,
@@ -754,40 +761,40 @@ impl Controller {
         // stays ignored however many later changes are refused too.
         let on_disk = std::fs::metadata(&self.path).map_or(0, |meta| meta.len() as usize);
         let agents_apply_state = on_disk <= MAX_CONTROL_BYTES;
-        let message = message.unwrap_or_else(|| {
-            if agents_apply_state {
-                refusal.to_string()
-            } else {
-                format!(
-                    "{refusal}; the control file on disk is {on_disk} bytes, more than the \
-                     {MAX_CONTROL_BYTES} bytes the agents read: they ignore it, keep the mode \
-                     they had, and are not applying the daemon's in-memory state"
-                )
-            }
-        });
+        let message = message.unwrap_or_else(|| refusal.to_string());
         let mut status = self.status.lock().expect("control status mutex");
+        let slot = if change == "policy" {
+            &mut status.policy_refused
+        } else {
+            &mut status.write_refused
+        };
         // The cloud policy is pulled again at every heartbeat: say it loudly once per
         // assignment, not each time, and not again because the same text came out a byte longer.
-        let repeated = identity.is_some()
-            && status
-                .write_refused
-                .as_ref()
-                .is_some_and(|r| r.change == change && r.identity == identity);
+        let repeated = identity.is_some() && slot.as_ref().is_some_and(|r| r.identity == identity);
         if repeated {
-            if let Some(refused) = status.write_refused.as_mut() {
+            if let Some(refused) = slot.as_mut() {
                 refused.agents_apply_state = agents_apply_state;
             }
             tracing::debug!(change, size_bytes, "control file write still refused");
         } else {
+            let ignored = if agents_apply_state {
+                String::new()
+            } else {
+                format!(
+                    "; the control file on disk is {on_disk} bytes, more than the \
+                     {MAX_CONTROL_BYTES} bytes the agents read: they ignore it, keep the mode \
+                     they had, and are not applying the daemon's in-memory state"
+                )
+            };
             tracing::error!(
                 change,
                 size_bytes,
                 limit_bytes = MAX_CONTROL_BYTES,
                 agents_apply_state,
                 path = %self.path.display(),
-                "refusing to write the control file: {message}"
+                "refusing to write the control file: {message}{ignored}"
             );
-            status.write_refused = Some(WriteRefused {
+            *slot = Some(WriteRefused {
                 change,
                 size_bytes,
                 limit_bytes: MAX_CONTROL_BYTES,
@@ -974,16 +981,16 @@ mod tests {
         assert_eq!(after.revision, before.revision);
         let status = ctrl
             .status()
-            .write_refused
+            .policy_refused
             .expect("the refusal is reported");
         assert_eq!(
             (status.change, status.size_bytes, status.limit_bytes),
             ("policy", refusal.size_bytes, MAX_CONTROL_BYTES)
         );
 
-        // A write that succeeds clears the report.
+        // A policy that installs ends the report.
         assert!(ctrl.set_policy(Some("{\"version\":2}".into())).unwrap());
-        assert!(ctrl.status().write_refused.is_none());
+        assert_eq!(ctrl.status(), ControlStatus::default());
     }
 
     #[test]
@@ -1123,21 +1130,48 @@ mod tests {
         let refused = ctrl.status().write_refused.unwrap();
         assert_eq!(refused.change, "update");
         assert!(!refused.agents_apply_state, "{}", refused.message);
-        assert!(
-            refused
-                .message
-                .contains("not applying the daemon's in-memory state"),
-            "{}",
-            refused.message
-        );
-        // The same for a cloud policy refused on top of it.
+        // The same for a cloud policy refused on top of it, which the console change's refusal
+        // does not replace.
         assert!(
             ctrl.set_policy(Some("b".repeat(MAX_CONTROL_BYTES)))
                 .is_err()
         );
-        let refused = ctrl.status().write_refused.unwrap();
+        let status = ctrl.status();
+        let refused = status.policy_refused.unwrap();
         assert_eq!(refused.change, "policy");
         assert!(!refused.agents_apply_state);
+        assert_eq!(status.write_refused.unwrap().change, "update");
+    }
+
+    /// A refused policy stays reported through a console change that makes the file one the
+    /// agents read again, and from then on does not say they ignore it.
+    #[test]
+    fn a_console_change_that_shrinks_the_file_keeps_the_policy_refusal_and_says_the_file_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.json");
+        let big = serde_json::json!({
+            "mode": "block",
+            "custom_rules": [{ "id": "pad", "hook": "request",
+                               "arg_contains": "a".repeat(MAX_CONTROL_BYTES) }],
+        })
+        .to_string();
+        seed(&path, &big);
+        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
+        assert!(
+            ctrl.set_policy_assigned(Some("{\"version\":2}".into()), Some("p@2"))
+                .is_err()
+        );
+        assert!(!ctrl.status().policy_refused.unwrap().agents_apply_state);
+
+        ctrl.update_with(None, None, None, Some(Vec::new()))
+            .expect("without its rules the document fits");
+
+        let status = ctrl.status();
+        let refused = status
+            .policy_refused
+            .expect("the cloud still asks for the policy");
+        assert!(refused.agents_apply_state, "{}", refused.message);
+        assert!(status.write_refused.is_none());
     }
 
     /// A file the agents read (within the limit) whose pretty-printed document is over it stays
@@ -1174,7 +1208,7 @@ mod tests {
             // A document of another size each time, for the same assignment.
             let text = format!("{big}{}", "b".repeat(extra));
             assert!(ctrl.set_policy_assigned(Some(text), Some("p1@3")).is_err());
-            let refused = ctrl.status().write_refused.unwrap();
+            let refused = ctrl.status().policy_refused.unwrap();
             assert_eq!(refused.identity.as_deref(), Some("p1@3"));
             let first = first.get_or_insert_with(|| (refused.size_bytes, refused.at.clone()));
             assert_eq!(
@@ -1190,20 +1224,20 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            ctrl.status().write_refused.unwrap().identity.as_deref(),
+            ctrl.status().policy_refused.unwrap().identity.as_deref(),
             Some("p1@4")
         );
 
         // Without an assignment the identity is a hash of the text: the same text is one
         // refusal, whatever size the document has, and another text is another.
         assert!(ctrl.set_policy(Some(format!("{big}x"))).is_err());
-        let hashed = ctrl.status().write_refused.unwrap();
+        let hashed = ctrl.status().policy_refused.unwrap();
         assert!(hashed.identity.as_deref().unwrap().starts_with("sha:"));
         assert!(ctrl.set_policy(Some(format!("{big}x"))).is_err());
-        assert_eq!(ctrl.status().write_refused.unwrap().at, hashed.at);
+        assert_eq!(ctrl.status().policy_refused.unwrap().at, hashed.at);
         assert!(ctrl.set_policy(Some(format!("{big}y"))).is_err());
         assert_ne!(
-            ctrl.status().write_refused.unwrap().identity,
+            ctrl.status().policy_refused.unwrap().identity,
             hashed.identity
         );
     }
@@ -1224,7 +1258,7 @@ mod tests {
 
         // The cloud goes back to the installed policy: nothing to write, the refusal is over.
         assert!(!ctrl.set_policy(Some("{\"version\":1}".into())).unwrap());
-        assert!(ctrl.status().write_refused.is_none());
+        assert!(ctrl.status().policy_refused.is_none());
         assert!(!ctrl.policy_refused());
 
         // No policy installed, a too large one refused, then the assignment is withdrawn.
@@ -1235,7 +1269,7 @@ mod tests {
         );
         assert!(ctrl.policy_refused());
         assert!(!ctrl.set_policy(None).unwrap());
-        assert!(ctrl.status().write_refused.is_none());
+        assert!(ctrl.status().policy_refused.is_none());
     }
 
     /// A refused console change is not a policy refusal: the cloud agreeing with the installed
@@ -1252,6 +1286,32 @@ mod tests {
         assert!(ctrl.update(None, Some(toggles)).is_err());
         assert!(!ctrl.set_policy(policy).unwrap());
         assert_eq!(ctrl.status().write_refused.unwrap().change, "update");
+    }
+
+    /// A refused policy stays reported while the policy the cloud wants is neither installed nor
+    /// replaced by another: a console change written in the meantime has nothing to do with it.
+    #[test]
+    fn a_refused_policy_stays_reported_through_unrelated_console_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctrl =
+            Controller::load_or_init(&dir.path().join("control.json"), Mode::Monitor).unwrap();
+        assert!(ctrl.set_policy(Some("{\"version\":1}".into())).unwrap());
+        let big = "a".repeat(MAX_CONTROL_BYTES);
+        assert!(ctrl.set_policy_assigned(Some(big), Some("p1@2")).is_err());
+
+        let written = ctrl.update(Some(Mode::Block), None).unwrap();
+        assert_eq!(written.mode, Mode::Block, "the console change is written");
+        assert!(
+            ctrl.policy_refused(),
+            "a console write hid the refusal of the policy the cloud still wants"
+        );
+
+        // The cloud asks for another policy, which installs: the refusal is over.
+        assert!(
+            ctrl.set_policy_assigned(Some("{\"version\":3}".into()), Some("p1@3"))
+                .unwrap()
+        );
+        assert!(!ctrl.policy_refused());
     }
 
     /// The view is the document and the refusal of the same moment. (That no writer can slip in
@@ -1271,7 +1331,7 @@ mod tests {
         assert_eq!(state.policy.as_deref(), Some("small"));
         assert_eq!(state.revision, ctrl.snapshot().revision);
         assert_eq!(status, ctrl.status());
-        assert_eq!(status.write_refused.unwrap().change, "policy");
+        assert_eq!(status.policy_refused.unwrap().change, "policy");
     }
 
     #[test]

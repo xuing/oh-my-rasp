@@ -622,8 +622,8 @@ fn render_metrics(status: &CloudStatus, control: &ControlStatus) -> String {
     );
     gauge(
         "ohmyrasp_control_write_refused",
-        "Whether the last control file write was refused because the document was larger than the agents read (1) or not (0).",
-        control.write_refused.is_some() as i64,
+        "Whether a cloud policy or a console change is refused because the control document would be larger than the agents read (1) or not (0).",
+        (control.policy_refused.is_some() || control.write_refused.is_some()) as i64,
     );
     gauge(
         "ohmyrasp_events_pending",
@@ -879,7 +879,8 @@ mod tests {
         };
         let refused = ControlStatus {
             oversized_file_replaced: None,
-            write_refused: Some(crate::control::WriteRefused {
+            write_refused: None,
+            policy_refused: Some(crate::control::WriteRefused {
                 change: "policy",
                 size_bytes: 2_000_000,
                 limit_bytes: crate::control::MAX_CONTROL_BYTES,

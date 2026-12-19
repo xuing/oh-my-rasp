@@ -549,14 +549,17 @@ async function tick(force){
     $('lat-avg').textContent = fmt(L.avg_us);
     $('lat-samples').textContent = fmt(L.samples) + ' samples';
     renderCloud(s.cloud, s.spool_path, s.control);
-    const refused = (s.control_status || {}).write_refused;
-    const replaced = (s.control_status || {}).oversized_file_replaced;
-    $('ctl-refused').style.display = (refused || replaced) ? '' : 'none';
-    $('ctl-refused').textContent = refused
-      ? 'The control file was not updated: ' + refused.message + (refused.agents_apply_state
+    const cs = s.control_status || {};
+    const notes = [];
+    for (const [refused, what] of [[cs.policy_refused, 'The cloud policy was not installed'],
+                                   [cs.write_refused, 'The control file was not updated']]) {
+      if (refused) notes.push(what + ': ' + refused.message + (refused.agents_apply_state
           ? '. The agent keeps following the previous document.'
-          : '. The agent is not applying the daemon state shown here.')
-      : (replaced ? 'Note: ' + replaced.message + '.' : '');
+          : '. The agent is not applying the daemon state shown here.'));
+    }
+    if (cs.oversized_file_replaced) notes.push('Note: ' + cs.oversized_file_replaced.message + '.');
+    $('ctl-refused').style.display = notes.length ? '' : 'none';
+    $('ctl-refused').textContent = notes.join(' ');
     renderAlgos(st.by_algorithm);
     renderRuleTimings(st.rule_timings);
 

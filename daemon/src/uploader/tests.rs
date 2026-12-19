@@ -379,7 +379,7 @@ async fn a_failed_policy_pull_after_a_new_assignment_still_reports_the_installed
 }
 
 #[tokio::test]
-async fn a_console_write_clearing_a_refusal_does_not_make_the_refused_version_active() {
+async fn a_console_write_after_a_refusal_neither_ends_it_nor_makes_the_refused_version_active() {
     let mock = Arc::new(Mutex::new(Mock::default()));
     let addr = mock_control_plane(mock.clone()).await;
     let dir = tempfile::tempdir().unwrap();
@@ -405,7 +405,7 @@ async fn a_console_write_clearing_a_refusal_does_not_make_the_refused_version_ac
     controller
         .update(Some(crate::control::Mode::Block), None)
         .unwrap();
-    assert!(!controller.policy_refused());
+    assert!(controller.policy_refused());
 
     mock.lock().unwrap().fail_policy = true;
     control.heartbeat().await;
@@ -622,6 +622,34 @@ async fn a_registration_whose_first_pull_says_agent_not_found_is_not_kept() {
     assert!(status.snapshot().registered);
 }
 
+/// A policy refused for its size stays reported to the control plane while the cloud still
+/// wants it, whatever the console writes meanwhile.
+#[tokio::test]
+async fn a_refused_policy_is_reported_by_the_next_heartbeat_after_an_unrelated_console_write() {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    let (mut control, _shipper, _outbox, _status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+    queue_policy(&mock, &[policy_doc("pol_a", 1)]);
+    control.ensure_registered().await;
+
+    queue_policy(&mock, &[too_large_policy_doc("pol_big", 2)]);
+    control.heartbeat().await;
+    assert!(controller.policy_refused());
+
+    controller
+        .update(Some(crate::control::Mode::Block), None)
+        .unwrap();
+    mock.lock().unwrap().policy_down = true;
+    control.heartbeat().await;
+    let m = mock.lock().unwrap();
+    let state = &m.heartbeat_bodies.last().unwrap().1["runtime_state"];
+    assert_eq!(state["control_write_refused"], json!(true), "{state}");
+    assert_eq!(state["installed_policy_id"], json!("pol_a"), "{state}");
+}
+
 #[test]
 fn a_policy_document_names_its_own_identity() {
     let named = |id: &str, version| DocumentPolicy::Named(assignment(id, version));
@@ -698,7 +726,7 @@ async fn a_refused_document_is_named_by_its_own_identity_and_keeps_the_installed
     queue_policy(&mock, &[oversized]);
     control.heartbeat().await;
 
-    let refused = controller.status().write_refused.expect("refusal");
+    let refused = controller.status().policy_refused.expect("refusal");
     assert_eq!(refused.identity.as_deref(), Some("pol_2@2"));
     assert_eq!(control.installed.current(), Some(assignment("pol_1", 1)));
     assert_eq!(status.snapshot().policy_id.as_deref(), Some("pol_1"));
@@ -2422,7 +2450,7 @@ async fn heartbeat_populates_runtime_state_matching_openapi_and_omits_agent_args
     control.ensure_registered().await;
     // Refuse an oversized policy write so control_write_refused == true on heartbeat.
     let _ = controller.set_policy(Some("a".repeat(crate::control::MAX_CONTROL_BYTES)));
-    assert!(controller.status().write_refused.is_some());
+    assert!(controller.policy_refused());
 
     control.heartbeat().await;
 

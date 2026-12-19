@@ -233,7 +233,9 @@ impl ControlHeartbeatTask {
             let (doc, ctrl_status) = controller.view();
             state.mode = Some(doc.mode.as_str().to_string());
             state.outside_request = Some(doc.outside_request_view().effective.to_string());
-            state.control_write_refused = Some(ctrl_status.write_refused.is_some());
+            // The control plane reads this as "the policy it assigns is refused"; a refused
+            // console change on this host is none of its business.
+            state.control_write_refused = Some(ctrl_status.policy_refused.is_some());
         }
         if let Some(policy_id) = &self.identity.policy_id
             && !policy_id.is_empty()
