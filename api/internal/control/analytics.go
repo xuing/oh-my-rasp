@@ -3,7 +3,6 @@ package control
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -417,73 +416,35 @@ type PolicyPerformance struct {
 	RuleEvalP95US    int
 }
 
-// FleetHealth counts the agents that are not ignored.
+// FleetHealth counts agent views by the states fleet derives for them.
 type FleetHealth struct {
 	Total    int
 	Online   int
 	Offline  int
 	Outdated int
-	// Drift counts agents whose installed policy differs from the one they
-	// were given, or whose daemon could not write it.
+	// Drift counts agents whose policy status is drift or refused: the
+	// installed policy differs from the effective one, or the daemon could
+	// not write it.
 	Drift int
 }
 
-// SummarizeFleet counts agents (as ListAgents returns them, with derived
-// status) against the minimum agent version. An agent is outdated only when
-// both versions parse.
-func SummarizeFleet(agents []Agent, minimumVersion string) FleetHealth {
-	minimum, haveMinimum := parseAgentVersion(minimumVersion)
+// SummarizeFleet counts agent views by connectivity, version status and
+// policy status.
+func SummarizeFleet(views []AgentView) FleetHealth {
 	var fleet FleetHealth
-	for _, agent := range agents {
-		if !agent.IgnoredAt.IsZero() {
-			continue
-		}
+	for _, view := range views {
 		fleet.Total++
-		if agent.Status == "online" {
+		if view.Connectivity == AgentOnline {
 			fleet.Online++
 		} else {
 			fleet.Offline++
 		}
-		if version, ok := parseAgentVersion(agent.Version); ok && haveMinimum && slices.Compare(version[:], minimum[:]) < 0 {
+		if view.VersionStatus == VersionOutdated {
 			fleet.Outdated++
 		}
-		if agentPolicyDrifts(agent) {
+		if view.PolicyStatus == PolicyDrift || view.PolicyStatus == PolicyRefused {
 			fleet.Drift++
 		}
 	}
 	return fleet
-}
-
-func agentPolicyDrifts(agent Agent) bool {
-	state := agent.RuntimeState
-	if state == nil {
-		return false
-	}
-	if state.ControlWriteRefused != nil && *state.ControlWriteRefused {
-		return true
-	}
-	return agent.PolicyID != "" && state.InstalledPolicyID != "" &&
-		(state.InstalledPolicyID != agent.PolicyID || state.InstalledPolicyVersion != agent.PolicyVersion)
-}
-
-// parseAgentVersion reads major.minor.patch, ignoring a leading v and any
-// pre-release or build suffix.
-func parseAgentVersion(raw string) ([3]int, bool) {
-	raw = strings.TrimPrefix(strings.TrimSpace(raw), "v")
-	if cut := strings.IndexAny(raw, "-+"); cut >= 0 {
-		raw = raw[:cut]
-	}
-	parts := strings.Split(raw, ".")
-	var version [3]int
-	if len(parts) != len(version) {
-		return version, false
-	}
-	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
-			return version, false
-		}
-		version[i] = n
-	}
-	return version, true
 }

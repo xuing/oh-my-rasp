@@ -192,25 +192,16 @@ func TestOverviewTallyRanksTopTenAndBreaksTiesByKey(t *testing.T) {
 	}
 }
 
-func TestSummarizeFleetCountsOnlyAgentsThatAreNotIgnored(t *testing.T) {
-	refused := true
-	agents := []control.Agent{
-		{ID: "a", Status: "online", Version: "2.0.0"},
-		{ID: "b", Status: "offline", Version: "v1.9.9-rc1"},
-		{ID: "c", Status: "online", Version: "dev"},
-		{ID: "d", Status: "online", Version: "1.0.0", PolicyID: "pol", PolicyVersion: 2,
-			RuntimeState: &control.AgentRuntimeState{InstalledPolicyID: "pol", InstalledPolicyVersion: 1}},
-		{ID: "e", Status: "online", Version: "2.0.0", PolicyID: "pol", PolicyVersion: 2,
-			RuntimeState: &control.AgentRuntimeState{InstalledPolicyID: "pol", InstalledPolicyVersion: 2}},
-		{ID: "f", Status: "online", Version: "2.0.0", RuntimeState: &control.AgentRuntimeState{ControlWriteRefused: &refused}},
-		{ID: "g", Status: "online", Version: "0.1.0", IgnoredAt: time.Now()},
+func TestSummarizeFleetCountsTheStatesOfTheViews(t *testing.T) {
+	views := []control.AgentView{
+		{Connectivity: control.AgentOnline, VersionStatus: control.VersionCurrent, PolicyStatus: control.PolicyInSync},
+		{Connectivity: control.AgentOffline, VersionStatus: control.VersionOutdated, PolicyStatus: control.PolicyUnassigned},
+		{Connectivity: control.AgentOnline, VersionStatus: control.VersionUnknown, PolicyStatus: control.PolicyUnknown},
+		{Connectivity: control.AgentOnline, VersionStatus: control.VersionOutdated, PolicyStatus: control.PolicyDrift},
+		{Connectivity: control.AgentOnline, VersionStatus: control.VersionCurrent, PolicyStatus: control.PolicyRefused},
 	}
-	got := control.SummarizeFleet(agents, "2.0.0")
-	if want := (control.FleetHealth{Total: 6, Online: 5, Offline: 1, Outdated: 2, Drift: 2}); got != want {
+	if got, want := control.SummarizeFleet(views), (control.FleetHealth{Total: 5, Online: 4, Offline: 1, Outdated: 2, Drift: 2}); got != want {
 		t.Fatalf("want %+v, got %+v", want, got)
-	}
-	if got := control.SummarizeFleet(agents, "not a version"); got.Outdated != 0 {
-		t.Fatalf("without a usable minimum nothing is outdated: %+v", got)
 	}
 }
 

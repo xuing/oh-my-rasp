@@ -152,6 +152,33 @@ func (s *Store) ListAgents(ctx context.Context, query control.AgentQuery) (contr
 	return control.AgentPage{Items: views, Total: total}, err
 }
 
+// FleetHealth counts what ListAgents lists for the query in one statement,
+// so the counts describe one state of the fleet; like a paged list it fails
+// when any agent the filter selects has an inconsistent assignment.
+func (s *Store) FleetHealth(ctx context.Context, query control.AgentQuery) (control.FleetHealth, error) {
+	fleet, err := s.agentFleet(ctx, s.db)
+	if err != nil {
+		return control.FleetHealth{}, err
+	}
+	var args sqlArgs
+	statement, policy := s.agentViewsSQL(agentFilter{AgentQuery: query}, fleet, &args)
+	var health control.FleetHealth
+	var inconsistent bool
+	if err := s.db.QueryRowContext(ctx, statement+`
+		SELECT count(*) FILTER (WHERE listed), count(*) FILTER (WHERE listed AND connectivity = 'online'),
+			count(*) FILTER (WHERE listed AND version_status = 'outdated'),
+			count(*) FILTER (WHERE listed AND policy_status IN ('drift', 'refused')),
+			COALESCE(bool_or(inconsistent), false)
+		FROM (SELECT *, `+policy+` AS listed FROM classified) c`, args...).Scan(&health.Total, &health.Online, &health.Outdated, &health.Drift, &inconsistent); err != nil {
+		return control.FleetHealth{}, err
+	}
+	if inconsistent {
+		return control.FleetHealth{}, control.ErrInconsistentAssignment
+	}
+	health.Offline = health.Total - health.Online
+	return health, nil
+}
+
 // AgentStatusGroups counts agents by application, environment and status in
 // the database, one row per group, as control.AgentStatus groups them.
 func (s *Store) AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]control.AgentStatusGroup, error) {
@@ -201,13 +228,22 @@ func (s *Store) agentView(ctx context.Context, q queryer, agentID string) (contr
 	return views[0], nil
 }
 
+// agentFleet is what agent views are derived from, as q sees it now.
+func (s *Store) agentFleet(ctx context.Context, q queryer) (control.AgentFleet, error) {
+	fleet := control.AgentFleet{Now: s.now().UTC(), OfflineTTL: s.offlineTTL()}
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(value->>'version', '') FROM system_settings WHERE key = $1`, control.AgentMinimumVersionKey).Scan(&fleet.MinimumVersion)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return control.AgentFleet{}, err
+	}
+	return fleet, nil
+}
+
 // agentViews runs the agent views statement against q. A paged read counts
 // every match and fails when any agent the filter selects has an
 // inconsistent assignment, then reads only the query's page.
 func (s *Store) agentViews(ctx context.Context, q queryer, filter agentFilter, paged bool) ([]control.AgentView, int, error) {
-	fleet := control.AgentFleet{Now: s.now().UTC(), OfflineTTL: s.offlineTTL()}
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(value->>'version', '') FROM system_settings WHERE key = $1`, control.AgentMinimumVersionKey).Scan(&fleet.MinimumVersion)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	fleet, err := s.agentFleet(ctx, q)
+	if err != nil {
 		return nil, 0, err
 	}
 	total := 0

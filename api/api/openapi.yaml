@@ -4330,9 +4330,9 @@ components:
       required: [total, online, offline, outdated, drift]
       properties:
         total: {type: integer}
-        online: {type: integer}
-        offline: {type: integer}
-        outdated: {type: integer}
+        online: {type: integer, description: Agents whose connectivity is online}
+        offline: {type: integer, description: Agents whose connectivity is offline}
+        outdated: {type: integer, description: Agents whose version_status is outdated}
         drift: {type: integer, description: Agents whose policy_status is drift or refused}
     VulnerabilitySeverity:
       type: string

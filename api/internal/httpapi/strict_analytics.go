@@ -35,24 +35,9 @@ func (s *strictServer) GetOverviewAnalytics(ctx context.Context, request generat
 	return generated.GetOverviewAnalytics200JSONResponse(openAPIOverview(overview, fleet)), nil
 }
 
-// fleetHealth counts the agents of the query's scope against the system's
-// minimum agent version.
+// fleetHealth counts the agents of the overview's scope that are not ignored.
 func (s *strictServer) fleetHealth(ctx context.Context, query control.OverviewQuery) (control.FleetHealth, error) {
-	agents, err := s.server.store.ListAgents(ctx, control.AgentQuery{Scope: query.Scope, ApplicationID: query.ApplicationID, EnvironmentID: query.EnvironmentID})
-	if err != nil {
-		return control.FleetHealth{}, err
-	}
-	settings, err := s.server.store.ListSystemSettings(ctx)
-	if err != nil {
-		return control.FleetHealth{}, err
-	}
-	var minimum string
-	for _, setting := range settings {
-		if setting.Key == "agent.minimum_version" {
-			minimum, _ = setting.Value["version"].(string)
-		}
-	}
-	return control.SummarizeFleet(agents, minimum), nil
+	return s.server.store.FleetHealth(ctx, control.AgentQuery{Scope: query.Scope, ApplicationID: query.ApplicationID, EnvironmentID: query.EnvironmentID})
 }
 
 func openAPIOverview(overview control.Overview, fleet control.FleetHealth) generated.Overview {

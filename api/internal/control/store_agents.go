@@ -31,6 +31,15 @@ func (s *MemoryStore) ListAgents(_ context.Context, query AgentQuery) (AgentPage
 	return s.agentFleet().Page(agents, s.currentAssignments(), query)
 }
 
+func (s *MemoryStore) FleetHealth(ctx context.Context, query AgentQuery) (FleetHealth, error) {
+	query.Limit, query.Offset = 0, 0
+	page, err := s.ListAgents(ctx, query)
+	if err != nil {
+		return FleetHealth{}, err
+	}
+	return SummarizeFleet(page.Items), nil
+}
+
 func (s *MemoryStore) AgentStatusGroups(_ context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

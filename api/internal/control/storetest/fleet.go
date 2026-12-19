@@ -587,6 +587,68 @@ func AgentsResolveTheirAssignments(t *testing.T, store control.Store, actorID st
 
 // AgentViewsDeriveTheirStates checks the derived states and every filter of
 // the agent list.
+// FleetHealthSummarizesTheList checks that fleet health counts what
+// ListAgents lists for the same query, by the states the views carry:
+// online, outdated, and drift or refused. Ignored agents count only when the
+// query includes them, and the query's filters narrow the counts as they
+// narrow the list.
+func FleetHealthSummarizesTheList(t *testing.T, store control.Store, actorID string) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	app, env := f.application("Health")
+	policy := f.policy("Health", "")
+	f.assign(full(applicationScope(app), policy.ID, 1))
+	yes := true
+	register := func(hostname string, version string, status string, state *control.AgentRuntimeState) control.Agent {
+		agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: hostname, Runtime: "java", Version: version})
+		if err != nil {
+			t.Fatalf("register %s: %v", hostname, err)
+		}
+		if _, err := store.HeartbeatAgent(ctx, agent.ID, status, state); err != nil {
+			t.Fatalf("heartbeat %s: %v", hostname, err)
+		}
+		return agent
+	}
+	register("synced", "1.4.0", "online", &control.AgentRuntimeState{InstalledPolicyID: policy.ID, InstalledPolicyVersion: 1})
+	register("drifted", "0.9.0", "degraded", &control.AgentRuntimeState{InstalledPolicyID: policy.ID, InstalledPolicyVersion: 7})
+	register("refused", "nightly", "offline", &control.AgentRuntimeState{ControlWriteRefused: &yes})
+	ignored := register("ignored", "0.9.0", "online", &control.AgentRuntimeState{ControlWriteRefused: &yes})
+	if _, err := store.UpdateAgent(ctx, actorID, ignored.ID, control.AgentPatch{Ignored: &yes}); err != nil {
+		t.Fatalf("ignore: %v", err)
+	}
+
+	health, err := store.FleetHealth(ctx, control.AgentQuery{ApplicationID: app.ID})
+	if want := (control.FleetHealth{Total: 3, Online: 2, Offline: 1, Outdated: 1, Drift: 2}); err != nil || health != want {
+		t.Fatalf("fleet health %+v, want %+v (%v)", health, want, err)
+	}
+	listed := func(query control.AgentQuery) int {
+		t.Helper()
+		query.ApplicationID = app.ID
+		page, err := store.ListAgents(ctx, query)
+		if err != nil {
+			t.Fatalf("list %#v: %v", query, err)
+		}
+		return page.Total
+	}
+	if counted := (control.FleetHealth{
+		Total:    listed(control.AgentQuery{}),
+		Online:   listed(control.AgentQuery{Connectivity: control.AgentOnline}),
+		Offline:  listed(control.AgentQuery{Connectivity: control.AgentOffline}),
+		Outdated: listed(control.AgentQuery{VersionStatuses: []string{control.VersionOutdated}}),
+		Drift:    listed(control.AgentQuery{PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}),
+	}); counted != health {
+		t.Fatalf("fleet health %+v, the list's filters count %+v", health, counted)
+	}
+	all, err := store.FleetHealth(ctx, control.AgentQuery{ApplicationID: app.ID, IncludeIgnored: true})
+	if want := (control.FleetHealth{Total: 4, Online: 3, Offline: 1, Outdated: 2, Drift: 3}); err != nil || all != want {
+		t.Fatalf("fleet health with the ignored agent %+v, want %+v (%v)", all, want, err)
+	}
+	drifting, err := store.FleetHealth(ctx, control.AgentQuery{ApplicationID: app.ID, PolicyStatuses: []string{control.PolicyDrift}})
+	if want := (control.FleetHealth{Total: 1, Online: 1, Outdated: 1, Drift: 1}); err != nil || drifting != want {
+		t.Fatalf("fleet health of drifting agents %+v, want %+v (%v)", drifting, want, err)
+	}
+}
+
 func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID string) {
 	f := newFleet(t, store, actorID)
 	ctx := t.Context()
@@ -741,9 +803,9 @@ func ReportedStatusesMeanOneThing(t *testing.T, store control.Store, actorID str
 	if err != nil || page.Total != online {
 		t.Fatalf("connectivity filter: %d online, want %d (%v)", page.Total, online, err)
 	}
-	overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID})
-	if err != nil || overview.OnlineAgents != online {
-		t.Fatalf("overview: %d online, want %d as the connectivity filter counts (%v)", overview.OnlineAgents, online, err)
+	health, err := store.FleetHealth(ctx, control.AgentQuery{ApplicationID: app.ID})
+	if err != nil || health.Online != online {
+		t.Fatalf("fleet health: %d online, want %d as the connectivity filter counts (%v)", health.Online, online, err)
 	}
 	for _, refused := range []string{"vofflinev", "onl\u0130ne", "\u00a0online", "  "} {
 		agent := f.agent(app, env, fmt.Sprintf("refused-%q", refused))
@@ -1192,5 +1254,6 @@ var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 	"AgentSearchAndOrderFollowGo":                    AgentSearchAndOrderFollowGo,
 	"VersionStatusesFollowPrecedence":                VersionStatusesFollowPrecedence,
 	"AgentStatusGroupsCountTheViews":                 AgentStatusGroupsCountTheViews,
+	"FleetHealthSummarizesTheList":                   FleetHealthSummarizesTheList,
 	"RegistrationStoresOnlyWhatItRegisters":          RegistrationStoresOnlyWhatItRegisters,
 }

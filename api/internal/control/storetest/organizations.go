@@ -95,21 +95,22 @@ func OrganizationsKeepTheirAgents(t *testing.T, own control.Store, other control
 		t.Fatalf("an unrestricted list holds this organization's %d agents only: %d, %v", len(agents[0]), page.Total, err)
 	}
 
-	// Every count agrees with the list: an organization's overview and status
-	// groups hold its own agents, and none of an application deleted from it.
+	// Every count agrees with the list: an organization's fleet health and
+	// status groups hold its own agents, and none of an application deleted
+	// from it.
 	gone, goneEnv := tenants[0].application("Gone")
 	tenants[0].agent(gone, goneEnv, "gone-1")
 	if err := own.DeleteApplication(ctx, actorID, gone.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 	for i, store := range []control.Store{own, other} {
-		overview, err := store.Overview(ctx)
-		if want := len(agents[i]); err != nil || overview.AgentCount != want || overview.OnlineAgents != want {
-			t.Fatalf("organization %d: the overview counts %d agents, %d online, want %d of both: %v", i, overview.AgentCount, overview.OnlineAgents, want, err)
+		health, err := store.FleetHealth(ctx, control.AgentQuery{})
+		if want := len(agents[i]); err != nil || health.Total != want || health.Online != want {
+			t.Fatalf("organization %d: fleet health counts %d agents, %d online, want %d of both: %v", i, health.Total, health.Online, want, err)
 		}
-		scoped, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.Scope{tenants[i].app.ID}})
-		if want := len(agents[i]); err != nil || scoped.AgentCount != want {
-			t.Fatalf("organization %d: an overview scoped to its application counts %d agents, want %d: %v", i, scoped.AgentCount, want, err)
+		scoped, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.Scope{tenants[i].app.ID}})
+		if want := len(agents[i]); err != nil || scoped.Total != want {
+			t.Fatalf("organization %d: fleet health scoped to its application counts %d agents, want %d: %v", i, scoped.Total, want, err)
 		}
 		groups, err := store.AgentStatusGroups(ctx, nil)
 		counted := 0

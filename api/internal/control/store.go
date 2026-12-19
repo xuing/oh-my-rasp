@@ -26,6 +26,9 @@ type Store interface {
 	UpdateEnvironment(ctx context.Context, actorID string, appID string, envID string, patch EnvironmentPatch) (Environment, error)
 	DeleteEnvironment(ctx context.Context, actorID string, appID string, envID string) error
 	ListAgents(ctx context.Context, query AgentQuery) (AgentPage, error)
+	// FleetHealth summarizes every agent ListAgents lists for the query, on
+	// all its pages.
+	FleetHealth(ctx context.Context, query AgentQuery) (FleetHealth, error)
 	GetAgent(ctx context.Context, agentID string) (AgentView, error)
 	AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error)
 	UpdateAgent(ctx context.Context, actorID string, agentID string, patch AgentPatch) (AgentView, error)
