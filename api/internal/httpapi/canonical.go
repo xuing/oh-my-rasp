@@ -26,21 +26,35 @@ import (
 // bodyReadTimeout bounds how long a request may take to send its body, so a
 // client that trickles one cannot hold its share of inFlightBodyBytes, and a
 // connection, for longer. bodyAdmissionWait is how long a request waits for
-// that share (inFlightBodyBytes). Tests shorten both.
+// that share. Tests change both.
 var (
 	bodyReadTimeout   = 30 * time.Second
 	bodyAdmissionWait = 5 * time.Second
 )
 
 const (
-	// inFlightBodyBytes bounds the request bodies the server holds at once,
-	// each counted at its declared length or, chunked, at its operation's
-	// whole budget. Holding and parsing a body costs a small multiple of its
-	// size (the bytes, the decoder's copy, the parsed values), so peak
-	// memory for bodies stays a small multiple of this; the measurements are
-	// in the commit that set it. A request that waits bodyAdmissionWait for
-	// room is answered 429, as a rate limit would.
+	// inFlightBodyBytes bounds the requests with a body the server holds at
+	// once: each body counted at its declared length or, chunked, at its
+	// operation's whole budget, and each request at requestOverhead more.
+	// Holding and parsing a body costs a small multiple of its size (the
+	// bytes, the decoder's copy, the parsed values), so peak memory for
+	// bodies stays a small multiple of this; the measurements are in the
+	// commit that set it. A request that waits bodyAdmissionWait for room,
+	// or finds maxBodyWaiters already waiting, is answered 429, as a rate
+	// limit would.
 	inFlightBodyBytes = 16 << 20
+	// requestOverhead is what holding a request costs apart from its body.
+	// A request held reading its body measured 24 KiB: 16 KiB of heap (the
+	// connection's read and write buffers, the request with its header
+	// map, URL, context and deadline timer) and 8.5 KiB of goroutine stack.
+	// Parsing its body and the principal it authenticated as add to that,
+	// so a request is charged 32 KiB, and a body of two bytes costs what a
+	// request costs.
+	requestOverhead = 32 << 10
+	// maxBodyWaiters bounds the requests waiting for room. A waiter holds
+	// its request but no body, so the waiters hold at most what as many
+	// requests admitted with empty bodies would.
+	maxBodyWaiters = inFlightBodyBytes / requestOverhead
 	// maxReportedFields and maxReportedPointerBytes bound the failures one
 	// refusal lists, and the pointer text that names them: a body within its
 	// budget can still break the contract at every value, and its member
@@ -128,7 +142,8 @@ var errBindingFallback = errors.New("the binder could not bind a validated docum
 var errNotJSONMediaType = errors.New("the request body is not declared application/json")
 
 // errBodiesBusy is a request that found no room among the bodies the server
-// holds (inFlightBodyBytes) within bodyAdmissionWait.
+// holds (inFlightBodyBytes) within bodyAdmissionWait, or found
+// maxBodyWaiters already waiting for it.
 var errBodiesBusy = errors.New("the server is holding as many request bodies as it takes")
 
 // canonicalInputs makes the rest of a request canonical once, after its
@@ -149,30 +164,31 @@ func (s *Server) canonicalInputs(contract routeContract, budget bodyBudget, vali
 			}
 			report := newFieldReport()
 			query := declaredQuery(r, contract.parameters, report)
-			if contract.body != nil {
-				release, err := s.admitBody(r, budget)
+			serve := func() {
+				r, err := canonicalBody(w, r, contract, budget, validate, report)
 				if err != nil {
 					s.writeRequestError(w, r, err)
 					return
 				}
-				defer release()
-			}
-			r, err := canonicalBody(w, r, contract, budget, validate, report)
-			if err != nil {
-				s.writeRequestError(w, r, err)
-				return
-			}
-			if validate {
-				if err := validateRequest(r, contract, query, report); err != nil {
-					s.writeError(w, err)
+				if validate {
+					if err := validateRequest(r, contract, query, report); err != nil {
+						s.writeError(w, err)
+						return
+					}
+				}
+				if err := report.err(); err != nil {
+					s.writeRequestError(w, r, err)
 					return
 				}
+				next.ServeHTTP(w, r)
 			}
-			if err := report.err(); err != nil {
-				s.writeRequestError(w, r, err)
+			if contract.body == nil {
+				serve()
 				return
 			}
-			next.ServeHTTP(w, r)
+			if err := s.holdBody(r, budget, serve); err != nil {
+				s.writeRequestError(w, r, err)
+			}
 		})
 	}
 }
@@ -484,31 +500,52 @@ func requestDocument(r *http.Request) any {
 	return nil
 }
 
-// admitBody waits for room among the bodies the server holds
-// (inFlightBodyBytes) to hold r's: its declared length or, chunked, its
-// operation's whole budget. Only a body declared JSON and within its budget
-// waits. The caller holds the room until it calls release, which it defers
-// as soon as admitBody returns, so the room is given back however the
-// request ends, by a panic included.
-func (s *Server) admitBody(r *http.Request, budget bodyBudget) (release func(), err error) {
+// holdBody serves r holding room among the requests with a body the server
+// holds (inFlightBodyBytes) for r's body and request: its declared length
+// or, chunked, its operation's whole budget, and requestOverhead. The room
+// is given back when serve returns, or panics. Only a body declared JSON
+// and within its budget waits for room, as one of at most maxBodyWaiters,
+// for at most bodyAdmissionWait.
+func (s *Server) holdBody(r *http.Request, budget bodyBudget, serve func()) error {
 	// A body is read only as the JSON it is declared to be; a request
 	// without one (no length declared, or none) needs no declaration.
 	if r.ContentLength != 0 && !declaresJSON(r.Header.Get("Content-Type")) {
-		return nil, errNotJSONMediaType
+		return errNotJSONMediaType
 	}
 	if r.ContentLength > budget.bytes {
-		return nil, errTooManyBytes
+		return errTooManyBytes
 	}
 	weight := budget.bytes
 	if r.ContentLength >= 0 {
 		weight = r.ContentLength
 	}
-	admission, cancel := context.WithTimeout(r.Context(), bodyAdmissionWait)
-	defer cancel()
-	if err := s.bodies.Acquire(admission, weight); err != nil {
-		return nil, errBodiesBusy
+	weight += requestOverhead
+	if !s.bodies.TryAcquire(weight) {
+		if err := s.waitForRoom(r.Context(), weight); err != nil {
+			return err
+		}
 	}
-	return func() { s.bodies.Release(weight) }, nil
+	defer s.bodies.Release(weight)
+	serve()
+	return nil
+}
+
+// waitForRoom takes weight of the room among the bodies held once it is
+// free, unless maxBodyWaiters are waiting already or it is not free within
+// bodyAdmissionWait.
+func (s *Server) waitForRoom(ctx context.Context, weight int64) error {
+	select {
+	case s.bodyWaiters <- struct{}{}:
+		defer func() { <-s.bodyWaiters }()
+	default:
+		return errBodiesBusy
+	}
+	ctx, cancel := context.WithTimeout(ctx, bodyAdmissionWait)
+	defer cancel()
+	if err := s.bodies.Acquire(ctx, weight); err != nil {
+		return errBodiesBusy
+	}
+	return nil
 }
 
 // canonicalBody returns r with its body replaced: by nothing when the

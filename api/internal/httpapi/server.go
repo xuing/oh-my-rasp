@@ -38,9 +38,11 @@ type Server struct {
 	metricsToken    string
 	metricsCacheTTL time.Duration
 	loginThrottle   *loginThrottle
-	// bodies counts the request body bytes held at once against
-	// inFlightBodyBytes.
-	bodies *semaphore.Weighted
+	// bodies counts the requests with a body held at once, each by its body
+	// and requestOverhead, against inFlightBodyBytes. bodyWaiters holds a
+	// place for each request waiting for room, up to maxBodyWaiters.
+	bodies      *semaphore.Weighted
+	bodyWaiters chan struct{}
 }
 
 type RateLimiter interface {
@@ -59,6 +61,7 @@ func NewServer(store control.Store, logger *slog.Logger) *Server {
 		metricsCacheTTL: 10 * time.Second,
 		loginThrottle:   newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout),
 		bodies:          semaphore.NewWeighted(inFlightBodyBytes),
+		bodyWaiters:     make(chan struct{}, maxBodyWaiters),
 	}
 }
 

@@ -401,13 +401,19 @@ func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 	}
 }
 
+// The admission pool, and what it charges each request on top of its body.
+const (
+	admissionPool   = 16 << 20
+	admissionCharge = 32 << 10
+)
+
 // holdsNoBodies reports whether the whole admission pool is free: every
 // request the server admitted has given its share back.
 func holdsNoBodies(s *Server) bool {
-	if !s.bodies.TryAcquire(inFlightBodyBytes) {
+	if !s.bodies.TryAcquire(admissionPool) {
 		return false
 	}
-	s.bodies.Release(inFlightBodyBytes)
+	s.bodies.Release(admissionPool)
 	return true
 }
 
@@ -416,29 +422,48 @@ type panickingBody struct{}
 
 func (panickingBody) Read([]byte) (int, error) { panic("the body broke") }
 
-// A request that panics while the server holds its body, here as the body
-// is read, gives its share of the admission pool back: the share is given
-// back by whoever took it, however the request ends.
+// A request that panics while the server holds its body gives its share of
+// the admission pool back, whether it panics as the body is read and
+// normalized or in the handler that receives it: the share is given back
+// by whoever took it, however the request ends.
 func TestAPanicWhileABodyIsHeldGivesItsShareBack(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
-	handler := server.Routes()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", panickingBody{})
-	request.ContentLength = 64
-	request.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, request)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected the recovered panic answered 500, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if !holdsNoBodies(server) {
-		t.Fatal("expected the panicking request's share of the admission pool given back")
+	for _, tc := range []struct {
+		name   string
+		store  control.Store
+		body   io.Reader
+		length int64
+	}{
+		{"as the body is read", testMemoryStore(time.Now), panickingBody{}, 64},
+		{"in the handler", panickingSignIn{testMemoryStore(time.Now)}, strings.NewReader(`{"email":"admin@ohmyrasp.local","password":"change-me"}`), 55},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := NewServer(tc.store, discardLogger())
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", tc.body)
+			request.ContentLength = tc.length
+			request.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			server.Routes().ServeHTTP(rec, request)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("expected the recovered panic answered 500, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if !holdsNoBodies(server) {
+				t.Fatal("expected the panicking request's share of the admission pool given back")
+			}
+		})
 	}
 }
 
-// Request bodies wait for room among the bytes the server holds
-// (inFlightBodyBytes), each counted at its declared length or, chunked, at
-// its operation's whole budget, and are refused as a rate limit when no
-// room comes within bodyAdmissionWait.
+// panickingSignIn is a store whose sign-in panics.
+type panickingSignIn struct{ control.Store }
+
+func (panickingSignIn) Login(context.Context, string, string) (control.Session, control.User, error) {
+	panic("the store broke")
+}
+
+// Request bodies wait for room among the bytes the server holds, each
+// counted at its declared length or, chunked, at its operation's whole
+// budget (8 KiB to sign in), and each request at 32 KiB more. One that
+// finds no room within bodyAdmissionWait is refused as a rate limit.
 func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 	defer func(wait time.Duration) { bodyAdmissionWait = wait }(bodyAdmissionWait)
 	bodyAdmissionWait = 50 * time.Millisecond
@@ -455,7 +480,7 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 		client.handler.ServeHTTP(rec, request)
 		return rec
 	}
-	held := int64(inFlightBodyBytes - len(credentials))
+	held := int64(admissionPool - len(credentials) - admissionCharge)
 	if !server.bodies.TryAcquire(held) {
 		t.Fatal("expected the server to hold no bodies")
 	}
@@ -468,8 +493,129 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 		t.Fatalf("expected Retry-After 1, got %q", got)
 	}
 	server.bodies.Release(held)
+	held = admissionPool - (8<<10 + admissionCharge)
+	if !server.bodies.TryAcquire(held) {
+		t.Fatal("expected the server to hold no bodies")
+	}
 	if rec := signIn(true); rec.Code != http.StatusOK {
 		t.Fatalf("expected a chunked body read once there is room for its budget, got %d: %s", rec.Code, rec.Body.String())
+	}
+	server.bodies.Release(held)
+}
+
+// gatedBody sends nothing until open is closed, then text. reading is
+// closed when the server first reads it.
+type gatedBody struct {
+	reading chan struct{}
+	open    <-chan struct{}
+	once    sync.Once
+	text    *strings.Reader
+}
+
+func newGatedBody(text string, open <-chan struct{}) *gatedBody {
+	return &gatedBody{reading: make(chan struct{}), open: open, text: strings.NewReader(text)}
+}
+
+func (b *gatedBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { close(b.reading) })
+	<-b.open
+	return b.text.Read(p)
+}
+
+// Every request the server admits to hold a body is charged 32 KiB on top
+// of it, so a pool of 16 MiB holds 511 requests whose bodies are 2 bytes,
+// and the 512th waits. At most 512 requests wait; the next is refused at
+// once, as a rate limit. A waiter that gives up leaves its place, and a
+// body over its budget or not declared JSON is refused without waiting.
+// Every request admitted gives its room back, and every waiter is served.
+func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
+	defer func(wait time.Duration) { bodyAdmissionWait = wait }(bodyAdmissionWait)
+	bodyAdmissionWait = time.Minute
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	handler := server.Routes()
+	open := make(chan struct{})
+	post := func(ctx context.Context, contentType string, length int64, body io.Reader) <-chan *httptest.ResponseRecorder {
+		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/auth/login", body)
+		request.ContentLength = length
+		request.Header.Set("Content-Type", contentType)
+		answer := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, request)
+			answer <- rec
+		}()
+		return answer
+	}
+	waiting := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); len(server.bodyWaiters) != n; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("expected %d requests waiting, found %d", n, len(server.bodyWaiters))
+			}
+		}
+	}
+	promptly := func(answer <-chan *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+		t.Helper()
+		select {
+		case rec := <-answer:
+			return rec
+		case <-time.After(10 * time.Second):
+			t.Fatal("expected an answer without waiting for room")
+			return nil
+		}
+	}
+
+	var served []<-chan *httptest.ResponseRecorder
+	for range 511 {
+		body := newGatedBody(`{}`, open)
+		served = append(served, post(t.Context(), "application/json", 2, body))
+		<-body.reading
+	}
+	first := newGatedBody(`{}`, open)
+	served = append(served, post(t.Context(), "application/json", 2, first))
+	waiting(1)
+	for range 510 {
+		served = append(served, post(t.Context(), "application/json", 2, newGatedBody(`{}`, open)))
+	}
+	leaving, leave := context.WithCancel(t.Context())
+	gaveUp := post(leaving, "application/json", 2, newGatedBody(`{}`, open))
+	waiting(512)
+
+	rec := promptly(post(t.Context(), "application/json", 2, newGatedBody(`{}`, open)))
+	assertErrorBody(t, rec, http.StatusTooManyRequests, map[string]any{"error": "rate_limited", "message": "The server is busy with other requests. Try again shortly."})
+	if got := rec.Header().Get("Retry-After"); got != "1" {
+		t.Fatalf("expected Retry-After 1, got %q", got)
+	}
+	rec = promptly(post(t.Context(), "application/json", 8<<10+1, newGatedBody(`{}`, open)))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"batch_too_large"`) {
+		t.Fatalf("expected a body over its budget refused without waiting, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = promptly(post(t.Context(), "text/plain", 2, newGatedBody(`{}`, open)))
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("expected a body not declared JSON refused without waiting, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	leave()
+	if rec := promptly(gaveUp); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected the waiter that gave up answered 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+	waiting(511)
+	served = append(served, post(t.Context(), "application/json", 2, newGatedBody(`{}`, open)))
+	waiting(512)
+	select {
+	case <-first.reading:
+		t.Fatal("expected the first waiter to wait for room")
+	default:
+	}
+
+	close(open)
+	for _, answer := range served {
+		if rec := <-answer; rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"/email"`) {
+			t.Fatalf("expected every request held or waiting served, its empty sign-in refused, got %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	if !holdsNoBodies(server) || len(server.bodyWaiters) != 0 {
+		t.Fatal("expected every request's room given back and none waiting")
 	}
 }
 
