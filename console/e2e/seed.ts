@@ -5,6 +5,7 @@ import {
   createPolicyAssignment,
   deleteAlertRule,
   deleteApplication,
+  deleteEvents,
   deleteUser,
   heartbeatAgent,
   ingestAttackEvent,
@@ -12,11 +13,12 @@ import {
   ingestDependency,
   ingestHookEvent,
   previewPolicyAssignment,
+  purgeEvents,
   registerAgent,
   updatePolicy,
 } from "../src/api/gen/sdk.gen";
 import type { Client } from "./api";
-import { type OwnedKind, owned } from "./owned";
+import { keepOwned, type Owned, type OwnedKind, owned } from "./owned";
 import { randomBytes } from "node:crypto";
 
 /** What the global setup creates and the tests read: one application with an instance, events, inventory and a policy. */
@@ -126,22 +128,44 @@ export async function seed(client: Client): Promise<Seed> {
 }
 
 /**
- * Removes exactly what the run's ledger lists, dependents first: alert rules, then applications (their environments,
- * instances, events and assignments go with them), then policies (archived, since nothing assigns them any more), then
- * users. Something already gone is fine; every other refusal is reported after all removals were tried.
+ * Removes exactly what the run's ledger lists, dependents first: alert rules; events (to the recycle bin, then purged);
+ * applications, whose environments, instances and assignments go with them; policies, archived because the API keeps
+ * them; users. Inventory the seeded instance reported has no removal by id and stays with its deleted application
+ * until a maintenance cleanup, which the suite never runs on a shared stack. Only an answer confirms a removal:
+ * success, or 404 for something already gone. Whatever is not confirmed, a refusal or a lost connection, stays in the
+ * ledger for the next run against this stack, and the error names it.
  */
 export async function removeOwned(client: Client) {
   const objects = owned();
-  const ids = (kind: OwnedKind) => [...new Set(objects.filter((object) => object.kind === kind).map((object) => object.id))];
-  const refused: string[] = [];
-  const remove = async (what: string, call: () => Promise<{ response?: Response }>) => {
-    const { response } = await call();
-    if (response && !response.ok && response.status !== 404) refused.push(`${what}: HTTP ${response.status}`);
+  const remaining: Owned[] = [];
+  const problems: string[] = [];
+  const of = (kind: OwnedKind) => [...new Set(objects.filter((object) => object.kind === kind).map((object) => object.id))];
+  const confirmed = async (what: string, call: () => Promise<{ response?: Response }>) => {
+    try {
+      const { response } = await call();
+      if (response && (response.ok || response.status === 404)) return true;
+      problems.push(`${what}: ${response ? `HTTP ${response.status}` : "no answer"}`);
+    } catch (error) {
+      problems.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return false;
   };
-  for (const id of ids("alert_rule")) await remove(`alert rule ${id}`, () => deleteAlertRule({ client, throwOnError: false, path: { alertRuleID: id } }));
-  for (const id of ids("application")) await remove(`application ${id}`, () => deleteApplication({ client, throwOnError: false, path: { appID: id } }));
-  for (const id of ids("policy"))
-    await remove(`policy ${id}`, () => updatePolicy({ client, throwOnError: false, path: { policyID: id }, body: { archived: true } }));
-  for (const id of ids("user")) await remove(`user ${id}`, () => deleteUser({ client, throwOnError: false, path: { userID: id } }));
-  if (refused.length > 0) throw new Error(`Teardown could not remove: ${refused.join("; ")}`);
+  const each = async (kind: OwnedKind, call: (id: string) => Promise<{ response?: Response }>) => {
+    for (const id of of(kind)) if (!(await confirmed(`${kind} ${id}`, () => call(id)))) remaining.push({ kind, id });
+  };
+
+  await each("alert_rule", (id) => deleteAlertRule({ client, throwOnError: false, path: { alertRuleID: id } }));
+  const events = of("event");
+  if (events.length > 0) {
+    const what = `events ${events.join(", ")}`;
+    const purged =
+      (await confirmed(what, () => deleteEvents({ client, throwOnError: false, body: { ids: events } }))) &&
+      (await confirmed(what, () => purgeEvents({ client, throwOnError: false, body: { ids: events } })));
+    if (!purged) remaining.push(...events.map((id) => ({ kind: "event" as const, id })));
+  }
+  await each("application", (id) => deleteApplication({ client, throwOnError: false, path: { appID: id } }));
+  await each("policy", (id) => updatePolicy({ client, throwOnError: false, path: { policyID: id }, body: { archived: true } }));
+  await each("user", (id) => deleteUser({ client, throwOnError: false, path: { userID: id } }));
+  keepOwned(remaining);
+  if (problems.length > 0) throw new Error(`Could not confirm the removal of: ${problems.join("; ")}`);
 }

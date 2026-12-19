@@ -27,6 +27,8 @@ How things are done in `console/`. `npm test` enforces what it can (generated co
 
 - The live suite deletes what it created by the ids the ownership ledger recorded; a test does not clean up after itself, and nothing is found or deleted by name.
 - A test that writes to an object other tests read (the seeded policy, application or environment) creates its own instead.
+- A routed answer goes through `contract(<generated response schema>, value)`, so a fixture the API could never send fails where it is written; a routed 5xx is declared with `expectServerError`, so every other 5xx still fails the test.
+- A held or delayed request is matched by what it carries (its rules, its body), never by how many came before it: the page may send checks of its own first.
 
 ## Text
 

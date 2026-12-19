@@ -3,9 +3,13 @@ import { resolve } from "node:path";
 
 export const baseURL = process.env.OHMYRASP_E2E_LIVE_URL ?? "http://127.0.0.1:18091";
 
-const stateDir = resolve(import.meta.dirname, ".state");
+/**
+ * One directory per stack: the signed-in browser state, the seed and the ownership ledger of a run against one stack
+ * are never read by a run against another.
+ */
+const stateDir = resolve(import.meta.dirname, ".state", new URL(baseURL).host.replace(/[^A-Za-z0-9.-]/g, "_"));
 
-/** Files the global setup writes for the tests: the signed-in browser state and what it seeded. */
+/** Files the global setup writes for the tests: the signed-in browser state, what it seeded and what the run created. */
 export function statePath(name: string) {
   mkdirSync(stateDir, { recursive: true });
   return resolve(stateDir, name);
