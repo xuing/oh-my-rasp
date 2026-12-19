@@ -1,4 +1,6 @@
-import { expect, t, test } from "./fixtures";
+import { createAlertRule, updateAlertRule } from "../src/api/gen/sdk.gen";
+import { adminClient } from "./api";
+import { expect, refetchInBackground, t, test } from "./fixtures";
 
 test("a rule for one application is created, tested, paused and deleted", async ({ page, seed }) => {
   const name = `${seed.tag} severe attacks`;
@@ -53,4 +55,51 @@ test("a rule for one application is created, tested, paused and deleted", async 
   await confirm.getByRole("button", { name: t.alerts.deleteRule }).click();
   await expect(page.getByText(t.alerts.deleted(name))).toBeVisible();
   await expect(row).toHaveCount(0);
+});
+
+test("an open rule keeps its edits through another administrator's change, and a delete leaves without asking", async ({ page, seed }) => {
+  const { client } = await adminClient();
+  const options = { client, throwOnError: true } as const;
+  const name = `${seed.tag} edited elsewhere`;
+  const { data: rule } = await createAlertRule({
+    ...options,
+    body: {
+      name,
+      description: "First",
+      enabled: true,
+      application_id: seed.application.id,
+      event_type: "attack",
+      severity: "high",
+      conditions: [{ field: "severity", operator: "at_least", value: "high" }],
+      target: "https://example.invalid/hook",
+    },
+  });
+  await page.clock.install();
+  await page.goto(`/alerts?rule=${rule.id}`);
+  const sheet = page.getByRole("dialog", { name });
+  await sheet.getByRole("button", { name: t.alerts.removeCondition }).click();
+
+  // The other change reaches the field left alone; the removed condition stays removed, and nothing clashes.
+  await updateAlertRule({ ...options, path: { alertRuleID: rule.id }, body: { description: "Second" } });
+  await refetchInBackground(page);
+  await expect(sheet.getByLabel(t.alerts.descriptionLabel)).toHaveValue("Second");
+  await expect(sheet.getByRole("button", { name: t.alerts.removeCondition })).toHaveCount(0);
+  await expect(sheet.getByText(t.common.changedElsewhere)).toHaveCount(0);
+  const patch = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith(`/alert-rules/${rule.id}`));
+  await sheet.getByRole("button", { name: t.common.saveChanges }).click();
+  expect((await patch).postDataJSON()).toEqual({ conditions: [] });
+  await expect(sheet).toBeHidden();
+
+  // A delete the operator confirmed is what they asked for, even with an edit unsaved.
+  await page.goto(`/alerts?rule=${rule.id}`);
+  await sheet.getByLabel(t.alerts.nameLabel, { exact: true }).fill(`${name} draft`);
+  await sheet.getByRole("button", { name: t.alerts.deleteRule }).click();
+  await page
+    .getByRole("dialog", { name: t.alerts.deleteTitle(name) })
+    .getByRole("button", { name: t.alerts.deleteRule })
+    .click();
+  await expect(page.getByText(t.alerts.deleted(name))).toBeVisible();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("dialog", { name: t.common.discardTitle })).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]rule=/);
 });

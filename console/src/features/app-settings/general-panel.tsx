@@ -5,7 +5,7 @@ import { updateApplicationMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
+import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { Button } from "@/ui/button";
 import { Field } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
@@ -20,11 +20,12 @@ export function GeneralPanel({ app, canManage }: { app: Application; canManage: 
   const { t } = useI18n();
   const schema = useMemo(() => z.object({ name: applicationNameSchema(t), description: applicationDescriptionSchema(t) }), [t]);
   const server = { name: app.name, description: app.description };
-  const { form, changed, incoming } = useEditForm(server, zodResolver(schema));
+  const { form, changed, incoming, submit, saved, discard } = useEditForm(server, zodResolver(schema));
   const save = useAction(
     {
       ...updateApplicationMutation(),
       onSuccess: () => {
+        saved();
         toast.success(t.appSettings.saved);
       },
       onError: (error) => applyFieldErrors(form, error, t),
@@ -32,21 +33,19 @@ export function GeneralPanel({ app, canManage }: { app: Application; canManage: 
     "inline",
   );
   const guard = useDiscardGuard(changed.size > 0, { busy: save.isPending });
-  const submit = form.handleSubmit((next) => {
-    const edits = changedFields(server, next);
+  const onSubmit = submit((next, edits) => {
     const body = {
       ...(edits.has("name") ? { name: next.name } : {}),
       ...(edits.has("description") ? { description: next.description } : {}),
     };
     if (Object.keys(body).length > 0) save.run({ path: { appID: app.id }, body });
-    else form.reset(server);
   });
   const { errors } = form.formState;
   const dirty = changed.size > 0;
 
   return (
     <Panel title={t.appSettings.general}>
-      <form onSubmit={submit} noValidate className="grid max-w-xl gap-4">
+      <form onSubmit={(event) => void onSubmit(event)} noValidate className="grid max-w-xl gap-4">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         <Field label={t.applications.name} error={errors.name?.message}>
           {(control) => <Input {...control} {...form.register("name")} maxLength={80} readOnly={!canManage} />}
@@ -60,7 +59,7 @@ export function GeneralPanel({ app, canManage }: { app: Application; canManage: 
             <Button type="submit" variant="primary" disabled={!dirty} pending={save.isPending}>
               {t.common.saveChanges}
             </Button>
-            {dirty ? <Button onClick={() => guard.confirm(() => form.reset(server))}>{t.common.discard}</Button> : null}
+            {dirty ? <Button onClick={() => guard.confirm(discard)}>{t.common.discard}</Button> : null}
           </div>
         ) : null}
       </form>

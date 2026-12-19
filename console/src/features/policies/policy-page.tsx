@@ -72,7 +72,7 @@ function PolicyDetail({ policy }: { policy: Policy }) {
   const [dialog, setDialog] = useState<"details" | "restore" | "archive" | null>(null);
   const editable = can("policies:manage") && !policy.archived_at;
   const shown = version.isPlaceholderData ? undefined : version.data;
-  const select = (next: number) => void navigate({ search: (previous) => ({ ...previous, version: next === latest ? undefined : next }), replace: true });
+  const select = (next: number) => navigate({ search: (previous) => ({ ...previous, version: next === latest ? undefined : next }), replace: true });
 
   const restore = useAction(restorePolicyDefaultsMutation(), "inline");
   const archive = useAction(updatePolicyMutation(), "inline");
@@ -145,7 +145,7 @@ function PolicyDetail({ policy }: { policy: Policy }) {
               onChange={(rules) => setDraft({ ...draft, rules })}
               onDone={(saved) => {
                 setDraft(null);
-                if (saved !== undefined) select(saved);
+                if (saved !== undefined) return select(saved);
               }}
             />
           ) : version.isLoadingError ? (
@@ -289,7 +289,7 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
   const { t } = useI18n();
   const navigate = route.useNavigate();
   const { q = "", rule: open } = route.useSearch();
-  const setSearch = (patch: { q?: string; rule?: string }) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: { q?: string; rule?: string }) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const needle = q.trim().toLowerCase();
   const rules = useMemo(() => version?.rules.map(normalizeRule), [version]);
   const rows = rules?.filter((rule) => !needle || matchesRule(rule, needle));
@@ -367,7 +367,7 @@ function DraftEditor({
   base: PolicyVersion;
   rules: DraftRule[];
   onChange: (rules: DraftRule[]) => void;
-  onDone: (savedVersion?: number) => void;
+  onDone: (savedVersion?: number) => unknown;
 }) {
   const { t } = useI18n();
   const { can } = useMe();
@@ -407,7 +407,7 @@ function DraftEditor({
   const indexOf = new Map(rules.map((entry, index) => [entry.key, index]));
   const canSave = dirty && (verdict.kind === "valid" || verdict.kind === "unchecked");
 
-  const guard = useDiscardGuard(dirty || unparsed, { busy: saving, description: t.policies.leaveBody });
+  const guard = useDiscardGuard(dirty || unparsed, { description: t.policies.leaveBody });
 
   const replace = (index: number, rule: RuleInput) => onChange(rules.map((entry, position) => (position === index ? { ...entry, rule } : entry)));
   const remove = (index: number) => onChange(rules.filter((_, position) => position !== index));
@@ -567,7 +567,14 @@ function DraftEditor({
           setSheet(null);
         }}
       />
-      <SaveVersionDialog open={saving} onOpenChange={setSaving} policy={policy} rules={inputs} diff={diff} onSaved={(saved) => onDone(saved)} />
+      <SaveVersionDialog
+        open={saving}
+        onOpenChange={setSaving}
+        policy={policy}
+        rules={inputs}
+        diff={diff}
+        onSaved={(saved) => guard.leave(() => onDone(saved))}
+      />
       <ConfirmDialog
         open={discardingJson}
         onOpenChange={setDiscardingJson}

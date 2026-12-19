@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../api/errors.ts";
 import { en } from "../i18n/en.ts";
-import { applyFieldErrors, changedFields, sameValue } from "./form.ts";
+import { applyFieldErrors, changedFields, rebase, sameValue } from "./form.ts";
 
 type Values = { name: string; rules: { hook: string }[] };
 
@@ -55,4 +55,37 @@ test("values compare by content, and a member holding undefined is the same as a
   assert.ok(!sameValue({ a: [] }, { a: {} }));
   assert.ok(!sameValue({ a: null }, { a: undefined }));
   assert.ok(!sameValue({ a: 1 }, { b: 1 }));
+});
+
+type Rule = { name: string; description: string; conditions: { field: string; value: string }[] };
+const high = { field: "severity", value: "high" };
+const rule = (patch: Partial<Rule> = {}): Rule => ({ name: "Severe", description: "First", conditions: [high], ...patch });
+
+test("a server change reaches the fields the operator left alone and no further", () => {
+  const moved = rebase(rule(), rule({ description: "Second" }), rule({ conditions: [] }));
+  assert.deepEqual(moved.draft, rule({ description: "Second", conditions: [] }), "the removed condition stays removed");
+  assert.deepEqual([...moved.clashes], []);
+});
+
+test("a list replaced in the draft is kept whole when the server changes its list", () => {
+  const replaced = [{ field: "hook", value: "sql" }];
+  const moved = rebase(rule(), rule({ conditions: [high, { field: "type", value: "attack" }] }), rule({ conditions: replaced }));
+  assert.deepEqual(moved.draft.conditions, replaced);
+  assert.deepEqual([...moved.clashes], ["conditions"], "saving would overwrite the other change");
+});
+
+test("a field the draft matches is no edit, so a later change on the server reaches it", () => {
+  // After a save the submitted name is the base; another administrator then renames the rule.
+  const moved = rebase(rule({ name: "Renamed" }), rule({ name: "Renamed again" }), rule({ name: "Renamed", description: "Typed after" }));
+  assert.equal(moved.draft.name, "Renamed again");
+  assert.equal(moved.draft.description, "Typed after");
+});
+
+test("a clash lasts while its edit does, and ends when the draft agrees with the server", () => {
+  const first = rebase(rule(), rule({ name: "Theirs" }), rule({ name: "Mine" }));
+  assert.deepEqual([...first.clashes], ["name"]);
+  const unrelated = rebase(rule({ name: "Theirs" }), rule({ name: "Theirs", description: "Second" }), first.draft, first.clashes);
+  assert.deepEqual([...unrelated.clashes], ["name"], "a later change elsewhere does not clear it");
+  const agreed = rebase(rule({ name: "Theirs", description: "Second" }), rule({ name: "Mine", description: "Second" }), unrelated.draft, unrelated.clashes);
+  assert.deepEqual([...agreed.clashes], []);
 });

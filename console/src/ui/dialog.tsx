@@ -14,7 +14,7 @@ import { Input } from "./input";
  * it, never beside it, and it is gone once the dialog is. Escape, the backdrop and the close button first ask a form
  * inside that has unsaved edits, and do nothing while the content is busy.
  */
-export function Dialog({ open, onOpenChange, children }: { open: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
+export function Dialog({ open, onOpenChange, children }: { open: boolean; onOpenChange?: (open: boolean) => unknown; children: ReactNode }) {
   const { slot, request } = useDismissal(() => onOpenChange?.(false));
   const opening = useOpening(open);
   const [mounted, setMounted] = useState(open);
@@ -97,9 +97,7 @@ const keepOpen = (event: Event) => event.preventDefault();
 export function DialogContent({ title, description, children, footer, className, dismissible = true, busy = false }: ContentProps) {
   const { t } = useI18n();
   const opener = useRef<HTMLElement | null>(null);
-  useConfirmDismiss((dismiss) => {
-    if (!busy) dismiss();
-  });
+  useConfirmDismiss((dismiss) => (busy ? undefined : dismiss()));
   return (
     <D.Portal>
       <D.Overlay className={overlay} />

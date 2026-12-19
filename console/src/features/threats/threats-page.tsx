@@ -49,7 +49,7 @@ export function ThreatsPage() {
   const range = search.range ?? "24h";
   const { from, reanchor } = useAnchoredRange(range);
   const filters = eventFilters(search, { applicationId: app.id, environmentId }, from);
-  const setSearch = (patch: Partial<ThreatsSearch>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<ThreatsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
 
   const list = useInfiniteQuery({
     ...listEventsInfiniteOptions({ query: filters }),

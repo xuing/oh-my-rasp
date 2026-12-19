@@ -8,7 +8,7 @@ import { DismissSlot, overlayContent, useDismissal, useOpening } from "./overlay
 
 type SheetProps = {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean) => unknown;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;

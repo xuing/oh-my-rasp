@@ -43,7 +43,7 @@ export function AuditPage() {
   const { can } = useMe();
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const setSearch = (patch: Partial<AuditSearch>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<AuditSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const range = search.range ?? "all";
   const { from } = useAnchoredRange(range);
   const filters = { actor_id: search.actor, action: search.action, resource: search.resource, from };

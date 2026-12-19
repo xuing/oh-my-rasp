@@ -5,7 +5,8 @@ import { createEnvironmentMutation, deleteEnvironmentMutation, updateEnvironment
 import type { Application, Environment, EnvironmentKind } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
+import { useDiscardGuard } from "@/ui/discard-guard";
+import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { type Column, DataTable } from "@/ui/data-table";
@@ -130,10 +131,10 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
   const schema = useMemo(() => environmentSchema(t), [t]);
   const existing = environment === "new" ? null : environment;
   const server: { name: string; kind: EnvironmentKind } = existing ? { name: existing.name, kind: existing.kind } : { name: "", kind: "production" };
-  const { form } = useEditForm(server, zodResolver(schema));
+  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema));
   const done = (message: string) => {
     toast.success(message);
-    close();
+    return guard.leave(close);
   };
   const create = useAction(
     {
@@ -146,16 +147,19 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
   const update = useAction(
     {
       ...updateEnvironmentMutation(),
-      onSuccess: () => done(t.appSettings.envSaved),
+      onSuccess: () => {
+        saved();
+        return done(t.appSettings.envSaved);
+      },
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
   );
   const action = existing ? update : create;
+  const guard = useDiscardGuard(changed.size > 0, { busy: action.isPending });
 
-  const submit = form.handleSubmit((next) => {
+  const onSubmit = submit((next, edits) => {
     if (!existing) return create.run({ path: { appID: app.id }, body: next });
-    const edits = changedFields(server, next);
     const body = { ...(edits.has("name") ? { name: next.name } : {}), ...(edits.has("kind") ? { kind: next.kind } : {}) };
     if (Object.keys(body).length === 0) return close();
     update.run({ path: { appID: app.id, envID: existing.id }, body });
@@ -163,36 +167,39 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
   const { errors } = form.formState;
 
   return (
-    <DialogContent
-      title={existing ? t.appSettings.editEnvironment : t.applications.addEnvironment}
-      busy={action.isPending}
-      footer={
-        <>
-          <Button onClick={close} disabled={action.isPending}>
-            {t.common.cancel}
-          </Button>
-          <Button type="submit" form="environment" variant="primary" pending={action.isPending}>
-            {existing ? t.common.save : t.common.create}
-          </Button>
-        </>
-      }
-    >
-      <form id="environment" onSubmit={submit} noValidate className="grid gap-4">
-        <Field label={t.applications.envName} hint={t.applications.envNameHint} error={errors.name?.message}>
-          {(control) => <Input {...control} {...form.register("name")} maxLength={40} spellCheck={false} autoCapitalize="none" />}
-        </Field>
-        <Field label={t.applications.envKind}>
-          {(control) => (
-            <Select
-              {...control}
-              value={form.watch("kind")}
-              onValueChange={(kind) => form.setValue("kind", kind, { shouldDirty: true })}
-              options={environmentKinds.map((kind) => ({ value: kind, label: t.environmentKind[kind] }))}
-            />
-          )}
-        </Field>
-        <FormError errors={errors} />
-      </form>
-    </DialogContent>
+    <>
+      <DialogContent
+        title={existing ? t.appSettings.editEnvironment : t.applications.addEnvironment}
+        busy={action.isPending}
+        footer={
+          <>
+            <Button onClick={() => guard.confirm(close)} disabled={action.isPending}>
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" form="environment" variant="primary" pending={action.isPending}>
+              {existing ? t.common.save : t.common.create}
+            </Button>
+          </>
+        }
+      >
+        <form id="environment" onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">
+          <Field label={t.applications.envName} hint={t.applications.envNameHint} error={errors.name?.message}>
+            {(control) => <Input {...control} {...form.register("name")} maxLength={40} spellCheck={false} autoCapitalize="none" />}
+          </Field>
+          <Field label={t.applications.envKind}>
+            {(control) => (
+              <Select
+                {...control}
+                value={form.watch("kind")}
+                onValueChange={(kind) => form.setValue("kind", kind, { shouldDirty: true })}
+                options={environmentKinds.map((kind) => ({ value: kind, label: t.environmentKind[kind] }))}
+              />
+            )}
+          </Field>
+          <FormError errors={errors} />
+        </form>
+      </DialogContent>
+      {guard.dialog}
+    </>
   );
 }

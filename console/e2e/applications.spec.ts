@@ -1,5 +1,7 @@
 import type { Response } from "@playwright/test";
-import { expect, t, test } from "./fixtures";
+import { createApplication, deleteApplication, updateApplication } from "../src/api/gen/sdk.gen";
+import { adminClient } from "./api";
+import { expect, refetchInBackground, t, test } from "./fixtures";
 
 const isRequest = (method: string, suffix: string) => (response: Response) =>
   response.request().method() === method && new URL(response.url()).pathname.endsWith(suffix);
@@ -75,4 +77,32 @@ test("an application is created, renamed, given an environment, rotated and dele
   await expect(page.getByText(t.appSettings.deleted(renamed))).toBeVisible();
   await expect(page).toHaveURL(/\/applications$/);
   await expect(page.getByRole("row").filter({ hasText: renamed })).toHaveCount(0);
+});
+
+test("a saved name follows a later rename elsewhere, and the next save carries only what was edited", async ({ page, seed }) => {
+  const { client } = await adminClient();
+  const options = { client, throwOnError: true } as const;
+  const name = `${seed.tag} settled`;
+  const { data: created } = await createApplication({ ...options, body: { name, environments: [{ name: "production", kind: "production" }] } });
+  const appID = created.application.id;
+  try {
+    await page.clock.install();
+    await page.goto(`/apps/${appID}/settings`);
+    const nameField = page.getByLabel(t.applications.name, { exact: true });
+    await nameField.fill(`${name} B`);
+    await page.getByRole("button", { name: t.common.saveChanges }).click();
+    await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
+
+    await updateApplication({ ...options, path: { appID }, body: { name: `${name} C` } });
+    await refetchInBackground(page);
+    await expect(nameField).toHaveValue(`${name} C`);
+    await expect(page.getByText(t.common.changedElsewhere)).toHaveCount(0);
+
+    await page.getByLabel(t.applications.descriptionLabel).fill("Edited after");
+    const patch = page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname.endsWith(`/applications/${appID}`));
+    await page.getByRole("button", { name: t.common.saveChanges }).click();
+    expect((await patch).postDataJSON()).toEqual({ description: "Edited after" });
+  } finally {
+    await deleteApplication({ ...options, path: { appID } });
+  }
 });

@@ -12,7 +12,7 @@ import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
+import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/controls";
@@ -80,7 +80,7 @@ function toForm(rule: AlertRule | undefined, defaultScope: string): FormValues {
 }
 
 /** Create a rule, or read and edit one. Readers see the same form, disabled. */
-export function RuleSheet({ open, rule, onClose }: { open: boolean; rule: AlertRule | undefined; onClose: () => void }) {
+export function RuleSheet({ open, rule, onClose }: { open: boolean; rule: AlertRule | undefined; onClose: () => Promise<void> }) {
   const { t } = useI18n();
   const shown = useLastShown(open ? { rule } : null);
   return (
@@ -95,7 +95,7 @@ export function RuleSheet({ open, rule, onClose }: { open: boolean; rule: AlertR
   );
 }
 
-function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () => void }) {
+function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () => Promise<void> }) {
   const { t, fmt } = useI18n();
   const { user, can } = useMe();
   const applications = useApplications();
@@ -103,7 +103,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const everyApp = user.access.mode === "all";
   const schema = useMemo(() => schemaFor(t), [t]);
   const server = toForm(rule, everyApp ? organization : (applications[0]?.id ?? organization));
-  const { form, changed, incoming } = useEditForm(server, zodResolver(schema));
+  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema));
   const { errors } = form.formState;
   const [replacing, setReplacing] = useState(false);
   const unreadable = Boolean(rule?.condition_error) && !replacing;
@@ -112,15 +112,16 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const [deleting, setDeleting] = useState(false);
   const enabledId = useId();
 
-  const done = (message: string) => {
+  // In the write's own onSuccess, so the sheet is gone before the refetch, and past the guard: a delete is what the
+  // operator asked for even with edits unsaved.
+  const finish = (message: string) => {
     toast.success(message);
-    form.reset(form.getValues());
-    onClose();
+    return guard.leave(onClose);
   };
   const create = useAction(
     {
       ...createAlertRuleMutation(),
-      onSuccess: (saved) => done(t.alerts.created(saved.name)),
+      onSuccess: (created) => finish(t.alerts.created(created.name)),
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
@@ -128,12 +129,15 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const update = useAction(
     {
       ...updateAlertRuleMutation(),
-      onSuccess: (saved) => done(t.alerts.saved(saved.name)),
+      onSuccess: (updated) => {
+        saved();
+        return finish(t.alerts.saved(updated.name));
+      },
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
   );
-  const remove = useAction({ ...deleteAlertRuleMutation() }, "inline");
+  const remove = useAction({ ...deleteAlertRuleMutation(), onSuccess: () => rule && finish(t.alerts.deleted(rule.name)) }, "inline");
   const test = useAction({ ...testAlertTargetMutation(), meta: { invalidates: false } }, "inline");
   // A test's outcome speaks for the target and scope it was sent with; after either changes it is no longer shown.
   const tested = { target: target.trim(), application_id: scope === organization ? undefined : scope };
@@ -141,13 +145,12 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const saving = create.isPending || update.isPending;
   const guard = useDiscardGuard(changed.size > 0 || replacing, { busy: saving });
 
-  const submit = form.handleSubmit((values) => {
+  const onSubmit = submit((values, edits) => {
     const { scope: chosen, description, ...rest } = values;
     if (!rule) {
       create.run({ body: { ...rest, description: description || undefined, application_id: chosen === organization ? undefined : chosen } });
       return;
     }
-    const edits = changedFields(server, values);
     const patch: AlertRulePatch = {};
     if (edits.has("name")) patch.name = values.name;
     if (edits.has("description")) patch.description = values.description;
@@ -166,7 +169,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   ];
 
   return (
-    <form onSubmit={(event) => void submit(event)} noValidate className="flex min-h-full flex-col">
+    <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex min-h-full flex-col">
       <fieldset disabled={!manage} className="grid min-w-0 gap-5 p-5">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         {unreadable ? (
@@ -321,10 +324,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
           title={t.alerts.deleteTitle(rule.name)}
           description={t.alerts.deleteBody}
           confirmLabel={t.alerts.deleteRule}
-          onConfirm={async () => {
-            await remove.runAsync({ path: { alertRuleID: rule.id } });
-            done(t.alerts.deleted(rule.name));
-          }}
+          onConfirm={() => remove.runAsync({ path: { alertRuleID: rule.id } })}
         />
       ) : null}
     </form>

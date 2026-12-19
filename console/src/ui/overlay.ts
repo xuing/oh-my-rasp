@@ -2,8 +2,11 @@
 // that a form inside submits only itself.
 import { createContext, type FormEvent, type RefObject, useContext, useEffect, useRef, useState } from "react";
 
-/** Runs `dismiss` once the operator agrees (at once when there is nothing to lose). */
-export type ConfirmDismiss = (dismiss: () => void) => void;
+/**
+ * Runs `dismiss` once the operator agrees (at once when there is nothing to lose). What `dismiss` returns is passed
+ * back, so a close that navigates hands its navigation's promise to whoever waits for the close.
+ */
+export type ConfirmDismiss = (dismiss: () => unknown) => unknown;
 
 /**
  * Provided by a Dialog or Sheet to what it holds. Content registers how to ask before the container is dismissed by
@@ -22,9 +25,9 @@ export function useConfirmDismiss(confirm: ConfirmDismiss) {
 }
 
 /** Dismisses once everything registered agrees, asking one after another. */
-export function useDismissal(dismiss: () => void) {
+export function useDismissal(dismiss: () => unknown) {
   const [slot] = useState(() => new Set<ConfirmDismiss>());
-  const request = () => [...slot].reduceRight<() => void>((next, confirm) => () => confirm(next), dismiss)();
+  const request = () => [...slot].reduceRight<() => unknown>((next, confirm) => () => confirm(next), dismiss)();
   return { slot, request };
 }
 

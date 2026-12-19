@@ -35,7 +35,7 @@ export function DependenciesView() {
   const { app, environmentId } = useAppScope();
   const scope = { application_id: app.id, environment_id: environmentId };
   const offset = search.offset ?? 0;
-  const setSearch = (patch: Partial<SoftwareSearch>) => void navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
+  const setSearch = (patch: Partial<SoftwareSearch>) => navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
 
   const filters = dependencyFilters(search, scope);
   const summary = useQuery({ ...getDependencySummaryOptions({ query: scope }), placeholderData: keepPreviousData });

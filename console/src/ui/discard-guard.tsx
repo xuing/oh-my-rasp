@@ -1,5 +1,5 @@
 import { useBlocker } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useI18n } from "@/i18n";
 import { ConfirmDialog } from "./dialog";
 import { useConfirmDismiss } from "./overlay";
@@ -7,32 +7,31 @@ import { useConfirmDismiss } from "./overlay";
 /**
  * Asks before unsaved edits are thrown away, whether by leaving the page (links, back, reload, closing the tab), by
  * dismissing the dialog or sheet the form is in, or by the form's own Discard. `confirm(discard)` runs `discard` at
- * once when nothing is edited. Once the operator confirms, the navigation `discard` starts (closing a sheet is one) is
- * not asked about again. While `busy` (the edits are being saved) dismissing does nothing, so the save's outcome stays
- * in view, and navigation is let through, so the save's own success can leave.
+ * once when nothing is edited; once the operator confirms, the navigation `discard` starts (closing a sheet is one) is
+ * not asked about again. `leave(then)` is for a write that succeeded: the navigation `then` starts goes through
+ * without asking, and its promise is awaited, so a write that leaves in its own onSuccess is gone before the refetch.
+ * Nothing else lets navigation through: while `busy` (a write in flight) dismissing does nothing, so the outcome stays
+ * in view, but leaving the page still asks, since a write that fails would take the edits with it.
  */
 export function useDiscardGuard(edited: boolean, { busy = false, description }: { busy?: boolean; description?: string } = {}) {
   const { t } = useI18n();
-  const dirty = edited && !busy;
-  const confirmed = useRef(false);
-  useEffect(() => {
-    confirmed.current = false;
-  }, [dirty]);
-  const blocker = useBlocker({
-    shouldBlockFn: () => {
-      if (!confirmed.current) return dirty;
-      confirmed.current = false;
-      return false;
-    },
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  });
-  const [discard, setDiscard] = useState<(() => void) | null>(null);
-  const proceeding = useRef(false);
-  const confirm = (then: () => void) => {
+  // On while the navigation the operator or a successful write chose is under way.
+  const leaving = useRef(false);
+  const blocks = () => edited && !leaving.current;
+  const blocker = useBlocker({ shouldBlockFn: blocks, enableBeforeUnload: blocks, withResolver: true });
+  const leave = async (then: () => unknown) => {
+    leaving.current = true;
+    try {
+      await then();
+    } finally {
+      leaving.current = false;
+    }
+  };
+  const [discard, setDiscard] = useState<(() => unknown) | null>(null);
+  const confirm = (then: () => unknown) => {
     if (busy) return;
-    if (dirty) setDiscard(() => then);
-    else then();
+    if (edited) setDiscard(() => then);
+    else return then();
   };
   useConfirmDismiss(confirm);
   const dialog = (
@@ -41,22 +40,16 @@ export function useDiscardGuard(edited: boolean, { busy = false, description }: 
       onOpenChange={(open) => {
         if (open) return;
         setDiscard(null);
-        if (blocker.status === "blocked" && !proceeding.current) blocker.reset();
-        proceeding.current = false;
+        if (blocker.status === "blocked") blocker.reset();
       }}
       title={t.common.discardTitle}
       description={description ?? t.common.discardBody}
       confirmLabel={t.common.discard}
       onConfirm={async () => {
-        if (blocker.status === "blocked") {
-          proceeding.current = true;
-          blocker.proceed();
-        } else {
-          confirmed.current = true;
-          discard?.();
-        }
+        if (blocker.status === "blocked") blocker.proceed();
+        else if (discard) await leave(discard);
       }}
     />
   );
-  return { confirm, dialog };
+  return { confirm, leave, dialog };
 }

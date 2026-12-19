@@ -6,7 +6,8 @@ import { updatePolicyMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Policy, PolicyPatch } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
+import { useDiscardGuard } from "@/ui/discard-guard";
+import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
@@ -27,20 +28,21 @@ function PolicyDetails({ policy, close }: { policy: Policy; close: () => void })
   const schema = useMemo(() => z.object({ name: nameSchema(t), description: textSchema(t, 500) }), [t]);
   type Values = z.input<typeof schema>;
   const server: Values = { name: policy.name, description: policy.description };
-  const { form } = useEditForm(server, zodResolver(schema));
+  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema));
   const save = useAction(
     {
       ...updatePolicyMutation(),
       onSuccess: (updated) => {
+        saved();
         toast.success(t.policies.detailsSaved(updated.name));
-        close();
+        return guard.leave(close);
       },
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
   );
-  const submit = form.handleSubmit((next) => {
-    const edits = changedFields(server, next);
+  const guard = useDiscardGuard(changed.size > 0, { busy: save.isPending });
+  const onSubmit = submit((next, edits) => {
     const body: PolicyPatch = {};
     if (edits.has("name")) body.name = next.name;
     if (edits.has("description")) body.description = next.description;
@@ -50,29 +52,32 @@ function PolicyDetails({ policy, close }: { policy: Policy; close: () => void })
   const { errors } = form.formState;
 
   return (
-    <DialogContent
-      title={t.policies.detailsTitle}
-      busy={save.isPending}
-      footer={
-        <>
-          <Button variant="ghost" onClick={close} disabled={save.isPending}>
-            {t.common.cancel}
-          </Button>
-          <Button type="submit" form="policy-details" variant="primary" pending={save.isPending}>
-            {t.common.saveChanges}
-          </Button>
-        </>
-      }
-    >
-      <form id="policy-details" onSubmit={(event) => void submit(event)} noValidate className="grid gap-4">
-        <Field label={t.policies.name} error={errors.name?.message}>
-          {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
-        </Field>
-        <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
-          {(control) => <Textarea {...control} {...form.register("description")} rows={3} />}
-        </Field>
-        <FormError errors={errors} />
-      </form>
-    </DialogContent>
+    <>
+      <DialogContent
+        title={t.policies.detailsTitle}
+        busy={save.isPending}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => guard.confirm(close)} disabled={save.isPending}>
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" form="policy-details" variant="primary" pending={save.isPending}>
+              {t.common.saveChanges}
+            </Button>
+          </>
+        }
+      >
+        <form id="policy-details" onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">
+          <Field label={t.policies.name} error={errors.name?.message}>
+            {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
+          </Field>
+          <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
+            {(control) => <Textarea {...control} {...form.register("description")} rows={3} />}
+          </Field>
+          <FormError errors={errors} />
+        </form>
+      </DialogContent>
+      {guard.dialog}
+    </>
   );
 }

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { type FieldValues, get, type Path, type Resolver, useForm, type UseFormSetError } from "react-hook-form";
+import { type BaseSyntheticEvent, useLayoutEffect, useRef, useState } from "react";
+import { type DefaultValues, type FieldValues, get, type Path, type Resolver, useForm, type UseFormSetError } from "react-hook-form";
 import { type ErrorOverrides, errorMessage, fieldErrorMap } from "@/api/errors";
 import type { Catalog } from "@/i18n/catalog";
 
@@ -39,20 +39,63 @@ export function changedFields<T extends object>(server: T, values: T): Set<keyof
 }
 
 /**
- * A form that edits what the server holds. Fields the operator has not changed follow the server as it refetches,
- * and edits survive the refetch. `changed` names the fields whose value differs from the server: what a PATCH
- * carries and what the discard guard protects. react-hook-form's own dirty state follows touched fields and misses
- * a field-array removal, so nothing here reads it. `incoming` is on while the server changed under an edit.
+ * Moves a draft onto a new server snapshot. Fields the operator has not edited since `base` take the server's value;
+ * edited fields keep the draft's, a list as one value. `clashes` are the edited fields the server also changed, so
+ * saving would overwrite someone else's change; a field stays one (`previous`) until its edit is gone.
+ */
+export function rebase<T extends object>(base: T, server: T, draft: T, previous: ReadonlySet<keyof T> = new Set()) {
+  const edited = changedFields(base, draft);
+  const next = { ...server };
+  for (const key of edited) next[key] = draft[key];
+  const clashes: ReadonlySet<keyof T> = new Set(
+    [...edited].filter((key) => !sameValue(next[key], server[key]) && (previous.has(key) || !sameValue(server[key], base[key]))),
+  );
+  return { draft: next, clashes };
+}
+
+/**
+ * A form that edits what the server holds. The draft keeps the server snapshot it is based on: when the server changes,
+ * each field the operator has not edited takes the new value and each edited field keeps the edit (a list is one
+ * value, so a removed condition stays removed). `changed` names the edited fields: what a PATCH carries and what the
+ * discard guard protects. `incoming` is on while the server changed a field the operator has edited, so saving would
+ * overwrite someone else's change. Submit through `submit`, which hands the handler the fields edited at that moment,
+ * and call `saved` in the write's onSuccess: the submitted values become the base before the refetch lands, so only
+ * what was typed after submitting is still an edit, and a later change on the server to a field just saved is taken,
+ * not overwritten. react-hook-form's own dirty state follows touched fields and misses a list removal, so nothing here
+ * reads it.
  */
 export function useEditForm<TInput extends FieldValues, TOutput>(server: TInput, resolver: Resolver<TInput, unknown, TOutput>) {
-  const form = useForm<TInput, unknown, TOutput>({ resolver, values: server, resetOptions: { keepDirtyValues: true } });
+  const form = useForm<TInput, unknown, TOutput>({ resolver, defaultValues: server as DefaultValues<TInput> });
   const values = form.watch();
-  const [seen, setSeen] = useState(server);
-  const [incoming, setIncoming] = useState(false);
-  if (!sameValue(seen, server)) {
-    setSeen(server);
-    setIncoming(changedFields(seen, values).size > 0);
-  }
-  const changed = changedFields(server, values);
-  return { form, changed, incoming: incoming && changed.size > 0 };
+  // `seen` is the server snapshot last reconciled; `base` is what the draft is measured against, which runs ahead of
+  // `seen` between a write's success and its refetch.
+  const [sync, setSync] = useState({ seen: server, base: server });
+  const [clashes, setClashes] = useState<ReadonlySet<keyof TInput>>(new Set());
+  const submitted = useRef<Partial<TInput> | null>(null);
+  // Before paint, so no frame shows a draft measured against a server it has not been reconciled with.
+  useLayoutEffect(() => {
+    if (sameValue(sync.seen, server)) return;
+    const moved = rebase(sync.base, server, form.getValues(), clashes);
+    form.reset(moved.draft, { keepErrors: true, keepTouched: true, keepIsSubmitted: true, keepSubmitCount: true });
+    setSync({ seen: server, base: server });
+    setClashes(moved.clashes);
+  }, [form, server, sync, clashes]);
+  const changed = changedFields(sync.base, values);
+  const submit =
+    (onValid: (output: TOutput, edits: ReadonlySet<keyof TInput>) => unknown) =>
+    (event?: BaseSyntheticEvent): Promise<void> => {
+      const draft = form.getValues();
+      const edits = changedFields(sync.base, draft);
+      return form.handleSubmit(async (output) => {
+        submitted.current = Object.fromEntries([...edits].map((key) => [key, draft[key]])) as Partial<TInput>;
+        await onValid(output, edits);
+      })(event);
+    };
+  const saved = () => {
+    const acknowledged = submitted.current;
+    submitted.current = null;
+    if (acknowledged) setSync((previous) => ({ ...previous, base: { ...previous.base, ...acknowledged } }));
+  };
+  const discard = () => form.reset(sync.base, { keepDefaultValues: true });
+  return { form, changed, incoming: [...clashes].some((key) => changed.has(key)), submit, saved, discard };
 }

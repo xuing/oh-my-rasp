@@ -11,7 +11,7 @@ import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
+import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { passwordSchema } from "@/lib/password";
 import { nameSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
@@ -45,7 +45,7 @@ function schemaFor(t: Catalog, creating: boolean) {
 type FormValues = z.infer<ReturnType<typeof schemaFor>>;
 
 /** Add a user, or read and change one. The caller's own row edits only the name: the server refuses the rest. */
-export function UserSheet({ open, user, onClose }: { open: boolean; user: User | undefined; onClose: () => void }) {
+export function UserSheet({ open, user, onClose }: { open: boolean; user: User | undefined; onClose: () => Promise<void> }) {
   const { t } = useI18n();
   const shown = useLastShown(open ? { user } : null);
   return (
@@ -55,7 +55,7 @@ export function UserSheet({ open, user, onClose }: { open: boolean; user: User |
   );
 }
 
-function UserForm({ user, onClose }: { user: User | undefined; onClose: () => void }) {
+function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Promise<void> }) {
   const { t } = useI18n();
   const { user: me, can } = useMe();
   const applications = useApplications();
@@ -70,15 +70,16 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
     mode: user?.access.mode ?? "selected",
     application_ids: applications.filter((app) => user?.access.application_ids.includes(app.id)).map((app) => app.id),
   };
-  const { form, changed, incoming } = useEditForm(server, zodResolver(schema));
+  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema));
   const { errors } = form.formState;
   const role = useWatch({ control: form.control, name: "role" });
   const [dialog, setDialog] = useState<"reset" | "disable" | "delete" | null>(null);
 
+  // In the write's own onSuccess, so the sheet is gone before the refetch, and past the guard: the write is what the
+  // operator asked for, even when it leaves edits unsaved (disabling or deleting a user mid-edit).
   const finish = (message: string) => {
     toast.success(message);
-    form.reset(form.getValues());
-    onClose();
+    return guard.leave(onClose);
   };
   const create = useAction(
     {
@@ -91,7 +92,10 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
   const update = useAction(
     {
       ...updateUserMutation(),
-      onSuccess: (saved) => finish(t.users.saved(saved.name)),
+      onSuccess: (user) => {
+        saved();
+        return finish(t.users.saved(user.name));
+      },
       onError: (error) => applyFieldErrors(form, error, t, lastAdmin(t)),
     },
     "inline",
@@ -107,7 +111,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
   const saving = create.isPending || update.isPending;
   const guard = useDiscardGuard(changed.size > 0, { busy: saving });
 
-  const submit = form.handleSubmit((values) => {
+  const onSubmit = submit((values, edits) => {
     const access =
       values.role === "admin"
         ? { mode: "all" as const, application_ids: [] }
@@ -116,7 +120,6 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
       create.run({ body: { name: values.name, email: values.email, password: values.password, roles: [values.role], access } });
       return;
     }
-    const edits = changedFields(server, values);
     const patch: UserPatch = {};
     if (edits.has("name")) patch.name = values.name;
     if (edits.has("role")) patch.roles = [values.role];
@@ -128,7 +131,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
   });
 
   return (
-    <form onSubmit={(event) => void submit(event)} noValidate className="flex min-h-full flex-col">
+    <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex min-h-full flex-col">
       <fieldset disabled={!manage} className="grid min-w-0 gap-5 p-5">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         {self ? <Notice>{t.users.selfLocked}</Notice> : null}

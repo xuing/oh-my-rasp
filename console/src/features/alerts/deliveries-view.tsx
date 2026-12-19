@@ -25,7 +25,7 @@ export function DeliveriesView() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const applications = useApplications();
-  const setSearch = (patch: Partial<AlertsSearch>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<AlertsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const rules = useQuery(listAlertRulesOptions());
   const filters = { application_id: search.scope, rule_id: search.rule, status: search.status };
   const list = useInfiniteQuery({

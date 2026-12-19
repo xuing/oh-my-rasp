@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { statePath } from "./env";
 import type { Seed } from "./seed";
@@ -27,3 +27,12 @@ export const test = base.extend<{ seed: Seed; guard: void }>({
 });
 
 export { expect, en as t };
+
+/**
+ * Past the reads' staleTime and back to the tab: what is on screen refetches, as when an operator returns to it.
+ * Needs `page.clock.install()` before the page loads.
+ */
+export async function refetchInBackground(page: Page) {
+  await page.clock.fastForward("00:20");
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+}

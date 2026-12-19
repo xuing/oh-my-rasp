@@ -38,7 +38,7 @@ export function InstancesPage() {
   const { app, environmentId } = useAppScope();
   const canManage = useMe().can("agents:manage");
   const offset = search.offset ?? 0;
-  const setSearch = (patch: Partial<InstancesSearch>) => void navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
+  const setSearch = (patch: Partial<InstancesSearch>) => navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
 
   const query = useQuery({
     ...listAgentsOptions({
@@ -201,7 +201,7 @@ export function InstancesPage() {
           <Pager offset={offset} limit={limit} total={total} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
         </>
       )}
-      <AgentSheet agentId={search.agent} onClose={() => void navigate({ search: (previous) => ({ ...previous, agent: undefined }), replace: true })} />
+      <AgentSheet agentId={search.agent} onClose={() => navigate({ search: (previous) => ({ ...previous, agent: undefined }), replace: true })} />
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}

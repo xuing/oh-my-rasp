@@ -54,7 +54,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
   );
   type Values = z.input<typeof schema>;
   const defaults: Values = { name: "", description: "", owner: organization, start: "defaults", copyFrom: "" };
-  const { form, changed } = useEditForm(defaults, zodResolver(schema));
+  const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema));
   // Copying reads the source's latest version and creates the policy as one action, so Cancel cannot fall between
   // the read and the create, and the dialog stays open until both are done.
   const create = useAction(
@@ -80,16 +80,19 @@ function CreatePolicyForm({ close }: { close: () => void }) {
         return data;
       },
       onSuccess: (policy) => {
+        saved();
         toast.success(t.policies.created(policy.name));
-        close();
-        void navigate({ to: "/policies/$policyId", params: { policyId: policy.id } });
+        return guard.leave(() => {
+          close();
+          return navigate({ to: "/policies/$policyId", params: { policyId: policy.id } });
+        });
       },
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
   );
   const guard = useDiscardGuard(changed.size > 0, { busy: create.isPending });
-  const submit = form.handleSubmit((values) => create.run(values));
+  const onSubmit = submit((values) => create.run(values));
   const { errors } = form.formState;
   const start = form.watch("start");
 
@@ -109,7 +112,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
           </>
         }
       >
-        <form id="create-policy" onSubmit={(event) => void submit(event)} className="grid gap-4" noValidate>
+        <form id="create-policy" onSubmit={(event) => void onSubmit(event)} className="grid gap-4" noValidate>
           <Field label={t.policies.name} error={errors.name?.message}>
             {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
           </Field>

@@ -28,7 +28,7 @@ export function PoliciesPage() {
   const { can } = useMe();
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const setSearch = (patch: Partial<typeof search>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<typeof search>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const archived = search.archived ?? false;
   const policies = useQuery(listPoliciesOptions({ query: { archived } }));
   const query = search.q?.trim().toLowerCase() ?? "";

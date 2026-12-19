@@ -22,7 +22,7 @@ import { useAction } from "@/api/use-action";
 import { AgentStatus, PolicyStatusBadge } from "./presentation";
 import { useLastShown } from "@/ui/overlay";
 
-export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; onClose: () => void }) {
+export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; onClose: () => Promise<void> }) {
   const { t } = useI18n();
   const shown = useLastShown(agentId);
   const query = useQuery({ ...getAgentOptions({ path: { agentID: shown ?? "" } }), enabled: agentId !== undefined });
@@ -139,7 +139,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
   );
 }
 
-function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => void }) {
+function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => Promise<void> }) {
   const { t } = useI18n();
   const canManage = useMe().can("agents:manage");
   const [renaming, setRenaming] = useState(false);
@@ -158,9 +158,10 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => voi
   const remove = useAction(
     {
       ...deleteAgentMutation(),
+      // Closing the sheet is awaited here, before the refetch, so nothing reads the instance once it is gone.
       onSuccess: () => {
         toast.success(t.instances.deleted(1));
-        onRemoved();
+        return onRemoved();
       },
     },
     "inline",

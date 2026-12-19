@@ -27,7 +27,7 @@ export function RulesView() {
   const applications = useApplications();
   const manage = useMe().can("alert_rules:manage");
   const creating = search.create === true && manage;
-  const setSearch = (patch: Partial<AlertsSearch>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<AlertsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const rules = useQuery(listAlertRulesOptions());
   const toggle = useAction(
     {

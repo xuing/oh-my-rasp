@@ -7,7 +7,7 @@ import type { SystemSettings, SystemSettingsPatch } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
+import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { Button } from "@/ui/button";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { Field } from "@/ui/field";
@@ -56,13 +56,14 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
   const { t, fmt } = useI18n();
   const schema = useMemo(() => schemaFor(t), [t]);
   const server = toForm(settings);
-  const { form, changed, incoming } = useEditForm(server, zodResolver(schema));
+  const { form, changed, incoming, submit, saved, discard } = useEditForm(server, zodResolver(schema));
   const { errors } = form.formState;
   const dirty = changed.size > 0;
   const save = useAction(
     {
       ...updateSystemSettingsMutation(),
       onSuccess: () => {
+        saved();
         toast.success(t.system.saved);
       },
       onError: (error) => applyFieldErrors(form, error, t),
@@ -71,8 +72,7 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
   );
   const guard = useDiscardGuard(dirty, { busy: save.isPending });
 
-  const submit = form.handleSubmit((values) => {
-    const edits = changedFields(server, values);
+  const onSubmit = submit((values, edits) => {
     const patch: SystemSettingsPatch = {};
     const clear: Key[] = [];
     for (const key of keys) {
@@ -82,13 +82,12 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
     }
     if (clear.length) patch.clear = clear;
     if (Object.keys(patch).length > 0) save.run({ body: patch });
-    else form.reset(server);
   });
 
   const by = settings.updated_by && actorName(settings.updated_by, "");
   return (
     <Panel title={t.system.settings} description={settings.updated_at && by ? t.system.lastSaved(fmt.dateTime(settings.updated_at), by) : undefined}>
-      <form onSubmit={(event) => void submit(event)} noValidate className="grid gap-5">
+      <form onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-5">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         <Field label={t.system.publicUrl} hint={t.system.publicUrlHint} error={errors.public_url?.message}>
           {(props) => (
@@ -116,7 +115,7 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
         </Field>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <FormError errors={errors} inline className="mr-auto" />
-          <Button onClick={() => guard.confirm(() => form.reset(server))} disabled={!dirty || save.isPending} variant="ghost">
+          <Button onClick={() => guard.confirm(discard)} disabled={!dirty || save.isPending} variant="ghost">
             {t.common.discard}
           </Button>
           <Button type="submit" variant="primary" disabled={!dirty} pending={save.isPending}>

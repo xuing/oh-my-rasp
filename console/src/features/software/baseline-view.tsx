@@ -29,7 +29,7 @@ export function BaselineView() {
   const navigate = route.useNavigate();
   const { app, environmentId } = useAppScope();
   const offset = search.offset ?? 0;
-  const setSearch = (patch: Partial<SoftwareSearch>) => void navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
+  const setSearch = (patch: Partial<SoftwareSearch>) => navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
   const list = useQuery({
     ...listBaselineFindingsOptions({ query: { ...findingFilters(search, { application_id: app.id, environment_id: environmentId }), limit, offset } }),
     placeholderData: keepPreviousData,

@@ -26,7 +26,7 @@ export function UsersPage() {
   const { user: me, can } = useMe();
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const setSearch = (patch: Partial<UsersSearch>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<UsersSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const users = useQuery({ ...listUsersOptions({ query: { q: search.q, role: search.role, status: search.status } }), placeholderData: keepPreviousData });
   const filtered = Boolean(search.q || search.role || search.status);
   const selected = users.data?.items.find((user) => user.id === search.user);

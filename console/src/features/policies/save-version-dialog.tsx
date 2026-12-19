@@ -14,7 +14,7 @@ import type { RuleDiff } from "./rules";
 
 const noteLimit = 200;
 
-type SaveProps = { policy: Policy; rules: RuleInput[]; diff: RuleDiff; onSaved: (version: number) => void };
+type SaveProps = { policy: Policy; rules: RuleInput[]; diff: RuleDiff; onSaved: (version: number) => unknown };
 
 export function SaveVersionDialog({ open, onOpenChange, ...save }: SaveProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
@@ -34,7 +34,7 @@ function SaveVersion({ policy, rules, diff, onSaved, close }: SaveProps & { clos
       onSuccess: async (version) => {
         toast.success(version.version <= latest ? t.policies.sameAsLatest(version.version) : t.policies.saved(policy.name, version.version));
         close();
-        onSaved(version.version);
+        return onSaved(version.version);
       },
     },
     "inline",
