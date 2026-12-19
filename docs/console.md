@@ -101,11 +101,12 @@ npm run test:e2e:live
 
 ## Container and Nginx Proxy
 
-`console/Dockerfile` builds `dist/` with a Node Alpine image and serves it from an nginx Alpine image (tags in `console/Dockerfile`) on port `8080` (`WEB_PORT=18091` in `docker-compose.yml`). `console/nginx.conf`:
+`console/Dockerfile` builds `dist/` with a Node Alpine image and serves it from an nginx Alpine image (tags in `console/Dockerfile`) on port `8080` (`WEB_PORT=18091` in `docker-compose.yml`). At start the image renders [console/nginx/default.conf.template](../console/nginx/default.conf.template) from `NGINX_PORT` and `API_UPSTREAM`; the Dockerfile sets defaults for Compose and the Helm chart sets both for Kubernetes. The rendered config:
 
-- Proxies `/api/` to `http://api:8080/api/` with `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`.
-- Serves `/assets/` with `Cache-Control: public, immutable` (`expires 1y`) and falls back SPA routes to `/index.html`.
-- Applies strict security headers on every response: `Content-Security-Policy` (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy: geolocation=(), microphone=(), camera=()`.
+- Proxies `/api/` to `API_UPSTREAM` with `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`.
+- Serves `/assets/` with `Cache-Control: public, max-age=31536000, immutable` on successful responses only, so a 404 from an older pod during a rolling upgrade is never cached.
+- Sends `index.html` with `Cache-Control: no-cache` and falls back SPA routes to it, so browsers pick up a new release on the next load.
+- Adds the security headers in [console/nginx/security-headers.conf](../console/nginx/security-headers.conf) to every response.
 
 ## Source Layout
 

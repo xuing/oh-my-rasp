@@ -13,7 +13,7 @@
 | Serialized schema migrations | [migrations.go](../../api/internal/storage/migrations/migrations.go), [036_add_worker_leases.sql](../../api/internal/storage/migrations/postgres/036_add_worker_leases.sql), [008_replace_rule_overhead_rollups.sql](../../api/internal/storage/migrations/clickhouse/008_replace_rule_overhead_rollups.sql) |
 | Low-cardinality Prometheus exposition | [metrics.go](../../api/internal/httpapi/metrics.go) |
 | Generated Console TypeScript API types and RBAC matrix | [api-types.gen.ts](../../console/src/lib/api-types.gen.ts), [gen-api-types.ts](../../console/scripts/gen-api-types.ts), [rbac.ts](../../console/src/lib/rbac.ts), [rbac-parity.ts](../../console/scripts/rbac-parity.ts) |
-| Helm deployment and nginx proxy | [api-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/api-deployment.yaml), [web-nginx-configmap.yaml](../../deploy/helm/ohmyrasp-control/templates/web-nginx-configmap.yaml), [nginx.conf](../../console/nginx.conf) |
+| Helm deployment and nginx proxy | [api-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/api-deployment.yaml), [web-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/web-deployment.yaml), [default.conf.template](../../console/nginx/default.conf.template) |
 
 ## Failure semantics and design contracts
 

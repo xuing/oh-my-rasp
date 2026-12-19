@@ -1,6 +1,6 @@
 # Helm Production Install Runbook
 
-This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api` (with an optional `migrate` initContainer), `ohmyrasp-web`, the `ohmyrasp-web-nginx` ConfigMap, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
+This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api` (with an optional `migrate` initContainer), `ohmyrasp-web`, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
 
 ## Backing Service Secret
 

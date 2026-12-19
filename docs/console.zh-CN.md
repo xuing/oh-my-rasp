@@ -101,11 +101,12 @@ npm run test:e2e:live
 
 ## 容器与 Nginx 代理
 
-`console/Dockerfile` 使用 Node Alpine 镜像构建 `dist/`，再通过 nginx Alpine 镜像（具体标签见 `console/Dockerfile`）在 `8080` 端口提供服务（在 `docker-compose.yml` 中映射到 `WEB_PORT=18091`）。`console/nginx.conf` 的职责：
+`console/Dockerfile` 使用 Node Alpine 镜像构建 `dist/`，再通过 nginx Alpine 镜像（具体标签见 `console/Dockerfile`）在 `8080` 端口提供服务（在 `docker-compose.yml` 中映射到 `WEB_PORT=18091`）。镜像启动时用 `NGINX_PORT` 和 `API_UPSTREAM` 渲染 [console/nginx/default.conf.template](../console/nginx/default.conf.template)；Dockerfile 为 Compose 设置默认值，Helm chart 在 Kubernetes 中设置这两个变量。渲染后的配置：
 
-- 将 `/api/` 代理到 `http://api:8080/api/`，并透传 `Host`、`X-Forwarded-For` 和 `X-Forwarded-Proto`。
-- 为 `/assets/` 设置 `Cache-Control: public, immutable`（`expires 1y`），并将 SPA 路由回退到 `/index.html`。
-- 为每个响应添加严格安全头：`Content-Security-Policy`（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: strict-origin-when-cross-origin` 和 `Permissions-Policy: geolocation=(), microphone=(), camera=()`。
+- 将 `/api/` 代理到 `API_UPSTREAM`，并透传 `Host`、`X-Forwarded-For` 和 `X-Forwarded-Proto`。
+- 仅对成功响应为 `/assets/` 设置 `Cache-Control: public, max-age=31536000, immutable`，滚动升级期间旧 Pod 返回的 404 不会被缓存。
+- 为 `index.html` 设置 `Cache-Control: no-cache`，并将 SPA 路由回退到它，浏览器下次加载即可拿到新版本。
+- 为每个响应添加 [console/nginx/security-headers.conf](../console/nginx/security-headers.conf) 中的安全头。
 
 ## 源码目录结构
 
