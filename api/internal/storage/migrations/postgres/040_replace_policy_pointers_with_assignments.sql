@@ -4,8 +4,13 @@
 -- current row of a scope has no superseded_at, and the organization's
 -- assignment_revision counts the changes.
 
--- Old replicas write the tables copied and dropped below; with the tables
--- locked their writes fail loudly instead of landing in what is copied away.
+-- The locks keep every other writer out between the copy and the drops
+-- below, so nothing lands in what is copied away. They do not fence off old
+-- API replicas: once this commits, their writes that name a dropped column
+-- fail, but compatible ones (a policy created without a version, an agent
+-- deleted) still commit, and an old rollback, which locks policy_versions
+-- before these tables, can deadlock with this statement. Old replicas are
+-- stopped before the upgrade.
 LOCK TABLE organizations, applications, environments, agents, policies, policy_versions IN ACCESS EXCLUSIVE MODE;
 
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS assignment_revision BIGINT NOT NULL DEFAULT 0;
@@ -18,10 +23,11 @@ ALTER TABLE policy_versions
 	ADD COLUMN IF NOT EXISTS rules_digest TEXT;
 
 -- A version's rule count without reading its rules, for the checks that only
--- need to know whether a version is empty.
-ALTER TABLE policy_versions
-	ADD COLUMN IF NOT EXISTS rule_count INTEGER GENERATED ALWAYS AS (
-		CASE WHEN jsonb_typeof(rules) = 'array' THEN jsonb_array_length(rules) ELSE 0 END) STORED;
+-- need to know whether a version is empty. It is filled below in the same
+-- pass as the authors' emails: a stored generated column would rewrite the
+-- whole table and its indexes under the locks above, twice as long on a
+-- measured history of 10,000 versions.
+ALTER TABLE policy_versions ADD COLUMN IF NOT EXISTS rule_count INTEGER;
 
 -- The agents' canary bucket, FNV-1a 32-bit over the UTF-8 bytes of the id
 -- modulo 100, so a count of the agents inside a canary can be made where the
@@ -100,7 +106,14 @@ DROP FUNCTION pg_temp.canonical_runtime_state(jsonb);
 -- leaves history as it was.
 ALTER TABLE policy_versions DROP CONSTRAINT IF EXISTS policy_versions_created_by_fkey;
 ALTER TABLE policy_versions ADD COLUMN IF NOT EXISTS created_by_email TEXT;
-UPDATE policy_versions v SET created_by_email = u.email FROM users u WHERE u.id = v.created_by;
+UPDATE policy_versions v SET
+	rule_count = CASE WHEN jsonb_typeof(rules) = 'array' THEN jsonb_array_length(rules) ELSE 0 END,
+	created_by_email = (SELECT u.email FROM users u WHERE u.id = v.created_by);
+-- Every row was just counted, so the check holds for them without reading
+-- every rules document again; it holds every version written after.
+ALTER TABLE policy_versions ALTER COLUMN rule_count SET NOT NULL;
+ALTER TABLE policy_versions ADD CONSTRAINT policy_versions_rule_count_check
+	CHECK (rule_count = CASE WHEN jsonb_typeof(rules) = 'array' THEN jsonb_array_length(rules) ELSE 0 END) NOT VALID;
 
 CREATE TABLE IF NOT EXISTS policy_assignments (
 	id TEXT PRIMARY KEY,

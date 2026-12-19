@@ -287,6 +287,9 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	if err := conn.QueryRowContext(ctx, `SELECT rule_count FROM policy_versions WHERE policy_id = 'pol_a' AND version = 1`).Scan(&full); err != nil || full != 1 {
 		t.Fatalf("rule_count of a version with one rule: %d, %v", full, err)
 	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO policy_versions (policy_id, version, rules, rule_count) VALUES ('pol_a', 3, '[{"name": "x"}]', 0)`); err == nil || !strings.Contains(err.Error(), "policy_versions_rule_count_check") {
+		t.Fatalf("a version whose count disagrees with its rules must be refused: %v", err)
+	}
 }
 
 // The upgrade rewrites every stored runtime state into the form Go writes

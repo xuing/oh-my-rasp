@@ -324,8 +324,8 @@ func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, actorID string,
 	}
 	now := s.now().UTC()
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO policy_versions (policy_id, version, rules, note, rules_digest, created_by, created_by_email, created_at)
-		SELECT $1::text, COALESCE(max(version), 0) + 1, $2::jsonb, $3::text, $4::text, NULLIF($5::text, ''),
+		INSERT INTO policy_versions (policy_id, version, rules, rule_count, note, rules_digest, created_by, created_by_email, created_at)
+		SELECT $1::text, COALESCE(max(version), 0) + 1, $2::jsonb, jsonb_array_length($2::jsonb), $3::text, $4::text, NULLIF($5::text, ''),
 			(SELECT email::text FROM users WHERE id = $5::text), $6::timestamptz
 		FROM policy_versions WHERE policy_id = $1::text
 		RETURNING version

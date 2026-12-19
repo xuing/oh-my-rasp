@@ -258,8 +258,8 @@ func TestEarlierVersionsAreDigestedInBatches(t *testing.T) {
 	f := newFleetFixture(t)
 	const earlier = 2*digestBatch + 5
 	if _, err := f.store.db.ExecContext(t.Context(), `
-		INSERT INTO policy_versions (policy_id, version, rules)
-		SELECT $1, n, jsonb_build_array(jsonb_build_object('name', 'r' || n, 'hook', 'command', 'action', 'log', 'severity', 'high', 'expression', 'message contains r' || n))
+		INSERT INTO policy_versions (policy_id, version, rule_count, rules)
+		SELECT $1, n, 1, jsonb_build_array(jsonb_build_object('name', 'r' || n, 'hook', 'command', 'action', 'log', 'severity', 'high', 'expression', 'message contains r' || n))
 		FROM generate_series(2, $2::int + 1) AS n`, f.policy.ID, earlier); err != nil {
 		t.Fatal(err)
 	}

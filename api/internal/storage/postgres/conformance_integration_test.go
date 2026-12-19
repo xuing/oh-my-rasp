@@ -55,7 +55,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 	END $$`)
 	storetest.InconsistentAssignmentsAreUnavailable(t, store, adminID, map[string]storetest.Corruption{
 		"emptied": func(policyID string, version int) {
-			exec(`UPDATE policy_versions SET rules = '[]' WHERE policy_id = $1 AND version = $2`, policyID, version)
+			exec(`UPDATE policy_versions SET rules = '[]', rule_count = 0 WHERE policy_id = $1 AND version = $2`, policyID, version)
 		},
 		"deleted": func(policyID string, version int) {
 			exec(`DELETE FROM policy_versions WHERE policy_id = $1 AND version = $2`, policyID, version)
