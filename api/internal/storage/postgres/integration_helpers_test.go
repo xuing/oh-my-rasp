@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 const integrationAdminPassword = "postgres-test-admin-password"
@@ -55,6 +56,9 @@ func openScratchDB(t *testing.T) *sql.DB {
 	owner, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open postgres: %v", err)
+	}
+	if err := pgtest.EnsureCitext(t.Context(), owner, migrations.PostgresMigrationLockID); err != nil {
+		t.Fatalf("install citext: %v", err)
 	}
 	schema := fmt.Sprintf("scratch_%d", time.Now().UnixNano())
 	if _, err := owner.ExecContext(t.Context(), `CREATE SCHEMA `+schema); err != nil {

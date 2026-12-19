@@ -11,6 +11,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // scratchConn returns a connection whose search_path is a fresh schema of the
@@ -28,6 +29,9 @@ func scratchConn(t *testing.T) *sql.Conn {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
+	if err := pgtest.EnsureCitext(ctx, db, PostgresMigrationLockID); err != nil {
+		t.Fatalf("install citext: %v", err)
+	}
 	schema := fmt.Sprintf("migration_test_%d", time.Now().UnixNano())
 	if _, err := db.ExecContext(ctx, `CREATE SCHEMA `+schema); err != nil {
 		t.Fatalf("create schema: %v", err)
