@@ -90,6 +90,11 @@ export function endSession(): void {
   set({ kind: "anonymous" }, true);
 }
 
+/** Ends the session only if it is still `leaving`: a sign-out that finishes after someone signed in elsewhere leaves that newer session alone. */
+export function endSessionIf(leaving: SessionState): void {
+  if (state === leaving) endSession();
+}
+
 export function subscribeSession(listener: Listener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
