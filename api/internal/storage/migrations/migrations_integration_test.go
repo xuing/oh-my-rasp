@@ -292,7 +292,7 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 		`INSERT INTO organizations (id, name) VALUES ('org_1', 'Org')`,
 		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_1', 'App', 'h', 'p')`,
 		`INSERT INTO dependency_inventory (id, application_id, name, version, ecosystem, vulnerabilities)
-			VALUES ('dep_1', 'app_1', 'lib', '1', 'maven', '[]')`,
+			VALUES ('dep_1', 'app_1', 'lib', '1', 'maven', '[]'), ('dep_2', 'app_1', 'other', '1', 'maven', '[]')`,
 	} {
 		if _, err := conn.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("seed legacy data: %v", err)
@@ -310,17 +310,21 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := make(chan error, 1)
+	migrator := backendPID(t, conn)
 	go func() { moved <- applyPostgresMigrations(ctx, conn, all) }()
 	observer := siblingConn(t, schema)
-	waitForLockWait(t, observer, "LOCK TABLE dependency_inventory")
+	waitForLock(t, observer, migrator, "dependency_inventory", "AccessExclusiveLock")
 
+	// The late writer touches another row than the report in flight, so what
+	// it waits for is the table lock, not a row.
 	late := siblingConn(t, schema)
+	lateWriter := backendPID(t, late)
 	lateWrite := make(chan error, 1)
 	go func() {
-		_, err := late.ExecContext(ctx, `UPDATE dependency_inventory SET package_path = 'late' WHERE id = 'dep_1'`)
+		_, err := late.ExecContext(ctx, `UPDATE dependency_inventory SET package_path = 'late' WHERE id = 'dep_2'`)
 		lateWrite <- err
 	}()
-	waitForLockWait(t, observer, "UPDATE dependency_inventory SET package_path")
+	waitForLock(t, observer, lateWriter, "dependency_inventory", "RowExclusiveLock")
 
 	if err := inFlight.Commit(); err != nil {
 		t.Fatal(err)
@@ -340,16 +344,26 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 	}
 }
 
-// waitForLockWait returns once a statement containing fragment is waiting for
-// a lock on another connection of the test's database.
-func waitForLockWait(t *testing.T, conn *sql.Conn, fragment string) {
+// backendPID is the server process behind conn.
+func backendPID(t *testing.T, conn *sql.Conn) int {
+	t.Helper()
+	var pid int
+	if err := conn.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// waitForLock returns once the backend pid waits for a lock of the given mode
+// on the relation, as observed from another connection of the test's schema.
+func waitForLock(t *testing.T, observer *sql.Conn, pid int, relation, mode string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiting bool
-		if err := conn.QueryRowContext(t.Context(), `
-			SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-				WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%')`, fragment).Scan(&waiting); err != nil {
+		if err := observer.QueryRowContext(t.Context(), `
+			SELECT EXISTS (SELECT 1 FROM pg_locks
+				WHERE pid = $1 AND locktype = 'relation' AND relation = to_regclass($2)::oid AND mode = $3 AND NOT granted)`, pid, relation, mode).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
@@ -357,5 +371,95 @@ func waitForLockWait(t *testing.T, conn *sql.Conn, fragment string) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("no statement containing %q is waiting for a lock", fragment)
+	t.Fatalf("backend %d never waited for %s on %s", pid, mode, relation)
+}
+
+// An old replica deleting an agent holds the agents table and, once its
+// ON DELETE SET NULL action runs, needs the legacy table. The move must not
+// hold the legacy table while it waits for the agents table, or the two wait
+// for each other and the database aborts one of them. The deletion here is a
+// real statement, paused inside by a trigger at the point where it holds the
+// agents table and has not touched the legacy one.
+func TestDependencyInventoryMigrationDoesNotDeadlockWithAnAgentDeletion(t *testing.T) {
+	all, err := List(Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := dependencyInventoryMigration(t, all)
+	conn := scratchConn(t)
+	ctx := t.Context()
+	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
+		t.Fatalf("apply migrations before the move: %v", err)
+	}
+	gateKey := time.Now().UnixNano() % 1_000_000_000
+	for _, statement := range []string{
+		`INSERT INTO organizations (id, name) VALUES ('org_1', 'Org')`,
+		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_1', 'App', 'h', 'p')`,
+		`INSERT INTO environments (id, application_id, name, kind) VALUES ('env_1', 'app_1', 'production', 'production')`,
+		`INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at) VALUES ('agt_1', 'app_1', 'env_1', 'host', 'java', '1', 'online', now())`,
+		`INSERT INTO dependency_inventory (id, application_id, agent_id, name, version, ecosystem) VALUES ('dep_1', 'app_1', 'agt_1', 'lib', '1', 'maven')`,
+		fmt.Sprintf(`CREATE FUNCTION pause_agent_deletion() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN PERFORM pg_advisory_lock(%[1]d); PERFORM pg_advisory_unlock(%[1]d); RETURN OLD; END $$`, gateKey),
+		`CREATE TRIGGER pause_agent_deletion BEFORE DELETE ON agents FOR EACH ROW EXECUTE FUNCTION pause_agent_deletion()`,
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("seed: %v\n%s", err, statement)
+		}
+	}
+	schema := currentSchema(t, conn)
+	gate := siblingConn(t, schema)
+	if _, err := gate.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, gateKey); err != nil {
+		t.Fatal(err)
+	}
+	observer := siblingConn(t, schema)
+
+	deleter := siblingConn(t, schema)
+	deleterPID := backendPID(t, deleter)
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := deleter.ExecContext(ctx, `DELETE FROM agents WHERE id = 'agt_1'`)
+		deleted <- err
+	}()
+	waitForAdvisoryLock(t, observer, deleterPID, gateKey)
+
+	moved := make(chan error, 1)
+	migrator := backendPID(t, conn)
+	go func() { moved <- applyPostgresMigrations(ctx, conn, all) }()
+	waitForLock(t, observer, migrator, "agents", "ShareRowExclusiveLock")
+
+	if _, err := gate.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, gateKey); err != nil {
+		t.Fatal(err)
+	}
+	for name, result := range map[string]chan error{"the agent deletion": deleted, "the move": moved} {
+		select {
+		case err := <-result:
+			if err != nil {
+				t.Fatalf("%s failed: %v", name, err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s never finished", name)
+		}
+	}
+	var agent sql.NullString
+	if err := conn.QueryRowContext(ctx, `SELECT agent_id FROM application_dependencies WHERE id = 'dep_1'`).Scan(&agent); err != nil || agent.Valid {
+		t.Fatalf("the deletion's effect must be in the copy: agent %v (%v)", agent, err)
+	}
+}
+
+// waitForAdvisoryLock returns once the backend pid waits for the advisory lock.
+func waitForAdvisoryLock(t *testing.T, observer *sql.Conn, pid int, key int64) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting bool
+		if err := observer.QueryRowContext(t.Context(), `
+			SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND NOT granted AND objid = $2::oid)`, pid, key).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("backend %d never waited for advisory lock %d", pid, key)
 }

@@ -5,12 +5,6 @@
 -- Assess) and let the list sort and filter in SQL: severity_rank is 0 for no
 -- vulnerability, 1 unknown, 2 low, 3 medium, 4 high, 5 critical.
 
--- Old API replicas may still be writing. The lock waits for the writers in
--- flight, so their committed reports are in the copy, and holds off new ones
--- until the old table is gone, which makes them fail instead of committing
--- into a table that was already copied away.
-LOCK TABLE dependency_inventory IN ACCESS EXCLUSIVE MODE;
-
 CREATE TABLE application_dependencies (
 	id TEXT PRIMARY KEY,
 	application_id TEXT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
@@ -43,6 +37,16 @@ CREATE INDEX idx_application_dependencies_agent
 
 CREATE INDEX idx_application_dependencies_last_observed
 	ON application_dependencies (last_observed_at);
+
+-- Old API replicas may still be writing. The lock waits for the writers in
+-- flight, so their committed reports are in the copy, and holds off new ones
+-- until the old table is gone, which makes them fail instead of committing
+-- into a table that was already copied away. It is taken only now: creating
+-- the new table's foreign keys above needs locks on agents, applications and
+-- environments, and an old replica deleting one of them holds that lock while
+-- waiting for this table. Holding this table first would make the two wait for
+-- each other.
+LOCK TABLE dependency_inventory IN ACCESS EXCLUSIVE MODE;
 
 INSERT INTO application_dependencies (
 	id, application_id, environment_id, agent_id, name, version, ecosystem, package_path,
