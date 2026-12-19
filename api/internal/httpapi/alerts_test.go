@@ -91,7 +91,7 @@ func TestAlertRuleLifecycleThroughTheAPI(t *testing.T) {
 		t.Fatalf("conditions must read back as submitted, with no error members: %v", created)
 	}
 	stored, err := client.store.GetAlertRule(t.Context(), id)
-	if err != nil || stored.Condition != "hook == sql && severity at_least high" {
+	if err != nil || stored.Condition != `v2:hook equals "sql" && severity at_least "high"` {
 		t.Fatalf("the stored format stays the condition text: %q %v", stored.Condition, err)
 	}
 

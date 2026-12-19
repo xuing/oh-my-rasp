@@ -12,19 +12,21 @@ func TestStoredConditionsParseIntoAPIConditionsAndBack(t *testing.T) {
 	for _, tc := range []struct {
 		stored string
 		want   []AlertCondition
-		again  string // the stored form written back; empty when unchanged
+		again  string // the stored form written back
 	}{
-		{stored: "true", want: nil},
+		{stored: "true", want: nil, again: "true"},
 		{stored: "", want: nil, again: "true"},
 		{stored: "TRUE", want: nil, again: "true"},
-		{stored: "severity == critical", want: []AlertCondition{{"severity", "equals", "critical"}}},
-		{stored: "hook != sql && algorithm contains jndi", want: []AlertCondition{{"hook", "not_equals", "sql"}, {"algorithm", "contains", "jndi"}}},
-		{stored: "severity at_least high && hook matches ^(sql|command)$", want: []AlertCondition{{"severity", "at_least", "high"}, {"hook", "matches", "^(sql|command)$"}}},
+		{stored: "severity == critical", want: []AlertCondition{{"severity", "equals", "critical"}}, again: `v2:severity equals "critical"`},
+		{stored: "hook != sql && algorithm contains jndi", want: []AlertCondition{{"hook", "not_equals", "sql"}, {"algorithm", "contains", "jndi"}}, again: `v2:hook not_equals "sql" && algorithm contains "jndi"`},
+		{stored: "severity at_least high && hook matches ^(sql|command)$", want: []AlertCondition{{"severity", "at_least", "high"}, {"hook", "matches", "^(sql|command)$"}}, again: `v2:severity at_least "high" && hook matches "^(sql|command)$"`},
 		// Older spellings read as today's.
-		{stored: "event_type == crash", want: []AlertCondition{{"type", "equals", "crash"}}, again: "type == crash"},
-		{stored: "event.hook prefix sq", want: []AlertCondition{{"hook", "starts_with", "sq"}}, again: "hook starts_with sq"},
-		{stored: `algorithm == "sql_derby_code_execution"`, want: []AlertCondition{{"algorithm", "equals", "sql_derby_code_execution"}}, again: "algorithm == sql_derby_code_execution"},
-		{stored: "severity==high&&type!=hook", want: []AlertCondition{{"severity", "equals", "high"}, {"type", "not_equals", "hook"}}, again: "severity == high && type != hook"},
+		{stored: "event_type == crash", want: []AlertCondition{{"type", "equals", "crash"}}, again: `v2:type equals "crash"`},
+		{stored: "event.hook prefix sq", want: []AlertCondition{{"hook", "starts_with", "sq"}}, again: `v2:hook starts_with "sq"`},
+		{stored: `algorithm == "sql_derby_code_execution"`, want: []AlertCondition{{"algorithm", "equals", "sql_derby_code_execution"}}, again: `v2:algorithm equals "sql_derby_code_execution"`},
+		{stored: "severity==high&&type!=hook", want: []AlertCondition{{"severity", "equals", "high"}, {"type", "not_equals", "hook"}}, again: `v2:severity equals "high" && type not_equals "hook"`},
+		// The versioned form keeps every character of a value.
+		{stored: `v2:hook equals " sql " && hook matches "a\\b\"" && type ends_with "\t&"`, want: []AlertCondition{{"hook", "equals", " sql "}, {"hook", "matches", `a\b"`}, {"type", "ends_with", "\t&"}}, again: `v2:hook equals " sql " && hook matches "a\\b\"" && type ends_with "\t&"`},
 	} {
 		got, err := ParseAlertConditions(tc.stored)
 		if err != nil {
@@ -33,12 +35,8 @@ func TestStoredConditionsParseIntoAPIConditionsAndBack(t *testing.T) {
 		if !reflect.DeepEqual(got, tc.want) && !(len(got) == 0 && len(tc.want) == 0) {
 			t.Errorf("%q: expected %v, got %v", tc.stored, tc.want, got)
 		}
-		again := tc.again
-		if again == "" {
-			again = tc.stored
-		}
-		if written := FormatAlertConditions(got); written != again {
-			t.Errorf("%q: expected the stored form %q, got %q", tc.stored, again, written)
+		if written := FormatAlertConditions(got); written != tc.again {
+			t.Errorf("%q: expected the stored form %q, got %q", tc.stored, tc.again, written)
 		}
 	}
 }
@@ -46,12 +44,22 @@ func TestStoredConditionsParseIntoAPIConditionsAndBack(t *testing.T) {
 func TestStoredConditionsThatCannotBeReadNeverFire(t *testing.T) {
 	event := SecurityEvent{Type: "attack", Severity: "critical", Hook: "sql"}
 	for stored, wantMessage := range map[string]string{
-		"nonsense":                 "Condition 1 is not written as field, operator and value.",
-		"severity == critical &&":  "Condition 2 is not written as field, operator and value.",
-		"colour == red":            `Condition 1 names the unknown field "colour".`,
-		"hook matches (":           "Condition 1 has a value that must be a valid regular expression (missing closing ))",
-		"hook at_least high":       "Condition 1 has a value that at_least applies to the severity field only.",
-		"severity at_least urgent": "Condition 1 has a value that must be critical, high, medium, low or info.",
+		"nonsense":                               "Condition 1 is not written as field, operator and value.",
+		"severity == critical &&":                "Condition 2 is not written as field, operator and value.",
+		"colour == red":                          `Condition 1 names the unknown field "colour".`,
+		"hook matches (":                         "Condition 1 has a value that must be a valid regular expression (missing closing ))",
+		"hook at_least high":                     "Condition 1 has a value that at_least applies to the severity field only.",
+		"severity at_least urgent":               "Condition 1 has a value that must be critical, high, medium, low or info.",
+		`v2:hook equals sql`:                     "Condition 1 is not written as field, operator and value.",
+		`v2:hook == "sql"`:                       "Condition 1 is not written as field, operator and value.",
+		`v2:hook equals 'q'`:                     "Condition 1 is not written as field, operator and value.",
+		`v2:hook equals "sql`:                    "Condition 1 is not written as field, operator and value.",
+		`v2:hook equals "a" "b"`:                 "Condition 1 is not written as field, operator and value.",
+		`v2:severity equals "high" &&`:           "Condition 1 is not written as field, operator and value.",
+		`v2:severity equals "high" && hook`:      "Condition 2 is not written as field, operator and value.",
+		`v2:colour equals "red"`:                 `Condition 1 names the unknown field "colour".`,
+		`v2:event.hook equals "sql"`:             `Condition 1 names the unknown field "event.hook".`,
+		`v2:type equals "a" && hook matches "("`: "Condition 2 has a value that must be a valid regular expression (missing closing ))",
 	} {
 		if _, err := ParseAlertConditions(stored); err == nil || !strings.HasPrefix(err.Error(), strings.TrimSuffix(wantMessage, ".")) {
 			t.Errorf("%q: expected %q, got %v", stored, wantMessage, err)
@@ -117,7 +125,7 @@ func TestAlertConditionsMatchEvents(t *testing.T) {
 
 func TestSubmittedConditionsAreCheckedAgainstTheContract(t *testing.T) {
 	text, problems := CompileAlertConditions([]AlertCondition{{"hook", "equals", "sql"}, {"severity", "at_least", "high"}})
-	if len(problems) != 0 || text != "hook == sql && severity at_least high" {
+	if len(problems) != 0 || text != `v2:hook equals "sql" && severity at_least "high"` {
 		t.Fatalf("valid conditions: %q %v", text, problems)
 	}
 	if text, problems := CompileAlertConditions(nil); len(problems) != 0 || text != "true" {
@@ -133,7 +141,6 @@ func TestSubmittedConditionsAreCheckedAgainstTheContract(t *testing.T) {
 		"api name of operator":  {AlertCondition{"hook", "==", "sql"}, "/conditions/1/operator", FieldInvalidFormat},
 		"empty value":           {AlertCondition{"hook", "equals", ""}, "/conditions/1/value", FieldRequired},
 		"conjunction in value":  {AlertCondition{"hook", "equals", "a && b"}, "/conditions/1/value", FieldInvalidFormat},
-		"line break":            {AlertCondition{"hook", "equals", "a\nb"}, "/conditions/1/value", FieldInvalidFormat},
 		"too long":              {AlertCondition{"hook", "equals", long}, "/conditions/1/value", FieldTooLong},
 		"bad regular expr":      {AlertCondition{"hook", "matches", "(sql"}, "/conditions/1/value", FieldInvalidFormat},
 		"at_least on hook":      {AlertCondition{"hook", "at_least", "high"}, "/conditions/1/operator", FieldNotAllowed},
@@ -154,11 +161,12 @@ func TestSubmittedConditionsAreCheckedAgainstTheContract(t *testing.T) {
 }
 
 // Every value the contract allows is stored and read back as it was written,
-// quotes and surrounding whitespace included, and matches as written.
+// quotes, backslashes, tabs, line breaks and surrounding whitespace included,
+// and matches as written.
 func TestSubmittedConditionValuesRoundTripLosslessly(t *testing.T) {
 	for _, value := range []string{
 		`a"b'c==d`, " sql", "sql ", "  sql  ", `"sql"`, `'sql'`, `"`, `""`, `'`, `"sql`, `sql"`, `\`, `\"`, `"\"`, `a\b`, `C:\dir\`, `\"x\"`,
-		"\u00a0sql", `"a" "b"`, " ", `\d+"`, `'"`, "\u3000全角\u3000",
+		"\u00a0sql", `"a" "b"`, " ", `\d+"`, `'"`, "\u3000全角\u3000", "\t", "a\tb", "a\nb\r\n", "\x7f", "a & b", `"&" `,
 	} {
 		for _, operator := range []string{AlertOpEquals, AlertOpContains, AlertOpStartsWith} {
 			condition := AlertCondition{AlertFieldHook, operator, value}
@@ -178,17 +186,21 @@ func TestSubmittedConditionValuesRoundTripLosslessly(t *testing.T) {
 	if !MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "raw sql"}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "rawsql"}) {
 		t.Errorf("the leading space is part of the value: %q", rule.Condition)
 	}
-	rule.Condition, _ = CompileAlertConditions([]AlertCondition{{AlertFieldHook, AlertOpMatches, `x"$`}})
-	if !MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: `ax"`}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "ax"}) {
-		t.Errorf("a regular expression may end with a quote: %q", rule.Condition)
+	for _, value := range []string{`x"$`, `^ax"`} {
+		rule.Condition, _ = CompileAlertConditions([]AlertCondition{{AlertFieldHook, AlertOpMatches, value}})
+		if !MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: `ax"`}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "ax"}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: `ax'`}) {
+			t.Errorf("a regular expression may end with a literal quote: %q", rule.Condition)
+		}
+	}
+	rule.Condition, _ = CompileAlertConditions([]AlertCondition{{AlertFieldHook, AlertOpEquals, "a\tb"}})
+	if !MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "a\tb"}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: "a b"}) {
+		t.Errorf("a tab is part of the value: %q", rule.Condition)
 	}
 }
 
-// Rules stored before values could keep their quotes and spaces read as they
-// always did: the legacy reader dropped the quotes and spaces around a value.
-// The one difference is a value in double quotes whose only quotes and
-// backslashes are escaped: that is how a value with spaces at its ends is
-// stored now, so its spaces are part of the value.
+// Rules stored before values were quoted read exactly as they always did:
+// the legacy reader drops the spaces and quotes around a value and keeps
+// everything between them, backslashes included.
 func TestLegacyStoredValuesReadAsBefore(t *testing.T) {
 	for stored, want := range map[string]string{
 		`hook == sql`:        "sql",
@@ -196,8 +208,8 @@ func TestLegacyStoredValuesReadAsBefore(t *testing.T) {
 		`hook == 'sql'`:      "sql",
 		`hook ==   sql   `:   "sql",
 		`hook == " sql "`:    " sql ",
-		`hook == "a\"b"`:     `a"b`,
-		`hook == "a\\b"`:     `a\b`,
+		`hook == "a\"b"`:     `a\"b`,
+		`hook == "a\\b"`:     `a\\b`,
 		`hook == "a"b"`:      `a"b`,
 		`hook == ""sql""`:    "sql",
 		`hook matches "\d+"`: `\d+`,
@@ -210,6 +222,10 @@ func TestLegacyStoredValuesReadAsBefore(t *testing.T) {
 		if err != nil || len(parsed) != 1 || parsed[0].Value != want {
 			t.Errorf("%s: expected %q, got %v %v", stored, want, parsed, err)
 		}
+	}
+	rule := AlertRule{Enabled: true, EventType: "attack", Condition: `hook matches "a\\b"`}
+	if !MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: `a\b`}) || MatchAlertRule(rule, SecurityEvent{Type: "attack", Hook: `a\\b`}) {
+		t.Error(`a legacy "a\\b" hands both backslashes to the regular expression, which matches one`)
 	}
 }
 

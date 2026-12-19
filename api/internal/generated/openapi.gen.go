@@ -1292,7 +1292,7 @@ type AlertConditionInput struct {
 	// Operator Text comparisons ignore case; matches is a case-sensitive regular expression; at_least applies to severity (critical > high > medium > low > info). The stored grammar's prefix reads as starts_with. Before this version, not_contains, starts_with and ends_with on severity, type and hook matched as contains.
 	Operator AlertConditionOperator `json:"operator"`
 
-	// Value May not contain &&
+	// Value May not contain &&. Every other character, quotes, backslashes, tabs and surrounding spaces included, is kept and matched as written.
 	Value string `json:"value"`
 }
 

@@ -4469,7 +4469,7 @@ components:
           minLength: 1
           maxLength: 200
           pattern: "^(?!.*&&)"
-          description: "May not contain &&"
+          description: "May not contain &&. Every other character, quotes, backslashes, tabs and surrounding spaces included, is kept and matched as written."
     CleanupClass:
       type: string
       enum: [events, dependencies, baseline_findings, alert_deliveries]

@@ -6,18 +6,24 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"slices"
+	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 )
 
 // AlertCondition is one clause of an alert rule in the API's vocabulary. A
-// rule's clauses all have to hold. The rule stores them as one line of text
-// (`hook == sql && severity at_least high`); ParseAlertConditions and
-// FormatAlertConditions are the only two ways in and out of that text, and
-// the matcher runs the clauses they produce.
+// rule's clauses all have to hold. The rule stores them as one line of text;
+// ParseAlertConditions and FormatAlertConditions are the only two ways in and
+// out of that text, and the matcher runs the clauses they produce.
+//
+// The text comes in two forms. FormatAlertConditions writes storedConditionsV2
+// followed by clauses such as `hook equals "sql"`, each value a Go string
+// literal, so every value reads back exactly as it was written. Text without
+// that prefix is the legacy form (`hook == sql && severity at_least high`),
+// read as it always was: a value loses the spaces and quotes around it. No
+// readable legacy text starts with the prefix, as field names have no colon.
 type AlertCondition struct {
 	Field    string
 	Operator string
@@ -44,13 +50,15 @@ const (
 	// store; rules saved earlier are read without them.
 	MaxAlertConditions     = 16
 	MaxAlertConditionValue = 200
+
+	storedConditionsV2 = "v2:"
 )
 
 var (
 	alertFields    = []string{AlertFieldSeverity, AlertFieldHook, AlertFieldAlgorithm, AlertFieldType}
 	alertOperators = []string{AlertOpEquals, AlertOpNotEquals, AlertOpContains, AlertOpNotContains, AlertOpStartsWith, AlertOpEndsWith, AlertOpMatches, AlertOpAtLeast}
 
-	// Stored text spells equals and not_equals as symbols and keeps older
+	// Legacy text spells equals and not_equals as symbols and keeps older
 	// spellings of fields and of starts_with readable.
 	storedFieldNames = map[string]string{
 		"severity": AlertFieldSeverity, "event.severity": AlertFieldSeverity,
@@ -118,8 +126,63 @@ func parseAlertClauses(stored string) ([]alertClause, error) {
 	if stored == "" || strings.EqualFold(stored, "true") {
 		return nil, nil
 	}
-	parts := strings.Split(stored, "&&")
-	clauses := make([]alertClause, 0, len(parts))
+	read := readLegacyConditions
+	if rest, ok := strings.CutPrefix(stored, storedConditionsV2); ok {
+		stored, read = rest, readConditions
+	}
+	conditions, err := read(stored)
+	if err != nil {
+		return nil, err
+	}
+	clauses := make([]alertClause, len(conditions))
+	for i, condition := range conditions {
+		clause, fault := compileAlertCondition(condition, false)
+		if fault != nil {
+			return nil, AlertConditionError{Clause: i + 1, Message: "has a value that " + fault.message + "."}
+		}
+		clauses[i] = clause
+	}
+	return clauses, nil
+}
+
+// readConditions reads clauses written by FormatAlertConditions.
+func readConditions(text string) ([]AlertCondition, error) {
+	var conditions []AlertCondition
+	for clause := 1; ; clause++ {
+		malformed := AlertConditionError{Clause: clause, Message: "is not written as field, operator and value."}
+		field, rest, ok := strings.Cut(text, " ")
+		if !ok {
+			return nil, malformed
+		}
+		operator, rest, ok := strings.Cut(rest, " ")
+		if !ok || !slices.Contains(alertOperators, operator) {
+			return nil, malformed
+		}
+		if !slices.Contains(alertFields, field) {
+			return nil, AlertConditionError{Clause: clause, Message: fmt.Sprintf("names the unknown field %q.", field)}
+		}
+		quoted, err := strconv.QuotedPrefix(rest)
+		if err != nil || quoted[0] != '"' {
+			return nil, malformed
+		}
+		value, err := strconv.Unquote(quoted)
+		if err != nil {
+			return nil, malformed
+		}
+		conditions = append(conditions, AlertCondition{Field: field, Operator: operator, Value: value})
+		if rest = rest[len(quoted):]; rest == "" {
+			return conditions, nil
+		}
+		if text, ok = strings.CutPrefix(rest, " && "); !ok {
+			return nil, malformed
+		}
+	}
+}
+
+// readLegacyConditions reads text stored before values were quoted.
+func readLegacyConditions(text string) ([]AlertCondition, error) {
+	parts := strings.Split(text, "&&")
+	conditions := make([]AlertCondition, len(parts))
 	for i, part := range parts {
 		matches := alertClausePattern.FindStringSubmatch(part)
 		if matches == nil {
@@ -129,14 +192,9 @@ func parseAlertClauses(stored string) ([]alertClause, error) {
 		if !ok {
 			return nil, AlertConditionError{Clause: i + 1, Message: fmt.Sprintf("names the unknown field %q.", matches[1])}
 		}
-		condition := AlertCondition{Field: field, Operator: storedOperatorNames[matches[2]], Value: readStoredValue(matches[3])}
-		clause, fault := compileAlertCondition(condition, false)
-		if fault != nil {
-			return nil, AlertConditionError{Clause: i + 1, Message: "has a value that " + fault.message + "."}
-		}
-		clauses = append(clauses, clause)
+		conditions[i] = AlertCondition{Field: field, Operator: storedOperatorNames[matches[2]], Value: declarative.Unquote(matches[3])}
 	}
-	return clauses, nil
+	return conditions, nil
 }
 
 // FormatAlertConditions writes conditions in the stored form. It does not
@@ -147,58 +205,9 @@ func FormatAlertConditions(conditions []AlertCondition) string {
 	}
 	parts := make([]string, len(conditions))
 	for i, c := range conditions {
-		operator := c.Operator
-		switch operator {
-		case AlertOpEquals:
-			operator = "=="
-		case AlertOpNotEquals:
-			operator = "!="
-		}
-		parts[i] = c.Field + " " + operator + " " + writeStoredValue(c.Value)
+		parts[i] = c.Field + " " + c.Operator + " " + strconv.Quote(c.Value)
 	}
-	return strings.Join(parts, " && ")
-}
-
-// writeStoredValue spells a value so that readStoredValue returns it as it is.
-// Most values are written bare. One the legacy reader would trim (spaces or
-// quotes at its ends) is written in double quotes, with backslash and double
-// quote escaped, which the legacy reader strips and the reader below undoes.
-func writeStoredValue(value string) string {
-	if declarative.Unquote(value) == value {
-		return value
-	}
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
-}
-
-// readStoredValue is the value a stored clause carries. A double-quoted value
-// whose content escapes every backslash and double quote is written by
-// writeStoredValue and read back whole. Anything else is a legacy value, which
-// loses its surrounding spaces and quotes.
-func readStoredValue(raw string) string {
-	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
-		if value, ok := unescapeStoredValue(raw[1 : len(raw)-1]); ok {
-			return value
-		}
-	}
-	return declarative.Unquote(raw)
-}
-
-func unescapeStoredValue(content string) (string, bool) {
-	var value strings.Builder
-	for i := 0; i < len(content); i++ {
-		switch c := content[i]; {
-		case c == '"':
-			return "", false
-		case c == '\\':
-			if i++; i == len(content) || content[i] != '\\' && content[i] != '"' {
-				return "", false
-			}
-			value.WriteByte(content[i])
-		default:
-			value.WriteByte(c)
-		}
-	}
-	return value.String(), true
+	return storedConditionsV2 + strings.Join(parts, " && ")
 }
 
 // CompileAlertConditions checks conditions a caller submits and returns them
@@ -239,8 +248,6 @@ func compileAlertCondition(c AlertCondition, submitted bool) (alertClause, *cond
 			return clause, &conditionFault{"/value", FieldTooLong, fmt.Sprintf("must be at most %d characters", MaxAlertConditionValue)}
 		case strings.Contains(c.Value, "&&"):
 			return clause, &conditionFault{"/value", FieldInvalidFormat, "must not contain &&"}
-		case strings.IndexFunc(c.Value, unicode.IsControl) >= 0:
-			return clause, &conditionFault{"/value", FieldInvalidFormat, "must not contain line breaks or control characters"}
 		}
 	}
 	switch c.Operator {
