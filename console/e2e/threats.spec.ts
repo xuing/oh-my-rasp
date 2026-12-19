@@ -1,6 +1,6 @@
 import type { AgentList } from "../src/api/gen/types.gen";
 import { zExportEventCaseResponse, zListAgentsResponse } from "../src/api/gen/zod.gen";
-import { contract, expect, t, test } from "./fixtures";
+import { contract, expect, expectServerError, t, test } from "./fixtures";
 
 test("an attack opens from the keyboard, shows what the agent reported, and closes back to its row", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
@@ -226,4 +226,12 @@ test.describe("on a phone", () => {
     expect(message && rest && message.y < rest.y).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
+});
+
+test("a list that could not load does not claim to be checking for new events", async ({ page, seed }) => {
+  await page.route(/\/api\/v1\/events\?/, (route) => route.fulfill({ status: 500, json: { error: "internal_error", message: "boom" } }));
+  expectServerError(page, (response) => response.status() === 500 && /\/api\/v1\/events\?/.test(response.url()));
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  await expect(page.getByText(t.errors.server)).toBeVisible();
+  await expect(page.getByText(t.threats.checking)).toHaveCount(0);
 });

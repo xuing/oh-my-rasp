@@ -350,7 +350,7 @@ export function ThreatsPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-fg-subtle">
         {rows && matching.data ? <span className="tnum">{t.threats.loadedOf(fmt.number(rows.length), fmt.number(matching.data.total))}</span> : <span />}
-        {search.bin ? null : newest.isError ? (
+        {search.bin || !list.isSuccess ? null : newest.isError ? (
           <span role="status" className="text-warn-text">
             {t.threats.notChecking}
           </span>
