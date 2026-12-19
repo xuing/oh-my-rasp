@@ -26,6 +26,7 @@ export function RulesView() {
   const navigate = route.useNavigate();
   const applications = useApplications();
   const manage = useMe().can("alert_rules:manage");
+  const creating = search.create === true && manage;
   const setSearch = (patch: Partial<AlertsSearch>) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const rules = useQuery(listAlertRulesOptions());
   const toggle = useAction(
@@ -142,8 +143,8 @@ export function RulesView() {
         />
       )}
       <RuleSheet
-        open={Boolean(search.create || selected)}
-        rule={search.create ? undefined : selected}
+        open={Boolean(creating || selected)}
+        rule={creating ? undefined : selected}
         onClose={() => setSearch({ rule: undefined, create: undefined })}
       />
     </>

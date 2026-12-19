@@ -13,7 +13,10 @@ const route = getRouteApi("/_app/alerts/");
 export function AlertsPage() {
   const { t } = useI18n();
   const { can } = useMe();
-  const { view = "rules" } = route.useSearch();
+  // The deliveries view lists what the API shows only with alert_deliveries:read; without it the URL cannot select it.
+  const deliveries = can("alert_deliveries:read");
+  const search = route.useSearch();
+  const view = deliveries ? (search.view ?? "rules") : "rules";
   const navigate = route.useNavigate();
   return (
     <Page>
@@ -22,15 +25,17 @@ export function AlertsPage() {
         description={t.alerts.description}
         actions={
           <>
-            <Segmented
-              label={t.nav.alerts}
-              value={view}
-              onValueChange={(next) => void navigate({ search: { view: next === "rules" ? undefined : next } })}
-              options={[
-                { value: "rules", label: t.alerts.rules },
-                { value: "deliveries", label: t.alerts.deliveries },
-              ]}
-            />
+            {deliveries ? (
+              <Segmented
+                label={t.nav.alerts}
+                value={view}
+                onValueChange={(next) => void navigate({ search: { view: next === "rules" ? undefined : next } })}
+                options={[
+                  { value: "rules", label: t.alerts.rules },
+                  { value: "deliveries", label: t.alerts.deliveries },
+                ]}
+              />
+            ) : null}
             {can("alert_rules:manage") ? (
               <Button variant="primary" onClick={() => void navigate({ search: { create: true } })}>
                 <Plus />

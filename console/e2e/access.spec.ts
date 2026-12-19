@@ -35,5 +35,13 @@ test.describe("signed in as a viewer", () => {
     await page.goto("/applications");
     await expect(page.getByRole("row").filter({ hasText: seed.application.name })).toBeVisible();
     await expect(page.getByRole("button", { name: t.applications.create })).toHaveCount(0);
+
+    // A URL cannot open what the page's buttons do not offer.
+    await page.goto("/policies?create=true");
+    await expect(page.getByRole("heading", { level: 1, name: t.nav.policies })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: t.policies.create })).toHaveCount(0);
+    await page.goto("/alerts?create=true");
+    await expect(page.getByRole("heading", { level: 1, name: t.nav.alerts })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: t.alerts.newRule })).toHaveCount(0);
   });
 });

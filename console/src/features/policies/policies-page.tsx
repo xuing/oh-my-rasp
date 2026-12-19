@@ -130,7 +130,7 @@ export function PoliciesPage() {
           />
         </Panel>
       )}
-      <CreatePolicyDialog open={search.create ?? false} onOpenChange={(open) => setSearch({ create: open || undefined })} />
+      <CreatePolicyDialog open={search.create === true && can("policies:manage")} onOpenChange={(open) => setSearch({ create: open || undefined })} />
     </Page>
   );
 }

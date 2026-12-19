@@ -6,7 +6,7 @@ import { StatusDot } from "@/ui/badge";
 import { AppSwitcher } from "./app-switcher";
 import { Brand } from "./brand";
 import { useCurrentApp } from "./app-scope";
-import { adminPages, appPages, organizationPages } from "./nav";
+import { adminPages, appPages, organizationPages, visiblePages } from "./nav";
 import { UserMenu } from "./user-menu";
 
 const navItem =
@@ -56,7 +56,7 @@ export function Sidebar() {
   const { t } = useI18n();
   const { can } = useMe();
   const { app, env } = useCurrentApp();
-  const admin = adminPages.filter((page) => !page.capability || can(page.capability));
+  const admin = visiblePages(adminPages, can);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="px-4 pt-4 pb-3">
@@ -70,7 +70,7 @@ export function Sidebar() {
       <nav aria-label={t.nav.sectionApplication} className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-3 pb-4">
         {app ? (
           <NavSection label={t.nav.sectionApplication}>
-            {appPages.map(({ to, label, icon: Icon }) => (
+            {visiblePages(appPages, can).map(({ to, label, icon: Icon }) => (
               <Link key={to} to={to} params={{ appId: app.id }} search={env ? { env } : {}} activeOptions={{ includeSearch: false }} className={navItem}>
                 <Icon />
                 {label(t)}
@@ -79,7 +79,7 @@ export function Sidebar() {
           </NavSection>
         ) : null}
         <NavSection label={t.nav.sectionOrganization}>
-          {organizationPages.map(({ to, label, icon: Icon }) => (
+          {visiblePages(organizationPages, can).map(({ to, label, icon: Icon }) => (
             <Link key={to} to={to} activeOptions={{ includeSearch: false }} className={navItem}>
               <Icon />
               {label(t)}

@@ -30,6 +30,7 @@ export function UsersPage() {
   const users = useQuery({ ...listUsersOptions({ query: { q: search.q, role: search.role, status: search.status } }), placeholderData: keepPreviousData });
   const filtered = Boolean(search.q || search.role || search.status);
   const selected = users.data?.items.find((user) => user.id === search.user);
+  const creating = search.create === true && can("users:manage");
 
   const columns: Column<User>[] = [
     {
@@ -126,8 +127,8 @@ export function UsersPage() {
         />
       )}
       <UserSheet
-        open={Boolean(search.create || selected)}
-        user={search.create ? undefined : selected}
+        open={Boolean(creating || selected)}
+        user={creating ? undefined : selected}
         onClose={() => setSearch({ user: undefined, create: undefined })}
       />
     </Page>
