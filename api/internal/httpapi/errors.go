@@ -82,6 +82,10 @@ func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err e
 		s.writeError(w, err)
 		return
 	}
+	if errors.Is(err, errNotJSONMediaType) {
+		writeErrorResponse(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Request body must be declared application/json.", nil)
+		return
+	}
 	var code, message string
 	var fields []control.FieldError
 	var malformed bodyError

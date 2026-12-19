@@ -74,6 +74,8 @@ paths:
                 $ref: "#/components/schemas/LoginResponse"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '429':
@@ -168,6 +170,8 @@ paths:
                 $ref: "#/components/schemas/User"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -215,6 +219,8 @@ paths:
                 $ref: "#/components/schemas/ApplicationCreated"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -283,6 +289,8 @@ paths:
                 $ref: "#/components/schemas/Application"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -314,6 +322,8 @@ paths:
                 $ref: "#/components/schemas/Environment"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -370,6 +380,8 @@ paths:
                 $ref: "#/components/schemas/ScopeSettings"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -425,6 +437,8 @@ paths:
                 $ref: "#/components/schemas/ScopeSettings"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -462,6 +476,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '409':
           $ref: "#/components/responses/Conflict"
       requestBody:
@@ -550,6 +566,8 @@ paths:
                 $ref: "#/components/schemas/IdListReport"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -616,6 +634,8 @@ paths:
                 $ref: "#/components/schemas/Agent"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -654,6 +674,8 @@ paths:
                 $ref: "#/components/schemas/AgentEnrollment"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -691,6 +713,8 @@ paths:
                 $ref: "#/components/schemas/AgentEnrollment"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -774,6 +798,8 @@ paths:
                 $ref: "#/components/schemas/Policy"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -863,6 +889,8 @@ paths:
                 $ref: "#/components/schemas/PolicyVersion"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -896,6 +924,8 @@ paths:
                 $ref: "#/components/schemas/RuleValidation"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -925,6 +955,8 @@ paths:
                 $ref: "#/components/schemas/RuleTestResult"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -963,6 +995,8 @@ paths:
                 $ref: "#/components/schemas/SecurityEventBatchResponse"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -999,6 +1033,8 @@ paths:
                 $ref: "#/components/schemas/RuleOverheadTelemetryResponse"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1035,6 +1071,8 @@ paths:
                 $ref: "#/components/schemas/IngestedEvent"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1071,6 +1109,8 @@ paths:
                 $ref: "#/components/schemas/IngestedEvent"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1107,6 +1147,8 @@ paths:
                 $ref: "#/components/schemas/IngestedEvent"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1143,6 +1185,8 @@ paths:
                 $ref: "#/components/schemas/IngestedEvent"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1179,6 +1223,8 @@ paths:
                 $ref: "#/components/schemas/IngestedEvent"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1207,6 +1253,8 @@ paths:
                 $ref: "#/components/schemas/IdListReport"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1234,6 +1282,8 @@ paths:
                 $ref: "#/components/schemas/IdListReport"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1265,6 +1315,8 @@ paths:
                 $ref: "#/components/schemas/IdListReport"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1346,6 +1398,8 @@ paths:
                 $ref: "#/components/schemas/ReportedDependency"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1508,6 +1562,8 @@ paths:
                 $ref: "#/components/schemas/ReportedBaselineFinding"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1617,6 +1673,8 @@ paths:
                 $ref: "#/components/schemas/SystemSettings"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1665,6 +1723,8 @@ paths:
                 $ref: "#/components/schemas/CleanupReport"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1716,6 +1776,8 @@ paths:
                 $ref: "#/components/schemas/AlertRule"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1810,6 +1872,8 @@ paths:
         '204': {description: Password changed}
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1841,6 +1905,8 @@ paths:
                 $ref: "#/components/schemas/User"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1889,6 +1955,8 @@ paths:
         '204': {description: Password set}
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1923,6 +1991,8 @@ paths:
                 $ref: "#/components/schemas/Environment"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -1995,6 +2065,8 @@ paths:
                 $ref: "#/components/schemas/Policy"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -2084,6 +2156,8 @@ paths:
                 $ref: "#/components/schemas/PolicyAssignment"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -2280,6 +2354,8 @@ paths:
                 $ref: "#/components/schemas/EventCaseExportResponse"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -2310,6 +2386,8 @@ paths:
                 $ref: "#/components/schemas/AlertTargetTestResult"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -2359,6 +2437,8 @@ paths:
                 $ref: "#/components/schemas/AlertRule"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -2444,6 +2524,8 @@ paths:
                 $ref: "#/components/schemas/PolicyAssignmentPreview"
         '400':
           $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -2484,6 +2566,12 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: "The request conflicts with existing state, such as a name already in use (`conflict`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    UnsupportedMediaType:
+      description: "The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`)."
       content:
         application/json:
           schema:
@@ -2626,7 +2714,8 @@ components:
           type: string
           description: "Machine-readable code: invalid_request, invalid_json, invalid_credentials, unauthorized, forbidden, not_found, agent_not_found,\
             \ conflict, rate_limited, login_locked, batch_too_large, internal_error, unavailable, rate_limiter_unavailable, not_implemented (the\
-            \ operation is declared but this server does not serve it yet), method_not_allowed (a path no operation serves with that method)."
+            \ operation is declared but this server does not serve it yet), method_not_allowed (a path no operation serves with that method),\
+            \ unsupported_media_type."
         message: {type: string, description: A sentence for people; never parse it.}
         fields:
           type: array

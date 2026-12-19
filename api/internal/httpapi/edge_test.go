@@ -510,3 +510,75 @@ func TestEveryBrokenMemberIsReportedOnce(t *testing.T) {
 		}
 	}
 }
+
+// A body is read only as the JSON it is declared to be, on every operation
+// that declares one, all 41: one declared otherwise, or not at all, is
+// refused 415 before a byte of it is read, after the caller is
+// authenticated; application/json with no charset or charset utf-8, in
+// any case, is read, and a request without a body is answered as missing
+// one, not as undeclared.
+func TestEveryBodyMustBeDeclaredJSON(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "declared")
+	unsupported := map[string]any{"error": "unsupported_media_type", "message": "Request body must be declared application/json."}
+	bodies := 0
+	for pattern, item := range spec.Paths.Map() {
+		for method := range item.Operations() {
+			contract, err := contractFor(method, pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if contract.body == nil {
+				continue
+			}
+			bodies++
+			op := operations[contract.operation]
+			target, headers := strings.Replace(pattern, "{agentID}", agentID, 1), defaultAppHeaders()
+			for _, parameter := range contract.parameters {
+				if parameter.Value.In == openapi3.ParameterInPath {
+					target = strings.Replace(target, "{"+parameter.Value.Name+"}", strings.Trim(string(mustJSON(t, minimalValue(t, parameter.Value.Schema.Value))), `"`), 1)
+				}
+			}
+			if op.principal != principalAgent {
+				headers = authHeaders(token)
+			}
+			send := func(contentType string, credentials map[string]string) (*httptest.ResponseRecorder, int) {
+				body := &spaces{size: 64}
+				request := httptest.NewRequest(method, target, body)
+				if contentType != "" {
+					request.Header.Set("Content-Type", contentType)
+				}
+				for key, value := range credentials {
+					request.Header.Set(key, value)
+				}
+				rec := httptest.NewRecorder()
+				client.handler.ServeHTTP(rec, request)
+				return rec, body.read
+			}
+			for _, contentType := range []string{"", "text/plain", "application/x-www-form-urlencoded", "application/json; charset=latin1", "application/jsonx"} {
+				rec, read := send(contentType, headers)
+				var answer map[string]any
+				if err := json.Unmarshal(rec.Body.Bytes(), &answer); rec.Code != http.StatusUnsupportedMediaType || err != nil || !reflect.DeepEqual(answer, unsupported) || read != 0 {
+					t.Errorf("%s with %q: expected 415 %v before reading, got %d after reading %d bytes: %s", contract.operation, contentType, unsupported, rec.Code, read, rec.Body.String())
+				}
+			}
+			for _, contentType := range []string{"application/json", "Application/JSON; charset=UTF-8"} {
+				if rec, read := send(contentType, headers); rec.Code == http.StatusUnsupportedMediaType || read == 0 {
+					t.Errorf("%s with %q: expected the body read, got %d after reading %d bytes: %s", contract.operation, contentType, rec.Code, read, rec.Body.String())
+				}
+			}
+			if op.principal != principalPublic {
+				if rec, read := send("text/plain", nil); rec.Code != http.StatusUnauthorized || read != 0 {
+					t.Errorf("%s without credentials: expected 401 before the declaration is checked, got %d after reading %d bytes", contract.operation, rec.Code, read)
+				}
+			}
+		}
+	}
+	if bodies != 41 {
+		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
+	}
+	rec := httptest.NewRecorder()
+	client.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
+	assertErrorBody(t, rec, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Request body is required."})
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"slices"
@@ -117,6 +118,9 @@ const (
 // server fault. The binder would otherwise decode the body a second time,
 // without the edge's checks.
 var errBindingFallback = errors.New("the binder could not bind a validated document")
+
+// errNotJSONMediaType is a body not declared application/json.
+var errNotJSONMediaType = errors.New("the request body is not declared application/json")
 
 // errBodiesBusy is a request that found no room among the bodies the server
 // holds (inFlightBodyBytes) within bodyAdmissionWait.
@@ -301,6 +305,11 @@ func (s *Server) canonicalBody(w http.ResponseWriter, r *http.Request, contract 
 		r.Body, r.ContentLength = http.NoBody, 0
 		return r, release, nil
 	}
+	// A body is read only as the JSON it is declared to be; a request
+	// without one (no length declared, or none) needs no declaration.
+	if r.ContentLength != 0 && !declaresJSON(r.Header.Get("Content-Type")) {
+		return r, release, errNotJSONMediaType
+	}
 	if r.ContentLength > budget.bytes {
 		return r, release, errTooManyBytes
 	}
@@ -466,6 +475,18 @@ func exactInteger(text string) (integer json.Number, ok bool) {
 		return "", false
 	}
 	return json.Number(exact), true
+}
+
+// declaresJSON reports whether contentType declares JSON text in UTF-8, the
+// only encoding RFC 8259 allows between systems: application/json, with no
+// charset or charset utf-8.
+func declaresJSON(contentType string) bool {
+	mediaType, parameters, err := mime.ParseMediaType(contentType)
+	if err != nil || mediaType != "application/json" {
+		return false
+	}
+	charset, given := parameters["charset"]
+	return !given || strings.EqualFold(charset, "utf-8")
 }
 
 // parseDocument reads raw as exactly one JSON document within budget, its

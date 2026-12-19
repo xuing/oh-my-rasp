@@ -251,6 +251,7 @@ func TestABoundConsoleDocumentIsNeverDecodedAgain(t *testing.T) {
 	// but not validated, stands in for a contract and a bound type that
 	// disagree.
 	sent := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"expected_secret_version":"one"}`))
+	sent.Header.Set("Content-Type", "application/json")
 	request, release, err := server.canonicalBody(httptest.NewRecorder(), sent, contract, smallForm, true, newFieldReport())
 	defer release()
 	if err != nil {
