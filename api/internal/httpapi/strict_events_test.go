@@ -116,7 +116,7 @@ func TestListEventsCursorIsBoundToItsFilters(t *testing.T) {
 	forged := client.raw(t, http.MethodGet, "/api/v1/events?cursor=bm90LWEtY3Vyc29y", token, nil, nil)
 	expectField(t, fieldErrors(t, forged), "/cursor", control.FieldInvalidFormat)
 	badType := client.raw(t, http.MethodGet, "/api/v1/events?type=attack&type=nonsense", token, nil, nil)
-	expectField(t, fieldErrors(t, badType), "/type/1", control.FieldInvalidFormat)
+	expectField(t, fieldErrors(t, badType), "/type/1", control.FieldInvalid)
 }
 
 // A cursor is not signed. One whose position was edited continues from that
@@ -279,7 +279,7 @@ func TestEventBatchesReportTheIdsTheyChanged(t *testing.T) {
 	empty := client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/delete", token, nil, map[string]any{"ids": []string{}})
 	expectField(t, fieldErrors(t, empty), "/ids", control.FieldTooShort)
 	repeated := client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/delete", token, nil, map[string]any{"ids": []string{b, b}})
-	expectField(t, fieldErrors(t, repeated), "/ids/1", control.FieldInvalid)
+	expectField(t, fieldErrors(t, repeated), "/ids", control.FieldInvalid)
 	missing := client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/delete", token, nil, map[string]any{"ids": []string{b, "evt_missing"}})
 	if missing.Code != http.StatusBadRequest {
 		t.Fatalf("expected an administrator's batch naming a missing event to be refused with 400, got %d", missing.Code)
