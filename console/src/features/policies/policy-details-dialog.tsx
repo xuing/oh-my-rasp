@@ -1,13 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMemo } from "react";
-import { useForm } from "react-hook-form";
 import { toast } from "@/ui/toaster";
 import { z } from "zod";
 import { updatePolicyMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Policy, PolicyPatch } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors } from "@/lib/form";
+import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
@@ -19,8 +18,8 @@ export function PolicyDetailsDialog({ policy, open, onOpenChange }: { policy: Po
   const { t } = useI18n();
   const schema = useMemo(() => z.object({ name: nameSchema(t), description: textSchema(t, 500) }), [t]);
   type Values = z.input<typeof schema>;
-  const values: Values = { name: policy.name, description: policy.description };
-  const form = useForm<Values, unknown, z.output<typeof schema>>({ resolver: zodResolver(schema), values });
+  const server: Values = { name: policy.name, description: policy.description };
+  const { form } = useEditForm(server, zodResolver(schema));
   const save = useAction(
     {
       ...updatePolicyMutation(),
@@ -33,9 +32,10 @@ export function PolicyDetailsDialog({ policy, open, onOpenChange }: { policy: Po
     "inline",
   );
   const submit = form.handleSubmit((next) => {
+    const edits = changedFields(server, next);
     const body: PolicyPatch = {};
-    if (next.name !== policy.name) body.name = next.name;
-    if (next.description !== policy.description) body.description = next.description;
+    if (edits.has("name")) body.name = next.name;
+    if (edits.has("description")) body.description = next.description;
     if (Object.keys(body).length === 0) return onOpenChange(false);
     save.run({ path: { policyID: policy.id }, body });
   });
@@ -45,7 +45,7 @@ export function PolicyDetailsDialog({ policy, open, onOpenChange }: { policy: Po
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) form.reset(values);
+        if (!next) form.reset(server);
         onOpenChange(next);
       }}
     >

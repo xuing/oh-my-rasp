@@ -19,7 +19,7 @@ export function SystemPage() {
         {settings.isError ? (
           <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
         ) : settings.data ? (
-          <SettingsPanel key={settings.data.updated_at ?? "unset"} settings={settings.data} />
+          <SettingsPanel settings={settings.data} />
         ) : (
           <Skeleton className="h-64" />
         )}

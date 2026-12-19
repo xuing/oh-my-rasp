@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { KeyRound, Trash2, UserCheck, UserX } from "lucide-react";
 import { useId, useMemo, useState } from "react";
-import { type Control, Controller, useForm, useWatch } from "react-hook-form";
+import { type Control, Controller, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { errorMessage } from "@/api/errors";
 import { createUserMutation, deleteUserMutation, updateUserMutation } from "@/api/gen/@tanstack/react-query.gen";
@@ -11,7 +11,7 @@ import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors } from "@/lib/form";
+import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
 import { passwordSchema } from "@/lib/password";
 import { nameSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
@@ -60,19 +60,16 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
   const manage = can("users:manage");
   const self = user?.id === me.id;
   const schema = useMemo(() => schemaFor(t, !user), [t, user]);
-  const known = new Set(applications.map((app) => app.id));
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      name: user?.name ?? "",
-      email: user?.email ?? "",
-      password: "",
-      role: user ? primaryRole(user) : "viewer",
-      mode: user?.access.mode ?? "selected",
-      application_ids: user?.access.application_ids.filter((id) => known.has(id)) ?? [],
-    },
-  });
-  const { errors, isDirty, dirtyFields } = form.formState;
+  const server: FormValues = {
+    name: user?.name ?? "",
+    email: user?.email ?? "",
+    password: "",
+    role: user ? primaryRole(user) : "viewer",
+    mode: user?.access.mode ?? "selected",
+    application_ids: applications.filter((app) => user?.access.application_ids.includes(app.id)).map((app) => app.id),
+  };
+  const { form, changed, incoming } = useEditForm(server, zodResolver(schema));
+  const { errors } = form.formState;
   const role = useWatch({ control: form.control, name: "role" });
   const [dialog, setDialog] = useState<"reset" | "disable" | "delete" | null>(null);
 
@@ -106,7 +103,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
   );
   const remove = useAction({ ...deleteUserMutation(), onSuccess: () => user && finish(t.users.deletedToast(user.name)) }, "inline");
   const saving = create.isPending || update.isPending;
-  const guard = useDiscardGuard(isDirty && !saving);
+  const guard = useDiscardGuard(changed.size > 0 && !saving);
 
   const submit = form.handleSubmit((values) => {
     const access =
@@ -117,16 +114,21 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
       create.run({ body: { name: values.name, email: values.email, password: values.password, roles: [values.role], access } });
       return;
     }
+    const edits = changedFields(server, values);
     const patch: UserPatch = {};
-    if (dirtyFields.name) patch.name = values.name;
-    if (dirtyFields.role) patch.roles = [values.role];
-    if (values.role !== "admin" && (dirtyFields.role || dirtyFields.mode || dirtyFields.application_ids)) patch.access = access;
+    if (edits.has("name")) patch.name = values.name;
+    if (edits.has("role")) patch.roles = [values.role];
+    // Leaving admin is the one role change that needs an access decision; the form shows the access it will get.
+    const demoted = server.role === "admin" && values.role !== "admin";
+    if (values.role !== "admin" && (edits.has("mode") || edits.has("application_ids") || demoted)) patch.access = access;
+    if (Object.keys(patch).length === 0) return onClose();
     update.run({ path: { userID: user.id }, body: patch });
   });
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate className="flex min-h-full flex-col">
       <fieldset disabled={!manage} className="grid min-w-0 gap-5 p-5">
+        {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         {self ? <Notice>{t.users.selfLocked}</Notice> : null}
         <Field label={t.users.nameLabel} error={errors.name?.message}>
           {(props) => <Input {...props} {...form.register("name")} autoComplete="off" />}
@@ -184,7 +186,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => vo
             <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>
               {t.common.cancel}
             </Button>
-            <Button type="submit" variant="primary" pending={saving} disabled={Boolean(user) && !isDirty}>
+            <Button type="submit" variant="primary" pending={saving} disabled={Boolean(user) && changed.size === 0}>
               {user ? t.common.saveChanges : t.users.addUser}
             </Button>
           </span>
@@ -288,7 +290,11 @@ function AccessPicker({ control }: { control: Control<FormValues> }) {
                     <label className="flex cursor-pointer items-center gap-2.5 rounded px-2 py-1.5 text-sm hover:bg-surface-2">
                       <Checkbox
                         checked={field.value.includes(app.id)}
-                        onCheckedChange={(checked) => field.onChange(checked ? [...field.value, app.id] : field.value.filter((id) => id !== app.id))}
+                        onCheckedChange={(checked) =>
+                          field.onChange(
+                            applications.filter((other) => (other.id === app.id ? checked : field.value.includes(other.id))).map((other) => other.id),
+                          )
+                        }
                       />
                       <span className="truncate">{app.name}</span>
                     </label>

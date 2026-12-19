@@ -1,12 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useForm } from "react-hook-form";
 import { createEnvironmentMutation, deleteEnvironmentMutation, updateEnvironmentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application, Environment, EnvironmentKind } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors } from "@/lib/form";
+import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { type Column, DataTable } from "@/ui/data-table";
@@ -120,8 +119,8 @@ function EnvironmentDialog({ app, environment, onClose }: { app: Application; en
   const { t } = useI18n();
   const schema = useMemo(() => environmentSchema(t), [t]);
   const existing = environment === "new" ? null : environment;
-  const values: { name: string; kind: EnvironmentKind } = existing ? { name: existing.name, kind: existing.kind } : { name: "", kind: "production" };
-  const form = useForm({ resolver: zodResolver(schema), values });
+  const server: { name: string; kind: EnvironmentKind } = existing ? { name: existing.name, kind: existing.kind } : { name: "", kind: "production" };
+  const { form } = useEditForm(server, zodResolver(schema));
   const done = (message: string) => {
     toast.success(message);
     onClose();
@@ -146,7 +145,8 @@ function EnvironmentDialog({ app, environment, onClose }: { app: Application; en
 
   const submit = form.handleSubmit((next) => {
     if (!existing) return create.run({ path: { appID: app.id }, body: next });
-    const body = { ...(next.name !== existing.name ? { name: next.name } : {}), ...(next.kind !== existing.kind ? { kind: next.kind } : {}) };
+    const edits = changedFields(server, next);
+    const body = { ...(edits.has("name") ? { name: next.name } : {}), ...(edits.has("kind") ? { kind: next.kind } : {}) };
     if (Object.keys(body).length === 0) return onClose();
     update.run({ path: { appID: app.id, envID: existing.id }, body });
   });

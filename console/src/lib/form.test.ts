@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../api/errors.ts";
 import { en } from "../i18n/en.ts";
-import { applyFieldErrors } from "./form.ts";
+import { applyFieldErrors, changedFields, sameValue } from "./form.ts";
 
 type Values = { name: string; rules: { hook: string }[] };
 
@@ -40,4 +40,19 @@ test("a refusal without fields is said at the form level, with the caller's word
   const target = form({ name: "x", rules: [] });
   applyFieldErrors(target, new ApiError(409, "conflict", ""), en, { conflict: "Taken" });
   assert.deepEqual(target.set, { "root.server": "Taken" });
+});
+
+test("an edit sends exactly the fields whose value changed, a removed list member included", () => {
+  const server = { name: "Prod alerts", enabled: true, conditions: [{ field: "hook", operator: "is", value: "sql" }], target: "https://a" };
+  assert.deepEqual([...changedFields(server, { ...server, conditions: [] })], ["conditions"]);
+  assert.deepEqual([...changedFields(server, { ...server, conditions: [{ field: "hook", operator: "is", value: "sql " }] })], ["conditions"]);
+  assert.deepEqual([...changedFields(server, structuredClone(server))], []);
+});
+
+test("values compare by content, and a member holding undefined is the same as an absent one", () => {
+  assert.ok(sameValue({ a: [1, { b: "x" }], c: undefined }, { a: [1, { b: "x" }] }));
+  assert.ok(!sameValue(["a", "b"], ["b", "a"]));
+  assert.ok(!sameValue({ a: [] }, { a: {} }));
+  assert.ok(!sameValue({ a: null }, { a: undefined }));
+  assert.ok(!sameValue({ a: 1 }, { b: 1 }));
 });

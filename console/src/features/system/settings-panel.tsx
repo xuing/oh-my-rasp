@@ -1,6 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMemo } from "react";
-import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { actorName } from "@/api/actor";
 import { updateSystemSettingsMutation } from "@/api/gen/@tanstack/react-query.gen";
@@ -8,7 +7,7 @@ import type { SystemSettings, SystemSettingsPatch } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors } from "@/lib/form";
+import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
 import { Button } from "@/ui/button";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { Field } from "@/ui/field";
@@ -16,6 +15,7 @@ import { Input } from "@/ui/input";
 import { Panel } from "@/ui/page";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
+import { Notice } from "@/ui/states";
 
 const versionPattern = /^v?\d+(\.\d+){0,2}([-+][0-9A-Za-z.-]+)?$/;
 
@@ -55,37 +55,41 @@ const toForm = (settings: SystemSettings): FormValues => ({
 export function SettingsPanel({ settings }: { settings: SystemSettings }) {
   const { t, fmt } = useI18n();
   const schema = useMemo(() => schemaFor(t), [t]);
-  const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: toForm(settings) });
-  const { errors, isDirty, dirtyFields } = form.formState;
+  const server = toForm(settings);
+  const { form, changed, incoming } = useEditForm(server, zodResolver(schema));
+  const { errors } = form.formState;
+  const dirty = changed.size > 0;
   const save = useAction(
     {
       ...updateSystemSettingsMutation(),
-      onSuccess: (saved) => {
+      onSuccess: () => {
         toast.success(t.system.saved);
-        form.reset(toForm(saved));
       },
       onError: (error) => applyFieldErrors(form, error, t),
     },
     "inline",
   );
-  const guard = useDiscardGuard(isDirty && !save.isPending);
+  const guard = useDiscardGuard(dirty && !save.isPending);
 
   const submit = form.handleSubmit((values) => {
+    const edits = changedFields(server, values);
     const patch: SystemSettingsPatch = {};
     const clear: Key[] = [];
     for (const key of keys) {
-      if (!dirtyFields[key]) continue;
+      if (!edits.has(key)) continue;
       if (values[key]) patch[key] = values[key];
       else if (settings[key]) clear.push(key);
     }
     if (clear.length) patch.clear = clear;
-    save.run({ body: patch });
+    if (Object.keys(patch).length > 0) save.run({ body: patch });
+    else form.reset(server);
   });
 
   const by = settings.updated_by && actorName(settings.updated_by, "");
   return (
     <Panel title={t.system.settings} description={settings.updated_at && by ? t.system.lastSaved(fmt.dateTime(settings.updated_at), by) : undefined}>
       <form onSubmit={(event) => void submit(event)} noValidate className="grid gap-5">
+        {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         <Field label={t.system.publicUrl} hint={t.system.publicUrlHint} error={errors.public_url?.message}>
           {(props) => (
             <Input
@@ -112,10 +116,10 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
         </Field>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <FormError errors={errors} inline className="mr-auto" />
-          <Button onClick={() => form.reset()} disabled={!isDirty || save.isPending} variant="ghost">
+          <Button onClick={() => guard.confirm(() => form.reset(server))} disabled={!dirty || save.isPending} variant="ghost">
             {t.common.discard}
           </Button>
-          <Button type="submit" variant="primary" disabled={!isDirty} pending={save.isPending}>
+          <Button type="submit" variant="primary" disabled={!dirty} pending={save.isPending}>
             {t.common.saveChanges}
           </Button>
         </div>

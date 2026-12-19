@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus, Send, Trash2, X } from "lucide-react";
 import { useId, useMemo, useState } from "react";
-import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
+import { type Control, Controller, useFieldArray, useWatch } from "react-hook-form";
 import { toast } from "@/ui/toaster";
 import { z } from "zod";
 import { errorMessage } from "@/api/errors";
@@ -12,7 +12,7 @@ import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors } from "@/lib/form";
+import { applyFieldErrors, changedFields, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/controls";
@@ -53,8 +53,7 @@ function schemaFor(t: Catalog) {
           operator: z.custom<AlertCondition["operator"]>(),
           value: z
             .string()
-            .trim()
-            .min(1, t.errors.field.required)
+            .refine((value) => value.trim() !== "", t.errors.field.required)
             .max(200, t.validation.atMost(200))
             .refine((value) => !value.includes("&&"), t.errors.field.invalid_format),
         }),
@@ -96,15 +95,14 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const manage = can("alert_rules:manage");
   const everyApp = user.access.mode === "all";
   const schema = useMemo(() => schemaFor(t), [t]);
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: toForm(rule, everyApp ? organization : (applications[0]?.id ?? organization)),
-  });
-  const { errors, isDirty } = form.formState;
+  const server = toForm(rule, everyApp ? organization : (applications[0]?.id ?? organization));
+  const { form, changed, incoming } = useEditForm(server, zodResolver(schema));
+  const { errors } = form.formState;
+  const [replacing, setReplacing] = useState(false);
+  const unreadable = Boolean(rule?.condition_error) && !replacing;
   const conditions = useFieldArray({ control: form.control, name: "conditions" });
   const [target, scope] = useWatch({ control: form.control, name: ["target", "scope"] });
   const [deleting, setDeleting] = useState(false);
-  const guard = useDiscardGuard(isDirty);
   const enabledId = useId();
 
   const done = (message: string) => {
@@ -131,6 +129,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const remove = useAction({ ...deleteAlertRuleMutation() }, "inline");
   const test = useAction({ ...testAlertTargetMutation(), meta: { invalidates: false } }, "inline");
   const saving = create.isPending || update.isPending;
+  const guard = useDiscardGuard((changed.size > 0 || replacing) && !saving);
 
   const submit = form.handleSubmit((values) => {
     const { scope: chosen, description, ...rest } = values;
@@ -138,15 +137,16 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
       create.run({ body: { ...rest, description: description || undefined, application_id: chosen === organization ? undefined : chosen } });
       return;
     }
-    const dirty = form.formState.dirtyFields;
+    const edits = changedFields(server, values);
     const patch: AlertRulePatch = {};
-    if (dirty.name) patch.name = values.name;
-    if (dirty.description) patch.description = values.description;
-    if (dirty.enabled) patch.enabled = values.enabled;
-    if (dirty.event_type) patch.event_type = values.event_type;
-    if (dirty.severity) patch.severity = values.severity;
-    if (dirty.conditions || rule.condition_error) patch.conditions = values.conditions;
-    if (dirty.target || rule.target_error) patch.target = values.target;
+    if (edits.has("name")) patch.name = values.name;
+    if (edits.has("description")) patch.description = values.description;
+    if (edits.has("enabled")) patch.enabled = values.enabled;
+    if (edits.has("event_type")) patch.event_type = values.event_type;
+    if (edits.has("severity")) patch.severity = values.severity;
+    if (edits.has("conditions") || replacing) patch.conditions = values.conditions;
+    if (edits.has("target")) patch.target = values.target;
+    if (Object.keys(patch).length === 0) return onClose();
     update.run({ path: { alertRuleID: rule.id }, body: patch });
   });
 
@@ -158,9 +158,13 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate className="flex min-h-full flex-col">
       <fieldset disabled={!manage} className="grid min-w-0 gap-5 p-5">
-        {rule?.condition_error ? (
+        {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
+        {unreadable ? (
           <Notice tone="warn" title={t.alerts.conditionError}>
-            {rule.raw_condition ? <CodeBlock value={rule.raw_condition} className="mt-2" /> : null}
+            {rule?.raw_condition ? <CodeBlock value={rule.raw_condition} className="mt-2" /> : null}
+            <Button size="sm" className="mt-3" onClick={() => setReplacing(true)}>
+              {t.alerts.replaceConditions}
+            </Button>
           </Notice>
         ) : null}
         {rule?.target_error ? <Notice tone="warn">{t.alerts.targetError}</Notice> : null}
@@ -203,7 +207,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
             )}
           </Field>
         </div>
-        <fieldset className="grid gap-2">
+        <fieldset className="grid gap-2" hidden={unreadable}>
           <legend className="text-sm font-medium">{t.alerts.conditions}</legend>
           <p className="text-xs text-fg-subtle">{conditions.fields.length ? t.alerts.conditionsHint : t.alerts.everyEvent}</p>
           <ul className="grid gap-2">
@@ -297,7 +301,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
             <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>
               {t.common.cancel}
             </Button>
-            <Button type="submit" variant="primary" pending={saving} disabled={Boolean(rule) && !isDirty && !rule?.condition_error && !rule?.target_error}>
+            <Button type="submit" variant="primary" pending={saving} disabled={Boolean(rule) && changed.size === 0 && !replacing}>
               {rule ? t.common.saveChanges : t.alerts.newRule}
             </Button>
           </span>
@@ -329,7 +333,7 @@ function ConditionRow({
   onField,
 }: {
   index: number;
-  control: ReturnType<typeof useForm<FormValues>>["control"];
+  control: Control<FormValues>;
   error: string | undefined;
   onRemove: () => void;
   onField: (field: AlertCondition["field"]) => void;
